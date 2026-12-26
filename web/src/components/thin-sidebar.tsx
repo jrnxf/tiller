@@ -51,11 +51,14 @@ import {
 import { Link, useNavigate } from "@tanstack/react-router"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import {
+  ArchiveIcon,
   ChevronDownIcon,
+  CircleAlertIcon,
   EllipsisIcon,
   GitForkIcon,
   GripVerticalIcon,
   InboxIcon,
+  KanbanIcon,
   Settings2Icon,
 } from "lucide-react"
 import * as React from "react"
@@ -88,12 +91,18 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Kbd } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { SearchRow, SidebarTop } from "@/components/window-bar"
 import { GROUP_FLASH_MS, useGroupFlasher } from "@/components/workspace/parts"
 import { reducedMotion } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
-import { keyAria, keyLabel, keyRow } from "@/lib/keys"
+import { keyAria, keyLabel, keyRow, type KeyId } from "@/lib/keys"
 import { repositoryParams } from "@/lib/repository-params"
 import { cn } from "@/lib/utils"
 
@@ -102,6 +111,8 @@ export type SidebarSlots = {
   rowActions?: (thread: ListThread) => React.ReactNode
   foot?: React.ReactNode
   quota?: React.ReactNode
+  /** Opens the Archived view: the icon of the foot shows only with it. */
+  openArchived?: () => void
   muted?: (thread: ListThread) => boolean
   quiet?: boolean
 }
@@ -913,6 +924,43 @@ function estimateOf(item: ListItem | undefined): number {
 }
 
 /** A row of the nav: "Needs you", "Settings", and the rows of the foot slot. */
+/**
+ * An icon of the foot bar: a square button with its name and key in a
+ * tooltip. `render` is the button or the link it draws as.
+ */
+const footIcon =
+  "relative flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[status=active]:bg-sidebar-accent data-[status=active]:text-foreground [&>svg]:size-4"
+
+function FootButton({
+  label,
+  keyId,
+  render,
+  children,
+}: {
+  label: string
+  keyId?: KeyId
+  render: React.ReactElement
+  children: React.ReactNode
+}) {
+  const chord = keyId === undefined ? undefined : keyRow(keyId).chord
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={render}
+        aria-keyshortcuts={chord === undefined ? undefined : keyAria(chord)}
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>
+        <span className="flex items-center gap-2">
+          {label}
+          {chord !== undefined && <Kbd>{keyLabel(chord)}</Kbd>}
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
 export const navRow =
   "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-foreground outline-none hover:bg-sidebar-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-sidebar-accent data-active:bg-sidebar-accent [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
 
@@ -1770,20 +1818,76 @@ export function ThinSidebar({
         className="flex shrink-0 flex-col gap-0.5 border-t p-2"
       >
         {slots.foot}
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            data-slot="settings-row"
-            onClick={() => {
-              onNavigate?.()
-              settings.open()
-            }}
-            className={cn(navRow, "min-w-0 flex-1")}
+        <div className="flex items-center gap-0.5">
+          <FootButton
+            label="Settings"
+            keyId="settings"
+            render={
+              <button
+                type="button"
+                data-slot="settings-row"
+                aria-label="Settings"
+                className={footIcon}
+                onClick={() => {
+                  onNavigate?.()
+                  settings.open()
+                }}
+              />
+            }
           >
             <Settings2Icon aria-hidden />
-            Settings
-          </button>
-          {slots.quota}
+          </FootButton>
+          <FootButton
+            label="Board"
+            render={
+              <Link
+                to="/board"
+                data-slot="board-row"
+                aria-label="Board"
+                className={footIcon}
+                onClick={() => onNavigate?.()}
+              />
+            }
+          >
+            <KanbanIcon aria-hidden />
+            {snapshot.counts.working > 0 && (
+              <span
+                aria-hidden
+                className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-live-dot ring-2 ring-sidebar"
+              />
+            )}
+          </FootButton>
+          <FootButton
+            label="Known issues"
+            render={
+              <Link
+                to="/known-issues"
+                data-slot="known-issues-row"
+                aria-label="Known issues"
+                className={footIcon}
+                onClick={() => onNavigate?.()}
+              />
+            }
+          >
+            <CircleAlertIcon aria-hidden />
+          </FootButton>
+          {slots.openArchived !== undefined && (
+            <FootButton
+              label="Archived threads"
+              render={
+                <button
+                  type="button"
+                  data-slot="archived-row"
+                  aria-label="Archived threads"
+                  className={footIcon}
+                  onClick={slots.openArchived}
+                />
+              }
+            >
+              <ArchiveIcon aria-hidden />
+            </FootButton>
+          )}
+          <div className="ml-auto flex min-w-0 items-center">{slots.quota}</div>
         </div>
       </div>
     </div>
