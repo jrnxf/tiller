@@ -13,6 +13,7 @@ import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { spawn, type ChildProcess } from "node:child_process"
 import {
+  appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -63,6 +64,7 @@ import type {
   SendHow,
   SessionState,
   SlashCommand,
+  ThreadState,
 } from "@jrnxf/tiller/chat/protocol"
 
 import type {
@@ -1655,6 +1657,47 @@ describe("the runner core", () => {
 
     const log = await storedLog(h)
     expect(JSON.stringify(log)).not.toContain('"changes"')
+  })
+
+  // Bug: a read that git refused sent no sign of it, so the panel showed an
+  // old list as current. The frame carries why, and when the runner retries.
+  test("the stream of a thread whose git read fails carries the cause and the retry time", async () => {
+    const h = harness()
+    const place = mkdtempSync(join(markableTempdir(), "runner-core-place-"))
+    folders.push(place)
+    Bun.spawnSync(["git", "init", "-q", "-b", "main"], { cwd: place })
+    const runner = await h.start()
+    await runner.repositories.add(place, true)
+    await runner.command({ ...create(h, "edit"), place: { folder: place } })
+    await driver(h).held()
+    // Before the first reader: the watch reads only while one is open.
+    // A filter driver name that is not UTF-8 makes each read throw.
+    appendFileSync(
+      join(place, ".git", "config"),
+      Buffer.from('[filter "bad\xff"]\n\tclean = cat\n', "latin1"),
+    )
+
+    const follow = runner.follow(h.thread, null)
+    if (follow === null) throw new Error("The core holds no such thread.")
+    let state: ThreadState | null = null
+    let at = 0
+    for await (const frame of follow.frames) {
+      if (frame.type !== "state" || !frame.state.changesError) continue
+      state = frame.state
+      at = Date.now()
+      break
+    }
+    follow.close()
+    driver(h).release()
+
+    expect(state?.changes).toBe("reading")
+    const error = state?.changesError
+    expect(error?.reason).toBe(
+      "A filter driver name in the git config is not UTF-8.",
+    )
+    // The first failed read waits 10s (thread protocol spec 5.3).
+    expect(error?.retryAt).toBeGreaterThan(at)
+    expect(error?.retryAt).toBeLessThanOrEqual(at + 10_000)
   })
 
   // Thread protocol 5.13: a tail has no byte stop, so a turn larger than a

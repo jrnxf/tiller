@@ -25,10 +25,13 @@ import { scheduler } from "node:timers/promises"
 
 import {
   ChangesTimeout,
+  GitFailed,
+  gitSaid,
   dropChangesMemo,
   makeChangesWatch,
   newChangesMemo,
   readChanges,
+  readFailure,
   type ChangesWatch,
 } from "./changes"
 
@@ -992,6 +995,80 @@ describe("readChanges", () => {
   })
 })
 
+// The bug: the panel, the hub copy and the phone showed the owner's home
+// folder ("line 3 of the git config file /home/<name>/.gitconfig"), and a
+// long path cut the end off "Permission denied", so the plain words failed.
+test("the cause of a failed read names no path outside the folder", () => {
+  const cause = (err: string) =>
+    readFailure(new GitFailed("diff", 128, gitSaid(err)))
+  expect(cause("fatal: bad config line 3 in file /home/user/.gitconfig")).toBe(
+    "Git cannot read line 3 of the global git config.",
+  )
+  expect(cause("fatal: bad config line 2 in file .git/config")).toBe(
+    "Git cannot read line 2 of the git config of this repo.",
+  )
+  const deep = `src/${"deep/".repeat(40)}a.txt`
+  expect(cause(`error: could not open '${deep}': Permission denied`)).toBe(
+    "Git may not open deep/a.txt, a file it needs.",
+  )
+  expect(
+    cause("fatal: unable to access '/home/user/repo/.git/x.idx': I/O error"),
+  ).toBe(
+    "git diff failed: unable to access a file outside the folder: I/O error",
+  )
+  // The home folder itself, a path with a space, and an apostrophe before
+  // a quoted path.
+  expect(
+    cause("error: cannot change to '/home/alice': Permission denied"),
+  ).toBe("Git may not open a file outside the folder.")
+  expect(
+    cause("fatal: not a git repository: /Users/Jane Doe/work/repo/.git"),
+  ).toBe("git diff failed: not a git repository: a file outside the folder")
+  expect(
+    cause(
+      "error: can't read refs/x from '/home/alice/r/.git/y': Permission denied",
+    ),
+  ).toBe("Git may not open a file outside the folder.")
+  // The bug: in a linked worktree, where each thread runs, the path took
+  // git's own words with it, so the cause did not say what failed.
+  expect(
+    cause(
+      "fatal: /Users/jane/repo/.git/worktrees/w/index: index file open failed: Input/output error",
+    ),
+  ).toBe(
+    "git diff failed: a file outside the folder: index file open failed: Input/output error",
+  )
+  expect(
+    cause(
+      "error: object directory /home/alice/r/.git/objects does not exist; check .git/objects/info/alternates",
+    ),
+  ).toBe(
+    "git diff failed: object directory a file outside the folder does not exist; check info/alternates",
+  )
+  // The bug: a path glued to a word, or after a quote with no close,
+  // showed the user name.
+  expect(cause("fatal: cannot run core.hooksPath=/home/alice/hooks/x")).toBe(
+    "git diff failed: cannot run core.hooksPath=a file outside the folder",
+  )
+  expect(cause("fatal: could not open '/home/alice/r/x")).toBe(
+    "git diff failed: could not open 'a file outside the folder",
+  )
+})
+
+// The bug: a 40,000-character git line held the runner for 857ms on each
+// failed read, and every thread on that runner waited.
+test("a long git line gives its cause at once", () => {
+  const said = gitSaid(
+    `fatal: bad numeric config value '${"x".repeat(40_000)}'`,
+  )
+  const start = performance.now()
+  const reason = readFailure(new GitFailed("diff", 128, said))
+  expect(performance.now() - start).toBeLessThan(50)
+  expect(reason.startsWith("git diff failed: bad numeric config value")).toBe(
+    true,
+  )
+})
+
 describe("the watch", () => {
   /** A watch of `folder` that counts its reads. */
   function watchOf(folder: string) {
@@ -1279,6 +1356,49 @@ describe("the watch", () => {
     })
   })
 
+  // The bug: a read that throws keeps the old list with no sign of the
+  // error, so the owner sees an old list as current before a push.
+  test("a read that throws keeps the old list and says why until a read succeeds", async () => {
+    const folder = repository()
+    writeFileSync(join(folder, "a.txt"), "edited\n")
+    let changed = 0
+    const watch = makeChangesWatch({
+      folder: () => folder,
+      changed: () => changed++,
+    })
+    watches.push(watch)
+    watch.open()
+    await watch.idle()
+    const good = watch.current()
+    expect(good).toMatchObject({ uncommitted: { files: [{ path: "a.txt" }] } })
+    expect(watch.failure()).toBeNull()
+
+    // A filter driver name that is not UTF-8 makes each read throw.
+    const config = join(folder, ".git", "config")
+    const before = readFileSync(config)
+    appendFileSync(
+      config,
+      Buffer.from('[filter "bad\xff"]\n\tclean = cat\n', "latin1"),
+    )
+    writeFileSync(join(folder, "b.txt"), "edited too\n")
+    const seen = changed
+    watch.turnEnded()
+    await watch.idle()
+    expect(watch.current()).toEqual(good)
+    expect(watch.failure()).toMatchObject({
+      reason: "A filter driver name in the git config is not UTF-8.",
+    })
+    expect(changed).toBeGreaterThan(seen)
+
+    writeFileSync(config, before)
+    watch.turnEnded()
+    await watch.idle()
+    expect(watch.failure()).toBeNull()
+    expect(watch.current()).toMatchObject({
+      uncommitted: { files: [{ path: "a.txt" }, { path: "b.txt" }] },
+    })
+  })
+
   test("a safety read that times out doubles the very next wait", async () => {
     const folder = repository()
     const before = { uncommitted: { files: [], more: 0 } }
@@ -1322,6 +1442,64 @@ describe("the watch", () => {
       jest.useRealTimers()
     }
   })
+
+  // The bug: a repo that git refuses for good sent a frame, and wrote the
+  // hub copy, every 5s: 24 a minute for each open thread. An agent at work
+  // sent one for each turn end too: 60 in two minutes at one every 2s.
+  // And a turn end during a failed read doubled the wait once more, so the
+  // first frame said 20s to 60s, not 10s.
+  test.each([
+    ["quiet", false, 0],
+    ["busy", true, 0],
+    ["stirred during the read", false, 3],
+  ] as const)(
+    "a read that fails for good sends a frame at most once a minute after the backoff (%s tree)",
+    async (_tree, busy, stirs) => {
+      const folder = repository()
+      let reads = 0
+      const waits: number[] = []
+      let watch: ReturnType<typeof makeChangesWatch> | null = null
+      watch = makeChangesWatch({
+        folder: () => folder,
+        changed: () => {
+          const failure = watch?.failure()
+          if (failure) waits.push(failure.retryAt - Date.now())
+        },
+        read: async () => {
+          reads++
+          if (reads <= stirs) watch?.turnEnded()
+          throw new GitFailed(
+            "diff",
+            128,
+            "bad config line 1 in file .git/config",
+          )
+        },
+      })
+      watches.push(watch)
+      jest.useFakeTimers()
+      try {
+        watch.open()
+        const deadline = performance.now() + 3_000
+        while (watch.watching !== WATCHERS) {
+          if (performance.now() > deadline) throw new Error("No watchers")
+          await scheduler.yield()
+        }
+        await watch.idle()
+        // Two minutes, a second at a time, with a turn end each 2s when busy.
+        for (let second = 0; second < 120; second++) {
+          jest.advanceTimersByTime(1_000)
+          if (busy && second % 2 === 1) watch.turnEnded()
+          await watch.idle()
+        }
+        // Frames at 0, 10, 30 and 70s, and the next at 130s: 4 in two minutes.
+        expect(waits).toEqual([10_000, 20_000, 40_000, 60_000])
+        if (!busy && stirs === 0) expect(reads).toBe(4)
+      } finally {
+        watch.stop()
+        jest.useRealTimers()
+      }
+    },
+  )
 
   // The bug: an edit that the file watcher missed (on macOS a watcher open
   // or close elsewhere in the process loses an FSEvents event in flight)

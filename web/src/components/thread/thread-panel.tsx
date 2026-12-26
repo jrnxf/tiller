@@ -67,6 +67,7 @@ import {
   PlusIcon,
   QuoteIcon,
   TerminalIcon,
+  TriangleAlertIcon,
 } from "lucide-react"
 import * as React from "react"
 
@@ -94,6 +95,7 @@ import { OpenPathContext } from "@/lib/editor"
 import { cn } from "@/lib/utils"
 
 import type {
+  ChangesError,
   Command,
   PlaceChanges,
   SourceInfo,
@@ -926,50 +928,265 @@ function ViewSwitch({
   )
 }
 
+/** The warning mark of a read that failed. */
+function FailedMark() {
+  return (
+    <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-attn" />
+  )
+}
+
+/** The least safety wait of the runner (thread protocol spec 5.3). */
+const RETRY_WAIT_MS = 5_000
+
 /**
- * Reserve the switch and three rows until the first read succeeds. Only
- * a "reading" frame starts the retry clock. The notice fits in the switch
- * slot so the rows and the sections below stay in place.
+ * The ms left until `at`, on the clock of the runner, read from `Date.now()`
+ * at each change of `at` and at each whole second left, so "5s" shows for a
+ * 5s wait. Null once `at` is more than one wait in the past: a hub copy of a
+ * runner that is offline, which tries nothing.
  */
-function PendingChanges({ reading }: { reading: boolean }) {
+function useLeftMs(at: number, offsetMs: number): number | null {
+  const left = React.useCallback(
+    () => at - (Date.now() + offsetMs),
+    [at, offsetMs],
+  )
+  const [ms, setMs] = React.useState(left)
+  // A layout effect, so no frame shows the count of the frame before.
+  React.useLayoutEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const step = () => {
+      const now = left()
+      setMs(now)
+      if (now < -RETRY_WAIT_MS) return
+      // Wake just past the next whole second left, or past the hide time.
+      const wait = now > 0 ? (now % 1000) + 1 : now + RETRY_WAIT_MS + 1
+      timer = setTimeout(step, wait)
+    }
+    step()
+    return () => clearTimeout(timer)
+  }, [left])
+  return ms < -RETRY_WAIT_MS ? null : ms
+}
+
+/**
+ * "Tries again in 5s", by the clock of the runner (`retryAt` is on it). The
+ * runner reads again at most `safetyMaxMs` (60s) later, so a far time from a
+ * clock that jumped shows as 60s.
+ */
+function RetryIn({ at, offsetMs }: { at: number; offsetMs: number }) {
+  const ms = useLeftMs(at, offsetMs)
+  if (ms === null) return null
+  const seconds = Math.min(60, Math.ceil(ms / 1000))
+  return (
+    <p className="meta-size num">
+      {seconds > 0 ? `Tries again in ${seconds}s` : "Tries again now"}
+    </p>
+  )
+}
+
+/**
+ * The cause of a failed read, opened in full by a tap, a hover, or Enter
+ * on focus: the text it holds can be cut to fit (`children`).
+ */
+function FailureCause({
+  reason,
+  label,
+  className,
+  focusLost,
+  children,
+}: {
+  reason: string
+  /** The name of the control for a screen reader. */
+  label: string
+  className?: string
+  /** Moves focus to the Changes section, after the cause that held it goes. */
+  focusLost: () => void
+  children: React.ReactNode
+}) {
+  const trigger = React.useRef<HTMLButtonElement>(null)
+  const popup = React.useRef<HTMLDivElement>(null)
+  // A good read removes the cause. When focus was on it or in its popover,
+  // it goes to the Changes section, not to the page body. A layout cleanup
+  // runs before React takes the nodes out of the page.
+  React.useLayoutEffect(() => {
+    const own = [trigger, popup]
+    return () => {
+      const active = document.activeElement
+      if (own.some((each) => each.current?.contains(active) === true)) {
+        focusLost()
+      }
+    }
+  }, [focusLost])
+  return (
+    <Popover>
+      <PopoverTrigger
+        ref={trigger}
+        openOnHover
+        delay={300}
+        render={
+          <button
+            type="button"
+            data-slot="thread-panel-changes-cause"
+            aria-label={label}
+            className={cn(
+              "cursor-default rounded text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+              className,
+            )}
+          />
+        }
+      >
+        {children}
+      </PopoverTrigger>
+      <PopoverContent
+        ref={popup}
+        fit
+        side="top"
+        aria-label="Why the read failed"
+        className="max-w-[min(18rem,calc(100vw-2rem))]"
+      >
+        <p className="meta-size break-words">{reason}</p>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/**
+ * What a screen reader says when a read fails. It sits above the parts
+ * that remount, and it fills in after it mounts, so a reader says the cause
+ * when the panel opens on a failed read too.
+ */
+function ChangesStatus({
+  error,
+  reading,
+}: {
+  error: ChangesError | null
+  reading: boolean
+}) {
+  const text =
+    error === null
+      ? ""
+      : reading
+        ? `Can’t read changes. ${error.reason}`
+        : `Could not read the changes. The list may be old. ${error.reason}`
+  // The region mounts empty and gets its text after, as a reader says only
+  // a change of a live region. The effect of a click runs before the paint,
+  // so the text waits for the frame after the next one: a frame with the
+  // empty region comes between.
+  const region = React.useRef<HTMLDivElement>(null)
+  React.useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (region.current !== null) region.current.textContent = text
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [text])
+  return <div ref={region} role="status" className="sr-only" />
+}
+
+/**
+ * Reserve the switch and three rows until the first read succeeds. A read
+ * that failed says what git refused in the same room, so nothing moves
+ * (spec 5.7). A runner from before `changesError` sends no cause: after
+ * 15s, a notice fills the switch slot, and the rows stay in place.
+ */
+function PendingChanges({
+  reading,
+  error,
+  offsetMs,
+  focusLost,
+}: {
+  reading: boolean
+  error: ChangesError | null
+  focusLost: () => void
+  offsetMs: number
+}) {
+  // Each time a cause goes (a reconnect clears it), the 15s start again, so
+  // the skeleton shows first, not the notice of an older runner.
+  const failed = reading && error !== null
+  const [wasFailed, setWasFailed] = React.useState(failed)
+  const [round, setRound] = React.useState(0)
+  if (wasFailed !== failed) {
+    setWasFailed(failed)
+    if (!failed) setRound(round + 1)
+  }
   // Allow two 2s reads and the first 10s retry wait.
-  const [delayed, setDelayed] = React.useState(false)
+  const [delayedRound, setDelayedRound] = React.useState(-1)
   React.useEffect(() => {
     if (!reading) return
-    const timer = setTimeout(() => setDelayed(true), 15_000)
+    const timer = setTimeout(() => setDelayedRound(round), 15_000)
     return () => clearTimeout(timer)
-  }, [reading])
+  }, [reading, round])
+  const delayed = delayedRound === round
   return (
-    <div data-slot="thread-panel-changes-skeleton">
-      {delayed ? (
-        <p
-          role="status"
-          className="mb-1.5 flex h-7 items-center text-muted-foreground"
-        >
-          Couldn’t read changes yet. Retrying…
-        </p>
-      ) : (
-        <Skeleton className="mb-1.5 h-7 w-[172px]" />
-      )}
-      {[0, 1, 2].map((row) => (
-        <div key={row} className="flex h-7 items-center gap-1.5">
-          <Skeleton className="h-3 w-24" />
-          <Skeleton className="h-3 w-14" />
-          <Skeleton className="ml-auto h-3 w-10" />
+    // The height of the skeleton (28 + 6 + 3 × 28px) in each state, so the
+    // sections below stay in place when a cause comes or goes.
+    <div
+      data-slot="thread-panel-changes-skeleton"
+      className="flex h-[118px] flex-col"
+    >
+      {/* `ChangesStatus` says the label and the cause to a screen reader. */}
+      <div className="flex min-h-0 flex-col">
+        {failed ? (
+          <>
+            <p
+              data-slot="thread-panel-changes-failed"
+              className="mb-1.5 flex h-7 shrink-0 items-center gap-1.5 text-foreground"
+            >
+              <FailedMark />
+              Can’t read changes.
+            </p>
+            {/* Three lines at most, so nothing below moves. A tap or Enter
+                opens the whole cause. */}
+            <FailureCause
+              reason={error.reason}
+              label={error.reason}
+              className="min-h-0"
+              focusLost={focusLost}
+            >
+              <span className="line-clamp-3 text-pretty break-words text-muted-foreground">
+                {error.reason}
+              </span>
+            </FailureCause>
+          </>
+        ) : delayed ? (
+          <p className="mb-1.5 flex h-7 items-center text-muted-foreground">
+            Couldn’t read changes yet.
+          </p>
+        ) : (
+          <Skeleton className="mb-1.5 h-7 w-[172px]" />
+        )}
+      </div>
+      {failed ? (
+        <div className="mt-1 text-muted-foreground">
+          <RetryIn at={error.retryAt} offsetMs={offsetMs} />
         </div>
-      ))}
+      ) : (
+        [0, 1, 2].map((row) => (
+          <div key={row} className="flex h-7 items-center gap-1.5">
+            <Skeleton className="h-3 w-24" />
+            <Skeleton className="h-3 w-14" />
+            <Skeleton className="ml-auto h-3 w-10" />
+          </div>
+        ))
+      )}
     </div>
   )
 }
 
 function Changes({
   changes,
+  error,
+  offsetMs,
   reviewUrl,
   step,
   stepPending,
   onStep,
 }: {
   changes: PlaceChanges | "reading" | undefined | null
+  /** Why the last read failed, or null when it succeeded. */
+  error: ChangesError | null
+  /** The clock of the runner less the clock of the page, in ms. */
+  offsetMs: number
   reviewUrl: string | null
   /** The owner's next git step (owner git spec 5.1). */
   step: GitStep
@@ -984,8 +1201,20 @@ function Changes({
   const hasFiles = list !== null && list.files.length > 0
   const shown = step.kind === "step" ? step : null
   const line = step.kind === "filtered" ? step.line : (shown?.waits ?? null)
+  const section = React.useRef<HTMLElement>(null)
+  // Runs while the cause is still in the page, so focus never falls to the
+  // body, and no focus trap moves it elsewhere first.
+  const focusLost = React.useCallback(() => {
+    section.current?.focus({ preventScroll: true })
+  }, [])
   return (
-    <section aria-label="Changes" className="@container/changes flex flex-col">
+    <section
+      ref={section}
+      aria-label="Changes"
+      tabIndex={-1}
+      data-slot="thread-panel-changes"
+      className="@container/changes flex flex-col outline-none"
+    >
       <SectionLabel
         end={
           !hasFiles && reviewUrl === null && shown === null ? undefined : (
@@ -1047,10 +1276,14 @@ function Changes({
           {line}
         </p>
       )}
+      <ChangesStatus error={error} reading={panel.reading} />
       {panel.reading ? (
         <PendingChanges
           key={changes === null ? "waiting" : "reading"}
           reading={changes === "reading"}
+          error={error}
+          offsetMs={offsetMs}
+          focusLost={focusLost}
         />
       ) : (
         <>
@@ -1060,6 +1293,23 @@ function Changes({
               base={panel.base}
               onPick={setPicked}
             />
+          )}
+          {/* The rows move down once, when the error comes (spec 5.7). A
+              tap or Enter on the line opens the cause. */}
+          {error !== null && (
+            <FailureCause
+              reason={error.reason}
+              label="Could not read the changes. The list may be old. Show why."
+              focusLost={focusLost}
+              // 11px with tight lines: one line in a 300px panel, two in
+              // the phone sheet at 195px, and 28px in both.
+              className="flex min-h-7 w-full items-center gap-1.5 meta-size leading-tight text-muted-foreground"
+            >
+              <FailedMark />
+              <span data-slot="thread-panel-changes-old">
+                Could not read the changes. The list may be old.
+              </span>
+            </FailureCause>
           )}
           {panel.list.files.length === 0 ? (
             <p className="py-0.5 text-muted-foreground">{panel.empty}</p>
@@ -1100,6 +1350,7 @@ function GitChanges({
   openPullRequest,
   mergedHeads,
   branch,
+  offsetMs,
   reviewUrl,
 }: {
   client: ProtocolClient
@@ -1108,6 +1359,8 @@ function GitChanges({
   openPullRequest: boolean
   mergedHeads: readonly string[]
   branch: string | null
+  /** The clock of the runner less the clock of the page, in ms. */
+  offsetMs: number
   reviewUrl: string | null
 }) {
   // null until the first session frame, undefined for a non-git folder.
@@ -1209,6 +1462,8 @@ function GitChanges({
     <>
       <Changes
         changes={changes}
+        error={session?.changesError ?? null}
+        offsetMs={offsetMs}
         reviewUrl={reviewUrl}
         step={step}
         stepPending={pushing || holding}
@@ -2062,6 +2317,7 @@ export function ThreadPanel({
         openPullRequest={panel.items.length > 0}
         mergedHeads={mergedHeads}
         branch={start?.place.branch ?? summary?.place.branch ?? null}
+        offsetMs={log.clockOffsetMs}
         reviewUrl={reviewUrl}
       />
       <ChildThreads

@@ -2071,13 +2071,18 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     })
   }
 
-  function changesField(): Pick<ThreadState, "changes"> {
+  function changesField(): Pick<ThreadState, "changes" | "changesError"> {
     const now = changes.current()
     if (now === null) return {}
+    // Only next to `changes` (spec 5.3).
+    const failure = changes.failure()
+    const error = failure === null ? {} : { changesError: { ...failure } }
     // With no owner git, the app shows no git step (owner git spec 5.2).
-    if (now === "reading" || options.git !== undefined) return { changes: now }
+    if (now === "reading" || options.git !== undefined) {
+      return { changes: now, ...error }
+    }
     const { ahead: _ahead, head: _head, ...rest } = now
-    return { changes: rest }
+    return { changes: rest, ...error }
   }
 
   function commandsField(): Pick<ThreadState, "commands"> {

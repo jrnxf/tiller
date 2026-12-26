@@ -23,6 +23,7 @@
 // no read: `HEAD`, the index and the refs start one through watchers of the
 // git folders, which are outside the work tree in a linked worktree.
 import {
+  type ChangesError,
   PLACE_FILES_CAP,
   type PlaceChanges,
   type PlaceFile,
@@ -102,10 +103,13 @@ const BASE_REFS = [
   "refs/heads/master",
 ]
 
+/** The text of the timeout of a read. */
+const TOO_LONG = "The read of the changes took too long."
+
 /** A read that took longer than its limit. */
 export class ChangesTimeout extends Error {
   constructor() {
-    super("The read of the changes took too long.")
+    super(TOO_LONG)
   }
 }
 
@@ -267,9 +271,7 @@ function hookList(
     listed = gitOnce(cwd, HOOK_LIST, signal, undefined, env, names).then(
       (run) => {
         // 1: no hook key.
-        if (run.code !== 0 && run.code !== 1) {
-          throw new Error(`git config ended with code ${run.code}.`)
-        }
+        if (run.code !== 0 && run.code !== 1) ok(run, "config")
         return names.end()
       },
     )
@@ -280,7 +282,7 @@ function hookList(
 
 /**
  * One git call, with `SAFE_CONFIG` and the environment `env`. With `names`,
- * the stdout goes there and the stderr nowhere. With `bytes`, the stdout is
+ * the stdout goes there, not to `out`. With `bytes`, the stdout is
  * one char for each byte (latin1).
  */
 async function gitOnce(
@@ -300,7 +302,7 @@ async function gitOnce(
       signal,
       stdin: written ? "pipe" : (input ?? "ignore"),
       stdout: "pipe",
-      stderr: names === undefined ? "pipe" : "ignore",
+      stderr: "pipe",
       env,
     })
   let child: ReturnType<typeof start>
@@ -315,10 +317,12 @@ async function gitOnce(
     throw error
   }
   if (names !== undefined) {
+    // The stderr is read at once, so a long one never stops git.
+    const err = new Response(child.stderr).text()
     for await (const chunk of child.stdout) names.push(chunk)
-    const code = await child.exited
+    const [code, said] = await Promise.all([child.exited, err])
     if (signal.aborted) throw new ChangesTimeout()
-    return { code, out: "", err: "" }
+    return { code, out: "", err: said }
   }
   if (written && child.stdin !== undefined) {
     // Git can exit before it reads all of its input. The EPIPE is no crash.
@@ -338,18 +342,298 @@ async function gitOnce(
   return { code, out, err }
 }
 
+/** A git command that ended with a code that is not 0, and what git said. */
+export class GitFailed extends Error {
+  constructor(
+    readonly what: string,
+    readonly code: number,
+    /** The first line of git's message, uncut, or "" for none. */
+    readonly said: string,
+  ) {
+    super(`git ${what} ended with code ${code}.`)
+  }
+}
+
+/** The most characters of git's message that a failure keeps. */
+const SAID_CAP = 160
+
+/** A control character: git prints each byte of a path as it is. */
+// oxlint-disable-next-line no-control-regex -- the point is to drop them
+const CONTROL = /[\u0000-\u001f\u007f]/g
+
+/**
+ * The first `fatal:` or `error:` line of a git stderr, else its first line,
+ * with no prefix and no control character. Uncut, so a match sees all of it.
+ */
+export function gitSaid(err: string): string {
+  const lines = err
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+  const line =
+    lines.find((each) => /^(fatal|error): /.test(each)) ?? lines[0] ?? ""
+  return line.replace(/^(fatal|error): /, "").replace(CONTROL, " ")
+}
+
+/** Text cut to `SAID_CAP` characters. */
+function cut(text: string): string {
+  return text.length > SAID_CAP ? `${text.slice(0, SAID_CAP - 1)}…` : text
+}
+
+/**
+ * The most characters of git's message that a match reads. Far above
+ * `SAID_CAP`, so a normal line is read whole, and a long one cannot hold up
+ * the runner.
+ */
+const MATCH_CAP = 2048
+
+/** The words that stand for a path outside the folder. */
+const OUTSIDE = "a file outside the folder"
+
+/** A path outside the folder: absolute, in the home folder, or above. */
+function outside(path: string): boolean {
+  return outsideAt(path, 0, path.length) !== -1
+}
+
+/** A character that may be part of a file name before a "/" or "~". */
+const NAME = /[\w.+-]/
+
+/**
+ * Where a path outside the folder starts in `text` from `from` to `to`, or
+ * -1: a "/", "~", "../" or drive letter ("C:/") that does not follow a name
+ * character. So "in=/home/x", "file:///home/x", "x@/home/x" and
+ * "./../x" each hold one, and "src/a.ts" holds none.
+ */
+function outsideAt(text: string, from: number, to: number): number {
+  for (let at = from; at < to; at++) {
+    if (at > from && NAME.test(text.charAt(at - 1))) continue
+    const rest = text.slice(at, Math.min(to, at + 8))
+    if (/^(\.\/)*(\/|~|\.\.(\/|\\|$))|^[A-Za-z]:[/\\]/.test(rest)) return at
+  }
+  return -1
+}
+
+/**
+ * A path as the panel may show it: the last two parts of a path in the
+ * folder, and no part of a path outside it, which can name the owner's
+ * user folder.
+ */
+function shortPath(path: string): string {
+  if (outside(path)) return OUTSIDE
+  return path
+    .split("/")
+    .filter((part) => part !== "")
+    .slice(-2)
+    .join("/")
+}
+
+/** A path in a git message: where it is, and whether it was in quotes. */
+type PathAt = { start: number; end: number; path: string; quote: string }
+
+const SPACE = /\s/
+/** A character that may end a word before the path or follow a path. */
+const BEFORE = /[\s(=[:]/
+const AFTER = /[\s:,.;)\]]/
+const TRAIL = /[:,.;)\]]/
+
+/**
+ * The paths in a git message, in one pass. A quote opens only at the start
+ * or after a space, and closes only before a space, a stop or the end, so
+ * the apostrophe of "can't" pairs with nothing. A quote with no close is
+ * a word break. A path in quotes is one unit, spaces and all. A path
+ * outside the folder may start inside a word ("in=/home/x") and is never
+ * shown. Git prints a path with a space bare ("not a git repository:
+ * /Users/Jane Doe/repo/.git"), so a bare outside path runs to the next
+ * ": " (also one right after it), or, with no ": " after it, on over each
+ * space that a word with a "/" follows. Other bare words end at a space or
+ * a quote.
+ */
+function findPaths(said: string): PathAt[] {
+  const found: PathAt[] = []
+  // A quote with no close after one place has none after a later place.
+  const noClose = new Set<string>()
+  // The next ": " at or after a place, found once for each place it passes.
+  let colon = -2
+  const colonFrom = (from: number) => {
+    if (colon !== -1 && colon < from) colon = said.indexOf(": ", from)
+    return colon
+  }
+  let opensAt = 0
+  let at = 0
+  while (at < said.length) {
+    const char = said.charAt(at)
+    const opens = at === opensAt || BEFORE.test(said.charAt(at - 1))
+    if (!opens || SPACE.test(char) || BEFORE.test(char)) {
+      at++
+      continue
+    }
+    if (char === "'" || char === '"') {
+      let close = noClose.has(char) ? -1 : said.indexOf(char, at + 1)
+      while (
+        close !== -1 &&
+        close + 1 < said.length &&
+        !AFTER.test(said.charAt(close + 1))
+      ) {
+        close = said.indexOf(char, close + 1)
+      }
+      if (close === -1) {
+        noClose.add(char)
+        at++
+        opensAt = at
+        continue
+      }
+      const inner = said.slice(at + 1, close)
+      if (inner.includes("/") || outside(inner)) {
+        found.push({ start: at, end: close + 1, path: inner, quote: char })
+      }
+      at = close + 1
+      continue
+    }
+    let end = at
+    while (
+      end < said.length &&
+      !SPACE.test(said.charAt(end)) &&
+      said.charAt(end) !== "'" &&
+      said.charAt(end) !== '"'
+    ) {
+      end++
+    }
+    const start = outsideAt(said, at, end)
+    if (start !== -1) {
+      const stop = colonFrom(start)
+      if (stop !== -1) {
+        end = stop
+      } else {
+        end = start
+        for (;;) {
+          while (end < said.length && !SPACE.test(said.charAt(end))) end++
+          let next = end
+          while (next < said.length && SPACE.test(said.charAt(next))) next++
+          let word = next
+          while (word < said.length && !SPACE.test(said.charAt(word))) word++
+          if (next === end || !said.slice(next, word).includes("/")) break
+          end = word
+        }
+      }
+      while (end > start && TRAIL.test(said.charAt(end - 1))) end--
+      found.push({ start, end, path: said.slice(start, end), quote: "" })
+      at = Math.max(end, at + 1)
+      continue
+    }
+    while (end > at && TRAIL.test(said.charAt(end - 1))) end--
+    const word = said.slice(at, end)
+    if (word.includes("/")) {
+      found.push({ start: at, end, path: word, quote: "" })
+    }
+    at = Math.max(end, at + 1)
+  }
+  return found
+}
+
+/** A git message with each path cut by `shortPath`. */
+function shortPaths(said: string): string {
+  let out = ""
+  let from = 0
+  for (const each of findPaths(said)) {
+    const short = shortPath(each.path)
+    out += said.slice(from, each.start)
+    out += short === OUTSIDE ? short : `${each.quote}${short}${each.quote}`
+    from = each.end
+  }
+  return out + said.slice(from)
+}
+
+/** The scope of a git config file, as the panel names it. */
+function configScope(path: string): string {
+  if (/(^|\/)\.git\/(config|config\.worktree)$/.test(path)) {
+    return "the git config of this repo"
+  }
+  if (path.startsWith("/etc/") || path.endsWith("/etc/gitconfig")) {
+    return "the system git config"
+  }
+  if (/(^|\/)\.gitconfig$|(^|\/)git\/config$/.test(path)) {
+    return "the global git config"
+  }
+  const short = shortPath(path)
+  return short === OUTSIDE
+    ? "a git config file outside the folder"
+    : `the git config file ${short}`
+}
+
 /** Throws when a git command ended with a code that is not 0. */
-function ok(run: { code: number; out: string }, what: string): string {
+function ok(
+  run: { code: number; out: string; err?: string },
+  what: string,
+): string {
   if (run.code !== 0)
-    throw new Error(`git ${what} ended with code ${run.code}.`)
+    throw new GitFailed(what, run.code, gitSaid(run.err ?? ""))
   return run.out
+}
+
+/**
+ * The known refusals of git, as plain text, or null for another message.
+ * Each pattern matches the text of git 2.54.0.
+ */
+function knownRefusal(said: string): string | null {
+  const config = /^bad config line (\d+) in (file|blob) (.+)$/.exec(said)
+  if (config !== null) {
+    const where =
+      config[2] === "blob" ? "a git config blob" : configScope(config[3] ?? "")
+    return `Git cannot read line ${config[1]} of ${where}.`
+  }
+  if (/index file (smaller than expected|corrupt)|bad index file/.test(said)) {
+    return "The git index of this folder is damaged."
+  }
+  if (said.includes("detected dubious ownership")) {
+    return "Git does not trust this folder, because another user owns it."
+  }
+  if (said.endsWith("Permission denied")) {
+    // The last path is the one git could not open ("can't read refs/x
+    // from '<path>'").
+    const file = findPaths(said).at(-1)?.path
+    if (file === undefined) return "Git may not open a file it needs."
+    const short = shortPath(file)
+    return short === OUTSIDE
+      ? `Git may not open ${OUTSIDE}.`
+      : `Git may not open ${short}, a file it needs.`
+  }
+  return null
+}
+
+/**
+ * Why a read of the changes failed, as one plain sentence for the panel
+ * (thread protocol spec 5.3): a known git refusal in plain words, else a
+ * short raw cause. Never a stack.
+ */
+export function readFailure(error: unknown): string {
+  if (error instanceof ChangesTimeout) return TOO_LONG
+  if (error instanceof GitFailed) {
+    const said = error.said.slice(0, MATCH_CAP)
+    const known = knownRefusal(said)
+    if (known !== null) return known
+    return said === ""
+      ? error.message
+      : cut(`git ${error.what} failed: ${shortPaths(said)}`)
+  }
+  // A file of the runner's own work, such as its copy of the index.
+  if (error instanceof Error && "code" in error && "path" in error) {
+    if (error.code === "EACCES" || error.code === "EPERM") {
+      return `The runner may not read ${shortPath(String(error.path))}.`
+    }
+  }
+  if (error instanceof Error) {
+    const first = error.message.split("\n")[0]?.trim().slice(0, MATCH_CAP)
+    if (first !== undefined && first !== "") return cut(shortPaths(first))
+  }
+  return "The read of the changes failed."
 }
 
 /** The keys of a filter driver that turn it off. */
 const FILTER_OFF = { clean: "", smudge: "", process: "", required: "false" }
 
-const DRIVER_NOT_UTF8 =
-  "A filter driver name in the git config of this folder is not UTF-8."
+// Every scope of the config counts (`noFilters` reads it with no scope
+// option), so the text names no folder.
+const DRIVER_NOT_UTF8 = "A filter driver name in the git config is not UTF-8."
 
 /** A config key of a filter driver, with the name of the driver and the key. */
 const DRIVER_KEY = /^filter\.(.*)\.(clean|smudge|process|required)$/s
@@ -1799,6 +2083,11 @@ export type ChangesWatch = {
    * read yet, and null for no folder and no git.
    */
   current(): PlaceChanges | "reading" | null
+  /**
+   * Why the last read failed, while no read since has succeeded, with the
+   * time of the next safety read. Null after a successful read.
+   */
+  failure(): ChangesError | null
   /** A reader opened the stream: a read now. The first starts the watchers. */
   open(): void
   /**
@@ -1877,6 +2166,10 @@ export function makeChangesWatch(options: {
       readChanges(folder, { limitMs: timing.limitMs, memo }))
   let memo = newChangesMemo()
   let current: PlaceChanges | null = null
+  /** Why the last read failed, or null when it succeeded. */
+  let failed: string | null = null
+  /** The failure as the frame carries it, set once the next read is timed. */
+  let failure: ChangesError | null = null
   /** A read landed since the first reader opened the stream. */
   let landed = false
   let shown = ""
@@ -1893,6 +2186,12 @@ export function makeChangesWatch(options: {
   let safetyMs = timing.safetyMs
   /** A read was asked for, by other than the safety timer, since one began. */
   let stirred = false
+  /**
+   * A read failed in a way the frame does not say yet: the first failure, a
+   * new reason, or a safety read. A read that a file event or a tool asked
+   * for, and that fails for the same reason, keeps the frame and the timer.
+   */
+  let failNews = false
   let toolTimer: ReturnType<typeof setTimeout> | null = null
   let lastToolRead = Number.NEGATIVE_INFINITY
   // The paths that changed since the last read, for the ignore check.
@@ -1923,26 +2222,44 @@ export function makeChangesWatch(options: {
       next = await read(folder, memo)
     } catch (error) {
       if (!active() || own !== generation) return
-      if (error instanceof ChangesTimeout) {
+      // Keep the last list, or "reading" until the first successful read,
+      // and say why (spec 5.3). `request` sends it with the next read time.
+      failed = readFailure(error)
+      // Only news sends a frame, and a failed safety read (a timeout too)
+      // doubles the next wait. So a repo that git refuses for good sends a
+      // frame at most once a minute, also while an agent writes files. One
+      // pass of the read loop counts once: a pass that a stir adds is no
+      // news (`failure` is set only when the loop ends).
+      if (
+        !failNews &&
+        (!asked || failure === null || failure.reason !== failed)
+      ) {
+        failNews = true
         safetyMs = Math.min(safetyMs * 2, timing.safetyMaxMs)
       }
-      // Keep the last list, or "reading" until the first successful read.
       return
     }
     if (!active() || own !== generation) return
+    failed = null
+    failNews = false
+    // The panel shows the failure until a read succeeds, so a read that
+    // finds the same list still sends the frame that clears it.
+    const cleared = failure !== null
+    failure = null
     const text = JSON.stringify(next)
     const same = landed && text === shown
     // The watchers see each change but a lost event, so a quiet tree needs
     // the safety read less and less often. A lost event then shows within
     // `safetyMaxMs`, and within `safetyMs` once anything else stirs.
+    // The first good read after a failed one resets the wait.
     safetyMs =
-      same && !asked
+      same && !asked && !cleared
         ? Math.min(safetyMs * 2, timing.safetyMaxMs)
         : timing.safetyMs
     // A repo where the look found none (a `git init` in a folder above, or
     // one that the folder watcher missed): start its watchers.
     if (next !== null && !repoWatched) lookForRepo()
-    if (same) return
+    if (same && !cleared) return
     landed = true
     current = next
     shown = text
@@ -1966,6 +2283,8 @@ export function makeChangesWatch(options: {
       } while (again && active())
     })().finally(() => {
       reading = null
+      const news = failNews
+      failNews = false
       // Only a completed read knows the delay for the next safety check.
       if (
         active() &&
@@ -1974,7 +2293,17 @@ export function makeChangesWatch(options: {
         // a repo is found, a read that failed still gets the safety read.
         (!landed || current !== null || repoWatched)
       ) {
-        safety = setTimeout(() => request(true), safetyMs)
+        if (failed !== null && failure !== null && !news) {
+          // The same failure as the frame says: keep its read time.
+          const left = Math.max(0, failure.retryAt - Date.now())
+          safety = setTimeout(() => request(true), left)
+        } else {
+          safety = setTimeout(() => request(true), safetyMs)
+          if (failed !== null) {
+            failure = { reason: failed, retryAt: Date.now() + safetyMs }
+            options.changed()
+          }
+        }
         safety.unref()
       }
     })
@@ -2011,6 +2340,9 @@ export function makeChangesWatch(options: {
       .then(() => dropChangesMemo(old))
     memo = newChangesMemo()
     current = null
+    failed = null
+    failure = null
+    failNews = false
     landed = false
     shown = ""
     if (closed) watchersClosed(readAgain)
@@ -2308,6 +2640,7 @@ export function makeChangesWatch(options: {
       if (landed || stopped) return current
       return options.folder() === undefined ? null : "reading"
     },
+    failure: () => failure,
     open() {
       if (stopped) return
       readers++
