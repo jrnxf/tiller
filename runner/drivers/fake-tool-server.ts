@@ -21,7 +21,7 @@ export function startFakeToolServer() {
   const lines: string[] = []
   const server = startToolServer({
     registry,
-    tools: { thread: [whoami], pr: [], chat: [] },
+    tools: { thread: [whoami], pr: [], chat: [], automations: [] },
     log: (line) => lines.push(line),
   })
   // The tool reads only the caller, so the rest of the runner stays out.

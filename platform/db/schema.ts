@@ -1052,6 +1052,7 @@ export const automationRuns = pgTable("automation_runs", {
   endedAt: timestamp("ended_at", { withTimezone: true, mode: "date" }),
   lateMs: bigint("late_ms", { mode: "number" }),
   waitedMs: bigint("waited_ms", { mode: "number" }),
+  waitsSince: timestamp("waits_since", { withTimezone: true, mode: "date" }),
   thread: uuid("thread"),
   command: uuid("command"),
   by: text("by").default("trigger").notNull(),

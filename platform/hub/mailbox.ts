@@ -22,7 +22,8 @@
 // The service sends commands of its own too, for the runs of automations
 // (automations spec 5.4): `storeFromService`, and `storeFromServiceIn` in the
 // transaction of a fire. They wait in the same list, under the same order
-// and cap, with no device.
+// and cap, with no device. `pass` checks the mode of each one again before
+// it goes out (automations spec 5.9).
 //
 // No log line holds the text of a command.
 
@@ -41,6 +42,7 @@ import {
   waitingFor,
 } from "@jrnxf/tiller/chat/protocol"
 
+import { sendRefusal } from "../automations/send-check"
 import {
   lockLineCredential,
   lockRunner,
@@ -373,8 +375,8 @@ export function createHubMailbox(options: HubMailboxOptions): HubMailbox {
   /**
    * Sends each waiting command of the runner, in order, while its line is
    * ready. A command that the runner does not know waits for the line of a
-   * newer version of it. `page` is called after `OPEN_SEND_PAGE` sends, or
-   * at the end.
+   * newer version of it. A run in a mode that is too wide now is refused.
+   * `page` is called after `OPEN_SEND_PAGE` sends, or at the end.
    */
   async function pass(runner: string, page?: () => void): Promise<void> {
     let count = 0
@@ -386,6 +388,17 @@ export function createHubMailbox(options: HubMailboxOptions): HubMailbox {
         if (next.length === 0) return
         for (const command of next) {
           if (closing || !line.isReady(runner)) return
+          // The owner can have narrowed the default mode while it waited.
+          const reason = await sendRefusal(db, command, next)
+          if (reason !== null) {
+            const receipt: Receipt = {
+              command: command.id,
+              state: "refused",
+              reason,
+            }
+            publish(await moveMailboxRows(db, { type: "receipt", receipt }))
+            continue
+          }
           const moved = await moveMailboxRows(db, {
             type: "send",
             command: command.id,

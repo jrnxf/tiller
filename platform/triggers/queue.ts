@@ -51,9 +51,11 @@ import {
 } from "../tickets/dispatch"
 import { proposeSpec } from "../tickets/watch"
 import {
+  AUTOMATION_ASK_TASK,
   AUTOMATION_EXPIRE_TASK,
   AUTOMATION_TASK,
   handleAutomation,
+  handleAutomationAsk,
   handleAutomationExpire,
   type AutomationDeps,
 } from "./automation"
@@ -110,7 +112,10 @@ export type TriggerOptions = {
    */
   pullReader?: PullReader
   /** The act, the limits and the mailbox listener of automations. */
-  automations?: Pick<AutomationDeps, "act" | "limits" | "onMailboxChange">
+  automations?: Pick<
+    AutomationDeps,
+    "act" | "limits" | "onMailboxChange" | "isWatched"
+  >
   /** The push channel of reminders. Undefined when push is not set up. */
   channel?: NotificationChannel
   log?: (message: string) => void
@@ -287,6 +292,12 @@ export async function startTriggers(
               channel: options.channel,
               log,
             },
+            payload,
+          )
+        },
+        [AUTOMATION_ASK_TASK]: async (payload) => {
+          await handleAutomationAsk(
+            { ...options.automations, db, channel: options.channel, log },
             payload,
           )
         },

@@ -501,8 +501,11 @@ export async function readCommandMessage(
     : { turn: row.turn, at: row.at }
 }
 
-/** The entries of a turn that say how it ended (`foldTurn`), in order. */
-export async function readTurnEnd(
+/**
+ * The entries of a turn that say how it ended (`foldTurn`), and what it asked
+ * the owner, in order.
+ */
+export async function readTurnFacts(
   tx: Orm,
   thread: string,
   turn: string,
@@ -516,7 +519,10 @@ export async function readTurnEnd(
           eq(threadEntries.threadId, thread),
           eq(threadEntries.turn, turn),
           inArray(threadEntries.type, [
+            "approval",
             "approval.update",
+            "question",
+            "question.update",
             "rate_limit.sample",
             "result",
             "run.cancel",

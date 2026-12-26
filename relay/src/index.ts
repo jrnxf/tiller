@@ -26,7 +26,7 @@ export type Env = {
   [secret: `WEBHOOK_SECRET_${string}`]: string | undefined
 }
 
-const routePrefix = "/agents/"
+const routePrefix = "/tiller/"
 // The limits of the route of the service (V1 5.9).
 const maxBodyBytes = 64 * 1024
 const maxDeliveryIdLength = 200

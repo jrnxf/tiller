@@ -36,7 +36,7 @@ import {
 } from "../../queue/types"
 import { findRepository } from "../../repositories/git-config"
 import { covers, realFolder } from "../../repositories/path"
-import { TOOL_SERVERS } from "../../tools/tool"
+import { servedTools } from "../../tools/tool"
 import { endProcessGroup } from "../claude/process"
 import {
   approvalAsk,
@@ -363,9 +363,9 @@ function mcpConfig(
     default_tools_approval_mode: "approve",
   })
   return Object.fromEntries(
-    TOOL_SERVERS.map((name) => [
+    servedTools(tools).map(({ name, url }) => [
       `mcp_servers.${codexServerName(name)}`,
-      server(tools.urls[name]),
+      server(url),
     ]),
   )
 }

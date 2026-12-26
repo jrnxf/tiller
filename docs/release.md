@@ -40,7 +40,7 @@ Run these steps in order before each release of the app. A merge to `main` deplo
 
 ## After the merge
 
-6. Wait for the Check workflow on the merge commit. It must pass. If the release changes `relay/`, check that the Cloudflare build of `agents-relay` passed.
+6. Wait for the Check workflow on the merge commit. It must pass. If the release changes `relay/`, check that the Cloudflare build of `tiller-relay` passed.
 7. In a project that runs on a host, update `@jrnxf/tiller` to the merge commit and deploy it. The deploy must run `tiller sandbox ensure` as the account of the service after the install and before the restart (step 5 of "The sandbox" in `docs/host.md`). It builds the sandbox image when the version of the Agent SDK or a file of `sandbox/` changed, and pulls a new proxy image, and does nothing otherwise. A run of an agent with a workspace fails at its start when the image does not fit the service. Open the UI on the host. Check that the Agents list shows and that no run is stuck.
 
 ## A change of the Agent SDK, of Bun or of the browser

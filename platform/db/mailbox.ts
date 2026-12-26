@@ -367,7 +367,8 @@ async function write(
         await run(
           tx
             .update(mailboxCommands)
-            .set({ state: "waiting", sentAt: null })
+            // `sent_at` stays: the runner can have the command.
+            .set({ state: "waiting" })
             .where(where),
         )
         return true

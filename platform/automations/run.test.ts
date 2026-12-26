@@ -15,9 +15,13 @@ import { afterAll, beforeAll, expect, test } from "bun:test"
 import { runMigrations } from "graphile-worker"
 import { join } from "node:path"
 
+import { repairAutomationJobs } from "../db/automation-runs"
+import { changeAutomationSettings } from "../db/automation-settings"
 import {
+  deleteAutomation,
   getAutomation,
   makeAutomation,
+  restoreAutomation,
   type NewAutomation,
 } from "../db/automations"
 import { readMailbox } from "../db/mailbox"
@@ -32,7 +36,7 @@ import {
 import { createLineServer, LINE_PATH, type LineServer } from "../hub/line"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
-import { handleAutomation } from "../triggers/automation"
+import { handleAutomation, handleAutomationAsk } from "../triggers/automation"
 import { startRunTracker, type RunTracker } from "./track"
 import { loadConfig } from "@/platform/config"
 import { loadRegistry } from "@/platform/registry"
@@ -122,17 +126,21 @@ async function setUp(options: { features?: string[] } = {}) {
   const { features = Object.values(RUNNER_FEATURES) } = options
   const runner = `mac-${crypto.randomUUID()}`
   const credential = await signIn(db, { runner })
-  const line: FakeLineRunner = await connectFakeRunner(url, {
-    authorization: credential.authorization,
-    hello: {
-      type: "hello",
-      version: PROTOCOL_VERSION,
-      runner,
-      name: "Work Mac",
-      features,
-    },
-  })
-  await line.next("welcome")
+  const connect = async (): Promise<FakeLineRunner> => {
+    const opened = await connectFakeRunner(url, {
+      authorization: credential.authorization,
+      hello: {
+        type: "hello",
+        version: PROTOCOL_VERSION,
+        runner,
+        name: "Work Mac",
+        features,
+      },
+    })
+    await opened.next("welcome")
+    return opened
+  }
+  let line = await connect()
   const input: NewAutomation = {
     kind: "run",
     name: "Check the deploy",
@@ -194,13 +202,28 @@ async function setUp(options: { features?: string[] } = {}) {
       started_at: Date | null
       late_ms: string | null
       thread: string | null
+      waits_since: Date | null
+      waited_ms: string | null
     }>("SELECT * FROM automation_runs WHERE id = $1", [run])
     return row
   }
 
   return {
     id,
-    line,
+    get line() {
+      return line
+    },
+    /** Closes the line. The Mac is away until `wake`. */
+    async sleep(): Promise<void> {
+      line.close()
+      await until(async () => {
+        const held = await readMailbox(db, runner)
+        return !hub.isOpen(runner) && held.every((h) => h.state !== "sent")
+      }, "the line closes")
+    },
+    async wake(): Promise<void> {
+      line = await connect()
+    },
     runner,
     threads,
     read,
@@ -254,15 +277,15 @@ async function setUp(options: { features?: string[] } = {}) {
     /** Writes the message of a command and `events` to the log of its thread. */
     async write(
       sent: Sent,
-      events: readonly { turn: string; event: Event }[],
+      events: readonly { turn: string; event: Event; at?: number }[],
       change: Partial<ThreadSummary> = {},
     ): Promise<void> {
       const thread = threadOf(sent)
       const { log, summary } = thread
       const held = summary.seq
-      for (const { turn, event } of events) {
+      for (const { turn, event, at = Date.now() } of events) {
         const seq = log.entries.length + 1
-        log.entries.push({ seq, at: Date.now(), turn, event })
+        log.entries.push({ seq, at, turn, event })
       }
       Object.assign(summary, change, { seq: log.entries.length })
       await copy(thread, held)
@@ -488,4 +511,291 @@ test("a failed run shows as ran", async () => {
   })
   expect(await readMailbox(db, mac.runner)).toEqual([])
   mac.line.close()
+})
+
+const approval = (id: string): Event => ({
+  type: "approval",
+  id,
+  step: null,
+  toolName: "Bash",
+  toolUseId: id,
+  input: { command: "git push" },
+  reason: null,
+  question: "Claude wants to run git push.",
+  effect: "",
+  fields: [],
+  body: null,
+  calls: 1,
+  state: "pending",
+})
+const approved = (id: string): Event => ({
+  type: "approval.update",
+  id,
+  state: "approved",
+  note: null,
+})
+const question = (id: string): Event => ({
+  type: "question",
+  id,
+  step: null,
+  toolUseId: id,
+  questions: [
+    {
+      question: "Which branch?",
+      header: "Branch",
+      options: [],
+      multiSelect: false,
+    },
+  ],
+  state: "pending",
+})
+const skipped = (id: string): Event => ({
+  type: "question.update",
+  id,
+  state: "skipped",
+  answers: null,
+})
+
+const HOUR = 3_600_000
+
+/** The job that tells the owner again of the ask of a run. */
+async function askJob(run: string) {
+  const [job] = await db.query<{ run_at: Date }>(
+    "SELECT run_at FROM graphile_worker.jobs WHERE key = $1",
+    [`automation-ask:${run}`],
+  )
+  return job?.run_at.getTime() ?? null
+}
+
+// Bug: a run that asks shows as a run that works, so nobody knows that it
+// waits, and a due time starts a second run beside it.
+test("an automation starts a second run while its first waits on the owner", async () => {
+  const mac = await setUp()
+  const run = await mac.fire()
+  const create = await mac.take(run)
+  const asked = Date.now()
+  await mac.write(create, [
+    { turn: "t1", event: message(create) },
+    { turn: "t1", event: approval("a1"), at: asked },
+  ])
+  expect(await mac.ended(run)).toMatchObject({
+    outcome: "waits",
+    detail: "Claude wants to run git push.",
+    waits_since: new Date(asked),
+  })
+  const second = await mac.fire()
+  expect(await mac.read(second)).toBeUndefined()
+  const rows = await db.query(
+    "SELECT outcome, reason FROM automation_runs WHERE automation_id = $1 AND id <> $2",
+    [mac.id, run],
+  )
+  expect(rows).toEqual([{ outcome: "skipped", reason: "waits_on_you" }])
+  expect(await readMailbox(db, mac.runner)).toEqual([])
+  mac.line.close()
+})
+
+// Bug: the run waits for ever after its answer, or it counts only its last
+// wait, or it counts the time that two asks share twice.
+test("an answered ask keeps the automation at Waits on you", async () => {
+  const mac = await setUp()
+  const run = await mac.fire()
+  const create = await mac.take(run)
+  const start = Date.now()
+  const at = (minutes: number) => start + minutes * 60_000
+  await mac.write(create, [
+    { turn: "t1", event: message(create) },
+    { turn: "t1", event: question("q0"), at: at(0) },
+    { turn: "t1", event: approval("a1"), at: at(0) },
+    { turn: "t1", event: approval("a2"), at: at(4) },
+  ])
+  await mac.ended(run)
+  // Two asks came in one millisecond, and the first one has its answer.
+  await mac.write(create, [{ turn: "t1", event: skipped("q0"), at: at(1) }])
+  await until(
+    async () =>
+      (await mac.read(run))?.detail === "Claude wants to run git push.",
+    "the words of the open ask show",
+  )
+  // The first answer leaves the second ask, which came later.
+  await mac.write(create, [{ turn: "t1", event: approved("a1"), at: at(6) }])
+  await until(
+    async () => (await mac.read(run))?.waits_since?.getTime() === at(4),
+    "the second ask shows",
+  )
+  await mac.write(create, [{ turn: "t1", event: approved("a2"), at: at(10) }])
+  const works = await until(async () => {
+    const row = await mac.read(run)
+    return row?.outcome === null ? row : null
+  }, "the run works again")
+  expect(works).toMatchObject({ detail: null, waits_since: null })
+  expect(await askJob(run)).toBeNull()
+
+  await mac.write(create, [{ turn: "t1", event: question("q1"), at: at(30) }])
+  expect(await mac.ended(run)).toMatchObject({
+    outcome: "waits",
+    detail: "Which branch?",
+    waited_ms: String(10 * 60_000),
+  })
+  await mac.write(create, [
+    { turn: "t1", event: skipped("q1"), at: at(35) },
+    { turn: "t1", event: result(), at: at(40) },
+  ])
+  const end = await until(async () => {
+    const row = await mac.read(run)
+    return row?.outcome === "ran" ? row : null
+  }, "the run ends")
+  expect(end).toMatchObject({
+    waits_since: null,
+    waited_ms: String(15 * 60_000),
+  })
+  mac.line.close()
+})
+
+// Bug: a push lives 24h, so an ask that stays open goes silent. A retry of
+// the job, a deleted automation or a second ask must send no extra one.
+test("an ask that waits for three days sends one push", async () => {
+  const mac = await setUp()
+  const run = await mac.fire()
+  const create = await mac.take(run)
+  const asked = Date.now()
+  const after = (hours: number) => asked + hours * HOUR
+  await mac.write(create, [
+    { turn: "t1", event: message(create) },
+    { turn: "t1", event: approval("a1"), at: asked },
+  ])
+  await mac.ended(run)
+  expect(await askJob(run)).toBe(after(24))
+
+  const pushes: { title: string; body: string; url: string }[] = []
+  const tell = (hours: number) =>
+    handleAutomationAsk(
+      {
+        db,
+        log: console.error,
+        now: () => new Date(after(hours)),
+        channel: {
+          name: "test",
+          send: async (push) => void pushes.push(push),
+        },
+      },
+      { id: mac.id, run },
+    )
+  // The Mac was away, so the first push went out 15h after the ask.
+  await db.query(
+    "INSERT INTO thread_push_claims (thread_id, key, at) VALUES ($1, 'a1', $2)",
+    [create.thread, new Date(after(15))],
+  )
+  await tell(24)
+  expect(pushes).toEqual([])
+  expect(await askJob(run)).toBe(after(39))
+  await tell(39)
+  expect(await askJob(run)).toBe(after(63))
+  await tell(63)
+  // A job that comes again, as after an answer to another ask, sends none.
+  await tell(64)
+  expect(await askJob(run)).toBe(after(87))
+  expect(pushes).toEqual(
+    ["1d", "2d"].map((waited) => ({
+      title: "Check the deploy",
+      body: `Still waits on you after ${waited}. Wants to Bash.`,
+      url: expect.stringContaining(create.thread),
+    })),
+  )
+
+  await deleteAutomation(db, mac.id)
+  expect(await askJob(run)).toBeNull()
+  await tell(87)
+  expect(pushes).toHaveLength(2)
+  await restoreAutomation(db, mac.id, { now: new Date(after(90)) })
+  expect(await askJob(run)).toBe(after(114))
+
+  // Each try of the job failed, so the queue gave up.
+  await db.query(
+    "UPDATE graphile_worker._private_jobs SET attempts = max_attempts WHERE key = $1",
+    [`automation-ask:${run}`],
+  )
+  await repairAutomationJobs(db)
+  expect(await askJob(run)).toBe(after(24))
+
+  // A new ask has its own 24h.
+  await mac.write(create, [
+    { turn: "t1", event: approved("a1"), at: after(91) },
+    { turn: "t1", event: approval("a2"), at: after(92) },
+  ])
+  await until(async () => (await askJob(run)) === after(116), "the new ask")
+  await mac.write(create, [
+    { turn: "t1", event: approved("a2"), at: after(93) },
+    { turn: "t1", event: result(), at: after(94) },
+  ])
+  await until(async () => (await askJob(run)) === null, "the job ends")
+  mac.line.close()
+})
+
+// Bug: the owner narrows the default mode while the command waits for the
+// Mac, and the run still starts in the wider mode.
+test("a run that waits for the Mac starts in a mode that the owner took back", async () => {
+  const mac = await setUp()
+  const narrow = (mode: string | null) =>
+    changeAutomationSettings(db, { modes: { claude: mode } })
+  const sent = (run: string) =>
+    mac.line.received.some(
+      (frame) => frame.type === "command" && frame.command.id === run,
+    )
+  try {
+    await mac.sleep()
+    const held = await mac.fire()
+    await narrow("plan")
+    await mac.wake()
+    expect(await mac.ended(held)).toMatchObject({
+      outcome: "failed",
+      reason: "mode_too_wide",
+      detail: expect.stringContaining('wider than your default mode "plan"'),
+      started_at: null,
+    })
+    expect(sent(held)).toBe(false)
+    expect(await readMailbox(db, mac.runner)).toEqual([])
+
+    // A command that a lost line sends again is checked again. The Mac took
+    // this one, so the run goes on, and no second one can start.
+    await narrow(null)
+    const taken = await mac.fire()
+    const { command } = await mac.line.next(
+      "command",
+      (frame) => frame.command.id === taken,
+    )
+    const create = command as Sent
+    await mac.sleep()
+    await narrow("plan")
+    await mac.wake()
+    await until(
+      async () => (await readMailbox(db, mac.runner))[0]?.state === "refused",
+      "the hub refuses the command",
+    )
+    expect(sent(taken)).toBe(false)
+    expect((await mac.read(taken))?.outcome).toBeNull()
+    await mac.write(create, [{ turn: "t1", event: message(create) }])
+    await until(
+      async () => (await mac.read(taken))?.started_at,
+      "the run starts",
+    )
+    expect(await readMailbox(db, mac.runner)).toEqual([])
+    await mac.write(create, [{ turn: "t1", event: result() }], {
+      archived: true,
+    })
+    expect(await mac.ended(taken)).toMatchObject({ outcome: "ran" })
+
+    // The thread of a run that is refused stays in the archive.
+    await narrow(null)
+    await mac.sleep()
+    const next = await mac.fire()
+    expect(await readMailbox(db, mac.runner)).toHaveLength(2)
+    await narrow("plan")
+    await mac.wake()
+    expect(await mac.ended(next)).toMatchObject({ reason: "mode_too_wide" })
+    expect(mac.line.received.some(({ type }) => type === "command")).toBe(false)
+    expect(await readMailbox(db, mac.runner)).toEqual([])
+  } finally {
+    await narrow(null)
+    mac.line.close()
+  }
 })

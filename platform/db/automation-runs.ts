@@ -17,8 +17,8 @@ import {
 } from "drizzle-orm"
 import { randomUUID } from "node:crypto"
 
+import { addJob, removeJob, syncAskJobsIn } from "./automation-jobs"
 import {
-  AUTOMATION_MAX_ATTEMPTS,
   AUTOMATION_TASK,
   syncJob,
   toRecord,
@@ -36,9 +36,6 @@ import {
 } from "./schema"
 
 import type { Refusal } from "@jrnxf/tiller/chat/protocol"
-
-/** The task of the queue that takes back a command that waited too long. */
-export const AUTOMATION_EXPIRE_TASK = "automation-expire"
 
 /** Why a due time started no run. The words of each one are in the UI. */
 export type AutomationPassReason =
@@ -60,7 +57,7 @@ export type AutomationRunBy = "trigger" | "owner"
 
 export type AutomationRunRow = typeof automationRuns.$inferSelect
 
-type Outcome = "ran" | "failed" | "skipped" | "missed"
+type Outcome = "ran" | "failed" | "skipped" | "missed" | "waits"
 
 /** The payload of the job of a "Run now". */
 export type RunNowJob = {
@@ -74,34 +71,21 @@ export type RunNowJob = {
 
 const DETAIL_MAX = 200
 
-// One line. A text column refuses U+0000.
-function detailOf(text: string | undefined): string | null {
-  const line = text?.replaceAll("\u0000", "").replace(/\s+/g, " ").trim()
-  return line ? line.slice(0, DETAIL_MAX) : null
+/**
+ * The one line of the history, as the text column gives it back: the column
+ * refuses U+0000 and changes half of an emoji, so the cut is by code point.
+ */
+export function detailOf(text: string | undefined): string | null {
+  const line = text
+    ?.replaceAll("\u0000", "")
+    .replace(/\p{Surrogate}/gu, "\uFFFD")
+    .replace(/\s+/g, " ")
+    .trim()
+  return line ? Array.from(line).slice(0, DETAIL_MAX).join("") : null
 }
 
 /** The end of a row: its last due time. */
 const lastDue = sql`coalesce(${automationRuns.dueTo}, ${automationRuns.dueAt})`
-
-async function addJob(
-  tx: Orm,
-  task: string,
-  payload: object,
-  runAt: Date,
-  key: string,
-): Promise<void> {
-  await run(
-    tx.execute(
-      sql`SELECT graphile_worker.add_job(
-        ${task},
-        ${JSON.stringify(payload)}::json,
-        run_at := ${runAt.toISOString()}::timestamptz,
-        max_attempts := ${AUTOMATION_MAX_ATTEMPTS}::int,
-        job_key := ${key}
-      )`,
-    ),
-  )
-}
 
 const runNowKey = (runId: string) => `automation-now:${runId}`
 
@@ -134,19 +118,7 @@ export async function runAutomationNow(
  * never runs it again, also when the service stops before the job ends.
  */
 export async function endRunNowJobIn(tx: Orm, runId: string): Promise<void> {
-  await run(
-    tx.execute(sql`SELECT graphile_worker.remove_job(${runNowKey(runId)})`),
-  )
-}
-
-/** Adds the job that takes back the command of a run at `at`. */
-export async function addExpireJobIn(
-  tx: Orm,
-  target: { id: string; run: string },
-  at: Date,
-): Promise<void> {
-  const key = `automation-expire:${target.run}`
-  await addJob(tx, AUTOMATION_EXPIRE_TASK, target, at, key)
+  await removeJob(tx, runNowKey(runId))
 }
 
 /** An automation, a deleted one too, locked until the transaction ends. */
@@ -212,6 +184,14 @@ export async function readOpenRunIn(
   return row ?? null
 }
 
+/** The command of a run in the mailbox. */
+export type HeldRunCommand = {
+  runner: string
+  refusal: Refusal | null
+  /** The hub sent it at least once, also when it waits again since. */
+  sent: boolean
+}
+
 /**
  * The command of a run in the mailbox, read in the transaction of the fire,
  * with the refusal when it has one. Null when the mailbox does not hold it.
@@ -219,20 +199,21 @@ export async function readOpenRunIn(
 export async function readCommandIn(
   tx: Orm,
   command: string,
-): Promise<{ runner: string; refusal: Refusal | null } | null> {
+): Promise<HeldRunCommand | null> {
   const [row] = await run(
     tx
       .select({
         runner: mailboxCommands.runnerId,
         state: mailboxCommands.state,
         reason: mailboxCommands.reason,
+        sentAt: mailboxCommands.sentAt,
       })
       .from(mailboxCommands)
       .where(eq(mailboxCommands.id, command)),
   )
   if (row === undefined) return null
   const refusal = row.state === "refused" ? (row.reason as Refusal) : null
-  return { runner: row.runner, refusal }
+  return { runner: row.runner, refusal, sent: row.sentAt !== null }
 }
 
 /**
@@ -261,6 +242,35 @@ export async function repairAutomationJobs(db: Db): Promise<void> {
       const tx = ormOf(client)
       const automation = await lockAutomationIn(tx, id)
       if (automation !== null) await syncJob(tx, automation)
+    })
+  }
+  // The same for the next push of an open ask.
+  const silent = await run(
+    db.orm
+      .select({ id: automations.id })
+      .from(automations)
+      .where(
+        and(
+          isNull(automations.deletedAt),
+          sql`EXISTS (
+            SELECT 1 FROM ${automationRuns} AS waiting
+            WHERE waiting.automation_id = ${automations.id}
+              AND waiting.outcome = 'waits'
+              AND NOT EXISTS (
+                SELECT 1 FROM graphile_worker.jobs AS job
+                WHERE job.key = 'automation-ask:' || waiting.id
+                  AND job.attempts < job.max_attempts
+              )
+          )`,
+        ),
+      ),
+  )
+  for (const { id } of silent) {
+    await inTransaction(db, async (client) => {
+      const tx = ormOf(client)
+      const automation = await lockAutomationIn(tx, id)
+      const deleted = automation === null || automation.deletedAt !== null
+      await syncAskJobsIn(tx, id, { deleted, now: new Date() })
     })
   }
 }
@@ -292,16 +302,27 @@ export async function readRunTimesIn(
   return rows.map((row) => row.dueAt)
 }
 
-/** The name of a runner, when the hub last heard it, and what it knows. */
+/** What the hub knows of a runner. */
+export type RunnerFacts = {
+  name: string
+  /** When the hub last heard it. */
+  heardAt: Date
+  /** When its last line opened. */
+  openedAt: Date | null
+  /** What it knows. */
+  features: string[]
+}
+
 export async function readRunnerIn(
   tx: Orm,
   id: string,
-): Promise<{ name: string; heardAt: Date; features: string[] } | null> {
+): Promise<RunnerFacts | null> {
   const [row] = await run(
     tx
       .select({
         name: hubRunners.name,
         heardAt: hubRunners.heardAt,
+        openedAt: hubRunners.openedAt,
         features: hubRunners.features,
       })
       .from(hubRunners)
@@ -385,14 +406,46 @@ export async function startRunIn(
   )
 }
 
+/** The ask that a run waits on: when it came, and its words. */
+export type RunAsk = { since: Date; words: string }
+
 /**
- * Ends a run with the end of its turn: `failed` is the cause, or null for a
- * run that did its work. `detail` is the start of its answer or its error.
+ * Sets a run to wait on the owner, or back to work with null. `waitedMs` is
+ * the time of its waits that are over.
  */
+export async function setRunAskIn(
+  tx: Orm,
+  id: string,
+  ask: RunAsk | null,
+  waitedMs: number | null,
+): Promise<void> {
+  await run(
+    tx
+      .update(automationRuns)
+      .set({
+        outcome: ask === null ? null : ("waits" satisfies Outcome),
+        detail: detailOf(ask?.words),
+        waitsSince: ask?.since ?? null,
+        waitedMs,
+      })
+      .where(eq(automationRuns.id, id)),
+  )
+}
+
+/** How a run ended. `waitedMs` is the time that it waited on the owner. */
+export type RunEnd = {
+  /** The cause of a failure, or null for a run that did its work. */
+  failed: string | null
+  /** The start of its answer or its error. */
+  detail: string | undefined
+  waitedMs: number | null
+}
+
+/** Ends a run with the end of its turn. */
 export async function endRunIn(
   tx: Orm,
   id: string,
-  end: { failed: string | null; detail: string | undefined },
+  end: RunEnd,
   at: Date,
 ): Promise<void> {
   const outcome: Outcome = end.failed === null ? "ran" : "failed"
@@ -403,6 +456,8 @@ export async function endRunIn(
         outcome,
         reason: end.failed,
         detail: detailOf(end.detail),
+        waitsSince: null,
+        waitedMs: end.waitedMs,
         endedAt: at,
       })
       .where(eq(automationRuns.id, id)),
@@ -440,18 +495,10 @@ export async function failRunIn(
   id: string,
   failure: Refusal,
   at: Date,
+  waitedMs: number | null = null,
 ): Promise<void> {
-  await run(
-    tx
-      .update(automationRuns)
-      .set({
-        outcome: "failed" satisfies Outcome,
-        reason: failure.code,
-        detail: detailOf(failure.message),
-        endedAt: at,
-      })
-      .where(eq(automationRuns.id, id)),
-  )
+  const end = { failed: failure.code, detail: failure.message, waitedMs }
+  await endRunIn(tx, id, end, at)
 }
 
 /** Ends the row of a reminder: it was sent at `at`. */

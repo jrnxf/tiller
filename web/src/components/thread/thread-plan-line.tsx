@@ -148,7 +148,9 @@ export function ThreadPlanLine() {
                 aria-hidden
                 className="size-3.5 shrink-0 text-muted-foreground"
               />
-              <span className="shrink-0 font-medium text-foreground">
+              {/* On a narrow column the label gives way, so the count
+                  stays inside the line. */}
+              <span className="min-w-0 truncate font-medium text-foreground">
                 Agent's plan
               </span>
               <span
@@ -166,7 +168,9 @@ export function ThreadPlanLine() {
                   />
                   <span
                     data-slot="thread-plan-current"
-                    className="min-w-0 truncate text-foreground/80"
+                    // The step gives way first: the label shrinks only
+                    // when the step has no room left.
+                    className="min-w-0 shrink-100 truncate text-foreground/80"
                   >
                     {plan.current.subject}
                   </span>

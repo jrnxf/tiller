@@ -1,6 +1,7 @@
 // The run tracker (automations spec 5.4 and 5.11). The hub copies the thread
 // of each run, so the service reads there what a run did: when it started,
-// and how its turn ended. No frame of the line tells it.
+// what it asks the owner, and how its turn ended. No frame of the line tells
+// it.
 //
 // After each write of the copy or of the mailbox, the bus names the thread.
 // One check of a thread runs at a time, as in the push of runner threads
@@ -9,34 +10,49 @@
 // run. So a write that the tracker missed never leaves a run open for good.
 
 import {
+  type Entry,
   foldTurn,
   type Refusal,
   type ResultEvent,
   type ThreadState,
   type ThreadSummary,
+  type TurnEndFacts,
   turnEndFacts,
 } from "@jrnxf/tiller/chat/protocol"
 
 import {
+  addAskJobIn,
+  addExpireJobIn,
+  ASK_AGAIN_MS,
+  endAskJobIn,
+} from "../db/automation-jobs"
+import {
+  detailOf,
   endRunIn,
   failRunIn,
   lockAutomationIn,
   readCommandIn,
   readOpenRuns,
   readRunIn,
+  readRunnerIn,
   removeCommandsIn,
+  setRunAskIn,
   startRunIn,
   type AutomationRunRow,
+  type HeldRunCommand,
+  type RunEnd,
 } from "../db/automation-runs"
 import {
   readCommandMessage,
   readCopyRow,
   readResumedTurn,
-  readTurnEnd,
+  readTurnFacts,
   type CopyListRow,
 } from "../db/copy-reads"
 import { inTransaction, ormOf } from "../db/runs"
+import { asksOf, waitedUntil, type OpenAsk, type RunAsks } from "./asks"
 import { publishAutomationChange } from "./changes"
+import { REFUSED_AT_SEND } from "./send-check"
 
 import type { Db, Orm } from "../db/pool"
 import type { CopyBus } from "../hub/bus"
@@ -76,10 +92,13 @@ const FAILURE = {
 export type Tracked = {
   /**
    * - held: the command waits for its runner, or for the receipt of it.
-   * - works: the runner has it.
+   * - works: the runner has it, or can have it.
+   * - waits: its turn asks the owner, and nobody answered.
    * - ended: the run has an end.
    */
-  state: "held" | "works" | "ended"
+  state: "held" | "works" | "waits" | "ended"
+  /** What the run asks. Only in the state `waits`. */
+  ask?: OpenAsk
   /** The row of the run changed. */
   changed: boolean
   /** A refused command left the mailbox, so its thread has news. */
@@ -105,22 +124,37 @@ export async function trackRunIn(
   // A command and its thread come together, and a reminder has neither.
   if (command === null || thread === null) return still("works")
 
+  // What the run asked the owner, once its turn is known.
+  let asks: RunAsks = { open: null, waitedMs: null }
+  let removed = false
   const ended = async (): Promise<Tracked> => {
+    if (row.outcome === "waits") await endAskJobIn(tx, id)
     // The runner can refuse the unarchive and take the message.
-    const removed = await removeCommandsIn(tx, id)
+    if (await removeCommandsIn(tx, id)) removed = true
     return { state: "ended", changed: true, removed }
   }
-  const fail = async (failure: Refusal): Promise<Tracked> => {
-    await failRunIn(tx, id, failure, now)
+  // An open ask waited until `at`.
+  const fail = async (failure: Refusal, at = now): Promise<Tracked> => {
+    await failRunIn(tx, id, failure, now, waitedUntil(asks, at))
     return ended()
   }
 
   const held = await readCommandIn(tx, command)
-  if (held !== null && held.refusal !== null) {
+  const message = await readCommandMessage(tx, thread, command)
+  if (held !== null && message === null) {
+    if (held.refusal === null) return still("held")
+    if (await canHaveTaken(tx, row, held, now)) {
+      // Nothing wakes the tracker when the runner does not have it.
+      const at = new Date(now.getTime() + 2 * MESSAGE_WAIT_MS)
+      await addExpireJobIn(tx, { id: row.automationId, run: id }, at)
+      return still("works")
+    }
     return fail(held.refusal)
   }
-  const message = await readCommandMessage(tx, thread, command)
-  if (held !== null && message === null) return still("held")
+  if (held !== null && held.refusal !== null) {
+    // The runner took it before the hub refused to send it again.
+    removed = await removeCommandsIn(tx, id)
+  }
 
   let { startedAt } = row
   if (startedAt === null) {
@@ -130,19 +164,22 @@ export async function trackRunIn(
     const late = startedAt.getTime() - row.dueAt.getTime()
     await startRunIn(tx, id, startedAt, late > LATE_AFTER_MS ? late : null)
   }
-  const changed = row.startedAt === null
+  let changed = row.startedAt === null
 
   const copy = await readCopyRow({ orm: tx }, thread)
-  const gone = copy !== null && copy.copy.goneAt !== null
+  const goneAt = copy?.copy.goneAt ?? null
   if (message !== null) {
-    const end = await endOfTurn(tx, thread, message.turn)
-    if (end !== null) {
-      await endRunIn(tx, id, end, now)
+    const turns = await readTurns(tx, thread, message.turn)
+    asks = asksOf(turns.entries)
+    if (turns.end !== null) {
+      // The runner closes each ask before it ends the turn.
+      const { waitedMs } = asks
+      await endRunIn(tx, id, { ...turns.end, waitedMs }, now)
       return ended()
     }
-    if (gone) return fail(FAILURE.threadGone)
+    if (goneAt !== null) return fail(FAILURE.threadGone, goneAt)
   } else {
-    if (gone) return fail(FAILURE.threadGone)
+    if (goneAt !== null) return fail(FAILURE.threadGone)
     const never =
       copy === null
         ? now.getTime() - row.dueAt.getTime() >= NEVER_STARTED_MS
@@ -155,59 +192,155 @@ export async function trackRunIn(
     }
   }
   if (copy?.removed === true) return fail(FAILURE.runnerRemoved)
-  return { state: "works", changed, removed: false }
+  const ask = openAskOf(row, asks, copy)
+  if (await setAsk(tx, row, ask, asks.waitedMs)) changed = true
+  return ask === null
+    ? { state: "works", changed, removed }
+    : { state: "waits", ask, changed, removed }
+}
+
+/**
+ * True while the runner can have a command that the hub refused to send
+ * again: the hub sent it once, and the line closed before the receipt. The
+ * log of the runner tells, soon after the next line opens. Without this, the
+ * history says that the run did not start, and a second one can start beside
+ * it.
+ */
+async function canHaveTaken(
+  tx: Orm,
+  { command, thread, dueAt }: AutomationRunRow,
+  { runner, refusal, sent }: HeldRunCommand,
+  now: Date,
+): Promise<boolean> {
+  if (command === null || thread === null) return false
+  if (!sent || refusal?.code !== REFUSED_AT_SEND) return false
+  const host = await readRunnerIn(tx, runner)
+  if (host === null) return false
+  const row = await readCopyRow({ orm: tx }, thread)
+  if (row !== null) {
+    if (row.removed === true || row.copy.goneAt !== null) return false
+    // It has it: the message waits in the queue of the thread.
+    if (isQueued(row, command)) return true
+    if (sendsNoMessage(row, command, dueAt)) return false
+  } else {
+    // The first frames of a line name each thread of the runner, so a thread
+    // that it has gets its copy before the hub hears a later frame.
+    const opened = host.openedAt?.getTime() ?? 0
+    if (host.heardAt.getTime() - opened >= MESSAGE_WAIT_MS) return false
+  }
+  // The runner went away before it told.
+  const since = Math.max(dueAt.getTime(), host.openedAt?.getTime() ?? 0)
+  return now.getTime() - since < NEVER_STARTED_MS
+}
+
+/**
+ * The ask that the run waits on. While the copy lacks entries, the answer to
+ * a new ask can be one of them, so only the ask that the row has already
+ * counts.
+ */
+function openAskOf(
+  row: AutomationRunRow,
+  { open }: RunAsks,
+  copy: CopyListRow | null,
+): OpenAsk | null {
+  if (open === null || copy === null) return null
+  const known = row.waitsSince?.getTime() === open.since.getTime()
+  const { seq } = copy.copy.summary as ThreadSummary
+  return known || copy.copy.seq >= seq ? open : null
+}
+
+/**
+ * Writes what the run waits on, with the job that tells the owner again. The
+ * push of the thread is the first one, so this one goes 24h after the ask.
+ * False when the row has it already. Two asks can come in one millisecond, so
+ * the words count too.
+ */
+async function setAsk(
+  tx: Orm,
+  { id, automationId, outcome, waitsSince, detail }: AutomationRunRow,
+  ask: OpenAsk | null,
+  waitedMs: number | null,
+): Promise<boolean> {
+  if (ask === null) {
+    if (outcome === null) return false
+    await setRunAskIn(tx, id, null, waitedMs)
+    await endAskJobIn(tx, id)
+    return true
+  }
+  const same = waitsSince?.getTime() === ask.since.getTime()
+  if (same && detail === detailOf(ask.words)) return false
+  await setRunAskIn(tx, id, ask, waitedMs)
+  const at = new Date(ask.since.getTime() + ASK_AGAIN_MS)
+  await addAskJobIn(tx, { id: automationId, run: id }, at)
+  return true
+}
+
+/** The message of the command waits in the queue of its thread. */
+function isQueued({ copy }: CopyListRow, command: string): boolean {
+  const state = copy.state as Partial<ThreadState> | null
+  return state?.queued?.some((one) => one.id === command) === true
 }
 
 /** The runner took the command, and its whole log holds no message of it. */
 function sendsNoMessage(
-  { copy, heardAt, openedAt }: CopyListRow,
+  row: CopyListRow,
   command: string,
   startedAt: Date,
 ): boolean {
-  const state = copy.state as Partial<ThreadState> | null
-  if (state?.queued?.some((one) => one.id === command)) return false
+  const { copy, heardAt, openedAt } = row
+  if (isQueued(row, command)) return false
   if (copy.seq < (copy.summary as ThreadSummary).seq) return false
   const since = Math.max(startedAt.getTime(), openedAt?.getTime() ?? 0)
   return (heardAt?.getTime() ?? 0) - since >= MESSAGE_WAIT_MS
 }
 
-type RunEnd = { failed: string | null; detail: string | undefined }
+type TurnEnd = Pick<RunEnd, "failed" | "detail">
 
-/** How the work of a turn ended, or null while it goes on. */
-async function endOfTurn(
+/**
+ * The entries of the turns of a run, from its first one, and how its work
+ * ended. The end is null while the work goes on.
+ */
+async function readTurns(
   tx: Orm,
   thread: string,
   first: string,
-): Promise<RunEnd | null> {
+): Promise<{ entries: Entry[]; end: TurnEnd | null }> {
+  const all: Entry[] = []
   let turn = first
   for (;;) {
-    const entries = await readTurnEnd(tx, thread, turn)
+    const entries = await readTurnFacts(tx, thread, turn)
+    all.push(...entries)
     const facts = turnEndFacts(foldTurn(entries.map(({ event }) => event)))
     const last = entries.findLast(({ event }) => event.type === "result")
-    if (facts === null || last === undefined) return null
-    if (facts.status === "deferred") return null
+    if (facts === null || last === undefined || facts.status === "deferred") {
+      return { entries: all, end: null }
+    }
     const result = last.event as ResultEvent
     if (facts.subtype === RESUMED) {
       const next = await readResumedTurn(tx, thread, last.seq)
-      if (next === null) return null
+      if (next === null) return { entries: all, end: null }
       turn = next
       continue
     }
-    if (facts.status === "success") {
-      return { failed: null, detail: result.text ?? undefined }
-    }
-    // The owner ended the run, so it did not fail.
-    if (facts.cancelled || facts.subtype === "runner_restart_cancel") {
-      return { failed: null, detail: "You stopped the run." }
-    }
-    // Unlike the label of a thread (`turnFailed`), a run that a limit or a
-    // restart cut has failed: nothing starts it again. So has one that ends
-    // in an error after a deny: the agent goes on after a deny, so the error
-    // can be of any later work.
-    return {
-      failed: facts.limited ? "rate_limited" : facts.subtype,
-      detail: result.errors[0] ?? result.text ?? undefined,
-    }
+    return { entries: all, end: endOf(facts, result) }
+  }
+}
+
+function endOf(facts: TurnEndFacts, result: ResultEvent): TurnEnd {
+  if (facts.status === "success") {
+    return { failed: null, detail: result.text ?? undefined }
+  }
+  // The owner ended the run, so it did not fail.
+  if (facts.cancelled || facts.subtype === "runner_restart_cancel") {
+    return { failed: null, detail: "You stopped the run." }
+  }
+  // Unlike the label of a thread (`turnFailed`), a run that a limit or a
+  // restart cut has failed: nothing starts it again. So has one that ends
+  // in an error after a deny: the agent goes on after a deny, so the error
+  // can be of any later work.
+  return {
+    failed: facts.limited ? "rate_limited" : facts.subtype,
+    detail: result.errors[0] ?? result.text ?? undefined,
   }
 }
 

@@ -13,11 +13,9 @@
 // - A draft never throws: a failure is a draft in the state `failed`, and
 //   the owner writes the message.
 
-import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
 import { PLACE_FILES_CAP } from "@jrnxf/tiller/chat/protocol"
-import { mkdir } from "node:fs/promises"
-import { join } from "node:path"
 
+import { CLAUDE_ASK_MODEL } from "../drivers/claude/ask"
 import { locate, noFilters, refsOf } from "../thread/changes"
 import { pathProblem } from "./commit"
 import { git } from "./git"
@@ -28,8 +26,10 @@ import type {
   ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
+import type { Ask } from "../drivers/ask"
+
 /** The model of each draft (the owner's pick 6.1, choice 2). */
-export const DRAFT_MODEL = "claude-haiku-5-5"
+export const DRAFT_MODEL = CLAUDE_ASK_MODEL
 
 /**
  * The longest wait for a draft, in ms (spec 5.4): the reads of git and the
@@ -53,12 +53,6 @@ export const DRAFT_CAPS = {
 /** The mark at the end of a part that was cut. */
 export const CUT_MARK = "\n[The rest of this part is cut.]\n"
 
-/**
- * `claude` gets the JSON answer through its StructuredOutput tool, and a
- * model that answers in text first takes one more turn (model pick spec 5).
- */
-const MAX_TURNS = 3
-
 type DraftCommand = Extract<Command, { type: "git.draft" }>
 
 /** What the model reads. */
@@ -70,16 +64,6 @@ export type DraftInput = {
   /** The files whose patch the model did not read whole. */
   cut: string[]
 }
-
-/**
- * One model call with no tool: the prompt and the JSON schema of the
- * answer. It gives the structured output, and throws on a failure.
- */
-export type DraftCall = (input: {
-  prompt: string
-  schema: Record<string, unknown>
-  signal: AbortSignal
-}) => Promise<unknown>
 
 /** Cuts a text to `cap` characters, the mark included. */
 export function cutText(text: string, cap: number): string {
@@ -354,7 +338,7 @@ function text(value: unknown, key: string): string | null {
 export async function draftGit(
   command: DraftCommand,
   place: ThreadPlace,
-  call: DraftCall,
+  call: Ask,
   /** Aborts the draft: a newer draft replaced it, or the host closed. */
   stop?: AbortSignal,
 ): Promise<GitDraft> {
@@ -392,61 +376,5 @@ export async function draftGit(
     }
   } catch {
     return base
-  }
-}
-
-/**
- * The model call of a draft through the Agent SDK: Claude Code with the
- * owner's sign-in, no tool, no setting source, no saved session, and a
- * private folder in the data folder as its working folder.
- */
-export function makeDraftCall(options: {
-  /** The data folder of the runner. */
-  folder: string
-  /** The Claude Code of the runner, when it has its own copy. */
-  executable?: string
-  /** Runs before each call: puts a removed copy of Claude Code back. */
-  before?: () => Promise<void>
-  query?: typeof sdkQuery
-}): DraftCall {
-  const query = options.query ?? sdkQuery
-  const cwd = join(options.folder, "git-draft")
-  return async ({ prompt, schema, signal }) => {
-    await mkdir(cwd, { recursive: true, mode: 0o700 })
-    await options.before?.()
-    const abortController = new AbortController()
-    const abort = () => abortController.abort()
-    if (signal.aborted) abort()
-    signal.addEventListener("abort", abort, { once: true })
-    try {
-      const messages = query({
-        prompt,
-        options: {
-          model: DRAFT_MODEL,
-          maxTurns: MAX_TURNS,
-          cwd,
-          settingSources: [],
-          strictMcpConfig: true,
-          tools: [],
-          permissionMode: "default",
-          persistSession: false,
-          abortController,
-          outputFormat: { type: "json_schema", schema },
-          ...(options.executable === undefined
-            ? {}
-            : { pathToClaudeCodeExecutable: options.executable }),
-        },
-      })
-      for await (const message of messages) {
-        if (message.type !== "result") continue
-        if (message.subtype !== "success") {
-          throw new Error(`The draft ended with ${message.subtype}.`)
-        }
-        return message.structured_output
-      }
-      throw new Error("The draft gave no answer.")
-    } finally {
-      signal.removeEventListener("abort", abort)
-    }
   }
 }

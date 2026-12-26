@@ -35,6 +35,11 @@ export const OLD_NAME = new RegExp(
     String.raw`Usage: agents\b|\.bin/agents\b|\bbunx agents\b`,
     String.raw`(?<![\w./-])(?<![a-z] )agents (start|check|migrate|store|pair|devices|runs|reminders|tickets|model-picks|blocked|reset|sandbox|dev|help|--help)\b`,
     String.raw`\b[Tt]he agents (app|service|repository|project|package|platform|product)\b`,
+    // Slice 6: the relay Worker, its queue and its route.
+    String.raw`agents-relay`,
+    String.raw`(hooks|relay)\.example\.com/agents/`,
+    String.raw`POST /agents/<`,
+    String.raw`routePrefix = "/agents/"`,
   ].join("|"),
 )
 
@@ -47,11 +52,16 @@ const SKIPPED = [
 
 /**
  * The lines that must keep an old name: an install clears the old label and
- * binary, and decision 0016 names what was renamed (spec section 5.11).
+ * binary, the relay move names the old Worker, and decision 0016 names what was renamed (spec section 5.11).
  */
 const KEPT: Record<string, readonly string[]> = {
   "runner/launchd/plist.ts": [
     `export const OLD_LABELS: readonly string[] = ["com.github.jrnxf.agents.runner"]`,
+  ],
+  "docs/host.md": [
+    "### Move the relay from `agents-relay`",
+    "A host set up before the rename has the Worker and the queue `agents-relay` and the route `/agents/*`. The relay of this release has the name `tiller-relay`, writes to the queue `tiller-relay` and takes only `/tiller/`. Do this move once. No delivery is lost: the new queue keeps each message for 14 days until the service pulls it, and GitHub can redeliver an event of the past 3 days.",
+    "9. Remove the route `hooks.example.com/agents/*` from the Worker. Delete the old queue with `bunx wrangler queues delete agents-relay`.",
   ],
   "runner/launchd/paths.ts": [`export const OLD_BINARY_FILE = "agents-runner"`],
   "docs/decisions/0016-the-app-is-named-tiller.md": [

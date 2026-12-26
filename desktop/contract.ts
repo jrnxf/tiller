@@ -12,6 +12,27 @@
 /** The theme setting of the web UI (web/src/lib/theme.ts). */
 export type Theme = "system" | "light" | "dark"
 
+/**
+ * The colors of the dark theme: Ink (near black), Charcoal (one flat grey)
+ * or Smoke (a soft grey with a lighter sidebar). index.css holds the tokens.
+ */
+export const DARK_THEMES = ["ink", "charcoal", "smoke"] as const
+
+export type DarkTheme = (typeof DARK_THEMES)[number]
+
+/** The dark theme when no choice is saved. */
+export const DEFAULT_DARK_THEME: DarkTheme = "charcoal"
+
+/**
+ * `--page` of each dark theme in index.css, in sRGB: the color of the
+ * window behind the panes. The shell paints it before the web UI loads.
+ */
+export const DARK_PAGE_COLORS: Record<DarkTheme, string> = {
+  ink: "#050505",
+  charcoal: "#171717",
+  smoke: "#202020",
+}
+
 /** The most threads that a needs-you set names (the Dock menu shows them). */
 export const NEEDS_YOU_THREADS = 5
 
@@ -228,8 +249,11 @@ export type ShellApi = {
   version(): Promise<string>
   /** Opens an `https:` or `mailto:` link in the browser. False when refused. */
   openExternal(url: string): Promise<boolean>
-  /** Writes the theme to the copy of the main process (spec section 5.20). */
-  setTheme(theme: Theme): Promise<void>
+  /**
+   * Writes the theme and the dark theme to the copy of the main process
+   * (spec section 5.20). A shell from before the dark themes ignores `dark`.
+   */
+  setTheme(theme: Theme, dark: DarkTheme): Promise<void>
   /** The native folder dialog, as a sheet on the window. Null on cancel. */
   chooseFolder(): Promise<string | null>
 

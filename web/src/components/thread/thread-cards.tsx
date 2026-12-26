@@ -27,6 +27,7 @@ import { useThreadViewLog } from "./thread-log-context"
 import { useReportOpenCard } from "@/app/thread-list"
 import { ShownText } from "@/components/shown-text"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
@@ -70,12 +71,11 @@ function CardHead({ children }: { children: React.ReactNode }) {
 function CardText({
   className,
   children,
-}: {
-  className?: string
-  children: React.ReactNode
-}) {
+  ...props
+}: React.ComponentProps<"p">) {
   return (
     <p
+      {...props}
       className={cn(
         // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
         "text-[13.5px]/5 wrap-break-word whitespace-pre-wrap text-soft-foreground",
@@ -222,7 +222,7 @@ function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
       {fields.map((field, index) => (
         <React.Fragment key={`${index}:${field.label}`}>
           <dt className="text-muted-foreground">{field.label}</dt>
-          <dd className="max-h-40 min-w-0 overflow-y-auto wrap-break-word whitespace-pre-wrap text-foreground">
+          <dd className="min-w-0 wrap-break-word whitespace-pre-wrap text-foreground">
             <ShownText
               text={field.value}
               parts={partsAt(card.parts?.fields, index, fields.length)}
@@ -270,6 +270,65 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
   })
 }
 
+/**
+ * What the call does, as the agent wrote it. A long text stops at 8 lines
+ * with a "Show more" toggle, so the facts under it (the command itself)
+ * show above Approve when the card comes: 8 lines kept them in view at
+ * 195x640.
+ */
+function ApprovalEffect({
+  text,
+  parts,
+}: {
+  text: string
+  parts: readonly TextPart[] | undefined
+}) {
+  const id = React.useId()
+  const ref = React.useRef<HTMLParagraphElement>(null)
+  const [open, setOpen] = React.useState(false)
+  // A toggle only when the clamp hides text: a short effect shows as it is.
+  const [folds, setFolds] = React.useState(false)
+  React.useLayoutEffect(() => {
+    const element = ref.current
+    if (element === null || open) return
+    const measure = () =>
+      setFolds(element.scrollHeight > element.clientHeight + 1)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [open])
+  return (
+    <>
+      <CardText
+        ref={ref}
+        id={id}
+        data-slot="approval-effect"
+        // text-ui takes the place of the 20px line of CardText (thread-screens
+        // 24), so the line height comes back here.
+        className={cn(
+          "text-ui leading-5 text-muted-foreground",
+          !open && "line-clamp-8",
+        )}
+      >
+        <ShownText text={text} parts={parts} />
+      </CardText>
+      {(folds || open) && (
+        <button
+          type="button"
+          data-slot="approval-effect-toggle"
+          aria-controls={id}
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="-mt-1 self-start rounded-sm text-xs leading-5 text-muted-foreground underline underline-offset-3 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          {open ? "Show less" : "Show more"}
+        </button>
+      )}
+    </>
+  )
+}
+
 /** The note field that opens from a card. */
 function NoteField({
   value,
@@ -292,7 +351,12 @@ function NoteField({
         autoFocus
         value={value}
         disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => {
+          onChange(event.target.value)
+          // The caret scrolls into view, but the end of the field can stay
+          // under the buttons: the whole field comes into view.
+          event.target.scrollIntoView({ block: "nearest" })
+        }}
         placeholder="Write a note"
         className="min-h-14"
       />
@@ -322,91 +386,136 @@ export function ApprovalCardView({
   const busy = pending !== null
   const question = card.question.trim()
   const effect = card.effect.trim()
+  const actionsRef = React.useRef<HTMLDivElement>(null)
+  const errorRef = React.useRef<HTMLParagraphElement>(null)
+  const scrollRef = React.useRef<HTMLDivElement>(null)
+  // The buttons cover the end of the scroll, so what scrolls into view (the
+  // note) stops above them and their 1rem fade: the scroll padding takes
+  // their height, which grows when a long label wraps.
+  React.useLayoutEffect(() => {
+    const row = actionsRef.current
+    const root = scrollRef.current
+    if (row === null || root === null) return
+    const observer = new ResizeObserver(() => {
+      root.style.setProperty("--actions-height", `${row.offsetHeight}px`)
+    })
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [])
+  // The reason sits under the buttons, so on a short screen it can start
+  // below the end of the card: it scrolls into the card when it comes. A
+  // reason taller than the card shows its start, under the buttons.
+  React.useEffect(() => {
+    if (error === null) return
+    errorRef.current?.scrollIntoView({ block: "nearest" })
+    actionsRef.current?.scrollIntoView({ block: "nearest" })
+  }, [error])
   return (
     <CardFrame
       data-slot="approval-card"
       data-approval-id={card.id}
       aria-busy={busy}
       aria-label={`Wants to run ${card.toolName}`}
+      // It shrinks to the room above the composer, with no floor: a floor
+      // ran over the composer in a dock that shrinks. A long text scrolls
+      // in the card. The card takes at most half of a tall window, and not
+      // less than 29rem: 29rem fit the usual card at the narrowest width
+      // (449px). The clip holds the scroll thumb, which is a frame late to
+      // size when the text starts to overflow.
+      className="max-h-[max(50dvh,29rem)] min-h-0 overflow-hidden"
     >
-      <CardHead>
-        <ShieldIcon aria-hidden />
-        <span className="min-w-0 truncate">
-          Wants to run{" "}
-          <code
-            // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-            className="font-mono text-[12.5px] font-semibold"
-          >
-            {card.toolName}
-          </code>
-        </span>
-      </CardHead>
-      {question !== "" && (
-        <CardText>
-          <ShownText text={question} parts={card.parts?.question} />
-        </CardText>
-      )}
-      {effect !== "" && (
-        // text-ui takes the place of the 20px line of CardText (thread-screens
-        // 24), so the line height comes back here.
-        <CardText className="max-h-40 overflow-y-auto text-ui leading-5 text-muted-foreground">
-          <ShownText text={effect} parts={card.parts?.effect} />
-        </CardText>
-      )}
-      <ApprovalFacts card={card} />
-      {noteOpen && (
-        <NoteField value={note} onChange={setNote} disabled={busy} />
-      )}
-      <div
-        data-slot="approval-actions"
-        className="mt-1 flex flex-wrap items-center gap-1.5"
+      {/* On a short screen the card takes the room above the composer and
+          its text scrolls, in one scroller. The ring of a focused button
+          needs 4px on each side, so the scroll reaches 4px into the card
+          padding. The gutter keeps the bar off the buttons. */}
+      <ScrollArea
+        ref={scrollRef}
+        className="group/approval -m-1 h-auto w-auto [&>[data-slot=scroll-area-viewport]]:scroll-pb-[calc(var(--actions-height)+1rem)]"
+        data-slot="approval-scroll"
+        scrollbarGutter
       >
-        {approvalButtons(card).map((button) => (
-          <Button
-            key={button.key}
-            size="xs"
-            variant={button.primary ? "default" : "outline"}
-            // An option label of the agent can be long: it wraps inside the
-            // card, and a one-line button keeps the 24px of size xs.
-            className="h-auto min-h-6 max-w-full py-0.75 text-left wrap-break-word whitespace-normal"
-            disabled={busy}
-            onClick={() => {
-              const text = note.trim()
-              onAnswer(button.key, button.answer, text === "" ? null : text)
-            }}
+        <div className="flex flex-col gap-1.5 p-1">
+          <CardHead>
+            <ShieldIcon aria-hidden />
+            <span className="min-w-0 truncate">
+              Wants to run{" "}
+              <code
+                // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
+                className="font-mono text-[12.5px] font-semibold"
+              >
+                {card.toolName}
+              </code>
+            </span>
+          </CardHead>
+          {question !== "" && (
+            <CardText>
+              <ShownText text={question} parts={card.parts?.question} />
+            </CardText>
+          )}
+          {effect !== "" && (
+            <ApprovalEffect text={effect} parts={card.parts?.effect} />
+          )}
+          <ApprovalFacts card={card} />
+          {noteOpen && (
+            <NoteField value={note} onChange={setNote} disabled={busy} />
+          )}
+          <div
+            ref={actionsRef}
+            data-slot="approval-actions"
+            // The buttons stay at the end of the card while its text scrolls,
+            // with room for their ring under them. A fade above them shows
+            // that more text is under them.
+            className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100"
           >
-            {pending === button.key && (
-              <Spinner aria-label="Sending" className="size-3.5" />
+            {approvalButtons(card).map((button) => (
+              <Button
+                key={button.key}
+                size="xs"
+                variant={button.primary ? "default" : "outline"}
+                // An option label of the agent can be long: it wraps inside the
+                // card, and a one-line button keeps the 24px of size xs.
+                className="h-auto min-h-6 max-w-full py-0.75 text-left wrap-break-word whitespace-normal"
+                disabled={busy}
+                onClick={() => {
+                  const text = note.trim()
+                  onAnswer(button.key, button.answer, text === "" ? null : text)
+                }}
+              >
+                {pending === button.key && (
+                  <Spinner aria-label="Sending" className="size-3.5" />
+                )}
+                <ShownText
+                  text={button.label}
+                  parts={button.labelParts}
+                  interactive={false}
+                  filled={button.primary}
+                />
+              </Button>
+            ))}
+            {!noteOpen && (
+              <Button
+                size="xs"
+                variant="ghost"
+                className="ml-auto"
+                disabled={busy}
+                onClick={() => setNoteOpen(true)}
+              >
+                <MessageSquarePlusIcon aria-hidden />
+                Add a note
+              </Button>
             )}
-            <ShownText
-              text={button.label}
-              parts={button.labelParts}
-              interactive={false}
-              filled={button.primary}
-            />
-          </Button>
-        ))}
-        {!noteOpen && (
-          <Button
-            size="xs"
-            variant="ghost"
-            className="ml-auto"
-            disabled={busy}
-            onClick={() => setNoteOpen(true)}
-          >
-            <MessageSquarePlusIcon aria-hidden />
-            Add a note
-          </Button>
-        )}
-      </div>
-      {error !== null && (
-        <p
-          role="alert"
-          className="text-xs leading-5 wrap-anywhere text-destructive"
-        >
-          {error}
-        </p>
-      )}
+          </div>
+          {error !== null && (
+            <p
+              ref={errorRef}
+              role="alert"
+              className="text-xs leading-5 wrap-anywhere text-destructive"
+            >
+              {error}
+            </p>
+          )}
+        </div>
+      </ScrollArea>
     </CardFrame>
   )
 }
@@ -414,8 +523,12 @@ export function ApprovalCardView({
 /** The place of a card: the column of the conversation, above the composer. */
 function CardsColumn({ children }: { children: React.ReactNode }) {
   return (
-    <div data-slot="thread-cards" className="shrink-0 px-4 md:px-5">
-      <div className="mx-auto w-full max-w-(--chat-width) pt-1 pb-3">
+    // It shrinks to the room above the composer, and the card scrolls.
+    <div
+      data-slot="thread-cards"
+      className="flex min-h-0 flex-col px-4 md:px-5"
+    >
+      <div className="mx-auto flex min-h-0 w-full max-w-(--chat-width) flex-col pt-1 pb-3">
         {children}
       </div>
     </div>
@@ -428,8 +541,14 @@ function CardsColumn({ children }: { children: React.ReactNode }) {
  */
 function QuestionColumn({ children }: { children: React.ReactNode }) {
   return (
-    <div data-slot="thread-cards" className="w-full shrink-0 px-5 pt-1 pb-4.5">
-      <div className="mx-auto max-w-(--chat-width)">{children}</div>
+    // It shrinks to the room above the plan line, and the card scrolls.
+    <div
+      data-slot="thread-cards"
+      className="flex min-h-0 w-full flex-col px-5 pt-1 pb-4.5"
+    >
+      <div className="mx-auto flex min-h-0 w-full max-w-(--chat-width) flex-col">
+        {children}
+      </div>
     </div>
   )
 }

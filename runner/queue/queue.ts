@@ -134,6 +134,23 @@ function receiptOf(
   }
 }
 
+/**
+ * What a message carries beside its text and its ids. The queue and the log
+ * keep each one, so a message that waits keeps the time zone it was sent
+ * with (automations spec 5.12).
+ */
+function partsOf({
+  attachments,
+  notes,
+  timeZone,
+}: Pick<Draft, "attachments" | "notes" | "timeZone">) {
+  return {
+    ...(attachments ? { attachments } : {}),
+    ...(notes ? { notes } : {}),
+    ...(timeZone ? { timeZone } : {}),
+  }
+}
+
 /** The driver as the queue uses it. The thread host ends the tasks. */
 export type QueueDriver = Omit<
   Driver,
@@ -185,8 +202,7 @@ export function makeQueue(options: {
     draft: {
       id: queued.draftId ?? queued.id,
       text: queued.text,
-      ...(queued.attachments ? { attachments: queued.attachments } : {}),
-      ...(queued.notes ? { notes: queued.notes } : {}),
+      ...partsOf(queued),
     },
     setup: setupOf(queued),
     ...(queued.from === undefined ? {} : { from: queued.from }),
@@ -210,8 +226,7 @@ export function makeQueue(options: {
         at,
         ...(logSeq === undefined ? {} : { logSeq }),
         draftId: draft.id,
-        ...(draft.attachments ? { attachments: draft.attachments } : {}),
-        ...(draft.notes ? { notes: draft.notes } : {}),
+        ...partsOf(draft),
         ...setup,
         ...(from === undefined ? {} : { from }),
       })),
@@ -263,8 +278,7 @@ export function makeQueue(options: {
       text: draft.text,
       draftId: draft.id,
       ...(queued ? { queuedId: command } : {}),
-      ...(draft.attachments ? { attachments: draft.attachments } : {}),
-      ...(draft.notes ? { notes: draft.notes } : {}),
+      ...partsOf(draft),
       ...setup,
       ...(from === undefined ? {} : { from }),
       command,
@@ -300,8 +314,7 @@ export function makeQueue(options: {
           text: draft.text,
           draftId: draft.id,
           queuedId: command,
-          ...(draft.attachments ? { attachments: draft.attachments } : {}),
-          ...(draft.notes ? { notes: draft.notes } : {}),
+          ...partsOf(draft),
           ...setup,
           ...(from === undefined ? {} : { from }),
           command,
@@ -388,8 +401,7 @@ export function makeQueue(options: {
             type: "steer",
             id: draft.id,
             text: draft.text,
-            ...(draft.attachments ? { attachments: draft.attachments } : {}),
-            ...(draft.notes ? { notes: draft.notes } : {}),
+            ...partsOf(draft),
             command: command.id,
           }
           write(doing, running, event, true)

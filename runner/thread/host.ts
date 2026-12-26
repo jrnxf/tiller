@@ -20,6 +20,7 @@ import {
   type AttachmentRef,
   type ApprovalEvent,
   type ApprovalUpdateEvent,
+  type AutomationLinkEvent,
   type ChatShowEvent,
   type GitDraft,
   type Command,
@@ -151,6 +152,7 @@ import type {
   Store,
   StoredWorktree,
 } from "../store/store"
+import type { OwnerWords } from "../tools/tool"
 
 type ThreadCreate = Extract<Command, { type: "thread.create" }>
 
@@ -320,6 +322,19 @@ export type ThreadHost = {
    * turn no longer runs: the host then writes nothing.
    */
   show(turn: string, event: ChatShowEvent): Promise<boolean>
+  /**
+   * Writes the `automation.link` entry of a tool call in its turn
+   * (automations spec 5.12). The hub took the change already, so the entry
+   * comes also when that turn ended before the answer of the hub.
+   */
+  automation(turn: string, event: AutomationLinkEvent): Promise<boolean>
+  /**
+   * The words of the owner that the newest turn works on, or null when
+   * something else started it. A turn with no message of its own, such as a
+   * resumed turn or the turn of a task that ended, goes on with the message
+   * before it.
+   */
+  asked(): OwnerWords | null
   mergeCancelled(number: number): Promise<void>
   /**
    * Stops the host and the turn of its driver, then waits for the jobs of
@@ -618,6 +633,11 @@ type Facts = {
    * (`TurnOptions`), over those of the thread. Null for any other turn.
    */
   turnOptions: OwnOptions | null
+  /**
+   * The turn of the last message, and the newest words of the owner in it.
+   * No words when each message of that turn came from another sender.
+   */
+  asked: { turn: string | undefined; words: OwnerWords | null }
 }
 
 /** `mode` is the widest mode of the turn, as `ownerMode` is of the thread. */
@@ -655,6 +675,7 @@ function emptyFacts(): Facts {
     lastSetup: {},
     freshWaits: false,
     turnOptions: null,
+    asked: { turn: undefined, words: null },
   }
 }
 
@@ -674,6 +695,22 @@ function savedValue(value: string, thread: string): string {
     )
   }
   return ""
+}
+
+/**
+ * Keeps the words of the owner. A notice that joins a turn of the owner
+ * leaves them, and a turn that a notice starts has none.
+ */
+function keepAsked(
+  facts: Facts,
+  turn: string | undefined,
+  { from, timeZone }: { from?: MessageFrom; timeZone?: string },
+) {
+  if (from === undefined || isDeviceFrom(from)) {
+    facts.asked = { turn, words: { timeZone: timeZone ?? null } }
+  } else if (facts.asked.turn !== turn) {
+    facts.asked = { turn, words: null }
+  }
 }
 
 function observe(facts: Facts, entry: Entry, thread: string) {
@@ -747,11 +784,17 @@ function observe(facts: Facts, entry: Entry, thread: string) {
         ...(event.notes && event.notes.length > 0
           ? { notes: event.notes }
           : {}),
+        ...(event.timeZone ? { timeZone: event.timeZone } : {}),
       }
+      keepAsked(facts, turn, event)
       facts.lastFrom = event.from
       facts.lastSetup = setupOf(event)
       facts.freshWaits = event.session === "fresh"
       facts.turnOptions = ownOptions(turn, event.options)
+      return
+    case "steer":
+      // Only the owner steers (`message.send` of the queue).
+      keepAsked(facts, turn, event)
       return
     case "approval":
       if (turn !== undefined) {
@@ -3885,6 +3928,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         commit({ holds: [event.file.id] }, [append(turn, event)])
         return true
       }),
+    automation: (turn, event) =>
+      serial(async () => {
+        if (facts.seq === 0) return false
+        commit({}, [append(turn, event)])
+        return true
+      }),
+    asked: () => facts.asked.words,
     link: (event, read) =>
       serial(async () => {
         // GitHub names a repository in any case: the row keeps one form.

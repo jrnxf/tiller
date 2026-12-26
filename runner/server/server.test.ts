@@ -106,6 +106,7 @@ function harness(
   options: {
     wrap?: (core: Runner) => Runner
     keepAwake?: RunnerOptions["keepAwake"]
+    asks?: RunnerOptions["asks"]
   } = {},
 ): Harness {
   const folder = tempFolder()
@@ -119,6 +120,7 @@ function harness(
       return fake
     },
     keepAwake: options.keepAwake ?? { setTurns() {}, stop() {} },
+    ...(options.asks === undefined ? {} : { asks: options.asks }),
   })
   cleanups.push(() => core.stop())
   h.core = core
@@ -1467,7 +1469,7 @@ describe("the terminals of a thread", () => {
     const registry = makeTokenRegistry()
     const tools = startToolServer({
       registry,
-      tools: { thread: [], pr: [], chat: [] },
+      tools: { thread: [], pr: [], chat: [], automations: [] },
       log: () => {},
     })
     cleanups.push(() => tools.stop())
@@ -1570,5 +1572,58 @@ describe("the file list", () => {
     const answer = await h.get(`/v1/threads/${crypto.randomUUID()}/files?q=a`)
     expect(answer.status).toBe(404)
     expect(await answer.json()).toMatchObject({ code: "thread_unknown" })
+  })
+})
+
+// Automations issue 12.
+describe("a sentence into a draft of an automation", () => {
+  const sentence = (text: string) => ({
+    text,
+    timeZone: "Europe/Paris",
+    provider: "claude",
+  })
+
+  // The bug: the owner types the rule, and a model reads it. That costs a
+  // call and some seconds, and the model can change the rule.
+  test("a cron rule in the field costs a model call", async () => {
+    const asked: string[] = []
+    const h = harness({
+      asks: {
+        claude: async ({ prompt }) => {
+          asked.push(prompt)
+          return null
+        },
+      },
+    })
+    const read = async (text: string) =>
+      (await h.post("/v1/automations/draft", sentence(text))).json()
+    const rule = (cron: string) => ({
+      kind: "time",
+      rule: { type: "cron", cron, timeZone: "Europe/Paris" },
+    })
+
+    expect(await read("0 9 * * 1-5")).toMatchObject({
+      state: "read",
+      draft: { fields: { trigger: rule("0 9 * * 1-5") }, unread: [] },
+    })
+    expect(await read("`*/30 8-18 * * *`: run the tests")).toMatchObject({
+      state: "read",
+      draft: {
+        fields: {
+          kind: "run",
+          prompt: "run the tests",
+          trigger: rule("*/30 8-18 * * *"),
+        },
+      },
+    })
+    // A rule that is wrong gets the reason of the check, not another reading.
+    expect(await read("0 25 * * *")).toMatchObject({
+      state: "read",
+      draft: { fields: {}, unread: [{ said: "0 25 * * *", field: "trigger" }] },
+    })
+    expect(asked).toEqual([])
+    // A sentence does ask.
+    await read("run the tests every morning")
+    expect(asked).toHaveLength(1)
   })
 })

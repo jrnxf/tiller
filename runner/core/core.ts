@@ -17,11 +17,15 @@ import { join } from "node:path"
 import { makeAttachmentCopies } from "../attachments/copies"
 import { attachmentLimits } from "../attachments/limits"
 import { makeAttachmentStore, type AttachmentStore } from "../attachments/store"
+import {
+  makeAutomationReader,
+  type AutomationReader,
+} from "../automations/draft"
 import { makeKeepAwake, type KeepAwake } from "../awake/keep-awake"
 import { sweepShellRecords } from "../drivers/claude/process"
 import { removeThreadHome } from "../drivers/claude/thread-home"
 import { repositoryKey, type GithubClient } from "../github/client"
-import { draftGit, type DraftCall } from "../github/draft"
+import { draftGit } from "../github/draft"
 import { EXIT_TIMEOUT_S } from "../launchd/plist"
 import { providerModes } from "../providers"
 import {
@@ -67,6 +71,8 @@ import type {
   ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 
+import type { Ask } from "../drivers/ask"
+import type { AutomationApi } from "../hub/automations"
 import type {
   ApprovalAsk,
   ApprovalReply,
@@ -75,6 +81,7 @@ import type {
   DriverModes,
 } from "../queue/types"
 import type {
+  AutomationAccess,
   Caller,
   PullRequestAccess,
   ShowAccess,
@@ -138,11 +145,19 @@ export type RunnerOptions = {
    * `pullRequests`.
    */
   github?: GithubClient
+  /** The automations of the hub (automations spec 5.12). */
+  automations?: AutomationApi
   /**
    * The model call of the owner's drafts (owner git spec 5.4). With none,
    * `git.draft` is refused with `command_unknown`.
    */
-  draft?: DraftCall
+  draft?: Ask
+  /**
+   * The question of each provider that reads sentences, by provider id
+   * (automations spec 5.13). A provider with none, as an ACP agent, reads
+   * none.
+   */
+  asks?: Readonly<Record<string, Ask>>
   /** The times of the watch. A test makes them short. */
   watchPace?: Partial<WatchPace>
   /**
@@ -184,6 +199,8 @@ export type Runner = {
    * `command` gives the same refusal.
    */
   refuseFirst(command: Command): Receipt | null
+  /** Reads a sentence into a draft of an automation. It saves nothing. */
+  readonly drafts: AutomationReader
   /** The state of a thread, or null. */
   state(thread: string): ThreadState | null
   /**
@@ -285,6 +302,8 @@ export type Runner = {
   readonly pulls: PullRequestAccess | null
   /** The files that a thread shows with `chat.show` (runner spec 5.10). */
   readonly shows: ShowAccess
+  /** The automations for their tools, or null with no hub client. */
+  readonly automations: AutomationAccess | null
   /** The attachment store: the bytes and their rows (runner spec 5.9). */
   readonly attachments: AttachmentStore
   /** The ACP agents of the owner, and their commands (spec 5.10). */
@@ -438,6 +457,13 @@ export function startRunner(options: RunnerOptions): Runner {
   // The marks of the first start hold no repository: read each one now, in
   // the background. A stop during it ends the reads.
   void repositories.fill().catch(() => {})
+  const drafts = makeAutomationReader({
+    ask: (provider) =>
+      Object.hasOwn(options.asks ?? {}, provider)
+        ? (options.asks?.[provider] ?? null)
+        : null,
+    repositories: () => repositories.list(),
+  })
   // The keep-awake acts on the setting that the store keeps, so a change
   // holds after a restart (desktop shell spec 5.14).
   const keepAwake = options.keepAwake ?? makeKeepAwake()
@@ -1238,6 +1264,26 @@ export function startRunner(options: RunnerOptions): Runner {
     }
   }
 
+  // The tools of the automations write the receipt of each change in the
+  // log of the thread (automations spec 5.12).
+  const automations: AutomationAccess | null =
+    options.automations === undefined
+      ? null
+      : {
+          api: options.automations,
+          async record(thread, turn, event) {
+            const host = hosts.get(thread)
+            if (host === undefined || host.closed || host.deleting) return false
+            return host.automation(turn, event).catch((error: unknown) => {
+              console.error(
+                "The receipt of an automation was not written:",
+                error,
+              )
+              return false
+            })
+          },
+        }
+
   // chat.show (runner spec 5.10). A thread shows a file from the folder of
   // its place and from the folder of its copies. When the place names none,
   // a Codex or ACP driver starts in the home folder (runner/main.ts), and
@@ -1276,8 +1322,10 @@ export function startRunner(options: RunnerOptions): Runner {
     pulls,
     repositories,
     shows,
+    automations,
     attachments,
     acpAgents,
+    drafts,
     command,
     refuseFirst,
     threads: (filter) => list.summaries(filter),
@@ -1388,6 +1436,7 @@ export function startRunner(options: RunnerOptions): Runner {
         mode,
         modes: ranks,
         parent: host.facts().parent ?? null,
+        asked: host.asked(),
       }
     },
     driver(thread) {
@@ -1435,6 +1484,7 @@ export function startRunner(options: RunnerOptions): Runner {
         stopped = true
         if (sweepTimer !== null) clearInterval(sweepTimer)
         sweepStop.abort()
+        drafts.stop()
         watch?.stop()
         watchers.clear()
         for (const kept of held.values()) clearTimeout(kept.timer)

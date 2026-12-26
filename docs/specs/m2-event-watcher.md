@@ -187,7 +187,7 @@ The poll option has the smallest surface of all. It loses because it serves only
 
 The relay is one Worker in `relay/` of this repository. It has no dependency and no state.
 
-It answers one route, `POST /agents/<agent id>`, on the host `hooks.example.com`. Every other request gets a 404. The first path segment names the app, so each app of the owner gets `hooks.example.com/<app>/...` (owner rule, 2026-11-30). The Worker route of this relay is `hooks.example.com/agents/*`.
+It answers one route, `POST /tiller/<agent id>`, on the host `hooks.example.com`. Every other request gets a 404. The first path segment names the app, so each app of the owner gets `hooks.example.com/<app>/...` (owner rule, 2026-11-30). The Worker route of this relay is `hooks.example.com/tiller/*`.
 
 | Step | Rule | Answer on failure |
 |---|---|---|
@@ -361,7 +361,7 @@ One GitHub App of the owner is both the sender of the webhook and the credential
 |---|---|---|
 | Permissions | Read: Checks, Actions, Contents, Metadata. No write permission. Contents: read still allows one write, a commit comment | token permission tables, job log redirect, commit comment permission, the GitHub credential check |
 | Events | Check suite | completed suite action, the check_suite decision |
-| Webhook URL | The relay, `https://hooks.example.com/agents/event-watcher`, with the secret of the agent, content type JSON | 4.3, the route check (a form body gets a 415) |
+| Webhook URL | The relay, `https://hooks.example.com/tiller/event-watcher`, with the secret of the agent, content type JSON | 4.3, the route check (a form body gets a 415) |
 | Installed on | All repositories of the owner (owner pick, 2026-11-30), also a new one. So the agent can read every repository of the owner, and the check suites of all of them reach the relay. `select` drops each suite that passed. Each installation token covers the one repository of its call | the own store guarantee, the delivery check |
 
 The token provider is `platform/github/app.ts`.
@@ -577,7 +577,7 @@ The coding agent milestone depends on the public path (the coding agent spec, se
 
 | Offer | Detail |
 |---|---|
-| A public URL for each agent | `POST https://hooks.example.com/agents/<agent id>`. Any agent with a webhook trigger and a secret is reachable. No other agent is |
+| A public URL for each agent | `POST https://hooks.example.com/tiller/<agent id>`. Any agent with a webhook trigger and a secret is reachable. No other agent is |
 | The signature scheme | HMAC-SHA256 of the raw body, `sha256=<hex>`, in `x-hub-signature-256` or `x-signature-256`. A delivery id in `x-github-delivery` or `x-delivery-id` |
 | Setup of a new webhook agent | The definition file, `WEBHOOK_SECRET_<AGENT_ID>` in the env of the service, and the same value as a secret of the Worker. No code change in `relay/` or `platform/` |
 | `eventHeader` and `select` | The agent picks its events and makes its own small input. An issue label or a review comment is one more `select` |
@@ -613,7 +613,7 @@ The numbers go on from the coding agent spec, which ends at 49. Targets with a n
 
 Public path:
 
-50. The relay answers 404 to every request that is not `POST /agents/<agent id>`. It answers 401 to a missing or wrong signature, with the same answer for an agent that exists and one that does not. It answers 413 above 64 KiB and 202 to a signed request.
+50. The relay answers 404 to every request that is not `POST /tiller/<agent id>`. It answers 401 to a missing or wrong signature, with the same answer for an agent that exists and one that does not. It answers 413 above 64 KiB and 202 to a signed request.
 51. No port and no tunnel of the host is reachable from the internet. The public path check gets a 404 for each path of the UI and the API.
 52. A signed delivery to the relay starts one run in 30 seconds or less.
 53. A second webhook agent is one file in `agents/` and one secret. It changes no file in `platform/`, `web/` or `relay/`.

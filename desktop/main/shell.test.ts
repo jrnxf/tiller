@@ -33,10 +33,10 @@ async function startShell() {
 
 // A wrong option shows a title bar over the sidebar, puts the traffic lights
 // off the top row, or paints a white frame before a dark page.
-test("the window hides the title bar, puts the traffic lights on the top row, and paints the page color of the theme copy", async () => {
+test("the window hides the title bar, puts the traffic lights on the top row, and paints the page color of the dark theme of the copy", async () => {
   await writeFile(
     join(dataDir, "theme.json"),
-    JSON.stringify({ theme: "dark" }),
+    JSON.stringify({ theme: "dark", dark: "smoke" }),
   )
   await startShell()
   const [window] = electron.windows
@@ -47,7 +47,7 @@ test("the window hides the title bar, puts the traffic lights on the top row, an
     show: false,
     titleBarStyle: "hidden",
     trafficLightPosition: { x: 16, y: 20 },
-    backgroundColor: "#050505",
+    backgroundColor: "#202020",
     webPreferences: {
       preload: "/app/dist/preload.cjs",
       contextIsolation: true,

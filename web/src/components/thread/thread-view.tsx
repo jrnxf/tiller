@@ -1028,7 +1028,11 @@ function DockRoom({
       const held = part.hidden ? 0 : part.getBoundingClientRect().height
       return { held, turns: node.getBoundingClientRect().height - held }
     }
+    // The column of the dock, the turns and the composer: the window sets
+    // its height.
+    const column = () => box.parentElement?.getBoundingClientRect().height
     let dockHeight = box.getBoundingClientRect().height
+    let columnHeight = column()
     let viewHeight = view.getBoundingClientRect().height
     let viewWidth = view.clientWidth
     let last = sizes()
@@ -1050,18 +1054,22 @@ function DockRoom({
       const was = end
       const dockNow = box.getBoundingClientRect().height
       const viewNow = view.getBoundingClientRect().height
+      const columnNow = column()
       const grown = viewNow - viewHeight
       // What the view grew by when the dock changed. Not the change of the
       // dock: a question card takes the place of the composer, so the view
       // grows by the card less the composer that comes back. A composer
       // that grows takes from the room too. A view that grows by itself (a
       // window, a composer that shrinks) keeps its turns at the end, as now.
-      const by =
-        dockNow !== dockHeight || (grown < 0 && last.held > 0) ? grown : 0
+      // A squeezed dock takes its height from the window too: a dock change
+      // in a column of another height is not a change of the card.
+      const carded = dockNow !== dockHeight && columnNow === columnHeight
+      const by = carded || (grown < 0 && last.held > 0) ? grown : 0
       // A view of another width wraps the turns again, and the room would
       // grow by each line they lose: it goes.
       const wrapped = view.clientWidth !== viewWidth && last.held > 0
       dockHeight = dockNow
+      columnHeight = columnNow
       viewHeight = viewNow
       viewWidth = view.clientWidth
       const now = sizes()
@@ -1753,7 +1761,8 @@ export function ThreadView({
                     <ThreadTurnsSkeleton />
                   </div>
                 )}
-                <div ref={dock} className="flex shrink-0 flex-col">
+                {/* It shrinks on a short screen, so the composer stays in view. */}
+                <div ref={dock} className="flex min-h-0 flex-col">
                   {slots.cards}
                 </div>
                 {slots.planLine}

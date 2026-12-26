@@ -1,6 +1,6 @@
 # The hidden names and the host names
 
-Status: not started.
+Status: item 5 (the relay) is done. The other items are not started.
 
 Spec: [the tiller identifiers](../spec.md), sections 5.6, 5.9, 5.10 and 5.11.
 

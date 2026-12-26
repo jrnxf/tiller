@@ -54,6 +54,25 @@ A drop of a table deletes the owner's data on the host: runs, tickets and stores
 
 The package exports `./define`, `./tools`, `./mail`, `./testing` and `./diagram` exist for agent files and go. The commands `check`, `store`, `runs`, `tickets`, `model-picks`, `blocked` and `sandbox` of the CLI go. `pair`, `devices`, `start`, `migrate` and `reset` stay.
 
+### 2.5 The GitHub App
+
+Read on 2026-12-26, on `main` at `265230484`. The owner picked on the same day: the service drops the GitHub App with the agents in code.
+
+| Use of the App | Caller | Group |
+|---|---|---|
+| The event source: `check_suite`, `issues` and `sub_issues` through the relay | `platform/triggers/webhook.ts`, `platform/triggers/ci-red.ts`, `platform/define/triggers.ts` | Only the agents in code. The receive path stays, parked (section 4) |
+| Read tokens for the tools of an agent | `platform/tools/github/` | Only the agents in code |
+| `pr.open` and the commit author | `platform/tools/pr.ts`, `platform/main.ts` | Only the agents in code |
+| The fetch into the mirror, and the install check before a run with a workspace | `platform/main.ts`, `platform/runs/executor.ts` | Only the agents in code |
+| The repository list of the start form, and the workflow scan | `platform/http/routes/repositories.ts` | Only the agents in code |
+| The ticket loop | `platform/tickets/` | Only the agents in code |
+| The pull request states of the runs | `platform/runs/pull-states.ts` | Only the agents in code |
+| The icon lookup of a repository | `platform/repo/marks.ts` | Stays. It is the one caller that the removal keeps |
+
+A thread never uses the App. The runner runs `gh` with the owner's sign-in ([the tools for threads spec](../thread-tools/spec.md), section 4, rule 7).
+
+On the host of the first owner, the 200 newest runs (2026-12-17 to 2026-12-26) hold 176 runs from a `check_suite` event, 19 from a schedule and 5 by hand, the last of them on 2026-12-18. 76 of the runs offered a handoff, and the owner took none. The owner said on 2026-12-26 that no agent in code does work that the owner needs, so each one can stop before the removal.
+
 ## 3. The couplings to solve first
 
 A plain delete breaks each of these. They are in the order of their risk.
@@ -86,17 +105,19 @@ Each line is one or more pull requests. Each one ships alone, and the service wo
 3. **Let the service start with no registry and no executor** (coupling 3), behind the same entry point.
 4. **Give the browser and the phone a source for the thread protocol through the hub** (coupling 1). This may belong to the thread screens build: check its plan first.
 5. **Trim the queue** to the tasks that stay (coupling 4), and park the receive path (coupling 5).
-6. **Move usage and repository marks to runner data** (couplings 7 and 8).
+6. **Move usage and repository marks to runner data** (couplings 7 and 8). The icon lookup moves too: the runner reads the icon file from the folder of a thread and sends it to the hub. After this task, no code that stays reads the GitHub App (section 2.5).
 7. **Remove the screens and the routes** of the agents in code, then the CLI commands and the package exports.
 8. **Remove the engine**: `runs`, `runtime`, `sandbox`, `tickets`, `tools`, `define`, and the rest of section 2.1.
 9. **Drop the tables**, after a backup and the owner's word.
-10. **Remove the folders** of section 2.4, the environment keys that only the agents used (`.env.example`, `platform/config.ts`, `docs/host.md`), and the docs of the agents in code.
+10. **Remove the folders** of section 2.4, the environment keys that only the agents used (`.env.example`, `platform/config.ts`, `docs/host.md`), and the docs of the agents in code. The keys include the five of the GitHub App: `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_OWNER_LOGIN`, `GITHUB_OWNER_NAME` and `GITHUB_OWNER_EMAIL`. `platform/github/` goes with them.
 
 ## 6. Steps for the owner
 
 1. Before task 9: a backup of the host database, and the word to drop the tables.
-2. After task 5: remove the subscriber for the agents from the webhook Worker that fans GitHub deliveries out, which lives outside this repository. A subscriber that fails marks each delivery as failed there.
+2. After task 5: remove the subscriber for the agents from the webhook Worker that fans GitHub deliveries out, which lives outside this repository. A subscriber that fails marks each delivery as failed there. The owner allowed this step at once on 2026-12-26 (section 2.5), so it does not wait for task 5.
 3. After task 10: remove the unused keys from the deploy vault, and deploy.
+4. After task 10: keep the GitHub App at GitHub while the webhook Worker has another subscriber. Set its Contents and Pull requests permissions to read-only, and give it a name that does not say "agents".
+5. At any time: pause each schedule on the Schedule screen. The service takes a pause only from a signed-in device.
 
 ## 7. Out of scope
 

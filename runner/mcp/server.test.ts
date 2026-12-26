@@ -103,7 +103,12 @@ function setup(
   const registry = makeTokenRegistry()
   const server = startToolServer({
     registry,
-    tools: { thread: [...threadTools.thread, poke, boom], pr: [], chat: [] },
+    tools: {
+      thread: [...threadTools.thread, poke, boom],
+      pr: [],
+      chat: [],
+      automations: [],
+    },
     log: (line) => logs.push(line),
   })
   const runner = startRunner({

@@ -9,7 +9,7 @@ import relay, { type Env, type RelayMessage } from "./index"
 
 const secret = "relay-test-secret"
 const limit = 64 * 1024
-const url = "https://relay.example.com/agents/ci-triage"
+const url = "https://relay.example.com/tiller/ci-triage"
 const text = new TextEncoder()
 
 function setup(overrides: Partial<Env> = {}) {
@@ -68,17 +68,17 @@ describe("route", () => {
   // Bug: the relay answers a second path or method, or an id spelled with `_`
   // or capitals borrows the secret of another agent.
   test.each([
-    ["GET", "/agents/ci-triage"],
-    ["PUT", "/agents/ci-triage"],
+    ["GET", "/tiller/ci-triage"],
+    ["PUT", "/tiller/ci-triage"],
     ["POST", "/"],
-    ["POST", "/agents"],
-    ["POST", "/agents/"],
-    ["POST", "/agents/ci-triage/"],
-    ["POST", "/agents/ci-triage/extra"],
+    ["POST", "/tiller"],
+    ["POST", "/tiller/"],
+    ["POST", "/tiller/ci-triage/"],
+    ["POST", "/tiller/ci-triage/extra"],
     ["POST", "/hooks/ci-triage"],
-    ["POST", "/api/agents/ci-triage"],
-    ["POST", "/agents/event_watcher"],
-    ["POST", "/agents/Event-Watcher"],
+    ["POST", "/api/tiller/ci-triage"],
+    ["POST", "/tiller/event_watcher"],
+    ["POST", "/tiller/Event-Watcher"],
   ])("answers 404 to %s %s", async (method, path) => {
     const { env, messages } = setup()
     const signed = delivery()
@@ -215,7 +215,7 @@ describe("signature", () => {
     for (const id of ["ci-triage", "no-such-agent", "empty"]) {
       const response = await relay.fetch(
         delivery({
-          url: `https://relay.example.com/agents/${id}`,
+          url: `https://relay.example.com/tiller/${id}`,
           headers: { "x-hub-signature-256": signBody("guess", body) },
         }),
         env,
@@ -238,7 +238,7 @@ describe("signature", () => {
     const to = (signedWith: string) =>
       relay.fetch(
         delivery({
-          url: "https://relay.example.com/agents/other-agent",
+          url: "https://relay.example.com/tiller/other-agent",
           body,
           headers: { "x-hub-signature-256": signBody(signedWith, body) },
         }),
