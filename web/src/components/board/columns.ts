@@ -1,4 +1,4 @@
-// The board (a throwaway demo): which column a thread shows in. The rule
+// The board: which column a thread shows in. The rule
 // reads the band of the thread (`bandOf`), so the board says what the full
 // list says. "Needs you" is the set of the shared list (`needsYou`), so its
 // count is the sidebar count, snoozes included.

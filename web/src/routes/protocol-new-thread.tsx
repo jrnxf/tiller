@@ -91,11 +91,6 @@ import type { ProtocolClient } from "@/api/protocol-client"
 /** The draft of the page. It stays when the owner leaves and comes back. */
 let draft = ""
 
-/** Puts a text in the draft, as the Start of a board idea does. */
-export function setNewThreadDraft(text: string) {
-  draft = text
-}
-
 // oxlint-disable-next-line shadcn/no-arbitrary-values -- 15px, the prompt of the round 12 mock, between two steps of the scale
 const promptClass = "text-[15px] font-semibold text-foreground"
 

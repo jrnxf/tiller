@@ -1,6 +1,6 @@
-// The flight of a board card (a throwaway demo): when a card changes column
+// The flight of a board card: when a card changes column
 // it flies there on a small arc, and the cards around it close the gap. The
-// values are the defaults of the motion playground of the board review.
+// values are the defaults that the owner picked in the board review.
 // FLIP on the Web Animations API: each commit measures the cards, and a
 // card that moved starts from where it showed, so a second move in flight
 // leaves from its place on the arc, not from the end of the first one.

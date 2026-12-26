@@ -1,6 +1,5 @@
-// The board (a throwaway demo of the board review of 2026-12-26): the
-// threads in five columns by who owes the next step. Ideas, Needs you,
-// Working, In review, Landed. The agents move the cards: a card flies to
+// The board: the threads in four columns by who owes the next step. Needs
+// you, Working, In review, Landed. The agents move the cards: a card flies to
 // its new column when its thread changes state (`useCardFlight`), and it
 // holds still while the pointer is over the column it would leave or enter.
 import {
@@ -21,11 +20,8 @@ import {
   ClockIcon,
   GitMergeIcon,
   GitForkIcon,
-  PlayIcon,
-  PlusIcon,
   RotateCcwIcon,
   ShieldIcon,
-  XIcon,
 } from "lucide-react"
 import * as React from "react"
 
@@ -40,7 +36,6 @@ import {
   type BoardColumn,
 } from "@/components/board/columns"
 import { useCardFlight } from "@/components/board/flight"
-import { useIdeas } from "@/components/board/ideas"
 import {
   OwnerButtons,
   Ring,
@@ -60,12 +55,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Kbd } from "@/components/ui/kbd"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
-import { setNewThreadDraft } from "@/routes/protocol-new-thread"
 
 const LANDED_SHOWN = 8
 const ALL = "__all__"
@@ -237,8 +230,7 @@ export function BoardScreen() {
       {/* The board scrolls sideways; each column scrolls by itself. */}
       <div className="min-h-0 flex-1 bg-page">
         <ScrollArea scrollbars="scroll" fill clampContentMinWidth={false}>
-          <div className="relative grid h-full min-w-[1180px] grid-cols-[minmax(200px,0.85fr)_minmax(270px,1.4fr)_minmax(230px,1fr)_minmax(230px,1fr)_minmax(190px,0.8fr)] grid-rows-[minmax(0,1fr)] gap-3 p-4 pb-0">
-            <IdeasColumn />
+          <div className="relative grid h-full min-w-[960px] grid-cols-[minmax(270px,1.4fr)_minmax(230px,1fr)_minmax(230px,1fr)_minmax(190px,0.8fr)] grid-rows-[minmax(0,1fr)] gap-3 p-4 pb-0">
             {!snapshot.loaded ? (
               <>
                 <SkeletonColumn column="need" />
@@ -683,95 +675,5 @@ function LandedRow({ card }: { card: Card }) {
         {failed ? "Failed" : (band.label.age ?? "")}
       </span>
     </Link>
-  )
-}
-
-// --- Ideas ------------------------------------------------------------------
-
-function IdeasColumn() {
-  const { ideas, add, remove } = useIdeas()
-  const [text, setText] = React.useState("")
-  const navigate = useNavigate()
-  const start = (value: string) => {
-    setNewThreadDraft(value)
-    void navigate({ to: "/", state: { startFocus: true } })
-  }
-  return (
-    <section
-      data-slot="board-ideas"
-      className="flex min-h-0 min-w-0 flex-col gap-2"
-    >
-      <div className="flex h-7 items-center gap-1.75 px-1 text-xs font-semibold text-soft-foreground">
-        Ideas
-        <span className="font-normal text-muted-foreground num">
-          {ideas.length}
-        </span>
-      </div>
-      <label className="flex min-w-0 items-center gap-1.75 rounded-(--r-xl) border border-dashed border-border-strong px-2.5 focus-within:border-solid focus-within:bg-card">
-        <PlusIcon
-          aria-hidden
-          className="size-3 shrink-0 text-muted-foreground"
-        />
-        <input
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return
-            const value = text.trim()
-            if (value === "") return
-            event.preventDefault()
-            setText("")
-            if (event.metaKey || event.ctrlKey) start(value)
-            else add(value)
-          }}
-          placeholder="Add an idea"
-          aria-label="Add an idea"
-          className="h-8.5 min-w-0 flex-1 bg-transparent text-ui outline-none placeholder:text-muted-foreground"
-        />
-      </label>
-      {text !== "" && (
-        <p className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-          <span>
-            <Kbd>Enter</Kbd> save
-          </span>
-          <span>
-            <Kbd>⌘ Enter</Kbd> start now
-          </span>
-        </p>
-      )}
-      <ColumnBody gap="gap-2">
-        {ideas.map((idea) => (
-          <article
-            key={idea.id}
-            className="group/idea flex min-w-0 flex-col gap-2 rounded-(--r-xl) border border-dashed px-2.75 py-2.5"
-          >
-            <p className="text-ui leading-snug break-words text-soft-foreground">
-              {idea.text}
-            </p>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  remove(idea.id)
-                  start(idea.text)
-                }}
-                className="inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs hover:bg-muted"
-              >
-                <PlayIcon aria-hidden className="size-3" />
-                Start
-              </button>
-              <button
-                type="button"
-                aria-label="Remove the idea"
-                onClick={() => remove(idea.id)}
-                className="ml-auto inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover/idea:opacity-100 hover:bg-muted focus-visible:opacity-100"
-              >
-                <XIcon aria-hidden className="size-3" />
-              </button>
-            </div>
-          </article>
-        ))}
-      </ColumnBody>
-    </section>
   )
 }
