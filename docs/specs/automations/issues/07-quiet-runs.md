@@ -1,6 +1,6 @@
 # Quiet runs
 
-Status: built. Changed from the plan:
+Status: built in PR 1077. Changed from the plan:
 
 - A quiet run raises the seen mark only when the owner saw all that came before the run. The plan raised it always, which hid the report of an earlier run.
 - A run is also not quiet when the owner stopped it or wrote in it, or answered an ask of it. An ask counts with its answer.
