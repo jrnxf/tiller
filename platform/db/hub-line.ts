@@ -10,6 +10,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { asc, count, eq, gt, inArray, isNull, min, sql } from "drizzle-orm"
 
+import { messageWaits } from "./mailbox"
 import { run, type Db } from "./pool"
 import {
   accessCredentials,
@@ -74,7 +75,7 @@ export async function storeMachine(
  * for a runner that never did (hub copy spec 5.9).
  */
 export async function readRunnerRemoval(
-  db: Db,
+  db: Pick<Db, "orm">,
   runner: string,
 ): Promise<{ removed: boolean } | null> {
   const [row] = await run(
@@ -227,7 +228,7 @@ export async function readHubRunners(db: Db): Promise<HubRunnerRow[]> {
     db.orm
       .select({ runner: mailboxCommands.runnerId, count: count() })
       .from(mailboxCommands)
-      .where(eq(mailboxCommands.state, "waiting"))
+      .where(messageWaits)
       .groupBy(mailboxCommands.runnerId),
   )
   const first = min(mailboxCommands.position)
@@ -247,7 +248,7 @@ export async function readHubRunners(db: Db): Promise<HubRunnerRow[]> {
         threadCopies,
         eq(threadCopies.threadId, mailboxCommands.threadId),
       )
-      .where(eq(mailboxCommands.state, "waiting"))
+      .where(messageWaits)
       .groupBy(mailboxCommands.runnerId, mailboxCommands.threadId)
       .orderBy(asc(first)),
   )

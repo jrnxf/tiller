@@ -22,6 +22,7 @@ import {
   startAttachmentSweeper,
   type AttachmentSweeper,
 } from "./attachments/sweep"
+import { startRunTracker, type RunTracker } from "./automations/track"
 import { isOverBudget } from "./budget/enforce"
 import { loadConfig, type Env } from "./config"
 import { createCanceller } from "./controls/cancel"
@@ -417,6 +418,7 @@ export async function startService(options: ServiceOptions): Promise<Service> {
           line?.bus.publish(thread)
           line?.mailbox.kick(runner)
         },
+        isWatched: (thread) => line?.isWatched(thread) ?? false,
       },
       log,
       beforeSlots: async () => {
@@ -560,12 +562,16 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       channel === undefined
         ? undefined
         : startThreadPush({ db, line, channel, log })
+    // The history of the automations. It listens from here for the same
+    // reason, and it reads each open run once at its start.
+    const runTracker = startRunTracker({ db, bus: line.bus, log })
     return serviceOf({
       db,
       executor,
       triggers,
       server,
       threadPush,
+      runTracker,
       sampler,
       notifier,
       relay,
@@ -629,6 +635,7 @@ export function serviceOf(parts: {
   sampler?: Pick<MachineSampler, "stop">
   notifier?: Pick<Notifier, "stop">
   threadPush?: Pick<ThreadPushWatch, "stop">
+  runTracker?: Pick<RunTracker, "stop">
   relay?: RelayPuller
   sweeper?: Pick<Sweeper, "stop">
   attachmentSweeper?: Pick<AttachmentSweeper, "stop">
@@ -683,6 +690,7 @@ export function serviceOf(parts: {
         await attempt(async () => sampler?.stop())
         await attempt(async () => notifier?.stop())
         await attempt(async () => threadPush?.stop())
+        await attempt(async () => parts.runTracker?.stop())
         parts.credentialHealth?.close()
         // A new run gets 503 from here. The live runs write to the pool, so
         // the pool closes after them.

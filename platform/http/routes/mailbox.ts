@@ -24,6 +24,7 @@ import {
   type DeviceFrom,
   MAILBOX_REFUSAL,
   type Receipt,
+  refuseServiceCommand,
   refuseUnknownCommand,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -184,6 +185,10 @@ export function mailboxRoutes(deps: { db: Db; line: LineServer }): Route[] {
         "command_invalid",
         commandErrorMessage(bare, parsed.error),
       )
+    }
+    const ofService = refuseServiceCommand(parsed.data)
+    if (ofService !== null) {
+      return problem(403, ofService.code, ofService.message)
     }
     // A copy that is gone, or a copy on another runner, holds the id of the
     // thread already. A live copy on the same runner does not refuse here:

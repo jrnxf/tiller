@@ -1,0 +1,300 @@
+// The preview of a sentence (automations spec 5.13) as plain data: what the
+// owner reads before Enter, and the body that Enter sends. The page, the form
+// and the palette share it.
+//
+// The words and the times come from `describeTrigger`, as in each answer of
+// the service. The refusals come from the checks of the save. So the preview
+// and the made automation cannot differ.
+import { repositoryLabel } from "@jrnxf/tiller/chat/client"
+import {
+  automationCreateSchema,
+  type AutomationCreate,
+  type AutomationDraft,
+  type AutomationDraftField,
+  type AutomationDraftFields,
+  type AutomationMaker,
+  type AutomationResult,
+  type AutomationTrigger,
+  type ThreadPlace,
+} from "@jrnxf/tiller/chat/protocol"
+import {
+  AutomationError,
+  checkRunRule,
+  dueAfter,
+  type AutomationLimits,
+} from "@platform/automations/limits"
+import { describeTrigger, ruleWords } from "@platform/automations/trigger"
+
+/** What an automation takes where the sentence names nothing. */
+export type DraftDefaults = {
+  runner: string
+  /** The name of the runner, for the owner. */
+  runnerName: string
+  provider: string
+  /** "" is the default model of the provider. */
+  model: string
+  effort?: string
+  /** The place of the screen, such as the open thread. With none, none. */
+  place?: ThreadPlace
+  madeBy: AutomationMaker
+}
+
+/** A calm line under the summary, with a Change control for its field. */
+export type DraftNote = {
+  key: string
+  kind: "guess" | "place" | "unread" | "missing"
+  text: string
+  /** The field that Change opens. Null opens the form at its top. */
+  field: AutomationDraftField | null
+}
+
+export type DraftPreview = {
+  kind: "reminder" | "run"
+  name: string | null
+  /** What the agent does, or the text of the reminder. */
+  prompt: string | null
+  /** When, and where. Null with no trigger. */
+  summary: string | null
+  /** The next three times, in the zone of the trigger. */
+  next: { at: number; text: string }[]
+  notes: DraftNote[]
+  /** The first field that the save needs and the draft does not have. */
+  gap: AutomationDraftField | null
+  /** Why the save would refuse it, or null. */
+  refusal: string | null
+  /** The body of the save. Null: the owner must fill in a field first. */
+  create: AutomationCreate | null
+}
+
+const RESULT_WORDS: Record<AutomationResult, string> = {
+  new_thread: "a new thread for each run",
+  continue: "one thread that each run continues",
+  fresh_session: "one thread, with an empty memory for each run",
+}
+
+const FIELD_WORDS: Record<AutomationDraftField, string> = {
+  kind: "kind",
+  name: "name",
+  prompt: "task",
+  trigger: "schedule",
+  place: "repository",
+  result: "place of the result",
+  quiet: "quiet runs",
+}
+
+/** The words of a rule inside a sentence: "9:00 AM, Monday through Friday". */
+const inSentence = (words: string) =>
+  /^At \d+:/.test(words)
+    ? words.slice(3)
+    : words.slice(0, 1).toLowerCase() + words.slice(1)
+
+/** The rule in words, with its zone only when the guess is about the zone. */
+function triggerWords(trigger: AutomationTrigger, said: string | undefined) {
+  const { words } = describeTrigger(trigger, new Date())
+  const zone = words.slice(ruleWords(trigger).length).toLowerCase()
+  return said !== undefined && zone.includes(said.toLowerCase())
+    ? words
+    : ruleWords(trigger)
+}
+
+/** What the words of a guess were read as: the field itself, in words. */
+function reading(
+  field: AutomationDraftField,
+  fields: AutomationDraftFields,
+  said: string | undefined,
+): string | null {
+  switch (field) {
+    case "kind":
+      return fields.kind === "reminder"
+        ? "a reminder, with no agent"
+        : "a task for an agent"
+    case "name":
+      return fields.name === undefined ? null : `the name “${fields.name}”`
+    case "prompt":
+      return fields.prompt === undefined ? null : `“${fields.prompt}”`
+    case "trigger":
+      return fields.trigger === undefined
+        ? null
+        : inSentence(triggerWords(fields.trigger, said))
+    case "place":
+      return repositoryLabel(fields.place)
+    case "result":
+      return fields.result === undefined ? null : RESULT_WORDS[fields.result]
+    case "quiet":
+      return fields.quiet === true
+        ? "tell me only about a problem or a change"
+        : "tell me about each run"
+  }
+}
+
+/** "Mon, Dec 28, 9:00 AM", in the zone of the trigger. */
+function timeText(at: number, { rule }: AutomationTrigger): string {
+  return new Date(at).toLocaleString([], {
+    timeZone: rule.timeZone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  })
+}
+
+/**
+ * Why the save would refuse the trigger, or null. The two limits of a rule
+ * and a time that passed show before Enter. The count of the active
+ * automations stays with the save, because it can change until then.
+ */
+function refusalOf(
+  kind: "reminder" | "run",
+  trigger: AutomationTrigger,
+  limits: AutomationLimits | null,
+  now: Date,
+): string | null {
+  try {
+    dueAfter(trigger, now)
+    if (kind === "run" && limits !== null) checkRunRule(trigger, limits, now)
+    return null
+  } catch (error) {
+    if (error instanceof AutomationError) return error.message
+    throw error
+  }
+}
+
+/** The body of the save, or null while a field is missing or not valid. */
+function createOf(
+  {
+    kind = "run",
+    name,
+    prompt,
+    trigger,
+    place,
+    result,
+    quiet,
+  }: AutomationDraftFields,
+  defaults: DraftDefaults,
+): AutomationCreate | null {
+  const { runner, provider, model, effort, madeBy } = defaults
+  const where = place ?? defaults.place
+  const base = { name, prompt, trigger, madeBy }
+  const body = automationCreateSchema.safeParse(
+    kind === "reminder"
+      ? { kind, ...base }
+      : {
+          kind,
+          ...base,
+          runner,
+          provider,
+          model,
+          ...(effort === undefined ? {} : { effort }),
+          ...(where === undefined ? {} : { place: where }),
+          ...(result === undefined ? {} : { result }),
+          ...(quiet === undefined ? {} : { quiet }),
+        },
+  )
+  return body.success ? body.data : null
+}
+
+function notesOf(
+  draft: AutomationDraft,
+  kind: "reminder" | "run",
+  defaults: DraftDefaults,
+): DraftNote[] {
+  const { fields } = draft
+  const notes: DraftNote[] = []
+  for (const { field, said } of draft.guesses) {
+    const read = reading(field, fields, said)
+    if (read === null) continue
+    notes.push({
+      key: `guess-${field}`,
+      kind: "guess",
+      text:
+        said === undefined
+          ? `The ${FIELD_WORDS[field]} is a guess: ${read}.`
+          : `“${said}” was read as ${read}.`,
+      field,
+    })
+  }
+  for (const [index, { said, field, problem }] of draft.unread.entries()) {
+    const what =
+      said === undefined
+        ? `The ${field === undefined ? "rest" : FIELD_WORDS[field]} was not read.`
+        : `“${said}” was not read.`
+    notes.push({
+      key: `unread-${index}`,
+      kind: "unread",
+      text: problem === undefined ? what : `${what} ${problem}`,
+      field: field ?? null,
+    })
+  }
+  const unread = (field: AutomationDraftField) =>
+    draft.unread.some((one) => one.field === field)
+  if (fields.trigger === undefined && !unread("trigger")) {
+    notes.push({
+      key: "missing-trigger",
+      kind: "missing",
+      text: "No time was read.",
+      field: "trigger",
+    })
+  }
+  if (fields.prompt === undefined && !unread("prompt")) {
+    notes.push({
+      key: "missing-prompt",
+      kind: "missing",
+      text: "No task was read.",
+      field: "prompt",
+    })
+  }
+  // A run in no repository is allowed, and never in silence.
+  if (kind === "run" && fields.place === undefined) {
+    const place = repositoryLabel(defaults.place)
+    notes.push({
+      key: "place",
+      kind: "place",
+      text:
+        place === null
+          ? "No repository was read. The agent works in no repository."
+          : `No repository was read. The agent works in ${place}.`,
+      field: "place",
+    })
+  }
+  return notes
+}
+
+export function previewOf(
+  draft: AutomationDraft,
+  defaults: DraftDefaults,
+  { now, limits }: { now: Date; limits: AutomationLimits | null },
+): DraftPreview {
+  const { fields } = draft
+  const { kind = "run", trigger } = fields
+  const create = createOf(fields, defaults)
+  const refusal =
+    trigger === undefined ? null : refusalOf(kind, trigger, limits, now)
+  const told = trigger === undefined ? null : describeTrigger(trigger, now)
+  const place = repositoryLabel(fields.place ?? defaults.place)
+  const where =
+    kind === "reminder"
+      ? ""
+      : place === null
+        ? `, on ${defaults.runnerName}`
+        : `, in ${place} on ${defaults.runnerName}`
+  return {
+    kind,
+    name: fields.name ?? null,
+    prompt: fields.prompt ?? null,
+    summary: told === null ? null : `${told.words}${where}`,
+    next:
+      trigger === undefined || told === null
+        ? []
+        : told.next.map(({ at }) => ({ at, text: timeText(at, trigger) })),
+    notes: notesOf(draft, kind, defaults),
+    gap:
+      trigger === undefined
+        ? "trigger"
+        : fields.prompt === undefined
+          ? "prompt"
+          : null,
+    refusal,
+    create: refusal === null ? create : null,
+  }
+}

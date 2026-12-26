@@ -55,7 +55,7 @@ export type FakeTurn = { steps: FakeStep[]; result: ResultEvent }
 
 /** What a driver request asked for, in the order of the calls. */
 export type FakeRequest =
-  | { kind: "start"; turn: string; message: Draft }
+  | { kind: "start"; turn: string; message: Draft; session?: "fresh" }
   | { kind: "resume"; turn: string; data: DriverData; note: string }
   | { kind: "steer"; turn: string; message: Draft }
   | { kind: "stop"; turn: string }
@@ -245,10 +245,15 @@ export function makeFakeDriver(options: {
     models: options.models ?? fakeModels,
     attachments: takesFiles,
     requests,
-    async start(turn, message) {
+    async start(turn, message, setup) {
       checkFiles(message)
       begin(turn, "start", message.text)
-      requests.push({ kind: "start", turn, message })
+      requests.push({
+        kind: "start",
+        turn,
+        message,
+        ...(setup?.session === undefined ? {} : { session: setup.session }),
+      })
     },
     async resume(turn, data, note) {
       begin(turn, "resume", note)

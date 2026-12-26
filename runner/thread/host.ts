@@ -20,6 +20,7 @@ import {
   type AttachmentRef,
   type ApprovalEvent,
   type ApprovalUpdateEvent,
+  type AutomationLinkEvent,
   type ChatShowEvent,
   type GitDraft,
   type Command,
@@ -47,9 +48,12 @@ import {
   type TaskStoppedEvent,
   type TasksEndedEvent,
   type ThreadTask,
+  type ReminderEvent,
   type ThreadUpdateEvent,
   type ThreadSetup,
   type ThreadWorktree,
+  type TurnOptions,
+  type TurnSetup,
   type UserMessageEvent,
   WORKTREE_FAILED,
   emptySummaryFold,
@@ -70,7 +74,7 @@ import { existsSync } from "node:fs"
 import { attachmentLimits, MIB, nameIsValid } from "../attachments/limits"
 import { notePlaces, withNotes } from "../notes/prompt"
 import { providerModes } from "../providers"
-import { makeQueue } from "../queue/queue"
+import { makeQueue, setupOf } from "../queue/queue"
 import { AskRefused, StartRefused, stoppedResult } from "../queue/types"
 import { failureText } from "../repositories/path"
 import { readLog } from "../restart/read-log"
@@ -148,6 +152,7 @@ import type {
   Store,
   StoredWorktree,
 } from "../store/store"
+import type { OwnerWords } from "../tools/tool"
 
 type ThreadCreate = Extract<Command, { type: "thread.create" }>
 
@@ -317,6 +322,19 @@ export type ThreadHost = {
    * turn no longer runs: the host then writes nothing.
    */
   show(turn: string, event: ChatShowEvent): Promise<boolean>
+  /**
+   * Writes the `automation.link` entry of a tool call in its turn
+   * (automations spec 5.12). The hub took the change already, so the entry
+   * comes also when that turn ended before the answer of the hub.
+   */
+  automation(turn: string, event: AutomationLinkEvent): Promise<boolean>
+  /**
+   * The words of the owner that the newest turn works on, or null when
+   * something else started it. A turn with no message of its own, such as a
+   * resumed turn or the turn of a task that ended, goes on with the message
+   * before it.
+   */
+  asked(): OwnerWords | null
   mergeCancelled(number: number): Promise<void>
   /**
    * Stops the host and the turn of its driver, then waits for the jobs of
@@ -474,6 +492,8 @@ export type ThreadFacts = {
   lastAt: number | null
   /** The last `seq` of the log, or 0. */
   seq: number
+  /** The last `seq` that is not the line of a reminder, or 0. */
+  workSeq: number
   /** The seen mark (protocol 5.16): the last `seq` that the owner saw. */
   seenSeq: number
   /**
@@ -567,6 +587,7 @@ type Facts = {
   firstAt: number | null
   lastAt: number | null
   seq: number
+  workSeq: number
   /** The seen mark that the store holds. */
   seenSeq: number
   settings: ThreadSettings
@@ -599,6 +620,40 @@ type Facts = {
    * again with the same mark, so a notice never reads as the owner's words.
    */
   lastFrom?: MessageFrom
+  /** How the turn of the last message started. A retry starts the same way. */
+  lastSetup: TurnSetup
+  /**
+   * The last message asked for a fresh session, and its turn has no
+   * `run.start` yet. The saved driver data can still name the old session,
+   * so a restart must not resume it.
+   */
+  freshWaits: boolean
+  /**
+   * The options that the message of the turn that runs gave to it
+   * (`TurnOptions`), over those of the thread. Null for any other turn.
+   */
+  turnOptions: OwnOptions | null
+  /**
+   * The turn of the last message, and the newest words of the owner in it.
+   * No words when each message of that turn came from another sender.
+   */
+  asked: { turn: string | undefined; words: OwnerWords | null }
+}
+
+/** `mode` is the widest mode of the turn, as `ownerMode` is of the thread. */
+type OwnOptions = { turn: string; options: TurnOptions; mode?: string }
+
+function ownOptions(
+  turn: string | undefined,
+  options: TurnOptions | undefined,
+): OwnOptions | null {
+  if (turn === undefined || options === undefined) return null
+  const mode = options.permissionMode
+  return {
+    turn,
+    options: { ...options },
+    ...(mode === undefined ? {} : { mode }),
+  }
 }
 
 function emptyFacts(): Facts {
@@ -609,6 +664,7 @@ function emptyFacts(): Facts {
     firstAt: null,
     lastAt: null,
     seq: 0,
+    workSeq: 0,
     seenSeq: 0,
     settings: { model: "", permissionMode: "" },
     ownerMode: "",
@@ -616,6 +672,10 @@ function emptyFacts(): Facts {
     approvals: new Map(),
     questions: new Map(),
     ownerWaitSeq: null,
+    lastSetup: {},
+    freshWaits: false,
+    turnOptions: null,
+    asked: { turn: undefined, words: null },
   }
 }
 
@@ -637,6 +697,22 @@ function savedValue(value: string, thread: string): string {
   return ""
 }
 
+/**
+ * Keeps the words of the owner. A notice that joins a turn of the owner
+ * leaves them, and a turn that a notice starts has none.
+ */
+function keepAsked(
+  facts: Facts,
+  turn: string | undefined,
+  { from, timeZone }: { from?: MessageFrom; timeZone?: string },
+) {
+  if (from === undefined || isDeviceFrom(from)) {
+    facts.asked = { turn, words: { timeZone: timeZone ?? null } }
+  } else if (facts.asked.turn !== turn) {
+    facts.asked = { turn, words: null }
+  }
+}
+
 function observe(facts: Facts, entry: Entry, thread: string) {
   const event = entry.event as
     | StoredEventBody
@@ -651,6 +727,7 @@ function observe(facts: Facts, entry: Entry, thread: string) {
   // and keep its age (`movesThread`).
   if (movesThread(entry.event)) facts.lastAt = entry.at
   facts.seq = entry.seq
+  if (entry.event.type !== "reminder") facts.workSeq = entry.seq
   switch (event.type) {
     case "thread.start":
       facts.provider = event.provider
@@ -678,12 +755,24 @@ function observe(facts: Facts, entry: Entry, thread: string) {
         if (event.by !== "agent")
           facts.ownerMode = facts.settings.permissionMode
       }
+      if (event.by !== "agent") ownerPicks(facts, event)
       return
     case "run.start":
       facts.lastRunStart = event
       facts.ownerWaitSeq = null
+      facts.freshWaits = false
+      // A resume goes on with the cut turn, in the options of that turn.
+      if (event.resumed && facts.turnOptions !== null && turn !== undefined) {
+        facts.turnOptions.turn = turn
+      }
       return
     case "result":
+      if (
+        facts.turnOptions?.turn === turn &&
+        event.subtype !== RESTART_SUBTYPE.resume
+      ) {
+        facts.turnOptions = null
+      }
       if (OWNER_WAITS.has(event.subtype)) facts.ownerWaitSeq = entry.seq
       return
     case "user.message":
@@ -695,8 +784,17 @@ function observe(facts: Facts, entry: Entry, thread: string) {
         ...(event.notes && event.notes.length > 0
           ? { notes: event.notes }
           : {}),
+        ...(event.timeZone ? { timeZone: event.timeZone } : {}),
       }
+      keepAsked(facts, turn, event)
       facts.lastFrom = event.from
+      facts.lastSetup = setupOf(event)
+      facts.freshWaits = event.session === "fresh"
+      facts.turnOptions = ownOptions(turn, event.options)
+      return
+    case "steer":
+      // Only the owner steers (`message.send` of the queue).
+      keepAsked(facts, turn, event)
       return
     case "approval":
       if (turn !== undefined) {
@@ -719,6 +817,29 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       return
     }
   }
+}
+
+/**
+ * A pick of the owner wins over the options of the last message: at once in
+ * the turn that runs, and in a retry of the message.
+ */
+function ownerPicks(facts: Facts, event: TurnOptions) {
+  const { model, permissionMode } = event
+  const picked: TurnOptions = {
+    ...(model === undefined ? {} : { model }),
+    ...(model === undefined && event.effort === undefined
+      ? {}
+      : { effort: event.effort ?? "" }),
+    ...(permissionMode === undefined ? {} : { permissionMode }),
+  }
+  const { lastSetup, turnOptions: own } = facts
+  if (lastSetup.options !== undefined) {
+    const options = { ...lastSetup.options, ...picked }
+    facts.lastSetup = { ...lastSetup, options }
+  }
+  if (own === null) return
+  Object.assign(own.options, picked)
+  if (permissionMode !== undefined) own.mode = permissionMode
 }
 
 /**
@@ -1325,7 +1446,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         place: facts.place,
         sink,
         data: (saved?.data as DriverData | null | undefined) ?? null,
-        settings: () => ({ ...facts.settings, ownerMode: facts.ownerMode }),
+        settings: settingsNow,
         trusted: folderTrusted,
       })
       unavailable = undefined
@@ -1347,6 +1468,47 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       driver?.models.find((m) => m.value === model),
       effort,
     )
+  }
+
+  /**
+   * The options that a turn runs in now: those of the thread, under the
+   * ones that the message of the turn gave to it.
+   */
+  function settingsNow(): ThreadSettings & { ownerMode: string } {
+    const own = facts.turnOptions
+    if (own === null) {
+      return { ...facts.settings, ownerMode: facts.ownerMode }
+    }
+    const { options, mode } = own
+    const model = options.model ?? facts.settings.model
+    // A model with no effort takes its default, not the pick of the thread
+    // for another model.
+    const effort =
+      options.model === undefined && options.effort === undefined
+        ? facts.settings.effort
+        : effortFor(model, options.effort ?? "")?.value
+    return {
+      model,
+      ...(effort ? { effort } : {}),
+      permissionMode: options.permissionMode ?? facts.settings.permissionMode,
+      ownerMode: mode ?? facts.ownerMode,
+    }
+  }
+
+  /** Why the thread cannot run a turn in these options, or undefined. */
+  function optionsProblem(options: TurnOptions): Refusal | undefined {
+    if (driver === null) return undefined
+    const { model, effort, permissionMode } = options
+    if (![model, permissionMode].every((one) => valueFits(one ?? ""))) {
+      return tooLongRefusal
+    }
+    const offered =
+      !effort ||
+      effortFor(model ?? facts.settings.model, effort)?.value === effort
+    const known =
+      permissionMode === undefined ||
+      driver.modes.modes.some((one) => one.value === permissionMode)
+    return offered && known ? undefined : optionRefusal
   }
 
   /**
@@ -1605,7 +1767,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       console.log(
         `The worktree ${row.folder} of the thread ${thread} stays: ${trustRefusal(trust).message}`,
       )
-      return writeUpdate(command, event, { archived: true })
+      return writeEntry(command, event, { archived: true })
     }
     const tooMuch = await cannotKeep(row.folder).catch((error: unknown) =>
       error instanceof Error ? error.message : String(error),
@@ -1614,7 +1776,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       console.log(
         `The worktree ${row.folder} of the thread ${thread} stays: ${tooMuch}`,
       )
-      return writeUpdate(command, event, { archived: true })
+      return writeEntry(command, event, { archived: true })
     }
     const snapshot = await takeSnapshot(row.folder, thread).catch(
       (error: unknown) => ({
@@ -1640,7 +1802,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       return keepFolder(command, event, row, snapshot.commit)
     }
     const change = { snapshot: snapshot.commit, removedAt: Date.now() }
-    const receipt = writeUpdate(command, event, {
+    const receipt = writeEntry(command, event, {
       archived: true,
       worktree: change,
     })
@@ -1670,13 +1832,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           )
     if (back === null) {
       if (commit !== null) await deleteSnapshot(row.main, thread)
-      return writeUpdate(command, event, { archived: true })
+      return writeEntry(command, event, { archived: true })
     }
     console.log(
       `The snapshot ${commit} of the thread ${thread} did not go back over its folder, and its ref stays: ${back}`,
     )
     const change = { snapshot: commit, removedAt: Date.now() }
-    const receipt = writeUpdate(command, event, {
+    const receipt = writeEntry(command, event, {
       archived: true,
       worktree: change,
     })
@@ -1783,7 +1945,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       )
     }
     const change = { snapshot: kept, removedAt: null }
-    const receipt = writeUpdate(command, event, {
+    const receipt = writeEntry(command, event, {
       archived: false,
       worktree: change,
     })
@@ -1897,7 +2059,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       // turn once, so nothing would stop it (issue 07, item 1).
       // A queued message starts its turn after the command that sent it,
       // so the trust check runs again here (runner spec 5.11).
-      start: async (turn, message) => {
+      start: async (turn, message, setup) => {
         if (closed) throw new HostStopped(thread)
         const draft = await withCopies(message)
         if (closed) throw new HostStopped(thread)
@@ -1916,7 +2078,15 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         // Again, now that the folder of the worktree exists.
         const after = untrusted()
         if (after !== null) throw new StartRefused(after, trustResult(after))
-        return needDriver().start(turn, draft)
+        // The driver reads its options as it starts the turn.
+        const before = facts.turnOptions
+        facts.turnOptions = ownOptions(turn, setup.options)
+        try {
+          return await needDriver().start(turn, draft, setup)
+        } catch (error) {
+          facts.turnOptions = before
+          throw error
+        }
       },
       resume: async (turn, data, note) => {
         if (closed) throw new HostStopped(thread)
@@ -2041,7 +2211,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   }
 
   function state(): ThreadState {
-    const effort = effortFor(facts.settings.model)
+    // While a turn runs in its own options, the picks show those.
+    const now = settingsNow()
+    const effort = effortFor(now.model, now.effort)
     const turn = queueState.turn
     const name = stateName()
     stateSince()
@@ -2065,18 +2237,17 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         {
           id: "permissionMode",
           label: "Mode",
-          value: facts.settings.permissionMode,
-          choices: withValue(
-            driver?.modes.modes ?? [],
-            facts.settings.permissionMode,
-            { agent: facts.provider, list: "mode" },
-          ),
+          value: now.permissionMode,
+          choices: withValue(driver?.modes.modes ?? [], now.permissionMode, {
+            agent: facts.provider,
+            list: "mode",
+          }),
         },
         {
           id: "model",
           label: "Model",
-          value: facts.settings.model,
-          choices: withValue(driver?.models ?? [], facts.settings.model, {
+          value: now.model,
+          choices: withValue(driver?.models ?? [], now.model, {
             agent: facts.provider,
             list: "model",
           }),
@@ -2215,7 +2386,11 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     try {
       const last = store
         .log(thread)
-        ?.entries.findLast((entry) => entry.event.type !== "thread.update")
+        ?.entries.findLast(
+          (entry) =>
+            entry.event.type !== "thread.update" &&
+            entry.event.type !== "reminder",
+        )
       const rowGoesOn =
         last?.event.type === "restart.failed" &&
         (before === null || before.name === "failed" || before.since <= last.at)
@@ -2462,6 +2637,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     const fitted = kept ??
       (await fitEvent(ended)) ?? { event: ended, holds: [] }
     staged.push(append(turn, fitted.event))
+    const ownOnes = facts.turnOptions?.turn === turn
     // The agent process stays kept after its turn: a shell that it started
     // in the background belongs to the session, as in Claude Code (runner
     // spec 5.5), and the next turn runs in the same process (spec 5.13).
@@ -2480,6 +2656,11 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       },
       staged,
     )
+    // The kept process goes back to the options of the thread, so a turn
+    // that the agent starts by itself does not run in those of the message.
+    if (ownOnes && queueState.turn === null) {
+      await driver?.optionsChanged?.().catch(() => undefined)
+    }
     changes.turnEnded()
     readWorktreeChanges()
     options.onTurnEnded?.(turn, ended)
@@ -2924,9 +3105,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         // The size check measures the draft that the log gets, with the
         // stored refs in place of the ones that the app sent.
         const draft = withRefs(command.draft, checked.refs)
-        const overLimit = notesProblem(draft)
-        if (overLimit !== undefined) {
-          const receipt = refused(command, overLimit)
+        const problem =
+          notesProblem(draft) ?? optionsProblem(command.options ?? {})
+        if (problem !== undefined) {
+          const receipt = refused(command, problem)
           keepReceipt(command, receipt)
           return receipt
         }
@@ -2970,6 +3152,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           type: "message.send",
           draft: { ...message, id: crypto.randomUUID() },
           how: "auto",
+          ...facts.lastSetup,
           ...(facts.lastFrom === undefined ? {} : { from: facts.lastFrom }),
         })
       }
@@ -3054,11 +3237,12 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         const models = driver?.models ?? []
         // A model of the list, the default ("") among them, or any other
         // name that the agent may take.
+        const hasEffort = (model: string) =>
+          effortFor(model)?.choices.some(
+            (choice) => choice.value === command.value,
+          ) === true
         const known =
-          (command.option === "effort" &&
-            effortFor(facts.settings.model)?.choices.some(
-              (choice) => choice.value === command.value,
-            )) ||
+          (command.option === "effort" && hasEffort(settingsNow().model)) ||
           (command.option === "permissionMode" &&
             modes.some((mode) => mode.value === command.value)) ||
           (command.option === "model" &&
@@ -3069,6 +3253,16 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           keepReceipt(command, receipt)
           return receipt
         }
+        // The turn runs on a model of its own, and the model of the thread
+        // has no such level: the pick holds for the turn, and the thread
+        // keeps its own effort.
+        if (command.option === "effort" && !hasEffort(facts.settings.model)) {
+          ownerPicks(facts, { effort: command.value })
+          const receipt: Receipt = { command: command.id, state: "accepted" }
+          keepReceipt(command, receipt)
+          await driver?.optionsChanged?.().catch(() => undefined)
+          return receipt
+        }
         const event: ThreadUpdateEvent = {
           type: "thread.update",
           [command.option]: command.value,
@@ -3077,7 +3271,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           const effort = effortFor(command.value)?.value
           if (effort) event.effort = effort
         }
-        const receipt = writeUpdate(command, event, {})
+        const receipt = writeEntry(command, event, {})
         // The live agent takes the option now, in the lane, so two changes
         // reach it in their order (runner spec 5.13).
         await driver?.optionsChanged?.().catch(() => undefined)
@@ -3103,12 +3297,26 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
             return unarchiveWorktree(command, event, row)
           }
         }
-        return writeUpdate(
+        return writeEntry(
           command,
           event,
           command.archived === undefined ? {} : { archived: command.archived },
         )
       }
+      case "reminder.post":
+        // The line of a reminder (automations spec 5.6): one entry with no
+        // turn. No turn starts, so the trust of the folder does not matter.
+        return writeEntry(
+          command,
+          {
+            type: "reminder",
+            text: command.text,
+            dueAt: command.dueAt,
+            automation: command.automation.id,
+            name: command.automation.name,
+          },
+          {},
+        )
       case "task.stop": {
         // A task that the list no longer holds ended already: the receipt
         // has no effect (runner spec 5.13).
@@ -3228,14 +3436,19 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // A mode that the driver does not rank is no choice of the pick.
     if (!Object.hasOwn(ranks, reported)) return
     const rank = (one: string) => ranks[one] ?? 0
-    const owner = facts.ownerMode
-    const setting = facts.settings.permissionMode
+    const { ownerMode: owner, permissionMode: setting } = settingsNow()
     const bounded = Object.hasOwn(ranks, owner)
     const leaves = setting !== owner && rank(reported) > rank(setting)
     let mode = reported
     if (!bounded) mode = rank(reported) === 0 ? reported : owner
     else if (leaves || rank(reported) > rank(owner)) mode = owner
-    if (mode !== setting) {
+    const own = facts.turnOptions
+    if (mode !== setting && own?.mode !== undefined) {
+      // The turn runs in its own mode, so the thread keeps its setting.
+      own.options.permissionMode = mode
+      emit({ type: "state", state: state() })
+      options.onChange?.()
+    } else if (mode !== setting) {
       const event: ThreadUpdateEvent = {
         type: "thread.update",
         permissionMode: mode,
@@ -3249,9 +3462,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       await driver.optionsChanged?.().catch(() => undefined)
   }
 
-  function writeUpdate(
+  /** Writes one entry with no turn for a command, with its receipt. */
+  function writeEntry(
     command: Command,
-    event: ThreadUpdateEvent,
+    event: ThreadUpdateEvent | ReminderEvent,
     step: StepWrite,
   ): Receipt {
     const entry = append(undefined, event)
@@ -3340,7 +3554,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       data: null,
       // `ownerMode` stays "" until `thread.start` commits below. A tool call
       // before that gets the approval card, never the plan deny.
-      settings: () => ({ ...facts.settings, ownerMode: facts.ownerMode }),
+      settings: settingsNow,
       trusted: folderTrusted,
     })
     // A create with no mode takes the default mode of the provider, and
@@ -3502,7 +3716,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       recoveries,
       resumeCutTurn:
         resumeCutTurn && unavailable === undefined && distrust === null,
-      hasDriverData: data !== null,
+      hasDriverData: data !== null && !facts.freshWaits,
     })
     const ends = new Map<string, TurnEnd>(
       plan.writes.map((write) => [write.turn, write]),
@@ -3682,6 +3896,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       firstAt: facts.firstAt,
       lastAt: facts.lastAt,
       seq: facts.seq,
+      workSeq: facts.workSeq,
       seenSeq: facts.seenSeq,
       stateSince: stateSince(),
       ...facts.summary.facts,
@@ -3713,6 +3928,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         commit({ holds: [event.file.id] }, [append(turn, event)])
         return true
       }),
+    automation: (turn, event) =>
+      serial(async () => {
+        if (facts.seq === 0) return false
+        commit({}, [append(turn, event)])
+        return true
+      }),
+    asked: () => facts.asked.words,
     link: (event, read) =>
       serial(async () => {
         // GitHub names a repository in any case: the row keeps one form.

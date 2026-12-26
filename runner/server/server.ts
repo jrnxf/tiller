@@ -4,6 +4,7 @@
 // 0600 in a folder of mode 0700, so only the processes of the owner reach
 // it. It serves the paths of protocol 5.11 that a runner serves today.
 import {
+  automationDraftRequestSchema,
   COMMANDS_HEADER,
   COMMANDS_ON_CHANGE,
   commandErrorMessage,
@@ -17,6 +18,7 @@ import {
   readRequestVersion,
   readSearchQuery,
   readTail,
+  refuseServiceCommand,
   refuseUnknownCommand,
   gitCommandApproveSchema,
   repositoryAddSchema,
@@ -555,6 +557,10 @@ export function startServer(options: ServerOptions): RunnerServer {
         commandErrorMessage(body, parsed.error),
       )
     }
+    const ofService = refuseServiceCommand(parsed.data)
+    if (ofService !== null) {
+      return problem(403, ofService.code, ofService.message)
+    }
     try {
       return Response.json(await core.command(parsed.data))
     } catch (error) {
@@ -838,6 +844,17 @@ export function startServer(options: ServerOptions): RunnerServer {
     }
     if (url.pathname === "/v1/commands" && method === "POST") {
       return runnerCommand(core.acpAgents, request)
+    }
+    // A sentence into a draft of an automation (automations spec 5.13).
+    if (url.pathname === "/v1/automations/draft" && method === "POST") {
+      const body = automationDraftRequestSchema.safeParse(
+        await request.json().catch(() => null),
+      )
+      if (!body.success) {
+        return problem(400, "draft_invalid", "The body is not a sentence.")
+      }
+      // The app that goes away ends the read.
+      return Response.json(await core.drafts.read(body.data, request.signal))
     }
     if (url.pathname === "/v1/limits" && method === "GET") {
       return Response.json({ limits: await readLimits() })

@@ -39,7 +39,14 @@ import { toast } from "@/components/ui/toast"
 import { PairHubLine } from "@/components/workspace/parts"
 import { setChatWidth, useChatWidth, type ChatWidth } from "@/lib/chat-width"
 import { readsHost, shell } from "@/lib/shell"
-import { setTheme, useTheme, type Theme } from "@/lib/theme"
+import {
+  setDarkTheme,
+  setTheme,
+  useDarkTheme,
+  useTheme,
+  type DarkTheme,
+  type Theme,
+} from "@/lib/theme"
 import {
   setWindowSettings,
   useWindowSettings,
@@ -68,6 +75,30 @@ function ThemeSetting() {
         value={theme}
         choices={themes}
         onChange={setTheme}
+      />
+    </SettingRow>
+  )
+}
+
+const darkThemes: readonly Choice<DarkTheme>[] = [
+  { value: "ink", label: "Ink" },
+  { value: "charcoal", label: "Charcoal" },
+  { value: "smoke", label: "Smoke" },
+]
+
+function DarkThemeSetting() {
+  const dark = useDarkTheme()
+  return (
+    <SettingRow
+      data-slot="dark-theme-setting"
+      title="Dark theme"
+      description="Used when the theme is dark, or System on a dark device."
+    >
+      <ChoiceControl
+        label="Dark theme"
+        value={dark}
+        choices={darkThemes}
+        onChange={setDarkTheme}
       />
     </SettingRow>
   )
@@ -327,6 +358,7 @@ export function GeneralSection() {
     <>
       <SettingsGroup label="Look" data-slot="look">
         <ThemeSetting />
+        <DarkThemeSetting />
         <ChatWidthSetting />
         <AppIconSetting />
       </SettingsGroup>

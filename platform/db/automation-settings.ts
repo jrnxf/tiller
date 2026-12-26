@@ -40,7 +40,7 @@ function toSettings(row: Row | undefined): AutomationSettings {
 
 /** The settings of the owner, with the default of each one not set. */
 export async function readAutomationSettings(
-  db: Db,
+  db: Pick<Db, "orm">,
 ): Promise<AutomationSettings> {
   const [row] = await run(db.orm.select().from(automationSettings))
   return toSettings(row)

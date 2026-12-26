@@ -39,6 +39,7 @@ test("a waiting turn with escaped text exceeds the serialized read limit and loo
         modes: null,
         signal,
         parent: null,
+        asked: null,
       },
       toolUseId: null,
       // The read uses only these three.

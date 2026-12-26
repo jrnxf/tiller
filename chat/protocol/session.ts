@@ -209,6 +209,7 @@ export function messageFits(draft: Draft): boolean {
     draftId: draft.id,
     ...(draft.attachments ? { attachments: draft.attachments } : {}),
     ...(draft.notes ? { notes: draft.notes } : {}),
+    ...(draft.timeZone ? { timeZone: draft.timeZone } : {}),
   }
   const bytes = new TextEncoder().encode(JSON.stringify(message)).length
   return bytes + MESSAGE_MARGIN_BYTES <= ENTRY_MAX_BYTES
@@ -336,6 +337,37 @@ export type Draft = {
   attachments?: AttachmentRef[]
   /** The owner's notes on parts of the output (notes spec 5.2). */
   notes?: Note[]
+  /**
+   * The IANA time zone of the device that sent the message (automations spec
+   * 5.12). "Every weekday at 9" in a message means 9 in this zone. An older
+   * app leaves it out, and so does each sender that is no device.
+   */
+  timeZone?: string
+}
+
+/**
+ * The options that one message gives to its turn, in place of those of the
+ * thread. The thread keeps its own for the next turn. A model with no
+ * effort runs at the default effort of the model.
+ */
+export type TurnOptions = {
+  model?: string
+  effort?: string
+  permissionMode?: string
+}
+
+/**
+ * How the turn of a message starts, when it does not start as the turns of
+ * its thread do (thread protocol spec 5.2). A run of an automation sets it.
+ */
+export type TurnSetup = {
+  /**
+   * `fresh`: the turn starts a new session of the provider, so the agent
+   * sees no turn before it. The log of the thread goes on, and a later
+   * message goes on in the new session.
+   */
+  session?: "fresh"
+  options?: TurnOptions
 }
 
 /**
@@ -367,7 +399,8 @@ export type QueuedDraft = {
   draftId?: string
   attachments?: AttachmentRef[]
   notes?: Note[]
-}
+  timeZone?: string
+} & TurnSetup
 
 /**
  * A message of the user in the transcript. `draftId` is the id of the draft
@@ -388,6 +421,9 @@ export type QueuedDraft = {
  * One kind is the owner's words: `device`, a message that the owner sent
  * through the hub from one of their devices (hub copy spec 6.1.4). A screen
  * shows it as the owner's message, with the device ("From your phone").
+ *
+ * `session` and `options` are those of the command, so a retry and a restart
+ * start the turn the same way.
  */
 export type UserMessageEvent = {
   type: "user.message"
@@ -396,9 +432,10 @@ export type UserMessageEvent = {
   queuedId?: string
   attachments?: AttachmentRef[]
   notes?: Note[]
+  timeZone?: string
   command?: string
   from?: MessageFrom
-}
+} & TurnSetup
 
 /** A message that a tool of another thread sent. */
 export type ThreadFrom = {

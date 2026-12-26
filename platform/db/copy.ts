@@ -688,7 +688,7 @@ async function touchRunnerCopies(tx: Orm, runner: string): Promise<string[]> {
  */
 export async function openRunner(
   db: Db,
-  runner: { id: string; name: string; version: number },
+  runner: { id: string; name: string; version: number; features: string[] },
   at: Date,
 ): Promise<string[]> {
   return inTransaction(db, async (client) => {
@@ -709,6 +709,7 @@ export async function openRunner(
           set: {
             name: runner.name,
             version: runner.version,
+            features: runner.features,
             openedAt: at,
             heardAt: at,
             machine: null,

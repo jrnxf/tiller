@@ -331,6 +331,15 @@ test("an automation that moved to another Mac still works on the old one", async
   expect(
     await read(await send(device, "PATCH", path, { runner: "mac-b", thread })),
   ).toMatchObject({ runner: "mac-b", thread: null })
+  // The folder of a thread cannot change either.
+  await db.query("UPDATE automations SET thread = $2 WHERE id = $1", [
+    id,
+    thread,
+  ])
+  const place = { folder: "/home/user/api" }
+  expect(
+    await read(await send(device, "PATCH", path, { place })),
+  ).toMatchObject({ place, thread: null })
   // Its new Mac can change it, though its maker is on the old one.
   await read(await send(macB, "PATCH", path, { name: "Moved" }))
 })
@@ -394,10 +403,10 @@ test("a change that does not fit a reminder answers 500", async () => {
 test("a run that waits on the owner hides behind the due times it skips", async () => {
   const { id } = await make(device)
   await db.query(
-    `INSERT INTO automation_runs (automation_id, slot_key, due_at, outcome, reason)
-     VALUES ($1, 'a', '2027-01-01T09:00Z', 'ran', NULL),
-            ($1, 'b', '2027-01-02T09:00Z', 'waits', NULL),
-            ($1, 'c', '2027-01-03T09:00Z', 'skipped', 'waits_on_you')`,
+    `INSERT INTO automation_runs (automation_id, slot_key, due_at, outcome, reason, waits_since)
+     VALUES ($1, 'a', '2027-01-01T09:00Z', 'ran', NULL, NULL),
+            ($1, 'b', '2027-01-02T09:00Z', 'waits', NULL, '2027-01-02T09:05Z'),
+            ($1, 'c', '2027-01-03T09:00Z', 'skipped', 'waits_on_you', NULL)`,
     [id],
   )
   const { automations } = await read<AutomationList>(

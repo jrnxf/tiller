@@ -309,6 +309,47 @@ describe("the Claude driver", () => {
     expect(call?.interrupts).toBe(0)
   })
 
+  // Bug: a fresh turn goes into the live query, or resumes the saved session,
+  // so the run of an automation reads each run before it. The steps of a
+  // thread must still not repeat: a note names one by its number.
+  test("a fresh Claude session run sees the turns of the run before it", async () => {
+    const record = recordingSink()
+    const live = { messages: turnOne(), holdAt: turnOne().length }
+    const { fake, driver } = make(
+      [live, { messages: load("text") }, { messages: load("text") }],
+      record.sink,
+      {},
+      savedData,
+    )
+    await driver.start("turn-1", { id: "d1", text: "Start the server." })
+    await record.ended("turn-1")
+    await driver.start(
+      "turn-2",
+      { id: "d2", text: "Check the deploy." },
+      { session: "fresh" },
+    )
+    await record.ended("turn-2")
+    await driver.start("turn-3", { id: "d3", text: "And now?" })
+    await record.ended("turn-3")
+
+    expect(fake.calls.map((call) => call.options.resume)).toEqual([
+      savedSession,
+      undefined,
+      fixtureSession,
+    ])
+    expect(fake.most).toBe(1)
+    // The owner reads why the server of the first run stopped.
+    expect(
+      record.calls.find((call) => call.kind === "tasksEnded"),
+    ).toMatchObject({ ended: { reason: "session" } })
+    const steps = record.calls.flatMap((call) =>
+      call.kind === "event" && call.event.type === "step.start"
+        ? [call.event.step]
+        : [],
+    )
+    expect(new Set(steps).size).toBe(steps.length)
+  })
+
   // Bug: a tool call that the owner denied runs all the same, or an abort
   // of the question while the approval waits lets the call run.
   test("a denied tool call runs the tool", async () => {

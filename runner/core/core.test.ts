@@ -522,6 +522,161 @@ describe("the thread host", () => {
     expect(sdk.calls[3]?.options.effort).toBe("low")
   })
 
+  // Bug: a run of an automation goes in a thread of the owner. It ran in the
+  // mode of that thread, which can be wider than its own, or it left its own
+  // mode on the thread. A restart in the middle of the run went back to the
+  // session of the runs before, or to the mode of the thread.
+  test("a run in a thread of the owner runs in the mode of the thread", async () => {
+    const h = harness()
+    const modes: string[] = []
+    h.make = ({ sink, settings }) => {
+      const fake = makeFakeDriver({ sink, script: (r) => h.script(r) })
+      h.drivers.push(fake)
+      return {
+        ...fake,
+        start: (turn, message, setup) => {
+          modes.push(settings().permissionMode)
+          return fake.start(turn, message, setup)
+        },
+        resume: (turn, data, note) => {
+          modes.push(settings().permissionMode)
+          return fake.resume(turn, data, note)
+        },
+      }
+    }
+    const mode = () =>
+      h.runner.state(h.thread)?.options.find((o) => o.id === "permissionMode")
+        ?.value
+    const idle = () =>
+      waitFor(() => h.runner.state(h.thread)?.state === "idle", "idle")
+    const run = {
+      ...send(h, "Check the deploy."),
+      session: "fresh",
+      options: { model: "n", permissionMode: "plan" },
+    } as Command
+    let runner = await h.start()
+    await runner.command({
+      ...create(h, "a"),
+      permissionMode: "bypassPermissions",
+    })
+    await driver(h).held()
+    // The run waits for the turn of the owner, through a restart.
+    await runner.command(run)
+    runner = h.crash()
+    await runner.ready
+    await driver(h).held()
+    driver(h).release()
+    await waitFor(() => driver(h).requests.length === 2, "the run")
+    expect(driver(h).requests[1]).toMatchObject({
+      kind: "start",
+      session: "fresh",
+    })
+    await driver(h).held()
+    expect(mode()).toBe("plan")
+    // The runner stops in the middle of the run.
+    await settle(h)
+    runner = h.crash()
+    await runner.ready
+    await driver(h).held()
+    expect(mode()).toBe("plan")
+    driver(h).release()
+    await idle()
+    expect(mode()).toBe("bypassPermissions")
+    await runner.command(send(h, "And now?"))
+
+    expect(modes).toEqual([
+      "bypassPermissions",
+      "bypassPermissions",
+      "plan",
+      "plan",
+      "bypassPermissions",
+    ])
+  })
+
+  // Bug: the owner picked another model or mode after a run failed, and the
+  // retry went back to those of the run. A pick of an effort that only the
+  // model of the run has took the place of the effort of the thread.
+  test("a retry of a run ignores what the owner picked since", async () => {
+    const h = harness()
+    const value = (id: string) =>
+      h.runner.state(h.thread)?.options.find((o) => o.id === id)?.value
+    const pick = (option: string, to: string) =>
+      h.runner.command({
+        id: crypto.randomUUID(),
+        thread: h.thread,
+        type: "option.set",
+        option,
+        value: to,
+      } as Command)
+    const idle = () =>
+      waitFor(() => h.runner.state(h.thread)?.state === "idle", "idle")
+    const level = (one: string) => ({ value: one, label: one })
+    h.make = ({ sink }) => {
+      const fake = makeFakeDriver({
+        sink,
+        script: (r) => h.script(r),
+        models: [
+          { ...level("small"), efforts: ["low", "high"] },
+          { ...level("large"), efforts: ["low", "high", "max"] },
+        ],
+      })
+      h.drivers.push(fake)
+      return fake
+    }
+    const runner = await h.start()
+    await runner.command({ ...create(h, "a"), model: "small", effort: "high" })
+    await driver(h).held()
+    driver(h).release()
+    await idle()
+    const run = {
+      ...send(h, "Check the deploy."),
+      options: { model: "large", permissionMode: "plan" },
+    } as Command
+    await runner.command(run)
+    await driver(h).held()
+    expect(await pick("effort", "max")).toMatchObject({ state: "accepted" })
+    expect(value("effort")).toBe("max")
+    driver(h).release()
+    await idle()
+    expect(value("effort")).toBe("high")
+
+    await pick("permissionMode", "default")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "turn.retry",
+    })
+    await driver(h).held()
+    expect([value("model"), value("permissionMode")]).toEqual([
+      "large",
+      "default",
+    ])
+  })
+
+  // Bug: a stop of the runner before the new session has its id resumed the
+  // old one, so the run read each run before it.
+  test("a restart puts a fresh run in the old session", async () => {
+    const h = harness()
+    let runner = await h.start()
+    await runner.command(create(h, "a"))
+    await driver(h).held()
+    driver(h).release()
+    await waitFor(() => runner.state(h.thread)?.state === "idle", "idle")
+    h.script = () => ({ steps: [{ kind: "hold" }], result: done })
+    await runner.command({
+      ...send(h, "Check the deploy."),
+      session: "fresh",
+    } as Command)
+    runner = h.crash()
+    await runner.ready
+
+    expect(driver(h).requests).toEqual([])
+    expect((await storedLog(h)).at(-1)?.event).toMatchObject({
+      type: "result",
+      subtype: "runner_restart_no_session",
+    })
+  })
+
   test("a model change keeps an effort that the new model refuses", async () => {
     const h = harness()
     h.wrap = (fake) => ({
@@ -3769,6 +3924,49 @@ describe("the task turn", () => {
       task: "t1",
       description: "sleep 3",
     })
+  })
+
+  // The failure that the owner saw stays seen: a reminder is no new failure,
+  // so the thread does not count as "needs you" again.
+  test("a reminder starts a model turn", async () => {
+    const h = harness()
+    h.script = () => ({ steps: [], result: failedResult })
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await waitFor(
+      () => runner.threads()[0]?.state === "failed",
+      "the turn fails",
+    )
+    runner.markSeen(h.thread, runner.threads()[0]?.seq ?? 0)
+    const before = runner.threads()[0]
+    const requests = driver(h).requests.length
+    const post: Command = {
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "reminder.post",
+      text: "Check the deploy",
+      dueAt: 1_000,
+      automation: { id: crypto.randomUUID(), name: "Deploy" },
+    }
+
+    const receipt = await runner.command(post)
+    // The hub sends it again after a drop of the line.
+    expect(await runner.command(post)).toEqual(receipt)
+
+    const lines = (await storedLog(h)).filter(
+      (entry) => entry.event.type === "reminder",
+    )
+    expect(lines).toHaveLength(1)
+    expect(lines[0]?.turn).toBeUndefined()
+    expect(lines[0]?.event).toMatchObject({ text: "Check the deploy" })
+    const after = runner.threads()[0]
+    expect(driver(h).requests).toHaveLength(requests)
+    expect(after?.state).toBe("failed")
+    expect(after?.lastAt).toBe(lines[0]?.at ?? 0)
+    // Unread, and it asks for nothing.
+    expect(after?.seq).toBeGreaterThan(after?.seenSeq ?? 0)
+    expect(before?.needsYou).toBe(false)
+    expect(after?.needsYou).toBe(false)
   })
 
   // The slash menu (thread screens issue 14): a new list of the driver

@@ -77,8 +77,9 @@ export type ThreadPushInput = {
   /** The `seq` of the last entry that the copy holds. */
   seq: number
   /**
-   * The `seq` of the newest entry that is not a `thread.update`: the key of
-   * a host stop. A rename or a model change after a stop is no new fact.
+   * The `seq` of the newest entry that is not a `thread.update` or a
+   * `reminder`: the key of a host stop. A rename, a model change or a
+   * reminder after a stop is no new fact.
    */
   stopSeq: number
   /** The newest card and result entries, in the order of the log. */

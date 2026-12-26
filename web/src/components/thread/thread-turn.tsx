@@ -63,6 +63,7 @@ import {
 import { NoticeRow, useSummaries } from "./notice-row"
 import { PullRequestRow } from "./pull-request-row"
 import { AnsweredQuestionCard } from "./question-card"
+import { ReminderRow } from "./reminder-row"
 import { useSentCommands } from "./sent-commands"
 import { useThreadActions } from "./thread-actions"
 import { ChildCard } from "./thread-cards"
@@ -1141,6 +1142,10 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             )}
           </div>
         )}
+      {/* Under the end of the turn: a reminder is no part of its work. */}
+      {turn.reminders.map((line) => (
+        <ReminderRow key={line.seq} line={line} />
+      ))}
     </div>
   )
 })

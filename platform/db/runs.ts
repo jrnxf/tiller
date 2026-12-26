@@ -426,6 +426,24 @@ export function ormOf(client: PoolClient): Orm {
 }
 
 /**
+ * Runs `work` in the transaction of `tx`. A throw of `work` takes back only
+ * its own writes, and the transaction can go on. Without the savepoint, one
+ * failed statement ends the whole transaction.
+ */
+export async function inSavepoint<T>(
+  tx: Orm,
+  work: () => Promise<T>,
+): Promise<T> {
+  await run(tx.execute(sql`SAVEPOINT work`))
+  try {
+    return await work()
+  } catch (error) {
+    await run(tx.execute(sql`ROLLBACK TO SAVEPOINT work`))
+    throw error
+  }
+}
+
+/**
  * Creates a queued run with the next number of its agent. A run with a fork
  * gets its session, its mapper state, the copied events and the step rows
  * in the same transaction, so no reader sees a fork without its steps.

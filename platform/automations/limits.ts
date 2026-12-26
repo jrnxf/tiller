@@ -1,6 +1,6 @@
 // The limits of automations (automations spec 5.10), and the refusals of a
 // save. Each message is a sentence for the owner.
-import { slotsInRange, wallOfKey } from "../triggers/slots"
+import { OFFSET_WINDOW_END, slotsInRange, wallOfKey } from "../triggers/slots"
 import { nextDueTimes, ruleWords } from "./trigger"
 
 import type { AutomationTrigger } from "@jrnxf/tiller/chat/protocol"
@@ -61,6 +61,28 @@ function timeWords(ms: number): string {
   return [hours > 0 && `${hours}h`, minutes > 0 && `${minutes}m`]
     .filter(Boolean)
     .join(" ")
+}
+
+/** The first due time after `now`. Throws when there is none. */
+export function dueAfter(trigger: AutomationTrigger, now: Date): Date {
+  const { rule } = trigger
+  if (rule.type === "once" && Date.parse(`${rule.at}Z`) >= OFFSET_WINDOW_END) {
+    const year = new Date(OFFSET_WINDOW_END).getUTCFullYear()
+    throw new AutomationError(
+      "too_far",
+      `This time is too far away. Choose a time before ${year}.`,
+    )
+  }
+  const [due] = nextDueTimes(trigger, now, 1)
+  if (due === undefined) {
+    throw new AutomationError(
+      "never_due",
+      rule.type === "once"
+        ? "The time of this automation has passed. Choose a later time."
+        : "No date matches this schedule. Choose another one.",
+    )
+  }
+  return new Date(due.at)
 }
 
 /**

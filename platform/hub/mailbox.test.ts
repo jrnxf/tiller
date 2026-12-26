@@ -10,6 +10,7 @@ import {
   type Command,
   type HubFrame,
   PROTOCOL_VERSION,
+  RUNNER_FEATURES,
   PROTOCOL_VERSION_HEADER,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, test } from "bun:test"
@@ -122,6 +123,7 @@ function post(as: SignedIn, command: { thread: string }): Promise<Response> {
 async function connect(
   credential: SignedIn,
   runner: string,
+  features?: string[],
 ): Promise<FakeLineRunner> {
   const line = await connectFakeRunner(lineUrl, {
     authorization: credential.authorization,
@@ -130,6 +132,7 @@ async function connect(
       version: PROTOCOL_VERSION,
       runner,
       name: `Mac ${runner}`,
+      ...(features === undefined ? {} : { features }),
     },
   })
   await line.next("welcome")
@@ -320,7 +323,11 @@ test("a runner settles a command of another runner", async () => {
 /** A runner whose mailbox holds `held` commands in `state` already. */
 async function filled(held: number, state: string): Promise<string> {
   const runner = `mac-${crypto.randomUUID()}`
-  await openRunner(db, { id: runner, name: "Mac", version: 1 }, new Date())
+  await openRunner(
+    db,
+    { id: runner, name: "Mac", version: 1, features: [] },
+    new Date(),
+  )
   const rows = Array.from({ length: held }, () => {
     const command = create(runner)
     return {
@@ -365,6 +372,27 @@ test("refused commands fill the mailbox for good", async () => {
   const runner = await filled(MAILBOX_CAP + 1, "refused")
 
   expect((await store(runner, device)).kind).toBe("moved")
+  // The lower cap of a reminder deletes no refusal of the owner.
+  const automation = crypto.randomUUID()
+  const line = await hub.mailbox.storeFromService({
+    command: {
+      id: crypto.randomUUID(),
+      thread: crypto.randomUUID(),
+      type: "reminder.post",
+      text: "Check the deploy",
+      dueAt: 1,
+      automation: { id: automation, name: "Deploy" },
+    },
+    runner,
+    from: {
+      kind: "automation",
+      automation,
+      name: "Deploy",
+      run: crypto.randomUUID(),
+    },
+    at: 3,
+  })
+  expect(line.kind).toBe("held")
   const held = await readMailbox(db, runner)
   expect(held.filter((one) => one.state === "refused")).toHaveLength(
     MAILBOX_CAP,
@@ -421,7 +449,11 @@ test("a command that the hub sent before its restart cannot be taken back", asyn
   const device = await signIn(db)
   const command = create(runner) as unknown as Command
   // The hub of before stored the command and sent it, then stopped.
-  await openRunner(db, { id: runner, name: "Mac", version: 1 }, new Date())
+  await openRunner(
+    db,
+    { id: runner, name: "Mac", version: 1, features: [] },
+    new Date(),
+  )
   await moveMailboxRows(db, { type: "store", command, runner, at: 1 })
   await moveMailboxRows(db, { type: "send", command: command.id })
 
@@ -502,7 +534,11 @@ test("a run that the service sends again after a restart starts twice", async ()
 // worked for good, and a second try of the service sent the message again.
 test("a run that the owner took back still runs", async () => {
   const runner = `mac-${crypto.randomUUID()}`
-  await openRunner(db, { id: runner, name: "Mac", version: 1 }, new Date())
+  await openRunner(
+    db,
+    { id: runner, name: "Mac", version: 1, features: [] },
+    new Date(),
+  )
   const device = await signIn(db)
   const sent = automated(runner)
   const { id, thread } = sent.command
@@ -529,7 +565,11 @@ test("a run that the owner took back still runs", async () => {
 // automation kept the Mac off the hub.
 test("a bad command of an automation keeps the Mac off the hub", async () => {
   const runner = `mac-${crypto.randomUUID()}`
-  await openRunner(db, { id: runner, name: "Mac", version: 1 }, new Date())
+  await openRunner(
+    db,
+    { id: runner, name: "Mac", version: 1, features: [] },
+    new Date(),
+  )
   const sent = automated(runner)
 
   const answer = await hub.mailbox.storeFromService({
@@ -570,4 +610,65 @@ test("a refused run says that the Mac refused the owner's message", async () => 
     reason,
   })
   line.close()
+})
+
+// Bug: a runner closes its line on a command type that it does not know, and
+// the hub sends the command again on each new line. So one reminder kept an
+// older Mac off the hub, and each message of the owner behind it waited.
+test("a reminder keeps an older Mac off the hub", async () => {
+  const runner = `mac-${crypto.randomUUID()}`
+  const credential = await signIn(db, { runner })
+  await closed(await connect(credential, runner), runner)
+  const device = await signIn(db)
+  const reminder: Command = {
+    id: crypto.randomUUID(),
+    thread: crypto.randomUUID(),
+    type: "reminder.post",
+    text: "Check the deploy",
+    dueAt: Date.now(),
+    automation: { id: crypto.randomUUID(), name: "Deploy" },
+  }
+  const stored = await moveMailboxRows(db, {
+    type: "store",
+    command: reminder,
+    runner,
+    at: Date.now(),
+  })
+  expect(stored.kind).toBe("moved")
+  // Only the service sends one: the owner could not take it back.
+  const forged = { ...reminder, id: crypto.randomUUID() }
+  expect((await post(device, forged)).status).toBe(403)
+  const message = create(runner)
+  await post(device, message)
+
+  const older = await connect(credential, runner, [RUNNER_FEATURES.turnSetup])
+  await commandOn(older, message.id)
+  await heard(older)
+  expect(commandsOf(older)).toEqual([message.id])
+  older.send({
+    type: "receipt",
+    thread: message.thread,
+    receipt: { command: message.id, state: "accepted" },
+  })
+  await heard(older)
+  await closed(older, runner)
+
+  // The Mac got its update.
+  const newer = await connect(credential, runner, [
+    RUNNER_FEATURES.reminderPost,
+  ])
+  expect(await commandOn(newer, reminder.id)).toEqual(reminder)
+  // The thread is gone on the Mac: no refused command stays behind.
+  newer.send({
+    type: "receipt",
+    thread: reminder.thread,
+    receipt: {
+      command: reminder.id,
+      state: "refused",
+      reason: { code: "thread_unknown", message: "No such thread." },
+    },
+  })
+  await heard(newer)
+  expect(await readMailbox(db, runner)).toEqual([])
+  newer.close()
 })

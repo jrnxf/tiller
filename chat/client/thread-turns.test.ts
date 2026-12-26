@@ -931,6 +931,53 @@ describe("threadTurns", () => {
     expect(turn?.lines).toHaveLength(1)
   })
 
+  const reminder = (dueAt: number): Body => ({
+    type: "reminder",
+    text: "Check the deploy",
+    dueAt,
+    automation: "11111111-1111-4111-8111-111111111111",
+    name: "Deploy",
+  })
+
+  test("a reminder line 8h after a turn makes the turn count 8h", () => {
+    const due = 8 * 3600 * s
+    const log = play([
+      { turn: "a", at: 0, body: message("Run the tests") },
+      { turn: "a", at: 0, body: runStart() },
+      ...bash("a", 1, "bun test", 4 * s),
+      { turn: "a", at: 5 * s, body: result("error") },
+      { turn: null, at: due, body: reminder(due) },
+    ])
+    const turns = threadTurns({ log, now: 9 * 3600 * s, clock })
+    expect(turns).toHaveLength(1)
+    expect(turns[0]?.steps.map((step) => step.ms)).toEqual([s])
+    expect(turns[0]?.workMs).toBe(5 * s)
+    expect(turns[0]?.reminders).toEqual([
+      { seq: 6, text: "Check the deploy", dueAt: due, shownAt: null },
+    ])
+  })
+
+  // The state is `running` while the first message starts its turn: the
+  // lines before it are no turn that works.
+  test("a reminder line in a thread with no turn does not show", () => {
+    const late = 37 * 60 * s
+    const log = play([
+      { turn: null, at: late, body: reminder(0) },
+      { turn: null, at: late, body: reminder(late) },
+    ])
+    const running = {
+      ...log,
+      state: { state: "running", queued: [] },
+    } as unknown as ThreadLog
+    const turns = threadTurns({ log: running, now: 9 * 3600 * s, clock })
+    expect(turns).toHaveLength(1)
+    expect(turns[0]?.running).toBe(false)
+    expect(turns[0]?.reminders.map((line) => line.shownAt)).toEqual([
+      late,
+      null,
+    ])
+  })
+
   test("the limit line names the window and the reset time in seconds", () => {
     // 2026-12-20 18:00 UTC, in Unix seconds as the event holds it.
     const resetsAt = Date.UTC(2026, 11, 20, 18, 0) / 1000

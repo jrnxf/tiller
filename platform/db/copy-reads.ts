@@ -24,7 +24,7 @@ import {
   lt,
   lte,
   max,
-  ne,
+  notInArray,
   or,
   sql,
   type SQL,
@@ -43,6 +43,8 @@ export type CopyListRow = {
   runnerName: string | null
   /** When the hub last heard from the runner. Null: no runner row. */
   heardAt: Date | null
+  /** When the last line of the runner opened. Null: no runner row. */
+  openedAt: Date | null
   /** The owner removed the runner, and it has not paired again (spec 5.9). */
   removed: boolean | null
   /** The seen mark of the hub. Null: the hub holds none. */
@@ -62,6 +64,7 @@ async function readRows(
         copy: threadCopies,
         runnerName: hubRunners.name,
         heardAt: hubRunners.heardAt,
+        openedAt: hubRunners.openedAt,
         removed: runnerRemoved,
         seen: threadSeen.seq,
       })
@@ -76,7 +79,7 @@ async function readRows(
 
 /** The copy of one thread, gone or not, or null when the hub holds none. */
 export async function readCopyRow(
-  db: Db,
+  db: Pick<Db, "orm">,
   thread: string,
 ): Promise<CopyListRow | null> {
   const [row] = await readRows(db.orm, eq(threadCopies.threadId, thread), [], 1)
@@ -467,6 +470,94 @@ async function foldLog(
   return fold
 }
 
+// --- The run of an automation (automations spec 5.4) ------------------------
+
+/**
+ * The `user.message` that a command wrote in a copy: its turn and its time.
+ * Null while the copy holds none. It reads from the end of the log, where the
+ * message of a run that is open is.
+ */
+export async function readCommandMessage(
+  tx: Orm,
+  thread: string,
+  command: string,
+): Promise<{ turn: string; at: number } | null> {
+  const [row] = await run(
+    tx
+      .select({ turn: threadEntries.turn, at: threadEntries.at })
+      .from(threadEntries)
+      .where(
+        and(
+          eq(threadEntries.threadId, thread),
+          eq(threadEntries.type, "user.message"),
+          eq(sql`${threadEntries.event}->>'command'`, command),
+        ),
+      )
+      .orderBy(desc(threadEntries.seq))
+      .limit(1),
+  )
+  return row === undefined || row.turn === null
+    ? null
+    : { turn: row.turn, at: row.at }
+}
+
+/**
+ * The entries of a turn that say how it ended (`foldTurn`), and what it asked
+ * the owner, in order.
+ */
+export async function readTurnFacts(
+  tx: Orm,
+  thread: string,
+  turn: string,
+): Promise<Entry[]> {
+  const rows = await run(
+    tx
+      .select()
+      .from(threadEntries)
+      .where(
+        and(
+          eq(threadEntries.threadId, thread),
+          eq(threadEntries.turn, turn),
+          inArray(threadEntries.type, [
+            "approval",
+            "approval.update",
+            "question",
+            "question.update",
+            "rate_limit.sample",
+            "result",
+            "run.cancel",
+          ]),
+        ),
+      )
+      .orderBy(asc(threadEntries.seq)),
+  )
+  return rows.map(entryOf)
+}
+
+/** The turn that goes on with a cut turn after the entry `after`, or null. */
+export async function readResumedTurn(
+  tx: Orm,
+  thread: string,
+  after: number,
+): Promise<string | null> {
+  const [row] = await run(
+    tx
+      .select({ turn: threadEntries.turn })
+      .from(threadEntries)
+      .where(
+        and(
+          eq(threadEntries.threadId, thread),
+          gt(threadEntries.seq, after),
+          eq(threadEntries.type, "run.start"),
+          eq(sql`${threadEntries.event}->>'resumed'`, "true"),
+        ),
+      )
+      .orderBy(asc(threadEntries.seq))
+      .limit(1),
+  )
+  return row?.turn ?? null
+}
+
 // --- The push of runner threads (spec 5.11) ---------------------------------
 
 /** The entry types that the push rule of a runner thread reads. */
@@ -508,9 +599,10 @@ export async function readPushEntries(
 }
 
 /**
- * The `seq` of the newest entry of a copy that is not a `thread.update`,
- * or null for none. It keys a host stop (spec 5.11): a rename or a model
+ * The `seq` of the newest entry of a copy that is not a `thread.update` or
+ * the line of a reminder, or null for none. It keys a host stop (spec 5.11): a rename or a model
  * change on a stopped host writes a `thread.update`, which is no new fact.
+ * A reminder that comes then says nothing of the stop.
  */
 export async function readStopSeq(
   db: Db,
@@ -523,7 +615,7 @@ export async function readStopSeq(
       .where(
         and(
           eq(threadEntries.threadId, thread),
-          ne(threadEntries.type, "thread.update"),
+          notInArray(threadEntries.type, ["thread.update", "reminder"]),
         ),
       )
       .orderBy(desc(threadEntries.seq))

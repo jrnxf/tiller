@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import { createCommand, createOrRetry, type NewThreadDraft } from "./new-thread"
 import { CLAUDE_PROVIDER } from "./providers"
 import { DEFAULT_SETTINGS, repositoryMode } from "./settings"
+import { deviceZone } from "./time-zone"
 
 // The risk: the runner refuses a `thread.create` with no mode, so a
 // repository with no mode setting must still name one: the default mode of
@@ -31,7 +32,7 @@ test("a new thread with no repository mode sends no mode", () => {
     provider: "claude",
     model: "claude-sonnet-5-5",
     permissionMode: CLAUDE_PROVIDER.defaultMode,
-    message: { id: "draft", text: "Fix the start list" },
+    message: { id: "draft", text: "Fix the start list", ...deviceZone() },
   })
 })
 

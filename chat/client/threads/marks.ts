@@ -151,14 +151,14 @@ export function snoozeHolds(
  * live frame ends a snooze only when it shows the thread running. A frame
  * of the catch-up after a reconnect ends it at any `seq` past the snooze:
  * the app may have missed the frame of the running turn, and sees the
- * thread wait again.
+ * thread wait again. The line of a reminder is no turn, so `workSeq` counts.
  */
 export function snoozeEndedBy(
   snooze: Snooze,
-  summary: { seq: number; state: string },
+  summary: { seq: number; workSeq?: number; state: string },
   catchUp: boolean,
 ): boolean {
-  if (summary.seq <= snooze.seq) return false
+  if ((summary.workSeq ?? summary.seq) <= snooze.seq) return false
   return catchUp || summary.state === "running"
 }
 

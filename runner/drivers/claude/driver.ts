@@ -82,7 +82,7 @@ import { claudeWindow, planLimits } from "../../limits"
 import { redactedSink } from "../../mcp/redact"
 import { AskRefused, stoppedResult } from "../../queue/types"
 import { callerRank } from "../../tools/modes"
-import { TOOL_SERVERS } from "../../tools/tool"
+import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { scrubSecrets } from "../scrub"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
@@ -95,7 +95,7 @@ import {
   type SpawnedGroup,
 } from "./process"
 import { globAbove, rulePath } from "./rule-path"
-import { quietExpectedShadow, THREAD_TOOL_RULES } from "./shadow-warning"
+import { quietExpectedShadow, toolRule } from "./shadow-warning"
 
 import type {
   ApprovalAsk,
@@ -136,6 +136,7 @@ export function claudeThreadOptions({
 
 /** What the driver saves to resume the thread. */
 export type ClaudeData = {
+  /** Empty after the start of a fresh session that gave no id yet. */
   sessionId: string
   /** The number of the next step, so the steps of a thread do not repeat. */
   nextStep: number
@@ -398,7 +399,6 @@ async function within(promise: Promise<void>, ms: number): Promise<boolean> {
 export function isClaudeData(data: DriverData): data is ClaudeData {
   return (
     typeof data["sessionId"] === "string" &&
-    data["sessionId"] !== "" &&
     typeof data["nextStep"] === "number"
   )
 }
@@ -1427,6 +1427,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // `allowedTools` pre-approves the tools: the server itself refuses a
     // tool that changes something in the narrowest mode.
     const tools = config.threadTools
+    const served = tools === undefined ? [] : servedTools(tools)
     const headers = { Authorization: `Bearer ${tools?.token ?? ""}` }
     const timeout = 3_900_000
     return {
@@ -1497,19 +1498,19 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       ...(tools === undefined
         ? {}
         : {
-            // One server for each name of TOOL_SERVERS, the same list that
-            // THREAD_TOOL_RULES pre-approves.
             mcpServers: Object.fromEntries(
-              TOOL_SERVERS.map((name) => [
+              served.map(({ name, url }) => [
                 name,
-                { type: "http", url: tools.urls[name], headers, timeout },
+                { type: "http", url, headers, timeout },
               ]),
             ),
             mcpServersDelivery: "initialize",
             // The tools check the mode and ask the owner themselves, and
             // chat.show checks its path itself (runner spec 5.10). See
-            // shadow-warning.ts for the warning that the SDK gives here.
-            allowedTools: [...THREAD_TOOL_RULES],
+            // shadow-warning.ts for the warning that the SDK gives here. Only
+            // the servers of the runner get a rule: a server of the owner
+            // can have the name of one that the runner does not serve now.
+            allowedTools: served.map(({ name }) => toolRule(name)),
           }),
     }
   }
@@ -1548,11 +1549,16 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     q.input.close()
   }
 
-  // `resumed` is the saved data of a resume. It becomes the session only
-  // here, after the query before it ended, so the tail of a stopped turn
-  // cannot write its own step count into it.
-  async function run(q: Live, resumed: ClaudeData | null) {
-    if (resumed !== null) session = { ...resumed }
+  // `from` is the saved data of a resume. It becomes the session only here,
+  // after the query before it ended, so the tail of a stopped turn cannot
+  // write its own step count into it. A fresh session has no id yet, and
+  // its steps go on after those of the thread. The save of that makes a
+  // turn after a restart start no older session.
+  async function run(q: Live, from: ClaudeData | "fresh" | null) {
+    if (from === "fresh") {
+      session = { sessionId: "", nextStep: session?.nextStep ?? 1 }
+      sink.saved({ ...session })
+    } else if (from !== null) session = { ...from }
     // A stop before the query started ended the turn: no query starts.
     if (q.turn === null) return noQuery(q)
     q.turn.mapper = mapperOf(q)
@@ -1585,7 +1591,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       quietExpectedShadow()
       const running = query({
         prompt: q.input.iterable,
-        options: queryOptions(q, session?.sessionId ?? null, files, deny),
+        options: queryOptions(q, session?.sessionId || null, files, deny),
       })
       q.query = running
       // The rows of the slash menu come from the start of the query, and
@@ -1855,7 +1861,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   async function begin(
     id: string,
     message: Message,
-    resumed: ClaudeData | null,
+    from: ClaudeData | "fresh" | null,
   ) {
     if (turns.has(id)) throw new Error(`The turn ${id} exists already.`)
     // A task turn that waits for the queue gives way: the queue started
@@ -1867,7 +1873,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // new query reads them again when it starts (see `run`).
     const options = { ...config.options() }
     const open = current
-    if (resumed === null && joinable(open)) {
+    if (from === null && joinable(open)) {
       const cause = await joins(open, options)
       if (cause === null) {
         // The next message goes into the live query: no new process. It
@@ -1884,10 +1890,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       // A new process: the tasks of the live query end.
       tellEnded(open, cause)
       end(open)
-    } else if (resumed !== null && open !== null && !open.over) {
-      // A resume names a saved session: the live query of another one ends,
-      // and the owner sees which tasks went with it.
-      tellEnded(open, { reason: "resume" })
+    } else if (from !== null && open !== null && !open.over) {
+      // A resume names a saved session, and a fresh one is new: the live
+      // query of another one ends, and the owner sees which tasks went
+      // with it.
+      tellEnded(open, { reason: from === "fresh" ? "session" : "resume" })
       end(open)
     }
     const q: Live = {
@@ -1927,7 +1934,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // The process of the query before still runs: it is about to exit. The
     // query of this turn waits for that end, so two Claude Code processes
     // never write one session.
-    q.done = last.then(() => run(q, resumed)).catch(() => undefined)
+    q.done = last.then(() => run(q, from)).catch(() => undefined)
     last = q.done
   }
 
@@ -1935,14 +1942,18 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     modes: claudeModes,
     models: claudeModelOptions,
     attachments: true,
-    async start(turn, message: DriverDraft) {
+    async start(turn, message: DriverDraft, setup) {
       const content = await userContent(message)
       // The query goes on in the session of the turn before, which may
       // still end now: run() reads the session after that end.
-      await begin(turn, { id: message.id, content }, null)
+      await begin(
+        turn,
+        { id: message.id, content },
+        setup?.session === "fresh" ? "fresh" : null,
+      )
     },
     async resume(turn, data, note) {
-      if (!isClaudeData(data)) {
+      if (!isClaudeData(data) || data.sessionId === "") {
         throw new Error("The saved data names no Claude session.")
       }
       await begin(

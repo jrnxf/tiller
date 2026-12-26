@@ -475,6 +475,30 @@ test("an idle Codex process stays after the thread is done", async () => {
   expect(() => process.kill(pid, 0)).toThrow()
 })
 
+// Bug: a fresh turn goes into the Codex thread that the kept process holds, so
+// the run of an automation reads each run before it.
+test("a fresh Codex session run sees the turns of the run before it", async () => {
+  const record = recordingSink()
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", answer("t1", "One.")),
+      ...boot(),
+      startTurn("t2", answer("t2", "Two.")),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Check the deploy."))
+  await record.ended("turn-1")
+  await driver.start("turn-2", draft("d2", "Check the deploy."), {
+    session: "fresh",
+  })
+  expect((await record.ended("turn-2")).result.status).toBe("success")
+  const sent = receivedBy(dir).map((one) => one.method)
+  expect(sent.filter((method) => method === "thread/start")).toHaveLength(2)
+  expect(sent).not.toContain("thread/resume")
+})
+
 // Bug: the plan of Codex goes nowhere, so the owner never sees the steps
 // that Codex works through.
 test("a Codex plan does not show above the composer", async () => {

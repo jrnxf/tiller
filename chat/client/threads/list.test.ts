@@ -4,7 +4,13 @@ import { PROTOCOL_VERSION } from "../../protocol"
 import { ownerOf } from "../owner-label"
 import { makeAlertWatch, type ThreadAlert } from "./alerts"
 import { joinLists } from "./join"
-import { MARKS_KEY, memoryStorage, readMarks, writeMarks } from "./marks"
+import {
+  MARKS_KEY,
+  memoryStorage,
+  readMarks,
+  snoozeEndedBy,
+  writeMarks,
+} from "./marks"
 import { needsYouSet, ownerInputOf } from "./needs-you"
 import { hubRefusedDevice, type SourceConfig } from "./sources"
 import {
@@ -748,6 +754,14 @@ test("a rename of a snoozed thread keeps it snoozed", async () => {
     (snapshot) => snapshot.all[0]?.summary.title === "Renamed",
   )
   expect(renamed.needsYou.size).toBe(0)
+})
+
+// Bug: the line of a reminder looked like a new turn after a reconnect.
+test("a reminder ends the snooze of its thread after a reconnect", () => {
+  const snooze = { until: NOW + HOUR, seq: 12 }
+  const thread = { state: "waiting", seq: 13 }
+  expect(snoozeEndedBy(snooze, { ...thread, workSeq: 12 }, true)).toBe(false)
+  expect(snoozeEndedBy(snooze, thread, true)).toBe(true)
 })
 
 // Bug: a snooze past 24.8 days overflowed setTimeout, so the wake timer

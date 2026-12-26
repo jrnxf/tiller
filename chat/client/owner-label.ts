@@ -50,7 +50,7 @@ export type OwnerResult = Pick<LastResult, "status" | "subtype" | "cancelled">
  */
 export type OwnerInput = {
   state: SessionState
-  /** The last `seq` of the thread. */
+  /** The last `seq` of the thread that is not the line of a reminder. */
   lastSeq?: number
   /** The seen mark: the last `seq` that the owner saw. Absent: 0. */
   seenSeq?: number
@@ -568,7 +568,7 @@ export function ownerFactsOf(
   const { lastResult, limit, lastCardAnswer } = summaryFactsOf(entries)
   return {
     openCard: openCardOf(entries),
-    lastSeq: entries.at(-1)?.seq ?? 0,
+    lastSeq: entries.findLast((e) => e.event.type !== "reminder")?.seq ?? 0,
     lastResult,
     limit,
     lastCardAnswer,

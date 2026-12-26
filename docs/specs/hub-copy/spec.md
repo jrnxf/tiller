@@ -183,6 +183,7 @@ Protocol section 5.10 gives one whole number as the version. Two sides of differ
 
 - `hello` gets an optional field `versions: { min, max }`. A runner with no field speaks only `version`.
 - The hub picks the highest version that both speak, and names it in `welcome`. With none, it closes with 4426, and the runner says "Update the runner". A runner that gets a `welcome` with a version that it does not speak closes the line and says "Update the hub".
+- `hello` gets an optional list `features`. A new optional field of a command needs no new version, but an older runner drops it in silence. So a sender that needs the field reads this list first. `turn.setup` names the fields `session` and `options` of `message.send`, and `reminder.post` names the command of that name. The hub keeps the names that it knows in `hub_runners`, and each `hello` writes them again. A runner with no list knows none. A new command type needs a name too: a runner closes its line on a command that it does not know, and the hub sends that command again on each new line. So the hub holds a `reminder.post` back from a runner that does not name it (`unknownCommandsOf` in `chat/protocol/line.ts`). The command stays `waiting`, the later commands go on, and it goes out on the first line after the update of the runner. `automation.draft` names the frames `draft.ask` and `draft.cancel` (section 5.8). The hub sends them only to a runner that names it.
 - The hub drops an old version only in a release whose notes say so. The Machines card of a runner shows "Update this Mac" while its runner speaks less than the highest version of the hub.
 - A frame type that a side does not know: it logs it once and skips it (protocol rule 7).
 
@@ -192,7 +193,7 @@ Section 6.1.2 holds the costly choice. The pick: one row for each entry, as `run
 
 | Table | Columns | Notes |
 |---|---|---|
-| `hub_runners` | `id` (the runner id), `name`, `version`, `opened_at`, `heard_at`, `machine` (json, the last `machine` frame), `removed_at` | One row for each runner that ever opened a line |
+| `hub_runners` | `id` (the runner id), `name`, `version`, `opened_at`, `heard_at`, `machine` (json, the last `machine` frame), `features` (json, the known names of the last `hello`, section 5.4), `removed_at` | One row for each runner that ever opened a line |
 | `thread_copies` | `thread_id` (primary key), `runner_id`, `log_id`, `seq` (the last entry held), `summary` (json), `state` (json), `state_seq`, `gaps` (json, section 5.6), `change` (bigint), `gone_at` | `change` takes the next value of one sequence at each write. It is the cursor of the list stream |
 | `thread_entries` | `thread_id`, `seq`, `at` (bigint, ms), `turn`, `type`, `event` (json) | Primary key `(thread_id, seq)`. An index on `(thread_id, turn, seq)` finds the starts of turns for `tail` and `history`: the first `seq` of each `turn` (protocol section 5.13) |
 | `mailbox_commands` | `id` (the command id, primary key), `thread_id`, `runner_id`, `command` (json), `state`, `reason` (json), `at`, `sent_at`, `device_id`, `position` (bigserial) | `position` keeps the order in which commands came |
@@ -250,14 +251,16 @@ The answer in step 3 gives the common case one round trip: the phone shows "Take
 
 - In the thread, on the device that sent it: the delivery line of the thread screens spec section 5.10, with "Take back". It adds the age: "Waiting for Studio Mac · 3h".
 - In the thread, on each other device: the `mailbox` field of the state lists each waiting command (protocol section 5.3). The screen shows the message as pending, with "From your phone" and "Take back".
-- In the list: a row with `mailboxWaiting` above 0 shows "1 waiting" next to its state.
+- In the list: a row with `mailboxWaiting` above 0 shows "1 waiting" next to its state. The count here and in Machines leaves out a `reminder.post`, which is no message of the owner.
 - In Machines: the card of a runner whose line is closed shows "2 messages wait", and a link to each thread.
 
-**Take back.** `DELETE /v1/threads/:thread/mailbox/:command`, from any signed-in device, not only the sender. One owner holds each device. The hub refuses a command that it sent (`mailbox_sent`).
+**Take back.** `DELETE /v1/threads/:thread/mailbox/:command`, from any signed-in device, not only the sender. One owner holds each device. The hub refuses a command that it sent (`mailbox_sent`), and a `reminder.post` (`mailbox_kept`): the line of a reminder is still true when it is late (automations spec 5.6).
 
 **The device of a message.** Section 6.1.4 holds the costly choice. The pick: the hub writes `from` on each command that it takes, and the runner keeps it on the `user.message` that the command writes. The hub drops any `from` of the body. It writes `{ kind: "device", device, name, client }` from the credential and its device row, on the commands whose schema has `from` (`thread.create`, `message.send` and `pr.fix`). The name has at most 100 characters, so the field adds at most about 0.5 KiB to a message. The runner takes the `device` kind as the owner's words: no heading for the agent, and a steer steers.
 
-**A command of the service.** The service sends a command of its own for a run of an automation ([automations spec 5.4](../automations/spec.md#54-the-run)), through `storeFromService` of `platform/hub/mailbox.ts`. The command waits in the same list, with the same order, cap and take back. Its row has no device, and its `from` is of the `automation` kind. The hub checks the schema first, because a runner closes its line on a command that fails it. When the owner takes such a command back, its row stays as refused with `mailbox_taken_back`, until the service removes it. So the service can tell it from a command that the runner took. A refusal of such a command sends no push that says "The Mac refused your message": the owner did not send it.
+**A command of the service.** The service sends a command of its own for a run of an automation ([automations spec 5.4](../automations/spec.md#54-the-run)), through `storeFromService` of `platform/hub/mailbox.ts`. The command waits in the same list, with the same order, cap and take back. Its row has no device, and its `from` is of the `automation` kind. The hub checks the schema first, because a runner closes its line on a command that fails it. When the owner takes such a command back, its row stays as refused with `mailbox_taken_back`, until the service removes it. So the service can tell it from a command that the runner took. A refusal of such a command sends no push that says "The Mac refused your message": the owner did not send it. Right before each send, the hub checks the permission mode of such a command against the default mode of the owner, and refuses one that is wider with `mode_too_wide` (automations spec 5.9). `sent_at` stays when a sent command goes back to waiting, so the service knows that the runner can have it.
+
+**The line of a reminder.** `reminder.post` is a command of the service too (automations spec 5.6). It has no `from`, because it names its automation itself. The command routes of the hub and of the runner refuse one from a device or an app (403 `service_command`). A refused one leaves the mailbox at once. The hub takes one only while the runner has fewer than 500 commands in the mailbox. These lines are never taken back, so a frequent reminder of a Mac that is away for long would fill the mailbox, and the owner could send no message.
 
 **The permission mode of a thread.** The owner picked this on 2026-12-24: a phone may start a thread in every permission mode, also the mode that skips approvals. The hub and the runner put no limit on the mode of a `thread.create` from a device. The cost: a stolen device credential can start a thread that runs tools on the Mac with no approval. The bound is the removal of the credential: the hub then refuses its next request and closes its streams within 1s (sign-in spec section 5.10).
 
@@ -266,6 +269,14 @@ The answer in step 3 gives the common case one round trip: the phone shows "Take
 Comparable products do the same. Happy stores each message on its server, and the machine reads from its last `seq`. T3 Code keeps a durable outbox with retries. Happy writes `sentFrom` on each message, and Paseo keeps the author in its queue rows.
 
 The owner's git buttons on the phone send their commands through this route ([the owner's git buttons spec](../owner-git/spec.md), issue 06).
+
+**The sentence of a phone.** The Automations page of a phone asks a runner to read a sentence (automations spec 5.13). This is a question and not a command: the mailbox does not hold it, and the hub stores nothing of it.
+
+- `POST /v1/automations/draft` takes the text, the zone, the provider and the runner. The hub sends `draft.ask` with an id and the request down the line. The runner answers `draft.answer` with the same id.
+- With no open line, or with a runner that does not name `automation.draft`, the hub answers `away` at once. A line that closes during the read gives `away` too.
+- The runner has a limit of 15s. The hub waits 3s more, for a line that is dead and not closed yet, and then answers `timed_out`.
+- When the phone goes away, the hub sends `draft.cancel`, and the runner ends the read. A line that closes ends it too.
+- The frames hold the request and the answer as plain values, and each side checks them apart. A bad draft must not close the line.
 
 ### 5.9 A removed runner
 
@@ -308,7 +319,7 @@ The hub pushes for runner threads with the Web Push of today. The push of host r
 | A turn ended with `result` and no card waits | Title, then "Done" | "Push when a thread ends" |
 | A waiting command was refused | Title, then "The Mac refused your message" | "Push to the phone" |
 
-- One push for each fact: the key is the thread id and the `seq` of the entry that made it. A failed restart check writes one `restart.failed` entry. When it is the newest entry that is not a `thread.update`, it is the fact, with the key `entry:<log id>:<seq>`. The age rule of a stop holds for it too. A later failed start writes no second one, so it sends no second push. Any other host stop writes no entry, and neither does a restart check whose write failed, so its key is `stop:<log id>:<seq>:<stateSince>`, with the `seq` of the newest entry that is not a `thread.update`, and the `stateSince` part when the source sends it. A rename or a model change on a stopped host writes a `thread.update`, which is no new fact. The age of a stop is from `stateSince` when the source sends it. A stop pushes only when the thread had an entry in the last 24h (a `restart.failed` entry does not count: it leaves `lastAt`): a runner start marks each thread failed when its provider is gone or its restart check fails.
+- One push for each fact: the key is the thread id and the `seq` of the entry that made it. A failed restart check writes one `restart.failed` entry. When it is the newest entry that is not a `thread.update` or a `reminder`, it is the fact, with the key `entry:<log id>:<seq>`. The age rule of a stop holds for it too. A later failed start writes no second one, so it sends no second push. Any other host stop writes no entry, and neither does a restart check whose write failed, so its key is `stop:<log id>:<seq>:<stateSince>`, with the `seq` of the newest entry that is not a `thread.update` or a `reminder`, and the `stateSince` part when the source sends it. A rename or a model change on a stopped host writes a `thread.update`. Neither that nor a `reminder` is a new fact. The age of a stop is from `stateSince` when the source sends it. A stop pushes only when the thread had an entry in the last 24h (a `restart.failed` entry does not count: it leaves `lastAt`): a runner start marks each thread failed when its provider is gone or its restart check fails.
 - The hub sends no push while an app streams that thread on the hub. The owner is looking at it.
 - The URL opens the thread: `/threads/:thread`.
 - The settings are the two switches of today (desktop shell spec section 5.14, Notifications).
@@ -343,6 +354,7 @@ The wire is frozen (decision 0014, item 5). Each item below is an optional field
 3. A `machine` frame, runner to hub, each 60s: `{ turns, cpu, memory: { used, total }, disk: { free } }`. The hub keeps the last one.
 4. `from` on a command and on `user.message` (section 6.1.4).
 5. The close codes of section 5.2, and the codes `runner_removed` and `file_pending`.
+6. `hello.features` (section 5.4).
 
 ### 5.14 The host threads and their pull requests
 

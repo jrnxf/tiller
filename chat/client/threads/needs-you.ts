@@ -39,7 +39,7 @@ export function ownerInputOf(
 ): OwnerInput {
   return {
     state: summary.state,
-    lastSeq: summary.seq,
+    lastSeq: summary.workSeq ?? summary.seq,
     seenSeq: more.seenSeq,
     ...(more.openCard == null ? {} : { openCard: more.openCard }),
     ...(summary.lastResult === undefined

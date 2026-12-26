@@ -70,3 +70,4 @@ export * from "./automation"
 // Automations issue 03: the ranks of the modes, and the API.
 export * from "./modes"
 export * from "./automation-api"
+export * from "./automation-draft"

@@ -9,6 +9,7 @@ import { z } from "zod"
 import {
   type Command,
   commandSchema,
+  type CommandType,
   type Receipt,
   type Refusal,
   receiptSchema,
@@ -25,6 +26,7 @@ import type { Expect, Proof } from "./schema"
  * - refused: the runner refused it. It stays, with its reason, until its
  *   sender removes it. A store of a new command for its runner deletes the
  *   refused commands of that runner past the newest 1,000 (hub copy spec 5.8).
+ *   A refused `reminder.post` leaves the mailbox: no one reads its reason.
  * - taken_back: its sender took it back before the send. It leaves the
  *   mailbox.
  */
@@ -81,20 +83,24 @@ export type Mailbox = readonly MailboxCommand[]
  * What happens to the mailbox.
  * - store: a command came for a runner. It waits, after each command that
  *   came before it.
- * - send: the hub sent a waiting command down the line of its runner.
+ * - send: the hub sent a waiting command down the line of its runner. `skip`
+ *   names the command types that the runner does not know. They wait still,
+ *   and hold back no later command.
  * - receipt: the runner answered a sent command.
  * - drop: the line of a runner closed. Each command of the runner that has
  *   no receipt waits again, in its place.
  * - take_back: the sender takes back a waiting command, or removes a refused
  *   one. A command that the hub has sent cannot be taken back here. The app
- *   sends a normal command for it, such as `queue.remove`.
+ *   sends a normal command for it, such as `queue.remove`. A `reminder.post`
+ *   is never taken back: its line is still true when it is late
+ *   (automations spec 5.6).
  * - remove: the owner removed the runner from the hub (hub copy spec 5.9).
  *   Each waiting and sent command of the runner is refused with `reason`,
  *   since it can never reach a Mac.
  */
 export type MailboxEvent =
   | { type: "store"; command: Command; runner: string; at: number }
-  | { type: "send"; command: string }
+  | { type: "send"; command: string; skip?: readonly CommandType[] }
   | { type: "receipt"; receipt: Receipt }
   | { type: "drop"; runner: string }
   | { type: "take_back"; command: string }
@@ -112,6 +118,8 @@ export const MAILBOX_REFUSAL = {
   notWaiting: "mailbox_not_waiting",
   /** The hub has sent the command, so the mailbox cannot take it back. */
   sent: "mailbox_sent",
+  /** The line of a reminder is never taken back. */
+  kept: "mailbox_kept",
 } as const
 
 /**
@@ -139,11 +147,39 @@ export type MailboxMove =
   | { kind: "moved"; mailbox: Mailbox; changes: readonly MailboxChange[] }
   | { kind: "refused"; mailbox: Mailbox; reason: Refusal }
 
-/** The waiting commands of a runner, in the order in which the hub sends them. */
-export function waitingFor(mailbox: Mailbox, runner: string): Command[] {
+/**
+ * The waiting commands of a runner, in the order in which the hub sends them,
+ * with no command of a type in `skip`.
+ */
+export function waitingFor(
+  mailbox: Mailbox,
+  runner: string,
+  skip: readonly CommandType[] = [],
+): Command[] {
   return mailbox
     .filter((held) => held.runner === runner && held.state === "waiting")
     .map((held) => held.command)
+    .filter((command) => !skip.includes(command.type))
+}
+
+/**
+ * The list after a refusal of the commands in `ids`. The line of a reminder
+ * leaves it: its sender does not wait for an answer, so no one would read the
+ * reason, and no one would remove it.
+ */
+function refuseIn(
+  mailbox: Mailbox,
+  ids: ReadonlySet<string>,
+  reason: Refusal,
+): MailboxMove {
+  return moved(
+    mailbox.flatMap((h): MailboxCommand[] => {
+      if (!ids.has(h.command.id)) return [h]
+      if (h.command.type === "reminder.post") return []
+      return [{ ...h, state: "refused", reason }]
+    }),
+    [...ids].map((command) => ({ command, state: "refused" })),
+  )
 }
 
 /** Moves the commands of the mailbox for one event. */
@@ -181,7 +217,9 @@ export function moveMailbox(
           `The command is ${held.state}, not waiting.`,
         )
       }
-      if (waitingFor(mailbox, held.runner)[0]?.id !== event.command) {
+      if (
+        waitingFor(mailbox, held.runner, event.skip)[0]?.id !== event.command
+      ) {
         return refused(
           mailbox,
           MAILBOX_REFUSAL.outOfOrder,
@@ -207,12 +245,7 @@ export function moveMailbox(
           [{ command: receipt.command, state: "accepted" }],
         )
       }
-      return moved(
-        mailbox.map((h) =>
-          h === held ? { ...h, state: "refused", reason: receipt.reason } : h,
-        ),
-        [{ command: receipt.command, state: "refused" }],
-      )
+      return refuseIn(mailbox, new Set([receipt.command]), receipt.reason)
     }
     case "drop": {
       const changes: MailboxChange[] = []
@@ -224,13 +257,10 @@ export function moveMailbox(
       return moved(next, changes)
     }
     case "remove": {
-      const changes: MailboxChange[] = []
-      const next = mailbox.map((h): MailboxCommand => {
-        if (h.runner !== event.runner || h.state === "refused") return h
-        changes.push({ command: h.command.id, state: "refused" })
-        return { ...h, state: "refused", reason: event.reason }
-      })
-      return moved(next, changes)
+      const ids = mailbox
+        .filter((h) => h.runner === event.runner && h.state !== "refused")
+        .map((h) => h.command.id)
+      return refuseIn(mailbox, new Set(ids), event.reason)
     }
     case "take_back": {
       const held = find(mailbox, event.command)
@@ -240,6 +270,13 @@ export function moveMailbox(
           mailbox,
           MAILBOX_REFUSAL.sent,
           "The hub has sent this command. Send a command to undo it.",
+        )
+      }
+      if (held.command.type === "reminder.post") {
+        return refused(
+          mailbox,
+          MAILBOX_REFUSAL.kept,
+          "The line of a reminder cannot be taken back.",
         )
       }
       return moved(

@@ -5,7 +5,7 @@
 // that it does not know (rule 7). The rules of the copy are in `copy.ts`.
 import { z } from "zod"
 
-import { commandSchema, receiptSchema } from "./commands"
+import { type CommandType, commandSchema, receiptSchema } from "./commands"
 import { isFileId } from "./files"
 import { deltaEventSchema, openStateSchema, sessionInfoSchema } from "./schema"
 import { entrySchema, logIdSchema, threadSummarySchema } from "./thread"
@@ -26,6 +26,32 @@ const seq = z.number().int().nonnegative()
 
 // --- Runner to hub ----------------------------------------------------------
 
+/**
+ * The features that a runner can name in its `hello`. `turn.setup`: the
+ * fields `session` and `options` of `message.send`. `reminder.post`: the
+ * command of that name. `automation.draft`: the frames `draft.ask` and
+ * `draft.cancel`.
+ */
+export const RUNNER_FEATURES = {
+  turnSetup: "turn.setup",
+  reminderPost: "reminder.post",
+  automationDraft: "automation.draft",
+} as const
+
+/**
+ * The command types that the hub must hold back from a runner with these
+ * features. A runner closes its line on a command that it does not know, and
+ * the hub sends the command again on each new line, so one such command would
+ * keep the runner off the hub.
+ */
+export function unknownCommandsOf(
+  features: readonly string[] | undefined,
+): CommandType[] {
+  return features?.includes(RUNNER_FEATURES.reminderPost) === true
+    ? []
+    : ["reminder.post"]
+}
+
 /** The first frame of the runner on a line. */
 export const lineHelloSchema = z
   .looseObject({
@@ -41,6 +67,13 @@ export const lineHelloSchema = z
     runner: z.string().min(1),
     /** The name of the runner, for the owner. */
     name: z.string(),
+    /**
+     * What this runner knows beyond the first form of its protocol version
+     * (`RUNNER_FEATURES`). A new optional field of a command needs no new
+     * version, but an older runner drops it in silence, so the hub sends it
+     * only to a runner that names it here. With no field, it knows none.
+     */
+    features: z.array(z.string()).optional(),
   })
   // Two values that differ would give two readers two answers.
   .refine(
@@ -171,6 +204,19 @@ export const lineMachineSchema = z.looseObject({
 export type LineMachine = z.infer<typeof lineMachineSchema>
 
 /**
+ * The answer to a `draft.ask`. The answer is an `automationDraftAnswerSchema`,
+ * and the hub checks it apart: a frame that fails its schema closes the line,
+ * and a bad draft must not.
+ */
+export const lineDraftAnswerSchema = z.looseObject({
+  type: z.literal("draft.answer"),
+  /** The id of the `draft.ask`. */
+  id: z.string(),
+  answer: z.unknown(),
+})
+export type LineDraftAnswer = z.infer<typeof lineDraftAnswerSchema>
+
+/**
  * One runner of `GET /v1/runners` on the hub, for Machines (hub copy spec
  * 5.12): each runner that ever opened a line. `removed`: the owner removed
  * it, and it has not paired again. Its copy stays readable until the owner
@@ -289,6 +335,26 @@ export const lineCommandSchema = z.looseObject({
 })
 export type LineCommand = z.infer<typeof lineCommandSchema>
 
+/**
+ * A sentence of a phone, for the runner to read into a draft of an automation
+ * (automations spec 5.13). Only for a runner that names the feature
+ * `automation.draft`. The hub stores nothing of it, and a line that closes
+ * ends the read. The runner checks the request as its own route does.
+ */
+export const lineDraftAskSchema = z.looseObject({
+  type: z.literal("draft.ask"),
+  id: z.string(),
+  request: z.unknown(),
+})
+export type LineDraftAsk = z.infer<typeof lineDraftAskSchema>
+
+/** Nobody waits for the answer of this `draft.ask`: the runner ends the read. */
+export const lineDraftCancelSchema = z.looseObject({
+  type: z.literal("draft.cancel"),
+  id: z.string(),
+})
+export type LineDraftCancel = z.infer<typeof lineDraftCancelSchema>
+
 // --- Both -------------------------------------------------------------------
 
 /** Is the line alive? The other side answers with `pong`. */
@@ -329,6 +395,7 @@ export const runnerFrameSchema = z.discriminatedUnion("type", [
   linePongSchema,
   lineMachineSchema,
   lineSeenSchema,
+  lineDraftAnswerSchema,
 ])
 export type RunnerFrame = z.infer<typeof runnerFrameSchema>
 
@@ -343,6 +410,8 @@ export const hubFrameSchema = z.discriminatedUnion("type", [
   linePingSchema,
   linePongSchema,
   lineSeenSchema,
+  lineDraftAskSchema,
+  lineDraftCancelSchema,
 ])
 export type HubFrame = z.infer<typeof hubFrameSchema>
 

@@ -71,6 +71,8 @@ async function setUp(
     dailyCap?: number
     limits?: AutomationLimits
     deps?: Partial<AutomationDeps>
+    /** A reminder with the act of the service, not a run. */
+    reminder?: "with a thread" | "with no thread"
   } = {},
 ) {
   const runner = `runner-${crypto.randomUUID()}`
@@ -79,7 +81,16 @@ async function setUp(
      VALUES ($1, 'Work Mac', 1, $2)`,
     [runner, at(made)],
   )
-  const input: NewAutomation = {
+  const thread = crypto.randomUUID()
+  const reminder: NewAutomation = {
+    kind: "reminder",
+    name: "Stand up",
+    prompt: "Read the plan of the day.",
+    trigger,
+    madeBy: { kind: "page" },
+    line: options.reminder === "with a thread" ? { thread, runner } : null,
+  }
+  const run: NewAutomation = {
     kind: "run",
     name: "Check the deploy",
     prompt: "Check that the last deploy is healthy.",
@@ -92,28 +103,33 @@ async function setUp(
     permissionMode: "default",
     dailyCap: options.dailyCap,
   }
+  const input = options.reminder === undefined ? run : reminder
   const { id } = await makeAutomation(db, input, {
     now: at(made),
     limits: options.limits,
   })
   const pushes: string[] = []
+  const urls: string[] = []
   let now = at(made)
   const deps: AutomationDeps = {
     db,
-    act: async (tx, { run }) => {
-      const thread = crypto.randomUUID()
-      await moveMailboxIn(tx, {
-        type: "store",
-        command: { type: "turn.retry", id: run, thread },
-        runner,
-        at: now.getTime(),
-      })
-      return { kind: "sent", command: run, thread }
-    },
+    ...(options.reminder === undefined && {
+      act: async (tx, { run: command }) => {
+        const made = crypto.randomUUID()
+        await moveMailboxIn(tx, {
+          type: "store",
+          command: { type: "turn.retry", id: command, thread: made },
+          runner,
+          at: now.getTime(),
+        })
+        return { kind: "sent", command, thread: made }
+      },
+    }),
     channel: {
       name: "test",
       send: async (push) => {
         pushes.push(push.body)
+        urls.push(push.url)
       },
     },
     log: () => undefined,
@@ -170,7 +186,9 @@ async function setUp(
 
   return {
     id,
+    thread,
     pushes,
+    urls,
     tick,
     commands: () => readMailbox(db, runner),
     /** The runner takes each command that waits. */
@@ -430,4 +448,76 @@ test("a fire that fails on each try hides behind a cap that the owner raised", a
   expect((await automation.history()).at(-1)).toBe(
     "trigger failed fire_failed 1 11T00:15 11T00:15",
   )
+})
+
+test("a reminder push waits for the Mac to wake", async () => {
+  // No line of this Mac is open in this test.
+  const kicked: string[] = []
+  const reminder = await setUp(cron(DAILY), "11T08:30:00", {
+    reminder: "with a thread",
+    deps: { onMailboxChange: (_, thread) => kicked.push(thread) },
+  })
+  await reminder.tick("11T09:00:00")
+  expect(reminder.pushes).toEqual(["Read the plan of the day."])
+  expect(reminder.urls).toEqual([`/threads/${reminder.thread}`])
+  expect(kicked).toEqual([reminder.thread])
+  expect(await reminder.commands()).toMatchObject([
+    {
+      state: "waiting",
+      command: {
+        type: "reminder.post",
+        thread: reminder.thread,
+        text: "Read the plan of the day.",
+        dueAt: at("11T09:00:00").getTime(),
+        automation: { id: reminder.id, name: "Stand up" },
+      },
+    },
+  ])
+
+  // The push goes also when the store of the line fails in the database.
+  await db.query(
+    `CREATE FUNCTION no_store() RETURNS trigger LANGUAGE plpgsql
+     AS $$ BEGIN RAISE EXCEPTION 'The store fails.'; END $$`,
+  )
+  await db.query(
+    `CREATE TRIGGER no_store BEFORE INSERT ON mailbox_commands
+     FOR EACH ROW EXECUTE FUNCTION no_store()`,
+  )
+  try {
+    await reminder.tick("12T09:00:00")
+  } finally {
+    await db.query("DROP FUNCTION no_store CASCADE")
+  }
+  expect(await reminder.commands()).toHaveLength(1)
+  expect(reminder.pushes).toHaveLength(2)
+
+  const alone = await setUp(cron(DAILY), "11T08:30:00", {
+    reminder: "with no thread",
+  })
+  await alone.tick("11T09:37:00")
+  expect(alone.pushes).toEqual(["Read the plan of the day. (late by 37m)"])
+  expect(alone.urls).toEqual([`/automations/${alone.id}`])
+  expect(await alone.commands()).toEqual([])
+})
+
+test("a reminder command is taken back after 12h", async () => {
+  const reminder = await setUp(cron(DAILY), "11T08:30:00", {
+    reminder: "with a thread",
+  })
+  await reminder.tick("11T09:00:00")
+  await reminder.tick("11T22:30:00")
+  const [waiting] = await reminder.commands()
+  expect(waiting?.state).toBe("waiting")
+  const taken = await moveMailboxRows(db, {
+    type: "take_back",
+    command: waiting?.command.id ?? "",
+  })
+  expect(taken.kind).toBe("refused")
+  // The next fire leaves it there too, and the history has no missed row.
+  await reminder.tick("12T09:00:00")
+  expect(await reminder.commands()).toHaveLength(2)
+  expect(await reminder.history()).toEqual([
+    "trigger ran  1 11T09:00 11T09:00",
+    "trigger ran  1 12T09:00 12T09:00",
+  ])
 })

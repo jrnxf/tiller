@@ -532,6 +532,17 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
       }, TASK_STOP_MS)
       return accepted(command)
     }
+    // One entry with no turn, as the runner writes it.
+    case "reminder.post": {
+      const entry = store.append(thread.id, {
+        type: "reminder",
+        text: command.text,
+        dueAt: command.dueAt,
+        automation: command.automation.id,
+        name: command.automation.name,
+      })
+      return accepted(command, entry.seq)
+    }
     case "git.draft":
     case "git.commit":
     case "git.push":

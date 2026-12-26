@@ -36,7 +36,7 @@ import {
 } from "../../queue/types"
 import { findRepository } from "../../repositories/git-config"
 import { covers, realFolder } from "../../repositories/path"
-import { TOOL_SERVERS } from "../../tools/tool"
+import { servedTools } from "../../tools/tool"
 import { endProcessGroup } from "../claude/process"
 import {
   approvalAsk,
@@ -99,14 +99,15 @@ export function codexThreadOptions(
   return { model, mode, ...(level === undefined ? {} : { effort: level }) }
 }
 
-/** The saved data of a Codex thread. */
+/**
+ * The saved data of a Codex thread. The id is empty after the start of a
+ * fresh thread that gave no id yet.
+ */
 export type CodexData = { threadId: string; nextStep: number }
 
 export function isCodexData(data: DriverData): data is CodexData {
   return (
-    typeof data["threadId"] === "string" &&
-    data["threadId"] !== "" &&
-    typeof data["nextStep"] === "number"
+    typeof data["threadId"] === "string" && typeof data["nextStep"] === "number"
   )
 }
 
@@ -120,6 +121,9 @@ const realTimers: Timers = {
   set: (run, ms) => setTimeout(run, ms),
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
+
+/** How a turn starts: in the thread as it is, in a new one, or as a resume. */
+type How = "go on" | "fresh" | "resume"
 
 export type CodexDriverOptions = {
   sink: DriverSink
@@ -359,9 +363,9 @@ function mcpConfig(
     default_tools_approval_mode: "approve",
   })
   return Object.fromEntries(
-    TOOL_SERVERS.map((name) => [
+    servedTools(tools).map(({ name, url }) => [
       `mcp_servers.${codexServerName(name)}`,
-      server(tools.urls[name]),
+      server(url),
     ]),
   )
 }
@@ -575,7 +579,7 @@ export function makeCodexDriver(
   const write = config.log ?? ((line: string) => console.warn(line))
   const log = (line: string) => write(redact(line))
 
-  let threadId: string | null = config.data?.threadId ?? null
+  let threadId: string | null = config.data?.threadId || null
   const map = makeCodexMap({
     now,
     nextStep: config.data?.nextStep ?? 1,
@@ -1126,8 +1130,22 @@ export function makeCodexDriver(
     }
   }
 
-  async function run(turn: Turn, text: string, resumed: boolean) {
+  // A process holds one Codex thread, so a fresh one needs a new process.
+  // The save makes a turn after a restart start no older thread.
+  async function leaveThread() {
+    const p = proc
+    if (p !== null) {
+      await p.rpc.close()
+      await p.handled
+    }
+    threadId = null
+    sink.saved({ threadId: "", nextStep: map.nextStep() })
+  }
+
+  async function run(turn: Turn, text: string, how: How) {
+    const resumed = how === "resume"
     try {
+      if (how === "fresh") await leaveThread()
       if (turn.stopped) return finish(turn, stoppedEnd())
       // The turn goes on in a Codex thread of an earlier turn.
       const known = threadId !== null
@@ -1181,7 +1199,7 @@ export function makeCodexDriver(
   }
 
   // It throws before it changes any state, so a rejected request did nothing.
-  function begin(id: string, message: Draft, resumed: boolean) {
+  function begin(id: string, message: Draft, how: How) {
     noAttachments(message)
     if (disposed) throw new Error("The Codex driver is closed.")
     if (turns.has(id)) throw new Error(`The turn ${id} exists already.`)
@@ -1204,7 +1222,7 @@ export function makeCodexDriver(
     turns.set(id, turn)
     live = turn
     cancelIdle()
-    last = last.then(() => run(turn, message.text, resumed))
+    last = last.then(() => run(turn, message.text, how))
   }
 
   return {
@@ -1212,18 +1230,18 @@ export function makeCodexDriver(
     get models() {
       return config.models?.() ?? []
     },
-    async start(turn, message) {
-      begin(turn, message, false)
+    async start(turn, message, setup) {
+      begin(turn, message, setup?.session === "fresh" ? "fresh" : "go on")
     },
     async resume(turn, data, note) {
-      if (!isCodexData(data)) {
+      if (!isCodexData(data) || data.threadId === "") {
         throw new Error("The saved data names no Codex thread.")
       }
       if (live !== null) throw new Error(`The turn ${live.id} still runs.`)
       if (proc === null) {
         threadId = data.threadId
       }
-      begin(turn, { id: turn, text: note }, true)
+      begin(turn, { id: turn, text: note }, "resume")
     },
     // The steer joins the Codex turn that runs (`turn/steer`). A turn
     // whose id Codex has not given yet takes it once Codex gives it.

@@ -2,6 +2,7 @@
 // gives the agent at `initialize` (tools for threads spec, sections 5.2 and
 // 5.5). The text names only the tools that the server serves.
 
+import { automationTools } from "./automations"
 import { chatTools } from "./chat"
 import { prTools } from "./pr"
 import { readTools } from "./read"
@@ -13,6 +14,7 @@ export const threadTools: Record<ToolServerName, readonly ThreadTool[]> = {
   thread: [...readTools, ...driveTools],
   pr: prTools,
   chat: chatTools,
+  automations: automationTools,
 }
 
 export const toolInstructions: Partial<Record<ToolServerName, string>> = {
@@ -32,5 +34,12 @@ export const toolInstructions: Partial<Record<ToolServerName, string>> = {
   chat: [
     "show shows a file of the folder of this thread to the owner in the chat: an image inline, an .html file as a page, any other file as a download.",
     "When the owner asks to see something, such as a screenshot, a chart, a page or a log, save it as a file in the folder of this thread and show it with show.",
+  ].join("\n"),
+  automations: [
+    "These tools make reminders and automations for the owner, such as from: remind me to check the deploy every weekday at 9. The hub keeps the time, also while this machine sleeps.",
+    "Use remind when the sentence only tells the owner something. Use automate when an agent must do work at that time.",
+    "Call list before you make a new one, when the owner may mean an earlier one, such as in: make it evenings. Then call change with its id. Do not make a second one.",
+    "Each time is the local time of the owner, in the time zone of the device that sent the message. Do not read the clock or the zone of this machine: list gives the date and the time now.",
+    "When you guess, say the guess in one short line, such as the hour that evenings became. The owner sees a receipt with each fact, so do not repeat the rest.",
   ].join("\n"),
 }

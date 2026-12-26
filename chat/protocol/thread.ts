@@ -452,6 +452,12 @@ export const threadSummarySchema = z.looseObject({
   lastAt: z.number().nullable(),
   /** The last `seq` of the log, or 0 for a log with no entry. */
   seq: z.number().int().nonnegative(),
+  /**
+   * The last `seq` that is not the line of a reminder, when the log goes on
+   * with such lines after it. A reminder makes the thread unread, but a
+   * failure that the owner saw is no new failure (spec 5.18).
+   */
+  workSeq: z.number().int().nonnegative().optional(),
   archived: z.boolean(),
   /**
    * The pull requests of the thread, merged and closed ones too. A runner

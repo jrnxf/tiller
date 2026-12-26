@@ -802,7 +802,7 @@ A repeat label. A redelivery of one event keeps its delivery id, so it starts no
 
 What the owner sets up, once:
 
-1. The App subscribes to the `Issues` event. It has Issues: read already (6.7). The trigger uses the shared webhook source `github`, so the App URL ends in `/agents/github`, with the key `WEBHOOK_SECRET_GITHUB`, as for the CI triage agent.
+1. The App subscribes to the `Issues` event. It has Issues: read already (6.7). The trigger uses the shared webhook source `github`, so the App URL ends in `/tiller/github`, with the key `WEBHOOK_SECRET_GITHUB`, as for the CI triage agent.
 2. The label exists on the repository.
 3. `GITHUB_OWNER_LOGIN` is in the env of the service.
 4. The agent file has the trigger, from a release of the platform that has it.

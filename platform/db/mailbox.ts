@@ -15,7 +15,7 @@ import {
   moveMailbox,
   type Refusal,
 } from "@jrnxf/tiller/chat/protocol"
-import { and, asc, count, eq, inArray, or, type SQL } from "drizzle-orm"
+import { and, asc, count, eq, inArray, or, sql, type SQL } from "drizzle-orm"
 
 import { run, type Db, type Orm } from "./pool"
 import { inTransaction, ormOf } from "./runs"
@@ -51,6 +51,7 @@ type MailboxRow = typeof mailboxCommands.$inferSelect
  *   count: it waits only until its sender reads the refusal. A store also
  *   deletes the oldest refused commands of the runner past this many, so
  *   the refused rows stay bounded too.
+ * - keepRefused: how many refused commands stay, when it is not `cap`.
  * - keepOfService: the owner takes the command back. A command of the service
  *   then stays, refused with `TAKEN_BACK`, so its sender can tell it from a
  *   command that the runner took. The sender removes it with a take back of
@@ -65,6 +66,7 @@ export type MoveOptions = {
   device?: string
   guard?: { runner?: string; thread?: string }
   cap?: number
+  keepRefused?: number
   keepOfService?: boolean
   lock?: (tx: Orm) => Promise<Refusal | null>
 }
@@ -139,12 +141,13 @@ export async function moveMailboxIn(
     }
   }
   if (event.type === "store" && options.cap !== undefined) {
+    const keepRefused = options.keepRefused ?? options.cap
     // The rows come oldest first.
     const refused = rows.filter(
       (row) => row.runnerId === event.runner && row.state === "refused",
     )
     const old = refused
-      .slice(0, Math.max(0, refused.length - options.cap))
+      .slice(0, Math.max(0, refused.length - keepRefused))
       .map((row) => row.id)
     if (old.length > 0) {
       await run(
@@ -237,6 +240,15 @@ export async function readThreadMailbox(
 }
 
 /**
+ * The commands that the lists count as waiting. The line of a reminder is
+ * no message of the owner, and the owner cannot take it back.
+ */
+export const messageWaits = and(
+  eq(mailboxCommands.state, "waiting"),
+  sql`${mailboxCommands.command}->>'type' <> 'reminder.post'`,
+)
+
+/**
  * How many commands wait for each thread of `threads`, by thread. A thread
  * with none is not in the map. `threads` pairs each thread with its runner.
  */
@@ -257,7 +269,7 @@ export async function countWaiting(
             mailboxCommands.threadId,
             threads.map((item) => item.thread),
           ),
-          eq(mailboxCommands.state, "waiting"),
+          messageWaits,
         ),
       )
       .groupBy(mailboxCommands.threadId),
@@ -283,7 +295,7 @@ export type HeldRow = {
 
 /** One command of the mailbox by its id, or null. */
 export async function readHeldCommand(
-  db: Db,
+  db: Pick<Db, "orm">,
   id: string,
 ): Promise<HeldRow | null> {
   const [row] = await run(
@@ -355,7 +367,8 @@ async function write(
         await run(
           tx
             .update(mailboxCommands)
-            .set({ state: "waiting", sentAt: null })
+            // `sent_at` stays: the runner can have the command.
+            .set({ state: "waiting" })
             .where(where),
         )
         return true
@@ -387,7 +400,12 @@ async function write(
       return true
     case "refused": {
       const held = mailbox.find((h) => h.command.id === change.command)
-      if (held?.state !== "refused") return true
+      // A refused line of a reminder left the mailbox (`moveMailbox`).
+      if (held === undefined) {
+        await run(tx.delete(mailboxCommands).where(where))
+        return true
+      }
+      if (held.state !== "refused") return true
       await run(
         tx
           .update(mailboxCommands)

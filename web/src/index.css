@@ -382,6 +382,42 @@
   --dg-tag: oklch(1 0 0 / 22%);
 }
 
+/* The dark themes (DARK_THEMES of desktop/contract.ts). `.dark` above is
+   Ink, the near-black theme. Charcoal and Smoke change only the surfaces.
+   public/theme.js sets data-dark-theme before the first paint. --page of
+   each one is in DARK_PAGE_COLORS of the contract, for the desktop window. */
+.dark[data-dark-theme="charcoal"] {
+  /* One flat grey across the sidebar and the main pane. */
+  --page: #171717;
+  --bg: #181818;
+  --card: #1c1c1c;
+  --muted: #262626;
+  --subtle: #171717;
+  --sidebar: #171717;
+  --sidebar-accent: #262626;
+  --popover: #1f1f1f;
+  --secondary: #262626;
+  --accent: #262626;
+  --seg-on: #333333;
+  --border: oklch(1 0 0 / 8%);
+}
+
+.dark[data-dark-theme="smoke"] {
+  /* A soft grey main pane, framed by a lighter sidebar. */
+  --page: #202020;
+  --bg: #191919;
+  --card: #232323;
+  --muted: #2c2c2c;
+  --subtle: #202020;
+  --sidebar: #202020;
+  --sidebar-accent: #303030;
+  --popover: #262626;
+  --secondary: #2c2c2c;
+  --accent: #2c2c2c;
+  --seg-on: #3a3a3a;
+  --border: oklch(1 0 0 / 9%);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

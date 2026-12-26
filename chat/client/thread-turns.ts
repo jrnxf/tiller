@@ -11,6 +11,7 @@ import {
   fromSdkName,
   prLinkEventSchema,
   prMergeCancelledEventSchema,
+  reminderEventSchema,
   replayQuestions,
   runCancelEventSchema,
   taskStoppedEventSchema,
@@ -145,6 +146,23 @@ export type ThreadLine = {
   text: string
 }
 
+/**
+ * The line of a reminder (automations spec 5.6). It joins the turn before it
+ * and shows under it: no model ran for it, and it is no part of the work.
+ */
+export type ReminderLine = {
+  /** The `seq` of its entry. */
+  seq: number
+  text: string
+  /** When it was due. */
+  dueAt: number
+  /**
+   * When it came to the thread, for a line that came more than 1m after its
+   * due time, as when the Mac was asleep. Null for a line on time.
+   */
+  shownAt: number | null
+}
+
 /** What a closed card leaves in its turn: a line, or an answered question. */
 export type ThreadAnswer = ThreadLine | AnsweredQuestion
 
@@ -244,6 +262,8 @@ export type ThreadTurn = {
   lineEnds: boolean
   /** The pull requests that the turn opened or linked, in log order. */
   pullRequests: PullRequestLine[]
+  /** The reminders that came during the turn or after it, in log order. */
+  reminders: ReminderLine[]
   /**
    * The line of each answered card of the turn, in the order of the cards
    * (spec 5.4). An open card has none: it shows as a card.
@@ -834,6 +854,25 @@ function httpsUrl(url: string): string | null {
   }
 }
 
+/** A line that comes later than this after its due time shows both times. */
+const REMINDER_LATE_MS = 60_000
+
+/** The line of a `reminder` entry, or null for an entry that does not parse. */
+function reminderLineOf({ seq, at, event }: ThreadEntry): ReminderLine | null {
+  if ((event.type as string) !== "reminder") return null
+  const parsed = reminderEventSchema.safeParse(event)
+  if (!parsed.success) return null
+  const { text, dueAt } = parsed.data
+  const late = at !== null && at - dueAt > REMINDER_LATE_MS
+  return { seq, text, dueAt, shownAt: late ? at : null }
+}
+
+/**
+ * The id of the group of the reminders before the first turn of a log. It is
+ * no turn: it never runs, and it shows only its lines.
+ */
+const NO_TURN = "no-turn"
+
 /** The entries of each turn, in the order of the first entry of each. */
 function byTurn(entries: readonly ThreadEntry[]): Map<string, ThreadEntry[]> {
   const turns = new Map<string, ThreadEntry[]>()
@@ -849,9 +888,11 @@ function byTurn(entries: readonly ThreadEntry[]): Map<string, ThreadEntry[]> {
       type === "task.stopped" ||
       type === "tasks.ended"
         ? last
-        : null)
+        : type === "reminder"
+          ? (last ?? NO_TURN)
+          : null)
     if (turn === null) continue
-    last = turn
+    if (turn !== NO_TURN) last = turn
     const own = turns.get(turn)
     if (own === undefined) turns.set(turn, [entry])
     else own.push(entry)
@@ -923,6 +964,8 @@ function tasksEndedWhy(event: TasksEndedEvent): string {
       return "You took back the trust of the folder, so the agent needed a new process."
     case "resume":
       return "A resume of another session needed a new process."
+    case "session":
+      return "A message started a fresh session, so the agent needed a new process."
     default:
       return "The agent needed a new process."
   }
@@ -1080,7 +1123,7 @@ export function threadTurns(
   const queued = log.state?.queued.length ?? 0
   const tail = (log.before ?? null) !== null
   const grouped = [...byTurn(log.entries)].filter(
-    ([, entries]) => !tail || startsTurn(entries[0]),
+    ([id, entries]) => !tail || id === NO_TURN || startsTurn(entries[0]),
   )
   const shared =
     cache === undefined ? "" : sharedKey(log.entries[0], updates, questions)
@@ -1149,7 +1192,7 @@ export function threadTurns(
     callsCache: TurnsCache | undefined,
   ): { turn: ThreadTurn; usesNow: boolean } {
     const view = log.turns.get(id)
-    const running = working && !isEnded(entries)
+    const running = working && id !== NO_TURN && !isEnded(entries)
     const waiting = running && waitsForOwner(entries, updates, questions)
     const waits = [...(view?.waits ?? []), ...approvalWaits(entries)]
     const { main, subagentOf } = placeSteps(view?.steps ?? emptyRun)
@@ -1253,8 +1296,8 @@ export function threadTurns(
         !(s.kind !== "tool" && s.text.trim() === "" && s.status !== "running"),
     )
     // A stopped turn leaves its call open: its time ends with the stop.
-    // An entry with no turn that `byTurn` put here (a `pr.link` or a
-    // `restart.failed`) does not end the time of the turn.
+    // An entry with no turn that `byTurn` put here (a `pr.link`, a
+    // `restart.failed` or a `reminder`) does not end the time of the turn.
     const end = running
       ? now
       : (stopAt ??
@@ -1404,6 +1447,10 @@ export function threadTurns(
       lineEnds: limit !== null || stopped !== null,
       pullRequests: entries.flatMap(({ event }) => {
         const line = pullRequestLineOf(event)
+        return line === null ? [] : [line]
+      }),
+      reminders: entries.flatMap((entry) => {
+        const line = reminderLineOf(entry)
         return line === null ? [] : [line]
       }),
       answers,

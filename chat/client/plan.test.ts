@@ -134,6 +134,7 @@ function turn(
     lines: [],
     lineEnds: false,
     pullRequests: [],
+    reminders: [],
     answers: [],
     cut: null,
     failed: null,

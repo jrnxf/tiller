@@ -221,7 +221,7 @@ Webhook:
 - `select` can return the input with a group key, from `withGroupKey`. Runs of one agent with the same key do not run at one time: a later one stays queued until the earlier one ends. The [event watcher spec](docs/specs/m2-event-watcher.md) gives the rules in 5.3.
 - `null` gives the outcome `ignored`: no run starts, and no delivery record is stored. The route answers 200 with `{"ignored": true}`.
 - `select` runs after the check of the signature and the schema, and before the claim of the delivery id.
-- A delivery from the public internet goes to the relay, the Cloudflare Worker in `relay/`. The relay takes `POST /agents/<agent id>`, checks the signature and puts the delivery in a queue.
+- A delivery from the public internet goes to the relay, the Cloudflare Worker in `relay/`. The relay takes `POST /tiller/<agent id>`, checks the signature and puts the delivery in a queue.
 - The service pulls the queue over HTTPS. The puller and the route use the same receive steps, so the service checks the signature again. With no relay settings, the service pulls no queue.
 - The [event watcher spec](docs/specs/m2-event-watcher.md) gives the outcomes, the retries and the notifications of the puller.
 

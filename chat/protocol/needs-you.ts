@@ -46,6 +46,8 @@ export type NeedsYouSummary = {
   state: SessionState
   /** The last `seq` of the thread. Absent: 0. */
   seq?: number
+  /** The last `seq` with no reminder after it. Absent: `seq`. */
+  workSeq?: number
   lastResult?: Pick<LastResult, "status" | "subtype" | "cancelled"> | null
   limit?: Pick<LimitStop, "resetsAt"> | null
   /** An answer that this version does not know reads as no answer. */
@@ -130,7 +132,7 @@ export function needsYouCaseOf(
   }
   if (
     summaryTurnFailed(summary, seen.now) &&
-    (summary.seq ?? 0) > seen.seenSeq
+    (summary.workSeq ?? summary.seq ?? 0) > seen.seenSeq
   ) {
     return "failed-unseen"
   }

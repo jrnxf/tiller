@@ -1,8 +1,8 @@
 // The queries of the Web Push subscriptions (spec 5.12).
 
-import { asc, eq, lt, sql } from "drizzle-orm"
+import { asc, eq, lt, max, sql } from "drizzle-orm"
 
-import { run, type Db } from "./pool"
+import { run, type Db, type Orm } from "./pool"
 import { pushSubscriptions, threadPushClaims } from "./schema"
 
 export type PushSubscriptionRecord = {
@@ -84,7 +84,7 @@ export async function listPushSubscriptions(
  * already: a batch that came again, or a check after a restart.
  */
 export async function claimThreadPush(
-  db: Db,
+  db: Pick<Db, "orm">,
   claim: { thread: string; key: string; at: Date },
 ): Promise<boolean> {
   const rows = await run(
@@ -95,6 +95,20 @@ export async function claimThreadPush(
       .returning({ key: threadPushClaims.key }),
   )
   return rows.length > 0
+}
+
+/** When the newest push about a runner thread was claimed. Null for none. */
+export async function readLastPushAt(
+  tx: Orm,
+  thread: string,
+): Promise<Date | null> {
+  const [row] = await run(
+    tx
+      .select({ at: max(threadPushClaims.at) })
+      .from(threadPushClaims)
+      .where(eq(threadPushClaims.threadId, thread)),
+  )
+  return row?.at ?? null
 }
 
 /** Deletes each claim of a push from before `before`. */

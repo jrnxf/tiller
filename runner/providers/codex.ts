@@ -82,6 +82,8 @@ export const loginCodex = "Run `codex login` in a terminal."
  */
 export async function checkCodex(
   rpc: ReturnType<typeof startCodex>,
+  /** The capabilities of the client, for a call that needs one. */
+  capabilities: { experimentalApi: boolean } | null = null,
 ): Promise<CodexRefusal | null> {
   const { userAgent } = await rpc.read(
     "initialize",
@@ -92,7 +94,7 @@ export async function checkCodex(
         title: "tiller",
         version: runnerVersion ?? "source",
       },
-      capabilities: null,
+      capabilities,
     },
     initialize,
   )
