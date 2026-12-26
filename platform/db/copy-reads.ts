@@ -528,6 +528,7 @@ export async function readTurnFacts(
             "result",
             "run.cancel",
             "run.start",
+            "steer",
             "user.message",
           ]),
         ),

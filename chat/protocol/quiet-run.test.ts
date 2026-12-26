@@ -45,7 +45,7 @@ test("a failed run that called quiet shows as quiet", () => {
     ["stopped", [start, quiet, ["t1", { type: "run.cancel" }], done], false],
     [
       "the owner wrote in it",
-      [start, ["t1", { type: "user.message", text: "And?" }], quiet, done],
+      [start, ["t1", { type: "steer", id: "s1", text: "And?" }], quiet, done],
       false,
     ],
     [

@@ -3,7 +3,7 @@
 // mark with it, the summary names the quiet turn with it, and the run tracker
 // of the hub writes the history with it, so the three never disagree.
 
-import { isAutomationFrom, isDeviceFrom } from "./session"
+import { isAutomationFrom } from "./session"
 
 import type { ResultEvent, RunStartEvent } from "./events"
 import type { AutomationQuietEvent } from "./schema"
@@ -69,12 +69,9 @@ function step(run: QuietRun, event: Entry["event"]): QuietRun {
     case "approval":
     case "question":
     case "run.cancel":
+    // A message into the turn that runs.
+    case "steer":
       return { ...run, loud: true }
-    case "user.message": {
-      const { from } = event as UserMessageEvent
-      const owner = from === undefined || isDeviceFrom(from)
-      return owner ? { ...run, loud: true } : run
-    }
     case "result": {
       const { status, subtype } = event as ResultEvent
       if (status === "success") return { ...run, ended: true }
