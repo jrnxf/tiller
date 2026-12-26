@@ -48,8 +48,27 @@ const GLOW: Record<BoardColumn, string> = {
   landed: "var(--pass)",
 }
 
-/** The place of a card in the board, which no transform changes. */
-type Placed = { x: number; y: number; column: BoardColumn }
+/**
+ * The place of a card in its offset parent, which no transform and no
+ * scroll changes, and that parent: a column body that scrolls, or the
+ * board grid.
+ */
+type Placed = {
+  x: number
+  y: number
+  column: BoardColumn
+  parent: Element | null
+}
+
+/** The screen point of the content origin of an offset parent. */
+function originOf(parent: Element | null): { x: number; y: number } {
+  if (!(parent instanceof HTMLElement)) return { x: 0, y: 0 }
+  const rect = parent.getBoundingClientRect()
+  return {
+    x: rect.left + parent.clientLeft - parent.scrollLeft,
+    y: rect.top + parent.clientTop - parent.scrollTop,
+  }
+}
 
 function translateOf(el: HTMLElement): { x: number; y: number } {
   // The rect with the running transform, less the rect without it: the
@@ -62,12 +81,22 @@ function translateOf(el: HTMLElement): { x: number; y: number } {
 
 /**
  * Animates the cards in `root` after each commit in which a card moved.
- * Each card has `data-card` (its id) and `data-column`, and `root` is the
- * offset parent of every card. A commit that moved nothing (a clock tick)
+ * Each card has `data-card` (its id) and `data-column`. A card that changes
+ * column flies as a copy in a fixed layer, so the edge of a column that
+ * scrolls does not cut it; the card itself stays hidden in its place until
+ * the copy lands. A commit that moved nothing (a clock tick or a scroll)
  * leaves the running animations alone.
  */
 export function useCardFlight(root: React.RefObject<HTMLElement | null>) {
   const placed = React.useRef(new Map<string, Placed>())
+  const copies = React.useRef(new Map<string, HTMLElement>())
+  React.useEffect(() => {
+    const live = copies.current
+    return () => {
+      for (const copy of live.values()) copy.remove()
+      live.clear()
+    }
+  }, [])
   React.useLayoutEffect(() => {
     const box = root.current
     if (box === null) return
@@ -77,15 +106,38 @@ export function useCardFlight(root: React.RefObject<HTMLElement | null>) {
       const id = el.dataset.card ?? ""
       const column = (el.dataset.column ?? "landed") as BoardColumn
       const before = placed.current.get(id)
-      const now = { x: el.offsetLeft, y: el.offsetTop, column }
+      const now: Placed = {
+        x: el.offsetLeft,
+        y: el.offsetTop,
+        column,
+        parent: el.offsetParent,
+      }
       next.set(id, now)
       if (before === undefined) continue
       const same =
-        before.column === column && before.x === now.x && before.y === now.y
+        before.column === column &&
+        before.parent === now.parent &&
+        before.x === now.x &&
+        before.y === now.y
       if (same) continue
-      const shown = translateOf(el)
-      const dx = before.x + shown.x - now.x
-      const dy = before.y + shown.y - now.y
+      if (before.parent === null || !before.parent.isConnected) continue
+      const from = originOf(before.parent)
+      const to = originOf(now.parent)
+      // A copy in flight: the next move leaves from where the copy shows.
+      const copy = copies.current.get(id)
+      let dx: number
+      let dy: number
+      if (copy === undefined) {
+        const shown = translateOf(el)
+        dx = from.x + before.x + shown.x - (to.x + now.x)
+        dy = from.y + before.y + shown.y - (to.y + now.y)
+      } else {
+        const rect = copy.getBoundingClientRect()
+        const still = el.getBoundingClientRect()
+        for (const animation of copy.getAnimations()) animation.cancel()
+        dx = rect.left - still.left
+        dy = rect.top - still.top
+      }
       if (before.column !== column) {
         if (reduce) {
           el.animate([{ opacity: 0 }, { opacity: 1 }], {
@@ -94,41 +146,12 @@ export function useCardFlight(root: React.RefObject<HTMLElement | null>) {
           })
           continue
         }
-        const tilt = dx < 0 ? -TILT_DEG : TILT_DEG
-        el.style.zIndex = "5"
-        const flight = el.animate(
-          [
-            {
-              transform: `translate(${dx}px, ${dy}px) scale(1) rotate(0deg)`,
-              boxShadow: "0 0 0 0 transparent",
-            },
-            {
-              transform: `translate(${dx / 2}px, ${dy / 2 - ARC_PX}px) scale(${LIFT}) rotate(${tilt}deg)`,
-              boxShadow: "var(--float-shadow)",
-              offset: 0.5,
-            },
-            {
-              transform: "translate(0px, 0px) scale(1) rotate(0deg)",
-              boxShadow: "0 0 0 0 transparent",
-            },
-          ],
-          { duration: FLIGHT_MS, easing: SPRING },
-        )
-        const land = () => {
-          el.style.zIndex = ""
-        }
-        flight.addEventListener("cancel", land)
-        flight.addEventListener("finish", () => {
-          land()
-          el.animate(
-            [
-              { boxShadow: `0 0 0 2px ${GLOW[column]}` },
-              { boxShadow: "0 0 0 2px transparent" },
-            ],
-            { duration: GLOW_MS, easing: "ease-in" },
-          )
-        })
-      } else if (!reduce && Math.abs(dx) + Math.abs(dy) > 0.5) {
+        fly(el, id, column, dx, dy, box, copies.current)
+      } else if (
+        copy === undefined &&
+        !reduce &&
+        Math.abs(dx) + Math.abs(dy) > 0.5
+      ) {
         el.animate(
           [
             { transform: `translate(${dx}px, ${dy}px)` },
@@ -139,5 +162,75 @@ export function useCardFlight(root: React.RefObject<HTMLElement | null>) {
       }
     }
     placed.current = next
+  })
+}
+
+/** Flies a copy of `el` from (dx, dy) off its place to its place. */
+function fly(
+  el: HTMLElement,
+  id: string,
+  column: BoardColumn,
+  dx: number,
+  dy: number,
+  layer: HTMLElement,
+  copies: Map<string, HTMLElement>,
+) {
+  copies.get(id)?.remove()
+  const rect = el.getBoundingClientRect()
+  const copy = el.cloneNode(true) as HTMLElement
+  copy.removeAttribute("data-card")
+  copy.setAttribute("aria-hidden", "true")
+  copy.inert = true
+  Object.assign(copy.style, {
+    position: "fixed",
+    left: `${rect.left}px`,
+    top: `${rect.top}px`,
+    width: `${rect.width}px`,
+    height: `${rect.height}px`,
+    margin: "0",
+    zIndex: "50",
+    pointerEvents: "none",
+    visibility: "visible",
+  })
+  layer.append(copy)
+  copies.set(id, copy)
+  el.style.visibility = "hidden"
+  const tilt = dx < 0 ? -TILT_DEG : TILT_DEG
+  const flight = copy.animate(
+    [
+      {
+        transform: `translate(${dx}px, ${dy}px) scale(1) rotate(0deg)`,
+        boxShadow: "0 0 0 0 transparent",
+      },
+      {
+        transform: `translate(${dx / 2}px, ${dy / 2 - ARC_PX}px) scale(${LIFT}) rotate(${tilt}deg)`,
+        boxShadow: "var(--float-shadow)",
+        offset: 0.5,
+      },
+      {
+        transform: "translate(0px, 0px) scale(1) rotate(0deg)",
+        boxShadow: "0 0 0 0 transparent",
+      },
+    ],
+    { duration: FLIGHT_MS, easing: SPRING, fill: "forwards" },
+  )
+  const land = () => {
+    copy.remove()
+    // A later flight of the card took over: the card stays hidden for it.
+    if (copies.get(id) !== copy) return
+    copies.delete(id)
+    el.style.visibility = ""
+  }
+  flight.addEventListener("cancel", land)
+  flight.addEventListener("finish", () => {
+    if (copies.get(id) !== copy) return
+    land()
+    el.animate(
+      [
+        { boxShadow: `0 0 0 2px ${GLOW[column]}` },
+        { boxShadow: "0 0 0 2px transparent" },
+      ],
+      { duration: GLOW_MS, easing: "ease-in" },
+    )
   })
 }

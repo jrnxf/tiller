@@ -61,6 +61,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Kbd } from "@/components/ui/kbd"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
@@ -204,7 +205,7 @@ export function BoardScreen() {
   })
 
   return (
-    <div data-slot="board" className="flex h-full min-h-0 flex-col">
+    <div ref={board} data-slot="board" className="flex h-full min-h-0 flex-col">
       <PageHeader title="Board">
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -233,107 +234,115 @@ export function BoardScreen() {
           </DropdownMenuContent>
         </DropdownMenu>
       </PageHeader>
-      <div className="min-h-0 flex-1 overflow-auto bg-page">
-        <div
-          ref={board}
-          className="relative grid min-w-[1180px] grid-cols-[minmax(200px,0.85fr)_minmax(270px,1.4fr)_minmax(230px,1fr)_minmax(230px,1fr)_minmax(190px,0.8fr)] items-start gap-3 p-4"
-        >
-          <IdeasColumn />
-          {!snapshot.loaded ? (
-            <>
-              <SkeletonColumn column="need" />
-              <SkeletonColumn column="work" />
-              <SkeletonColumn column="review" />
-              <SkeletonColumn column="landed" />
-            </>
-          ) : (
-            <>
-              <section
-                className="flex min-w-0 flex-col gap-2"
-                {...columnProps("need")}
-              >
-                <ColumnHead
-                  column="need"
-                  count={columns.need.length}
-                  hint="oldest first"
-                />
-                {columns.need.map((card) => (
-                  <NeedCard
-                    key={card.thread.summary.id}
-                    card={card}
-                    manyPlaces={manyPlaces}
-                    onOpen={() => open(card.thread)}
+      {/* The board scrolls sideways; each column scrolls by itself. */}
+      <div className="min-h-0 flex-1 bg-page">
+        <ScrollArea scrollbars="scroll" fill clampContentMinWidth={false}>
+          <div className="relative grid h-full min-w-[1180px] grid-cols-[minmax(200px,0.85fr)_minmax(270px,1.4fr)_minmax(230px,1fr)_minmax(230px,1fr)_minmax(190px,0.8fr)] grid-rows-[minmax(0,1fr)] gap-3 p-4 pb-0">
+            <IdeasColumn />
+            {!snapshot.loaded ? (
+              <>
+                <SkeletonColumn column="need" />
+                <SkeletonColumn column="work" />
+                <SkeletonColumn column="review" />
+                <SkeletonColumn column="landed" />
+              </>
+            ) : (
+              <>
+                <section
+                  className="flex min-h-0 min-w-0 flex-col gap-2"
+                  {...columnProps("need")}
+                >
+                  <ColumnHead
+                    column="need"
+                    count={columns.need.length}
+                    hint="oldest first"
                   />
-                ))}
-                {columns.need.length === 0 && (
-                  <Empty text="Nothing waits on you." />
-                )}
-              </section>
-              <section
-                className="flex min-w-0 flex-col gap-2"
-                {...columnProps("work")}
-              >
-                <ColumnHead column="work" count={columns.work.length} />
-                {columns.work.map((card) => (
-                  <WorkCard
-                    key={card.thread.summary.id}
-                    card={card}
-                    manyPlaces={manyPlaces}
+                  <ColumnBody gap="gap-2">
+                    {columns.need.map((card) => (
+                      <NeedCard
+                        key={card.thread.summary.id}
+                        card={card}
+                        manyPlaces={manyPlaces}
+                        onOpen={() => open(card.thread)}
+                      />
+                    ))}
+                    {columns.need.length === 0 && (
+                      <Empty text="Nothing waits on you." />
+                    )}
+                  </ColumnBody>
+                </section>
+                <section
+                  className="flex min-h-0 min-w-0 flex-col gap-2"
+                  {...columnProps("work")}
+                >
+                  <ColumnHead column="work" count={columns.work.length} />
+                  <ColumnBody gap="gap-2">
+                    {columns.work.map((card) => (
+                      <WorkCard
+                        key={card.thread.summary.id}
+                        card={card}
+                        manyPlaces={manyPlaces}
+                      />
+                    ))}
+                    {columns.work.length === 0 && (
+                      <Empty text="No agent works now." />
+                    )}
+                  </ColumnBody>
+                </section>
+                <section
+                  className="flex min-h-0 min-w-0 flex-col gap-2"
+                  {...columnProps("review")}
+                >
+                  <ColumnHead
+                    column="review"
+                    count={columns.review.length}
+                    hint={(() => {
+                      const ready = columns.review.filter(
+                        (c) => c.band.owner.who === "ready",
+                      ).length
+                      return ready > 0 ? `${ready} ready` : undefined
+                    })()}
                   />
-                ))}
-                {columns.work.length === 0 && (
-                  <Empty text="No agent works now." />
-                )}
-              </section>
-              <section
-                className="flex min-w-0 flex-col gap-2"
-                {...columnProps("review")}
-              >
-                <ColumnHead
-                  column="review"
-                  count={columns.review.length}
-                  hint={(() => {
-                    const ready = columns.review.filter(
-                      (c) => c.band.owner.who === "ready",
-                    ).length
-                    return ready > 0 ? `${ready} ready` : undefined
-                  })()}
-                />
-                {columns.review.map((card) => (
-                  <ReviewCard
-                    key={card.thread.summary.id}
-                    card={card}
-                    manyPlaces={manyPlaces}
-                    onOpen={() => open(card.thread)}
-                  />
-                ))}
-                {columns.review.length === 0 && (
-                  <Empty text="Nothing to review." />
-                )}
-              </section>
-              <section
-                className="flex min-w-0 flex-col gap-0.5"
-                {...columnProps("landed")}
-              >
-                <ColumnHead column="landed" count={columns.landed.length} />
-                {landed.map((card) => (
-                  <LandedRow key={card.thread.summary.id} card={card} />
-                ))}
-                {columns.landed.length > LANDED_SHOWN && (
-                  <button
-                    type="button"
-                    onClick={() => setAllLanded((all) => !all)}
-                    className="h-7 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-muted"
-                  >
-                    {allLanded
-                      ? "Show fewer"
-                      : `${columns.landed.length - LANDED_SHOWN} more`}
-                  </button>
-                )}
-              </section>
-            </>
-          )}
-        </div>
+                  <ColumnBody gap="gap-2">
+                    {columns.review.map((card) => (
+                      <ReviewCard
+                        key={card.thread.summary.id}
+                        card={card}
+                        manyPlaces={manyPlaces}
+                        onOpen={() => open(card.thread)}
+                      />
+                    ))}
+                    {columns.review.length === 0 && (
+                      <Empty text="Nothing to review." />
+                    )}
+                  </ColumnBody>
+                </section>
+                <section
+                  className="flex min-h-0 min-w-0 flex-col gap-0.5"
+                  {...columnProps("landed")}
+                >
+                  <ColumnHead column="landed" count={columns.landed.length} />
+                  <ColumnBody gap="gap-0.5">
+                    {landed.map((card) => (
+                      <LandedRow key={card.thread.summary.id} card={card} />
+                    ))}
+                    {columns.landed.length > LANDED_SHOWN && (
+                      <button
+                        type="button"
+                        onClick={() => setAllLanded((all) => !all)}
+                        className="h-7 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-muted"
+                      >
+                        {allLanded
+                          ? "Show fewer"
+                          : `${columns.landed.length - LANDED_SHOWN} more`}
+                      </button>
+                    )}
+                  </ColumnBody>
+                </section>
+              </>
+            )}
+          </div>
+        </ScrollArea>
       </div>
     </div>
   )
@@ -364,6 +373,36 @@ function ColumnHead({
   )
 }
 
+/**
+ * The cards of a column, which scroll by themselves. The body is the offset
+ * parent of its cards, so the flight measures them in it.
+ */
+function ColumnBody({
+  gap,
+  children,
+}: {
+  gap: string
+  children: React.ReactNode
+}) {
+  // The area reaches into the gap on the right, so its bar shows in the gap
+  // and each card keeps the width of its column.
+  return (
+    <div className="-mr-3 -ml-1 min-h-0 flex-1">
+      <ScrollArea scrollbars="scroll">
+        <div
+          data-slot="board-column-body"
+          className={cn(
+            "relative flex min-w-0 flex-col pt-0.5 pr-3 pb-4 pl-1",
+            gap,
+          )}
+        >
+          {children}
+        </div>
+      </ScrollArea>
+    </div>
+  )
+}
+
 function Empty({ text }: { text: string }) {
   return (
     <p className="rounded-(--r-xl) border border-dashed px-3 py-2.5 text-xs text-muted-foreground">
@@ -374,7 +413,7 @@ function Empty({ text }: { text: string }) {
 
 function SkeletonColumn({ column }: { column: BoardColumn }) {
   return (
-    <section className="flex min-w-0 flex-col gap-2">
+    <section className="flex min-h-0 min-w-0 flex-col gap-2">
       <ColumnHead column={column} count={0} />
       {[0, 1].map((at) => (
         <div
@@ -658,7 +697,10 @@ function IdeasColumn() {
     void navigate({ to: "/", state: { startFocus: true } })
   }
   return (
-    <section data-slot="board-ideas" className="flex min-w-0 flex-col gap-2">
+    <section
+      data-slot="board-ideas"
+      className="flex min-h-0 min-w-0 flex-col gap-2"
+    >
       <div className="flex h-7 items-center gap-1.75 px-1 text-xs font-semibold text-soft-foreground">
         Ideas
         <span className="font-normal text-muted-foreground num">
@@ -697,37 +739,39 @@ function IdeasColumn() {
           </span>
         </p>
       )}
-      {ideas.map((idea) => (
-        <article
-          key={idea.id}
-          className="group/idea flex min-w-0 flex-col gap-2 rounded-(--r-xl) border border-dashed px-2.75 py-2.5"
-        >
-          <p className="text-ui leading-snug break-words text-soft-foreground">
-            {idea.text}
-          </p>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                remove(idea.id)
-                start(idea.text)
-              }}
-              className="inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs hover:bg-muted"
-            >
-              <PlayIcon aria-hidden className="size-3" />
-              Start
-            </button>
-            <button
-              type="button"
-              aria-label="Remove the idea"
-              onClick={() => remove(idea.id)}
-              className="ml-auto inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover/idea:opacity-100 hover:bg-muted focus-visible:opacity-100"
-            >
-              <XIcon aria-hidden className="size-3" />
-            </button>
-          </div>
-        </article>
-      ))}
+      <ColumnBody gap="gap-2">
+        {ideas.map((idea) => (
+          <article
+            key={idea.id}
+            className="group/idea flex min-w-0 flex-col gap-2 rounded-(--r-xl) border border-dashed px-2.75 py-2.5"
+          >
+            <p className="text-ui leading-snug break-words text-soft-foreground">
+              {idea.text}
+            </p>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  remove(idea.id)
+                  start(idea.text)
+                }}
+                className="inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs hover:bg-muted"
+              >
+                <PlayIcon aria-hidden className="size-3" />
+                Start
+              </button>
+              <button
+                type="button"
+                aria-label="Remove the idea"
+                onClick={() => remove(idea.id)}
+                className="ml-auto inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover/idea:opacity-100 hover:bg-muted focus-visible:opacity-100"
+              >
+                <XIcon aria-hidden className="size-3" />
+              </button>
+            </div>
+          </article>
+        ))}
+      </ColumnBody>
     </section>
   )
 }
