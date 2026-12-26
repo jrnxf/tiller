@@ -76,6 +76,7 @@ import {
 } from "@/routes/agent"
 import { AgentsScreen, AgentsSkeleton } from "@/routes/agents"
 import { ApprovalPage } from "@/routes/approval"
+import { BoardScreen } from "@/routes/board"
 import { KnownIssuesScreen } from "@/routes/known-issues"
 import { NewThreadScreen } from "@/routes/new-thread"
 import {
@@ -676,6 +677,15 @@ const ticketsRoute = createRoute({
   component: hostScreen("Tickets", TicketsScreen),
 })
 
+// The board (a throwaway demo of the board review): the threads in columns
+// by who owes the next step. It reads the shared thread list, so it needs
+// no loader.
+const boardRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/board",
+  component: BoardScreen,
+})
+
 const scheduleRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/schedule",
@@ -848,6 +858,7 @@ const routeTree = rootRoute.addChildren([
     runRoute,
     threadRoute,
     ticketsRoute,
+    boardRoute,
     knownIssuesRoute,
     scheduleRoute,
     machineRoute,
