@@ -86,6 +86,7 @@ import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { scrubSecrets } from "../scrub"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
+import { claudeModelChoices, reportDefaultModel } from "./default-model"
 import { isReadBack, makeInput, userContent, type Input } from "./input"
 import { denyLaterRun, readCheckoutDeny } from "./later-run"
 import {
@@ -1667,6 +1668,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           else q.stops.delete(message.task_id)
         }
         if (message.type === "system" && message.subtype === "init") {
+          // A turn that names no model runs the default of Claude Code.
+          if (q.options.model === undefined) reportDefaultModel(message.model)
           commandList.tags({
             skills: message.skills,
             terminal: message.terminal_slash_commands ?? [],
@@ -1940,7 +1943,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
 
   return {
     modes: claudeModes,
-    models: claudeModelOptions,
+    // The default row names the model that Claude Code runs, as "Opus 5.5".
+    models: claudeModelChoices(),
     attachments: true,
     async start(turn, message: DriverDraft, setup) {
       const content = await userContent(message)

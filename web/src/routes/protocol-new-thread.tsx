@@ -1,8 +1,9 @@
 import { Radio } from "@base-ui/react/radio"
 import { RadioGroup } from "@base-ui/react/radio-group"
 // The new thread page of the protocol source (thread screens spec 5.13,
-// issue 06): "What should the agent do?", and the composer with the
-// repository and place chips, the mode and model picks, and Send. Send makes
+// issue 06): "What should tiller do?" over the composer, which sits in the
+// middle of the page until the send, with the repository and place chips
+// under it, and the mode and model picks and Send in its foot. Send makes
 // `thread.create`, after the trust step for a folder that the owner has not
 // trusted, and opens the new thread with its first message as pending.
 import {
@@ -20,11 +21,13 @@ import {
   primeThreadLog,
   approveSetupHash,
   setupOf,
+  startersOf,
   trustedFolders,
   trustFolder,
   type RepositoryItem,
   type RunsOn,
   type SettingsPort,
+  type Starter,
   type ThreadCreate,
   withLastModel,
 } from "@jrnxf/tiller/chat/client"
@@ -34,8 +37,14 @@ import {
   type RepositorySetup,
 } from "@jrnxf/tiller/chat/protocol"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useNavigate } from "@tanstack/react-router"
-import { ShieldAlertIcon, ShieldIcon, SquarePenIcon } from "lucide-react"
+import { Link, useNavigate } from "@tanstack/react-router"
+import {
+  CircleXIcon,
+  GitPullRequestIcon,
+  MessageCircleIcon,
+  ShieldAlertIcon,
+  ShieldIcon,
+} from "lucide-react"
 import * as React from "react"
 
 import { whileChecking } from "@/api/acp-agents"
@@ -46,6 +55,8 @@ import {
   protocolRepositoriesQuery,
   protocolThreadsQuery,
 } from "@/api/protocol-source"
+import { useThreadListSnapshot } from "@/app/thread-list"
+import { Leaf } from "@/components/brand"
 import {
   ComposerShell,
   type ComposerShellProps,
@@ -54,7 +65,8 @@ import {
   GitCommandApproval,
   useGitCommandReview,
 } from "@/components/git-command-approval"
-import { PageHeader } from "@/components/page"
+import { depart } from "@/components/new-thread/send-motion"
+import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
 import { PHONE_BOX, PHONE_COMPOSER } from "@/components/thread/composer-frame"
 import { PlaceChip, RepositoryChip } from "@/components/thread/new-thread-chips"
@@ -80,9 +92,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { Kbd } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { savedHeight, useSavedBox } from "@/hooks/use-saved-box"
+import { useClockValue } from "@/lib/clock"
 import { recall, remember } from "@/lib/remember"
 import { cn } from "@/lib/utils"
 
@@ -91,26 +105,160 @@ import type { ProtocolClient } from "@/api/protocol-client"
 /** The draft of the page. It stays when the owner leaves and comes back. */
 let draft = ""
 
-// oxlint-disable-next-line shadcn/no-arbitrary-values -- 15px, the prompt of the round 12 mock, between two steps of the scale
-const promptClass = "text-[15px] font-semibold text-foreground"
-
 const composerColumn =
   "mx-auto flex w-full max-w-2xl flex-col gap-2 px-5 pb-4.5"
 
-/** "What should the agent do?", in the middle of the page. */
-function NewThreadPrompt() {
+/**
+ * The bar at the top of the desktop page: no title, as the heading names
+ * the page. It keeps the 52px drag area of the window and the sidebar
+ * button.
+ */
+function NewThreadBar() {
   return (
-    <div className="flex flex-1 items-center justify-center px-6">
-      <div className="flex flex-col items-center gap-1.5 text-center text-ui text-muted-foreground">
-        <SquarePenIcon aria-hidden className="size-5.5" />
-        <h2 className={promptClass}>What should the agent do?</h2>
-        <p>Pick a repository and where it runs, under the field.</p>
-      </div>
+    <header className="flex min-h-13 shrink-0 items-center gap-3 px-6">
+      <SidebarButton />
+      <h2 className="sr-only">New thread</h2>
+    </header>
+  )
+}
+
+/**
+ * The column of the desktop page, a little over the middle: the heading,
+ * the box and the row under it. It scrolls in a short window.
+ */
+const LIFTED =
+  "m-auto flex w-full max-w-2xl flex-col px-5 pt-6 pb-36 group/lift"
+
+/** The leaf on its tile, and "What should tiller do?". */
+function NewThreadHero() {
+  return (
+    <div className="mb-7 flex flex-col items-center gap-4 text-center">
+      <span
+        aria-hidden
+        className="flex size-11 items-center justify-center rounded-xl bg-linear-to-b from-muted to-card shadow-md ring-1 ring-foreground/8"
+      >
+        <Leaf className="size-6" />
+      </span>
+      <h1 className={heroClass}>What should tiller do?</h1>
     </div>
   )
 }
 
-/** The repository and place chips, as bars. */
+// oxlint-disable-next-line shadcn/no-arbitrary-values -- 28px, the heading of the empty state mock, between two steps of the scale
+const heroClass = "text-[28px] font-semibold tracking-tight text-balance"
+
+/**
+ * The box of the lifted composer: a larger radius, a soft shadow under it,
+ * and a faint halo while the field has the focus.
+ */
+const LIFTED_BOX = cn(
+  "**:data-[size=pick]:shrink",
+  "*:data-[slot=input-group]:rounded-2xl *:data-[slot=input-group]:bg-card *:data-[slot=input-group]:shadow-lg *:data-[slot=input-group]:shadow-black/10 dark:*:data-[slot=input-group]:shadow-black/40",
+  "*:data-[slot=input-group]:transition *:data-[slot=input-group]:duration-150",
+  "*:data-[slot=input-group]:focus-within:border-foreground/25 *:data-[slot=input-group]:focus-within:ring-4 *:data-[slot=input-group]:focus-within:ring-foreground/5",
+)
+
+/** The row under the box: the repository and the place chips, then the keys. */
+const CONTEXT_ROW = "mt-2 flex min-h-8 items-center gap-1 px-1"
+
+/** The thin rule between the two chips. */
+function ChipRule() {
+  return <span aria-hidden className="mx-0.5 h-3.5 w-px shrink-0 bg-border" />
+}
+
+const STARTER_ICONS: Record<Starter["kind"], React.ReactNode> = {
+  fix: <CircleXIcon aria-hidden className="size-4 shrink-0 text-destructive" />,
+  you: (
+    <MessageCircleIcon
+      aria-hidden
+      className="size-4 shrink-0 text-muted-foreground"
+    />
+  ),
+  review: (
+    <GitPullRequestIcon
+      aria-hidden
+      className="size-4 shrink-0 text-muted-foreground"
+    />
+  ),
+}
+
+/**
+ * The starters under the row of chips: the threads of the picked repository
+ * whose next step is the owner's. They hang under the column, so the box
+ * stays where the skeleton drew it when they show.
+ */
+function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
+  const snapshot = useThreadListSnapshot()
+  // The ages read in minutes, so the cards draw again once a minute.
+  const minute = useClockValue((now) => Math.floor(now / 60_000) * 60_000)
+  const starters = React.useMemo(
+    () =>
+      item === null
+        ? []
+        : startersOf(
+            snapshot.threads,
+            {
+              marks: snapshot.marks,
+              openCards: snapshot.openCards,
+              now: minute,
+            },
+            (summary) =>
+              item.repository === undefined
+                ? summary.place.folder === item.folder
+                : summary.place.repository === item.repository,
+          ),
+    [item, snapshot.threads, snapshot.marks, snapshot.openCards, minute],
+  )
+  if (starters.length === 0) return null
+  return (
+    <nav
+      aria-label="Starters"
+      data-slot="new-thread-starters"
+      className="absolute inset-x-0 top-full mt-6 grid grid-cols-3 gap-2.5"
+    >
+      {starters.map((starter) => (
+        <Link
+          key={starter.thread}
+          to="/threads/$threadId"
+          params={{ threadId: starter.thread }}
+          data-kind={starter.kind}
+          className="flex min-w-0 flex-col gap-1 rounded-xl border bg-card/40 px-3.5 py-3 transition outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-98"
+        >
+          <span className="flex min-w-0 items-center gap-2 text-sm text-foreground">
+            {STARTER_ICONS[starter.kind]}
+            <span className="truncate">{starter.title}</span>
+          </span>
+          <span className="truncate pl-6 text-xs text-muted-foreground">
+            {starter.line}
+          </span>
+        </Link>
+      ))}
+    </nav>
+  )
+}
+
+/** The keys of the field. They show while the field has the focus. */
+function KeyHints() {
+  return (
+    <p
+      aria-hidden
+      data-slot="new-thread-keys"
+      className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-has-[[data-slot=composer]:focus-within]/lift:opacity-100 max-md:hidden"
+    >
+      <span className="flex items-center gap-1">
+        <Kbd>⏎</Kbd> send
+      </span>
+      <span className="flex items-center gap-1">
+        <Kbd>⇧⏎</Kbd> new line
+      </span>
+      <span className="flex items-center gap-1">
+        <Kbd>@</Kbd> thread
+      </span>
+    </p>
+  )
+}
+
+/** The repository and place chips, as bars, in the row under the box. */
 const TOOL_BARS = ["w-24 rounded-md", "w-20 rounded-md"]
 
 /** The provider, mode and model picks, as bars. */
@@ -118,6 +266,9 @@ const PICK_BARS = ["w-16 rounded-md", "w-16 rounded-md", "w-20 rounded-md"]
 
 /** The picks and Send, as bars. */
 const OPTION_BARS = [...PICK_BARS, "w-7 rounded-full"]
+
+/** The chip bars, from a 28px bar in the 32px row. */
+const TOOL_BAR_ROW = "flex items-center gap-2 py-0.5"
 
 function Bars({ bars }: { bars: string[] }) {
   return bars.map((bar, place) => (
@@ -130,8 +281,8 @@ function Bars({ bars }: { bars: string[] }) {
 
 /**
  * Where the browser keeps the box of the desktop composer at rest from the
- * last visit: its width and height. A long repository name wraps the foot
- * to a second row, so the skeleton takes that height at the same width.
+ * last visit: its width and height. Picks that do not fit wrap the foot to
+ * a second row, so the skeleton takes that height at the same width.
  */
 const DESKTOP_BOX = "new-thread-protocol-composer-box"
 
@@ -147,8 +298,8 @@ export function ProtocolNewThreadSkeleton() {
 
 function DesktopNewThreadSkeleton() {
   const box = React.useRef<HTMLDivElement>(null)
-  // A taller box has a foot of two rows: the chips on the first, and the
-  // picks and Send on the second, at the right.
+  // A taller box has a foot of two rows: the picks and Send wrap to the
+  // second, at the right.
   const [twoRows, setTwoRows] = React.useState(false)
   // The saved height, before paint, at the same width. The composer root has
   // no border, so its client width is its whole width. This box has a
@@ -171,13 +322,13 @@ function DesktopNewThreadSkeleton() {
       aria-busy
       className="flex h-full min-h-0 flex-col"
     >
-      <PageHeader title="New thread" />
-      <div className="flex min-h-0 flex-1 flex-col">
-        <NewThreadPrompt />
-        <div className={composerColumn}>
+      <NewThreadBar />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className={LIFTED}>
+          <NewThreadHero />
           <div
             ref={box}
-            className="flex h-27.75 flex-col justify-between rounded-xl border bg-card p-2.5 pb-3"
+            className="flex h-27.75 flex-col justify-between rounded-2xl border bg-card p-2.5 pb-3 shadow-lg shadow-black/10 dark:shadow-black/40"
           >
             <span className="flex h-5 items-center px-1">
               <Skeleton className="h-3 w-32" />
@@ -186,21 +337,21 @@ function DesktopNewThreadSkeleton() {
                 so the box keeps 12px under the bars. */}
             {twoRows ? (
               <div className="flex flex-col gap-2">
-                <div className="flex items-center gap-2">
-                  <Bars bars={TOOL_BARS} />
-                </div>
+                <div className="h-8" />
                 <div className="flex items-center justify-end gap-2">
                   <Bars bars={OPTION_BARS} />
                 </div>
               </div>
             ) : (
-              <div className="flex items-center gap-2">
-                <Bars bars={TOOL_BARS} />
-                <div className="ml-auto flex items-center gap-2">
-                  <Bars bars={OPTION_BARS} />
-                </div>
+              <div className="flex items-center justify-end gap-2">
+                <Bars bars={OPTION_BARS} />
               </div>
             )}
+          </div>
+          <div className={CONTEXT_ROW}>
+            <div className={TOOL_BAR_ROW}>
+              <Bars bars={TOOL_BARS} />
+            </div>
           </div>
         </div>
       </div>
@@ -599,6 +750,10 @@ export function ProtocolNewThreadPage({
       reason: null,
     })
     setText("")
+    // The thread page glides the box from here to its foot (send-motion).
+    if (!phone && pageRoot.current !== null) {
+      depart(pageRoot.current, command.thread)
+    }
     void navigate({
       to: "/threads/$threadId",
       params: { threadId: command.thread },
@@ -738,6 +893,7 @@ export function ProtocolNewThreadPage({
   )
   useSavedPhoneShape(phoneShape)
   const composerSlot = React.useRef<HTMLDivElement>(null)
+  const pageRoot = React.useRef<HTMLDivElement>(null)
   // Only the socket of the Mac answers the approvals: the phone and a hub
   // keep the refusal text alone.
   const canReview = useGitCommandReview(
@@ -910,70 +1066,75 @@ export function ProtocolNewThreadPage({
   }
 
   return (
-    <div data-screen="new-thread" className="flex h-full min-h-0 flex-col">
-      <PageHeader title="New thread" />
-      <div className="flex min-h-0 flex-1 flex-col">
-        <NewThreadPrompt />
-        <div
-          ref={composerSlot}
-          data-slot="new-thread-composer"
-          className={composerColumn}
-        >
-          <ComposerShell
-            field={renderField}
-            onSubmit={submit}
-            placeholder="Describe the task"
-            label="Task"
-            empty={empty}
-            send={{ pending: sending, ready }}
-            className="**:data-[size=pick]:shrink *:data-[slot=input-group]:rounded-xl"
-            tools={
-              <>
-                <RepositoryChip
-                  items={items}
-                  value={item}
-                  onPick={(next) => {
-                    setPicked(next)
-                    setPickedPlace(null)
-                    setPickedMode(null)
-                  }}
-                  onChoose={chooseFolder === null ? null : () => void choose()}
-                />
-                <PlaceChip
-                  value={place}
-                  choices={places}
-                  onPick={setPickedPlace}
-                />
-              </>
-            }
-            options={
-              providersLoading ? (
-                // The picks as bars while the providers load, so the foot
-                // wraps as it will with them, and the box keeps its height.
-                <Bars bars={PICK_BARS} />
-              ) : (
-                providerPick &&
-                modePick &&
-                modelPick && (
-                  <>
-                    <Pick
-                      pick={providerPick}
-                      label="Provider"
-                      onPick={pickProvider}
-                    />
-                    <Pick
-                      pick={modePick}
-                      label="Mode"
-                      icon={<ShieldIcon className="size-3.5" />}
-                      onPick={setPickedMode}
-                    />
-                    <Pick pick={modelPick} label="Model" onPick={pickModel} />
-                  </>
+    <div
+      ref={pageRoot}
+      data-screen="new-thread"
+      className="flex h-full min-h-0 flex-col"
+    >
+      <NewThreadBar />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className={LIFTED}>
+          <NewThreadHero />
+          <div ref={composerSlot} data-slot="new-thread-composer">
+            <ComposerShell
+              field={renderField}
+              onSubmit={submit}
+              placeholder="Describe the task"
+              label="Task"
+              empty={empty}
+              send={{ pending: sending, ready }}
+              className={LIFTED_BOX}
+              options={
+                providersLoading ? (
+                  // The picks as bars while the providers load, so the foot
+                  // wraps as it will with them, and the box keeps its height.
+                  <Bars bars={PICK_BARS} />
+                ) : (
+                  providerPick &&
+                  modePick &&
+                  modelPick && (
+                    <>
+                      <Pick
+                        pick={providerPick}
+                        label="Provider"
+                        onPick={pickProvider}
+                      />
+                      <Pick
+                        pick={modePick}
+                        label="Mode"
+                        icon={<ShieldIcon className="size-3.5" />}
+                        onPick={setPickedMode}
+                      />
+                      <Pick pick={modelPick} label="Model" onPick={pickModel} />
+                    </>
+                  )
                 )
-              )
-            }
-            error={errorLine}
-          />
+              }
+              error={errorLine}
+            />
+          </div>
+          <div className="relative">
+            <div data-slot="new-thread-context" className={CONTEXT_ROW}>
+              <RepositoryChip
+                items={items}
+                value={item}
+                onPick={(next) => {
+                  setPicked(next)
+                  setPickedPlace(null)
+                  setPickedMode(null)
+                }}
+                onChoose={chooseFolder === null ? null : () => void choose()}
+              />
+              <ChipRule />
+              <PlaceChip
+                value={place}
+                choices={places}
+                onPick={setPickedPlace}
+              />
+              <KeyHints />
+            </div>
+            <NewThreadStarters item={item} />
+          </div>
         </div>
       </div>
       <TrustDialog

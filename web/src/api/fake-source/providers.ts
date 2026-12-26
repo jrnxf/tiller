@@ -4,8 +4,10 @@ import { fakeAcpProviders } from "./acp-agents"
 
 import type { FakeModule } from "./http"
 
+// The default row names the model that Claude Code runs, as a runner that
+// read it from the Claude settings sends it.
 export const fakeModels = [
-  { value: "", label: "Default" },
+  { value: "", label: "Opus 5.5" },
   ...CLAUDE_PROVIDER.models,
 ].map((model) => ({
   ...model,
