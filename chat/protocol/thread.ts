@@ -345,6 +345,11 @@ export const lastResultSchema = z.looseObject({
   cancelled: z.boolean().optional(),
   /** The cause of that cancel (spec 5.19). `causeOf` reads it. */
   cause: z.string().optional(),
+  /**
+   * The turn ended a run of an automation that had nothing to report
+   * (automations spec 5.7): no push and no alert tells of it.
+   */
+  quiet: z.boolean().optional(),
 })
 export type LastResult = z.infer<typeof lastResultSchema>
 

@@ -10,9 +10,13 @@
 // run. So a write that the tracker missed never leaves a run open for good.
 
 import {
+  EMPTY_QUIET_FOLD,
   type Entry,
+  foldQuiet,
   foldTurn,
+  quietReason,
   type Refusal,
+  RESUMED_SUBTYPE,
   type ResultEvent,
   type ThreadState,
   type ThreadSummary,
@@ -70,9 +74,6 @@ const MESSAGE_WAIT_MS = 60_000
 
 // How long a stop waits for the checks that run.
 const STOP_WAIT_MS = 1_000
-
-/** The cut turn goes on in a next turn (`RESTART_SUBTYPE` of the runner). */
-const RESUMED = "runner_restart_resume"
 
 const FAILURE = {
   neverStarted: {
@@ -294,7 +295,7 @@ function sendsNoMessage(
   return (heardAt?.getTime() ?? 0) - since >= MESSAGE_WAIT_MS
 }
 
-type TurnEnd = Pick<RunEnd, "failed" | "detail">
+type TurnEnd = Pick<RunEnd, "failed" | "detail" | "quiet">
 
 /**
  * The entries of the turns of a run, from its first one, and how its work
@@ -316,13 +317,18 @@ async function readTurns(
       return { entries: all, end: null }
     }
     const result = last.event as ResultEvent
-    if (facts.subtype === RESUMED) {
+    if (facts.subtype === RESUMED_SUBTYPE) {
       const next = await readResumedTurn(tx, thread, last.seq)
       if (next === null) return { entries: all, end: null }
       turn = next
       continue
     }
-    return { entries: all, end: endOf(facts, result) }
+    const reason = quietReason(all.reduce(foldQuiet, EMPTY_QUIET_FOLD))
+    const end: TurnEnd =
+      reason === null
+        ? endOf(facts, result)
+        : { failed: null, quiet: true, detail: reason }
+    return { entries: all, end }
   }
 }
 

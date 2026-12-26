@@ -521,11 +521,14 @@ export async function readTurnFacts(
           inArray(threadEntries.type, [
             "approval",
             "approval.update",
+            "automation.quiet",
             "question",
             "question.update",
             "rate_limit.sample",
             "result",
             "run.cancel",
+            "run.start",
+            "user.message",
           ]),
         ),
       )

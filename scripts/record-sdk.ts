@@ -811,6 +811,7 @@ async function recordThreadList(): Promise<void> {
       record: refused,
     },
     automations: null,
+    quiet: async () => false,
     repositories: {
       list: () => [],
       trusted: () => ({ kind: "untrusted" }),

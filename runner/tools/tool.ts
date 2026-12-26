@@ -6,6 +6,7 @@
 import type {
   AutomationFrom,
   AutomationLinkEvent,
+  AutomationQuietEvent,
   ChatShowEvent,
   Command,
   Entry,
@@ -216,6 +217,15 @@ export type ToolRunner = {
   shows: ShowAccess
   /** The automations, or null for a runner that can have no hub. */
   automations: AutomationAccess | null
+  /**
+   * Writes the `automation.quiet` entry of a call in its turn. False when
+   * the turn ended or the thread is gone.
+   */
+  quiet(
+    thread: string,
+    turn: string,
+    event: AutomationQuietEvent,
+  ): Promise<boolean>
   /** The folders of the Mac that the runner knows. */
   repositories: Pick<Repositories, "list" | "trusted">
 }

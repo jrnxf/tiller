@@ -106,8 +106,10 @@ export function makeAlertWatch(): (
           line: needsYouLine(snapshot, thread),
         })
       } else if (
+        // A run of an automation with nothing to report tells nobody.
         (before?.state === "running" &&
-          (now.state === "idle" || now.state === "failed")) ||
+          ((now.state === "idle" && summary.lastResult?.quiet !== true) ||
+            now.state === "failed")) ||
         // The thread waited for you, so it was in the set already: no new
         // "needs you". The failure is the news. It needs no new `seq`: a
         // host thread fails with no new run.
