@@ -31,7 +31,7 @@ import {
   trustedFile,
 } from "../../system/tools"
 import { cleanChoices } from "../../thread/choices"
-import { servedKey, servedTools } from "../../tools/tool"
+import { servedTools } from "../../tools/tool"
 import { endProcessGroup, killGroup } from "../claude/process"
 import { scrubSecrets } from "../scrub"
 import { makeAcpMap, noTokens, type MapOut } from "./map"
@@ -234,8 +234,6 @@ type Proc = {
   canLoad: boolean
   /** The agent takes an HTTP MCP server (`mcpCapabilities.http`). */
   http: boolean
-  /** The tool servers that the session started with (`servedKey`). */
-  served: string
   /** What the agent says to do for a sign-in. */
   signIn: string
   /** The mode and the model that the agent holds. */
@@ -832,7 +830,6 @@ export function makeAcpDriver(
       sessionId: null,
       canLoad: false,
       http: false,
-      served: servedKey(config.threadTools),
       signIn: `Sign in to ${agent.name} in a terminal.`,
       held: { mode: null, model: null },
       owner: turn.id,
@@ -1053,20 +1050,10 @@ export function makeAcpDriver(
     saveAs("")
   }
 
-  // An agent takes its tool servers only as it opens a session, so a turn
-  // with other tools loads the session again in a new process (automations
-  // spec 5.7). An agent that cannot load one keeps its process, because a new
-  // session would forget the thread.
-  async function leaveOldTools() {
-    if (proc === null || !proc.canLoad) return
-    if (proc.served === servedKey(config.threadTools)) return
-    await close(proc)
-  }
-
   async function run(turn: Turn, text: string, how: How) {
     const resumed = how === "resume"
     try {
-      await (how === "fresh" ? leaveSession() : leaveOldTools())
+      if (how === "fresh") await leaveSession()
       if (turn.stopped) return finish(turn, stoppedEnd())
       const known = sessionId
       const p = await ensure(turn)

@@ -1750,6 +1750,54 @@ describe("the Claude driver", () => {
     ])
   })
 
+  test("a turn that the owner stopped while its tools change still runs", async () => {
+    const record = recordingSink()
+    const tools = turnTools()
+    const asked = Promise.withResolvers<void>()
+    const change = Promise.withResolvers<void>()
+    const fake = fakeQuery([
+      {
+        messages: liveQuery,
+        onChange: () => {
+          asked.resolve()
+          return change.promise
+        },
+      },
+    ])
+    const driver = makeClaudeDriver({
+      sink: record.sink,
+      cwd: join(FAKE_HOME, "project"),
+      projectSettings: () => true,
+      dataFolder: join(FAKE_HOME, "data"),
+      options: () => ({}),
+      query: (input) => {
+        const query = fake.query(input)
+        const { interrupt } = query
+        // Claude Code answers the change of its tools first.
+        query.interrupt = async () => {
+          await change.promise
+          await Bun.sleep(0)
+          return interrupt()
+        }
+        return query
+      },
+      now: () => 0,
+      exitGraceMs: 20,
+      threadTools: tools.access,
+    })
+    await driver.start("turn-1", { id: "d1", text: "Start the server." })
+    await record.ended("turn-1")
+    tools.set("quiet")
+    await driver.start("turn-2", { id: "d2", text: "Watch it." })
+    await asked.promise
+    const stopped = driver.stop("turn-2")
+    change.resolve()
+    await stopped
+    expect(
+      fake.calls[0]?.prompts.map(({ message }) => message.content),
+    ).toEqual(["Start the server."])
+  })
+
   // Bug: an option change that needs a new process ended the live query
   // at once, while the thread was idle, with the background tasks of the
   // owner and no trace (review of PR 600). The change waits for the next

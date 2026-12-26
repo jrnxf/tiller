@@ -537,6 +537,50 @@ test("a Codex turn keeps the tools of the turn before it", async () => {
   ])
 })
 
+// Bug: a run of an automation ends the server that the owner's last turn left
+// running, since the new tools need a new process.
+test("other tools end a Codex command that outlives its turn", async () => {
+  const record = recordingSink()
+  const tools = turnTools()
+  const command = (status: string) => ({
+    type: "commandExecution",
+    id: "exec-1",
+    command: "bun dev",
+    status,
+  })
+  const [begun, ...rest] = answer("t1", "It runs.")
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        begun,
+        item("started", "t1", command("inProgress")),
+        ...rest,
+      ]),
+      startTurn("t2", [
+        ...answer("t2", "Two."),
+        item("completed", "t1", command("completed")),
+      ]),
+      ...boot("resume"),
+      startTurn("t3", answer("t3", "Three.")),
+    ],
+    record.sink,
+    { threadTools: tools.access },
+  )
+  const opened: number[] = []
+  for (const [index, run] of [null, "quiet", "quiet"].entries()) {
+    tools.set(run)
+    const turn = `turn-${index}`
+    await driver.start(turn, draft(turn, "Go on."))
+    expect((await record.ended(turn)).result.status).toBe("success")
+    opened.push(
+      receivedBy(dir).filter(({ method }) => method === "initialize").length,
+    )
+  }
+  // It ended during the second turn, so the third one gets its tools.
+  expect(opened).toEqual([1, 1, 2])
+})
+
 // Bug: the plan of Codex goes nowhere, so the owner never sees the steps
 // that Codex works through.
 test("a Codex plan does not show above the composer", async () => {

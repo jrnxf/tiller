@@ -1837,7 +1837,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     if (q.mode !== null) sink.mode(id, q.mode)
     if (message !== null) {
       const send = () => {
-        if (turn.finished || !q.input.open) return
+        if (turn.finished || turn.stopped || !q.input.open) return
         q.input.push(userMessage(message.content, { uuid: prompt }))
       }
       if (ready === undefined) send()
