@@ -633,8 +633,10 @@ export function threadRoutes(deps: {
       written = true
       wake.wake()
     })
-    // The first stream of the thread sends `watch` to its runner, and the
-    // last one to close sends `watched: false` (spec 5.6).
+    // Each stream of the thread starts the watch of its runner, so each one
+    // gets the snapshot of an open step. The last one to close sends
+    // `watched: false` (spec 5.6). A live frame can go out before the entry
+    // of its step: the reader keeps it until the entry comes.
     const unwatch = line.watch(thread, (frame) => {
       if (signal.aborted) return
       const text =
