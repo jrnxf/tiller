@@ -632,7 +632,8 @@ export type ModelSpendEvent = {
  * session spec 5.7). `starting`: an open of the workspace began, at the
  * first stream or at the start after a wait. `running`: `claude` is
  * attached to the container. `stopped`: the run waits, and its container
- * stopped. The service writes it from the host, never from the stream of `claude`, so code in the sandbox cannot forge it.
+ * stopped. The service writes it from the host, never from the stream of
+ * `claude`, so code in the sandbox cannot forge it.
  * After the end of the run, `ApiRun.workspace` gives the state.
  */
 export type SandboxEvent = {
