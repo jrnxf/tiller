@@ -1,6 +1,6 @@
 # Send the commands only when the list changes
 
-Status: built in PR NNNN. Changed from the plan: the stream of the runner did this already (runner issue 55, PR 958), so this adds the line to the hub, the state that the hub stores and the stream of the hub. A frame that leaves the list out says so with `commandsKept`.
+Status: built in PR 1109. Changed from the plan: the stream of the runner did this already (runner issue 55, PR 958), so this adds the line to the hub, the state that the hub stores and the stream of the hub. A frame that leaves the list out says so with `commandsKept`.
 
 Follow-up of [thread screens issue 14](../../thread-screens/issues/14-slash-menu.md) (the slash menu) and [runner issue 55](../../runner/issues/55-send-the-slash-command-list-only-on-change.md).
 
