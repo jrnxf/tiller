@@ -15,9 +15,10 @@
 
 import { renderUnicodeCompact } from "uqr"
 
+import { formatPairingCode } from "../../shared/access/pairing"
 import { listCredentials, removeCredential } from "../db/access"
 import { isIdle } from "./credential"
-import { createPairing, formatPairingCode } from "./pairing"
+import { createPairing } from "./pairing"
 
 import type { AccessListRow } from "../db/access"
 import type { Db } from "../db/pool"

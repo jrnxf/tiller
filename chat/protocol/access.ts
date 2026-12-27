@@ -360,3 +360,28 @@ export const runnerHubPairSchema = z.looseObject({
   code: z.string().min(1).max(64),
 })
 export type RunnerHubPair = z.infer<typeof runnerHubPairSchema>
+
+// --- The pairing of a device with a runner, on its socket ---------------------
+
+/**
+ * The body of `POST /v1/pairings` on the socket of a runner (no server spec
+ * 5.2). `origin` is the public origin of the door, for the link: `https:`, or
+ * `http:` on a loopback host. It parses as its origin.
+ */
+export const runnerPairingCreateSchema = z.looseObject({
+  origin: hubLink.transform((value) => new URL(value).origin).optional(),
+})
+export type RunnerPairingCreate = z.infer<typeof runnerPairingCreateSchema>
+
+/**
+ * The answer of `POST /v1/pairings` on the socket of a runner, and the only
+ * place that the code leaves it. The runner keeps only its digest.
+ */
+export const runnerPairingSchema = z.looseObject({
+  /** The 12 characters of the code, with no dashes. */
+  code: z.string().min(1),
+  /** `https://<origin>/pair#<code>`, or null when no origin is known. */
+  link: hubLink.nullable(),
+  expiresAt: time,
+})
+export type RunnerPairing = z.infer<typeof runnerPairingSchema>

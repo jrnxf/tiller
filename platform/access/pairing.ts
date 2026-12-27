@@ -1,62 +1,22 @@
-// The pairing (sign-in spec 5.3): a one-time grant that the owner makes, and
-// that a new device or runner redeems for its credential. The code is 12
-// characters of Crockford base32 (60 bits). The hub stores its SHA-256
-// digest, never the code.
+// The pairings of the hub (sign-in spec 5.3). The code, its text form and the
+// failure limit are in shared/access/pairing.ts. The hub stores the SHA-256
+// digest of a code, never the code.
 
-import { randomBytes } from "node:crypto"
-
+import { makeCredential, secretDigest } from "../../shared/access/credential"
+import {
+  makePairingCode,
+  PAIRING_LIFETIME_MS,
+  readPairingCode,
+  type RedeemLimiter,
+} from "../../shared/access/pairing"
 import {
   insertPairing,
   redeemPairingRow,
   type AccessClient,
   type AccessKind,
 } from "../db/access"
-import { makeCredential, secretDigest } from "./credential"
 
 import type { Db } from "../db/pool"
-
-/** A pairing ends this long after it is made. */
-export const PAIRING_LIFETIME_MS = 10 * 60 * 1000
-
-/** The failed redeems that the hub takes in one window, for the whole hub. */
-export const REDEEM_FAILURE_LIMIT = 10
-export const REDEEM_FAILURE_WINDOW_MS = 60 * 1000
-
-const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-const codeLength = 12
-
-/** Makes a pairing code: 12 random characters of Crockford base32. */
-export function makePairingCode(): string {
-  // 32 divides 256, so each byte masked to 5 bits picks a character with
-  // the same chance.
-  return Array.from(
-    randomBytes(codeLength),
-    (byte) => alphabet[byte & 31],
-  ).join("")
-}
-
-/** The code in groups of four, as a screen shows it: `K7M2-9QXA-P4TB`. */
-export function formatPairingCode(code: string): string {
-  return code.match(/.{1,4}/g)?.join("-") ?? code
-}
-
-/**
- * Reads a typed code. Ignores case, dashes and spaces, and reads `O` as `0`
- * and `I` and `L` as `1`. Returns the code in the form that `makePairingCode`
- * gives, or null when it is not one.
- */
-export function readPairingCode(typed: string): string | null {
-  const code = typed
-    .toUpperCase()
-    .replaceAll(/[\s-]/g, "")
-    .replaceAll("O", "0")
-    .replaceAll(/[IL]/g, "1")
-  if (code.length !== codeLength) return null
-  for (const character of code) {
-    if (!alphabet.includes(character)) return null
-  }
-  return code
-}
 
 /** Makes a pairing and returns its code. The code is not stored. */
 export async function createPairing(
@@ -74,36 +34,6 @@ export async function createPairing(
     expiresAt,
   })
   return { id, code, expiresAt }
-}
-
-/**
- * Counts the failed redeems of the whole hub in memory. A restart of the
- * service resets it.
- */
-export type RedeemLimiter = {
-  /**
-   * Takes a slot for one redeem before its read, so redeems sent at one time
-   * cannot pass the limit together. Returns null when the last window holds
-   * the limit. Else returns the release of the slot, for a redeem that works:
-   * a slot that is not released counts as a failure.
-   */
-  take: (now: Date) => (() => void) | null
-}
-
-export function createRedeemLimiter(): RedeemLimiter {
-  let slots: { at: number }[] = []
-  return {
-    take: (now) => {
-      const start = now.getTime() - REDEEM_FAILURE_WINDOW_MS
-      slots = slots.filter((slot) => slot.at > start)
-      if (slots.length >= REDEEM_FAILURE_LIMIT) return null
-      const slot = { at: now.getTime() }
-      slots.push(slot)
-      return () => {
-        slots = slots.filter((other) => other !== slot)
-      }
-    },
-  }
 }
 
 export type RedeemInput = { code: string; now?: Date } & (
@@ -132,7 +62,7 @@ export async function redeemPairing(
   input: RedeemInput,
 ): Promise<RedeemResult> {
   const now = input.now ?? new Date()
-  const release = limiter.take(now)
+  const release = limiter.take(now.getTime())
   if (!release) return { ok: false, error: "pairing_limit" }
   const code = readPairingCode(input.code)
   if (code === null) return { ok: false, error: "pairing_invalid" }

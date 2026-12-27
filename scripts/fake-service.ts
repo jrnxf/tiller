@@ -11,11 +11,7 @@
 // console. The browser tests put it in the storage state of each context.
 import { join } from "node:path"
 
-import {
-  createPairing,
-  createRedeemLimiter,
-  redeemPairing,
-} from "../platform/access/pairing"
+import { createPairing, redeemPairing } from "../platform/access/pairing"
 import { loadConfig } from "../platform/config"
 import { migrate } from "../platform/db/migrate"
 import { createDb, type Db } from "../platform/db/pool"
@@ -24,6 +20,7 @@ import { HttpError, type Route } from "../platform/http/router"
 import { startServer, type HttpServer } from "../platform/http/server"
 import { startPostgres } from "../platform/testing/postgres"
 import { startTriggers, type Triggers } from "../platform/triggers/queue"
+import { createRedeemLimiter } from "../shared/access/pairing"
 
 export type FakeServiceOptions = {
   /** The port to listen on. 0 asks the system for a free one. */
