@@ -31,7 +31,7 @@ test("the check finds each old name and leaves the names that stay", () => {
     "Run it by hand: agents check",
     "the agents service",
     'export const defaultImage = "agents-sandbox:2"',
-    "podman volume rm agents-run-1",
+    "the volume agents-run-1",
     "LABEL agents.build=x",
     "MemoryMax of agents.slice",
     'const LAST_KEY = "agents.last-editor"',

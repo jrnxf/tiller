@@ -117,8 +117,8 @@ describe("tiller sandbox ensure", () => {
     })
     expect(await run(podman.deps)).toBe(0)
     expect([...podman.tags.keys()].toSorted()).toEqual([
-      SANDBOX,
       tag("4242.7-aa"),
+      SANDBOX,
     ])
   })
 
