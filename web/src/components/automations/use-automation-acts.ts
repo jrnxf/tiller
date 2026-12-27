@@ -1,0 +1,109 @@
+// What the owner does to an automation on the Automations page, from its row
+// and from its receipt: one act at a time for each automation, the words of a
+// refusal, and Undo after a delete.
+import { useQueryClient } from "@tanstack/react-query"
+import * as React from "react"
+
+import {
+  actOnAutomation,
+  writeAutomation,
+  type AutomationAct,
+} from "@/api/automations"
+import { keys } from "@/api/keys"
+import { refresh } from "@/api/refresh"
+import { toast } from "@/components/ui/toast"
+
+import type { Automation } from "@jrnxf/tiller/chat/protocol"
+
+/**
+ * The run starts a moment after the answer. The desktop app gets no frame of
+ * it, so the page reads the list again after this time.
+ */
+const RUN_STARTS_MS = 2000
+const UNDO_MS = 8000
+
+export type PageAct = Exclude<AutomationAct, "restore">
+
+export type AutomationActs = {
+  /** The automations whose act has no answer yet. */
+  busy: ReadonlySet<string>
+  /** Why the last act of an automation did not work, by its id. */
+  errors: ReadonlyMap<string, string>
+  act: (automation: Automation, what: PageAct) => void
+}
+
+const wordsOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
+
+export function useAutomationActs(): AutomationActs {
+  const client = useQueryClient()
+  const open = React.useRef(new Set<string>())
+  const [busy, setBusy] = React.useState<ReadonlySet<string>>(new Set())
+  const [errors, setErrors] = React.useState<ReadonlyMap<string, string>>(
+    new Map(),
+  )
+  const act = React.useCallback(
+    (automation: Automation, what: PageAct) => {
+      const { id, name } = automation
+      // The ref, and not the state: two presses can come before a draw.
+      if (open.current.has(id)) return
+      open.current.add(id)
+      setBusy(new Set(open.current))
+      setErrors((held) => {
+        if (!held.has(id)) return held
+        const next = new Map(held)
+        next.delete(id)
+        return next
+      })
+      const restore = () =>
+        writeAutomation(client, () => actOnAutomation(id, "restore")).catch(
+          (error: unknown) => {
+            toast.add({
+              title: `Could not bring back ${name}`,
+              description: wordsOf(error),
+              timeout: UNDO_MS,
+            })
+          },
+        )
+      writeAutomation(client, () => actOnAutomation(id, what))
+        .then(
+          () => {
+            if (what === "run") {
+              toast.add({
+                title: "The run starts now",
+                description: name,
+                timeout: 4000,
+              })
+              setTimeout(
+                () => void refresh(client, keys.automations),
+                RUN_STARTS_MS,
+              )
+            }
+            if (what === "delete") {
+              const shown = toast.add({
+                title: "Deleted",
+                description: name,
+                timeout: UNDO_MS,
+                actionProps: {
+                  children: "Undo",
+                  onClick: () => {
+                    toast.close(shown)
+                    void restore()
+                  },
+                },
+              })
+            }
+          },
+          (error: unknown) => {
+            setErrors((held) => new Map(held).set(id, wordsOf(error)))
+          },
+        )
+        .finally(() => {
+          open.current.delete(id)
+          setBusy(new Set(open.current))
+        })
+    },
+    [client],
+  )
+  return { busy, errors, act }
+}

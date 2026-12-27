@@ -6,6 +6,7 @@ import {
   automationSchema,
   automationSettingsSchema,
   type Automation,
+  type AutomationCreate,
   type AutomationPatch,
 } from "@jrnxf/tiller/chat/protocol"
 import { queryOptions, type QueryClient } from "@tanstack/react-query"
@@ -14,6 +15,7 @@ import { shell } from "../lib/shell"
 import { ApiRequestError, createClient } from "./client"
 import { keys } from "./keys"
 import { hubBase } from "./protocol-source"
+import { refresh } from "./refresh"
 
 const PATH = "/v1/automations"
 
@@ -67,9 +69,12 @@ export const automationSettingsQuery = queryOptions({
 
 const one = (id: string) => `${PATH}/${encodeURIComponent(id)}`
 
-export type AutomationAct = "pause" | "resume" | "restore" | "delete"
+export type AutomationAct = "run" | "pause" | "resume" | "restore" | "delete"
 
-/** Does one act of the owner, and gives the automation after it. */
+/**
+ * Does one act of the owner, and gives the automation after it. "run" answers
+ * before the run starts, so its history row comes later.
+ */
 export async function actOnAutomation(
   id: string,
   act: AutomationAct,
@@ -79,6 +84,12 @@ export async function actOnAutomation(
       ? await hub.delete(one(id))
       : await hub.post(`${one(id)}/${act}`),
   )
+}
+
+export async function createAutomation(
+  body: AutomationCreate,
+): Promise<Automation> {
+  return automationSchema.parse(await hub.post(PATH, body))
 }
 
 export async function changeAutomation(
@@ -104,4 +115,25 @@ export function putAutomation(client: QueryClient, automation: Automation) {
         : list.map((held) => (held.id === automation.id ? automation : held))
     },
   )
+}
+
+/**
+ * Does one write and puts its answer in the lists. It rejects with the words
+ * for the owner, and `cause` holds the error itself.
+ */
+export async function writeAutomation(
+  client: QueryClient,
+  call: () => Promise<Automation>,
+): Promise<Automation> {
+  try {
+    const automation = await call()
+    putAutomation(client, automation)
+    return automation
+  } catch (error) {
+    throw new Error(actProblem(error), { cause: error })
+  } finally {
+    // The shell gets no frame of the change. A refusal can mean that another
+    // device changed it first.
+    void refresh(client, keys.automations)
+  }
 }

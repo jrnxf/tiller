@@ -10,16 +10,13 @@ import * as React from "react"
 
 import {
   actOnAutomation,
-  actProblem,
   automationsQuery,
   changeAutomation,
-  putAutomation,
+  writeAutomation,
   type AutomationAct,
 } from "@/api/automations"
 import { ApiRequestError } from "@/api/client"
-import { keys } from "@/api/keys"
 import { protocolInfoQuery } from "@/api/protocol-source"
-import { refresh } from "@/api/refresh"
 import { appThreadList } from "@/api/thread-sources"
 import { useConversationScroller } from "@/components/ai/conversation"
 import { useThreadViewEntries } from "@/components/thread/thread-log-context"
@@ -145,15 +142,7 @@ export function ThreadAutomationsProvider({
 
   const write = React.useCallback(
     async (call: () => Promise<Automation>) => {
-      try {
-        putAutomation(client, await call())
-      } catch (error) {
-        throw new Error(actProblem(error), { cause: error })
-      } finally {
-        // The shell gets no frame of the change. A refusal can mean that
-        // another device changed it first.
-        void refresh(client, keys.automations)
-      }
+      await writeAutomation(client, call)
     },
     [client],
   )

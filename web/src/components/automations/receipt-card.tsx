@@ -25,11 +25,13 @@ import * as React from "react"
 
 import {
   Acts,
+  FACTS,
   FOOT,
   NOTE,
   ReceiptButton,
   ReceiptFrame,
   ReceiptHead,
+  ReceiptRow,
   ReminderFrame,
   ReminderHead,
   Text,
@@ -401,12 +403,12 @@ function AutomationCard(card: CardProps) {
         muted={shown.state === "paused"}
         changed={receipt.act === "changed"}
       />
-      <dl className="grid grid-cols-[minmax(3.5rem,max-content)_1fr] gap-x-3 gap-y-2 border-t px-3.5 py-3 text-ui leading-5">
+      <dl className={FACTS}>
         {wait !== null && (
-          <Row label="Now" className="text-attn">
+          <ReceiptRow label="Now" className="text-attn">
             {wait.text}
             <Age since={wait.since} />
-          </Row>
+          </ReceiptRow>
         )}
         <Times card={card} waits={wait !== null} />
         <Facts facts={facts} />
@@ -551,11 +553,11 @@ function Times({ card, waits }: { card: CardProps; waits: boolean }) {
   const paused = shown.state === "paused"
   return (
     <>
-      <Row label="When" part="when">
+      <ReceiptRow label="When" part="when">
         <Text>{whenWords(shown)}</Text>
         <Was value={old.when} />
-      </Row>
-      <Row
+      </ReceiptRow>
+      <ReceiptRow
         label="Next"
         part="next"
         className={
@@ -613,14 +615,14 @@ function Times({ card, waits }: { card: CardProps; waits: boolean }) {
         ) : (
           <Text>Not known while the hub does not answer</Text>
         )}
-      </Row>
+      </ReceiptRow>
     </>
   )
 }
 
 function Facts({ facts }: { facts: readonly Fact[] }) {
   return facts.map(({ key, label, value, was, long }) => (
-    <Row key={key} label={label} part={key}>
+    <ReceiptRow key={key} label={label} part={key}>
       {long === true ? (
         <>
           <span className="line-clamp-3 whitespace-pre-line">
@@ -638,34 +640,8 @@ function Facts({ facts }: { facts: readonly Fact[] }) {
           <Was value={was} />
         </>
       )}
-    </Row>
+    </ReceiptRow>
   ))
-}
-
-function Row({
-  label,
-  part,
-  className,
-  children,
-}: {
-  label: string
-  part?: string
-  className?: string
-  children: React.ReactNode
-}) {
-  return (
-    <>
-      <dt className="text-muted-foreground">
-        <Text>{label}</Text>
-      </dt>
-      <dd
-        data-part={part}
-        className={cn("min-w-0 text-pretty wrap-break-word", className)}
-      >
-        {children}
-      </dd>
-    </>
-  )
 }
 
 /** A value before the act, struck out. */

@@ -5,6 +5,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   redirect,
   useRouter,
   useRouterState,
@@ -12,6 +13,8 @@ import {
 } from "@tanstack/react-router"
 import * as React from "react"
 
+import { loadNewAutomationDefaults } from "@/api/automation-defaults"
+import { automationSettingsQuery, automationsQuery } from "@/api/automations"
 import { ApiRequestError, signinGate } from "@/api/client"
 import { feedQueryOf } from "@/api/feed-view"
 import { filterOfSearch, parseFindingSearch } from "@/api/findings-view"
@@ -24,6 +27,7 @@ import {
 } from "@/api/new-thread-view"
 import {
   hasProtocolSource,
+  hubBase,
   threadSourceOf,
   protocolClient,
   protocolInfoQuery,
@@ -57,6 +61,7 @@ import {
   ScheduleSkeleton,
   TicketsScreenSkeleton,
 } from "@/app/skeletons"
+import { AutomationsSkeleton } from "@/components/automations/page-frame"
 import { useOpenHandoffOnce } from "@/components/handoff-dialog"
 import { PageHeader, ScreenError } from "@/components/page"
 import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
@@ -78,7 +83,6 @@ import { AgentsScreen, AgentsSkeleton } from "@/routes/agents"
 import { ApprovalPage } from "@/routes/approval"
 import { AutomationScreen } from "@/routes/automation"
 import { AutomationFormScreen } from "@/routes/automation-form"
-import { AutomationsScreen } from "@/routes/automations"
 import { BoardScreen } from "@/routes/board"
 import { KnownIssuesScreen } from "@/routes/known-issues"
 import { NewThreadScreen } from "@/routes/new-thread"
@@ -856,10 +860,29 @@ const settingsScreenRoutes = [repositorySettingsRoute] as const
 
 // --- The Automations screens (automations spec 5.15) ------------------------
 // They read `/v1/automations`, not the host API, so the shell shows them too.
+// A shell with no hub has no settings to read.
+const readAutomationSettings = async () =>
+  (await hubBase()) === null
+    ? null
+    : queryClient.ensureQueryData(automationSettingsQuery)
+
 const automationsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/automations",
-  component: AutomationsScreen,
+  // The page says a failed read by itself, so the loader never throws.
+  loader: async () => {
+    await Promise.allSettled([
+      queryClient.ensureQueryData(automationsQuery()),
+      readAutomationSettings(),
+      loadNewAutomationDefaults(queryClient),
+    ])
+  },
+  pendingComponent: AutomationsSkeleton,
+  // The router preloads the chunk with the loader, under the skeleton.
+  component: lazyRouteComponent(
+    () => import("@/routes/automations"),
+    "AutomationsScreen",
+  ),
 })
 
 const automationRoute = createRoute({
