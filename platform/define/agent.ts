@@ -2,6 +2,7 @@ import { assertToolName, type ToolName } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
 import { priceOf, resolveModel } from "../budget/prices"
+import { agentIdPattern } from "../config-values"
 import { repositoryPattern } from "../repo/name"
 import { isEgressHost, MODEL_API_HOST } from "../sandbox/hosts"
 import {
@@ -10,7 +11,7 @@ import {
   type NetworkLevel,
 } from "../sandbox/network"
 import { schedulePeriodMs } from "../triggers/slots"
-import { agentIdPattern, skillNamePattern } from "./ids"
+import { skillNamePattern } from "./ids"
 import {
   fixIssueLabel,
   issueLabelTriggers,

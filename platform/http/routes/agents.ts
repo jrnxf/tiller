@@ -2,6 +2,7 @@ import { homedir } from "node:os"
 import { extname, isAbsolute, join, parse, relative, sep } from "node:path"
 import { z } from "zod"
 
+import { sandboxDefaults } from "../../config-values"
 import {
   deleteOwnerValue,
   listStore,
@@ -21,7 +22,6 @@ import { hasTicketsTrigger } from "../../define/triggers"
 import { diagramModel } from "../../diagram/model"
 import { modelsByStrength } from "../../model-pick/step-up"
 import { workspaceBranchPattern } from "../../runs/workspace"
-import { sandboxDefaults } from "../../sandbox/defaults"
 import { kvLimits } from "../../tools/kv"
 import { parseBody, readBody } from "../request"
 import { HttpError, json, type Route } from "../router"
