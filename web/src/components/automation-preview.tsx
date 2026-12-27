@@ -76,7 +76,7 @@ export function AutomationPreview({
         <p role="status" className="sr-only">
           {preview === null
             ? "Reading the sentence"
-            : `Read: ${preview.name ?? "no name"}. ${preview.summary ?? "No time was read."}`}
+            : `Read: ${preview.name ?? "no name"}. ${preview.summary ?? "No time or event was read."}`}
         </p>
         {preview === null || state.phase !== "shown" ? (
           <PreviewSkeleton />

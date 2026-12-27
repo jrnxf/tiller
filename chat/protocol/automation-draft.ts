@@ -6,6 +6,11 @@ import { z } from "zod"
 
 import { automationTriggerSchema } from "./automation"
 import { AUTOMATION_PROMPT_MAX, automationResultSchema } from "./automation-api"
+import {
+  type EventTrigger,
+  eventTriggerSchema,
+  gitHubEventNameSchema,
+} from "./automation-events"
 import { threadPlaceSchema } from "./schema"
 
 import type { ProviderInfo } from "./providers"
@@ -15,6 +20,14 @@ export const AUTOMATION_READ_LIMIT_MS = 15_000
 
 /** What the owner reads when the runner cannot get the sentence. */
 export const RUNNER_AWAY_LINE = "This Mac is away. Fill in the fields."
+
+/** What the owner reads for an event that starts no automation. */
+export const NO_SUCH_EVENT_LINE =
+  "tiller can start on a new pull request, a new issue, a label or a failed check."
+
+/** What the owner reads for an event with no repository. */
+export const NO_EVENT_REPOSITORY_LINE =
+  "No repository was read. Write it as owner/name."
 
 /** The body of `POST /v1/automations/draft`, on the runner and on the hub. */
 export const automationDraftRequestSchema = z.strictObject({
@@ -48,12 +61,25 @@ export const automationDraftFieldSchema = z.enum([
 ])
 export type AutomationDraftField = z.infer<typeof automationDraftFieldSchema>
 
+/**
+ * An event whose sentence names no repository. The runner does not know the
+ * place of the screen, so the screen completes it (`withEventRepository`).
+ */
+export const eventDraftSchema = z.looseObject({
+  event: gitHubEventNameSchema,
+  /** The filter of the event, with no repository. */
+  filter: z.looseObject({}),
+})
+export type EventDraft = z.infer<typeof eventDraftSchema>
+
 /** What the sentence set. A field that is not here takes its default. */
 export const automationDraftFieldsSchema = z.looseObject({
   kind: z.enum(["reminder", "run"]).optional(),
   name: z.string().optional(),
   prompt: z.string().optional(),
   trigger: automationTriggerSchema.optional(),
+  /** In place of `trigger`, for an event with no repository. */
+  event: eventDraftSchema.optional(),
   place: threadPlaceSchema.optional(),
   result: automationResultSchema.optional(),
   quiet: z.boolean().optional(),
@@ -89,7 +115,10 @@ export type AutomationDraft = z.infer<typeof automationDraftSchema>
  * - `away`: the runner has no line to the hub, or is too old to read.
  * - `no_reader`: the provider reads no sentence, as an ACP agent or a Codex
  *   CLI that is too old.
- * - `timed_out` and `failed`: the read ended with no answer.
+ * - `timed_out` and `failed`: the read ended with no answer. `failed` is also
+ *   the answer to an event that starts no automation. It has no reason of its
+ *   own: an older hub or app refuses a reason that it does not know, and the
+ *   owner would lose the message.
  * - `replaced`: a newer sentence took the place of this one.
  */
 export const automationDraftAnswerSchema = z.discriminatedUnion("state", [
@@ -121,6 +150,39 @@ export function noDraft(
   message = noDraftLines[reason],
 ): AutomationDraftAnswer {
   return { state: "none", reason, message }
+}
+
+/** The trigger of an event in a repository, by the rules of the save. */
+export function eventTriggerIn(
+  { event, filter }: EventDraft,
+  repository: string,
+): z.ZodSafeParseResult<EventTrigger> {
+  return eventTriggerSchema.safeParse({
+    kind: "event",
+    source: "github",
+    event,
+    filter: { ...filter, repository },
+  })
+}
+
+/**
+ * The answer with its event in this repository: that of the place of the
+ * screen. An answer with no such gap, or with no repository to fill it, stays
+ * as it is.
+ */
+export function withEventRepository(
+  answer: AutomationDraftAnswer,
+  repository: string | undefined,
+): AutomationDraftAnswer {
+  if (answer.state !== "read" || repository === undefined) return answer
+  const { event, ...fields } = answer.draft.fields
+  if (event === undefined || fields.trigger !== undefined) return answer
+  const trigger = eventTriggerIn(event, repository)
+  if (!trigger.success) return answer
+  return {
+    ...answer,
+    draft: { ...answer.draft, fields: { ...fields, trigger: trigger.data } },
+  }
 }
 
 /**

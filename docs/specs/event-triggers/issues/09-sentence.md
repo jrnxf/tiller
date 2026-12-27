@@ -1,6 +1,13 @@
 # The sentence
 
-Status: planned.
+Status: built in PR @PR@. Changed from the plan:
+
+- A draft with no repository has the field `event` in place of `trigger`. The request to the runner is strict, so a new field there would make an older hub or runner refuse each sentence. The screen puts its repository in.
+- The answer to an event outside the four has the reason `failed` with its own sentence. An older hub or app refuses a new reason, and would lose the sentence.
+- `from: "anyone"` counts only with a word such as "anyone" or "fork" in the sentence. A real read took "someone" for anyone.
+- The preview has one line on who can start it: what the owner opens does not, by default.
+- The editor of the receipt takes an event sentence too. With no repository in it, the one of the automation stays.
+- An older hub or app refuses a draft with an event trigger, and says "The sentence was not read. Fill in the fields." An older hub refuses the save of the thread tools with a sentence for the agent.
 
 Wave 4. Spec: [event triggers](../spec.md), section 5.15.
 
