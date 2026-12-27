@@ -33,7 +33,8 @@ const seq = z.number().int().nonnegative()
  * `draft.cancel`. `secret.answer`: the command of that name (secret prompt
  * spec 5.3). `triggers.github`: the frame `triggers`, and the reads that
  * follow it. A runner that only takes the frame must not name it, or the owner
- * hears nothing about an automation that no event starts. `thread.home`: the frame `home.ask` (no-folder threads spec 4.3).
+ * hears nothing about an automation that no event starts. `thread.home`: the
+ * frame `home.ask` (no-folder threads spec 4.3).
  */
 export const RUNNER_FEATURES = {
   turnSetup: "turn.setup",
