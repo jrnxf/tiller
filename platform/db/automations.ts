@@ -4,7 +4,19 @@
 // that changes the trigger or the state writes the row and its job in one
 // transaction, so the two agree after any crash.
 
-import { and, asc, count, desc, eq, gte, isNull, or, sql } from "drizzle-orm"
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  isNotNull,
+  isNull,
+  lt,
+  or,
+  sql,
+} from "drizzle-orm"
 
 import {
   AutomationError,
@@ -27,6 +39,7 @@ import type {
   AutomationMaker,
   AutomationResult,
   AutomationTrigger,
+  EventTrigger,
   ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -158,8 +171,10 @@ type Fields = Partial<typeof automations.$inferInsert>
 
 // The CHECKs of the table hold each text to its type.
 export function toRecord(row: Row): AutomationRecord {
+  // Only the write of a note reads the time of the last clear.
+  const { noteClearedAt: _, ...fields } = row
   return {
-    ...row,
+    ...fields,
     kind: row.kind as AutomationKind,
     trigger: row.trigger as AutomationTrigger,
     state: row.state as AutomationState,
@@ -487,15 +502,47 @@ export async function restoreAutomation(
   )
 }
 
-/** Clears the note that a run wrote for the next one. Null for an unknown id. */
+/**
+ * Clears the note that a run wrote for the next one. The time of the clear
+ * stays, also with no note: a Mac that was away can still hold an older one
+ * (`setAutomationNoteIn`). Null for an unknown id.
+ */
 export async function clearAutomationNote(
   db: Db,
   id: string,
   options: AutomationWriteOptions = {},
 ): Promise<AutomationRecord | null> {
   const { now = new Date() } = options
-  return write(db, id, { ...options, now }, (row) =>
-    row.note === null ? null : { note: null, noteAt: null },
+  return write(db, id, { ...options, now }, () => ({
+    note: null,
+    noteAt: null,
+    noteClearedAt: now,
+  }))
+}
+
+/**
+ * Stores the note of a run that ends, in the transaction that ends the run.
+ * A note from before the last clear of the owner stays away. It is no change
+ * of the owner, so `updated_at` stays.
+ */
+export async function setAutomationNoteIn(
+  tx: Orm,
+  id: string,
+  { text, at }: { text: string; at: Date },
+): Promise<void> {
+  await run(
+    tx
+      .update(automations)
+      .set({ note: text, noteAt: at })
+      .where(
+        and(
+          eq(automations.id, id),
+          or(
+            isNull(automations.noteClearedAt),
+            lt(automations.noteClearedAt, at),
+          ),
+        ),
+      ),
   )
 }
 
@@ -555,4 +602,30 @@ export async function listAutomations(db: Db): Promise<AutomationRecord[]> {
       ),
   )
   return rows.map(toRecord)
+}
+
+/** The event triggers of the active automations, by their runner. */
+export async function readEventTriggers(
+  db: Db,
+): Promise<Map<string, EventTrigger[]>> {
+  const rows = await run(
+    db.orm
+      .select({ runner: automations.runner, trigger: automations.trigger })
+      .from(automations)
+      .where(
+        and(
+          eq(automations.state, "active"),
+          isNull(automations.deletedAt),
+          isNotNull(automations.runner),
+          eq(sql`${automations.trigger}->>'kind'`, "event"),
+        ),
+      ),
+  )
+  const triggers = new Map<string, EventTrigger[]>()
+  for (const { runner, trigger } of rows) {
+    if (runner === null) continue
+    const held = triggers.get(runner) ?? []
+    triggers.set(runner, [...held, trigger as EventTrigger])
+  }
+  return triggers
 }

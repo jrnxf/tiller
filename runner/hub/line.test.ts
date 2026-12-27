@@ -12,6 +12,7 @@
 // fake clock whose timers fire only when a test moves it.
 import {
   type Entry,
+  type GitHubTriggers,
   type Log,
   PROTOCOL_VERSION,
   REFUSAL,
@@ -24,6 +25,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { makeAttachmentStore } from "../attachments/store"
+import { makeTriggerList } from "../events/triggers"
 import { openStore } from "../store/store"
 import { FILE_RETRY, HUB_OWNER } from "./files"
 import {
@@ -33,6 +35,7 @@ import {
   type LineSocketEvents,
 } from "./line"
 
+import type { TriggerList } from "../events/triggers"
 import type { Timers } from "./liveness"
 import type { HubPairing, PairedFile } from "./pairing"
 
@@ -206,10 +209,12 @@ function startLine(
     infoGates?: Promise<void>[]
     refuseFails?: boolean
     info?: string | null
+    triggers?: TriggerList
   } = {},
 ) {
   const clock = fakeClock()
   const logs: string[] = []
+  const sent: unknown[] = []
   const sockets: FakeSocket[] = []
   const connect: Connect = (_url, authorization, on) => {
     const socket: FakeSocket = {
@@ -220,7 +225,7 @@ function startLine(
     }
     sockets.push(socket)
     return {
-      send: () => {},
+      send: (text) => sent.push(JSON.parse(text)),
       close: (code) => {
         socket.closed = code
       },
@@ -242,9 +247,10 @@ function startLine(
     probe: input.probe ?? (async () => null),
     timers: clock.timers,
     log: (message) => logs.push(message),
+    ...(input.triggers === undefined ? {} : { triggers: input.triggers }),
   })
   line.start()
-  return { line, clock, sockets, logs, ...fake }
+  return { line, clock, sockets, logs, sent, ...fake }
 }
 
 function last(sockets: FakeSocket[]): FakeSocket {
@@ -1289,5 +1295,61 @@ test("a state that changes with no call of the core watch reaches the hub after 
   const two = { state: "idle", commands: [{ name: "two" }] }
   expect(states(busy).at(-1)).toEqual(two)
   expect(states(quiet).at(-1)).toEqual(two)
+  await line.stop()
+})
+
+const HELLO = {
+  type: "welcome",
+  version: PROTOCOL_VERSION,
+  hub: PAIRED.hub.id,
+}
+
+// Bug: a runner with no loop of the reads says that it can read events, so
+// the owner waits for a run that no event starts.
+test("a runner that cannot read events says that it can", async () => {
+  for (const triggers of [undefined, makeTriggerList()]) {
+    const { line, sockets, sent } = startLine({ triggers })
+    await settle()
+    await answer(last(sockets), HELLO)
+    const hello = sent[0] as { features: string[] }
+    expect(hello.features).toContain("turn.setup")
+    expect(hello.features.includes("triggers.github")).toBe(
+      triggers !== undefined,
+    )
+    await line.stop()
+  }
+})
+
+// Bug: one entry that this runner cannot read, from a newer hub, stops the
+// reads of each other repository. Or a runner that left its hub reads on.
+test("one bad entry of the list stops the reads of each repository", async () => {
+  const triggers = makeTriggerList()
+  const { line, sockets } = startLine({ triggers })
+  await settle()
+  await answer(last(sockets), HELLO)
+  const hear = async (github: unknown) => {
+    last(sockets).on.message(JSON.stringify({ type: "triggers", github }))
+    await settle()
+  }
+  const good: GitHubTriggers = {
+    repository: "octo/shop",
+    events: ["issue.opened"],
+  }
+  const checks = { defaultBranch: true, pullRequests: false }
+  await hear([
+    { ...good, events: ["issue.opened", "release.published"] },
+    { repository: "--flag", events: ["issue.opened"] },
+    {
+      repository: "octo/docs",
+      events: ["check.failed"],
+      checks: { ...checks, branches: ['main") { id }'] },
+    },
+  ])
+  expect(triggers.current()).toEqual([good])
+  await hear("no list")
+  expect(triggers.current()).toEqual([good])
+  expect(last(sockets).closed).toBeNull()
+  await line.leave()
+  expect(triggers.current()).toEqual([])
   await line.stop()
 })

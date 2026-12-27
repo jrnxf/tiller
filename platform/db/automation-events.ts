@@ -14,14 +14,19 @@ import {
   runnerGithubRepositories,
 } from "./schema"
 
-import type { GitHubEvent, GitHubReport } from "@jrnxf/tiller/chat/protocol"
+import type {
+  GitHubEvent,
+  GitHubReadState,
+  GitHubReport,
+  GitHubRepositoryState,
+} from "@jrnxf/tiller/chat/protocol"
 
 /** Who reports events. A later source on the host adds its own name. */
 export type EventSource = "runner"
 
 /** The active automations of a runner that an event starts. */
 export async function listEventAutomations(
-  db: Db,
+  db: Pick<Db, "orm">,
   runner: string,
 ): Promise<AutomationRecord[]> {
   const rows = await run(
@@ -143,54 +148,210 @@ export async function setEventsRunIn(
   )
 }
 
+/** What the reports of a runner say of its reads. */
+export type RunnerGitHub = {
+  state: GitHubReadState
+  /** By the name in lowercase. */
+  repositories: Map<string, { state: GitHubRepositoryState; readAt: Date }>
+}
+
+/** What each of these runners reported. One with no report has no entry. */
+export async function readGitHubStates(
+  db: Db,
+  runners: readonly string[],
+): Promise<Map<string, RunnerGitHub>> {
+  if (runners.length === 0) return new Map()
+  const rows = await run(
+    db.orm
+      .select({
+        runner: runnerGithub.runner,
+        github: runnerGithub.state,
+        repository: runnerGithubRepositories.repository,
+        state: runnerGithubRepositories.state,
+        readAt: runnerGithubRepositories.readAt,
+      })
+      .from(runnerGithub)
+      .leftJoin(
+        runnerGithubRepositories,
+        eq(runnerGithubRepositories.runner, runnerGithub.runner),
+      )
+      .where(inArray(runnerGithub.runner, [...runners])),
+  )
+  const states = new Map<string, RunnerGitHub>()
+  for (const { runner, github, repository, state, readAt } of rows) {
+    const entry = states.get(runner) ?? {
+      state: github,
+      repositories: new Map(),
+    }
+    states.set(runner, entry)
+    if (repository === null || state === null || readAt === null) continue
+    entry.repositories.set(repository, { state, readAt })
+  }
+  return states
+}
+
+/** The states of the sign-in that only the owner can end. */
+const NO_SIGN_IN: readonly GitHubReadState[] = ["signed_out", "missing"]
+
+/** A push that the caller must send now. No other report gets the same one. */
+export type GitHubPushClaim = {
+  /** The runner has no GitHub sign-in. `repositories` is then empty. */
+  signIn: boolean
+  /** The repositories that the sign-in cannot read. */
+  repositories: string[]
+  /** The ids of the active automations that it is about. */
+  automations: string[]
+}
+
 /**
  * Stores the states of a report (spec 5.11). A repository that the report
  * does not name keeps its state and the time of its last read. A report that
  * comes after a newer one changes nothing.
+ *
+ * `changed` says whether a state differs from the one before. A new time of
+ * the last read alone is no change.
  */
 export async function storeGitHubStates(
   db: Db,
   runner: string,
   report: Pick<GitHubReport, "readAt" | "github" | "repositories">,
   now: Date,
-): Promise<void> {
+): Promise<{ changed: boolean; push: GitHubPushClaim | null }> {
   // The clock of the runner can be ahead. A time to come would hold off each
   // later report.
   const readAt = new Date(Math.min(report.readAt, now.getTime()))
   const repositories = Object.entries(report.repositories)
-  await inTransaction(db, async (client) => {
+  return inTransaction(db, async (client) => {
     const tx = ormOf(client)
+    const [before] = await run(
+      tx
+        .select({ state: runnerGithub.state })
+        .from(runnerGithub)
+        .where(eq(runnerGithub.runner, runner))
+        .for("update"),
+    )
     // This row comes first: its lock keeps two reports of a runner apart.
-    await run(
+    const [stored] = await run(
       tx
         .insert(runnerGithub)
         .values({ runner, state: report.github, readAt })
         .onConflictDoUpdate({
           target: runnerGithub.runner,
-          set: { state: report.github, readAt },
+          set: {
+            state: report.github,
+            readAt,
+            // `signed_out` and `missing` are one state for the owner.
+            ...(NO_SIGN_IN.includes(report.github) ? {} : { pushed: false }),
+          },
           setWhere: lte(runnerGithub.readAt, readAt),
-        }),
+        })
+        .returning({ state: runnerGithub.state }),
     )
-    if (repositories.length === 0) return
+    let changed = stored !== undefined && stored.state !== before?.state
+    if (repositories.length > 0) {
+      const old = await run(
+        tx
+          .select({
+            repository: runnerGithubRepositories.repository,
+            state: runnerGithubRepositories.state,
+          })
+          .from(runnerGithubRepositories)
+          .where(eq(runnerGithubRepositories.runner, runner)),
+      )
+      const oldStates = new Map(old.map((row) => [row.repository, row.state]))
+      const rows = await run(
+        tx
+          .insert(runnerGithubRepositories)
+          .values(
+            repositories.map(([repository, state]) => ({
+              runner,
+              repository,
+              state,
+              readAt,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: [
+              runnerGithubRepositories.runner,
+              runnerGithubRepositories.repository,
+            ],
+            set: {
+              state: sql`excluded.state`,
+              readAt,
+              pushed: sql`${runnerGithubRepositories.pushed} and excluded.state = 'no_access'`,
+            },
+            setWhere: lte(runnerGithubRepositories.readAt, readAt),
+          })
+          .returning({
+            repository: runnerGithubRepositories.repository,
+            state: runnerGithubRepositories.state,
+          }),
+      )
+      changed ||= rows.some(
+        ({ repository, state }) => oldStates.get(repository) !== state,
+      )
+    }
+    return { changed, push: await claimPushIn(tx, runner) }
+  })
+}
+
+/**
+ * Claims the push of the states that hold now and have none yet. The caller
+ * holds the lock of the row of the runner. A state that no active automation
+ * is about waits: a later report claims it, once an automation needs it.
+ */
+async function claimPushIn(
+  tx: Orm,
+  runner: string,
+): Promise<GitHubPushClaim | null> {
+  const active = (await listEventAutomations({ orm: tx }, runner)).flatMap(
+    ({ id, trigger }) =>
+      trigger.kind === "event"
+        ? [{ id, repository: trigger.filter.repository }]
+        : [],
+  )
+  if (active.length === 0) return null
+  const [github] = await run(
+    tx
+      .select({ state: runnerGithub.state, pushed: runnerGithub.pushed })
+      .from(runnerGithub)
+      .where(eq(runnerGithub.runner, runner)),
+  )
+  if (github === undefined) return null
+  if (NO_SIGN_IN.includes(github.state)) {
+    if (github.pushed) return null
     await run(
       tx
-        .insert(runnerGithubRepositories)
-        .values(
-          repositories.map(([repository, state]) => ({
-            runner,
-            repository,
-            state,
-            readAt,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [
-            runnerGithubRepositories.runner,
-            runnerGithubRepositories.repository,
-          ],
-          set: { state: sql`excluded.state`, readAt },
-          setWhere: lte(runnerGithubRepositories.readAt, readAt),
-        }),
+        .update(runnerGithub)
+        .set({ pushed: true })
+        .where(eq(runnerGithub.runner, runner)),
     )
-  })
+    const automations = active.map(({ id }) => id)
+    return { signIn: true, repositories: [], automations }
+  }
+  const claimed = await run(
+    tx
+      .update(runnerGithubRepositories)
+      .set({ pushed: true })
+      .where(
+        and(
+          eq(runnerGithubRepositories.runner, runner),
+          eq(runnerGithubRepositories.state, "no_access"),
+          eq(runnerGithubRepositories.pushed, false),
+          inArray(runnerGithubRepositories.repository, [
+            ...new Set(active.map(({ repository }) => repository)),
+          ]),
+        ),
+      )
+      .returning({ repository: runnerGithubRepositories.repository }),
+  )
+  if (claimed.length === 0) return null
+  const repositories = claimed.map(({ repository }) => repository).toSorted()
+  return {
+    signIn: false,
+    repositories,
+    automations: active
+      .filter(({ repository }) => repositories.includes(repository))
+      .map(({ id }) => id),
+  }
 }

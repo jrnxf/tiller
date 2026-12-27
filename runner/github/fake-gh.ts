@@ -10,6 +10,7 @@
 // body through stdin is in the call too. A GraphQL call through stdin
 // answers the review thread reads and writes from `threads`, `gh run view
 // <id> --json=...` answers from `runs`, and the jobs route from `runJobs`.
+// The read of a repository for its events answers from `repositories`.
 import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -42,6 +43,17 @@ export type FakeGhState = {
       viewerCanUnresolve?: boolean
     }
   >
+  /**
+   * `owner/name`: the repository node that the read for the events gives.
+   * `refs` holds the node of each branch by its full name. A repository
+   * that is not here is one that the sign-in cannot read.
+   */
+  repositories?: Record<
+    string,
+    { refs?: Record<string, unknown> } & Record<string, unknown>
+  >
+  /** The login of the sign-in. */
+  viewer?: string
   /** The workflow runs by id. */
   runs?: Record<string, { attempt: number; status: string }>
   /** The jobs of each workflow run by id. */
@@ -132,6 +144,38 @@ async function graphqlOfInput(
   const variables = request.variables ?? {}
   const thread = String(variables.thread ?? "")
   const failing = new Set(state.failing ?? [])
+  if (query.includes("query RepositoryEvents(")) {
+    const name = `${String(variables.owner)}/${String(variables.name)}`
+    const found = state.repositories?.[name]
+    const head = {
+      rateLimit: { cost: 1, remaining: 4990 },
+      viewer: { login: state.viewer ?? "octocat" },
+    }
+    if (found === undefined) {
+      const message = `Could not resolve to a Repository with the name '${name}'.`
+      process.stdout.write(
+        JSON.stringify({
+          data: { ...head, repository: null },
+          errors: [{ type: "NOT_FOUND", path: ["repository"], message }],
+        }),
+      )
+      process.stderr.write(`gh: ${message}\n`)
+      return 1
+    }
+    const { refs = {}, ...repository } = found
+    // Only the parts of the query, as GitHub does.
+    for (const part of ["pullRequests", "issues"]) {
+      if (!query.includes(`${part}(`)) delete repository[part]
+    }
+    for (const [key, ref] of Object.entries(variables)) {
+      if (/^b\d+$/.test(key)) repository[key] = refs[String(ref)] ?? null
+    }
+    await Bun.write(
+      Bun.stdout,
+      JSON.stringify({ data: { ...head, repository } }),
+    )
+    return 0
+  }
   if (typeof variables.number === "number") {
     const key = `${String(variables.owner)}/${String(variables.name)}#${variables.number}`
     const pullRequest = state.pulls?.[key] ?? null

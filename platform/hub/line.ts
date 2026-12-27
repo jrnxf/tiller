@@ -19,6 +19,7 @@ import {
   type Command,
   type CommandType,
   type FrameRead,
+  gitHubTriggerList,
   type HubFrame,
   helloVersions,
   type IndexThread,
@@ -43,7 +44,13 @@ import {
 import { connections as openConnections } from "../access/connections"
 import { refreshCredentialUse } from "../access/credential"
 import { joinLine, lineCheck } from "../access/line"
+import {
+  publishAutomationChange,
+  subscribeAutomationChanges,
+} from "../automations/changes"
 import { hubIdReader } from "../db/access"
+import { listEventAutomations } from "../db/automation-events"
+import { readEventTriggers } from "../db/automations"
 import {
   type CopyFrame,
   copyFrames,
@@ -241,6 +248,8 @@ export type Line = {
   unknownCommands: readonly CommandType[]
   // The features that its `hello` names and that this hub knows.
   features: readonly string[]
+  // The last `triggers` list of the line, as JSON. Null before the first one.
+  triggers: string | null
   // The reads of the frames of the line, one at a time in order.
   chain: Promise<void>
   // The frames that came and wait for the next read of `chain`.
@@ -363,6 +372,9 @@ export function createLineServer(options: LineServerOptions): LineServer {
   let closedAll: (() => void) | null = null
   // True from the start of `close()`: an upgrade then gets a 503.
   let stopping = false
+  // A read of the event triggers runs, and a change came since its start.
+  let readsTriggers = false
+  let triggersChanged = false
 
   function isReady(runner: string): boolean {
     const line = lines.get(runner)
@@ -439,6 +451,60 @@ export function createLineServer(options: LineServerOptions): LineServer {
     bus,
     log,
   })
+
+  /**
+   * Sends each runner that can read GitHub events its list, where it differs
+   * from the last one of the line (event triggers spec 5.13). One read runs at
+   * a time, so an older list never goes out after a newer one.
+   */
+  async function sendTriggers(): Promise<void> {
+    triggersChanged = true
+    if (readsTriggers) return
+    readsTriggers = true
+    while (triggersChanged) {
+      triggersChanged = false
+      const readers = [...lines.values()].filter(
+        (line) =>
+          !line.closed &&
+          line.features.includes(RUNNER_FEATURES.triggersGithub),
+      )
+      if (readers.length === 0) continue
+      try {
+        const triggers = await readEventTriggers(db)
+        for (const line of readers) {
+          const github = gitHubTriggerList(
+            triggers.get(line.runner ?? "") ?? [],
+          )
+          const text = JSON.stringify(github)
+          if (text === line.triggers) continue
+          line.triggers = text
+          send(line, { type: "triggers", github })
+        }
+      } catch (error) {
+        log(`the event triggers could not be read: ${String(error)}`)
+        // A lost list would keep a new automation silent until the next
+        // change. The runner connects again, and gets the list then.
+        for (const line of readers) closeLine(line, LINE_CLOSE_INTERNAL)
+      }
+    }
+    readsTriggers = false
+  }
+
+  /**
+   * The line of a runner opened or closed, so its event automations show
+   * another state (event triggers spec 5.11). The open apps read them again.
+   */
+  async function tellApps(runner: string): Promise<void> {
+    if (stopping) return
+    try {
+      const automations = await listEventAutomations(db, runner)
+      if (automations.length > 0) publishAutomationChange()
+    } catch (error) {
+      log(`the automations of ${runner} could not be read: ${String(error)}`)
+    }
+  }
+
+  const endTriggers = subscribeAutomationChanges(() => void sendTriggers())
 
   function logOnce(line: Line, cause: string, message: string): void {
     if (line.logged.has(cause) || line.logged.size >= LOGGED_CAUSES_MAX) return
@@ -545,6 +611,8 @@ export function createLineServer(options: LineServerOptions): LineServer {
     // The join can take a while: the `index` and `ping` of the line do not
     // wait for it. It logs its own errors.
     void sendMissingFiles(line, frame.runner)
+    void sendTriggers()
+    void tellApps(frame.runner)
   }
 
   /**
@@ -973,6 +1041,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
         // (issue 13), after the row holds the mark for the streams that
         // come back with a cursor.
         const runner = line.runner
+        void tellApps(runner)
         void markLineChange(db, runner)
           .catch((error: unknown) => {
             log(`the line mark of ${runner} failed: ${String(error)}`)
@@ -1013,6 +1082,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
         closed: false,
         unknownCommands: [],
         features: [],
+        triggers: null,
         chain: Promise.resolve(),
         inbox: [],
         waiting: 0,
@@ -1076,6 +1146,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
     mailbox,
     async close() {
       stopping = true
+      endTriggers()
       // Ends each wait of a command route at once.
       const quiet = mailbox.close()
       if (sockets.size > 0) {

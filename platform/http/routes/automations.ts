@@ -30,6 +30,11 @@ import {
 
 import { publishAutomationChange } from "../../automations/changes"
 import { takeEvents } from "../../automations/door"
+import {
+  eventTroubleOf,
+  gitHubPush,
+  type RunnerFacts,
+} from "../../automations/github-states"
 import { AutomationError } from "../../automations/limits"
 import {
   checkAutomationMode,
@@ -37,7 +42,11 @@ import {
   ownerModeOf,
 } from "../../automations/modes"
 import { describeTrigger } from "../../automations/trigger"
-import { storeGitHubStates } from "../../db/automation-events"
+import {
+  type GitHubPushClaim,
+  readGitHubStates,
+  storeGitHubStates,
+} from "../../db/automation-events"
 import {
   lastAutomationRuns,
   pageAutomationRuns,
@@ -66,6 +75,7 @@ import {
   type NewAutomation,
 } from "../../db/automations"
 import { readCopyRow } from "../../db/copy-reads"
+import { readRunnerFeatures, readRunnerName } from "../../db/hub-line"
 import { HttpError, json, type Route, type RouteContext } from "../router"
 import { positiveInteger, readBody, uuidPattern } from "./runs"
 
@@ -73,6 +83,7 @@ import type { z } from "zod"
 
 import type { Db } from "../../db/pool"
 import type { LineServer } from "../../hub/line"
+import type { NotificationChannel } from "../../notify/channel"
 import type { ApiError } from "../api-types"
 
 const RUNS_PAGE = 50
@@ -145,14 +156,26 @@ function runAnswer(row: AutomationRunRow): AutomationRun {
   }
 }
 
+/** The lines to the runners, as these routes use them. */
+type Lines = Pick<LineServer, "askDraft" | "isOpen">
+
+/** Where the routes read automations and the state of their runners. */
+type Reads = { db: Db; line: Lines | undefined }
+
 function answerOf(
   record: AutomationRecord,
   lastRun: AutomationRunRow | undefined,
+  facts: RunnerFacts,
   now: Date,
 ): Automation {
-  const { words, next } = describeTrigger(record.trigger, now)
   // Only the door and the settle read this time.
   const { eventsSince: _, ...fields } = record
+  const { trigger } = record
+  const { words, next } = describeTrigger(trigger, now)
+  const read =
+    trigger.kind === "event"
+      ? facts.github?.repositories.get(trigger.filter.repository)
+      : undefined
   return {
     ...fields,
     words,
@@ -162,28 +185,43 @@ function answerOf(
     createdAt: record.createdAt.getTime(),
     updatedAt: record.updatedAt.getTime(),
     deletedAt: record.deletedAt?.getTime() ?? null,
+    eventTrouble: eventTroubleOf(record, facts),
+    eventReadAt: read?.readAt.getTime() ?? null,
     lastRun: lastRun === undefined ? null : runAnswer(lastRun),
   }
 }
 
 async function answersOf(
-  db: Db,
+  { db, line }: Reads,
   records: readonly AutomationRecord[],
 ): Promise<Automation[]> {
   const last = await lastAutomationRuns(
     db,
     records.map((record) => record.id),
   )
+  const runners = records.flatMap(({ trigger, runner }) =>
+    trigger.kind === "event" && runner !== null ? [runner] : [],
+  )
+  const features = await readRunnerFeatures(db, runners)
+  const github = await readGitHubStates(db, runners)
   const now = new Date()
-  return records.map((record) => answerOf(record, last.get(record.id), now))
+  return records.map((record) => {
+    const runner = record.runner ?? ""
+    const facts = {
+      features: features.get(runner),
+      open: line?.isOpen(runner) ?? true,
+      github: github.get(runner),
+    }
+    return answerOf(record, last.get(record.id), facts, now)
+  })
 }
 
 async function answer(
-  db: Db,
+  reads: Reads,
   record: AutomationRecord,
   status = 200,
 ): Promise<Response> {
-  const [body] = await answersOf(db, [record])
+  const [body] = await answersOf(reads, [record])
   return json(body, { status })
 }
 
@@ -373,7 +411,7 @@ function route(
  * Passes a sentence to a runner and gives its answer (spec 5.13). It writes
  * nothing. Only a device asks: a runner reads its sentences itself.
  */
-function draftRoute(line: Pick<LineServer, "askDraft">): Route {
+function draftRoute(line: Pick<Lines, "askDraft">): Route {
   return {
     method: "POST",
     path: "/v1/automations/draft",
@@ -399,7 +437,30 @@ function draftRoute(line: Pick<LineServer, "askDraft">): Route {
  * Takes the GitHub events that a runner read (event triggers spec 5.7). The
  * credential names the runner, so a report reaches only its own automations.
  */
-function eventsRoute(db: Db): Route {
+function eventsRoute({
+  db,
+  channel,
+  log,
+}: {
+  db: Db
+  channel: NotificationChannel | undefined
+  log: (line: string) => void
+}): Route {
+  /** A push that fails fails no report, and the report does not wait for it. */
+  async function tell(runner: string, claim: GitHubPushClaim): Promise<void> {
+    if (channel === undefined) return
+    const failed = (error: unknown) => {
+      const text = error instanceof Error ? error.message : String(error)
+      log(`The push of a GitHub state failed (${channel.name}): ${text}`)
+    }
+    try {
+      const name = (await readRunnerName(db, runner)) ?? "your Mac"
+      channel.send(gitHubPush(claim, name)).catch(failed)
+    } catch (error) {
+      failed(error)
+    }
+  }
+
   return route("POST", "/events", async (context) => {
     const runner = runnerOf(context)
     if (runner === null) {
@@ -411,7 +472,10 @@ function eventsRoute(db: Db): Route {
     }
     const report = await bodyOf(context, gitHubReportSchema)
     const { events } = report
-    await storeGitHubStates(db, runner, report, new Date())
+    const stored = await storeGitHubStates(db, runner, report, new Date())
+    // Before the events: an error of one must not hide a state that began.
+    if (stored.changed) publishAutomationChange()
+    if (stored.push !== null) await tell(runner, stored.push)
     await takeEvents({ db }, { source: "runner", runner, events })
     const body: GitHubReportAnswer = { taken: events.map(({ key }) => key) }
     return json(body)
@@ -421,11 +485,21 @@ function eventsRoute(db: Db): Route {
 export function automationRoutes({
   db,
   line,
+  channel,
+  log = (text) => console.warn(text),
 }: {
   db: Db
-  /** The lines to the runners. With none, no route reads a sentence. */
-  line?: Pick<LineServer, "askDraft"> | undefined
+  /**
+   * The lines to the runners. With none, no route reads a sentence, and no
+   * runner counts as offline.
+   */
+  line?: Lines | undefined
+  /** The push channel. With none, push is off. */
+  channel?: NotificationChannel | undefined
+  log?: ((line: string) => void) | undefined
 }): Route[] {
+  const reads: Reads = { db, line }
+
   /** A write of one automation with no body. */
   const act = (
     method: Route["method"],
@@ -446,7 +520,7 @@ export function automationRoutes({
       })
       if (written === null) throw unknown()
       publishAutomationChange()
-      return answer(db, written)
+      return answer(reads, written)
     })
 
   /** The automation of the path that the caller may read. */
@@ -486,7 +560,7 @@ export function automationRoutes({
     try {
       const made = await makeAutomation(db, input, { limits: settings.limits })
       publishAutomationChange()
-      return await answer(db, made, 201)
+      return await answer(reads, made, 201)
     } catch (error) {
       if (
         !(error instanceof AutomationError) ||
@@ -503,7 +577,7 @@ export function automationRoutes({
       const [automation] =
         twin === null || (caller !== null && twin.runner !== caller)
           ? []
-          : await answersOf(db, [twin])
+          : await answersOf(reads, [twin])
       return json(
         { ...refusal, automation: automation ?? null },
         { status: 400 },
@@ -542,7 +616,7 @@ export function automationRoutes({
     })
     if (changed === null) throw unknown()
     publishAutomationChange()
-    return answer(db, changed)
+    return answer(reads, changed)
   }
 
   return [
@@ -552,12 +626,12 @@ export function automationRoutes({
       const own = all.filter(
         ({ runner }) => caller === null || runner === caller,
       )
-      const body: AutomationList = { automations: await answersOf(db, own) }
+      const body: AutomationList = { automations: await answersOf(reads, own) }
       return json(body)
     }),
     route("POST", "", create),
     ...(line === undefined ? [] : [draftRoute(line)]),
-    eventsRoute(db),
+    eventsRoute({ db, channel, log }),
     // Before `/:id`: the router takes the first path that fits.
     route("GET", "/settings", async () =>
       json(await readAutomationSettings(db)),
@@ -578,7 +652,9 @@ export function automationRoutes({
       publishAutomationChange()
       return json(settings)
     }),
-    route("GET", "/:id", async (context) => answer(db, await found(context))),
+    route("GET", "/:id", async (context) =>
+      answer(reads, await found(context)),
+    ),
     route("PATCH", "/:id", change),
     route("GET", "/:id/runs", async (context) => {
       const { id } = await found(context)

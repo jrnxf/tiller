@@ -61,14 +61,15 @@ test("an address that answers HTML gets one line that names it", async () => {
   const origin = `http://127.0.0.1:${html.port}`
   const client = createClient(origin)
   // A 200 read, a 200 change, a 404 read and a 200 stream.
+  // One at a time: a read that fails before its await is an unhandled error.
   const reads = [
-    client.get("/api/runs"),
-    client.send("POST", "/api/runs", {}),
-    client.get("/api/runs/1"),
-    client.stream("/api/stream", 0),
+    () => client.get("/api/runs"),
+    () => client.send("POST", "/api/runs", {}),
+    () => client.get("/api/runs/1"),
+    () => client.stream("/api/stream", 0),
   ]
   for (const read of reads) {
-    const error = await read.then(
+    const error = await read().then(
       () => null,
       (thrown: unknown) => thrown,
     )
