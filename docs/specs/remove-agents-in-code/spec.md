@@ -111,7 +111,7 @@ The plan of 2026-12-27 read the code again and found these:
 2. Host threads. `GET /v1/threads?host=include` lists each run chain of the agents in code as a thread with `runner: "host"` (hub copy spec 5.14, `platform/threads/host-summaries.ts`). `chat/client/threads/host.ts` writes their snooze, seen mark, title and settle to `/api/threads…`. They go with the run page (issues 12 and 13).
 3. The event triggers of automations read GitHub through the runner (`platform/automations/door.ts`, decision 0023). They do not use the relay. So the parked receive path has no user in sight (section 4, item 5).
 4. The old reminders are more than a wake: a table, three routes, a CLI command and a queue task, and the Schedule screen is their only list. The cut list marks their route and their command as "stays", because `platform/http/server.ts` and `platform/cli.ts` import them. Section 3, coupling 6, says that automations replace them. The owner has not said so ([issue 14](issues/14-the-old-reminders-go.md)).
-5. The hub carries no plan limits of a runner. After `/api/usage` goes, a browser or a phone with no runner has no usage to show ([issue 08](issues/08-usage-from-the-runner.md)).
+5. The hub carried no plan limits of a runner. The owner decided on 2026-12-27 to carry the usage of the Mac to the phone, so [issue 08](issues/08-usage-from-the-runner.md) adds them.
 6. The file store of the hub reads `config.sandbox.minFreeDiskGb`, so one sandbox key stays ([issue 16](issues/16-folders-keys-and-docs.md)).
 7. 13 of the 23 browser test files of `e2e/` open the run page, and one more starts a run to test the scroller. The browser tests of the thread view live in `desktop/e2e/` ([issue 12](issues/12-the-run-page-and-host-threads-go.md)).
 
@@ -174,7 +174,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 | 2 | [05](issues/05-receive-path-ends-in-one-function.md) | The receive path ends in one function | 500 | 01 | |
 | 2 | [06](issues/06-engine-routes-in-one-list.md) | The routes of the engine come as one list | 1,000 | 01 | config folder, hidden names |
 | 2 | [07](issues/07-service-starts-with-no-engine.md) | The service starts with no registry and no executor. Built in PR 1134 | built | 04, 05, 06 | config folder, hidden names |
-| 2 | [08](issues/08-usage-from-the-runner.md) | Usage and the quota bar read the runner | 400 | | |
+| 2 | [08](issues/08-usage-from-the-runner.md) | Usage and the quota bar read the runner. Built in PR @@PR | built | | |
 | 2 | [09](issues/09-repository-names-from-thread-copies.md) | Repository marks find their names in the thread copies | 250 | 01 | |
 | 2 | [10](issues/10-icon-lookup-through-the-runner.md) | The runner reads the icon of a repository | 700 | 09 | |
 | 3 | [11](issues/11-the-list-screens-go.md) | The list screens go, and old links get a page | 9,000 deleted | 02, 08 | hidden names |
@@ -222,12 +222,12 @@ Each step is in the issue after which, or before which, it is due.
 - The settings dialog (decision 0022, item 1). It is a build of its own.
 - Automations ([the automations spec](../automations/spec.md)). That build does not wait for this one.
 - A host runner that speaks the thread protocol (decision 0014, item 4).
-- Plan limits of each runner through the hub, so the phone shows usage ([issue 08](issues/08-usage-from-the-runner.md)).
+- A history of the plan usage. The hub keeps the last reading of each Mac only ([issue 08](issues/08-usage-from-the-runner.md)). The limits themselves are in scope: the owner decided on 2026-12-27, "Carry the usage of the Mac to the phone". So a browser and a phone on the hub show the plan usage of the Mac in the quota bar, in the line from 80% of the week and in the Usage section.
 - A second source of GitHub events through the relay (decision 0023, "What is open").
 
 ## 8. Open choices for the owner
 
 1. **The push of the old reminders.** Remove it with the wake, or keep it. The pick of the plan: remove it. After issue 11 no screen lists an old reminder, and a reminder of an automation sends the same push. No count of the pending rows on the host exists in this plan ([issue 14](issues/14-the-old-reminders-go.md)).
 2. **The text of the page for an old link.** The plan shows one "This page was removed" page for each old path. No data exists on what comparable products do ([issue 11](issues/11-the-list-screens-go.md)).
-3. **Usage on the phone.** After issue 08 a phone with no runner shows no usage. The pick of the plan: accept it for this build, and carry limits through the hub in a build of its own.
+3. **Usage on the phone.** Decided on 2026-12-27: "Carry the usage of the Mac to the phone" ([issue 08](issues/08-usage-from-the-runner.md)).
 4. **The files and the Podman data of the old runs on the host.** The plan leaves them, and issue 17 lists them for a delete by hand.

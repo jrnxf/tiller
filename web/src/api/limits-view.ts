@@ -238,7 +238,7 @@ export function quotaOfLimits(
     resets,
     age,
     label: `${provider} ${percent}% of week${age === null ? "" : `, ${age}`}`,
-    title: `${provider} weekly limit: ${percent}% used${age === null ? "" : ` ${age}`}. It resets ${resets}.`,
+    title: `${provider} weekly limit: ${percent}% used${age === null ? "" : `, read ${age}`}. It resets ${resets}.`,
   }
 }
 

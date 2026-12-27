@@ -63,7 +63,7 @@ The owner approved a full mock of the dialog on 2026-12-26. The picks:
 | Where work runs | Repositories | `repositories` | The table and the repository marks. Detail: a repository by `owner/name` | The screen Repositories, its settings page, and the group Repositories |
 | Where work runs | Providers | `providers` | The agents on this Mac | The group Providers |
 | Where work runs | Automations | `automations` | Empty in this build. Automations issue 19 fills it | New |
-| Account | Usage | `usage` | The plan windows and, with a hub, the usage of the hub | The screen Usage |
+| Account | Usage | `usage` | The plan windows of each provider | The screen Usage |
 | Account | Devices | `devices` | The paired devices, and Sign out in the browser | The groups Devices and This device |
 
 A section that has no content in a build (Shortcut in the browser, Devices with no hub) does not show in the list.

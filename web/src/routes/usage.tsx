@@ -44,7 +44,7 @@ const words = readsMacRunner
   : {
       label: "Plan limits",
       failed: "The hub did not give the limits. The app asks again soon.",
-      none: "No plan limits yet. A paired Mac sends them after its first turn.",
+      none: "No current plan limits. A paired Mac sends them after its next turn.",
     }
 
 /**

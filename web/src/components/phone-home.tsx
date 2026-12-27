@@ -75,12 +75,15 @@ function UsageLine() {
       type="button"
       data-slot="phone-usage"
       onClick={() => settings.open("usage")}
-      className="mt-1 flex h-9 shrink-0 items-center gap-2 rounded-lg bg-attn-soft px-3 text-left text-sm text-attn outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="mt-1 flex min-h-9 shrink-0 items-center gap-2 rounded-lg bg-attn-soft px-3 py-2 text-left text-sm text-attn outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <GaugeIcon aria-hidden className="size-4 shrink-0" />
-      <span className="min-w-0 truncate num">
-        <b className="font-semibold">{quota.provider} week</b> · {quota.percent}
-        % used{quota.age !== null && ` ${quota.age}`} · resets {quota.resets}
+      <span className="min-w-0 num">
+        <b className="font-semibold">{quota.provider} week</b>
+        {` · ${quota.percent}% used`}
+        {quota.age !== null && `, ${quota.age}`}
+        {" · "}
+        <span className="whitespace-nowrap">resets {quota.resets}</span>
       </span>
     </button>
   )

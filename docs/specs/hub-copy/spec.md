@@ -360,7 +360,7 @@ The hub pushes for runner threads with the Web Push of today. The push of host r
 | Machines: each runner, its version, line open, last heard | `GET /v1/runners` |
 | Machines: live turns, CPU, memory, disk of a Mac | The last `machine` frame of the runner (section 5.13) |
 | Machines: "2 messages wait" | The count of `waiting` rows of the runner |
-| The usage line and Usage | The host API, as today |
+| The usage line, the quota bar and Usage | `limits` of the last `machine` frame of each runner (protocol section 5.30) |
 
 `GET /v1/runners` gives each runner: `id`, `name`, `version`, `open`, `heardAt`, `removed`, `threads` (the count of copies), `waiting`, and `machine` or null.
 
@@ -370,7 +370,7 @@ The wire is frozen (decision 0014, item 5). Each item below is an optional field
 
 1. `hello.versions: { min, max }` (section 5.4).
 2. `owner.name` on the state and the summary of the hub (section 5.12).
-3. A `machine` frame, runner to hub, each 60s: `{ turns, cpu, memory: { used, total }, disk: { free } }`. The hub keeps the last one.
+3. A `machine` frame, runner to hub, each 60s: `{ turns, cpu, memory: { used, total }, disk: { free } }`. The hub keeps the last one. `limits` came later (protocol section 5.30).
 4. `from` on a command and on `user.message` (section 6.1.4).
 5. The close codes of section 5.2, and the codes `runner_removed` and `file_pending`.
 6. `hello.features` (section 5.4).

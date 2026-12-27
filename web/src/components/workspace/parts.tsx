@@ -84,8 +84,8 @@ export function useQuota(): Quota | null {
 /**
  * The bar and "41%" of the quota, beside Settings in the sidebar foot and in
  * the phone bottom bar. The foot has no room for the provider and the week,
- * so they are in the title. A number that is not live has a pale bar and its
- * age: "41% · 3h ago".
+ * so they are in the title. A number that is not live shows its age in place
+ * of the bar: "41% · 3h ago".
  */
 export function QuotaMeta({ quota }: { quota: Quota }) {
   return (
@@ -94,23 +94,24 @@ export function QuotaMeta({ quota }: { quota: Quota }) {
       title={quota.title}
       className="flex shrink-0 items-center gap-1.5 meta-size whitespace-nowrap text-muted-foreground num"
     >
-      <span
-        aria-hidden
-        className="relative h-1 w-8 overflow-hidden rounded-full bg-fg7"
-      >
+      {quota.age === null && (
         <span
-          className={cn(
-            "absolute inset-y-0 left-0 w-(--quota) rounded-full",
-            quota.atCeiling ? "bg-attn" : "bg-muted-foreground",
-            quota.age !== null && "opacity-50",
-          )}
-          style={
-            {
-              "--quota": `${Math.min(100, quota.percent)}%`,
-            } as React.CSSProperties
-          }
-        />
-      </span>
+          aria-hidden
+          className="relative h-1 w-8 overflow-hidden rounded-full bg-fg7"
+        >
+          <span
+            className={cn(
+              "absolute inset-y-0 left-0 w-(--quota) rounded-full",
+              quota.atCeiling ? "bg-attn" : "bg-muted-foreground",
+            )}
+            style={
+              {
+                "--quota": `${Math.min(100, quota.percent)}%`,
+              } as React.CSSProperties
+            }
+          />
+        </span>
+      )}
       {quota.percent}%{quota.age !== null && ` · ${quota.age}`}
     </span>
   )
