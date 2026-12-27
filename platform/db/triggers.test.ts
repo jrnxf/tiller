@@ -16,6 +16,7 @@ import {
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
+import { insertHookRun } from "@/tests/support/hook-receiver"
 
 let postgres: TestPostgres
 let db: Db
@@ -123,10 +124,7 @@ describe("the claim of a webhook delivery", () => {
   test("a delivery whose run exists is not taken over and gives its run", async () => {
     const agent = unique("hook-agent")
     await claimDelivery(db, agent, "d1")
-    const run = await newRun(agent, {
-      kind: "webhook",
-      detail: { deliveryId: "d1" },
-    })
+    const run = await insertHookRun(db, agent, "d1")
     // The write of the run id failed, so the claim has no run id.
     await takeOver("webhook_deliveries")
     expect(await claimDelivery(db, agent, "d1")).toEqual({
@@ -138,10 +136,7 @@ describe("the claim of a webhook delivery", () => {
   test("the run of a claim cannot be deleted", async () => {
     const agent = unique("hook-agent")
     await claimDelivery(db, agent, "d1")
-    const run = await newRun(agent, {
-      kind: "webhook",
-      detail: { deliveryId: "d1" },
-    })
+    const run = await insertHookRun(db, agent, "d1")
     await setDeliveryRun(db, agent, "d1", run.id)
     await expect(
       db.query("DELETE FROM runs WHERE id = $1", [run.id]),
