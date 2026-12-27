@@ -21,12 +21,19 @@ export const LEAST_SIZE = { width: 960, height: 600 } as const
 // the center line of that row.
 export const TRAFFIC_LIGHTS = { x: 16, y: 20 } as const
 
-/** The last size and place of the window, or null. */
-export function readBounds(dataDir: string): Rectangle | null {
+/**
+ * The size and place of the window while it is not maximized, and whether it
+ * was maximized. A maximized window needs both: macOS goes back to the
+ * smaller size when the user ends the maximize.
+ */
+type Place = Rectangle & { maximized: boolean }
+
+/** The last place of the window, or null. */
+function readPlace(dataDir: string): Place | null {
   try {
     const held = JSON.parse(
       readFileSync(join(dataDir, FILE), "utf8"),
-    ) as Partial<Rectangle>
+    ) as Partial<Place>
     const { x, y, width, height } = held
     if (
       typeof x !== "number" ||
@@ -36,15 +43,15 @@ export function readBounds(dataDir: string): Rectangle | null {
     ) {
       return null
     }
-    return { x, y, width, height }
+    return { x, y, width, height, maximized: held.maximized === true }
   } catch {
     return null
   }
 }
 
-function writeBounds(dataDir: string, bounds: Rectangle): void {
+function writePlace(dataDir: string, place: Place): void {
   try {
-    writeFileSync(join(dataDir, FILE), JSON.stringify(bounds))
+    writeFileSync(join(dataDir, FILE), JSON.stringify(place))
   } catch (error) {
     console.warn(`[window] could not keep the place: ${String(error)}`)
   }
@@ -109,16 +116,26 @@ export function createWindow(options: {
   hidden: boolean
   isQuitting: () => boolean
 }): BrowserWindow {
+  const place = readPlace(options.dataDir)
   const window = new BrowserWindow(
     windowOptions({
       background: options.background,
       preload: options.preload,
-      bounds: readBounds(options.dataDir),
+      bounds: place,
     }),
   )
-  if (!options.hidden) window.once("ready-to-show", () => window.show())
+  if (!options.hidden) {
+    window.once("ready-to-show", () => {
+      // A maximize shows the window too, so it waits for the first paint.
+      if (place?.maximized === true) window.maximize()
+      window.show()
+    })
+  }
   window.on("close", (event) => {
-    writeBounds(options.dataDir, window.getNormalBounds())
+    writePlace(options.dataDir, {
+      ...window.getNormalBounds(),
+      maximized: window.isMaximized(),
+    })
     if (options.isQuitting()) return
     event.preventDefault()
     window.hide()
