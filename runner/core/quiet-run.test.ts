@@ -1,0 +1,173 @@
+// A quiet run on the runner (automations spec 5.7): the real core and tool
+// server, with a fake driver. The calls speak HTTP, as the agent does.
+import {
+  type AutomationFrom,
+  type Command,
+  type ThreadSummary,
+} from "@jrnxf/tiller/chat/protocol"
+import { afterEach, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { makeFakeDriver, stoppedResult, type FakeDriver } from "../drivers/fake"
+import { makeTokenRegistry } from "../mcp/registry"
+import { startToolServer } from "../mcp/server"
+import { threadTools } from "../tools"
+import { startRunner } from "./core"
+
+import type { ToolServerAccess } from "../queue/types"
+
+const cleanups: (() => Promise<void> | void)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).toReversed()) await cleanup()
+})
+
+const automation: AutomationFrom = {
+  kind: "automation",
+  automation: crypto.randomUUID(),
+  name: "Watch the deploy",
+  run: crypto.randomUUID(),
+  quiet: true,
+}
+
+async function waitFor(check: () => boolean, what: string) {
+  const deadline = Date.now() + 10_000
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`Timed out: ${what}`)
+    await Bun.sleep(2)
+  }
+}
+
+/** One thread of a runner. Each turn stands still until `finish`. */
+function setUp() {
+  const folder = mkdtempSync(join(tmpdir(), "quiet-run-"))
+  cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+  const server = startToolServer({
+    registry: makeTokenRegistry(),
+    tools: threadTools,
+    paired: () => true,
+    log() {},
+  })
+  let driver: FakeDriver | undefined
+  let access: ToolServerAccess | undefined
+  const runner = startRunner({
+    folder,
+    keepAwake: { setTurns() {}, stop() {} },
+    makeDriver({ thread: name, sink, automation: startedBy }) {
+      access = server.access(name, startedBy)
+      driver = makeFakeDriver({
+        sink,
+        script: () => ({
+          steps: [{ kind: "hold" }],
+          result: { ...stoppedResult, status: "success", subtype: "success" },
+        }),
+      })
+      return driver
+    },
+  })
+  server.bind(runner)
+  cleanups.push(async () => {
+    await server.stop()
+    await runner.stop()
+  })
+  const thread = crypto.randomUUID()
+  let made = false
+
+  return {
+    /** Starts a turn of the automation, or of the owner with null. */
+    async start(from: AutomationFrom | null) {
+      const message = { id: crypto.randomUUID(), text: "Watch the deploy." }
+      const own = {
+        id: crypto.randomUUID(),
+        thread,
+        ...(from === null ? {} : { from }),
+      }
+      const command: Command = made
+        ? { ...own, type: "message.send", draft: message, how: "auto" }
+        : {
+            ...own,
+            type: "thread.create",
+            runner: runner.id,
+            place: {},
+            provider: "claude",
+            model: "claude-haiku-5-5",
+            permissionMode: "default",
+            message,
+          }
+      made = true
+      expect((await runner.command(command)).state).toBe("accepted")
+      await waitFor(() => runner.caller(thread) !== null, "the turn runs")
+      await driver?.held()
+    },
+    /** The URL of the server of the automation tools, when the turn has it. */
+    tools: () => access?.urls.run,
+    /** The agent says that it has nothing to report. */
+    async quiet(reason: string) {
+      const url = access?.urls.run
+      if (url === undefined) throw new Error("The turn has no quiet tool.")
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${access?.token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "quiet", arguments: { reason } },
+        }),
+      })
+      const { result } = (await response.json()) as {
+        result: { isError?: boolean }
+      }
+      expect(result.isError ?? false).toBe(false)
+    },
+    /** Ends the turn, and gives the summary after it. */
+    async finish(): Promise<ThreadSummary> {
+      driver?.release()
+      await waitFor(() => runner.caller(thread) === null, "the turn ends")
+      const summary = runner.thread(thread)
+      if (summary === null) throw new Error("The thread is gone.")
+      return summary
+    },
+  }
+}
+
+const unread = ({ seq, seenSeq = 0 }: ThreadSummary) => seq > seenSeq
+
+test("a quiet run marks its thread unread", async () => {
+  const s = setUp()
+  await s.start(automation)
+  await s.quiet("No deploy since the last run.")
+  const summary = await s.finish()
+  expect(unread(summary)).toBe(false)
+  expect(summary.lastResult?.quiet).toBe(true)
+
+  // The next run found something, and says so.
+  await s.start(automation)
+  const loud = await s.finish()
+  expect(unread(loud)).toBe(true)
+  expect(loud.lastResult?.quiet).toBeUndefined()
+
+  // Bug: a quiet run hides the report of the run before it.
+  await s.start(automation)
+  await s.quiet("Nothing new.")
+  expect(unread(await s.finish())).toBe(true)
+})
+
+test("a thread of the owner gets the quiet tool", async () => {
+  const s = setUp()
+  await s.start(automation)
+  expect(s.tools()).toEndWith("?tools=note,quiet")
+  await s.finish()
+  // Each automation may leave a note. Another list is another set of tools,
+  // so the driver changes the ones that the session has.
+  await s.start({ ...automation, quiet: false })
+  expect(s.tools()).toEndWith("?tools=note")
+  await s.finish()
+  await s.start(null)
+  expect(s.tools()).toBeUndefined()
+})

@@ -10,6 +10,8 @@ Status: built in PR 1068. Changed from the plan:
 - A fire can be the first to see that the run before it ended. It reads the automation again after that check, so its message holds the note.
 - The route `DELETE /v1/automations/:id/note` was there from the API (issue 03). It now also keeps the time of the clear. A runner can clear the note of its own automation only.
 - A command that waits for its Mac holds the note of its due time. A clear after that does not reach it.
+- A Codex process with a command in the background, and each ACP process, keeps the tools that it started with (issue 07). The tool `note` can be missing there. The run then ends as normal with no note, and the note before it stays.
+- A run can leave a note and then call `quiet`. The hub stores the note, and the run is quiet. A run of an automation that is not quiet gets only `note`.
 - An older runner has no such tool, so its runs leave no note, and they still read one. No new name in `RUNNER_FEATURES`: no command, frame or field of the hub is new. An older hub keeps the entry and skips it.
 - The thread view shows only the tool step. The note itself is for the detail view (issue 14).
 

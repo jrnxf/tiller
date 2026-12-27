@@ -499,7 +499,7 @@ The menus are web menus (Base UI `Menu`) inside the window, except the app menu 
 ### 5.18 Desktop notifications
 
 - An alert shows when a thread starts to need you (section 5.10): an approval or a failure. A question from the agent joins them when the drivers spec adds it (section 5.24). The alert does not show when the window has focus and that thread is open.
-- An alert shows when a turn ends (the state name goes from `running` to `idle` or `failed`) only when the app is not in front. A turn that ends in `failed` and starts to need you gives the needs-you alert only, so one change gives one alert. Codex has the same choice (never, in the background, always), and ChatGPT alerts in the background. The owner picked these defaults on 2026-12-20 (section 7).
+- An alert shows when a turn ends (the state name goes from `running` to `idle` or `failed`) only when the app is not in front. A turn that ends in `failed` and starts to need you gives the needs-you alert only, so one change gives one alert. Codex has the same choice (never, in the background, always), and ChatGPT alerts in the background. The owner picked these defaults on 2026-12-20 (section 7). A quiet run gives no alert (automations spec 5.7).
 - The alert text: the title of the thread, then one line ("Wants to push to main", "Failed", "Done").
 - A click on an alert opens the window on that thread.
 - The Dock badge is the needs-you count. No badge at 0.

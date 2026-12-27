@@ -57,7 +57,7 @@ export type AutomationRunBy = "trigger" | "owner"
 
 export type AutomationRunRow = typeof automationRuns.$inferSelect
 
-type Outcome = "ran" | "failed" | "skipped" | "missed" | "waits"
+type Outcome = "ran" | "quiet" | "failed" | "skipped" | "missed" | "waits"
 
 /** The payload of the job of a "Run now". */
 export type RunNowJob = {
@@ -439,7 +439,9 @@ export async function setRunAskIn(
 export type RunEnd = {
   /** The cause of a failure, or null for a run that did its work. */
   failed: string | null
-  /** The start of its answer or its error. */
+  /** It had nothing to report (automations spec 5.7). */
+  quiet?: boolean
+  /** The start of its answer or its error, or why it was quiet. */
   detail: string | undefined
   waitedMs: number | null
 }
@@ -451,7 +453,8 @@ export async function endRunIn(
   end: RunEnd,
   at: Date,
 ): Promise<void> {
-  const outcome: Outcome = end.failed === null ? "ran" : "failed"
+  const outcome: Outcome =
+    end.failed !== null ? "failed" : end.quiet === true ? "quiet" : "ran"
   await run(
     tx
       .update(automationRuns)

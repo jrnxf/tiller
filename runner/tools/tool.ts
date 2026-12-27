@@ -7,6 +7,7 @@ import type {
   AutomationFrom,
   AutomationLinkEvent,
   AutomationNoteEvent,
+  AutomationQuietEvent,
   ChatShowEvent,
   Command,
   Entry,
@@ -49,9 +50,10 @@ export type ToolServerName = (typeof TOOL_SERVERS)[number]
  * The servers that the agent of a thread gets now, each with its URL. The
  * `automations` server is one of them only while the runner is paired with a
  * hub (automations spec 5.12), and `run` only in a turn of an automation. An
- * agent lists its tools at the start of its session, so a driver compares
- * this list at each turn with the one that its session started with. The URL
- * of `run` names its tools, so two turns with other tools differ too.
+ * agent lists its tools at the start of its session, so the Claude Code and
+ * Codex drivers compare this list at each turn with the one that the session
+ * started with. An ACP agent keeps the list of its live process. The URL of
+ * `run` names its tools, so two turns with other tools differ too.
  */
 export function servedTools({
   urls,
@@ -221,10 +223,19 @@ export type ToolRunner = {
    * Writes the `automation.note` entry of a run (automations spec 5.8).
    * False when the run ended or the thread is gone.
    */
-  recordNote(
+  note(
     thread: string,
     turn: string,
     event: AutomationNoteEvent,
+  ): Promise<boolean>
+  /**
+   * Writes the `automation.quiet` entry of a call in its turn. False when
+   * the turn ended or the thread is gone.
+   */
+  quiet(
+    thread: string,
+    turn: string,
+    event: AutomationQuietEvent,
   ): Promise<boolean>
   /** The folders of the Mac that the runner knows. */
   repositories: Pick<Repositories, "list" | "trusted">

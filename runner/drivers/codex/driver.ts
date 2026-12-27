@@ -63,6 +63,7 @@ import {
   threadOpened,
   turnNotice,
   turnStarted,
+  itemNotice,
 } from "./schema"
 
 import type {
@@ -179,6 +180,8 @@ type Proc = {
   threadId: string | null
   /** The tool servers that Codex got as it opened the thread (`servedKey`). */
   served: string
+  /** The commands that run, by item id. One can outlive its turn. */
+  commands: Set<string>
   model: string
   /** The settings that Codex holds for the thread. */
   applied: CodexOptions
@@ -952,6 +955,16 @@ export function makeCodexDriver(
     return true
   }
 
+  // A command in the background has no `item/completed` when its turn ends
+  // (measured on Codex CLI 0.180.0).
+  function noteCommand(p: Proc, method: string, params: unknown) {
+    if (method !== "item/started" && method !== "item/completed") return
+    const one = itemNotice.safeParse(params)
+    if (!one.success || one.data.item.type !== "commandExecution") return
+    if (method === "item/started") p.commands.add(one.data.item.id)
+    else p.commands.delete(one.data.item.id)
+  }
+
   function handle(
     p: Proc,
     message: { method: string; id?: string | number; params?: unknown },
@@ -959,6 +972,7 @@ export function makeCodexDriver(
     const { method, id, params } = message
     if (id !== undefined) return request(p, method, id, params)
     if (quiet.has(method)) return true
+    noteCommand(p, method, params)
     const turn = turnOn(p)
     const isTurn = method === "turn/started" || method === "turn/completed"
     if (isTurn || turnMethods.has(method)) {
@@ -1078,6 +1092,7 @@ export function makeCodexDriver(
       since: Date.now(),
       threadId: null,
       served: servedKey(config.threadTools),
+      commands: new Set(),
       model: "",
       applied: { ...turn.options },
       owner: turn.id,
@@ -1147,10 +1162,11 @@ export function makeCodexDriver(
 
   // Codex takes its tool servers only as it opens a thread, so a turn with
   // other tools goes on in the same thread in a new process (automations
-  // spec 5.7).
+  // spec 5.7). A command in the background would end with the process, so
+  // then the old tools stay: the tool server refuses a call of a wrong turn.
   async function leaveOldTools() {
     const p = proc
-    if (p === null || p.gone) return
+    if (p === null || p.gone || p.commands.size > 0) return
     if (p.served === servedKey(config.threadTools)) return
     await p.rpc.close()
     await p.handled

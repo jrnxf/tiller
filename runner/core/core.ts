@@ -55,6 +55,7 @@ import { makeThreadList, type ListFollow } from "./list"
 import { ownerGit } from "./owner-git"
 
 import type {
+  AutomationQuietEvent,
   ArchivedFilter,
   Command,
   Entry,
@@ -306,7 +307,13 @@ export type Runner = {
   /** The automations for their tools, or null with no hub client. */
   readonly automations: AutomationAccess | null
   /** Writes the note of a run for the next one (automations spec 5.8). */
-  readonly recordNote: ToolRunner["recordNote"]
+  readonly note: ToolRunner["note"]
+  /** Writes that a run of an automation found nothing (spec 5.7). */
+  quiet(
+    thread: string,
+    turn: string,
+    event: AutomationQuietEvent,
+  ): Promise<boolean>
   /** The attachment store: the bytes and their rows (runner spec 5.9). */
   readonly attachments: AttachmentStore
   /** The ACP agents of the owner, and their commands (spec 5.10). */
@@ -1326,10 +1333,15 @@ export function startRunner(options: RunnerOptions): Runner {
     repositories,
     shows,
     automations,
-    async recordNote(thread, turn, event) {
+    async note(thread, turn, event) {
       const host = hosts.get(thread)
       if (host === undefined || host.closed || host.deleting) return false
       return host.note(turn, event)
+    },
+    async quiet(thread, turn, event) {
+      const host = hosts.get(thread)
+      if (host === undefined || host.closed || host.deleting) return false
+      return host.quiet(turn, event).catch(() => false)
     },
     attachments,
     acpAgents,

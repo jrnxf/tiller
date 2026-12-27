@@ -23,6 +23,7 @@ import {
   type AutomationFrom,
   type AutomationLinkEvent,
   type AutomationNoteEvent,
+  type AutomationQuietEvent,
   type ChatShowEvent,
   type GitDraft,
   type Command,
@@ -60,6 +61,7 @@ import {
   WORKTREE_FAILED,
   emptySummaryFold,
   firstLine,
+  foldQuiet,
   isAutomationFrom,
   isDeviceFrom,
   lastTurnFailed,
@@ -67,6 +69,7 @@ import {
   notesProblem,
   questionItemsSchema,
   raiseSeen,
+  seenOfQuiet,
   summaryFacts,
   type SummaryFacts,
   type SummaryFold,
@@ -344,6 +347,11 @@ export type ThreadHost = {
    */
   note(turn: string, event: AutomationNoteEvent): Promise<boolean>
   /**
+   * Writes the `automation.quiet` entry of a tool call in its turn
+   * (automations spec 5.7). False when that turn no longer runs.
+   */
+  quiet(turn: string, event: AutomationQuietEvent): Promise<boolean>
+  /**
    * The words of the owner that the newest turn works on, or null when
    * something else started it. A turn with no message of its own, such as a
    * resumed turn or the turn of a task that ended, goes on with the message
@@ -523,17 +531,25 @@ export type ThreadFacts = {
   stateSince: number
 } & SummaryFacts
 
+/** The entry is a message of the owner: no `from`, or that of a device. */
+function isOwnerMessage(entry: Entry): boolean {
+  const event = entry.event as { type: string; from?: MessageFrom }
+  if (event.type !== "user.message") return false
+  return event.from === undefined || isDeviceFrom(event.from)
+}
+
 /**
- * The `seq` of the last message of the owner in a step: no `from`, or the
- * `from` of a device (protocol 5.16). The owner wrote it, so it is not new.
- * 0 when the step holds none.
+ * The seen mark after the entries of a step (protocol 5.16). The owner wrote
+ * their own message, so it is not new. The end of a quiet run is no news
+ * (automations spec 5.7).
  */
-function ownerSeen(staged: readonly Entry[]): number {
-  let seen = 0
+function seenAfter(facts: Facts, staged: readonly Entry[]): number {
+  let seen = facts.seenSeq
+  let quiet = facts.summary.quiet
   for (const entry of staged) {
-    const event = entry.event as { type: string; from?: MessageFrom }
-    if (event.type !== "user.message") continue
-    if (event.from === undefined || isDeviceFrom(event.from)) seen = entry.seq
+    quiet = foldQuiet(quiet, entry)
+    if (isOwnerMessage(entry)) seen = Math.max(seen, entry.seq)
+    seen = seenOfQuiet(quiet, seen, entry.seq)
   }
   return seen
 }
@@ -2480,8 +2496,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     staged: readonly Entry[],
     after: readonly HostFrame[] = [],
   ) {
-    const own = ownerSeen(staged)
-    const seen = own > facts.seenSeq ? own : undefined
+    const next = seenAfter(facts, staged)
+    const seen = next > facts.seenSeq ? next : undefined
     try {
       store.lane(thread).commit(seen === undefined ? step : { ...step, seen })
     } catch (error) {
@@ -3989,6 +4005,12 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       serial(async () => {
         if (queueState.turn !== turn || !turnIsLive(turn)) return false
         if (facts.runTurn !== turn) return false
+        commit({}, [append(turn, event)])
+        return true
+      }),
+    quiet: (turn, event) =>
+      serial(async () => {
+        if (!turnIsLive(turn) || queueState.turn !== turn) return false
         commit({}, [append(turn, event)])
         return true
       }),

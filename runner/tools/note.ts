@@ -37,7 +37,7 @@ export const runNote = defineTool({
     }
     const written =
       !signal.aborted &&
-      (await runner.recordNote(thread, turn, {
+      (await runner.note(thread, turn, {
         type: "automation.note",
         automation: automation.automation,
         text,

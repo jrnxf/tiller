@@ -1424,6 +1424,22 @@ export const automationNoteEventSchema = z.looseObject({
 })
 export type AutomationNoteEvent = z.infer<typeof automationNoteEventSchema>
 
+/** The most characters of the reason of a quiet run. */
+export const QUIET_REASON_MAX = 200
+
+/**
+ * The agent of an automation called `quiet`: it has nothing to report
+ * (automations spec 5.7). The runner writes it in the turn of the call. The
+ * run is quiet only when it also ends well and asks nothing (`foldQuiet`).
+ */
+export const automationQuietEventSchema = z.looseObject({
+  type: z.literal("automation.quiet"),
+  /** The id of the automation. */
+  automation: z.string(),
+  reason: z.string(),
+})
+export type AutomationQuietEvent = z.infer<typeof automationQuietEventSchema>
+
 export type ThreadEvent =
   | ThreadStartEvent
   | ThreadUpdateEvent
@@ -1435,6 +1451,7 @@ export type ThreadEvent =
   | ReminderEvent
   | AutomationLinkEvent
   | AutomationNoteEvent
+  | AutomationQuietEvent
 
 // --- The run stream (stream.ts) ---------------------------------------------
 
@@ -1552,6 +1569,7 @@ const knownEventSchemas = new Map<string, z.ZodType>([
   ["reminder", reminderEventSchema],
   ["automation.link", automationLinkEventSchema],
   ["automation.note", automationNoteEventSchema],
+  ["automation.quiet", automationQuietEventSchema],
 ])
 
 const typedSchema = z.looseObject({ type: z.string() })

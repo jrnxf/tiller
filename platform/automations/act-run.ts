@@ -87,15 +87,21 @@ export const actRun: AutomationAct = async (tx, fire) => {
     return { kind: "refused", code: error.code, message: error.message }
   }
 
+  const host = await readRunnerIn(tx, runner)
+  // An older runner has no `quiet` tool to serve. Its runs all have news.
+  const quiet =
+    automation.quiet === true &&
+    host?.features.includes(RUNNER_FEATURES.automationQuiet) === true
   const from: AutomationFrom = {
     kind: "automation",
     automation: automation.id,
     name: automation.name,
     run,
+    ...(quiet ? { quiet } : {}),
   }
   const send = (command: Command) =>
     storeFromServiceIn(tx, { command, runner, from, at: now.getTime() })
-  const message = { id: randomUUID(), text: firstMessageOf(automation) }
+  const message = { id: randomUUID(), text: firstMessageOf(automation, quiet) }
   const options: TurnOptions = {
     model,
     ...(automation.effort === null ? {} : { effort: automation.effort }),
@@ -128,7 +134,6 @@ export const actRun: AutomationAct = async (tx, fire) => {
   // the runs before it, or run in the mode of the thread, which can be wider
   // than the mode of the automation.
   const thread = summary.id
-  const host = await readRunnerIn(tx, runner)
   if (host?.features.includes(RUNNER_FEATURES.turnSetup) !== true) {
     return {
       kind: "refused",

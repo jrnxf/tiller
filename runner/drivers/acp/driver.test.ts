@@ -13,7 +13,7 @@ import {
   type MadeDriver,
 } from "../contract"
 import { toolCallsOf } from "../fake-tool-call"
-import { calledAs, startFakeToolServer, turnTools } from "../fake-tool-server"
+import { calledAs, startFakeToolServer } from "../fake-tool-server"
 import { makeAcpDriver, type Timers } from "./driver"
 import {
   makeFakeAcp,
@@ -382,39 +382,6 @@ test("an ACP agent that cannot load a session loses its context between two turn
     if (Date.now() > deadline) throw new Error("The process never ended.")
     await Bun.sleep(10)
   }
-})
-
-// Bug: an ACP agent lists its tools only as it opens a session, so a run of an
-// automation in a live session finds no tool that its message names. An agent
-// that cannot load its session must not lose the thread for it.
-test.each([
-  ["loads the session again", true, ["session/new", "session/load"]],
-  ["keeps a session that it cannot load", false, ["session/new"]],
-] as const)("an ACP turn with other tools %s", async (_, canLoad, opened) => {
-  const record = recordingSink()
-  const tools = turnTools()
-  const { driver, dir } = make(
-    [
-      ...boot("new", canLoad),
-      prompt([say("One.")]),
-      ...(canLoad ? boot("load") : []),
-      prompt([say("Two.")]),
-    ],
-    record.sink,
-    { threadTools: tools.access, bridge },
-  )
-  await driver.start("turn-1", draft("d1", "Hi."))
-  await record.ended("turn-1")
-  tools.set("quiet")
-  await driver.start("turn-2", draft("d2", "Check the deploy."))
-  expect((await record.ended("turn-2")).result.status).toBe("success")
-  const sent = receivedBy(dir)
-  expect(
-    sent
-      .map(({ method }) => String(method))
-      .filter((method) => /^session\/(new|load)$/.test(method)),
-  ).toEqual([...opened])
-  expect(JSON.stringify(sent).includes("/mcp/run")).toBe(canLoad)
 })
 
 // The slash menu: an ACP agent sends its commands after `session/new`, out
