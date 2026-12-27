@@ -179,7 +179,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 | 2 | [10](issues/10-icon-lookup-through-the-runner.md) | The runner reads the icon of a repository | 700 | 09 | |
 | 3 | [11](issues/11-the-list-screens-go.md) | The list screens go, and old links get a page. Built in PR 1139 | built | | |
 | 3 | [12](issues/12-the-run-page-and-host-threads-go.md) | The run page goes, and host threads leave the list. Built in PR 1140 | built | | |
-| 4 | [13](issues/13-the-engine-no-longer-starts.md) | The engine no longer starts | 1,200 deleted | 03 to 12 | config folder, hidden names |
+| 4 | [13](issues/13-the-engine-no-longer-starts.md) | The engine no longer starts. Built in PR 1141 | built | | |
 | 4 | [14](issues/14-the-old-reminders-go.md) | The old reminders go | 2,500 deleted | 13, the owner's pick | |
 | 5 | [15](issues/15-delete-the-engine-files.md) | Delete the files of the engine | 67,000 deleted | 13, and 14 or its files stay out | config folder, hidden names |
 | 5 | [16](issues/16-folders-keys-and-docs.md) | The folders, the keys and the docs | 3,000 deleted | 14, 15 | config folder, hidden names |
@@ -210,8 +210,9 @@ Each step is in the issue after which, or before which, it is due.
 |---|---|---|---|
 | Pause each schedule on the Schedule screen. The service takes a pause only from a signed-in device | Before the deploy of 0.1.0-pre.39, the first release after 0.1.0-pre.38: it removes that screen. A merge deploys nothing | [11](issues/11-the-list-screens-go.md) | None: the screen |
 | Read the Tickets and the Known issues screens one last time, if a row there matters. Their data stays until issue 17 | Before the deploy of 0.1.0-pre.39 | [11](issues/11-the-list-screens-go.md) | None: the screens |
-| Remove the subscriber for the agents from the webhook Worker that fans GitHub deliveries out, which lives outside this repository. A subscriber that fails marks each delivery as failed there. The owner allowed this step at once on 2026-12-26 | Before issue 13 merges, or today | [13](issues/13-the-engine-no-longer-starts.md) | None in this repository |
-| Look for a live run, and wait for it or cancel it | Before issue 13 merges | [13](issues/13-the-engine-no-longer-starts.md) | `tiller runs list --state running`, `tiller runs cancel <id>` |
+| Remove the subscriber for the agents from the webhook Worker that fans GitHub deliveries out, which lives outside this repository. A subscriber that fails marks each delivery as failed there. The owner allowed this step at once on 2026-12-26 | Before the deploy of 0.1.0-pre.39, or today. A merge deploys nothing | [13](issues/13-the-engine-no-longer-starts.md) | None in this repository |
+| Look for a live run, and wait for it or cancel it | Before the deploy of 0.1.0-pre.39 | [13](issues/13-the-engine-no-longer-starts.md) | `tiller runs list --state running`, `tiller runs cancel <id>` |
+| Take `tiller check`, `tiller sandbox ensure` and a probe of `GET /api/agents` out of the deploy tooling. The two commands exit with 1 from this version on | Before the deploy of 0.1.0-pre.39 | [13](issues/13-the-engine-no-longer-starts.md) | None in this repository |
 | Make each pending old reminder again on the Automations page | Before issue 14 merges | [14](issues/14-the-old-reminders-go.md) | `tiller reminders list` |
 | Point the parked receive path at the queue `tiller-relay`, which the relay writes to since its rename (PR 1054), and delete the queue with the old name. Keep the `tiller-relay` Worker and its queue | At any time. It matters only when a later build reads the relay again | [05](issues/05-receive-path-ends-in-one-function.md) | `bunx wrangler queues list`, set `CLOUDFLARE_RELAY_QUEUE_ID` in the deploy vault, deploy, `bunx wrangler queues delete <name>` |
 | Remove the unused keys from the deploy vault, and deploy | After issue 16 | [16](issues/16-folders-keys-and-docs.md) | The deploy command lives outside this repository |

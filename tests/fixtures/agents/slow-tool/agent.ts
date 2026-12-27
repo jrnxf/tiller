@@ -1,5 +1,6 @@
-import { defineAgent, defineTool, manual } from "@jrnxf/tiller/define"
 import { z } from "zod"
+
+import { defineAgent, defineTool, manual } from "@/platform/define"
 
 // An agent whose tool takes long. The fake runner runs no handler, so the
 // wait comes from the delay of the recording (tests/fixtures/sdk/echo-read

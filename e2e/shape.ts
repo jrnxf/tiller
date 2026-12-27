@@ -408,7 +408,6 @@ async function main(): Promise<number> {
   }
   const service = await startFakeService({
     port: 0,
-    agents: false,
     staticDir: devDist,
   })
   let browser: Browser | undefined

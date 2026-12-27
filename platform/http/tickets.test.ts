@@ -122,20 +122,20 @@ beforeAll(async () => {
     config,
     deps: {
       db,
-      engine: engineRoutes({
-        config,
-        registry,
-        db,
-        executor,
-        ticketReader: reader,
-        channel: {
-          name: "fake",
-          send: async (notification) => {
-            pushes.push(notification)
-          },
-        },
-      }),
     },
+    routes: engineRoutes({
+      config,
+      registry,
+      db,
+      executor,
+      ticketReader: reader,
+      channel: {
+        name: "fake",
+        send: async (notification) => {
+          pushes.push(notification)
+        },
+      },
+    }),
     staticDir: "/nonexistent",
     port: 0,
     hostname: "127.0.0.1",
@@ -349,11 +349,10 @@ test("the token cannot release a blocker on a cleared repository, and may still 
 })
 
 test("of all routes of the service, only the four of the spec take the token", async () => {
-  const routes = defaultRoutes(
-    { db, engine: engineRoutes({ config, registry, db, executor }) },
-    config,
-    { keepaliveMs: 1 },
-  )
+  const routes = [
+    ...engineRoutes({ config, registry, db, executor }),
+    ...defaultRoutes({ db }, config, { keepaliveMs: 1 }),
+  ]
   const taken: string[] = []
   for (const route of routes) {
     const path = route.path

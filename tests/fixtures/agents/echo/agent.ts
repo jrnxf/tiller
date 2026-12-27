@@ -1,5 +1,6 @@
-import { defineAgent, defineTool, manual } from "@jrnxf/tiller/define"
 import { z } from "zod"
+
+import { defineAgent, defineTool, manual } from "@/platform/define"
 
 // The fake runner plays tests/fixtures/sdk/echo-read.jsonl for this agent.
 // That recording calls demo.read_note one time and ends with a text answer.

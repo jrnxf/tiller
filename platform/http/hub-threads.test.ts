@@ -15,7 +15,6 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { createConnection, type Socket } from "node:net"
-import { join } from "node:path"
 
 import { copyEntries, copyGone, GONE_KEEP_MS } from "../db/copy"
 import { readLastChange } from "../db/copy-reads"
@@ -24,13 +23,9 @@ import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { connectFakeRunner, type FakeLineRunner } from "../hub/fake-runner"
 import { createLineServer, LINE_PATH } from "../hub/line"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
-import { engineRoutes } from "./engine-routes"
 import { COPY_STREAMS_MAX } from "./routes/threads"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -40,7 +35,6 @@ import { signIn, type SignedIn } from "@/tests/support/sign-in"
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let server: HttpServer
 let base: string
 let lineUrl: string
@@ -53,21 +47,11 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  const registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   server = startServer({
     config,
     deps: {
       db,
       line: createLineServer({ db, log: () => {} }),
-      engine: engineRoutes({ config, registry, db, executor }),
     },
     port: 0,
   })
@@ -77,7 +61,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })
@@ -900,14 +883,6 @@ test("a quiet stream ends past its age, and the reader goes on from its cursor",
     deps: {
       db,
       line: createLineServer({ db, log: () => {} }),
-      engine: engineRoutes({
-        config,
-        registry: await loadRegistry(
-          join(import.meta.dir, "../../tests/fixtures/agents"),
-        ),
-        db,
-        executor,
-      }),
       copyStreams: { keepaliveMs: 20, maxAgeMs: () => 0 },
     },
     port: 0,

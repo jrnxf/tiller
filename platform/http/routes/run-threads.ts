@@ -49,7 +49,12 @@ import {
   publishThreadChange,
   subscribeThreadChanges,
 } from "../../threads/changes"
-import { createHostFeed, readHostSummaries } from "../../threads/host-summaries"
+import {
+  createHostFeed,
+  readHostSummaries,
+  type HostFeed,
+  type HostProfileWait,
+} from "../../threads/host-summaries"
 import { TitleCallError, type Titler } from "../../threads/titles"
 import { parseBody, positiveInteger, readBody, uuidPattern } from "../request"
 import { HttpError, json, type Route } from "../router"
@@ -59,7 +64,6 @@ import type { Db } from "../../db/pool"
 import type { WaitingProfile } from "../../db/profile-heads"
 import type { TriggerKind } from "../../db/runs"
 import type { HandoffDefinition } from "../../define/agent"
-import type { HostFeed, HostProfileWait } from "../../hub/host-threads"
 import type { Registry } from "../../registry"
 import type { Executor } from "../../runs/executor"
 import type {

@@ -1,27 +1,16 @@
 // Checks the package as an installer gets it. It packs the app with
 // `bun pm pack` (which runs prepack: the declarations and the console build),
-// installs the tarball in a folder of its own, and runs the type check, the
-// tests and `tiller check` of a copy of each example with that install. No
-// example names the app, so this is also the check that an agents folder
-// works with no node_modules, by its path and by a link. Then it starts
-// `tiller dev` and loads the console and the fixture agents. A file that the
-// package leaves out, or a type that only resolves inside this repository,
-// fails here.
+// and installs the tarball in a folder of its own. There it checks the types
+// of the chat doors and loads them, then it starts `tiller dev` and reads the
+// console and the API. A file that the package leaves out, or a door that
+// only resolves inside this repository, fails here.
 //
 // Run it with `bun run pack:check`. It needs the network for `bun install`,
 // or a warm Bun cache, and Postgres 17 for `tiller dev` (on PATH or in
 // PG_BIN).
 
 import { $ } from "bun"
-import {
-  cp,
-  mkdir,
-  mkdtemp,
-  readdir,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, relative, resolve } from "node:path"
@@ -32,8 +21,7 @@ const root = resolve(import.meta.dir, "..")
 
 /**
  * The wait for new releases in the bunfig.toml of the repo, in seconds. The
- * example copies live outside the repo, so `bun install` there gets it as a
- * flag: a version published minutes ago can still answer 404 for its tarball.
+ * install lives outside the repo, so `bun add` there gets it as a flag: a version published minutes ago can still answer 404 for its tarball.
  */
 const bunfig = Bun.TOML.parse(
   await Bun.file(join(root, "bunfig.toml")).text(),
@@ -44,22 +32,12 @@ if (typeof releaseAge !== "number") {
 }
 const packageName = "@jrnxf/tiller"
 
-// Each example project, and the ids that `tiller check` prints for it.
-const examples = [
-  { name: "starter", ids: "hello" },
-  { name: "daily-digest", ids: "daily-digest" },
-] as const
-
-// Files of the app that a command reads at run time, not through an import.
-// The type check and the tests of the starter do not read them.
+// Files of the app that a command or an editor reads, not through an import.
 const runtimeFiles = [
   "web/dist/index.html",
-  "sandbox/Containerfile",
   "platform/db/migrations/0001_init.sql",
   "scripts/fake-service.ts",
-  "tests/fixtures/agents/echo/agent.ts",
-  "tests/fixtures/sdk/echo-read.jsonl",
-  "dist/types/platform/define/index.d.ts",
+  "dist/types/chat/protocol/index.d.ts",
 ]
 
 function fail(message: string): never {
@@ -144,12 +122,10 @@ try {
     tarball = join(packDir, name)
   })
 
-  // The app on its own, as an owner installs it. Its bin comes first on PATH,
-  // so the scripts of the examples run this `tiller`.
+  // The app on its own, as an owner installs it.
   const app = join(work, "app")
   const installed = join(app, "node_modules", packageName)
   const bin = join(app, "node_modules/.bin")
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` }
 
   await step("install", async () => {
     await mkdir(app)
@@ -159,57 +135,42 @@ try {
       .quiet()
   })
 
-  for (const example of examples) {
-    const project = join(work, example.name)
+  // The registry gives the chat parts to another app, and they import these.
+  await step("the chat doors check and load", async () => {
+    await writeFile(
+      join(app, "doors.ts"),
+      `import { formatDuration } from "${packageName}/chat/client"
+import { modelLabel } from "${packageName}/chat/client/providers"
+import { PROTOCOL_VERSION } from "${packageName}/chat/protocol"
+import { sniff } from "${packageName}/chat/server"
 
-    await step(`${example.name}: copy`, async () => {
-      await cp(join(root, "examples", example.name), project, {
-        recursive: true,
-        filter: (source) => !source.includes("node_modules"),
-      })
-    })
-
-    await step(`${example.name}: install`, async () => {
-      await $`bun install --minimum-release-age=${releaseAge}`
-        .cwd(project)
-        .quiet()
-    })
-
-    await step(`${example.name}: typecheck`, async () => {
-      await $`bun run typecheck`.cwd(project).env(env).quiet()
-    })
-
-    await step(`${example.name}: test`, async () => {
-      await $`bun run test`.cwd(project).env(env).quiet()
-    })
-
-    await step(`${example.name}: tiller check`, async () => {
-      const output = await $`bun run check`.cwd(project).env(env).text()
-      if (output.trim() !== example.ids) {
-        fail(
-          `tiller check printed ${JSON.stringify(output)}, not "${example.ids}"`,
-        )
-      }
-    })
-  }
-
-  await step("a linked config folder with no node_modules", async () => {
-    const home = join(work, "home")
-    const agents = join(work, "dotfiles/agents")
-    await cp(join(root, "examples/starter/agents"), agents, { recursive: true })
-    await mkdir(join(home, ".config/tiller"), { recursive: true })
-    await symlink(agents, join(home, ".config/tiller/agents"))
-    const owner = {
-      ...env,
-      HOME: home,
-      TILLER_AGENTS: "",
-      XDG_CONFIG_HOME: "",
-    }
-    const ids = await $`tiller check`.cwd(home).env(owner).text()
-    if (ids.trim() !== "hello") {
-      fail(`tiller check printed ${JSON.stringify(ids)}, not "hello"`)
-    }
-    await $`tiller test`.cwd(home).env(owner).quiet()
+const version: number = PROTOCOL_VERSION
+const words: string = formatDuration(version)
+for (const door of [modelLabel, sniff]) {
+  if (typeof door !== "function") throw new Error(words)
+}
+`,
+    )
+    await writeFile(
+      join(app, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          target: "ES2023",
+          lib: ["ES2023", "DOM", "DOM.Iterable"],
+          module: "Preserve",
+          moduleResolution: "bundler",
+          types: [],
+          strict: true,
+          skipLibCheck: true,
+          noEmit: true,
+        },
+        files: ["doors.ts"],
+      }),
+    )
+    await $`bun ${join(root, "node_modules/typescript/bin/tsc")} -p .`
+      .cwd(app)
+      .quiet()
+    await $`bun doors.ts`.cwd(app).quiet()
   })
 
   await step("files of the package", async () => {
@@ -234,8 +195,8 @@ try {
     if (testFiles.length > 0) {
       fail(`the package holds test files: ${testFiles.join(", ")}`)
     }
-    // zod is a peer dependency: an install has one copy, which the app shares
-    // with the agents (platform/agent-imports.ts).
+    // zod is a peer dependency: an app that takes the schemas of a chat door
+    // must share one copy with them.
     if (await exists(join(installed, "node_modules", "zod", "package.json"))) {
       fail("the package installed its own copy of zod")
     }
@@ -259,7 +220,7 @@ try {
     // between, so the stop signal reaches the service.
     const dev = Bun.spawn(["bun", join(bin, "tiller"), "dev"], {
       cwd: app,
-      env: { ...process.env, LISTEN_PORT: String(port), FAKE_DELAY_MS: "0" },
+      env: { ...process.env, LISTEN_PORT: String(port) },
       stdout: "pipe",
       stderr: "pipe",
     })
@@ -275,14 +236,9 @@ try {
       })
       const cookie = signIn.headers.get("set-cookie")?.split(";")[0]
       if (cookie === undefined) fail("tiller dev set no sign-in cookie")
-      const agents = await (
-        await waitFor(`${origin}/api/agents`, 5_000, dev, {
-          headers: { cookie },
-        })
-      ).text()
-      if (!agents.includes('"echo"')) {
-        fail("the fixture agents of tiller dev did not load")
-      }
+      await waitFor(`${origin}/api/machine`, 5_000, dev, {
+        headers: { cookie },
+      })
     } catch (error) {
       // SIGTERM, so the service stops its throwaway database too.
       dev.kill("SIGTERM")

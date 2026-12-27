@@ -8,7 +8,6 @@
 // recorded lines up to the repeat call, sends the call through the real
 // hook, and then plays the recorded tool result and the end of the run.
 
-import { defineAgent, manual as manualTrigger } from "@jrnxf/tiller/define"
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
   chmodSync,
@@ -49,6 +48,7 @@ import { ApprovalError, createApprovals, type Approvals } from "./approvals"
 import { createCanceller } from "./cancel"
 import { createSteerer } from "./steer"
 import { loadConfig } from "@/platform/config"
+import { defineAgent, manual as manualTrigger } from "@/platform/define"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -1271,8 +1271,8 @@ describe("POST /api/approvals/:id", () => {
       config,
       deps: {
         db,
-        engine: engineRoutes({ config, registry, db, executor: s.executor }),
       },
+      routes: engineRoutes({ config, registry, db, executor: s.executor }),
       staticDir: "/nonexistent",
       port: 0,
     })
@@ -1367,13 +1367,13 @@ describe("GET /api/approvals/:id/changes", () => {
       config,
       deps: {
         db,
-        engine: engineRoutes({
-          config,
-          registry,
-          db,
-          executor: setup([]).executor,
-        }),
       },
+      routes: engineRoutes({
+        config,
+        registry,
+        db,
+        executor: setup([]).executor,
+      }),
       staticDir: "/nonexistent",
       port: 0,
     })

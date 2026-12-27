@@ -1,8 +1,8 @@
 // A machine that is not the service host (the owner's laptop, a coding
 // session elsewhere) installs the agents command as a copy of the source with
 // no node_modules, and names the service with TILLER_URL. The bugs this
-// guards: an npm import in the path of a client command (`tiller runs`,
-// `tiller reminders`, `tiller tickets`) makes that install fail with "Cannot find package", or
+// guards: an npm import in the path of a client command
+// (`tiller reminders`) makes that install fail with "Cannot find package", or
 // the command ignores TILLER_URL and calls loopback, or it sends a token that
 // the route refuses (sign-in spec 5.13). A host command there
 // must say that it needs the service's own install, not crash on a package.
@@ -27,9 +27,8 @@ afterAll(() => {
   rmSync(copy, { recursive: true, force: true })
 })
 
-// Made-up tokens, in the shape that the config takes.
+// A made-up token, in the shape that the config takes.
 const runsToken = "0123456789abcdef".repeat(4)
-const ticketsToken = "fedcba9876543210".repeat(4)
 
 async function run(args: string[], url: string) {
   const child = Bun.spawn(["bun", "--no-install", "platform/cli.ts", ...args], {
@@ -39,7 +38,6 @@ async function run(args: string[], url: string) {
       HOME: process.env.HOME,
       TILLER_URL: url,
       RUNS_API_TOKEN: runsToken,
-      TICKETS_API_TOKEN: ticketsToken,
     },
     stdout: "pipe",
     stderr: "pipe",
@@ -67,25 +65,13 @@ test("the client commands work from a copy with no node_modules, at TILLER_URL",
   })
   const url = `http://127.0.0.1:${server.port}`
   try {
-    for (const args of [
-      ["runs", "list"],
-      ["reminders", "list"],
-      ["tickets", "list"],
-    ]) {
-      expect(await run(args, url)).toEqual({
-        args,
-        code: 1,
-        stderr: expect.stringContaining("The test service answered."),
-      })
-    }
-    // The ticket list route takes only the ticket token, and refuses the
-    // runs token (platform/http/guards.ts).
-    expect(paths).toEqual([
-      `/api/runs Bearer ${runsToken}`,
-      `/api/credentials Bearer ${runsToken}`,
-      `/api/reminders Bearer ${runsToken}`,
-      `/api/ticket-lists Bearer ${ticketsToken}`,
-    ])
+    const args = ["reminders", "list"]
+    expect(await run(args, url)).toEqual({
+      args,
+      code: 1,
+      stderr: expect.stringContaining("The test service answered."),
+    })
+    expect(paths).toEqual([`/api/reminders Bearer ${runsToken}`])
 
     expect(await run(["migrate"], url)).toEqual({
       args: ["migrate"],

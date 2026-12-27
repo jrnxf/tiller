@@ -4,10 +4,7 @@ import { runMigrations } from "graphile-worker"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { getReminder, reminderJobKey } from "../db/reminders"
-import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import { runRemindersCommand } from "./cli"
 import { loadConfig } from "@/platform/config"
 import {
@@ -15,24 +12,13 @@ import {
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import echo from "@/tests/fixtures/agents/echo/agent"
 
 import type { ReminderResponse } from "../http/api-types"
-import type { Registry } from "../registry"
-
-const registry: Registry = {
-  list: () => [echo],
-  agents: () => [echo],
-  get: (id) => (id === echo.id ? echo : undefined),
-  getAgent: (id) => (id === echo.id ? echo : undefined),
-  source: () => undefined,
-}
 
 // A made-up token, in the shape that the config takes.
 const runsToken = "0123456789abcdef".repeat(4)
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let server: HttpServer
 const zone = process.env.TZ
 
@@ -42,13 +28,6 @@ beforeAll(async () => {
   // The store adds a queue job with each reminder, so it needs the schema.
   await runMigrations({ connectionString: postgres.url })
   db = createDb(postgres.url)
-  executor = createExecutor({
-    db,
-    registry,
-    liveRunLimit: 1,
-    log: () => undefined,
-    runner: createFakeRunner({ recordings: () => ({ start: "echo-read" }) }),
-  })
   const config = loadConfig({
     DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
     PUBLIC_ORIGIN: "https://tiller.example.com",
@@ -59,7 +38,6 @@ beforeAll(async () => {
     deps: {
       db,
       channel: { name: "test", send: async () => undefined },
-      engine: engineRoutes({ config, registry, db, executor }),
     },
     staticDir: "/nonexistent",
     port: 0,
@@ -68,7 +46,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })

@@ -1,7 +1,7 @@
 // The 24h cards of the host (spec 7), under the Host card of the Machines
-// screen (desktop shell spec 5.13). Three hero cards hold
-// the values that limit how many agents can run (CPU, memory, live runs).
-// Four small cards hold the rest. Each of these cards has a 24 h sparkline.
+// screen (desktop shell spec 5.13). Two hero cards hold the CPU and the
+// memory. Three small cards hold the rest. Each of these cards has a 24 h
+// sparkline.
 // The Relay card under them shows the puller of the relay (M2 spec 5.2): the
 // one part of the event path that no other screen shows.
 import * as React from "react"
@@ -9,20 +9,16 @@ import * as React from "react"
 import {
   diskState,
   formatBytes,
-  sandboxCard,
-  sparkBars,
   sparkline,
   uptimeLine,
   uptimeWords,
 } from "@/api/machine-view"
-import { Meter } from "@/components/chat/meter"
 import { Badge } from "@/components/ui/badge"
 import { useNow } from "@/hooks/use-now"
 import { cn } from "@/lib/utils"
 
 import type {
   ApiMachineSample,
-  ApiSandboxes,
   ApiRelay,
   ApiRelayOutcome,
   MachineResponse,
@@ -31,19 +27,15 @@ import type {
 const WINDOW_MS = 24 * 3_600_000
 /** One sample comes each 5 minutes. A longer gap is a stop of the service. */
 const GAP_MS = 7.5 * 60_000
-/** The bars of a count: one for 30 minutes in a hero card, one for an hour. */
-const HERO_BARS = 48
-const SMALL_BARS = 24
 /** The points of a line: one for 15 minutes in a hero card, one for 30. */
 const HERO_POINTS = 96
 const SMALL_POINTS = 48
 
-// Three hero cards in a row, or one under the other. Four small cards in a
-// row, or two by two. A row never ends with one card alone: the Relay card
-// is two columns wide.
-export const heroGrid = "grid grid-cols-1 gap-3 @[40rem]/machine:grid-cols-3"
-export const smallGrid =
-  "mt-3 grid grid-cols-2 gap-3 @[40rem]/machine:grid-cols-4"
+// Two hero cards in a row, or one under the other. Three small cards in a
+// row, or two and one. No row has a hole: the last small card and the Relay
+// card take the rest of their row.
+const heroGrid = "grid grid-cols-1 gap-3 @[40rem]/machine:grid-cols-2"
+const smallGrid = "mt-3 grid grid-cols-2 gap-3 @[40rem]/machine:grid-cols-3"
 
 // The parts of the two cards. The skeleton of the screen uses them too, so
 // its cards have the size of the real ones.
@@ -63,21 +55,10 @@ export const machineCard = {
     "h-5 shrink-0 basis-full @[12.5rem]/card:ml-auto @[12.5rem]/card:w-18 @[12.5rem]/card:basis-auto",
 }
 
-// The parts of the Sandboxes card: two halves, side by side, or one under
-// the other in a narrow card. The skeleton uses them too.
-export const sandboxesCard = {
-  card: "@container/sandboxes col-span-2 rounded-xl border bg-card px-3.5 py-3",
-  halves: "grid grid-cols-1 gap-x-3.5 @md/sandboxes:grid-cols-2",
-  second:
-    "mt-2.5 border-t pt-1 @md/sandboxes:mt-0 @md/sandboxes:border-t-0 @md/sandboxes:border-l @md/sandboxes:pt-0 @md/sandboxes:pl-3.5",
-  // The meter has its own line in both halves, so the halves agree.
-  meter: "mt-1 mb-0.5 basis-full",
-}
-
-// The parts of the Relay card. It is a small card of two columns, with a bar
-// and a note of its own.
+// The parts of the Relay card. It is as wide as the grid, with a bar and a
+// note of its own.
 export const relayCard = {
-  card: cn(machineCard.small, "col-span-2"),
+  card: cn(machineCard.small, "col-span-full"),
   value: "mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1",
   bar: "mt-2.5 flex h-2 gap-0.5 overflow-hidden rounded-sm",
   mark: "mr-1 inline-block size-2 rounded-[2px]",
@@ -122,8 +103,6 @@ export const heroNote = {
     `The peak of 24h is ${peak}. The load over 5m is ${load5}, over 15m ${load15}.`,
   memory: (low: string, service: string) =>
     `The lowest of 24h is ${low}. The service uses ${service}.`,
-  runs: (peak: string) =>
-    `The peak of 24h is ${peak}. A run above the limit waits in the queue.`,
 }
 
 const sparkBox = "block size-full text-foreground/70"
@@ -156,52 +135,6 @@ function LineSpark({
         strokeLinecap="round"
         vectorEffect="non-scaling-stroke"
       />
-    </svg>
-  )
-}
-
-/**
- * A count as thin bars with gaps. Each bar is the peak of its part of the
- * day. A part with no run has a low mark, and a part with no sample has
- * none. The bars keep their width when the card grows.
- */
-function BarSpark({
-  bars,
-  width,
-}: {
-  bars: (number | null)[]
-  /** The width of a bar, in px. */
-  width: number
-}) {
-  const step = 100 / bars.length
-  return (
-    <svg
-      data-sparkline="bars"
-      aria-hidden
-      viewBox="0 0 100 40"
-      preserveAspectRatio="none"
-      className={sparkBox}
-      stroke="currentColor"
-      strokeWidth={width}
-      strokeLinecap="round"
-    >
-      {bars.map((share, index) => {
-        if (share === null) return null
-        const x = (index + 0.5) * step
-        return (
-          <line
-            key={index}
-            data-bar={share > 0 ? "run" : "none"}
-            x1={x}
-            x2={x}
-            y1={40}
-            // The top stays 4 under the edge, for the round end of the bar.
-            y2={share > 0 ? 40 - Math.max(share * 36, 4) : 39}
-            strokeOpacity={share > 0 ? 1 : 0.3}
-            vectorEffect="non-scaling-stroke"
-          />
-        )
-      })}
     </svg>
   )
 }
@@ -258,6 +191,7 @@ function SmallCard({
   value,
   unit,
   chart,
+  className,
 }: {
   name: string
   title: string
@@ -265,13 +199,14 @@ function SmallCard({
   value: React.ReactNode
   unit?: React.ReactNode
   chart: React.ReactNode
+  className?: string
 }) {
   return (
     <section
       data-card={name}
       data-slot="machine-card"
       aria-label={title}
-      className={machineCard.small}
+      className={cn(machineCard.small, className)}
     >
       <div className={machineCard.head}>
         <h4 className={machineCard.title}>{title}</h4>
@@ -287,91 +222,6 @@ function SmallCard({
           </span>
         )}
         <div className={machineCard.smallChart}>{chart}</div>
-      </div>
-    </section>
-  )
-}
-
-/** One number of the Sandboxes card, with a meter of it against its top. */
-function SandboxValue({
-  name,
-  value,
-  unit,
-  percent,
-  label,
-}: {
-  name: string
-  value: React.ReactNode
-  unit: string
-  percent: number
-  /** The name of the meter, for a screen reader. */
-  label: string
-}) {
-  return (
-    <div className={machineCard.smallValue}>
-      <span
-        data-value={name}
-        className="text-lg leading-6 font-medium whitespace-nowrap num"
-      >
-        {value}
-      </span>
-      <span className="text-xs whitespace-nowrap text-muted-foreground num">
-        {unit}
-      </span>
-      <Meter value={percent} label={label} className={sandboxesCard.meter} />
-    </div>
-  )
-}
-
-/**
- * The sandboxes of the runs (M4 8, E5): one card, two halves under one
- * title. One half is the memory: the live sandboxes against the number that
- * fits. The other is the disk of the container storage. A failed run keeps
- * its disk and no memory, so the two halves differ.
- */
-function SandboxesCard({ sandboxes }: { sandboxes: ApiSandboxes }) {
-  const card = sandboxCard(sandboxes)
-  return (
-    <section
-      data-card="sandboxes"
-      data-slot="machine-card"
-      aria-label="Sandboxes"
-      className={sandboxesCard.card}
-    >
-      <div className={machineCard.head}>
-        <h4 className={machineCard.title}>Sandboxes</h4>
-        <span className={machineCard.meta}>{card.meta}</span>
-      </div>
-      <div className={sandboxesCard.halves}>
-        <div>
-          <SandboxValue
-            name="sandboxes-live"
-            value={card.live}
-            unit={card.liveUnit}
-            percent={card.livePercent}
-            label="Sandboxes that run"
-          />
-        </div>
-        <div className={sandboxesCard.second}>
-          {card.disk === null ? (
-            <div className={machineCard.smallValue}>
-              <span className="text-lg leading-6 font-medium whitespace-nowrap">
-                No data
-              </span>
-              <span className="text-xs text-muted-foreground">
-                Podman did not answer
-              </span>
-            </div>
-          ) : (
-            <SandboxValue
-              name="sandboxes-disk"
-              value={card.disk.value}
-              unit={card.disk.unit}
-              percent={card.disk.percent}
-              label="Disk of the container storage"
-            />
-          )}
-        </div>
       </div>
     </section>
   )
@@ -399,8 +249,6 @@ function Flag({
     </Badge>
   )
 }
-
-const seconds = (n: number) => (n < 60 ? `${n}s` : `${Math.round(n / 60)}m`)
 
 /**
  * The outcomes of a message of the relay, in the order of the bar. Started,
@@ -469,11 +317,11 @@ function RelayCard({
             Off
           </span>
           <span className="text-xs whitespace-nowrap text-muted-foreground">
-            no relay settings
+            not in use
           </span>
         </div>
         <p className={relayCard.note}>
-          GitHub events do not reach this machine.
+          No part of this version reads the relay.
         </p>
       </section>
     )
@@ -675,29 +523,6 @@ function Cards({
               : "No sample yet."
           }
         />
-        <HeroCard
-          name="runs"
-          title="Live runs"
-          meta={`limit ${data.runs.limit}`}
-          value={`${data.runs.live} of ${data.runs.limit}`}
-          unit="run now"
-          chart={
-            // The top of the chart is the limit.
-            <BarSpark
-              width={3}
-              bars={sparkBars(data.samples, (s) => s.liveRuns, {
-                ...span,
-                buckets: HERO_BARS,
-                top: data.runs.limit,
-              })}
-            />
-          }
-          note={
-            has
-              ? heroNote.runs(String(peak((s) => s.liveRuns)))
-              : "No sample yet."
-          }
-        />
       </div>
 
       <div className={smallGrid}>
@@ -725,27 +550,8 @@ function Cards({
           chart={trend((s) => s.dbBytes, "max")}
         />
         <SmallCard
-          name="queue"
-          title="Job queue"
-          meta={
-            data.queue.oldestWaitSeconds !== null
-              ? `oldest ${seconds(data.queue.oldestWaitSeconds)}`
-              : undefined
-          }
-          value={data.queue.queued}
-          unit={data.queue.queued === 1 ? "job waits" : "jobs wait"}
-          chart={
-            <BarSpark
-              width={2}
-              bars={sparkBars(data.samples, (s) => s.queuedRuns, {
-                ...span,
-                buckets: SMALL_BARS,
-              })}
-            />
-          }
-        />
-        <SmallCard
           name="uptime"
+          className="col-span-full @[40rem]/machine:col-span-1"
           title="Uptime"
           meta={restarted ? <Flag tone="attn">Restarted</Flag> : undefined}
           value={uptimeWords(data.uptime.seconds)}
@@ -760,7 +566,6 @@ function Cards({
             />
           }
         />
-        {data.sandboxes && <SandboxesCard sandboxes={data.sandboxes} />}
         <RelayCard relay={data.relay} atMs={span.endMs} since={since} />
       </div>
     </>

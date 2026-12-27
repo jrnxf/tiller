@@ -1,7 +1,9 @@
 {
+  // The declarations of the chat doors. The client runs in a browser, so the
+  // build has the DOM types.
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "lib": ["ES2023"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["bun"],
     "jsx": "react-jsx",
     "noEmit": false,
@@ -11,10 +13,8 @@
     "outDir": "dist/types"
   },
   "files": [
-    "platform/define/index.ts",
-    "platform/tools/index.ts",
-    "platform/mail/index.ts",
-    "platform/testing/index.ts",
-    "platform/diagram/index.ts"
+    "chat/protocol/index.ts",
+    "chat/client/index.ts",
+    "chat/server/index.ts"
   ]
 }

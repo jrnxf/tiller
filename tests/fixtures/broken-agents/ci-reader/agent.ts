@@ -1,5 +1,5 @@
-import { defineAgent, manual } from "@jrnxf/tiller/define"
-import { cloudflare, github } from "@jrnxf/tiller/tools"
+import { defineAgent, manual } from "@/platform/define"
+import { cloudflare, github } from "@/platform/tools"
 
 // Its tools are the shipped ones, so each one requires its env variables.
 export default defineAgent({

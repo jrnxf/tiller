@@ -110,6 +110,8 @@ const machineBox = {
   // The cells sit on the border color with a 1px gap, so each line between
   // them is 1px on a wide and a narrow card.
   stats: "grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4",
+  // The host has three cells.
+  hostStats: "grid grid-cols-3 gap-px border-t bg-border",
   stat: "flex flex-col gap-1 bg-card px-4 py-2.5",
   statLabel: "text-xs leading-4 text-muted-foreground",
   statValue: "text-ui leading-5 font-medium num",
@@ -213,11 +215,13 @@ function CardHead({
 
 function Stats({
   cells,
+  className = machineBox.stats,
 }: {
   cells: { label: string; value: string; title?: string; low?: boolean }[]
+  className?: string
 }) {
   return (
-    <div className={machineBox.stats}>
+    <div className={className}>
       {cells.map((cell) => (
         <div
           key={cell.label}
@@ -707,12 +711,7 @@ function AddSshMachine() {
 function hostCells(data: MachineResponse) {
   const usedMemory = data.memory.totalBytes - data.memory.freeBytes
   const disk = data.disk === null ? null : diskState(data.disk)
-  const sandboxDisk = data.sandboxes?.disk ?? null
   return [
-    {
-      label: "Live runs",
-      value: `${data.runs.live} of ${data.runs.limit}`,
-    },
     {
       label: "Load",
       // The 1m load against the CPUs, as a share of the machine. It is no
@@ -725,39 +724,17 @@ function hostCells(data: MachineResponse) {
       value: `${Math.round((usedMemory / data.memory.totalBytes) * 100)}%`,
       title: `${formatBytes(data.memory.freeBytes)} free of ${formatBytes(data.memory.totalBytes)}`,
     },
-    diskCell(data, disk?.low ?? false, sandboxDisk),
-  ]
-}
-
-/**
- * The Disk cell. The low state belongs to the host disk only: a low disk
- * shows its free space in the warning color, else the sandboxes show.
- */
-function diskCell(
-  data: MachineResponse,
-  low: boolean,
-  sandboxDisk: { usedBytes: number } | null,
-) {
-  const title =
-    data.disk === null
-      ? undefined
-      : `${formatBytes(data.disk.freeBytes)} free of ${formatBytes(data.disk.totalBytes)}`
-  if (data.disk !== null && (low || sandboxDisk === null)) {
-    return {
+    {
       label: "Disk",
-      value: `${formatBytes(data.disk.freeBytes)} free`,
-      title,
-      low,
-    }
-  }
-  return {
-    label: "Disk",
-    value:
-      sandboxDisk === null
-        ? "—"
-        : `${data.sandboxes?.live.length ?? 0} sandboxes · ${formatBytes(sandboxDisk.usedBytes)}`,
-    title,
-  }
+      value:
+        data.disk === null ? "—" : `${formatBytes(data.disk.freeBytes)} free`,
+      title:
+        data.disk === null
+          ? undefined
+          : `${formatBytes(data.disk.freeBytes)} free of ${formatBytes(data.disk.totalBytes)}`,
+      low: disk?.low ?? false,
+    },
+  ]
 }
 
 /** The host reads again each 15s. Three missed reads make the data old. */
@@ -792,14 +769,10 @@ export function HostCard({ open = false }: { open?: boolean }) {
         icon={ServerIcon}
         name="Host"
         detail={HOST_DETAIL}
-        sub={
-          data.version === null
-            ? "Hub and runner · Podman sandboxes"
-            : `Hub and runner · Podman sandboxes · v${data.version}`
-        }
+        sub={data.version === null ? "Hub" : `Hub · v${data.version}`}
         state={<HostState updatedAt={dataUpdatedAt} />}
       />
-      <Stats cells={hostCells(data)} />
+      <Stats cells={hostCells(data)} className={machineBox.hostStats} />
       <Collapsible open={details} onOpenChange={setDetails}>
         <CollapsibleTrigger
           data-slot="host-details"
@@ -837,7 +810,7 @@ function HostPairCard() {
       <CardHead
         icon={ServerIcon}
         name="Host"
-        sub="Hub and runner · Podman sandboxes"
+        sub="Hub"
         state={<StatePill on={false} label="No hub" />}
       />
       <PairHubLine className="border-t px-4 py-3" />
@@ -1299,13 +1272,13 @@ function HostCardSkeleton() {
         <div className="flex flex-col">
           <h4 className="text-ui leading-5 font-medium">Host</h4>
           <span className="flex h-4 items-center">
-            <Skeleton className="h-3 w-48" />
+            <Skeleton className="h-3 w-28" />
           </span>
         </div>
         <Skeleton className="ml-auto h-5 w-16" />
       </div>
-      <div className={machineBox.stats}>
-        {["Live runs", "Load", "Memory", "Disk"].map((label) => (
+      <div className={machineBox.hostStats}>
+        {["Load", "Memory", "Disk"].map((label) => (
           <div key={label} className={machineBox.stat}>
             <span className={machineBox.statLabel}>{label}</span>
             <span className="flex h-5 items-center">

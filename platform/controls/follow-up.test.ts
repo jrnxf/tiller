@@ -740,14 +740,14 @@ describe("the follow-up route", () => {
       config,
       deps: {
         db,
-        engine: engineRoutes({
-          config,
-          registry,
-          db,
-          executor: chat.executor,
-          sandbox: chat.sandbox,
-        }),
       },
+      routes: engineRoutes({
+        config,
+        registry,
+        db,
+        executor: chat.executor,
+        sandbox: chat.sandbox,
+      }),
       staticDir: "/nonexistent",
       port: 0,
     })

@@ -16,12 +16,8 @@ import { removeCredential } from "../db/access"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { listPushSubscriptions } from "../db/push"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
-import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -36,7 +32,6 @@ const origin = "https://tiller.example.com"
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let server: HttpServer
 let root: string
 let base: string
@@ -57,15 +52,6 @@ beforeAll(async () => {
     VAPID_PRIVATE_KEY: vapid.privateKey,
     VAPID_SUBJECT: "mailto:owner@example.com",
   })
-  const registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   // The Web Push channel sends to each row of push_subscriptions at the
   // time of the send. This one records those rows.
   const channel = {
@@ -80,7 +66,6 @@ beforeAll(async () => {
     deps: {
       db,
       channel,
-      engine: engineRoutes({ config, registry, db, executor }),
     },
     staticDir: root,
     port: 0,
@@ -90,7 +75,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
   await rm(root, { recursive: true, force: true })
@@ -168,9 +152,9 @@ test("a removed device keeps its open stream", async () => {
   // Another device signs nothing out.
   expect(removed.headers.get("set-cookie")).toBeNull()
   expect(await withinOneSecond(ended)).toBe("ended")
-  const after = await send("GET", "/api/agents", lost)
+  const after = await send("GET", "/api/machine", lost)
   expect([after.status, await codeOf(after)]).toEqual([401, "signin_required"])
-  expect((await send("GET", "/api/agents", owner)).status).toBe(200)
+  expect((await send("GET", "/api/machine", owner)).status).toBe(200)
 
   // `tiller devices remove` removes in its own process. The service hears it
   // through Postgres.
@@ -198,7 +182,7 @@ test("a removed device keeps its open stream", async () => {
   const last = await send("DELETE", `/v1/devices/${owner.id}`, owner)
   expect(last.status).toBe(204)
   expect(last.headers.get("set-cookie")).toMatch(/Max-Age=0/)
-  expect((await send("GET", "/api/agents", owner)).status).toBe(401)
+  expect((await send("GET", "/api/machine", owner)).status).toBe(401)
 })
 
 // Spec rule 6: only the owner adds access.
@@ -293,5 +277,5 @@ test("a removed device still gets push", async () => {
   ])
   expect(pushes[0]?.endpoints).not.toContain(laptopEndpoint)
   expect(JSON.stringify(pushes)).not.toContain(code)
-  expect((await send("GET", "/api/agents", laptop)).status).toBe(401)
+  expect((await send("GET", "/api/machine", laptop)).status).toBe(401)
 })

@@ -4,18 +4,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test"
 import { copyIndex } from "../db/copy"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
-import { approveProfile } from "../db/profiles"
-import { defaultImage } from "../define/agent"
-import {
-  createProfileImages,
-  profileBuildKey,
-  profileImageTag,
-} from "../profile/image"
-import { profileHash } from "../profile/load"
 import { createMarkLookup } from "../repo/marks"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
-import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import {
@@ -27,25 +16,13 @@ import { fetchAs, signIn } from "@/tests/support/sign-in"
 
 import type { ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
-import type {
-  RepositoryImagesResponse,
-  RepositoryMarksResponse,
-} from "./api-types"
-import type { Registry } from "@/platform/registry"
+import type { RepositoryMarksResponse } from "./api-types"
 
 const origin = "https://tiller.example.com"
 const config = loadConfig({
   DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: origin,
 })
-
-const registry: Registry = {
-  list: () => [],
-  agents: () => [],
-  get: () => undefined,
-  getAgent: () => undefined,
-  source: () => undefined,
-}
 
 // An icon file with a script in it, as a repository can hold.
 const svg = new TextEncoder().encode(
@@ -79,31 +56,10 @@ async function listMarks(): Promise<RepositoryMarksResponse["marks"]> {
   return ((await response.json()) as RepositoryMarksResponse).marks
 }
 
-const dates = new Map<string, Date>()
-const release = Promise.withResolvers<void>()
-const profileImages = createProfileImages({
-  instance: "test",
-  baseImageId: async () => "base",
-  readLabels: async (tag) =>
-    tag === defaultImage || dates.has(tag)
-      ? { claude: "1", liveOutput: true, build: "1" }
-      : undefined,
-  expected: () => ({ claude: "1", build: "1" }),
-  imageDates: async () => dates,
-  async build({ tag }) {
-    await release.promise
-    dates.set(tag, new Date("2026-12-01T10:00:00Z"))
-    return { exitCode: 0, output: "" }
-  },
-  listTags: async () => [],
-  removeTag: async () => true,
-})
-
 let postgres: TestPostgres
 let db: Db
 // Each request goes as a signed-in browser (sign-in spec 5.9).
 let api: ReturnType<typeof fetchAs>
-let executor: Executor
 let server: HttpServer
 let base: string
 
@@ -115,18 +71,10 @@ beforeAll(async () => {
     "INSERT INTO hub_runners (id, name, version) VALUES ('mac', 'Mac', $1)",
     [PROTOCOL_VERSION],
   )
-  executor = createExecutor({
-    db,
-    registry,
-    liveRunLimit: 1,
-    log: () => undefined,
-    runner: createFakeRunner({ recordings: () => ({ start: "text" }) }),
-  })
   server = startServer({
     config,
     deps: {
       db,
-      engine: engineRoutes({ config, registry, db, executor, profileImages }),
     },
     staticDir: "/nonexistent",
     port: 0,
@@ -138,46 +86,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
-})
-
-// An old base must not make an image look ready while its replacement builds.
-test("repository images distinguish none, building and ready on the current base", async () => {
-  const repository = "example-org/custom"
-  const containerfile = "ARG TILLER_BASE\nFROM ${TILLER_BASE}\nRUN echo ok\n"
-  const files = {
-    fileName: "profile.json",
-    profile: "{}",
-    containerfile,
-  } as const
-  const hash = profileHash(files)
-  await approveProfile(db, { repository, hash, files, approvedBy: "owner" })
-  const images = async () => {
-    const response = await api(`${base}/api/repository-marks?images=1`)
-    return ((await response.json()) as RepositoryImagesResponse).images[
-      repository
-    ]
-  }
-  dates.set(profileImageTag(profileBuildKey(hash, "old", "test")), new Date(0))
-  expect(await images()).toEqual({ state: "none" })
-  const started = Promise.withResolvers<void>()
-  const build = profileImages.ensure(
-    { repository, hash, containerfile },
-    { onBuild: started.resolve },
-  )
-  try {
-    await Promise.race([started.promise, build])
-    expect(await images()).toEqual({ state: "building" })
-  } finally {
-    release.resolve()
-    await build
-  }
-  expect(await images()).toEqual({
-    state: "ready",
-    createdAt: "2026-12-01T10:00:00.000Z",
-  })
 })
 
 /** Opens the hub copy of a new thread that works in this place. */

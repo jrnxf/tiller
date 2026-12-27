@@ -1,17 +1,3 @@
 # The files that stay and import a file of the agents in code, as
 # `bun scripts/cut-list.ts --write` found them. The removal ends with
 # none (docs/specs/remove-agents-in-code/spec.md).
-platform/cli.ts -> platform/blocked/report.ts
-platform/cli.ts -> platform/db/profile-images.ts
-platform/cli.ts -> platform/db/store-cli.ts
-platform/cli.ts -> platform/define/agent.ts
-platform/cli.ts -> platform/model-pick/report.ts
-platform/cli.ts -> platform/profile/image.ts
-platform/cli.ts -> platform/registry.ts
-platform/cli.ts -> platform/runs/cli.ts
-platform/cli.ts -> platform/sandbox/podman-ensure.ts
-platform/cli.ts -> platform/sandbox/podman-image.ts
-platform/cli.ts -> platform/sandbox/podman-profile-image.ts
-platform/cli.ts -> platform/tickets/cli.ts
-platform/http/api-types.ts -> platform/diagram/types.ts
-platform/main.ts -> platform/engine.ts

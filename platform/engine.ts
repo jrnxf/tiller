@@ -1,11 +1,6 @@
-// The agents in code, as one part of the service. `startService` of ./main.ts
-// makes it with one call, and the service works with none. The removal of the
-// agents in code deletes this file and that call
-// (docs/specs/remove-agents-in-code/spec.md).
-//
-// The parts of the service start and stop between the parts of the engine, so
-// the engine has a function for each point. The two orders are at the top of
-// ./main.ts.
+// The agents in code, as one part of the service. The service starts them no
+// longer, so nothing imports this file. The removal of the agents in code
+// deletes it (docs/specs/remove-agents-in-code/issues/15-delete-the-engine-files.md).
 
 import { join, resolve } from "node:path"
 
@@ -29,7 +24,6 @@ import { createModelPicker } from "./model-pick/router"
 import { createSdkRouterCall } from "./model-pick/sdk-call"
 import { createModelProxy, type ModelProxy } from "./model-proxy"
 import { startNotifier, type Notifier } from "./notify/notifier"
-import { createRunWatchers } from "./notify/watchers"
 import { createProfileHeads, type ProfileHeads } from "./profile/heads"
 import { createProfileImages } from "./profile/image"
 import { loadRegistry } from "./registry"
@@ -65,9 +59,9 @@ import type { query } from "@anthropic-ai/claude-agent-sdk"
 
 import type { Config, Env } from "./config"
 import type { Db } from "./db/pool"
-import type { ServerEngine } from "./http/server"
-import type { NotificationChannel, RunWatchers } from "./notify/channel"
-import type { TriggerOptions } from "./triggers/queue"
+import type { Route } from "./http/router"
+import type { NotificationChannel } from "./notify/channel"
+import type { EngineTasks } from "./triggers/engine-tasks"
 import type { RelayDelivery } from "./triggers/relay"
 import type { ReceiveOutcome } from "./triggers/webhook"
 
@@ -78,13 +72,8 @@ export type EngineOptions = {
   /** The folder of the agent files. */
   agentsDir: string
   db: Db
-  /**
-   * Makes the push channel of the service, or none when push is off. A push
-   * about a run skips a device that shows this run.
-   */
-  openChannel: (
-    watchers: Pick<RunWatchers, "watched">,
-  ) => NotificationChannel | undefined
+  /** The push channel of the service, or none when push is off. */
+  channel: NotificationChannel | undefined
   /**
    * The query function of the SDK. Only a live test passes one: on a
    * machine with no setup token, it takes the credential out of the env.
@@ -96,16 +85,14 @@ export type EngineOptions = {
 }
 
 export type Engine = {
-  /** What `openChannel` gave. */
-  channel: NotificationChannel | undefined
   /** The tasks of the queue, and the recovery that runs before them. */
-  queue: Required<Pick<TriggerOptions, "engine" | "beforeSlots">>
+  queue: { engine: EngineTasks; beforeSlots: () => Promise<void> }
   /** The queue runs, so the recovery ended. Returns the recovered runs. */
   queueStarted(): string[]
   /** The receive steps of a delivery. */
   receive(delivery: RelayDelivery): Promise<ReceiveOutcome>
-  /** The part of the server, for one start of it. */
-  server(): ServerEngine
+  /** The routes, for one start of the server. */
+  routes(): Route[]
   serverStarted(): void
   stops: EngineStops
 }
@@ -326,9 +313,7 @@ export async function createEngine(options: EngineOptions): Promise<Engine> {
     // The notifications of spec 5.12. The notifier listens before the
     // triggers and the recovery start, so a recovered run that fails or asks
     // an approval at once sends its push. With no VAPID keys push is off.
-    // A push about a run that a page has in view only covers that page.
-    const watchers = createRunWatchers()
-    const channel = options.openChannel(watchers)
+    const { channel } = options
     if (channel !== undefined) {
       notifier = startNotifier({
         source: executor,
@@ -382,7 +367,6 @@ export async function createEngine(options: EngineOptions): Promise<Engine> {
       log,
     }
     return {
-      channel,
       queue: {
         engine: engineTasks({
           db,
@@ -441,7 +425,7 @@ export async function createEngine(options: EngineOptions): Promise<Engine> {
         return report.recovered
       },
       receive: (delivery) => receiveForAgents(receiveDeps, delivery),
-      server: () =>
+      routes: () =>
         engineRoutes({
           config,
           registry,
@@ -454,12 +438,10 @@ export async function createEngine(options: EngineOptions): Promise<Engine> {
           pickModel,
           titles,
           channel,
-          watchers,
           attachments,
           skills,
           credentialHealth,
           profiles: profileHeads,
-          profileImages,
           ...(github === undefined ? {} : { github }),
         }),
       serverStarted() {

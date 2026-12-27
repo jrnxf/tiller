@@ -1,5 +1,6 @@
-import { defineAgent, defineTool, manual } from "@jrnxf/tiller/define"
 import { z } from "zod"
+
+import { defineAgent, defineTool, manual } from "@/platform/define"
 
 // An agent with `ask` tools for the approval tests (spec 5.7). Its tools are
 // the tools of the recordings ask-two and ask-three (scripts/record-sdk.ts).

@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
-import { takeSample } from "../machine/health"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
 import { engineRoutes } from "./engine-routes"
@@ -19,7 +18,6 @@ import { fetchAs, signIn } from "@/tests/support/sign-in"
 import type { Registry } from "../registry"
 import type {
   ApiError,
-  MachineResponse,
   ScheduleControlResponse,
   ScheduleResponse,
   ScheduleRunResponse,
@@ -92,8 +90,8 @@ beforeAll(async () => {
     deps: {
       db,
       version: "9.9.9",
-      engine: engineRoutes({ config, registry, db, executor }),
     },
+    routes: engineRoutes({ config, registry, db, executor }),
     staticDir: "/nonexistent",
     port: 0,
   })
@@ -114,29 +112,6 @@ function post(path: string, headers: Record<string, string> = {}) {
     headers: { origin: `http://127.0.0.1:${server.port}`, ...headers },
   })
 }
-
-describe("GET /api/machine", () => {
-  test("gives the readings, the limit, the version and the samples", async () => {
-    await takeSample({
-      db,
-      dataDir: config.dataDir,
-      liveRunLimit: 3,
-      version: null,
-    })
-    const response = await api(`${base}/api/machine`)
-    expect(response.status).toBe(200)
-    const body = (await response.json()) as MachineResponse
-    expect(body.cpu.cpus).toBeGreaterThan(0)
-    expect(body.memory.totalBytes).toBeGreaterThan(0)
-    expect(body.disk?.totalBytes).toBeGreaterThan(0)
-    expect(body.postgres.up).toBe(true)
-    expect(body.runs).toEqual({ live: 0, limit: 3 })
-    expect(body.queue.queued).toBe(0)
-    expect(body.version).toBe("9.9.9")
-    expect(body.uptime.seconds).toBeGreaterThanOrEqual(0)
-    expect(body.samples).toHaveLength(1)
-  })
-})
 
 describe("the schedule routes", () => {
   test("GET /api/schedule lists the schedule and the agents with none", async () => {

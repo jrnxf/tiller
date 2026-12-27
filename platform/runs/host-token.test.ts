@@ -1,5 +1,5 @@
 // The bug this guards: after the sign-in (sign-in spec 5.13), loopback no
-// longer proves the owner, so `tiller runs` on the host gets 401 on each call
+// longer proves the owner, so `tiller reminders` on the host gets 401 on each call
 // when it sends no token. On the host, the command runs with the env file of
 // the service (docs/host.md), and must send RUNS_API_TOKEN from it as a
 // bearer. With no token there, it must say so, and call nothing.
@@ -39,7 +39,7 @@ async function runOnHost(envFile: string, args: string[]) {
   return { code, stdout: stdout.trim(), stderr: stderr.trim() }
 }
 
-test("tiller runs on the host sends no token after the sign-in", async () => {
+test("tiller reminders on the host sends no token after the sign-in", async () => {
   const seen: (string | null)[] = []
   // A hub after the sign-in: a request with no valid bearer gets 401.
   const hub = Bun.serve({
@@ -59,18 +59,16 @@ test("tiller runs on the host sends no token after the sign-in", async () => {
           { status: 401 },
         )
       }
-      const { pathname } = new URL(request.url)
-      if (pathname === "/api/credentials") return Response.json({ pools: [] })
-      return Response.json({ feed: [], nextCursor: null })
+      return Response.json({ now: "2027-01-01T00:00:00Z", reminders: [] })
     },
   })
   try {
     const url = `http://127.0.0.1:${hub.port}`
     const withToken = join(dir, "with-token.env")
     writeFileSync(withToken, `TILLER_URL=${url}\nRUNS_API_TOKEN=${token}\n`)
-    expect(await runOnHost(withToken, ["runs", "list"])).toEqual({
+    expect(await runOnHost(withToken, ["reminders", "list"])).toEqual({
       code: 0,
-      stdout: "No runs.",
+      stdout: "No reminders.",
       stderr: "",
     })
     expect(seen.length).toBeGreaterThan(0)
@@ -79,7 +77,7 @@ test("tiller runs on the host sends no token after the sign-in", async () => {
     seen.length = 0
     const noToken = join(dir, "no-token.env")
     writeFileSync(noToken, `TILLER_URL=${url}\nRUNS_API_TOKEN=\n`)
-    expect(await runOnHost(noToken, ["runs", "list"])).toEqual({
+    expect(await runOnHost(noToken, ["reminders", "list"])).toEqual({
       code: 1,
       stdout: "",
       stderr:

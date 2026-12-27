@@ -43,7 +43,6 @@ import type {
 import type { Registry } from "../registry"
 import type {
   ApiError,
-  ApiLiveFrame,
   ApiLogged,
   ApiSession,
   ApiSnapshot,
@@ -298,14 +297,14 @@ beforeAll(async () => {
     config,
     deps: {
       db: spied,
-      engine: engineRoutes({
-        config,
-        registry,
-        db: spied,
-        executor: hub.executor,
-        keepaliveMs: 40,
-      }),
     },
+    routes: engineRoutes({
+      config,
+      registry,
+      db: spied,
+      executor: hub.executor,
+      keepaliveMs: 40,
+    }),
     staticDir: "/nonexistent",
     port: 0,
     sse: { keepaliveMs: 40 },
@@ -472,13 +471,13 @@ describe("GET /api/runs/:id/events", () => {
       config,
       deps: {
         db: removing,
-        engine: engineRoutes({
-          config,
-          registry,
-          db: removing,
-          executor: hub.executor,
-        }),
       },
+      routes: engineRoutes({
+        config,
+        registry,
+        db: removing,
+        executor: hub.executor,
+      }),
       staticDir: "/nonexistent",
       port: 0,
     })
@@ -1008,136 +1007,6 @@ describe("GET /api/runs/:id/events", () => {
       await (await connect(base, `/api/runs/${run.id}/events`)).rest()
       await waitFor(() => hub.listenerCount() === before, "listener removed")
     }
-    {
-      const before = hub.listenerCount()
-      const client = await connect(base, "/api/events")
-      await client.next()
-      expect(hub.listenerCount()).toBe(before + 1)
-      client.close()
-      await waitFor(() => hub.listenerCount() === before, "listener removed")
-    }
-  })
-})
-
-describe("GET /api/events", () => {
-  function frameOf(frame: Frame) {
-    return dataOf<ApiLiveFrame>(frame)
-  }
-
-  test("starts with a snapshot of the live runs only", async () => {
-    const queued = await newRun()
-    const running = await newRun("running")
-    const finished = await newRun("succeeded")
-    const client = await connect(base, "/api/events")
-    expect(client.response.headers.get("content-type")).toContain(
-      "text/event-stream",
-    )
-    expect(client.response.headers.get("cache-control")).toBe("no-store")
-    const first = await client.next()
-    expect(first?.event).toBe("snapshot")
-    expect(first?.id).toBeUndefined()
-    const body = frameOf(first!)
-    if (body.type !== "snapshot") throw new Error("not a snapshot")
-    const ids = body.runs.map((run) => run.id)
-    expect(ids).toContain(queued.id)
-    expect(ids).toContain(running.id)
-    expect(ids).not.toContain(finished.id)
-    expect(body.runs.find((run) => run.id === running.id)).toEqual({
-      id: running.id,
-      agentId: "echo",
-      number: running.number,
-      title: "Echo test",
-      state: "running",
-      step: null,
-      startedAt: running.startedAt?.toISOString() ?? null,
-      createdAt: running.createdAt.toISOString(),
-      chain: running.id,
-      threadTitle: "Echo test",
-      threadRuns: 1,
-      continues: null,
-    })
-    client.close()
-  })
-
-  test("sends state changes and steps, and knows the current step", async () => {
-    const run = await newRun()
-    const client = await connect(base, "/api/events")
-    await client.until((frame) => frame.event === "snapshot")
-
-    const started = await moveRun(db, run.id, "running")
-    hub.emit({ type: "state", run: started })
-    const first = await client.next()
-    expect(first?.event).toBe("run")
-    expect(frameOf(first!)).toMatchObject({
-      type: "run",
-      run: { id: run.id, state: "running", step: null },
-    })
-
-    await publish(run, textStart(3), 1)
-    const step = await client.next()
-    expect(step?.event).toBe("step")
-    expect(frameOf(step!)).toEqual({ type: "step", runId: run.id, step: 3 })
-    // Deltas and other events are not part of this stream.
-    delta(run, "text.delta", 3, "x")
-
-    const another = await connect(base, "/api/events")
-    const snapshot = frameOf((await another.next())!)
-    if (snapshot.type !== "snapshot") throw new Error("not a snapshot")
-    expect(snapshot.runs.find((item) => item.id === run.id)?.step).toBe(3)
-    another.close()
-
-    const ended = await moveRun(db, run.id, "succeeded")
-    hub.emit({ type: "state", run: ended })
-    const last = await client.next()
-    expect(frameOf(last!)).toMatchObject({
-      run: { id: run.id, state: "succeeded", step: null },
-    })
-    client.close()
-  })
-
-  test("a change that comes during the snapshot read is not lost", async () => {
-    const run = await newRun("running")
-    let fired = false
-    const slow = spyDb(db, async (text, query) => {
-      await query()
-      // A state change after the read, before the snapshot goes out.
-      if (!fired && /from "runs" where "runs"."state"/i.test(text)) {
-        fired = true
-        hub.emit({ type: "state", run: { ...run, state: "waiting" } })
-      }
-    })
-    const own = startServer({
-      config,
-      deps: {
-        db: slow,
-        engine: engineRoutes({
-          config,
-          registry,
-          db: slow,
-          executor: hub.executor,
-        }),
-      },
-      staticDir: "/nonexistent",
-      port: 0,
-    })
-    try {
-      const client = await connect(
-        `http://127.0.0.1:${own.port}`,
-        "/api/events",
-      )
-      const frames: Frame[] = []
-      frames.push((await client.next())!)
-      frames.push(
-        ...(await client.until((frame) => frameOf(frame).type === "run")),
-      )
-      expect(frames[0]?.event).toBe("snapshot")
-      expect(frameOf(frames.at(-1)!)).toMatchObject({
-        run: { id: run.id, state: "waiting" },
-      })
-      client.close()
-    } finally {
-      await own.stop()
-    }
   })
 })
 
@@ -1159,7 +1028,8 @@ describe("with the real executor", () => {
     })
     own = startServer({
       config,
-      deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
+      deps: { db },
+      routes: engineRoutes({ config, registry, db, executor }),
       staticDir: "/nonexistent",
       port: 0,
     })

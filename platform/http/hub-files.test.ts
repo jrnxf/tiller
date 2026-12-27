@@ -24,12 +24,8 @@ import {
   HUB_FILES_FOLDER,
   type HubFileStore,
 } from "../hub/files"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
-import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -41,7 +37,6 @@ import type { ApiError } from "./api-types"
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let server: HttpServer
 let store: HubFileStore
 let dataDir: string
@@ -59,15 +54,6 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  const registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   store = createHubFileStore({
     db,
     dataDir,
@@ -79,7 +65,6 @@ beforeAll(async () => {
     deps: {
       db,
       hubFiles: store,
-      engine: engineRoutes({ config, registry, db, executor }),
     },
     port: 0,
   })
@@ -97,7 +82,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
   if (dataDir !== undefined) await rm(dataDir, { recursive: true, force: true })

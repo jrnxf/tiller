@@ -27,7 +27,6 @@ import {
   handleAutomationExpire,
   type AutomationDeps,
 } from "./automation"
-import { startTriggers } from "./queue"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -803,53 +802,3 @@ test("a reminder on an event does not say what happened", async () => {
   await alone.tick("11T09:00:00")
   expect(alone.pushes).toEqual([`${text}\n#7 opened by octocat`])
 })
-
-test("a service with no agents does not fire an automation", async () => {
-  // A database of its own: the queue runs each job that is due.
-  const databaseUrl = await postgres.createDatabase()
-  await migrate(databaseUrl)
-  await runMigrations({ connectionString: databaseUrl })
-  const own = createDb(databaseUrl)
-  try {
-    // An hourly automation from 90m ago has a due time in the past.
-    const made = new Date(Date.now() - 90 * 60_000)
-    const runner = "runner-1"
-    await own.query(
-      `INSERT INTO hub_runners (id, name, version, heard_at)
-       VALUES ($1, 'Work Mac', 1, $2)`,
-      [runner, made],
-    )
-    const input: NewAutomation = {
-      kind: "run",
-      name: "Check the deploy",
-      prompt: "Check that the last deploy is healthy.",
-      trigger: cron(HOURLY),
-      madeBy: { kind: "page" },
-      runner,
-      place: { folder: "/home/user/shop" },
-      provider: "claude",
-      model: "sonnet",
-      permissionMode: "default",
-    }
-    await makeAutomation(own, input, { now: made })
-    const triggers = await startTriggers({
-      databaseUrl,
-      db: own,
-      pollIntervalMs: 100,
-      log: () => undefined,
-    })
-    try {
-      const deadline = Date.now() + 20_000
-      let commands = await readMailbox(own, runner)
-      while (commands.length === 0 && Date.now() < deadline) {
-        await Bun.sleep(50)
-        commands = await readMailbox(own, runner)
-      }
-      expect(commands).not.toEqual([])
-    } finally {
-      await triggers.stop()
-    }
-  } finally {
-    await own.close()
-  }
-}, 30_000)
