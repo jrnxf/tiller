@@ -355,6 +355,8 @@ const HOME_ASK_MS = 5_000
 // started still reads the models of Codex.
 const NEW_ASK_MS = 10_000
 
+const newAsk = (id: string): HubFrame => ({ type: "new.ask", id })
+
 // How long a stop waits for the close of each line.
 const CLOSE_WAIT_MS = 1_000
 
@@ -512,8 +514,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
     ) {
       return none
     }
-    const frame = (id: string) => ({ type: "new.ask" as const, id })
-    return ask(line, news, frame, none, NEW_ASK_MS)
+    return ask(line, news, newAsk, none, NEW_ASK_MS)
   }
 
   /** The line is gone, and its answers with it. */

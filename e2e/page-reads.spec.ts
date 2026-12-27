@@ -43,6 +43,8 @@ test("a cold load of each page reads only what its Link header names", async ({
   const paths = [
     "/",
     "/threads/new",
+    // The form of the agents in code.
+    "/?agent=echo",
     "/agents",
     "/runs",
     `/runs/${run.id}`,
@@ -90,14 +92,17 @@ test("a cold load of each page reads only what its Link header names", async ({
 
 // An API read: the host API, or a path of the hub such as the devices.
 // The event streams stay open and are no data of the first paint. The list
-// of the hub is no read here: it needs `Protocol-Version`, which a preload
-// cannot send (platform/http/page-reads.ts).
+// of the hub, one thread of it, and what a new thread on a Mac can take, are
+// no reads here:
+// they need `Protocol-Version`, which a preload cannot send
+// (platform/http/page-reads.ts).
 function isRead(url: URL, method: string): boolean {
   return (
     method === "GET" &&
     (url.pathname.startsWith("/api/") || url.pathname.startsWith("/v1/")) &&
     !url.pathname.endsWith("/events") &&
-    url.pathname !== "/v1/threads"
+    !/^\/v1\/threads(\/[^/]+)?$/.test(url.pathname) &&
+    !url.pathname.endsWith("/new-thread")
   )
 }
 

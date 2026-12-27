@@ -186,7 +186,13 @@ export async function pageReads(
       ? [
           `/api/repositories/${encodeURIComponent(second)}/${encodeURIComponent(rest[0] ?? "")}/profile`,
         ]
-      : readsOf(deps, first, second, rest.length),
+      : readsOf(
+          deps,
+          first,
+          second,
+          rest.length,
+          Boolean(new URLSearchParams(search).get("agent")),
+        ),
     marks,
   ])
   return [
@@ -204,6 +210,7 @@ async function readsOf(
   first: string | undefined,
   second: string | undefined,
   extra: number,
+  namesAgent: boolean,
 ): Promise<string[]> {
   // The form that makes or changes an automation (automations spec 5.15):
   // the limits and the defaults, the run places, and the one that it changes.
@@ -220,14 +227,19 @@ async function readsOf(
     ]
   }
   if (extra > 0) return []
-  // The new thread page, at / and at /threads/new (the phone): the schedule
-  // and the newest runs of each agent of a chip (chipAgents of
+  // The new thread page, at / and at /threads/new (the phone), starts a
+  // thread on a paired Mac: the runners (useHubFacts of
+  // web/src/api/new-thread-facts.ts). What the Mac can take needs
+  // `Protocol-Version`, which a preload cannot send. With an agent in the
+  // URL the page is the form of the agents in code: the schedule and the
+  // newest runs of each agent of a chip (chipAgents of
   // web/src/api/new-thread-view.ts), an agent that can start by hand with no
   // text. An agent that picks its repository at each start adds its newest
   // runs, which name the repository of its last start, and the repository
   // list (newThreadLoader of web/src/router.tsx). "new" is no run id: as
   // one, it got a preload that returns 404.
   if (first === undefined || (first === "threads" && second === "new")) {
+    if (!namesAgent) return ["/v1/runners"]
     const starts = deps.registry.list().flatMap((entry) => {
       if (entry.kind !== "agent") return []
       if ((deps.registry.missingEnv?.(entry.id) ?? []).length > 0) return []

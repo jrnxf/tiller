@@ -52,6 +52,8 @@ import {
   terminalCreatedSchema,
   terminalFrameSchema,
   terminalListSchema,
+  newThreadAnswerSchema,
+  type NewThreadFacts,
   threadHomeAnswerSchema,
   type ThreadHome,
   type TerminalFrame,
@@ -115,6 +117,21 @@ export type ProtocolClient = {
    * or only the archived ones with `only` (protocol 5.21).
    */
   threads(archived?: ArchivedFilter): Promise<ThreadSummary[]>
+  /**
+   * The summary of one thread of a hub (`GET /v1/threads/:thread`, thread
+   * protocol 5.28), also of one that waits for its Mac. Null: the hub holds
+   * no such thread, or is older than the path.
+   */
+  summary(thread: string): Promise<ThreadSummary | null>
+  /**
+   * What a new thread on a runner of the hub can take (`GET
+   * /v1/runners/:id/new-thread`, thread protocol 5.28). Null: the runner is
+   * away or too old to say, or the hub is older than the path.
+   */
+  newThreadFacts(
+    runner: string,
+    signal?: AbortSignal,
+  ): Promise<NewThreadFacts | null>
   /**
    * Sends a command, and gives back its receipt. A hub answers a command
    * for a runner whose line is closed with `waiting`: the command waits in
@@ -254,6 +271,8 @@ const listSchema = z.looseObject({
   next: z.string().nullable(),
 })
 
+const oneSchema = z.looseObject({ thread: threadSummarySchema })
+
 async function failure(response: Response): Promise<ProtocolError> {
   const body = problemSchema.safeParse(await response.json().catch(() => null))
   return body.success
@@ -347,6 +366,30 @@ export function makeProtocolClient(
       const path =
         archived === "only" ? "/v1/threads?archived=only" : "/v1/threads"
       return listSchema.parse(await json(path)).threads
+    },
+    async summary(thread) {
+      const response = await request(
+        `/v1/threads/${encodeURIComponent(thread)}`,
+      )
+      if (response.status === 404) {
+        // With its body unread, the request stays open.
+        await response.body?.cancel()
+        return null
+      }
+      if (!response.ok) throw await failure(response)
+      return oneSchema.parse(await response.json()).thread
+    },
+    async newThreadFacts(runner, signal) {
+      const response = await request(
+        `/v1/runners/${encodeURIComponent(runner)}/new-thread`,
+        signal === undefined ? {} : { signal },
+      )
+      if (response.status === 404) {
+        await response.body?.cancel()
+        return null
+      }
+      if (!response.ok) throw await failure(response)
+      return newThreadAnswerSchema.parse(await response.json()).facts
     },
     async command(command) {
       const answer = await json(

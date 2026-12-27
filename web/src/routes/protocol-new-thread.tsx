@@ -23,6 +23,7 @@ import {
   repositoryItems,
   repositoryMode,
   createOrRetry,
+  heldMessageOf,
   needsTrust,
   sendStep,
   primeThreadLog,
@@ -49,23 +50,23 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router"
 import {
   CircleXIcon,
+  LaptopIcon,
   GitPullRequestIcon,
   MessageCircleIcon,
   ShieldAlertIcon,
   ShieldIcon,
+  WifiOffIcon,
 } from "lucide-react"
 import * as React from "react"
 
-import { whileChecking } from "@/api/acp-agents"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
-import { HOST_SPEAKS, type ChooseFolder } from "@/api/new-thread-ports"
 import {
-  protocolInfoQuery,
-  protocolProvidersQuery,
-  protocolRepositoriesQuery,
-  protocolThreadsQuery,
-} from "@/api/protocol-source"
+  useHubFacts,
+  useRunnerFacts,
+  type RunnerFacts,
+} from "@/api/new-thread-facts"
+import { HOST_SPEAKS, type ChooseFolder } from "@/api/new-thread-ports"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { Leaf } from "@/components/brand"
 import {
@@ -87,7 +88,14 @@ import {
   PlanLimitLine,
   useDraftFiles,
 } from "@/components/thread/draft-files"
-import { PlaceChip, RepositoryChip } from "@/components/thread/new-thread-chips"
+import {
+  PlaceChip,
+  RepositoryChip,
+  RUNS_ON,
+  type PlaceChoice,
+} from "@/components/thread/new-thread-chips"
+import { newThreadDraft } from "@/components/thread/new-thread-draft"
+import { keepSent } from "@/components/thread/sent-commands"
 import {
   Pick,
   handOffFirstMessage,
@@ -119,10 +127,8 @@ import { useClockValue } from "@/lib/clock"
 import { recall, remember } from "@/lib/remember"
 import { cn } from "@/lib/utils"
 
+import type { RunnerOption } from "@/api/automation-options"
 import type { ProtocolClient } from "@/api/protocol-client"
-
-/** The draft of the page. It stays when the owner leaves and comes back. */
-let draft = ""
 
 /**
  * The files of a provider that does not say what it takes: it still loads,
@@ -269,7 +275,7 @@ function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
 }
 
 /** The keys of the field. They show while the field has the focus. */
-function KeyHints() {
+function KeyHints({ files }: { files: boolean }) {
   return (
     <p
       aria-hidden
@@ -283,7 +289,7 @@ function KeyHints() {
         <Kbd>⇧⏎</Kbd> new line
       </span>
       <span className="flex items-center gap-1">
-        <Kbd>@</Kbd> thread or file
+        <Kbd>@</Kbd> {files ? "thread or file" : "thread"}
       </span>
     </p>
   )
@@ -408,35 +414,54 @@ const CHIP_SKELETONS = [
 const CHIP_BOX =
   "inline-flex h-8.5 max-w-full items-center gap-1.5 rounded-lg border px-3 text-sm"
 
+/** The Mac chips, over the repository chips. */
+const MAC_CHIPS = "mb-2 flex flex-wrap gap-1.5"
+
+/** A chip of the phone page that picks a Mac or a repository. */
+const PICK_CHIP = cn(
+  CHIP_BOX,
+  "outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-foreground data-checked:bg-muted",
+)
+
 /** The "Trust it on the Mac first" row, and its skeleton. */
 const TRUST_ROW = "mt-3 flex items-center gap-1.5 text-sm"
 
 /**
  * Where the browser keeps the shape of the phone page from the last visit:
- * the label of each repository chip, and whether the trust row showed. The
- * skeleton draws the same chips and row with clear text, so they wrap to
- * the same lines at any width, and the page does not move at the swap.
+ * the label of each Mac and repository chip, and the text of each row under
+ * them that showed. The skeleton draws the same chips and rows with clear
+ * text, so they wrap to the same lines at any width, and the page does not
+ * move at the swap.
  */
 const PHONE_SHAPE = "new-thread-phone-shape"
-type PhoneShape = { chips: string[]; trust: boolean }
+type PhoneShape = {
+  /** Empty when the page shows no pick of a Mac. */
+  macs: string[]
+  /** "Studio is off. …", or null. */
+  away: string | null
+  chips: string[]
+  /** "Trust it on the Mac first", or null. */
+  line: string | null
+}
+
+const isLabels = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((one) => typeof one === "string")
+const isLine = (value: unknown): value is string | null =>
+  value === null || typeof value === "string"
 
 /** The phone shape of the last visit, if it is whole. */
 function recallPhoneShape(): PhoneShape | null {
   const shape = recall<Partial<PhoneShape>>(PHONE_SHAPE)
-  if (
-    shape === null ||
-    !Array.isArray(shape.chips) ||
-    !shape.chips.every((chip) => typeof chip === "string") ||
-    typeof shape.trust !== "boolean"
-  ) {
-    return null
-  }
-  return { chips: shape.chips, trust: shape.trust }
+  if (shape === null) return null
+  const { macs, away, chips, line } = shape
+  return isLabels(macs) && isLine(away) && isLabels(chips) && isLine(line)
+    ? { macs, away, chips, line }
+    : null
 }
 
 /**
- * Saves the shape that the next visit opens with: the chips of the list, and
- * the trust row of the first one, which the page picks when it opens. Only
+ * Saves the shape that the next visit opens with: the chips of the lists, and
+ * the row of the first folder, which the page picks when it opens. Only
  * a shape that differs from the saved one is written.
  */
 function useSavedPhoneShape(shape: PhoneShape | null) {
@@ -451,6 +476,39 @@ function useSavedPhoneShape(shape: PhoneShape | null) {
   }, [text])
 }
 
+/**
+ * A chip as a bar: the fill runs under its clear border, so the bar has the
+ * size of the chip. A plain box, as Skeleton owns its shape: the fill is the
+ * one of Skeleton.
+ */
+function ChipBar({ label }: { label: string }) {
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        CHIP_BOX,
+        "animate-pulse border-transparent bg-muted text-transparent motion-reduce:animate-none",
+      )}
+    >
+      <span className="size-4 shrink-0" />
+      <span className="truncate">{label}</span>
+    </div>
+  )
+}
+
+/** A row under the chips as a bar. Its clear text wraps as the row wraps. */
+function LineBar({ text }: { text: string }) {
+  return (
+    <p aria-hidden className={TRUST_ROW}>
+      <Skeleton render={<span />} className="size-4 shrink-0" />
+      <span className="relative min-w-0 text-transparent">
+        {text}
+        <Skeleton render={<span />} className="absolute inset-0" />
+      </span>
+    </p>
+  )
+}
+
 /** The phone page while the runner loads, in the shape of the phone page. */
 function PhoneNewThreadSkeleton() {
   const [shape] = React.useState(recallPhoneShape)
@@ -463,6 +521,19 @@ function PhoneNewThreadSkeleton() {
     >
       <PhoneHeaderSkeleton />
       <div className="flex min-h-0 flex-1 flex-col px-4">
+        {shape !== null && shape.macs.length > 0 && (
+          <>
+            <span className={SECTION}>
+              <Skeleton className="h-3 w-14" />
+            </span>
+            <div className={MAC_CHIPS}>
+              {shape.macs.map((label, index) => (
+                <ChipBar key={index} label={label} />
+              ))}
+            </div>
+          </>
+        )}
+        {typeof shape?.away === "string" && <LineBar text={shape.away} />}
         <span className={SECTION}>
           <Skeleton className="h-3 w-20" />
         </span>
@@ -474,32 +545,12 @@ function PhoneNewThreadSkeleton() {
                 </div>
               ))
             : chips.map((label, index) => (
-                // The chip box as the bar: the fill runs under its clear
-                // border, so the bar has the size of the chip. A plain box,
-                // as Skeleton owns its shape: the fill is the one of Skeleton.
-                <div
-                  // Two folders can share a label, and the list keeps its order.
-                  key={index}
-                  aria-hidden
-                  className={cn(
-                    CHIP_BOX,
-                    "animate-pulse border-transparent bg-muted text-transparent motion-reduce:animate-none",
-                  )}
-                >
-                  <span className="size-4 shrink-0" />
-                  <span className="truncate">{label}</span>
-                </div>
+                // Two folders can share a label, and the list keeps its order.
+                <ChipBar key={index} label={label} />
               ))}
         </div>
-        {chips !== null && shape?.trust === true && (
-          <p aria-hidden className={TRUST_ROW}>
-            <Skeleton render={<span />} className="size-4 shrink-0" />
-            {/* Clear text under a bar: it wraps as the row wraps. */}
-            <span className="relative min-w-0 text-transparent">
-              {TRUST_ON_MAC}
-              <Skeleton render={<span />} className="absolute inset-0" />
-            </span>
-          </p>
+        {chips !== null && typeof shape?.line === "string" && (
+          <LineBar text={shape.line} />
         )}
       </div>
       <div className={cn(composerColumn, PHONE_COMPOSER)}>
@@ -539,80 +590,128 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : "The thread did not start."
 }
 
-/** The error line while the runner does not answer. */
-const RUNNER_DOWN = "The runner did not answer. Send works when it answers."
+/** The first message waits at the hub for a Mac that is off (hub copy 5.8). */
+const waitsFor = (name: string) =>
+  `${name} is off. The message waits until it is back.`
 
-/** While a read fails, it asks the runner again each 5s. */
-function retryDown(query: { state: { status: string } }): number | false {
-  return query.state.status === "error" ? 5000 : false
+const NO_PROVIDERS: never[] = []
+
+/** What the Mac must do first, or that it is off. */
+type MacLine = { slot: string; text: string; Icon: typeof WifiOffIcon }
+
+/** What the Mac must do before a phone starts a thread in a folder. */
+function macLineOf(
+  item: RepositoryItem,
+  trusted: readonly string[],
+  setup: { setup: RepositorySetup } | null,
+): MacLine | null {
+  const step = sendStep(item, trusted, setup)
+  if (step === "start") return null
+  return step === "trust"
+    ? {
+        slot: "new-thread-trust-on-mac",
+        text: TRUST_ON_MAC,
+        Icon: ShieldAlertIcon,
+      }
+    : {
+        // The thread starts with no setup: the line says where to approve it.
+        slot: "new-thread-setup-on-mac",
+        text: SETUP_ON_MAC,
+        Icon: ShieldAlertIcon,
+      }
 }
 
-/** No thread yet: the list of a runner that did not answer. */
-const NO_SUMMARIES: never[] = []
+function MacRow({ line }: { line: MacLine }) {
+  const { Icon } = line
+  return (
+    <p data-slot={line.slot} className={cn(TRUST_ROW, "text-muted-foreground")}>
+      <Icon aria-hidden className="size-4 shrink-0" />
+      {line.text}
+    </p>
+  )
+}
 
-export function ProtocolNewThreadPage({
-  client,
-  settings,
-  chooseFolder,
-  down,
-}: {
+/** The same line in the row under the box of a wide window. */
+function MacNote({ line }: { line: MacLine | null }) {
+  if (line === null) return null
+  const { Icon } = line
+  return (
+    <p
+      data-slot={line.slot}
+      className="ml-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+    >
+      <Icon aria-hidden className="size-3.5 shrink-0" />
+      <span className="truncate">{line.text}</span>
+    </p>
+  )
+}
+
+/** A Mac of the hub in the place chip. */
+const macChoice = ({ id, name, state }: RunnerOption): PlaceChoice => ({
+  value: id,
+  label: name,
+  icon: <LaptopIcon aria-hidden />,
+  ...(state === "offline" && { note: "Offline" }),
+})
+
+type PageProps = {
   client: ProtocolClient
   settings: SettingsPort
   /** The folder dialog. Null: the window has none. */
   chooseFolder: ChooseFolder | null
-  /** True when the runner did not answer the loader. */
+  /** True when the source did not answer the loader. */
   down: boolean
+}
+
+/**
+ * The new thread page. `runner`: the runner of the page answers, on this Mac.
+ * `hub`: a browser starts the thread on a Mac of the hub.
+ */
+export function ProtocolNewThreadPage({
+  kind,
+  ...page
+}: PageProps & { kind: "runner" | "hub" }) {
+  return kind === "hub" ? <OnHub {...page} /> : <OnRunner {...page} />
+}
+
+function OnRunner({ down, ...page }: PageProps) {
+  return <NewThreadPage {...page} facts={useRunnerFacts(page.client, down)} />
+}
+
+function OnHub({ down, ...page }: PageProps) {
+  const startsIn = useRouterState({ select: (s) => s.location.state.startsIn })
+  const facts = useHubFacts(down, startsIn?.runner)
+  return <NewThreadPage {...page} onHub facts={facts} />
+}
+
+function NewThreadPage({
+  client,
+  settings,
+  chooseFolder,
+  facts,
+  onHub = false,
+}: Omit<PageProps, "down"> & {
+  facts: RunnerFacts
+  /**
+   * The thread starts on a Mac of the hub. Only the Mac itself trusts a
+   * folder and approves a script (runner rule 9), so no dialog opens here.
+   */
+  onHub?: boolean
 }) {
-  // The loader filled both, unless the runner was down. Then the page shows
-  // with no folder and the reason, and fills when a refetch answers.
-  const infoQuery = useQuery({
-    ...protocolInfoQuery,
-    refetchInterval: retryDown,
-  })
-  const threadsQuery = useQuery({
-    ...protocolThreadsQuery,
-    refetchInterval: retryDown,
-  })
-  const providersQuery = useQuery({
-    ...protocolProvidersQuery,
-    queryFn: () => client.providers(),
-    refetchOnMount: "always",
-    refetchInterval: (query) =>
-      whileChecking(query.state.data) || retryDown(query),
-  })
-  // The trust marks of the runner. A source with no list gives null, and
-  // the page counts the folders of its threads as trusted (issue 12).
-  const repositoriesQuery = useQuery({
-    ...protocolRepositoriesQuery,
-    queryFn: () => client.repositories(),
-    refetchOnMount: "always",
-  })
+  const { missing, providersFailed, rows } = facts
   const queries = useQueryClient()
-  const providers = providersQuery.data ?? []
-  // The Usage page shares the providers query, so its cache can hold an old
-  // error. Only an error from this visit counts.
-  const [visitStart] = React.useState(() => Date.now())
-  const providersFailed = failedSoFar(providersQuery, visitStart)
+  const providers = facts.providers ?? NO_PROVIDERS
   // The loader does not wait for the providers, so the page can show first.
   // A read again after a failure resets the query to pending, so this keys on
   // a past error, as `repositoriesFailed` does: no bars while the reads fail.
-  const providersLoading = providersQuery.data === undefined && !providersFailed
-  const info = infoQuery.data ?? null
-  const summaries = threadsQuery.data ?? NO_SUMMARIES
-  const missing =
-    info === null ||
-    threadsQuery.data === undefined ||
-    providersQuery.data === undefined
-  const failed =
-    down ||
-    providersFailed ||
-    failedSoFar(infoQuery) ||
-    failedSoFar(threadsQuery)
-  const unreachable = failed && missing ? RUNNER_DOWN : null
+  const providersLoading = facts.providers === undefined && !providersFailed
+  const runner = facts.runner?.id ?? null
+  const away = facts.runner?.away === true
+  const summaries = facts.summariesOf(runner)
   const navigate = useNavigate()
   const saved = React.useSyncExternalStore(settings.subscribe, settings.read)
 
-  const [text, setTextState] = React.useState(draft)
+  const [text, setTextState] = React.useState(newThreadDraft.read)
   // A draft over the entry limit, with "Send as a file". A new word in the
   // field takes it away.
   const [large, setLarge] = React.useState<{
@@ -620,11 +719,10 @@ export function ProtocolNewThreadPage({
     asFile: boolean
   } | null>(null)
   const setText = (next: string) => {
-    draft = next
+    newThreadDraft.write(next)
     setTextState(next)
     setLarge(null)
   }
-  const rows = repositoriesQuery.data
   const listed = React.useMemo(
     () => repositoryItems(summaries, rows ?? []),
     [summaries, rows],
@@ -642,6 +740,8 @@ export function ProtocolNewThreadPage({
   // The phone page has no "No project" yet (no-folder threads spec, open
   // question 2).
   const phone = useIsPhone()
+  // The phone page and the hub have no trust, setup or approval dialog.
+  const noDialogs = phone || onHub
   const opened = {
     key: useRouterState({ select: (s) => s.location.state.key }),
     startFocus: useRouterState({
@@ -650,12 +750,19 @@ export function ProtocolNewThreadPage({
     noFolder:
       useRouterState({ select: (s) => s.location.state.noFolder === true }) &&
       !phone,
+    folder: useRouterState({
+      select: (s) => s.location.state.startsIn?.folder,
+    }),
   }
   // The folder of the chip: the folder used last when the page opens, then
   // the pick of the owner. A refetch that reorders the list does not move
   // it. A folder that the dialog gave shows before a thread has it.
   const [picked, setPicked] = React.useState<RepositoryItem | null>(() =>
-    opened.noFolder ? NO_FOLDER : (listed[0] ?? null),
+    opened.noFolder
+      ? NO_FOLDER
+      : (listed.find((one) => one.folder === opened.folder) ??
+        listed[0] ??
+        null),
   )
   if (picked === null && listed[0] !== undefined) setPicked(listed[0])
   // "No project" was the pick, and it cannot start.
@@ -699,7 +806,11 @@ export function ProtocolNewThreadPage({
     ? newThreadProviderPick(providers, provider)
     : null
   const chosenModel = provider ? lastModel(saved, provider) : null
-  const modePick = provider ? newThreadModePick(provider, mode) : null
+  // The modes of an agent of a Mac that is off are not known: no pick.
+  const modePick =
+    provider && provider.modes.length > 0
+      ? newThreadModePick(provider, mode)
+      : null
   const modelPick = provider
     ? newThreadModelPick(
         provider,
@@ -722,7 +833,7 @@ export function ProtocolNewThreadPage({
       ? (provider.reason ?? "This provider is not ready.")
       : null
   const noProviders =
-    providersQuery.data?.length === 0 ? "This runner has no providers." : null
+    facts.providers?.length === 0 ? "This runner has no providers." : null
   const [pickedPlace, setPickedPlace] = React.useState<RunsOn | null>(null)
   const place =
     pickedPlace ?? placeDefault(saved, item?.repository, HOST_SPEAKS)
@@ -743,6 +854,17 @@ export function ProtocolNewThreadPage({
   const [approving, setApproving] = React.useState(false)
   const setup =
     item === null || item.none === true ? null : setupOf(rows, item.folder)
+  const untrusted =
+    item !== null && item.none !== true && needsTrust(item.folder, trusted)
+  const macLine = item === null ? null : macLineOf(item, trusted, setup)
+  const awayLine: MacLine | null =
+    away && facts.runner !== null
+      ? {
+          slot: "new-thread-mac-off",
+          text: waitsFor(facts.runner.name),
+          Icon: WifiOffIcon,
+        }
+      : null
   const [sending, setSending] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   // A refusal for a git shell setting with no approval (runner spec 5.11):
@@ -857,7 +979,6 @@ export function ProtocolNewThreadPage({
     submit(made.words)
   }
 
-  const runner = info?.id ?? null
   const empty = text.trim() === "" && files.length === 0
   const ready =
     item !== null &&
@@ -889,8 +1010,10 @@ export function ProtocolNewThreadPage({
     setSending(true)
     setError(null)
     setUnapproved(null)
+    let waits = false
     try {
       const receipt = await client.command(command)
+      waits = receipt.state === "waiting"
       // A refusal is an answer: the runner made no thread, and keeps the
       // refusal for this id, so the next Send makes a new command.
       kept.current = null
@@ -898,8 +1021,8 @@ export function ProtocolNewThreadPage({
         setSending(false)
         // The mark is gone, or the runner read another path than the page.
         // The Mac asks again. The phone has no dialog: it shows the reason.
-        if (receipt.reason.code === REFUSAL.folderUntrusted && !phone) {
-          void queries.invalidateQueries(protocolRepositoriesQuery)
+        if (receipt.reason.code === REFUSAL.folderUntrusted && !noDialogs) {
+          facts.readAgain(queries)
           setTrustError(null)
           setAsking(true)
           return
@@ -929,18 +1052,24 @@ export function ProtocolNewThreadPage({
     )
     if (primed !== null) handOffPrimedLog(command.thread, primed)
     setSending(false)
-    handOffFirstMessage(command.thread, {
-      command: {
-        type: "message.send",
-        id: command.id,
-        thread: command.thread,
-        draft: command.message,
-        how: "auto",
-      },
-      state: "accepted",
-      reason: null,
-      place: "turn",
-    })
+    // The hub holds the thread until its Mac makes it. Only this device knows
+    // the id, so it keeps it for the line under the message.
+    if (waits) {
+      keepSent(command.thread, {
+        command: command.id,
+        draft: command.message.id,
+        listed: false,
+      })
+    }
+    const sent = heldMessageOf(command)
+    if (sent !== null) {
+      handOffFirstMessage(command.thread, {
+        command: sent,
+        state: waits ? "held" : "accepted",
+        reason: null,
+        place: "turn",
+      })
+    }
     setText("")
     draftFiles.clear()
     // The thread page glides the box from here to its foot (send-motion).
@@ -957,6 +1086,10 @@ export function ProtocolNewThreadPage({
     if (item === null || empty || !ready) return
     // Before the dialogs, so none asks for a message that cannot go.
     if (tooLarge(firstMessage(up))) return
+    if (onHub) {
+      if (!untrusted) void start(up)
+      return
+    }
     const step = sendStep(item, trusted, setup)
     if (step === "trust") {
       setTrustError(null)
@@ -978,7 +1111,7 @@ export function ProtocolNewThreadPage({
     setSetupError(null)
     const outcome = await approveSetupHash(() => client.approveSetup(id, hash))
     setApproving(false)
-    void queries.invalidateQueries(protocolRepositoriesQuery)
+    facts.readAgain(queries)
     if (outcome.kind === "stay") {
       setSetupError(outcome.message)
       return
@@ -1020,7 +1153,7 @@ export function ProtocolNewThreadPage({
       )
     }
     setTrusting(false)
-    void queries.invalidateQueries(protocolRepositoriesQuery)
+    facts.readAgain(queries)
     if (outcome.kind === "stay") {
       setTrustError(outcome.message)
       return
@@ -1041,6 +1174,22 @@ export function ProtocolNewThreadPage({
       return
     }
     void start()
+  }
+
+  /** Another Mac: the draft stays on the same repository, if it is there. */
+  function pickMac(id: string) {
+    if (id === runner) return
+    const there = repositoryItems(facts.summariesOf(id))
+    const same =
+      item?.repository === undefined
+        ? undefined
+        : there.find((one) => one.repository === item.repository)
+    facts.pickRunner(id)
+    setWentBack(false)
+    setPicked(item?.none === true ? item : (same ?? there[0] ?? null))
+    setProviderId(null)
+    setPickedMode(null)
+    setError(null)
   }
 
   async function choose() {
@@ -1071,21 +1220,25 @@ export function ProtocolNewThreadPage({
   // The row under the chips: the trust line, or the setup line of a folder
   // with a setup script that the Mac has not approved. The skeleton keeps
   // the row, so the chips do not jump.
-  const firstSetup = first === undefined ? null : setupOf(rows, first.folder)
-  const firstNeedsTrust =
-    first !== undefined &&
-    phone &&
-    (needsTrust(first.folder, trusted) ||
-      (firstSetup !== null && !firstSetup.setup.approved))
+  const firstLine =
+    first === undefined
+      ? null
+      : (macLineOf(first, trusted, setupOf(rows, first.folder))?.text ?? null)
+  const awayText = awayLine?.text ?? null
+  const macs = facts.runners
+    .map(({ name, state }) => (state === "offline" ? `${name} Offline` : name))
+    .join("\n")
   const phoneShape = React.useMemo<PhoneShape | null>(
     () =>
       !phone || missing
         ? null
         : {
+            macs: macs.includes("\n") ? macs.split("\n") : [],
+            away: awayText,
             chips: listed.map((one) => one.label),
-            trust: firstNeedsTrust,
+            line: firstLine,
           },
-    [phone, missing, listed, firstNeedsTrust],
+    [phone, missing, macs, awayText, listed, firstLine],
   )
   useSavedPhoneShape(phoneShape)
   const composerSlot = React.useRef<HTMLDivElement>(null)
@@ -1095,7 +1248,7 @@ export function ProtocolNewThreadPage({
   const canReview = useGitCommandReview(
     client,
     unapproved?.folder,
-    !phone && unapproved !== null && unapproved.text === error,
+    !noDialogs && unapproved !== null && unapproved.text === error,
   )
   const errorLine =
     reason ??
@@ -1127,7 +1280,7 @@ export function ProtocolNewThreadPage({
     ) : (
       error
     )) ??
-    unreachable ??
+    facts.problem ??
     (wentBack && noFolder !== null
       ? `${noFolder}, so “No project” is off.`
       : null)
@@ -1162,7 +1315,7 @@ export function ProtocolNewThreadPage({
   const [plusOpen, setPlusOpen] = React.useState(false)
   const plusButton = React.useRef<HTMLButtonElement>(null)
   // The slash commands and the files of the picked folder, which a thread
-  // gets from its own state (thread protocol 5.27).
+  // gets from its own state (thread protocol 5.27). A hub has no such path.
   const folder = item === null || item.none === true ? null : item.folder
   const providerKey = provider?.id
   const { data: commands } = useQuery({
@@ -1171,7 +1324,7 @@ export function ProtocolNewThreadPage({
       providerKey === undefined
         ? []
         : client.folderCommands(providerKey, folder, signal),
-    enabled: providerKey !== undefined && item !== null,
+    enabled: !onHub && providerKey !== undefined && item !== null,
     refetchOnMount: "always",
   })
   const composerFiles = {
@@ -1197,7 +1350,7 @@ export function ProtocolNewThreadPage({
       autoFocus={!phone}
       addFiles={draftFiles.add}
       {...(commands === undefined ? {} : { commands })}
-      {...(folder === null
+      {...(folder === null || onHub
         ? {}
         : {
             filesFolder: folder,
@@ -1212,15 +1365,49 @@ export function ProtocolNewThreadPage({
   )
 
   if (phone) {
-    const untrusted =
-      item !== null && item.none !== true && needsTrust(item.folder, trusted)
-    // A thread starts with no setup: the line says where to approve it.
-    const unapproved = !untrusted && setup !== null && !setup.setup.approved
-    const noRepository = listed.length === 0 && unreachable === null
+    const noRepository =
+      listed.length === 0 &&
+      facts.problem === null &&
+      // The Mac can still name folders that no thread ran in.
+      !(onHub && missing)
     return (
       <div data-screen="new-thread" className="flex h-full min-h-0 flex-col">
-        <PhoneHeader title="New thread" line="Runs on this Mac" />
+        <PhoneHeader
+          title="New thread"
+          line={
+            facts.runner === null ? undefined : `Runs on ${facts.runner.name}`
+          }
+        />
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
+          {facts.runners.length > 1 && (
+            <>
+              <h2 className={SECTION}>Runs on</h2>
+              <RadioGroup
+                value={runner}
+                aria-label="Runs on"
+                data-slot="new-thread-macs"
+                className={MAC_CHIPS}
+                onValueChange={(id) => pickMac(id as string)}
+              >
+                {facts.runners.map((mac) => (
+                  <Radio.Root
+                    key={mac.id}
+                    value={mac.id}
+                    nativeButton
+                    render={<button type="button" aria-label={mac.name} />}
+                    className={PICK_CHIP}
+                  >
+                    <LaptopIcon aria-hidden className="size-4" />
+                    <span className="truncate">{mac.name}</span>
+                    {mac.state === "offline" && (
+                      <span className="text-muted-foreground">Offline</span>
+                    )}
+                  </Radio.Root>
+                ))}
+              </RadioGroup>
+            </>
+          )}
+          {awayLine !== null && <MacRow line={awayLine} />}
           {noRepository ? (
             <p
               data-slot="new-thread-no-repository"
@@ -1228,7 +1415,7 @@ export function ProtocolNewThreadPage({
             >
               {NO_REPOSITORY}
             </p>
-          ) : (
+          ) : listed.length === 0 ? null : (
             <>
               <h2 className={SECTION}>Repository</h2>
               <RadioGroup
@@ -1252,10 +1439,7 @@ export function ProtocolNewThreadPage({
                     nativeButton
                     render={<button type="button" aria-label={choice.label} />}
                     title={choice.folder}
-                    className={cn(
-                      CHIP_BOX,
-                      "outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-foreground data-checked:bg-muted",
-                    )}
+                    className={PICK_CHIP}
                   >
                     <RepoMark
                       label={choice.label}
@@ -1266,24 +1450,7 @@ export function ProtocolNewThreadPage({
                   </Radio.Root>
                 ))}
               </RadioGroup>
-              {untrusted && (
-                <p
-                  data-slot="new-thread-trust-on-mac"
-                  className={cn(TRUST_ROW, "text-muted-foreground")}
-                >
-                  <ShieldAlertIcon aria-hidden className="size-4" />
-                  {TRUST_ON_MAC}
-                </p>
-              )}
-              {unapproved && (
-                <p
-                  data-slot="new-thread-setup-on-mac"
-                  className={cn(TRUST_ROW, "text-muted-foreground")}
-                >
-                  <ShieldAlertIcon aria-hidden className="size-4" />
-                  {SETUP_ON_MAC}
-                </p>
-              )}
+              {macLine !== null && <MacRow line={macLine} />}
             </>
           )}
         </div>
@@ -1342,7 +1509,7 @@ export function ProtocolNewThreadPage({
               placeholder="Describe the task"
               label="Task"
               empty={empty}
-              send={{ pending: sending, ready }}
+              send={{ pending: sending, ready: ready && !(onHub && untrusted) }}
               className={LIFTED_BOX}
               {...composerFiles}
               options={
@@ -1352,7 +1519,6 @@ export function ProtocolNewThreadPage({
                   <Bars bars={PICK_BARS} />
                 ) : (
                   providerPick &&
-                  modePick &&
                   modelPick && (
                     <>
                       <Pick
@@ -1360,12 +1526,14 @@ export function ProtocolNewThreadPage({
                         label="Provider"
                         onPick={pickProvider}
                       />
-                      <Pick
-                        pick={modePick}
-                        label="Mode"
-                        icon={<ShieldIcon className="size-3.5" />}
-                        onPick={setPickedMode}
-                      />
+                      {modePick && (
+                        <Pick
+                          pick={modePick}
+                          label="Mode"
+                          icon={<ShieldIcon className="size-3.5" />}
+                          onPick={setPickedMode}
+                        />
+                      )}
                       <Pick pick={modelPick} label="Model" onPick={pickModel} />
                     </>
                   )
@@ -1389,12 +1557,23 @@ export function ProtocolNewThreadPage({
                 onChoose={chooseFolder === null ? null : () => void choose()}
               />
               <ChipRule />
-              <PlaceChip
-                value={place}
-                choices={places}
-                onPick={setPickedPlace}
-              />
-              <KeyHints />
+              {onHub ? (
+                <PlaceChip
+                  value={runner}
+                  choices={facts.runners.map(macChoice)}
+                  onPick={pickMac}
+                />
+              ) : (
+                <PlaceChip
+                  value={place}
+                  choices={places.map((one) => RUNS_ON[one])}
+                  onPick={(next) => setPickedPlace(next as RunsOn)}
+                />
+              )}
+              {onHub && (macLine ?? awayLine) !== null && (
+                <MacNote line={macLine ?? awayLine} />
+              )}
+              <KeyHints files={!onHub} />
             </div>
             <NewThreadStarters item={item} />
           </div>
@@ -1530,23 +1709,4 @@ function SetupDialog({
       </AlertDialogContent>
     </AlertDialog>
   )
-}
-
-/**
- * The read failed. A read again resets a query with no data to pending, so a
- * query with no data keys on a past error: the error line stays through each
- * read again, and the box keeps its height. An error before `since` (in ms
- * since the epoch) does not count.
- */
-function failedSoFar(
-  query: {
-    isError: boolean
-    data: unknown
-    errorUpdateCount: number
-    errorUpdatedAt: number
-  },
-  since = 0,
-): boolean {
-  if (query.errorUpdateCount === 0 || query.errorUpdatedAt < since) return false
-  return query.isError || query.data === undefined
 }

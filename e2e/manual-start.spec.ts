@@ -15,8 +15,8 @@ test("a manual start opens the live run and it streams to Success", async ({
   page,
 }) => {
   test.setTimeout(45_000)
-  // The app opens on the new thread page, with its composer.
-  await page.goto("/")
+  // The form of the agents in code opens for an agent that the URL names.
+  await page.goto("/?agent=failing-tool")
   const composer = page.locator("[data-screen=new-thread] [data-slot=composer]")
   await expect(composer).toBeVisible()
   // "@" and a word in the box name the agent, and leave the text.

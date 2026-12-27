@@ -195,17 +195,22 @@ export type ThreadCreate = Extract<Command, { type: "thread.create" }>
 
 const uuid: MakeId = () => crypto.randomUUID()
 
+const modeOf = ({ mode, provider }: NewThreadDraft): string =>
+  mode ?? provider.defaultMode
+
 /**
  * `thread.create` of a draft: a thread id that the app makes, the runner,
  * the place, the provider of the model, the model, a mode and the first
- * message. The command requires a mode, so a draft with none names the
- * default mode of the provider (spec 5.14).
+ * message. A draft with no mode names the default mode of the provider (spec
+ * 5.14). A provider whose modes the app does not know names none: the runner
+ * takes the default of the agent (protocol 5.20).
  */
 export function createCommand(
   draft: NewThreadDraft,
   makeId: MakeId = uuid,
 ): ThreadCreate {
   const { provider, attachments = [] } = draft
+  const mode = modeOf(draft)
   return {
     type: "thread.create",
     id: makeId(),
@@ -215,7 +220,7 @@ export function createCommand(
     provider: provider.id,
     model: draft.model,
     ...(draft.effort ? { effort: draft.effort } : {}),
-    permissionMode: draft.mode ?? provider.defaultMode,
+    ...(mode === "" ? {} : { permissionMode: mode }),
     message: {
       id: makeId(),
       text: draft.text.trim(),
@@ -236,7 +241,7 @@ function sameDraft(kept: ThreadCreate, draft: NewThreadDraft): boolean {
     kept.provider === provider.id &&
     kept.model === draft.model &&
     kept.effort === draft.effort &&
-    kept.permissionMode === (draft.mode ?? provider.defaultMode) &&
+    (kept.permissionMode ?? "") === modeOf(draft) &&
     kept.message.text === draft.text.trim() &&
     files.length === attachments.length &&
     files.every((file, at) => {

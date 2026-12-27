@@ -57,7 +57,8 @@ function lastPlace(newest: readonly ThreadSummary[]): ThreadPlace | undefined {
   }
 }
 
-const lastFirst = (threads: readonly ThreadSummary[]) =>
+/** The threads, with the one of the last work first. */
+export const lastFirst = (threads: readonly ThreadSummary[]) =>
   threads.toSorted((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
 
 /**
@@ -65,7 +66,7 @@ const lastFirst = (threads: readonly ThreadSummary[]) =>
  * thread. A Mac that is away reads no sentence, so one that is online goes
  * first.
  */
-function pickRunner(
+export function pickRunner(
   own: string | null,
   runners: readonly HubRunner[] | undefined,
   newest: readonly ThreadSummary[],

@@ -18,6 +18,7 @@ import { automationSettingsQuery, automationsQuery } from "@/api/automations"
 import { ApiRequestError, signinGate } from "@/api/client"
 import { feedQueryOf } from "@/api/feed-view"
 import { filterOfSearch, parseFindingSearch } from "@/api/findings-view"
+import { loadHubFacts } from "@/api/new-thread-facts"
 import { appChooseFolder, appSettings } from "@/api/new-thread-ports"
 import {
   chipAgents,
@@ -28,6 +29,7 @@ import {
 import {
   hasProtocolSource,
   hubBase,
+  hubClient,
   threadSourceOf,
   protocolClient,
   protocolInfoQuery,
@@ -147,7 +149,7 @@ const shellRoute = createRoute({
 // such an agent, the page waits for it under the skeleton, 3s at most from
 // the start of the load (useListWait).
 const shapeWait = 3000
-const newThreadLoader = async () => {
+const newThreadLoader = async (agent: string | undefined) => {
   const started = Date.now()
   const client = await protocolClient()
   if (client !== null) {
@@ -158,7 +160,14 @@ const newThreadLoader = async () => {
       () => false,
       () => true,
     )
-    return { client, down, texts: [], started }
+    return { kind: "runner", client, down, texts: [], started } as const
+  }
+  // A browser starts a thread on a Mac of the hub. The form of the agents in
+  // code opens only for an agent that the URL names, as from its page.
+  const hub = agent === undefined ? await hubClient() : null
+  if (hub !== null) {
+    const down = await loadHubFacts(queryClient)
+    return { kind: "hub", client: hub, down, texts: [], started } as const
   }
   const [agents] = await Promise.all([
     queryClient.ensureQueryData(agentsQuery),
@@ -179,11 +188,12 @@ const newThreadLoader = async () => {
     ),
   )
   return {
+    kind: "agent",
     client: null,
     down: false,
     texts: textAgents(agents.agents),
     started,
-  }
+  } as const
 }
 
 type NewThreadData = Awaited<ReturnType<typeof newThreadLoader>>
@@ -193,7 +203,7 @@ function NewThreadPendingBody() {
   const agent = useRouterState({
     select: (state) => validateAgentSearch(state.location.search).agent,
   })
-  return hasProtocolSource() ? (
+  return hasProtocolSource() || agent === undefined ? (
     <ProtocolNewThreadSkeleton />
   ) : (
     <NewThreadSkeleton url={agent} />
@@ -202,7 +212,7 @@ function NewThreadPendingBody() {
 
 function NewThreadBody({
   agent,
-  data: { client, down, texts, started },
+  data: { kind, client, down, texts, started },
 }: {
   agent: string | undefined
   data: NewThreadData
@@ -219,6 +229,7 @@ function NewThreadBody({
   if (client !== null) {
     return (
       <ProtocolNewThreadPage
+        kind={kind}
         client={client}
         settings={appSettings}
         chooseFolder={appChooseFolder}
@@ -286,7 +297,9 @@ const newThreadRoute = createRoute({
       throw redirect({ to: "/tickets", hash: location.hash, replace: true })
     }
   },
-  loader: () => (isPhoneNow() ? null : newThreadLoader()),
+  loaderDeps: ({ search: { agent } }) => ({ agent }),
+  loader: ({ deps: { agent } }) =>
+    isPhoneNow() ? null : newThreadLoader(agent),
   pendingComponent: function NewThreadPending() {
     return useIsPhone() ? <PhoneHomeSkeleton /> : <NewThreadPendingBody />
   },
@@ -585,6 +598,7 @@ const threadRoute = createRoute({
           key={threadId}
           client={protocol.client}
           kind={protocol.kind}
+          found={protocol.summary}
           threadId={threadId}
         />
       )
@@ -826,7 +840,8 @@ const phoneNewThreadRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/threads/new",
   validateSearch: validateAgentSearch,
-  loader: newThreadLoader,
+  loaderDeps: ({ search: { agent } }) => ({ agent }),
+  loader: ({ deps: { agent } }) => newThreadLoader(agent),
   pendingComponent: NewThreadPendingBody,
   errorComponent: ({ error }) => (
     <div className="flex h-full min-h-0 flex-col">
@@ -991,6 +1006,11 @@ declare module "@tanstack/history" {
      * spec 4.1).
      */
     noFolder?: boolean
+    /**
+     * The Mac and the folder that the new thread page opens on: those of a
+     * first message that the owner took back before the Mac made its thread.
+     */
+    startsIn?: { runner: string; folder: string }
     /**
      * The entry that the thread page opens at: the `seq` of a hit of the
      * log search of the palette (thread protocol 5.22), and a key of the

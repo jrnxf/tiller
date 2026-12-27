@@ -76,9 +76,16 @@ export function HubLine({ threadId }: { threadId: string }) {
         ) : (
           <span>
             <span className="font-medium text-foreground">{name} is off.</span>{" "}
-            This is its copy on the hub
-            {heard === null ? "" : `, last heard ${heard} ago`}. A message waits
-            until it is back.
+            {log.entries.length === 0 ? (
+              // The Mac did not make this thread yet, so there is no copy.
+              "The message waits until it is back."
+            ) : (
+              <>
+                This is its copy on the hub
+                {heard === null ? "" : `, last heard ${heard} ago`}. A message
+                waits until it is back.
+              </>
+            )}
           </span>
         )}
       </p>

@@ -41,6 +41,7 @@ import type { ProtocolClient } from "@/api/protocol-client"
 export function ProtocolThreadPage({
   client,
   kind,
+  found,
   threadId,
 }: {
   /** The client that the loader of the route loaded. */
@@ -51,6 +52,8 @@ export function ProtocolThreadPage({
    * issue 15).
    */
   kind: "runner" | "hub"
+  /** The summary that the route found, for a thread that no list names. */
+  found?: ThreadRow | undefined
   threadId: string
 }) {
   // The info and the summaries come from the thread list of the window,
@@ -104,6 +107,7 @@ export function ProtocolThreadPage({
       : [...(archivedAtLoad ?? []), ...(threadsAtLoad ?? [])]
     const byId = new Map(
       [
+        ...(found === undefined ? [] : [found]),
         ...atLoad,
         ...[...snapshot.archived, ...snapshot.all]
           .filter((thread) => thread.sourceKind === kind)
@@ -113,6 +117,7 @@ export function ProtocolThreadPage({
     return [...byId.values()]
   }, [
     kind,
+    found,
     listLoaded,
     archivedAtLoad,
     threadsAtLoad,

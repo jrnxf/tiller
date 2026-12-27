@@ -243,7 +243,11 @@ async function hubHolds(
       ...hubArchivedThreadsQuery,
       ...fresh,
     })
-    return archived.find((thread) => thread.id === threadId) ?? null
+    const old = archived.find((thread) => thread.id === threadId)
+    if (old !== undefined) return old
+    // A thread past the first page of the lists, or one that waits for its
+    // Mac: no list names it.
+    return (await (await hubClient())?.summary(threadId)) ?? null
   } catch {
     return null
   }
@@ -265,16 +269,24 @@ function ownRunnerId(queries: QueryClient): string | null {
 }
 
 /** The source that opens a thread in the thread view. */
-export type ThreadSource = { kind: "runner" | "hub"; client: ProtocolClient }
+export type ThreadSource = {
+  kind: "runner" | "hub"
+  client: ProtocolClient
+  /** The summary that found it, for a thread that no list names. */
+  summary?: ThreadSummary
+}
 
 async function runnerSource(): Promise<ThreadSource | null> {
   const client = await protocolClient()
   return client === null ? null : { kind: "runner", client }
 }
 
-async function hubSource(): Promise<ThreadSource | null> {
+async function hubSource(
+  summary?: ThreadSummary,
+): Promise<ThreadSource | null> {
   const client = await hubClient()
-  return client === null ? null : { kind: "hub", client }
+  if (client === null) return null
+  return { kind: "hub", client, ...(summary !== undefined && { summary }) }
 }
 
 /**
@@ -323,10 +335,10 @@ export async function threadSourceOf(
     if (hub === null || own === null || hub.runner === own) {
       return runnerSource()
     }
-    return hubSource()
+    return hubSource(hub)
   }
   // The runner list does not hold it. A copy of a thread of this Mac that
   // its runner dropped stays out, as in the list.
   if (hub === null || (own !== null && hub.runner === own)) return null
-  return hubSource()
+  return hubSource(hub)
 }
