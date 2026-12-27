@@ -163,11 +163,7 @@ describe("palette", () => {
         more: true,
       },
     })
-    expect(found.map((group) => group.value)).toEqual([
-      "Go to",
-      "Threads",
-      "Messages",
-    ])
+    expect(found.map((group) => group.value)).toEqual(["Threads", "Messages"])
     const messages = found.find((group) => group.value === "Messages")
     expect(
       messages?.items.map((item) =>
