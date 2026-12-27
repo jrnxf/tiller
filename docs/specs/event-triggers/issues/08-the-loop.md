@@ -1,6 +1,6 @@
 # The loop
 
-Status: built in PR 1097. Changed from the plan:
+Status: built in PR 1097, and corrected in PR 1102. Changed from the plan:
 
 - A report names only the repository of its read, so the time of the last read is right for each one. The state of `gh` goes in each report, and alone when no read can carry it.
 - The first read of a repository that joins the list, or whose entry changed, comes at once and always sends a report. A read whose entry changed while it ran counts for nothing.
