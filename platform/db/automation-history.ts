@@ -12,7 +12,7 @@ import {
 } from "drizzle-orm"
 
 import { run, type Db } from "./pool"
-import { automationRuns, automations } from "./schema"
+import { automationRuns, automations, threadCopies } from "./schema"
 
 import type { AutomationRunRow } from "./automation-runs"
 
@@ -49,6 +49,26 @@ export async function lastAutomationRuns(
       .where(inArray(automations.id, [...ids])),
   )
   return new Map(rows.map((row) => [row.last.automationId, row.last]))
+}
+
+/** Which of these threads the hub has a copy of now, so a link opens them. */
+export async function readLiveThreads(
+  db: Db,
+  threads: readonly string[],
+): Promise<Set<string>> {
+  if (threads.length === 0) return new Set()
+  const rows = await run(
+    db.orm
+      .select({ id: threadCopies.threadId })
+      .from(threadCopies)
+      .where(
+        and(
+          inArray(threadCopies.threadId, [...new Set(threads)]),
+          isNull(threadCopies.goneAt),
+        ),
+      ),
+  )
+  return new Set(rows.map(({ id }) => id))
 }
 
 /**

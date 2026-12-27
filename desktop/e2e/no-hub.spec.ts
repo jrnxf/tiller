@@ -58,6 +58,7 @@ test("no screen of the shell reads the hub", async () => {
     "/agents",
     "/usage",
     "/schedule",
+    "/automations",
     // The sections and details of the settings dialog.
     "/?settings=machines",
     "/?settings=machines/this-mac",
