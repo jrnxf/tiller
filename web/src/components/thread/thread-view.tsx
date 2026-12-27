@@ -796,7 +796,7 @@ export function ThreadViewSkeleton({ threadId }: { threadId?: string }) {
           <ThreadComposerSkeleton />
         </div>
         {panelOpen && (
-          <ThreadPanelSide>
+          <ThreadPanelSide onClose={togglePanel}>
             <ThreadPanelSkeleton />
           </ThreadPanelSide>
         )}
@@ -1852,7 +1852,9 @@ export function ThreadView({
                 {terminalOn && slots.terminal}
               </div>
               {!phone && panelOpen && slots.panel !== undefined && (
-                <ThreadPanelSide>{slots.panel}</ThreadPanelSide>
+                <ThreadPanelSide onClose={togglePanel}>
+                  {slots.panel}
+                </ThreadPanelSide>
               )}
             </div>
             {phone && slots.panel !== undefined && (
