@@ -1,6 +1,6 @@
 # Spec: automations
 
-Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view, the form and the Automations page are built.
+Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view, the form, the Automations page and the Automations section of Settings are built.
 Date: 2026-12-26.
 
 This is a delta spec on [the thread protocol spec](../thread-protocol/spec.md), [the hub copy spec](../hub-copy/spec.md), [the runner spec](../runner/spec.md), [the tools for threads spec](../thread-tools/spec.md) and [the desktop shell spec](../desktop-shell/spec.md). It changes only what it names. Where it is silent, those specs hold.
@@ -287,6 +287,17 @@ When the owner answers, the run goes on, and its history line says how long it w
 | A reminder | A floor of 1m. No cap, and it does not count as active | |
 
 The service checks a rule at each save: it takes the due times of the 7 days before and after the next due time from the slot math and compares the smallest gap and the largest count for one day. So a rule of one day a month shows that whole day, at each time of the save. The gap is between the local times, so an hourly rule passes in the week of a daylight saving change, when two of its due times can be 30m apart. A rule that breaks a limit is refused with a message that gives the number, the reason and the way out: "Every 15 minutes is 96 runs a day. Your limit is one run an hour for each automation, so that runs do not use up your subscription."
+
+A lower limit changes no automation that is there. Settings names each active one that it no longer fits, and what happens to it:
+
+| The setting | What happens |
+|---|---|
+| A longer time between runs | It keeps its times until its schedule changes |
+| Fewer runs a day | Its due times after the last allowed run of a day are skipped |
+| Fewer active automations | They all keep running. None can start or resume until fewer than the limit are active |
+| A narrower permission mode (section 5.9) | Its runs fail until it gets a narrower mode |
+
+An agent whose modes have no rank is not named for its mode. An automation on a GitHub event has no due times, so Settings does not name it for the runs a day. The line of that setting says that its events are skipped too.
 
 Four of eight comparable products use a floor of one hour. No data on the owner's own use exists, so each value is one setting.
 
