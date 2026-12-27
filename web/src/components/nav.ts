@@ -7,6 +7,7 @@ import {
   ChartNoAxesColumnIcon,
   CircleAlertIcon,
   CommandIcon,
+  KanbanIcon,
   ListIcon,
   ServerIcon,
   Settings2Icon,
@@ -25,6 +26,7 @@ import {
  */
 export const screens = {
   agents: { id: "agents", to: "/agents", label: "Agents", icon: BotIcon },
+  board: { id: "board", to: "/board", label: "Board", icon: KanbanIcon },
   machines: {
     id: "machines",
     to: "/machines",

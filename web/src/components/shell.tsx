@@ -544,6 +544,9 @@ function ShellBody() {
       // The quota of the plan week, beside Settings (settings dialog spec
       // 5.2). Nothing with no sample.
       quota: <QuotaButton />,
+      openArchived: () => {
+        paletteActions.archived?.()
+      },
       rowActions: rowMenuOf,
     },
   }

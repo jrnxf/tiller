@@ -61,6 +61,7 @@ export const goToTable: readonly GoTo[] = [
   },
   { id: "needs-you", label: "Needs you", icon: InboxIcon, action: "needs-you" },
   screens.agents,
+  screens.board,
   { ...newThreadPage, key: "new-thread" },
   // The settings dialog opens over the page, each row at its section
   // (settings dialog spec 5.2).

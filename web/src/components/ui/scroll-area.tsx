@@ -14,8 +14,15 @@ export function ScrollArea({
   fill = false,
   clampContentMinWidth = true,
   overscrollContain = false,
+  scrollbars = "hover",
   ...props
 }: ScrollAreaPrimitive.Root.Props & {
+  /**
+   * When the bars show: `hover` while the pointer is over the area or it
+   * scrolls; `scroll` only while it scrolls (or the pointer is on a bar),
+   * for areas that a scroll of their parent brings under the pointer.
+   */
+  scrollbars?: "hover" | "scroll"
   scrollFade?: boolean
   scrollbarGutter?: boolean
   fill?: boolean
@@ -47,8 +54,8 @@ export function ScrollArea({
           {children}
         </ScrollAreaPrimitive.Content>
       </ScrollAreaPrimitive.Viewport>
-      <ScrollBar orientation="vertical" />
-      <ScrollBar orientation="horizontal" />
+      <ScrollBar orientation="vertical" show={scrollbars} />
+      <ScrollBar orientation="horizontal" show={scrollbars} />
       <ScrollAreaPrimitive.Corner data-slot="scroll-area-corner" />
     </ScrollAreaPrimitive.Root>
   )
@@ -57,12 +64,18 @@ export function ScrollArea({
 export function ScrollBar({
   className,
   orientation = "vertical",
+  show = "hover",
   ...props
-}: ScrollAreaPrimitive.Scrollbar.Props): React.ReactElement {
+}: ScrollAreaPrimitive.Scrollbar.Props & {
+  show?: "hover" | "scroll"
+}): React.ReactElement {
   return (
     <ScrollAreaPrimitive.Scrollbar
       className={cn(
-        "m-1 flex opacity-0 transition-opacity delay-300 data-hovering:opacity-100 data-hovering:delay-0 data-hovering:duration-100 data-scrolling:opacity-100 data-scrolling:delay-0 data-scrolling:duration-100 data-[orientation=horizontal]:h-1.5 data-[orientation=horizontal]:flex-col data-[orientation=vertical]:w-1.5",
+        "m-1 flex opacity-0 transition-opacity delay-300 data-scrolling:opacity-100 data-scrolling:delay-0 data-scrolling:duration-100 data-[orientation=horizontal]:h-1.5 data-[orientation=horizontal]:flex-col data-[orientation=vertical]:w-1.5",
+        show === "hover"
+          ? "data-hovering:opacity-100 data-hovering:delay-0 data-hovering:duration-100"
+          : "hover:opacity-100 hover:delay-0 hover:duration-100",
         className,
       )}
       data-slot="scroll-area-scrollbar"
