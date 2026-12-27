@@ -1,7 +1,7 @@
 // The list of the Automations page (automations spec 5.15).
 import { expect, test } from "bun:test"
 
-import { automationRows } from "./automation-rows"
+import { automationRows, rowOf } from "./automation-rows"
 
 import type { Automation, AutomationRun } from "@jrnxf/tiller/chat/protocol"
 
@@ -91,4 +91,24 @@ test("each row that waits on the owner comes first, the oldest wait on top", () 
     "failed",
     "newest",
   ])
+})
+
+// The bug: an event automation shows a next time of 1970, or "Now" for ever.
+// The service sends it no next time.
+test("an event automation shows no next time", () => {
+  const opened = automation("reviews", 1, {
+    trigger: {
+      kind: "event",
+      source: "github",
+      event: "pull_request.opened",
+      filter: { repository: "acme/web" },
+    },
+    words: "When a pull request opens in acme/web",
+    nextAt: null,
+    next: [],
+  })
+  expect(rowOf(opened, NOW).state).toEqual({ kind: "event" })
+  expect(rowOf({ ...opened, state: "paused" }, NOW).state).toEqual({
+    kind: "paused",
+  })
 })

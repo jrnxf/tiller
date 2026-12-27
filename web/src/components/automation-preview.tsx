@@ -6,6 +6,7 @@
 // loads this file with its own chunk and not with the shell.
 import { BellIcon, CalendarClockIcon, CornerDownLeftIcon } from "lucide-react"
 
+import { EVENT_ICONS } from "@/components/automations/trigger-icon"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -148,7 +149,13 @@ export function AutomationPreview({
 }
 
 function Summary({ preview }: { preview: DraftPreview }) {
-  const Icon = preview.kind === "reminder" ? BellIcon : CalendarClockIcon
+  const { kind, trigger } = preview
+  const Icon =
+    kind === "reminder"
+      ? BellIcon
+      : trigger?.kind === "event"
+        ? EVENT_ICONS[trigger.event]
+        : CalendarClockIcon
   return (
     <div className="flex gap-2.5">
       <Icon

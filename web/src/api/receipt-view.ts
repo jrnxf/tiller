@@ -26,10 +26,14 @@ const DAY = 24 * HOUR
 /** The fields that a card shows: live, or those of its entry. */
 export type ShownFields = AutomationFields & {
   lastRun?: Automation["lastRun"]
+  eventTrouble?: Automation["eventTrouble"]
+  eventReadAt?: Automation["eventReadAt"]
 }
 
 /** The trigger of an entry, or null for a kind that this app does not know. */
-export function triggerOf(fields: AutomationFields): AutomationTrigger | null {
+export function triggerOf(
+  fields: Pick<AutomationFields, "trigger">,
+): AutomationTrigger | null {
   const parsed = automationTriggerSchema.safeParse(fields.trigger)
   return parsed.success ? parsed.data : null
 }
@@ -44,6 +48,9 @@ export function zoneOf(fields: AutomationFields): string {
 export const hasTimes = ({ trigger }: AutomationFields): boolean =>
   trigger.kind === "time"
 
+export const isEvent = ({ trigger }: Pick<AutomationFields, "trigger">) =>
+  trigger.kind === "event"
+
 /** The zone of the device. */
 export const ownZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
@@ -55,13 +62,20 @@ export function whenWords(fields: AutomationFields): string {
     : fields.words
 }
 
+/**
+ * The rule beside the label When: "When a pull request opens" is then "A pull
+ * request opens".
+ */
+export const whenValue = (words: string): string =>
+  words.replace(/^When ([a-z])/, (_whole, first: string) => first.toUpperCase())
+
 /** The part of the old rule that the new one does not have: "9:00 AM". */
 export function oldWhen(before: string, after: string): string | null {
   if (before === after) return null
   const kept = new Set(after.split(", "))
   const gone = before.split(", ").filter((part) => !kept.has(part))
   // A date has a comma of its own. With no part gone, the new rule only adds.
-  if (gone.length === 0 || before.startsWith("Once,")) return before
+  if (gone.length === 0 || /^(Once,|When )/.test(before)) return before
   return gone.join(", ").replace(/^At (?=\d)/, "")
 }
 
@@ -272,17 +286,36 @@ function modelWords({ provider, model }: AutomationFields): string {
     : `The default model of ${providerLabelOf(provider)}`
 }
 
+/** Who can start it, for an event that a stranger can cause. */
+function fromWords(fields: AutomationFields): string | null {
+  const trigger = triggerOf(fields)
+  if (trigger?.kind !== "event") return null
+  if (trigger.event === "label.added") return null
+  if (
+    trigger.event === "check.failed" &&
+    trigger.filter.pullRequests !== true
+  ) {
+    return null
+  }
+  const who =
+    trigger.filter.from === "anyone" ? "Anyone" : "People with write access"
+  return "mine" in trigger.filter && trigger.filter.mine === true
+    ? `${who}, and you`
+    : who
+}
+
 type FactRow = {
   key: string
   label: string
   read: (fields: AutomationFields, names: ReceiptNames) => string | null
   /** The kind that shows it always. Each other one shows it once it changed. */
-  shows?: "run"
+  shows?: "run" | "both"
   long?: boolean
 }
 
 /** The facts under When and Next, in the order of the card. */
 const FACTS: readonly FactRow[] = [
+  { key: "from", label: "From", shows: "both", read: fromWords },
   {
     key: "result",
     label: "Result",
@@ -367,7 +400,7 @@ export function factsOf(
       old !== null && old !== value && old !== read(receipt.after, names)
         ? old
         : null
-    if (was === null && shows !== shown.kind) return []
+    if (was === null && shows !== "both" && shows !== shown.kind) return []
     return [{ key, label, value, was, ...(long === true && { long }) }]
   })
 }
