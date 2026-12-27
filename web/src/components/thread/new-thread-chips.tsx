@@ -188,7 +188,12 @@ export function RepositoryChip({
         <span className="truncate">{value?.label ?? "Pick a folder"}</span>
         <Chevron />
       </ComboboxTrigger>
-      <ComboboxPopup side="top" align="start" sideOffset={8} className="w-80">
+      <ComboboxPopup
+        side="bottom"
+        align="start"
+        sideOffset={8}
+        className="w-80"
+      >
         <ComboboxSearch
           placeholder="Search folders"
           aria-label="Search folders"
@@ -296,7 +301,7 @@ export function PlaceChip({
         <span className="truncate">{place.label}</span>
         <Chevron />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" className="w-48">
+      <DropdownMenuContent side="bottom" align="start" className="w-48">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Runs on</DropdownMenuLabel>
           <DropdownMenuRadioGroup
