@@ -47,18 +47,19 @@ function tabLabel(header: string, index: number): string {
  * (Enter picks it again), or else the field when it holds the owner's own
  * words, or else the card, where Enter goes to the next tab (spec 5.4). A
  * checkbox is never the target: Space would clear it. On the review, Send,
- * or the first question with no answer while Send is off.
+ * or the first question with no answer while Send is off. A control that is
+ * off while an answer is on its way cannot take focus, so the card does.
  */
 function tabTarget(card: HTMLElement): HTMLElement {
   const find = (selector: string) => card.querySelector<HTMLElement>(selector)
-  const own = find("[data-slot=question-own] input")
+  const own = find("[data-slot=question-own] input:enabled")
   const typed =
     own instanceof HTMLInputElement && own.value.trim() !== "" ? own : null
   return (
-    find("[data-slot=question-option][data-on]:not([role=checkbox])") ??
+    find("[data-slot=question-option][data-on]:not([role=checkbox]):enabled") ??
     typed ??
     find("[data-question-send]:enabled") ??
-    find("[data-question-review]:not([data-done])") ??
+    find("[data-question-review]:not([data-done]):enabled") ??
     card
   )
 }
@@ -67,13 +68,19 @@ function tabTarget(card: HTMLElement): HTMLElement {
  * Bring a focused control of the card into the card's own scroll when it
  * sits under the buttons or above the top. A control taller than the room
  * shows its top. A control in view leaves the scroll as it is, so the card
- * stays at its top.
+ * stays at its top. The buttons row is sticky and always in view: a scroll
+ * cannot move it, so a control there never scrolls the card.
  */
 function revealInCard(target: HTMLElement, card: HTMLElement) {
   const viewport = card.querySelector<HTMLElement>(
     "[data-slot=scroll-area-viewport]",
   )
-  if (viewport === null || target === card) return
+  if (
+    viewport === null ||
+    target === card ||
+    target.closest("[data-slot=question-actions]") !== null
+  )
+    return
   const room = viewport.getBoundingClientRect()
   const box = target.getBoundingClientRect()
   const style = getComputedStyle(viewport)
@@ -292,6 +299,7 @@ export function QuestionCardView({
   )
   // The tab: a question, or `questions.length` for the review.
   const [tab, setTab] = React.useState(0)
+  const titleId = React.useId()
   const busy = pending !== null
   const inputRef = React.useRef<HTMLInputElement>(null)
   const cardRef = React.useRef<HTMLElement>(null)
@@ -503,13 +511,22 @@ export function QuestionCardView({
         data-slot="question-card"
         data-question-id={card.id}
         aria-busy={busy}
-        aria-label="Question"
+        // A screen reader reads the place and the question when the card
+        // takes focus after a tab change.
+        aria-label={
+          !many
+            ? "Question"
+            : review
+              ? "Review your answers"
+              : `Question ${tab + 1} of ${questions.length}`
+        }
+        aria-describedby={review ? undefined : titleId}
         // The card takes at most half of a tall window, and not less than
         // 29rem. The clip holds the scroll thumb, which is a frame late to
         // size when the text starts to overflow. The clip also hides the
         // ring of the scroller, a Tab stop when the text overflows, so the
         // card draws that ring.
-        className="flex max-h-[max(50dvh,29rem)] min-h-0 flex-col overflow-hidden rounded-xl border bg-card shadow-xs outline-none has-[[data-slot=scroll-area-viewport]:focus-visible]:ring-3 has-[[data-slot=scroll-area-viewport]:focus-visible]:ring-ring/50"
+        className="flex max-h-[max(50dvh,29rem)] min-h-0 flex-col overflow-hidden rounded-xl border bg-card shadow-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50 has-[[data-slot=scroll-area-viewport]:focus-visible]:ring-3 has-[[data-slot=scroll-area-viewport]:focus-visible]:ring-ring/50"
       >
         {/* One scroller for the head, the tabs and the body. The gutter
             keeps the bar off the buttons. */}
@@ -537,7 +554,10 @@ export function QuestionCardView({
               <span className="block text-xs text-muted-foreground">
                 {many ? `${questions.length} questions` : "Question"}
               </span>
-              <h2 className="text-sm font-semibold wrap-break-word text-foreground">
+              <h2
+                id={titleId}
+                className="text-sm font-semibold wrap-break-word text-foreground"
+              >
                 {title}
                 {item?.multiSelect === true && (
                   <span className="font-normal text-muted-foreground">
