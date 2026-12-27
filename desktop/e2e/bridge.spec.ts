@@ -174,6 +174,27 @@ test("a command body is cut or lost on the way", async () => {
   expect(command?.headers["sec-fetch-dest"]).toBeUndefined()
 })
 
+test("a pasted image reaches the runner with its Content-Length", async () => {
+  // Chromium sends the body of an `app:` request in chunks, with no length,
+  // and the upload of the runner answers 411 to a body with none.
+  await page.evaluate(
+    async ([url, headers]) => {
+      const file = new File([new Uint8Array(300_000)], "image.png", {
+        type: "image/png",
+      })
+      await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "image/png", ...headers },
+        body: file,
+      })
+    },
+    [`${RUNNER}/v1/attachments?name=image.png`, headers] as const,
+  )
+  const upload = runner.requests.find(({ method }) => method === "POST")
+  expect(upload?.headers["content-length"]).toBe("300000")
+  expect(upload?.headers["transfer-encoding"]).toBeUndefined()
+})
+
 test("a sandboxed frame sends a command to the runner", async () => {
   const frame = await addFrame("allow-scripts", "<p>agent html</p>")
   expect(await fetchStatus(frame, `${RUNNER}/v1/info`)).not.toBe(200)

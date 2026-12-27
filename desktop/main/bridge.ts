@@ -16,6 +16,7 @@
 
 import {
   BRIDGE_PATH,
+  fileLimits,
   PROTOCOL_VERSION,
   COMMANDS_HEADER,
   PROTOCOL_VERSION_HEADER,
@@ -439,59 +440,99 @@ function relay(
   })
 }
 
+/**
+ * The largest body that the bridge passes to the runner: the largest file
+ * that the runner takes (`fileLimits.fileBytes`), and room for the rest.
+ */
+export const RUNNER_BODY_MAX = fileLimits.fileBytes + 1024 * 1024
+
 /** Passes one allowed request to the socket, and its answer back. */
-function forward(
+async function forward(
   socketPath: string,
   request: Request,
   path: string,
   timeoutMs: number,
   sendIdleMs: number,
   watch: RunnerWatch,
+  budget: BodyBudget,
 ): Promise<Response> {
-  const upstream = httpRequest({
-    socketPath,
-    method: request.method,
-    path,
-    headers: forwardHeaders(request),
-    // One connection for each request: a stream holds its own.
-    agent: false,
-  })
-  return relay(request, upstream, {
-    timeoutMs,
-    sendIdleMs,
-    timedOut(stage, ms) {
-      console.warn(
-        stage === "send"
-          ? `[bridge] the runner stopped reading the body for ${ms}ms`
-          : `[bridge] the runner did not answer in ${ms}ms`,
-      )
-      return problem(
-        504,
-        "runner_timeout",
-        "The runner did not answer in time.",
-        // A hung runner gets the grace timers too, so the window ends at
-        // the banner and not at "Starting the runner…" for good.
-        { reason: watch.reason() },
-      )
+  const headers = forwardHeaders(request)
+  // Chromium sends the body with no `Content-Length`, and the upload of the
+  // runner answers 411 to a body with none (`wholeBody`).
+  let body: Whole | undefined
+  if (request.body !== null) {
+    const whole = await wholeBody(
+      request.body,
+      request.signal,
+      budget,
+      RUNNER_BODY_MAX,
+    )
+    if (typeof whole === "string") return bodyRefused(whole, request, "bridge")
+    body = whole
+    headers["content-length"] = String(whole.size)
+  }
+  let upstream: ClientRequest
+  try {
+    upstream = httpRequest({
+      socketPath,
+      method: request.method,
+      path,
+      headers,
+      // One connection for each request: a stream holds its own.
+      agent: false,
+    })
+  } catch (error) {
+    // Node refuses a header value that fetch lets through, such as a
+    // control character in `Content-Type`.
+    if (body !== undefined) budget.held -= body.size
+    console.warn(
+      `[bridge] refused ${request.method}: ${(error as NodeJS.ErrnoException).code ?? "a bad request"}`,
+    )
+    return problem(400, "request_invalid", "The request is not valid.")
+  }
+  if (body !== undefined) releaseOn(upstream, body, budget)
+  return relay(
+    request,
+    upstream,
+    {
+      timeoutMs,
+      sendIdleMs,
+      timedOut(stage, ms) {
+        console.warn(
+          stage === "send"
+            ? `[bridge] the runner stopped reading the body for ${ms}ms`
+            : `[bridge] the runner did not answer in ${ms}ms`,
+        )
+        return problem(
+          504,
+          "runner_timeout",
+          "The runner did not answer in time.",
+          // A hung runner gets the grace timers too, so the window ends at
+          // the banner and not at "Starting the runner…" for good.
+          { reason: watch.reason() },
+        )
+      },
+      failed(error) {
+        console.warn(
+          `[bridge] the runner did not answer: ${error.code ?? error.message}`,
+        )
+        // The window reads the state of the runner from the reason (spec
+        // 5.5). Each 503 has one, so a stream that drops gets it too.
+        return problem(
+          503,
+          "runner_unreachable",
+          "The runner does not answer on its socket.",
+          { reason: watch.reason() },
+        )
+      },
+      answered() {
+        watch.answered()
+        return null
+      },
     },
-    failed(error) {
-      console.warn(
-        `[bridge] the runner did not answer: ${error.code ?? error.message}`,
-      )
-      // The window reads the state of the runner from the reason (spec
-      // 5.5). Each 503 has one, so a stream that drops gets it too.
-      return problem(
-        503,
-        "runner_unreachable",
-        "The runner does not answer on its socket.",
-        { reason: watch.reason() },
-      )
-    },
-    answered() {
-      watch.answered()
-      return null
-    },
-  })
+    NONE,
+    body?.chunks,
+  )
 }
 
 /**
@@ -510,6 +551,7 @@ export function runnerBridge(
   const timeoutMs = options.answerTimeoutMs ?? ANSWER_TIMEOUT_MS
   const sendIdleMs = options.sendIdleMs ?? SEND_IDLE_TIMEOUT_MS
   const watch = options.watch ?? runnerWatch()
+  const budget: BodyBudget = { held: 0 }
   return async (raw: Request): Promise<Response> => {
     const request = raw as SchemeRequest
     const why = refusal(request)
@@ -519,7 +561,15 @@ export function runnerBridge(
     }
     const path = runnerPath(new URL(request.url))
     if (path === null) return problem(404, "path_unknown", "No such path.")
-    return forward(socketPath, request, path, timeoutMs, sendIdleMs, watch)
+    return forward(
+      socketPath,
+      request,
+      path,
+      timeoutMs,
+      sendIdleMs,
+      watch,
+      budget,
+    )
   }
 }
 
@@ -573,17 +623,18 @@ type Whole = { chunks: Uint8Array[]; size: number }
 
 /**
  * The whole body of a request of the window. Chromium sends the body of an
- * `app:` request in chunks, with no `Content-Length`, and the upload of the
- * hub answers 411 to a body with none. So the bridge reads the body first,
- * and sends its length. The read stops at a close of the window (`closed`),
- * a body over `HUB_BODY_MAX` (`too_large`), or the bodies in flight over
- * `HUB_BODIES_MAX` (`busy`). The bytes of a whole body stay in the budget
+ * `app:` request in chunks, with no `Content-Length`, and the uploads of the
+ * hub and the runner answer 411 to a body with none. So the bridge reads the
+ * body first, and sends its length. The read stops at a close of the window
+ * (`closed`), a body over `max` (`too_large`), or the bodies in flight of
+ * this bridge over two of the largest (`busy`). The bytes of a whole body stay in the budget
  * until the caller gives them back.
  */
 async function wholeBody(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   budget: BodyBudget,
+  max: number,
 ): Promise<Whole | "closed" | "too_large" | "busy"> {
   const reader = body.getReader()
   const chunks: Uint8Array[] = []
@@ -603,11 +654,11 @@ async function wholeBody(
         break
       }
       const bytes = next.value.byteLength
-      if (size + bytes > HUB_BODY_MAX) {
+      if (size + bytes > max) {
         outcome = "too_large"
         break
       }
-      if (budget.held + bytes > HUB_BODIES_MAX) {
+      if (budget.held + bytes > 2 * max) {
         outcome = "busy"
         break
       }
@@ -624,6 +675,26 @@ async function wholeBody(
     reader.cancel().catch(() => {})
   }
   return outcome
+}
+
+/** The answer to a body that `wholeBody` did not read whole. */
+function bodyRefused(
+  why: "closed" | "too_large" | "busy",
+  request: Request,
+  tag: "bridge" | "hub",
+): Response {
+  if (why === "closed") {
+    return problem(499, "request_closed", "The request closed first.")
+  }
+  if (why === "too_large") {
+    return problem(413, "payload_too_large", "The body is too large.")
+  }
+  console.warn(`[${tag}] refused ${request.method}: the bodies hold too much`)
+  return problem(
+    503,
+    "bridge_busy",
+    "Other uploads use the memory of the bridge. Try again soon.",
+  )
 }
 
 /**
@@ -808,27 +879,13 @@ export function hubBridge(options: {
     headers[PROTOCOL_VERSION_HEADER.toLowerCase()] ??= String(PROTOCOL_VERSION)
     let body: Whole | undefined
     if (request.body !== null) {
-      const whole = await wholeBody(request.body, request.signal, budget)
-      if (whole === "closed") {
-        return problem(499, "request_closed", "The request closed first.")
-      }
-      if (whole === "too_large") {
-        return problem(
-          413,
-          "payload_too_large",
-          `The body is larger than ${HUB_BODY_MAX} bytes.`,
-        )
-      }
-      if (whole === "busy") {
-        console.warn(
-          `[hub] refused ${request.method}: the bodies hold too much`,
-        )
-        return problem(
-          503,
-          "bridge_busy",
-          "Other uploads use the memory of the bridge. Try again soon.",
-        )
-      }
+      const whole = await wholeBody(
+        request.body,
+        request.signal,
+        budget,
+        HUB_BODY_MAX,
+      )
+      if (typeof whole === "string") return bodyRefused(whole, request, "hub")
       body = whole
       headers["content-length"] = String(whole.size)
     }
