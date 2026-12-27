@@ -92,6 +92,7 @@ import { makeSecretValues } from "./secrets/values"
 import { guardFolder, startServer, type RunnerServer } from "./server/server"
 import { threadTools, toolInstructions } from "./tools"
 import { TOOL_SERVERS } from "./tools/tool"
+import { startDoor } from "./server/door-spike"
 import { runnerVersion } from "./version"
 
 /** The build of the binary, set by `scripts/build-runner.ts`. */
@@ -577,6 +578,18 @@ async function main() {
   })
   hub.start()
   const served = server
+  // SPIKE: the loopback door.
+  const doorPort = process.env.TILLER_SPIKE_DOOR_PORT
+  const doorSecret = process.env.TILLER_SPIKE_DOOR_SECRET
+  if (doorPort && doorSecret && server.handle) {
+    startDoor({
+      folder,
+      port: Number(doorPort),
+      secret: doorSecret,
+      web: join(import.meta.dir, "../web/dist"),
+      handle: server.handle,
+    })
+  }
   const stop = async () => {
     // First, as the loop writes to the store of the core.
     events.stop()

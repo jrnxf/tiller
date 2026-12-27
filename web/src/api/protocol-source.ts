@@ -27,7 +27,8 @@ async function load(): Promise<ProtocolClient | null> {
     const source = await fakeSource()
     return makeProtocolClient((request) => source.fetch(request))
   }
-  return null
+  // SPIKE: the runner at the page origin.
+  return makeProtocolClient(sendTo(window.location.origin))
 }
 
 /**
@@ -36,7 +37,7 @@ async function load(): Promise<ProtocolClient | null> {
  * will open.
  */
 export function hasProtocolSource(): boolean {
-  return Boolean(shell) || import.meta.env.DEV
+  return true
 }
 
 /** The protocol source of the page, or null. It loads once. */

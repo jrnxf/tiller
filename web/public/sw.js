@@ -43,6 +43,14 @@ self.addEventListener("push", (event) => {
       : "tiller"
   const body = typeof payload.body === "string" ? payload.body : ""
   const url = typeof payload.url === "string" ? payload.url : "/"
+  // SPIKE: report the push to the runner.
+  event.waitUntil(
+    fetch("/spike/push/report", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ body, agent: self.navigator.userAgent }),
+    }).catch(() => undefined),
+  )
   event.waitUntil(
     self.registration.showNotification(title, {
       body,

@@ -97,6 +97,8 @@ export type ServerOptions = {
 }
 
 export type RunnerServer = {
+  /** SPIKE: the door reads it. */
+  handle?: (request: Request) => Promise<Response>
   /** The path of the socket. */
   readonly path: string
   /**
@@ -1038,6 +1040,7 @@ export function startServer(options: ServerOptions): RunnerServer {
 
   return {
     path,
+    handle,
     // Each shell ends first, so no shell outlives the runner (spec 5.17).
     stop: async () => {
       await terminals.stopAll()

@@ -117,8 +117,8 @@ export function browserSources(
 ): SourceConfig[] {
   return [
     {
-      key: "hub",
-      kind: "hub",
+      key: "runner",
+      kind: "runner",
       baseUrl: origin,
       seenPath: true,
       ...hub,
