@@ -268,8 +268,8 @@ The runner build owns the code. Runner issue 07 builds `install`, `ensure()`, `s
 
 The thin sidebar is 256px wide at first. The owner drags its right edge to change the width, as in T3 Code:
 
-- The least width is 208px. The most leaves 400px for the chat and 300px for the thread panel. In a smaller window the sidebar gets narrower, but never under 256px unless the owner dragged it there. It gets its width back with the window.
-- A drag to less than 52px hides the sidebar. A drag of the window edge shows it again.
+- The least width is 256px. The most leaves 400px for the chat and 300px for the thread panel. In a smaller window the sidebar gets narrower, but never under 256px. It gets its width back with the window.
+- A drag to less than 64px hides the sidebar, and the same drag back shows it again. A hidden sidebar has no edge to drag. `⌘B` or the button in the window corner shows it.
 - A double-click on the edge sets 256px again. The arrow keys move a focused edge by 16px.
 - This device keeps the width.
 
