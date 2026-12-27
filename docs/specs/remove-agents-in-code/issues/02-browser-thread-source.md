@@ -1,6 +1,6 @@
 # 02: Start a thread from the phone and the browser
 
-Status: built in PR 0000. Changed from the plan: see "What changed from the plan".
+Status: built in PR 1135. Changed from the plan: see "What changed from the plan".
 Task 4 of [the spec](../spec.md), section 5. It solves the start of a thread in coupling 1 of section 3.
 
 ## Goal

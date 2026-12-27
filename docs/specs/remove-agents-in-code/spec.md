@@ -168,7 +168,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 | Wave | Issue | What | Size | Needs | Waits for another build |
 |---|---|---|---|---|---|
 | 1 | [01](issues/01-shared-helpers.md) | The shared helpers move out. Built in PR 1122 | built | | |
-| 1 | [02](issues/02-browser-thread-source.md) | The browser and the phone start a thread through the hub | built | | |
+| 1 | [02](issues/02-browser-thread-source.md) | The browser and the phone start a thread through the hub. Built in PR 1135 | built | | |
 | 2 | [03](issues/03-config-without-agent-types.md) | The config without the types of the agents. Built in PR 1131 | built | 01 | config folder |
 | 2 | [04](issues/04-queue-takes-the-engine-tasks.md) | The queue takes the tasks of the engine as data | 350 | 01 | |
 | 2 | [05](issues/05-receive-path-ends-in-one-function.md) | The receive path ends in one function | 500 | 01 | |
