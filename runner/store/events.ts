@@ -14,31 +14,40 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
  */
 export type EventWatch = { event: string; place: string }
 
+/** The place of the default branch. `:` and its name follow, when known. */
+export const DEFAULT_PLACE = "default"
+
 /** An event of a read, with each watch that finds it. */
 export type FoundEvent = {
   key: string
-  /** When it happened, in ms. */
-  at: number
+  /** When it happened, in ms. Null for what is red now. */
+  at: number | null
   watches: readonly EventWatch[]
 }
 
 /**
- * How far the clock of this machine can be ahead of GitHub's. An event of
- * this long before the first read still counts as new when that read did not
- * give it.
+ * How far back the first read of a watch counts. The Mac can sleep between
+ * the save of an automation and this read, and an event of that time must
+ * start a run. The service drops the ones from before the save, and an event
+ * of 12h ago is too old to start a run (event triggers spec 5.8).
  */
-export const CLOCK_SLACK_MS = 5 * 60_000
+export const FIRST_READ_BACK_MS = 12 * 60 * 60_000
 
 export type EventRows = {
   /**
    * The keys of `found` that the service must get. `watches` is each watch of
    * the repository, and `readAt` is when the read started.
    *
-   * A watch with no row gets one, and this is its first read: what it finds
-   * was there before, so its keys are written as seen. A later read can find
-   * an event from before the first one too. A read holds only what changed
-   * last, so an old pull request with a new comment comes in late, and so
-   * does one that opens again. Its time gives it away, and it is seen too.
+   * A watch with no row gets one, and this is its first read. An event from
+   * more than `FIRST_READ_BACK_MS` before the first read is old, so its key
+   * is written as seen, also when a later read finds it: a read holds only
+   * what changed last, so an old pull request with a new comment comes in
+   * late, and so does one that opens again.
+   *
+   * GitHub gives no time for a failed check, only that it is red now. So
+   * what the first read finds red was red before. A red pull request that
+   * comes back into a read has the time of its commit: from before the first
+   * read, it is old.
    */
   unseen(
     repository: string,
@@ -65,6 +74,13 @@ export type EventRows = {
 export const KEEP_KEYS_MS = 90 * 24 * 60 * 60_000
 
 const nameOf = ({ event, place }: EventWatch) => `${event}\n${place}`
+
+/** The name of a watch, less the name of the default branch. */
+const wantedName = ({ event, place }: EventWatch) =>
+  nameOf({
+    event,
+    place: place.startsWith(`${DEFAULT_PLACE}:`) ? DEFAULT_PLACE : place,
+  })
 
 export function eventRows(
   orm: BunSQLiteDatabase,
@@ -133,7 +149,16 @@ export function eventRows(
             if (known.has(event.key)) continue
             const isNew = event.watches.some((watch) => {
               const first = since.get(nameOf(watch))
-              return first !== undefined && event.at >= first - CLOCK_SLACK_MS
+              if (watch.event === "check.failed") {
+                return (
+                  first !== undefined &&
+                  (event.at === null || event.at >= first)
+                )
+              }
+              return (
+                event.at === null ||
+                event.at >= (first ?? readAt) - FIRST_READ_BACK_MS
+              )
             })
             ;(isNew ? fresh : old).add(event.key)
           }
@@ -152,13 +177,13 @@ export function eventRows(
       const names = new Map(
         [...wanted].map(([repository, watches]) => [
           repository,
-          new Set(watches.map(nameOf)),
+          new Set(watches.map(wantedName)),
         ]),
       )
       orm.transaction(
         (tx) => {
           for (const row of run(() => tx.select().from(eventWatches).all())) {
-            if (names.get(row.repository)?.has(nameOf(row))) continue
+            if (names.get(row.repository)?.has(wantedName(row))) continue
             run(() =>
               tx
                 .delete(eventWatches)

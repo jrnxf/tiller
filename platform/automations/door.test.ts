@@ -11,9 +11,11 @@ import { runMigrations } from "graphile-worker"
 
 import { storeGitHubStates } from "../db/automation-events"
 import {
+  changeAutomation,
   deleteAutomation,
   makeAutomation,
   pauseAutomation,
+  resumeAutomation,
 } from "../db/automations"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
@@ -152,6 +154,29 @@ test("a runner that lost its store starts each old pull request again", async ()
 test("a new automation starts for a pull request that is older than it", async () => {
   const old = pull(12, { at: at("07:00:00").getTime() })
   expect(await taken(opened(), { old, new: pull(421) })).toEqual(["new"])
+
+  // The Mac slept, so its first read is long after a change or a resume.
+  const { id, report } = await setUp(opened())
+  await changeAutomation(
+    db,
+    id,
+    { trigger: opened({ from: "anyone" }) },
+    { now: at("08:30:00") },
+  )
+  await report([
+    pull(13, { at: at("08:10:00").getTime() }),
+    pull(14, { at: at("08:31:00").getTime() }),
+  ])
+  await pauseAutomation(db, id, { now: at("08:40:00") })
+  await resumeAutomation(db, id, { now: at("08:50:00") })
+  await report([
+    pull(15, { at: at("08:45:00").getTime() }),
+    pull(16, { at: at("08:51:00").getTime() }),
+  ])
+  expect((await claims(id)).map((claim) => claim.split(" ")[0])).toEqual([
+    "github:pull_request.opened:octo/shop#14",
+    "github:pull_request.opened:octo/shop#16",
+  ])
 })
 
 test("an event is lost when its run cannot start", async () => {

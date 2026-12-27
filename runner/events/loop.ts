@@ -22,6 +22,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 
 import { GithubError, type GithubClient } from "../github/client"
+import { FIRST_READ_BACK_MS } from "../store/events"
 import { foundOf, readEvents, watchesOf, type RepositoryEvents } from "./events"
 
 import type { GitHubReportApi } from "../hub/automations"
@@ -78,6 +79,10 @@ type Watched = {
   readAt: number | null
   /** The reads in a row that gave nothing of it. */
   failures: number
+  /** Its last good read. Null: no read yet. */
+  last: Pick<RepositoryEvents, "pullRequests" | "newest"> | null
+  /** The log names its branches that do not exist. */
+  missing: boolean
   /** What the hub took last. Null: the next read sends a report. */
   told: { state: GitHubRepositoryState; at: number } | null
 }
@@ -96,8 +101,8 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
   let lows = 0
   let highs = 0
   let limited = false
-  /** No read before this time: the limit is used up. */
-  let pausedUntil = 0
+  /** When GitHub said that the limit is used up. No read for a while. */
+  let refusedAt: number | null = null
   /** The state of `gh` that the hub took last, and the last try to tell it. */
   let told: { state: GitHubReadState; at: number } | null = null
   let tried: { state: GitHubReadState; at: number } | null = null
@@ -149,7 +154,7 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
   /** The repository that is due and waits the longest, or null. */
   function nextDue(): Watched | null {
     if (!wanted() || options.signIn() !== "signed_in") return null
-    if (now() < pausedUntil) return null
+    if (refusedAt !== null && since(refusedAt) < EVENT_PACE.slow) return null
     let next: Watched | null = null
     for (const one of watched.values()) {
       if (one.readAt === null) return one
@@ -210,7 +215,13 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
     one.readAt = readAt
     let found: RepositoryEvents
     try {
-      found = await readEvents(github, one.wanted, readAt, calls.signal)
+      found = await readEvents(
+        github,
+        one.wanted,
+        readAt,
+        one.last?.newest ?? readAt - FIRST_READ_BACK_MS,
+        calls.signal,
+      )
     } catch (error) {
       if (!stopped) failed(one, error)
       return
@@ -225,14 +236,27 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
       if (one.failures > 0) log(`The events of ${repository} are read again.`)
       one.failures = 0
     }
+    if (found.cut) {
+      log(
+        `Too much changed in ${repository} since the last read, so some events are lost.`,
+      )
+    }
+    if (found.missing.length > 0 && !one.missing) {
+      one.missing = true
+      log(
+        `${repository} has no branch ${found.missing.join(", ")}, so no failed check on it starts a run.`,
+      )
+    }
     let events: GitHubEvent[] = []
     if (found.state !== "no_access") {
+      const watches = watchesOf(one.wanted, found.defaultBranch)
       const fresh = store.unseen(
         repository,
-        watchesOf(one.wanted),
-        foundOf(one.wanted, found.events),
+        watches,
+        foundOf(watches, found, one.last?.pullRequests ?? null),
         readAt,
       )
+      one.last = { pullRequests: found.pullRequests, newest: found.newest }
       events = found.events.filter(({ key }) => fresh.has(key))
       store.prune(
         repository,
@@ -275,7 +299,7 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
     const kind = error instanceof GithubError ? error.kind : null
     if (kind === "rate_limit") {
       // An answer of GitHub, so it needs no second one.
-      pausedUntil = now() + EVENT_PACE.slow
+      refusedAt = now()
       highs = 0
       setLimited(true)
       return
@@ -338,6 +362,8 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
         wanted: entry,
         readAt: null,
         failures: 0,
+        last: null,
+        missing: false,
         told: null,
       })
     }
@@ -346,7 +372,9 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
       tried = null
     }
     try {
-      store.keep(new Map(list.map((one) => [one.repository, watchesOf(one)])))
+      store.keep(
+        new Map(list.map((one) => [one.repository, watchesOf(one, null)])),
+      )
     } catch (error) {
       log(
         `The old watches of the GitHub events stay: ${error instanceof Error ? error.name : "unknown"}.`,

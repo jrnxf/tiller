@@ -138,7 +138,7 @@ Two results stand out:
 | Event | One thing that happened on GitHub, such as "pull request 421 opened" |
 | Event key | The text that names one event. Two reads of the same event give the same key |
 | The read | One GraphQL query of the runner for one repository (section 5.3) |
-| The first read | The first read of a repository for an event trigger. It starts nothing |
+| The first read | The first read of a repository for an event trigger. It reports the last 12h, and nothing from before the save starts a run |
 | The door | The one function of the service that takes events, from any source |
 | Report | The request of the runner that hands events to the door |
 | Fold | One run that gets each event since the last run |
@@ -237,23 +237,24 @@ query($owner: String!, $name: String!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     isPrivate
-    defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }
+    defaultBranchRef { name target { ... on Commit { oid committedDate statusCheckRollup { state } } } }
     # One alias for each branch that a trigger names:
     # b0: ref(qualifiedName: "refs/heads/release") { target { … } }
     pullRequests(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      pageInfo { hasNextPage }
+      pageInfo { hasNextPage endCursor }
       nodes {
-        number title url createdAt isDraft isCrossRepository
+        number title url createdAt updatedAt isDraft isCrossRepository
         author { login } authorAssociation
-        commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+        commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
         timelineItems(itemTypes: [LABELED_EVENT], last: 20) {
           nodes { ... on LabeledEvent { createdAt actor { login } label { name } } }
         }
       }
     }
     issues(states: OPEN, first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
       nodes {
-        number title url createdAt author { login } authorAssociation
+        number title url createdAt updatedAt author { login } authorAssociation
         timelineItems(itemTypes: [LABELED_EVENT], last: 20) { nodes { … } }
       }
     }
@@ -265,13 +266,15 @@ query($owner: String!, $name: String!) {
 - The order by `UPDATED_AT` finds a label on an old issue or pull request (section 2.2). The order of the pull requests can lag by about 3s, so in a repository with more than 50 of them a label can show one read later.
 - The order does not find a check: a check that completes does not change `updatedAt`. With more than 50 open pull requests, a check that fails on one outside the first 50 is not seen until that pull request changes. The status of the repository says so (below).
 - `last: 20` for the labels: one call can add many labels, and `last: 5` lost two of seven. The cost is the same 1 point (section 2.2).
-- The read sees only the 20 issues that changed last. In a very busy repository, more than 20 can change while the machine sleeps, and an issue or a label past them is lost. 50 issues cost 2 points, not 1 (section 2.2), so the read keeps 20.
+- One page holds the 20 issues that changed last. 50 issues cost 2 points, not 1 (section 2.2), so a page keeps 20.
+- A label on many issues in one go, or a long sleep, changes more than one page holds. When each item of a page changed since the newest change of the read before, the read gets the next page. After a start of the runner, it goes back 12h. The same holds for the pull requests. A read has at most 10 pages, 1 point each: 200 issues and 500 pull requests. On `microsoft/vscode`, 60 issues change in about a day. Past the cap the events are lost, with a line in the log of the runner.
 - A rollup is `null` in the first seconds after a push. That is no failure and no success.
-- An answer that lacks a part of the query is a failed read. Else a first read would miss what is there, and the next read would take it as new.
+- An answer that lacks a part of the query, or that holds `errors` beside its data, is a failed read. Else a first read would miss what is there, and the next read would take it as new.
 - GitHub answers `NOT_FOUND` for a repository that does not exist or that the sign-in cannot see, and `FORBIDDEN` when an organization has not let `gh` in. Both give the state `no_access`. It is no first read, so the runner writes no row for it.
 - The read never writes. The runner never reads a token: `gh` holds the sign-in (tools for threads spec, rule 7).
 - The reads run one after the other, as GitHub asks (section 2.3). They are no part of the 4 calls of the watch.
-- A repository with more than 50 open pull requests gets only the 50 that changed last. The status of that repository says so (section 5.11). A second page is a later step.
+- A repository with more than 50 open pull requests gets only the ones that changed last. The status of that repository says so (section 5.11).
+- A trigger can name a branch that does not exist. The runner writes one line in its log, and the owner sees no state.
 
 ### 5.4 The events and their keys
 
@@ -319,16 +322,21 @@ One query for many repositories costs less (3 points for 5), but one repository 
 
 Two tables in the store of the runner:
 
-- `event_watches`: one row for each repository, event and place that the service asked for, with the time of its first read. Only `check.failed` has a place: `default`, `branch:<name>` or `pull_requests`. So a new branch is a first read of that branch alone.
+- `event_watches`: one row for each repository, event and place that the service asked for, with the time of its first read. Only `check.failed` has a place: `default:<name>`, `branch:<name>` or `pull_requests`. So a new branch is a first read of that branch alone, and so is a new name of the default branch.
 - `event_seen`: one row for each key that needs no report, with its repository and its time: the service took it, or it was there before the first read.
 
 Rules:
 
-1. **The first read starts nothing.** For a new row of `event_watches`, the runner writes each key of the first read to `event_seen` and reports none. So an automation never fires for what was there before it.
-2. A later read reports each key that is not in `event_seen`. An event whose time is more than 5m before the first read is old, and its key goes to `event_seen` with no report. The read holds only what changed last (section 5.3), so a comment can bring an old pull request or a label of last week into a later read, and so can a reopen. The 5m allow for a clock of the machine that is ahead of GitHub's. A `check.failed` has the time of its read, so this rule does not hold for it.
+1. **The first read reports the last 12h.** The Mac can sleep between a save on a phone and this read, and an event of that time must start a run. So for a new row of `event_watches`, the runner reports the events with a GitHub time in the 12h before the read. An older event is not reported: its key goes to `event_seen`. An automation still never fires for what was there before it, because the door drops each event from before the save, the resume or the change of the trigger (section 5.7). An older event leaves no row in the history: 12h is the catch-up window of section 5.8.
+   - A `check.failed` has no time at GitHub. What is red at the first read was red before, so its key goes to `event_seen`.
+   - The rule compares the clock of the runner with the times of GitHub. A clock that is more than 12h ahead at the first read hides new events.
+   - The door compares the clock of the service with the times of GitHub. A clock that is behind by some seconds lets an event of those seconds before a save through.
+   - A delete is no pause. An event of the last 12h that happened while the automation was deleted starts a run after a restore, if the service did not hear of it before.
+2. A later read reports each key that is not in `event_seen`. An event from more than 12h before the first read is old, and its key goes to `event_seen` with no report. The read holds only what changed last (section 5.3), so a comment can bring an old pull request or a label of last week into a later read, and so can a reopen.
+   - A failed check of a pull request that the read before did not hold gets the time of its head commit, or of the pull request when that is newer. From before the first read, it is old. The runner holds the pull requests of the last read in its memory. After a start of the runner, a pull request counts as not held only when the repository has more than 50 open ones.
 3. The runner writes a key to `event_seen` only after the service took it. With no answer, the next read finds the key again and reports it again.
-4. A pause removes the row of `event_watches`. A resume is a first read again, so events during a pause start nothing. The same holds for a change of the repository, the event or the branch.
-   - The service holds the same rule for a runner that was away and never saw the pause. It stores the time of the last resume and of the last change of the trigger (`events_since`), and an event from before that time starts nothing. A `check.failed` has the time of its read, so this does not hold for it.
+4. A pause removes the row of `event_watches`. A resume is a first read again, and the door drops the events of the pause. The same holds for a change of the repository, the event or the branch.
+   - The service holds this rule, because the runner can be away and never see the pause. It stores the time of the last resume and of the last change of the trigger (`events_since`), and an event from before that time starts nothing. A `check.failed` has the time of its read, so this does not hold for it.
    - A pause or a change of the trigger also ends the wait of the events that the service took before it. They join one `skipped` row with the reason `changed`. A resume does not start them.
    - A delete keeps the events that wait. A restore goes on with them, and one that is then more than 12h old is missed. So an undo of a delete loses nothing in silence.
 5. The runner removes a key that is older than 90 days and that the last read did not give.
@@ -433,6 +441,8 @@ Each state shows in the detail view and on the receipt. A state that ends shows 
 
 When two states hold, the first of this order shows: the runner is too old, `gh` is signed out or missing, the sign-in cannot read the repository, the runner is offline, the limit is near, more than 50 open pull requests. A paused automation shows only the first one: the runner reads nothing for it, so the others can be old.
 
+One sign-in check is no proof. With no network, `gh auth status` says that the token is not valid. So the runner then calls GitHub, and only a refusal by GitHub or a missing token counts as signed out. With no answer it keeps the state that it knew, and checks again every 30s. A sign-in that held is gone only after a second check, 30s later. So a real sign-out shows up to 30s later than its check.
+
 "One push, once" holds until the state ends and starts again. A state that no active automation is about sends no push. An automation that is newer than the last report gets one push of its own.
 
 ### 5.12 The run history
@@ -515,6 +525,8 @@ A sentence with no repository takes the repository of the thread, or of the plac
 5. The limit of 5,000 points an hour is one count for the watch, the events and each other use of the owner's `gh` sign-in.
 6. An app with no hub has no automations, so it has no event triggers.
 7. The runner sees only what the owner's sign-in can read.
+8. A trigger on a branch that does not exist starts nothing and looks healthy. Only the log of the runner names it.
+9. One read holds at most 200 changed issues and 500 changed pull requests.
 
 ### 5.17 The later opt-in: a source on the host
 
@@ -606,7 +618,7 @@ Each test guards a named bug (`docs/testing.md`). The issue file of each task na
 - More events: a push to a pull request, a merge, a comment, a review, a release.
 - A source other than GitHub.
 - More than one repository in one trigger.
-- A second page of open pull requests.
+- Each open pull request of a repository with more than 50 of them.
 - A host runner as a run place (decision 0014, item 4).
 
 ## 10. What this build needs from other builds
