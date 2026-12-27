@@ -1,7 +1,7 @@
 # The hover card and the menus
 
 Status: built in PR 398.
-The desktop shell spec (section 5.15) replaced the hover card with the band of the full list, and kept the menus on the row (PR 486).
+The desktop shell spec (section 5.15) replaced the hover card with the band of the full list, and kept the menus on the row (PR 486). The thin sidebar later got a popover with the facts of the thread, with the timing below (desktop shell spec, section 5.7).
 
 Wave 3. Spec: [the Needs you sidebar](../spec.md), 4.5, decisions 3 and 10 to 13, and risk 3.
 

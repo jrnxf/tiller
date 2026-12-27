@@ -86,6 +86,7 @@ import { useRowActions } from "@/components/row-menu"
 import { useSettings } from "@/components/settings/use-settings"
 import { ShownText } from "@/components/shown-text"
 import { TaskMark } from "@/components/task-mark"
+import { ThreadPopover } from "@/components/thread-popover"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1796,6 +1797,10 @@ export function ThinSidebar({
           )}
         </DragOverlay>
       </DndContext>
+      <ThreadPopover
+        listRef={navRef}
+        enabled={fullList !== undefined && !banded}
+      />
       <MoveStatus sayToRef={sayToRef} />
       <div
         data-slot="sidebar-foot"
