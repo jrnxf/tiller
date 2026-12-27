@@ -30,8 +30,7 @@ const seq = z.number().int().nonnegative()
  * The features that a runner can name in its `hello`. `turn.setup`: the
  * fields `session` and `options` of `message.send`. `reminder.post`: the
  * command of that name. `automation.draft`: the frames `draft.ask` and
- * `draft.cancel`. `secret.answer`: the command of that name (secret prompt
- * spec 5.3). `triggers.github`: the frame `triggers`, and the reads that
+ * `draft.cancel`. `triggers.github`: the frame `triggers`, and the reads that
  * follow it. A runner that only takes the frame must not name it, or the owner
  * hears nothing about an automation that no event starts. `thread.home`: the
  * frame `home.ask` (no-folder threads spec 4.3). `thread.new`: the frame
@@ -41,7 +40,6 @@ export const RUNNER_FEATURES = {
   turnSetup: "turn.setup",
   reminderPost: "reminder.post",
   automationDraft: "automation.draft",
-  secretAnswer: "secret.answer",
   automationQuiet: "automation.quiet",
   triggersGithub: "triggers.github",
   threadHome: "thread.home",
@@ -66,14 +64,9 @@ export const HUB_FEATURES = {
 export function unknownCommandsOf(
   features: readonly string[] | undefined,
 ): CommandType[] {
-  const unknown: CommandType[] = []
-  if (features?.includes(RUNNER_FEATURES.reminderPost) !== true) {
-    unknown.push("reminder.post")
-  }
-  if (features?.includes(RUNNER_FEATURES.secretAnswer) !== true) {
-    unknown.push("secret.answer")
-  }
-  return unknown
+  return features?.includes(RUNNER_FEATURES.reminderPost) === true
+    ? []
+    : ["reminder.post"]
 }
 
 /** The first frame of the runner on a line. */

@@ -43,8 +43,6 @@ import {
   type Refusal,
   type ResultEvent,
   type RunStartEvent,
-  type SecretRequestEvent,
-  type SecretUpdateEvent,
   type SlashCommand,
   type StoredEventBody,
   type ThreadPlace,
@@ -102,16 +100,7 @@ import {
   type LogFacts,
   type TurnEnd,
 } from "../restart/rule"
-import {
-  removeRequestSecrets,
-  removeThreadSecrets,
-  SECRET_NAME,
-  SECRET_VALUE_BYTES,
-  writeSecretFiles,
-} from "../secrets/files"
-import { makeSecretKey, secretAad, type SecretKey } from "../secrets/seal"
 import { LinkHeld } from "../store/store"
-import { MAX_SECRET_REQUESTS_PER_TURN } from "../tools/limits"
 import { copyIncluded, INCLUDE_FILE } from "../worktrees/include"
 import { lockWorktree, readLock, unlockWorktree } from "../worktrees/lock"
 import {
@@ -164,13 +153,10 @@ import type {
   QueueCommand,
   QueueState,
   ResumeFrom,
-  SecretAsk,
-  SecretReply,
   TurnOutcome,
 } from "../queue/types"
 import type { Setting } from "../repositories/git-config"
 import type { Repositories, Trust } from "../repositories/list"
-import type { SecretValues } from "../secrets/values"
 import type {
   AgentProcess,
   NewWorktree,
@@ -331,19 +317,6 @@ export type ThreadHost = {
    * no answer.
    */
   ask(turn: string, request: ApprovalAsk): Promise<ApprovalReply>
-  /**
-   * Asks the owner for a secret with a card in this thread (secret prompt
-   * spec 5.3). It resolves with the paths of the files, or a decline. It
-   * rejects with `AskRefused` when the card may not open (a card is open
-   * already, or the turn asked too often), and with an error when the turn
-   * ended, the signal aborted or the host stopped: the card then closes as
-   * `cancelled`.
-   */
-  askSecret(
-    turn: string,
-    request: SecretAsk,
-    signal: AbortSignal,
-  ): Promise<SecretReply>
   /** Adds a reader. It gives back the call that removes it. */
   subscribe(reader: HostReader): () => void
   /** What the list of threads shows of this thread (protocol 5.8). */
@@ -540,12 +513,6 @@ export type HostOptions = {
    * the size limit (spec 5.15). With none, each cut gets `file: null`.
    */
   files?: Pick<AttachmentStore, "put">
-  /**
-   * The secret cards (secret prompt spec 5.4 to 5.7): the data folder that
-   * holds the secret files, and the live values that the redact marks. With
-   * none, each `askSecret` is refused.
-   */
-  secrets?: { data: string; values: SecretValues }
 }
 
 /**
@@ -647,22 +614,6 @@ type Question = {
   reply?: { resolve(answer: QuestionAnswer): void; reject(error: Error): void }
 }
 
-type Secret = {
-  turn: string
-  event: SecretRequestEvent
-  state: "open" | "closed"
-  /**
-   * The key pair of the card, in memory only. A card read from the log after
-   * a restart has none, so no answer opens for it.
-   */
-  key?: SecretKey
-  reply?: { resolve(reply: SecretReply): void; reject(error: Error): void }
-}
-
-export const SECRET_OPEN =
-  "A secret card is open already. Put each value of one step in one call."
-export const SECRET_LIMIT = `This turn asked for a secret ${MAX_SECRET_REQUESTS_PER_TURN} times, the limit. Say what you need, and end your turn.`
-
 /** The `result` subtypes of a cut turn that waits for the owner. */
 const OWNER_WAITS: ReadonlySet<string> = new Set([
   RESTART_SUBTYPE.approval,
@@ -707,7 +658,6 @@ type Facts = {
   summary: SummaryFold
   approvals: Map<string, Approval>
   questions: Map<string, Question>
-  secrets: Map<string, Secret>
   lastRunStart?: RunStartEvent
   /**
    * The `seq` of the last `result` of a cut turn that waits for the owner
@@ -781,7 +731,6 @@ function emptyFacts(): Facts {
     summary: emptySummaryFold(),
     approvals: new Map(),
     questions: new Map(),
-    secrets: new Map(),
     ownerWaitSeq: null,
     lastSetup: {},
     freshWaits: false,
@@ -848,8 +797,6 @@ function observe(facts: Facts, entry: Entry, thread: string) {
     | ThreadStartEvent
     | ThreadUpdateEvent
     | UserMessageEvent
-    | SecretRequestEvent
-    | SecretUpdateEvent
   const { turn } = entry
   summaryFacts(facts.summary, entry)
   facts.firstAt ??= entry.at
@@ -958,19 +905,6 @@ function observe(facts: Facts, entry: Entry, thread: string) {
     case "question.update": {
       const question = facts.questions.get(event.id)
       if (question) question.state = "closed"
-      return
-    }
-    case "secret.request":
-      if (turn !== undefined) {
-        facts.secrets.set(event.id, { turn, event, state: "open" })
-      }
-      return
-    case "secret.update": {
-      const secret = facts.secrets.get(event.id)
-      if (secret) {
-        secret.state = "closed"
-        delete secret.key
-      }
       return
     }
   }
@@ -1920,9 +1854,6 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     for (const question of facts.questions.values()) {
       if (question.reply !== undefined) return true
     }
-    for (const secret of facts.secrets.values()) {
-      if (secret.reply !== undefined) return true
-    }
     return false
   }
 
@@ -2403,7 +2334,6 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     const waiting = [
       ...facts.approvals.values(),
       ...facts.questions.values(),
-      ...facts.secrets.values(),
     ].some((wait) => wait.state === "open" && wait.turn === turn)
     if (turn !== null) return waiting ? "waiting" : "running"
     return unavailable !== undefined || lastTurnFailed(facts.summary.ends)
@@ -2547,14 +2477,6 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         question.reply?.reject(new HostStopped(thread))
         question.reply = undefined
       }
-      for (const secret of facts.secrets.values()) {
-        secret.reply?.reject(new HostStopped(thread))
-        secret.reply = undefined
-        delete secret.key
-      }
-      // The files of the thread go with the host: no turn of it runs now,
-      // and a new host has no key to open an answer (secret prompt 5.6).
-      await dropThreadSecrets()
       const running = queue.turn()
       if (running !== null && driver !== null) {
         await driver.stop(running).catch(() => undefined)
@@ -2844,187 +2766,12 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     return events
   }
 
-  /**
-   * The secret updates that close each open card of a turn. Each key of a
-   * card of the turn goes, so no late answer opens.
-   */
-  function closeSecrets(turn: string): SecretUpdateEvent[] {
-    const events: SecretUpdateEvent[] = []
-    for (const secret of facts.secrets.values()) {
-      if (secret.turn !== turn) continue
-      delete secret.key
-      if (secret.state !== "open") continue
-      secret.reply?.reject(new Error("The calling turn ended."))
-      secret.reply = undefined
-      events.push({
-        type: "secret.update",
-        id: secret.event.id,
-        state: "cancelled",
-        given: [],
-      })
-    }
-    return events
-  }
-
-  /**
-   * Removes the files of each card of a turn and forgets their values
-   * (secret prompt spec 5.6). A failed remove is logged: the sweep at the
-   * next start removes what stays.
-   */
-  async function dropTurnSecrets(turn: string) {
-    const own = options.secrets
-    if (own === undefined) return
-    for (const secret of facts.secrets.values()) {
-      if (secret.turn !== turn) continue
-      own.values.forget(thread, secret.event.id)
-      await removeRequestSecrets(own.data, thread, secret.event.id).catch(
-        (error: unknown) => {
-          console.error(
-            `The secret files of a card of the thread ${thread} stay until the next start.`,
-            error instanceof Error ? error.message : String(error),
-          )
-        },
-      )
-    }
-  }
-
-  /** Removes the files of each card of the thread and forgets their values. */
-  async function dropThreadSecrets() {
-    const own = options.secrets
-    if (own === undefined) return
-    own.values.forgetThread(thread)
-    await removeThreadSecrets(own.data, thread).catch((error: unknown) => {
-      console.error(
-        `The secret files of the thread ${thread} stay until the next start.`,
-        error instanceof Error ? error.message : String(error),
-      )
-    })
-  }
-
-  /** Opens a secret card in a turn (secret prompt spec 5.3). */
-  async function openSecret(
-    turn: string,
-    request: SecretAsk,
-    reply: NonNullable<Secret["reply"]>,
-  ): Promise<string | null> {
-    if (options.secrets === undefined) {
-      reply.reject(new AskRefused("This runner takes no secret."))
-      return null
-    }
-    if (!turnIsLive(turn) || queueState.turn !== turn) {
-      reply.reject(new Error("The calling turn ended."))
-      return null
-    }
-    const own = [...facts.secrets.values()].filter((one) => one.turn === turn)
-    if (own.some((one) => one.state === "open")) {
-      reply.reject(new AskRefused(SECRET_OPEN))
-      return null
-    }
-    if (own.length >= MAX_SECRET_REQUESTS_PER_TURN) {
-      reply.reject(new AskRefused(SECRET_LIMIT))
-      return null
-    }
-    const key = await makeSecretKey()
-    const event: SecretRequestEvent = {
-      ...request,
-      type: "secret.request",
-      id: crypto.randomUUID(),
-      key: key.publicKey,
-      state: "pending",
-    }
-    const entry = append(turn, event)
-    commit({}, [entry])
-    const secret = facts.secrets.get(event.id)
-    if (secret) {
-      secret.key = key
-      secret.reply = reply
-    }
-    endTurnWaits()
-    return event.id
-  }
-
-  /**
-   * Closes an open card as `cancelled`: the tool call stopped waiting (its
-   * time limit, or the agent dropped the call). Its turn goes on.
-   */
-  async function cancelSecret(id: string) {
-    const secret = facts.secrets.get(id)
-    if (secret === undefined || secret.state !== "open") return
-    const reply = secret.reply
-    secret.reply = undefined
-    const event: SecretUpdateEvent = {
-      type: "secret.update",
-      id,
-      state: "cancelled",
-      given: [],
-    }
-    commit({}, [append(secret.turn, event)])
-    reply?.reject(new Error("The secret card closed with no answer."))
-  }
-
-  /**
-   * The values of a sealed answer that fit the card, or null: it does not
-   * open with the key of the card, names a field that the card lacks, lacks
-   * a required field, or holds a value that is not one line of at most
-   * `SECRET_VALUE_BYTES` bytes. An empty optional field counts as no value.
-   */
-  async function openAnswer(
-    secret: Secret,
-    answer: { enc: string; sealed: string },
-  ): Promise<Record<string, string> | null> {
-    if (secret.key === undefined) return null
-    const plain = await secret.key.open(
-      answer,
-      secretAad(thread, secret.event.id),
-    )
-    if (plain === null) return null
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(plain),
-      )
-    } catch {
-      return null
-    }
-    const values =
-      typeof parsed === "object" && parsed !== null && "values" in parsed
-        ? parsed.values
-        : null
-    if (
-      typeof values !== "object" ||
-      values === null ||
-      Array.isArray(values)
-    ) {
-      return null
-    }
-    const fields = new Map(
-      secret.event.fields.map((field) => [field.name, field]),
-    )
-    const given: Record<string, string> = {}
-    for (const [name, value] of Object.entries(values)) {
-      if (!fields.has(name) || !SECRET_NAME.test(name)) return null
-      if (typeof value !== "string") return null
-      if (value === "") continue
-      if (/[\r\n\0]/.test(value)) return null
-      if (Buffer.byteLength(value, "utf8") > SECRET_VALUE_BYTES) return null
-      given[name] = value
-    }
-    for (const field of fields.values()) {
-      if (!field.optional && given[field.name] === undefined) return null
-    }
-    return given
-  }
-
   async function endTurn(turn: string, outcome: TurnOutcome) {
     if (!hasTurn(facts, turn) || hasEnded(facts, turn)) return
     const staged: Entry[] = []
     // The result is the last event of its turn: each open approval and
     // question of the turn closes before it (runner spec 5.5).
-    for (const event of [
-      ...closeApprovals(turn),
-      ...closeQuestions(turn),
-      ...closeSecrets(turn),
-    ]) {
+    for (const event of [...closeApprovals(turn), ...closeQuestions(turn)]) {
       staged.push(append(turn, event))
     }
     // A cancel that the queue wrote while the driver gave its result: the
@@ -3048,9 +2795,6 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // close or the restart check ends it before.
     // Staged after the result, so the next turn's `user.message` has a
     // higher seq. One write holds both (rule 2).
-    // The secret files live for the turn (secret prompt spec 5.6): they go
-    // before a reader can see its end.
-    await dropTurnSecrets(turn)
     const step = await queue.ended(turn)
     if (step.error !== undefined) markFailed(step.state)
     staged.push(...step.entries)
@@ -3257,123 +3001,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         questions: question.event.questions,
       })
     }
-    const secrets = new Map<string, "open" | "closed">()
-    for (const [id, secret] of facts.secrets) {
-      // A card with no key takes no answer: its turn ended, or the runner
-      // lost the key in a restart.
-      const open =
-        secret.state === "open" &&
-        secret.key !== undefined &&
-        turnIsLive(secret.turn)
-      secrets.set(id, open ? "open" : "closed")
-    }
-    return {
-      turn: queueState.turn,
-      approvals,
-      approvalOptions,
-      questions,
-      secrets,
-    }
-  }
-
-  /**
-   * The answer of the owner to a secret card (secret prompt spec 5.4).
-   * decide() refused an unknown or a closed card. The sealed answer opens in
-   * memory, and each value goes to its file. The log gets the names only.
-   */
-  async function answerSecret(
-    command: Extract<Command, { type: "secret.answer" }>,
-  ): Promise<Receipt> {
-    const secret = facts.secrets.get(command.secret)
-    if (secret === undefined) throw new Error("No secret card.")
-    const close = (event: SecretUpdateEvent, reply: SecretReply) => {
-      const entry = append(secret.turn, event)
-      const receipt: Receipt = {
-        command: command.id,
-        state: "accepted",
-        seq: entry.seq,
-      }
-      kept.set(command.id, { command, receipt })
-      commit({ receipt: { command, receipt } }, [entry])
-      const waiting = secret.reply
-      secret.reply = undefined
-      waiting?.resolve(reply)
-      return receipt
-    }
-    if (command.answer === "decline") {
-      delete secret.key
-      return close(
-        {
-          type: "secret.update",
-          id: secret.event.id,
-          state: "declined",
-          given: [],
-        },
-        { state: "declined" },
-      )
-    }
-    const invalid = () => {
-      const receipt = refused(command, {
-        code: REFUSAL.secretInvalid,
-        message:
-          "The answer does not fit the card. Enter each required value again, and send.",
-      })
-      keepReceipt(command, receipt)
-      return receipt
-    }
-    // halt() and the end of the turn run outside this lane: a host that
-    // closed, or a card that closed, while the answer opened takes no file.
-    const late = () => {
-      if (closed) throw new HostStopped(thread)
-      if (secret.state === "open") return null
-      const receipt = refused(command, {
-        code: REFUSAL.secretClosed,
-        message: "The card closed before the Mac got your answer.",
-      })
-      keepReceipt(command, receipt)
-      return receipt
-    }
-    const values = await openAnswer(secret, command.answer)
-    const closedBefore = late()
-    if (closedBefore !== null) return closedBefore
-    const own = options.secrets
-    if (values === null || own === undefined) return invalid()
-    let files: Record<string, string>
-    try {
-      files = await writeSecretFiles(own.data, thread, secret.event.id, values)
-    } catch (error) {
-      console.error(
-        `The secret files of a card of the thread ${thread} were not written.`,
-        error instanceof Error ? error.message : String(error),
-      )
-      return invalid()
-    }
-    if (closed || secret.state !== "open") {
-      // The files of the card went while this write ran.
-      await removeRequestSecrets(own.data, thread, secret.event.id).catch(
-        (error: unknown) => {
-          console.error(
-            `The secret files of a card of the thread ${thread} stay until the next start.`,
-            error instanceof Error ? error.message : String(error),
-          )
-        },
-      )
-      const closedDuring = late()
-      if (closedDuring !== null) return closedDuring
-    }
-    // Held before the entry: an agent that reads its file at once and
-    // prints it gets the mark.
-    own.values.add(thread, secret.event.id, Object.values(values))
-    delete secret.key
-    return close(
-      {
-        type: "secret.update",
-        id: secret.event.id,
-        state: "given",
-        given: Object.keys(files),
-      },
-      { state: "given", files },
-    )
+    return { turn: queueState.turn, approvals, approvalOptions, questions }
   }
 
   /** Keeps a receipt that changed nothing else, as one step of its own. */
@@ -3751,8 +3379,6 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         reply?.resolve(answer === "skip" ? "skip" : { answers: answer.answers })
         return receipt
       }
-      case "secret.answer":
-        return answerSecret(command)
       case "option.set": {
         if (!valueFits(command.value)) {
           const receipt = refused(command, tooLongRefusal)
@@ -4420,44 +4046,6 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     pending: () => pending,
     agentMode: (turn) => (agentMode?.turn === turn ? agentMode.mode : null),
     ask: (turn, request) => sink.approval(turn, request),
-    askSecret(turn, request, signal) {
-      if (closed) return Promise.reject(new HostStopped(thread))
-      return new Promise<SecretReply>((resolve, reject) => {
-        let id: string | null = null
-        let done = false
-        const stop = () => {
-          if (done || id === null) return
-          const own = id
-          void serial(() => cancelSecret(own)).catch(() => undefined)
-        }
-        const finish = {
-          resolve(reply: SecretReply) {
-            done = true
-            signal.removeEventListener("abort", stop)
-            resolve(reply)
-          },
-          reject(error: Error) {
-            done = true
-            signal.removeEventListener("abort", stop)
-            reject(error)
-          },
-        }
-        void serial(async () => {
-          if (signal.aborted) {
-            finish.reject(new Error("The calling turn ended."))
-            return
-          }
-          id = await openSecret(turn, request, finish)
-          if (id === null) return
-          signal.addEventListener("abort", stop, { once: true })
-          if (signal.aborted) stop()
-        }).catch((error: unknown) => {
-          finish.reject(
-            error instanceof Error ? error : new Error(String(error)),
-          )
-        })
-      })
-    },
     facts: () => ({
       ...titleOf(facts),
       archived: facts.archived,

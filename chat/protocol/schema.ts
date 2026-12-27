@@ -1433,59 +1433,6 @@ export const automationNoteEventSchema = z.looseObject({
 })
 export type AutomationNoteEvent = z.infer<typeof automationNoteEventSchema>
 
-/** The most fields of one secret card (secret prompt spec 5.2). */
-export const SECRET_FIELDS_MAX = 8
-
-/**
- * One field of a secret card: one value that the owner types into one
- * single-line input (secret prompt spec 5.3).
- */
-export const secretFieldSchema = z.looseObject({
-  /** The key of the value in the answer, and the name of its file. */
-  name: z.string(),
-  label: z.string(),
-  placeholder: z.string().optional(),
-  /** False shows what the owner types. */
-  secret: z.boolean(),
-  /** True lets the owner leave the field empty. */
-  optional: z.boolean(),
-})
-export type SecretField = z.infer<typeof secretFieldSchema>
-
-/**
- * A tool asks the owner for a secret in a private card (secret prompt spec
- * 5.3). The event holds what is asked and why, and the public key of this
- * one request. It never holds a value: the answer comes sealed to the key.
- */
-export const secretRequestEventSchema = z.looseObject({
-  type: z.literal("secret.request"),
-  id: z.string(),
-  step: z.number().nullable(),
-  toolUseId: z.string(),
-  label: z.string(),
-  reason: z.string(),
-  url: z.string().optional(),
-  fields: z.array(secretFieldSchema).min(1).max(SECRET_FIELDS_MAX),
-  /** The public key of this one request, base64url. Not a secret. */
-  key: z.string(),
-  state: z.literal("pending"),
-})
-export type SecretRequestEvent = z.infer<typeof secretRequestEventSchema>
-
-/**
- * Closes a secret card. It holds the names of the fields that got a value,
- * never a value. `cancelled` covers the end of the turn, the time limit and
- * a restart of the runner.
- */
-export const secretUpdateEventSchema = z.looseObject({
-  type: z.literal("secret.update"),
-  id: z.string(),
-  state: z.enum(["given", "declined", "cancelled"]),
-  /** The names of the fields that got a value. Empty unless `given`. */
-  given: z.array(z.string()),
-})
-export type SecretUpdateEvent = z.infer<typeof secretUpdateEventSchema>
-
 /** The most characters of the reason of a quiet run. */
 export const QUIET_REASON_MAX = 200
 
@@ -1513,8 +1460,6 @@ export type ThreadEvent =
   | ReminderEvent
   | AutomationLinkEvent
   | AutomationNoteEvent
-  | SecretRequestEvent
-  | SecretUpdateEvent
   | AutomationQuietEvent
 
 // --- The run stream (stream.ts) ---------------------------------------------
@@ -1633,8 +1578,6 @@ const knownEventSchemas = new Map<string, z.ZodType>([
   ["reminder", reminderEventSchema],
   ["automation.link", automationLinkEventSchema],
   ["automation.note", automationNoteEventSchema],
-  ["secret.request", secretRequestEventSchema],
-  ["secret.update", secretUpdateEventSchema],
   ["automation.quiet", automationQuietEventSchema],
 ])
 
