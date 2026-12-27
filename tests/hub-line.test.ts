@@ -28,6 +28,7 @@ import { readCopy } from "@/platform/db/copy"
 import { migrate } from "@/platform/db/migrate"
 import { createDb, type Db } from "@/platform/db/pool"
 import { startServer, type HttpServer } from "@/platform/http/server"
+import { connectFakeRunner } from "@/platform/hub/fake-runner"
 import { createLineServer, type LineServer } from "@/platform/hub/line"
 import { loadRegistry, type Registry } from "@/platform/registry"
 import { createExecutor, type Executor } from "@/platform/runs/executor"
@@ -37,7 +38,11 @@ import {
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import { startRunner, type Runner } from "@/runner/core/core"
+import {
+  startRunner,
+  type Runner,
+  type RunnerOptions,
+} from "@/runner/core/core"
 import {
   makeFakeDriver,
   stoppedResult,
@@ -45,7 +50,7 @@ import {
 } from "@/runner/drivers/fake"
 import { openHubLine, type HubLine, type LineCore } from "@/runner/hub/line"
 import { systemTimers, type Timers } from "@/runner/hub/liveness"
-import { signIn } from "@/tests/support/sign-in"
+import { fetchAs, signIn } from "@/tests/support/sign-in"
 
 import type { HubPairing, PairedFile } from "@/runner/hub/pairing"
 
@@ -110,6 +115,7 @@ function startCore(turn: {
   pairs: number
   size: number
   models?: Parameters<typeof makeFakeDriver>[0]["models"]
+  asks?: RunnerOptions["asks"]
 }): Runner {
   const folder = mkdtempSync(join(tmpdir(), "hub-line-"))
   const core = startRunner({
@@ -163,6 +169,7 @@ function startCore(turn: {
       end: async () => {},
     },
     keepAwake: { setTurns() {}, stop() {} },
+    ...(turn.asks === undefined ? {} : { asks: turn.asks }),
   })
   cleanups.push(async () => {
     await core.stop()
@@ -694,4 +701,114 @@ test("a runner with 100 threads gets each copy through on one line", async () =>
       })
     },
   )
+}, 30_000)
+
+// Automations issue 12: the sentence of a phone.
+//
+// The bugs: the phone waits for an answer that never comes, because the Mac
+// is away or too old to read. The phone goes away, and the model of the owner
+// works on for nobody.
+test("a sentence of a phone reaches the runner, and an away runner says so", async () => {
+  let asked = 0
+  let stopped = 0
+  const core = startCore({
+    pairs: 1,
+    size: 1,
+    asks: {
+      claude: ({ prompt, signal }) => {
+        asked += 1
+        if (!prompt.includes("wait for me")) {
+          return Promise.resolve({
+            kind: "reminder",
+            name: "Water the plants",
+            prompt: "Water the plants",
+            cron: "0 18 * * *",
+            guesses: [{ field: "trigger", said: "evening" }],
+          })
+        }
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => {
+            stopped += 1
+            reject(new Error("stopped"))
+          })
+        })
+      },
+    },
+  })
+  const hub = startHub()
+  cleanups.push(() => hub.server.stop())
+  const phone = fetchAs(await signIn(db))
+  const ask = async (runner: string, text: string, signal?: AbortSignal) => {
+    const url = new URL("/v1/automations/draft", hub.server.url)
+    const answer = await phone(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: url.origin },
+      body: JSON.stringify({
+        text,
+        timeZone: "Europe/Paris",
+        provider: "claude",
+        runner,
+      }),
+      ...(signal === undefined ? {} : { signal }),
+    })
+    expect(answer.status).toBe(200)
+    return answer.json()
+  }
+  const away = {
+    state: "none",
+    reason: "away",
+    message: "This Mac is away. Fill in the fields.",
+  }
+  const text = "remind me every evening to water the plants"
+  expect(await ask(core.id, text)).toEqual(away)
+
+  const line = startLine(core, await pairingFor(core, hub.server.url))
+  await waitFor(() => hub.line.isOpen(core.id), "the line opens")
+  expect(await ask(core.id, text)).toMatchObject({
+    state: "read",
+    draft: {
+      fields: {
+        kind: "reminder",
+        trigger: { rule: { cron: "0 18 * * *", timeZone: "Europe/Paris" } },
+      },
+      guesses: [{ field: "trigger", said: "evening" }],
+    },
+  })
+
+  // The phone goes away: the read on the Mac ends too.
+  const leave = new AbortController()
+  const left = ask(core.id, "wait for me every day", leave.signal).catch(
+    () => "left",
+  )
+  await waitFor(() => asked === 2, "the runner reads")
+  leave.abort()
+  expect(await left).toBe("left")
+  await waitFor(() => stopped === 1, "the read ends")
+
+  // The line drops during a read: the phone hears it at once.
+  const cut = ask(core.id, "wait for me every week")
+  await waitFor(() => asked === 3, "the runner reads again")
+  await line.stop()
+  expect(await cut).toEqual(away)
+  await waitFor(() => stopped === 2, "the read ends with the line")
+
+  // A runner of before the feature gets no frame that it does not know.
+  const old = crypto.randomUUID()
+  const credential = await signIn(db, { runner: old })
+  const lineUrl = new URL("/v1/runner/line", hub.server.url)
+  lineUrl.protocol = "ws:"
+  const fake = await connectFakeRunner(lineUrl.href, {
+    authorization: credential.authorization,
+    hello: {
+      type: "hello",
+      version: PROTOCOL_VERSION,
+      runner: old,
+      name: "Old Mac",
+      features: ["reminder.post"],
+    },
+  })
+  cleanups.push(() => fake.close())
+  await fake.next("welcome")
+  expect(await ask(old, text)).toEqual(away)
+  expect(fake.received.map(({ type }) => type)).not.toContain("draft.ask")
 }, 30_000)

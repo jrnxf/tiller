@@ -20,10 +20,13 @@ import {
   commandAnswerSchema,
   fileAnswerSchema,
   SessionGoneError,
+  automationDraftAnswerSchema,
   sourceInfoSchema,
   threadSummarySchema,
   uploadAnswerSchema,
   type AttachmentRef,
+  type AutomationDraftAnswer,
+  type AutomationDraftRequest,
   type Command,
   type CommandAnswer,
   historyPageSchema,
@@ -135,6 +138,15 @@ export type ProtocolClient = {
     before: Cursor,
     signal?: AbortSignal,
   ): Promise<HistoryPage>
+  /**
+   * Reads a sentence into a draft of an automation (`POST
+   * /v1/automations/draft`, automations spec 5.13). It saves nothing. An
+   * abort ends the read on the runner too.
+   */
+  automationDraft(
+    request: AutomationDraftRequest,
+    signal?: AbortSignal,
+  ): Promise<AutomationDraftAnswer>
   /**
    * The best files of the thread's folder for `q`, for the @ list
    * (`GET /v1/threads/:thread/files`, thread protocol 5.25). A source with
@@ -306,6 +318,15 @@ export function makeProtocolClient(
         },
       )
       return commandAnswerSchema.parse(answer)
+    },
+    async automationDraft(sentence, signal) {
+      const answer = await json("/v1/automations/draft", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(sentence),
+        ...(signal === undefined ? {} : { signal }),
+      })
+      return automationDraftAnswerSchema.parse(answer)
     },
     async takeBack(thread, command) {
       const response = await request(

@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import { makeTokenRegistry } from "../../mcp/registry"
 import { AskRefused, type DriverSink } from "../../queue/types"
-import { TOOL_SERVERS } from "../../tools/tool"
+import { servedTools } from "../../tools/tool"
 import {
   driverContract,
   recordingSink,
@@ -827,7 +827,7 @@ test.each(["http", "stdio"] as const)(
         | { mcpServers?: unknown[] }
         | undefined
       const servers = params?.mcpServers ?? []
-      expect(servers).toHaveLength(TOOL_SERVERS.length)
+      expect(servers).toHaveLength(servedTools(access).length)
       for (const one of servers as { args?: string[] }[]) {
         expect(JSON.stringify(one.args ?? [])).not.toContain(access.token)
       }

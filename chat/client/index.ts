@@ -32,6 +32,7 @@ export * from "./thread-panel"
 // The composer (thread screens issue 02): the fixed provider list, the
 // controls, the picks and the commands of the composer of a thread.
 export * from "./composer"
+export { deviceZone } from "./time-zone"
 export * from "./providers"
 
 // The question card (thread screens issue 11): the answer of the owner on

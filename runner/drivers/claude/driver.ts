@@ -82,10 +82,11 @@ import { claudeWindow, planLimits } from "../../limits"
 import { redactedSink } from "../../mcp/redact"
 import { AskRefused, stoppedResult } from "../../queue/types"
 import { callerRank } from "../../tools/modes"
-import { TOOL_SERVERS } from "../../tools/tool"
+import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { scrubSecrets } from "../scrub"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
+import { claudeModelChoices, reportDefaultModel } from "./default-model"
 import { isReadBack, makeInput, userContent, type Input } from "./input"
 import { denyLaterRun, readCheckoutDeny } from "./later-run"
 import {
@@ -95,7 +96,7 @@ import {
   type SpawnedGroup,
 } from "./process"
 import { globAbove, rulePath } from "./rule-path"
-import { quietExpectedShadow, THREAD_TOOL_RULES } from "./shadow-warning"
+import { quietExpectedShadow, toolRule } from "./shadow-warning"
 
 import type {
   ApprovalAsk,
@@ -1427,6 +1428,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // `allowedTools` pre-approves the tools: the server itself refuses a
     // tool that changes something in the narrowest mode.
     const tools = config.threadTools
+    const served = tools === undefined ? [] : servedTools(tools)
     const headers = { Authorization: `Bearer ${tools?.token ?? ""}` }
     const timeout = 3_900_000
     return {
@@ -1497,19 +1499,19 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       ...(tools === undefined
         ? {}
         : {
-            // One server for each name of TOOL_SERVERS, the same list that
-            // THREAD_TOOL_RULES pre-approves.
             mcpServers: Object.fromEntries(
-              TOOL_SERVERS.map((name) => [
+              served.map(({ name, url }) => [
                 name,
-                { type: "http", url: tools.urls[name], headers, timeout },
+                { type: "http", url, headers, timeout },
               ]),
             ),
             mcpServersDelivery: "initialize",
             // The tools check the mode and ask the owner themselves, and
             // chat.show checks its path itself (runner spec 5.10). See
-            // shadow-warning.ts for the warning that the SDK gives here.
-            allowedTools: [...THREAD_TOOL_RULES],
+            // shadow-warning.ts for the warning that the SDK gives here. Only
+            // the servers of the runner get a rule: a server of the owner
+            // can have the name of one that the runner does not serve now.
+            allowedTools: served.map(({ name }) => toolRule(name)),
           }),
     }
   }
@@ -1666,6 +1668,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           else q.stops.delete(message.task_id)
         }
         if (message.type === "system" && message.subtype === "init") {
+          // A turn that names no model runs the default of Claude Code.
+          if (q.options.model === undefined) reportDefaultModel(message.model)
           commandList.tags({
             skills: message.skills,
             terminal: message.terminal_slash_commands ?? [],
@@ -1939,7 +1943,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
 
   return {
     modes: claudeModes,
-    models: claudeModelOptions,
+    // The default row names the model that Claude Code runs, as "Opus 5.5".
+    models: claudeModelChoices(),
     attachments: true,
     async start(turn, message: DriverDraft, setup) {
       const content = await userContent(message)

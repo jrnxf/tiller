@@ -12,6 +12,7 @@ import {
   childStopTurn,
   childThreadsOf,
   contextUse,
+  deviceZone,
   fixBox,
   formatDuration,
   gitMailbox,
@@ -2124,7 +2125,7 @@ export function ThreadPanel({
           ...base,
           type: "message.send",
           how: "auto",
-          draft: { id: crypto.randomUUID(), text: body.text },
+          draft: { id: crypto.randomUUID(), text: body.text, ...deviceZone() },
         }
       } else command = { ...base, ...body }
       inFlight.current = true

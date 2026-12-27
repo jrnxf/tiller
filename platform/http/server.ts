@@ -240,7 +240,7 @@ export function defaultRoutes(
     ...eventRoutes({ ...deps, ...streams }),
     ...scheduleRoutes(deps),
     ...reminderRoutes(deps),
-    ...automationRoutes({ db: deps.db }),
+    ...automationRoutes({ db: deps.db, line: deps.line }),
     ...findingRoutes(deps),
     ...outcomeRoutes(deps),
     ...repositoryRoutes(deps),

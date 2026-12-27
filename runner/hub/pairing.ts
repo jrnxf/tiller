@@ -29,7 +29,7 @@ import {
   type RunnerHubPair,
 } from "@jrnxf/tiller/chat/protocol"
 import { randomUUID } from "node:crypto"
-import { constants } from "node:fs"
+import { constants, readFileSync } from "node:fs"
 import { chmod, mkdir, open, rename, rm, stat, unlink } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
@@ -169,7 +169,7 @@ const ANSWER_LIMIT = 64 * 1024
  * URL, so it can name any server: the runner never reads an answer of any
  * size.
  */
-async function jsonOf(
+export async function jsonOf(
   response: Response,
   limit = ANSWER_LIMIT,
   cut?: () => void,
@@ -279,6 +279,20 @@ export async function readHubFile(
     return parsed.data
   } finally {
     await handle.close()
+  }
+}
+
+/**
+ * True while `hub.json` holds a pairing that no hub refused. The tool server
+ * asks it for each start of an agent, so it is one small read. A file that
+ * `readHubFile` does not take opens no line, and the tools then say so.
+ */
+export function hubIsPaired(file: string): boolean {
+  try {
+    const body: unknown = JSON.parse(readFileSync(file, "utf8"))
+    return pairedFileSchema.safeParse(body).success
+  } catch {
+    return false
   }
 }
 

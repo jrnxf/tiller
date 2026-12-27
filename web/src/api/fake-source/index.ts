@@ -12,6 +12,7 @@ import { readRequestVersion } from "@jrnxf/tiller/chat/protocol"
 
 import { acpAgentsModule } from "./acp-agents"
 import { attachmentsModule, seedFile } from "./attachments"
+import { automationDraftModule } from "./automation-draft"
 import { filesModule } from "./files"
 import { asleep } from "./fixtures/asleep"
 import { cards } from "./fixtures/cards"
@@ -76,6 +77,8 @@ const modules: FakeModule[] = [
   repositoriesModule,
   // The approvals of the git shell settings (runner spec 5.11).
   gitCommandsModule,
+  // A sentence into a draft of an automation (automations issue 12).
+  automationDraftModule,
 ]
 
 /** The fixture threads. */

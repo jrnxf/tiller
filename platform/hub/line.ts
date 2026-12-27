@@ -12,6 +12,10 @@
 // log first, and the line sends later (rule 3).
 
 import {
+  AUTOMATION_READ_LIMIT_MS,
+  type AutomationDraftAnswer,
+  automationDraftAnswerSchema,
+  type AutomationDraftRequest,
   type Command,
   type CommandType,
   type FrameRead,
@@ -21,6 +25,7 @@ import {
   LINE_CLOSE,
   type LineDelta,
   MAX_FILES_IDS,
+  noDraft,
   type LineHello,
   lineHelloSchema,
   type LineSnapshot,
@@ -234,6 +239,8 @@ export type Line = {
   closed: boolean
   // The command types that the runner does not know, from its `hello`.
   unknownCommands: readonly CommandType[]
+  // The features that its `hello` names and that this hub knows.
+  features: readonly string[]
   // The reads of the frames of the line, one at a time in order.
   chain: Promise<void>
   // The frames that came and wait for the next read of `chain`.
@@ -280,6 +287,16 @@ export type LineServer = {
    * waits for no `drain`.
    */
   isReady(runner: string): boolean
+  /**
+   * Asks a runner to read a sentence into a draft of an automation (spec
+   * 5.8). `away` with no welcomed line, and for a runner that is too old to
+   * read one. An abort of `signal` ends the read on the runner too.
+   */
+  askDraft(
+    runner: string,
+    request: AutomationDraftRequest,
+    signal: AbortSignal,
+  ): Promise<AutomationDraftAnswer>
   /** The versions that the hub speaks on a line (spec 5.4). */
   readonly versions: VersionRange
   /** Wakes the copy streams after each write of the copy that a frame made. */
@@ -301,6 +318,9 @@ export type LineServerOptions = {
   /** The bus that each copy write wakes. Default: a new one. */
   bus?: CopyBus
 }
+
+// How long the hub waits for a draft past the limit of the runner.
+const DRAFT_LINE_SLACK_MS = 3_000
 
 // How long a stop waits for the close of each line.
 const CLOSE_WAIT_MS = 1_000
@@ -335,6 +355,11 @@ export function createLineServer(options: LineServerOptions): LineServer {
   const owners = new Map<string, string>()
   const watchers = new Map<string, Set<(frame: LiveFrame) => void>>()
   const readyListeners = new Set<(runner: string) => void>()
+  // The questions of `askDraft` that wait for their answer, by their id.
+  const drafts = new Map<
+    string,
+    { line: Line; end: (answer: AutomationDraftAnswer) => void }
+  >()
   let closedAll: (() => void) | null = null
   // True from the start of `close()`: an upgrade then gets a 503.
   let stopping = false
@@ -354,6 +379,54 @@ export function createLineServer(options: LineServerOptions): LineServer {
     // -1: Bun keeps the frame and asks the sender to wait for `drain`.
     if (status === -1) line.held = true
     return "sent"
+  }
+
+  function askDraft(
+    runner: string,
+    request: AutomationDraftRequest,
+    signal: AbortSignal,
+  ): Promise<AutomationDraftAnswer> {
+    const line = lines.get(runner)
+    if (
+      line === undefined ||
+      line.closed ||
+      !line.features.includes(RUNNER_FEATURES.automationDraft)
+    ) {
+      return Promise.resolve(noDraft("away"))
+    }
+    const id = crypto.randomUUID()
+    return new Promise((resolve) => {
+      const end = (answer: AutomationDraftAnswer) => {
+        if (!drafts.delete(id)) return
+        clearTimeout(timer)
+        signal.removeEventListener("abort", stop)
+        resolve(answer)
+      }
+      const cancel = (answer: AutomationDraftAnswer) => {
+        send(line, { type: "draft.cancel", id })
+        end(answer)
+      }
+      const stop = () => cancel(noDraft("replaced"))
+      // The runner has its own limit. This one is for a line that is dead and
+      // not closed yet.
+      const timer = setTimeout(
+        () => cancel(noDraft("timed_out")),
+        AUTOMATION_READ_LIMIT_MS + DRAFT_LINE_SLACK_MS,
+      )
+      drafts.set(id, { line, end })
+      signal.addEventListener("abort", stop, { once: true })
+      if (signal.aborted) stop()
+      else if (send(line, { type: "draft.ask", id, request }) === 0) {
+        end(noDraft("away"))
+      }
+    })
+  }
+
+  /** The line is gone, and its answers with it. */
+  function endDrafts(line: Line): void {
+    for (const draft of drafts.values()) {
+      if (draft.line === line) draft.end(noDraft("away"))
+    }
   }
 
   const mailbox = createHubMailbox({
@@ -391,6 +464,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
   function closeLine(line: Line, close: LineClose): void {
     if (line.closed) return
     line.closed = true
+    endDrafts(line)
     line.socket?.close(close.code, close.reason)
   }
 
@@ -455,6 +529,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
     const old = lines.get(frame.runner)
     if (old !== undefined && old !== line) closeLine(old, LINE_CLOSE.replaced)
     line.unknownCommands = unknownCommandsOf(frame.features)
+    line.features = featuresOf(frame)
     lines.set(frame.runner, line)
     line.runner = frame.runner
     // The list streams send each copy of the runner again with
@@ -676,6 +751,14 @@ export function createLineServer(options: LineServerOptions): LineServer {
           line.credential.id,
         )
         return
+      case "draft.answer": {
+        const draft = drafts.get(each.id)
+        // Nobody waits for it, or it answers a question to another runner.
+        if (draft?.line !== line) return
+        const answer = automationDraftAnswerSchema.safeParse(each.answer)
+        draft.end(answer.success ? answer.data : noDraft("failed"))
+        return
+      }
       default:
         // Only a second `hello` is left: one `hello` for each line.
         closeLine(line, LINE_CLOSE.frameInvalid)
@@ -877,6 +960,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
     close(socket) {
       const line = socket.data
       line.closed = true
+      endDrafts(line)
       stopHelloTimer(line)
       sockets.delete(line)
       line.leave()
@@ -928,6 +1012,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
         runner: null,
         closed: false,
         unknownCommands: [],
+        features: [],
         chain: Promise.resolve(),
         inbox: [],
         waiting: 0,
@@ -976,6 +1061,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
       if (line !== null) send(line, { type: "seen", thread, seq })
     },
     sendCommand,
+    askDraft,
     onReady(listener) {
       readyListeners.add(listener)
       return () => readyListeners.delete(listener)

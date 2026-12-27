@@ -339,7 +339,17 @@ export type DriverModes = {
  * of its provider, never on a command line, in a file or in a log.
  */
 export type ToolServerAccess = {
-  urls: { readonly thread: string; readonly pr: string; readonly chat: string }
+  urls: {
+    readonly thread: string
+    readonly pr: string
+    readonly chat: string
+    /**
+     * Only while the runner is paired with a hub (automations spec 5.12). A
+     * driver reads it at each start of its agent, so a pairing after the
+     * start of the runner counts too.
+     */
+    readonly automations?: string | undefined
+  }
   token: string
   /** Removes the tokens of the other live threads too. */
   redact?: (text: string) => string

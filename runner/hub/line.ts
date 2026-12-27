@@ -14,15 +14,18 @@
 // The bearer goes only in the `Authorization` header: never in the URL, a
 // log line or a frame.
 import {
+  automationDraftRequestSchema,
   type Command,
   hubFrameSchema,
   type IndexThread,
   LINE_CLOSE,
+  type LineDraftAsk,
   type LineEntries,
   type LineMachine,
   type Log,
   MAX_BATCH_ENTRIES,
   nextBatch,
+  noDraft,
   PROTOCOL_VERSION,
   RUNNER_FEATURES,
   readFrame,
@@ -138,8 +141,8 @@ export type LineCore = Pick<
   | "logAfter"
 > &
   // The store of the files that a command of the hub names. With none, the
-  // line gets no files.
-  Partial<Pick<Runner, "attachments">>
+  // line gets no files. `drafts`: with none, no sentence of a phone is read.
+  Partial<Pick<Runner, "attachments" | "drafts">>
 
 /** One WebSocket of the line. */
 export type LineSocket = {
@@ -195,6 +198,12 @@ export type HubLineOptions = {
 export type HubLine = HubPairing & {
   /** Starts the line, and the timer that finds a wake once it has a hub. */
   start(): void
+  /**
+   * Where a request to the hub goes while the line is open, or null. The
+   * `welcome` proved that the hub is the one of the pairing, so the
+   * credential may go there.
+   */
+  target(): HubTarget | null
   /** Closes the line and stops each timer. */
   stop(): Promise<void>
 }
@@ -306,6 +315,8 @@ type Connection = {
    * line. A fetch of the files of a command stops on it at once.
    */
   closing: AbortController
+  /** The sentences that the runner reads for the hub now, by their id. */
+  drafts: Map<string, AbortController>
   stopCore: (() => void) | null
   /** The threads that the core named since the last `flush`. */
   changed: Set<string>
@@ -343,6 +354,7 @@ const URGENT: ReadonlySet<RunnerFrame["type"]> = new Set([
   "delta",
   "snapshot",
   "receipt",
+  "draft.answer",
   "ping",
   "pong",
 ])
@@ -411,13 +423,13 @@ export function openHubLine(options: HubLineOptions): HubLine {
   const files =
     core.attachments === undefined
       ? null
-      : createFileSender({ store: core.attachments, hub: filesHub, log })
+      : createFileSender({ store: core.attachments, hub: openHub, log })
 
   /**
-   * Where a put of a file goes: the hub of the line that got `welcome`.
+   * Where a request goes: the hub of the line that got `welcome`.
    * With no such line, null, and the sender waits for the next `welcome`.
    */
-  function filesHub(): HubTarget | null {
+  function openHub(): HubTarget | null {
     if (current === null || !current.welcomed) return null
     return { url: current.paired.url, credential: current.paired.credential }
   }
@@ -643,6 +655,7 @@ export function openHubLine(options: HubLineOptions): HubLine {
       follows: new Map(),
       frames: Promise.resolve(),
       closing: new AbortController(),
+      drafts: new Map(),
       stopCore: null,
       changed: new Set(),
       sweep: null,
@@ -993,12 +1006,40 @@ export function openHubLine(options: HubLineOptions): HubLine {
         // before the sender, or a batch whose `ack` a drop lost (issue 18).
         files?.missing(each.ids)
         return
+      case "draft.ask":
+        // Not awaited: the frames after it do not wait for a model.
+        void readDraft(line, each)
+        return
+      case "draft.cancel":
+        line.drafts.get(each.id)?.abort()
+        return
       case "ping":
         send(line, { type: "pong" })
         return
       case "pong":
         pong(line)
         return
+    }
+  }
+
+  /**
+   * Reads a sentence of a phone (automations spec 5.13). The answer goes on
+   * the line that asked, or nowhere: the hub forgets the question with it.
+   */
+  async function readDraft(line: Connection, ask: LineDraftAsk): Promise<void> {
+    const stop = new AbortController()
+    line.drafts.set(ask.id, stop)
+    const request = automationDraftRequestSchema.safeParse(ask.request)
+    const answer =
+      core.drafts === undefined || !request.success
+        ? noDraft("failed")
+        : await core.drafts.read(
+            request.data,
+            AbortSignal.any([stop.signal, line.closing.signal]),
+          )
+    line.drafts.delete(ask.id)
+    if (!stop.signal.aborted) {
+      send(line, { type: "draft.answer", id: ask.id, answer })
     }
   }
 
@@ -1545,6 +1586,7 @@ export function openHubLine(options: HubLineOptions): HubLine {
     refuse: (code, credential) => pairing.refuse(code, credential),
     hubIdAt: (url) => pairing.hubIdAt(url),
     hubId: () => pairing.hubId(),
+    target: openHub,
     start() {
       if (running) return
       running = true

@@ -209,6 +209,7 @@ export function messageFits(draft: Draft): boolean {
     draftId: draft.id,
     ...(draft.attachments ? { attachments: draft.attachments } : {}),
     ...(draft.notes ? { notes: draft.notes } : {}),
+    ...(draft.timeZone ? { timeZone: draft.timeZone } : {}),
   }
   const bytes = new TextEncoder().encode(JSON.stringify(message)).length
   return bytes + MESSAGE_MARGIN_BYTES <= ENTRY_MAX_BYTES
@@ -336,6 +337,12 @@ export type Draft = {
   attachments?: AttachmentRef[]
   /** The owner's notes on parts of the output (notes spec 5.2). */
   notes?: Note[]
+  /**
+   * The IANA time zone of the device that sent the message (automations spec
+   * 5.12). "Every weekday at 9" in a message means 9 in this zone. An older
+   * app leaves it out, and so does each sender that is no device.
+   */
+  timeZone?: string
 }
 
 /**
@@ -392,6 +399,7 @@ export type QueuedDraft = {
   draftId?: string
   attachments?: AttachmentRef[]
   notes?: Note[]
+  timeZone?: string
 } & TurnSetup
 
 /**
@@ -424,6 +432,7 @@ export type UserMessageEvent = {
   queuedId?: string
   attachments?: AttachmentRef[]
   notes?: Note[]
+  timeZone?: string
   command?: string
   from?: MessageFrom
 } & TurnSetup

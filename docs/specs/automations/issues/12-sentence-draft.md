@@ -1,6 +1,15 @@
 # The sentence draft
 
-Status: planned.
+Status: built in PR 1059. Changed from the plan:
+
+- The call is not in the driver contract. A driver belongs to a thread, and a draft has none, so each provider has an `Ask` of its own (`runner/drivers/ask.ts`). Claude and Codex have one. An ACP agent has none.
+- Codex has no switch that removes its tools, except an isolated thread, which Codex CLI has from 0.179.0. An older one gets no text, and the answer names the update.
+- A guess holds what the owner said and the field, not a text of what it was read as. That text could disagree with the value.
+- A model, an effort, a permission mode or a daily cap in the sentence is a part that was not read. A sentence cannot widen the mode.
+- With the runner away, the form opens at Enter or at the button, not while the owner types. It would take the focus from the field.
+- The preview shows a refusal of the limits before Enter. The count of active automations and the twin rule stay with the save.
+- Enter does nothing in the first 400ms of a preview, so a second press of the first Enter does not create what nobody read.
+- The field reads by itself after a pause of 800ms, from three words on.
 
 Wave 3. Spec: [automations](../spec.md), section 5.13.
 

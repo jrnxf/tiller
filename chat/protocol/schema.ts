@@ -167,6 +167,10 @@ export const tokenCountsSchema = z.looseObject({
   thinkingTokens: z.number(),
 })
 
+// A zone that is no short text counts as none: the words of the owner must
+// not be refused for it.
+const deviceTimeZone = z.string().max(100).optional().catch(undefined)
+
 export const attachmentRefSchema = z.looseObject({
   id: z.string(),
   name: z.string(),
@@ -460,6 +464,7 @@ export const steerEventSchema = z.looseObject({
   text: z.string(),
   attachments: z.array(attachmentRefSchema).optional(),
   notes: z.array(noteSchema).optional(),
+  timeZone: deviceTimeZone,
   lines: z.array(z.string()).optional(),
 })
 
@@ -914,6 +919,7 @@ export const draftSchema = z.looseObject({
   text: z.string(),
   attachments: z.array(attachmentRefSchema).optional(),
   notes: z.array(noteSchema).optional(),
+  timeZone: deviceTimeZone,
 })
 
 export const threadFromSchema = z.looseObject({
@@ -995,6 +1001,7 @@ export const queuedDraftSchema = z.looseObject({
   draftId: z.string().optional(),
   attachments: z.array(attachmentRefSchema).optional(),
   notes: z.array(noteSchema).optional(),
+  timeZone: deviceTimeZone,
   ...setupFields,
 })
 
@@ -1005,6 +1012,7 @@ export const userMessageEventSchema = z.looseObject({
   queuedId: z.string().optional(),
   attachments: z.array(attachmentRefSchema).optional(),
   notes: z.array(noteSchema).optional(),
+  timeZone: deviceTimeZone,
   command: z.string().optional(),
   from: messageFromSchema.optional(),
   ...setupFields,
@@ -1329,6 +1337,71 @@ export const reminderEventSchema = z.looseObject({
 })
 export type ReminderEvent = z.infer<typeof reminderEventSchema>
 
+/**
+ * The most characters of a prompt that an `automation.link` entry keeps. A
+ * prompt has up to 10,000, and two of them can pass the limit of an entry.
+ */
+export const AUTOMATION_LINK_PROMPT_MAX = 2000
+
+/**
+ * The fields of an automation at one moment (automations spec 5.12), as an
+ * `automation.link` entry keeps them. They have the names of the API
+ * (`automationSchema`), and each one is loose, so an older app reads the
+ * entry of a newer runner.
+ */
+export const automationFieldsSchema = z.looseObject({
+  /** `reminder` or `run`. */
+  kind: z.string(),
+  name: z.string(),
+  /** At most `AUTOMATION_LINK_PROMPT_MAX` characters: an entry has a limit. */
+  prompt: z.string(),
+  trigger: z.looseObject({ kind: z.string() }),
+  /** The trigger in words, with its zone. */
+  words: z.string(),
+  /** `active`, `paused` or `ended`. */
+  state: z.string(),
+  /** The next due times after the act, in ms. Empty while it does not fire. */
+  next: z.array(z.number()),
+  runner: z.string().nullable(),
+  place: threadPlaceSchema.nullable(),
+  result: z.string().nullable(),
+  thread: z.string().nullable(),
+  provider: z.string().nullable(),
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
+  permissionMode: z.string().nullable(),
+  quiet: z.boolean().nullable(),
+  dailyCap: z.number().nullable(),
+})
+export type AutomationFields = z.infer<typeof automationFieldsSchema>
+
+/**
+ * A tool of the thread made or changed an automation (automations spec
+ * 5.12). The runner writes it in the turn of the call, after the service took
+ * the change. The entry can come after the end of that turn, when the turn
+ * stopped while the service answered. The thread shows the receipt from it.
+ */
+export const automationLinkEventSchema = z.looseObject({
+  type: z.literal("automation.link"),
+  /** The id of the automation. */
+  automation: z.string(),
+  /** A reader shows an act that it does not know as a change. */
+  act: z
+    .string()
+    .pipe(
+      z
+        .enum(["made", "changed", "paused", "resumed", "deleted"])
+        .catch("changed"),
+    ),
+  /** The fields after the act. */
+  after: automationFieldsSchema,
+  /** The fields before it. Absent for `made`. */
+  before: automationFieldsSchema.optional(),
+  /** The tool call that did it, when the agent named it. */
+  toolUseId: z.string().optional(),
+})
+export type AutomationLinkEvent = z.infer<typeof automationLinkEventSchema>
+
 export type ThreadEvent =
   | ThreadStartEvent
   | ThreadUpdateEvent
@@ -1338,6 +1411,7 @@ export type ThreadEvent =
   | TaskStoppedEvent
   | TasksEndedEvent
   | ReminderEvent
+  | AutomationLinkEvent
 
 // --- The run stream (stream.ts) ---------------------------------------------
 
@@ -1453,6 +1527,7 @@ const knownEventSchemas = new Map<string, z.ZodType>([
   ["task.stopped", taskStoppedEventSchema],
   ["tasks.ended", tasksEndedEventSchema],
   ["reminder", reminderEventSchema],
+  ["automation.link", automationLinkEventSchema],
 ])
 
 const typedSchema = z.looseObject({ type: z.string() })

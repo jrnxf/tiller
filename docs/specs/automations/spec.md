@@ -1,6 +1,6 @@
 # Spec: automations
 
-Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line and the asks with nobody present are built.
+Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the asks with nobody present, the sentence draft and the thread tools are built.
 Date: 2026-12-26.
 
 This is a delta spec on [the thread protocol spec](../thread-protocol/spec.md), [the hub copy spec](../hub-copy/spec.md), [the runner spec](../runner/spec.md), [the tools for threads spec](../thread-tools/spec.md) and [the desktop shell spec](../desktop-shell/spec.md). It changes only what it names. Where it is silent, those specs hold.
@@ -303,9 +303,9 @@ A thread of the owner gets a new tool server, `automations`. It is served only w
 |---|---|
 | `remind` | Makes a reminder: a name, a text, a trigger. The thread of the call gets the line |
 | `automate` | Makes an automation: a name, a prompt, a trigger, and optional result place, mode, model and repository. The defaults: this thread's place and provider, the result place `fresh_session` in this thread |
-| `change` | Changes one automation that this thread made: any field |
+| `change` | Changes one automation that this thread made: any field that `remind` and `automate` take |
 | `pause`, `resume`, `delete` | For one automation that this thread made |
-| `list` | The automations that this thread made, with their state and next time |
+| `list` | The automations that this thread made, with their state and next time, and the time now in the zone of the owner |
 
 The text of the server tells the agent:
 
@@ -313,11 +313,15 @@ The text of the server tells the agent:
 - Call `list` before a new one when the owner may mean an earlier one ("make it evenings"). Change it. Do not make a second one.
 - Say a guess in one short line, such as the hour that "evenings" became.
 
-**The time zone.** The app puts the IANA zone of its device on each message that it sends (a new optional field of the draft). The tool takes the zone of the owner message of the turn. It never reads the clock of the machine that runs the thread. With no zone on the message, the tool fails with: "No time zone came with the message. Ask the owner for their time zone."
+**The time zone.** The app puts the IANA zone of its device on each message that it sends (a new optional field of the draft). The tool takes the zone of the owner message of the turn. It never reads the clock of the machine that runs the thread. With no zone on the message, the tool fails with: "No time zone came with the message. Ask the owner for their time zone." The agent then gives the answer of the owner in the optional input `timeZone` of the tool. It uses that input only for a zone or a city that the owner named. A `change` keeps the zone of the automation. When that zone and the zone of the device differ, a new time needs `timeZone`, and the tool says so. It never picks one of the two by itself.
+
+**The words of the owner.** The owner message of a turn is the newest one, and a steer counts. A turn that an automation, the watch of a pull request or another thread started has none. In such a turn only `list` and `pause` work, so no automation makes or widens another by itself. A turn that resumes after a restart, and a turn that a background task starts, keep the words of the turn before.
+
+**The mode of the thread.** `automate`, and a `change` or a `resume` of an automation that runs an agent, need a thread mode that may change things. The runner checks the mode of the automation against the live mode of the thread at each of these calls. The default mode is the narrower of the thread mode and the default of the owner. A reminder runs no agent, so it works in each mode.
 
 **No twin.** The service refuses a new automation when the same thread made one with the same kind and name that is not deleted. The refusal gives that automation, and tells the agent to change it.
 
-**The receipt.** Each call that changes something makes the runner write an `automation.link` entry: the id, the act (`made`, `changed`, `paused`, `resumed`, `deleted`), the fields after the act, and for a change the fields before it. The thread shows the receipt from that entry, and the live state from the service when it can reach it.
+**The receipt.** Each call that changes something makes the runner write an `automation.link` entry: the id, the act (`made`, `changed`, `paused`, `resumed`, `deleted`), the fields after the act, and for a change the fields before it. The entry holds at most 2,000 characters of the prompt, because an entry has a size limit. It has the turn of the call, also when the owner stopped that turn while the service answered. The thread shows the receipt from that entry, and the live state from the service when it can reach it.
 
 **The call to the hub.** The runner calls the routes of section 5.14 with its runner credential, as it sends files today.
 
@@ -325,12 +329,17 @@ The text of the server tells the agent:
 
 The Automations page, the form and the palette read a sentence with no thread. The read is one model call on a runner, because the provider sign-in is there:
 
-- The driver contract gets one new call: a prompt, no tools, a JSON shape for the answer, and a limit of 15s. The Claude and the Codex driver build it. An ACP driver does not: with such a provider, the sentence field does not show, and the form opens with its fields.
-- The desktop app calls its runner: `POST /v1/automations/draft` with the text and the zone of the device.
-- The phone asks through the hub, which passes the request down the line of the runner and the answer back. When the runner is away, the field says "This Mac is away. Fill in the fields." and opens the form.
-- The answer is a draft: each field of the record that the sentence set, each guess (what the owner said, and what it was read as), and each part that could not be read. A cron rule that the owner types is read by the cron check, with no model call.
+- Each provider can have one call outside a thread (`Ask` in `runner/drivers/ask.ts`): a prompt, no tools, a JSON shape for the answer, and a limit of 15s that ends the work of the provider too. Claude and Codex have it. An ACP agent does not: with such a provider, the sentence field does not show (`readsSentences`), and the form opens with its fields.
+- Codex runs the call in an isolated thread, the only one with no tools. Codex CLI has it from 0.179.0. An older one gets no text, and the answer names the update.
+- The desktop app calls its runner: `POST /v1/automations/draft` with the text, the zone of the device and the provider.
+- The phone asks through the hub, which passes the request down the line of the runner and the answer back. When the runner is away, the field says "This Mac is away. Fill in the fields.", and Enter opens the form. A runner that is too old to read a sentence gets the same answer.
+- The answer is a draft: each field of the record that the sentence set, each guess (what the owner said, and its field, whose value is what it was read as), and each part that could not be read. A cron rule that the owner types is read by the cron check, with no model call. Plain rules read the text beside it: a time zone ("New York time"), "remind me", and the whole name of a repository. A zone that they cannot read ("PST") is a part that was not read.
+- No answer of a model is trusted. Each field passes the schema of the record, a repository must be on the list of the runner, and a field that fails is a part that was not read. A model, an effort, a permission mode or a daily cap in the sentence is a part that was not read too.
+- One read runs at a time on a runner. A new sentence ends the one before. No log line holds the text.
 
 The draft is never saved by itself. The preview shows it: the summary sentence, the next three times, each guess as a calm line with a Change control. Enter on a shown preview creates the automation. A first Enter while the read still runs waits for the preview.
+
+The preview shows two more things before Enter. A run with no repository in its sentence says so, with a Change control. A rule that the save would refuse (over a limit of section 5.10, or with no time to come) shows the refusal, and the form opens in place of the create. The count of active automations and the twin rule stay with the save.
 
 ### 5.14 The API
 
@@ -342,6 +351,7 @@ A runner is held to its own work, as sign-in spec rule 4 asks. It reads and chan
 |---|---|
 | `GET /v1/automations` | Each automation that is not deleted, with its state, its schedule in words, its next three times and its last run. A due time that was skipped or missed is no run, so a run that waits on the owner stays the last one |
 | `POST /v1/automations` | Make one. It checks the trigger, the limits, the mode and the twin rule. 201 with the row |
+| `POST /v1/automations/draft` | Pass a sentence to a runner and give its draft (section 5.13). It writes nothing. Only a device credential opens it. It answers 200 with `read` and the draft, or `none` with a reason and a sentence for the owner |
 | `GET /v1/automations/:id` | One automation |
 | `PATCH /v1/automations/:id` | Change fields. It arms the job again when the trigger changed |
 | `POST /v1/automations/:id/pause`, `/resume`, `/run` | Pause, resume, run now. `/run` answers before the fire, and the history row comes with it |

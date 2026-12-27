@@ -183,7 +183,7 @@ Protocol section 5.10 gives one whole number as the version. Two sides of differ
 
 - `hello` gets an optional field `versions: { min, max }`. A runner with no field speaks only `version`.
 - The hub picks the highest version that both speak, and names it in `welcome`. With none, it closes with 4426, and the runner says "Update the runner". A runner that gets a `welcome` with a version that it does not speak closes the line and says "Update the hub".
-- `hello` gets an optional list `features`. A new optional field of a command needs no new version, but an older runner drops it in silence. So a sender that needs the field reads this list first. `turn.setup` names the fields `session` and `options` of `message.send`, and `reminder.post` names the command of that name. The hub keeps the names that it knows in `hub_runners`, and each `hello` writes them again. A runner with no list knows none. A new command type needs a name too: a runner closes its line on a command that it does not know, and the hub sends that command again on each new line. So the hub holds a `reminder.post` back from a runner that does not name it (`unknownCommandsOf` in `chat/protocol/line.ts`). The command stays `waiting`, the later commands go on, and it goes out on the first line after the update of the runner.
+- `hello` gets an optional list `features`. A new optional field of a command needs no new version, but an older runner drops it in silence. So a sender that needs the field reads this list first. `turn.setup` names the fields `session` and `options` of `message.send`, and `reminder.post` names the command of that name. The hub keeps the names that it knows in `hub_runners`, and each `hello` writes them again. A runner with no list knows none. A new command type needs a name too: a runner closes its line on a command that it does not know, and the hub sends that command again on each new line. So the hub holds a `reminder.post` back from a runner that does not name it (`unknownCommandsOf` in `chat/protocol/line.ts`). The command stays `waiting`, the later commands go on, and it goes out on the first line after the update of the runner. `automation.draft` names the frames `draft.ask` and `draft.cancel` (section 5.8). The hub sends them only to a runner that names it.
 - The hub drops an old version only in a release whose notes say so. The Machines card of a runner shows "Update this Mac" while its runner speaks less than the highest version of the hub.
 - A frame type that a side does not know: it logs it once and skips it (protocol rule 7).
 
@@ -269,6 +269,14 @@ The answer in step 3 gives the common case one round trip: the phone shows "Take
 Comparable products do the same. Happy stores each message on its server, and the machine reads from its last `seq`. T3 Code keeps a durable outbox with retries. Happy writes `sentFrom` on each message, and Paseo keeps the author in its queue rows.
 
 The owner's git buttons on the phone send their commands through this route ([the owner's git buttons spec](../owner-git/spec.md), issue 06).
+
+**The sentence of a phone.** The Automations page of a phone asks a runner to read a sentence (automations spec 5.13). This is a question and not a command: the mailbox does not hold it, and the hub stores nothing of it.
+
+- `POST /v1/automations/draft` takes the text, the zone, the provider and the runner. The hub sends `draft.ask` with an id and the request down the line. The runner answers `draft.answer` with the same id.
+- With no open line, or with a runner that does not name `automation.draft`, the hub answers `away` at once. A line that closes during the read gives `away` too.
+- The runner has a limit of 15s. The hub waits 3s more, for a line that is dead and not closed yet, and then answers `timed_out`.
+- When the phone goes away, the hub sends `draft.cancel`, and the runner ends the read. A line that closes ends it too.
+- The frames hold the request and the answer as plain values, and each side checks them apart. A bad draft must not close the line.
 
 ### 5.9 A removed runner
 

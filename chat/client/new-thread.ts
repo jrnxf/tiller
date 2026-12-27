@@ -4,6 +4,7 @@
 import { effortOption } from "../protocol"
 import { withEffort } from "./composer"
 import { repositoryLabel } from "./thread-turns"
+import { deviceZone } from "./time-zone"
 
 import type {
   Command,
@@ -162,7 +163,7 @@ export function createCommand(
     model: draft.model,
     ...(draft.effort ? { effort: draft.effort } : {}),
     permissionMode: draft.mode ?? provider.defaultMode,
-    message: { id: makeId(), text: draft.text.trim() },
+    message: { id: makeId(), text: draft.text.trim(), ...deviceZone() },
   }
 }
 

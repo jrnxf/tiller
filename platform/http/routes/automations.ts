@@ -13,6 +13,7 @@ import {
   type Automation,
   type AutomationCreate,
   automationCreateSchema,
+  automationDraftRequestSchema,
   type AutomationList,
   type AutomationPatch,
   automationPatchSchema,
@@ -67,6 +68,7 @@ import { positiveInteger, readBody, uuidPattern } from "./runs"
 import type { z } from "zod"
 
 import type { Db } from "../../db/pool"
+import type { LineServer } from "../../hub/line"
 import type { ApiError } from "../api-types"
 
 const RUNS_PAGE = 50
@@ -323,7 +325,40 @@ function route(
   }
 }
 
-export function automationRoutes({ db }: { db: Db }): Route[] {
+/**
+ * Passes a sentence to a runner and gives its answer (spec 5.13). It writes
+ * nothing. Only a device asks: a runner reads its sentences itself.
+ */
+function draftRoute(line: Pick<LineServer, "askDraft">): Route {
+  return {
+    method: "POST",
+    path: "/v1/automations/draft",
+    handler: refusing(async (context) => {
+      if (context.credential?.kind !== "device") {
+        throw new HttpError(
+          403,
+          "forbidden",
+          "This path takes a device credential.",
+        )
+      }
+      const { runner, ...sentence } = await bodyOf(
+        context,
+        automationDraftRequestSchema,
+      )
+      if (runner === undefined) throw invalid("The sentence names no runner.")
+      return json(await line.askDraft(runner, sentence, context.request.signal))
+    }),
+  }
+}
+
+export function automationRoutes({
+  db,
+  line,
+}: {
+  db: Db
+  /** The lines to the runners. With none, no route reads a sentence. */
+  line?: Pick<LineServer, "askDraft"> | undefined
+}): Route[] {
   /** A write of one automation with no body. */
   const act = (
     method: Route["method"],
@@ -451,6 +486,7 @@ export function automationRoutes({ db }: { db: Db }): Route[] {
       return json(body)
     }),
     route("POST", "", create),
+    ...(line === undefined ? [] : [draftRoute(line)]),
     // Before `/:id`: the router takes the first path that fits.
     route("GET", "/settings", async () =>
       json(await readAutomationSettings(db)),

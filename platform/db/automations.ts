@@ -9,10 +9,10 @@ import {
   AutomationError,
   checkRunRule,
   defaultLimits,
+  dueAfter,
   type AutomationLimits,
 } from "../automations/limits"
 import { nextDueTimes } from "../automations/trigger"
-import { OFFSET_WINDOW_END } from "../triggers/slots"
 import { AUTOMATION_MAX_ATTEMPTS, syncAskJobsIn } from "./automation-jobs"
 import { run, type Db, type Orm } from "./pool"
 import { inTransaction, ormOf } from "./runs"
@@ -181,28 +181,6 @@ export async function syncJob(
           )`,
     ),
   )
-}
-
-/** The first due time after `now`. Throws when there is none. */
-function dueAfter(trigger: AutomationTrigger, now: Date): Date {
-  const { rule } = trigger
-  if (rule.type === "once" && Date.parse(`${rule.at}Z`) >= OFFSET_WINDOW_END) {
-    const year = new Date(OFFSET_WINDOW_END).getUTCFullYear()
-    throw new AutomationError(
-      "too_far",
-      `This time is too far away. Choose a time before ${year}.`,
-    )
-  }
-  const [due] = nextDueTimes(trigger, now, 1)
-  if (due === undefined) {
-    throw new AutomationError(
-      "never_due",
-      rule.type === "once"
-        ? "The time of this automation has passed. Choose a later time."
-        : "No date matches this schedule. Choose another one.",
-    )
-  }
-  return new Date(due.at)
 }
 
 function checkDailyCap(dailyCap: number, limits: AutomationLimits): void {
