@@ -8,6 +8,7 @@ import {
 import * as React from "react"
 
 import { type MenuCommand } from "../../../desktop/contract"
+import { hasProtocolSource } from "@/api/protocol-source"
 import { useRun } from "@/api/queries"
 import { HandoffDialogProvider } from "@/app/handoff-dialog-state"
 import { LiveRunsProvider } from "@/app/live-runs"
@@ -300,6 +301,14 @@ function ShellBody() {
             state: { startFocus: true },
           })
           return
+        case "new-thread-no-folder":
+          // The phone page has no "No project" yet (no-folder threads spec,
+          // open question 2): it opens as New thread.
+          void navigate({
+            to: newThreadTo(isPhoneNow()),
+            state: { startFocus: true, noFolder: true },
+          })
+          return
         case "settings":
           // The dialog opens over the page, at its last section.
           settingsDialog.open()
@@ -507,6 +516,10 @@ function ShellBody() {
       "full-list": () => {
         if (!fullList.full) runCommand("full-list")
       },
+      // Only a window with a thread source starts a thread with no folder.
+      ...(hasProtocolSource()
+        ? { "new-thread-no-folder": () => runCommand("new-thread-no-folder") }
+        : {}),
       settings: () => settingsDialog.open(),
       machines: () => settingsDialog.open("machines"),
       usage: () => settingsDialog.open("usage"),
@@ -544,6 +557,9 @@ function ShellBody() {
       // The quota of the plan week, beside Settings (settings dialog spec
       // 5.2). Nothing with no sample.
       quota: <QuotaButton />,
+      openArchived: () => {
+        paletteActions.archived?.()
+      },
       rowActions: rowMenuOf,
     },
   }

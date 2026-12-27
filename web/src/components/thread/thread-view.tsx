@@ -71,6 +71,7 @@ import {
   useEndInFrame,
 } from "@/components/ai/conversation"
 import { FileLinkContext } from "@/components/ai/markdown"
+import { ThreadAutomationsProvider } from "@/components/automations/thread-automations"
 import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
 import { Button } from "@/components/ui/button"
@@ -1028,7 +1029,11 @@ function DockRoom({
       const held = part.hidden ? 0 : part.getBoundingClientRect().height
       return { held, turns: node.getBoundingClientRect().height - held }
     }
+    // The column of the dock, the turns and the composer: the window sets
+    // its height.
+    const column = () => box.parentElement?.getBoundingClientRect().height
     let dockHeight = box.getBoundingClientRect().height
+    let columnHeight = column()
     let viewHeight = view.getBoundingClientRect().height
     let viewWidth = view.clientWidth
     let last = sizes()
@@ -1050,18 +1055,22 @@ function DockRoom({
       const was = end
       const dockNow = box.getBoundingClientRect().height
       const viewNow = view.getBoundingClientRect().height
+      const columnNow = column()
       const grown = viewNow - viewHeight
       // What the view grew by when the dock changed. Not the change of the
       // dock: a question card takes the place of the composer, so the view
       // grows by the card less the composer that comes back. A composer
       // that grows takes from the room too. A view that grows by itself (a
       // window, a composer that shrinks) keeps its turns at the end, as now.
-      const by =
-        dockNow !== dockHeight || (grown < 0 && last.held > 0) ? grown : 0
+      // A squeezed dock takes its height from the window too: a dock change
+      // in a column of another height is not a change of the card.
+      const carded = dockNow !== dockHeight && columnNow === columnHeight
+      const by = carded || (grown < 0 && last.held > 0) ? grown : 0
       // A view of another width wraps the turns again, and the room would
       // grow by each line they lose: it goes.
       const wrapped = view.clientWidth !== viewWidth && last.held > 0
       dockHeight = dockNow
+      columnHeight = columnNow
       viewHeight = viewNow
       viewWidth = view.clientWidth
       const now = sizes()
@@ -1219,6 +1228,8 @@ function Turns({
   endScrollRef,
   sendScrollRef,
   dockRef,
+  runner,
+  provider,
 }: {
   turns: readonly ThreadTurn[]
   threadId: string | undefined
@@ -1234,6 +1245,9 @@ function Turns({
   sendScrollRef: React.RefObject<(() => () => void) | null>
   /** The dock of the cards under the conversation. */
   dockRef: React.RefObject<HTMLDivElement | null>
+  /** The runner of the thread, and its name in the header of the view. */
+  runner: { id: string | null; name: string | null }
+  provider: string | null
 }) {
   // Read once: the view opens where the owner left it, or at the turn of a
   // hit of the log search.
@@ -1418,40 +1432,47 @@ function Turns({
         restore === undefined && jump === undefined ? "end" : "start"
       }
     >
-      <Conversation>
-        <ConversationContent
-          className={cn(COLUMN, AT_END)}
-          label="Thread"
-          ref={content}
-          viewportRef={viewport}
-          roomRef={room}
-          before={
-            earlier !== null && (
-              <EarlierTurnsSkeleton
-                earlier={earlier}
-                viewport={viewport}
-                paused={restoring}
-              />
-            )
-          }
-        >
-          {turns.map((turn, index) => (
-            <ConversationItem key={turn.id} id={turn.id}>
-              <ThreadTurnView turn={turn} last={index === turns.length - 1} />
-            </ConversationItem>
-          ))}
-        </ConversationContent>
-        {covered && (
-          <div
-            ref={cover}
-            data-slot="thread-restore-skeleton"
-            aria-hidden
-            className="pointer-events-none absolute inset-0 flex flex-col justify-end overflow-hidden"
+      <ThreadAutomationsProvider
+        threadId={threadId}
+        runner={runner.id}
+        runnerName={runner.name}
+        provider={provider}
+      >
+        <Conversation>
+          <ConversationContent
+            className={cn(COLUMN, AT_END)}
+            label="Thread"
+            ref={content}
+            viewportRef={viewport}
+            roomRef={room}
+            before={
+              earlier !== null && (
+                <EarlierTurnsSkeleton
+                  earlier={earlier}
+                  viewport={viewport}
+                  paused={restoring}
+                />
+              )
+            }
           >
-            <ThreadTurnsSkeleton />
-          </div>
-        )}
-      </Conversation>
+            {turns.map((turn, index) => (
+              <ConversationItem key={turn.id} id={turn.id}>
+                <ThreadTurnView turn={turn} last={index === turns.length - 1} />
+              </ConversationItem>
+            ))}
+          </ConversationContent>
+          {covered && (
+            <div
+              ref={cover}
+              data-slot="thread-restore-skeleton"
+              aria-hidden
+              className="pointer-events-none absolute inset-0 flex flex-col justify-end overflow-hidden"
+            >
+              <ThreadTurnsSkeleton />
+            </div>
+          )}
+        </Conversation>
+      </ThreadAutomationsProvider>
       <SendScroll
         scrollRef={sendScrollRef}
         onSend={restored}
@@ -1747,13 +1768,16 @@ export function ThreadView({
                     sendScrollRef={sendScrollRef}
                     jump={jump}
                     dockRef={dock}
+                    runner={{ id: runner ?? null, name: place }}
+                    provider={provider}
                   />
                 ) : (
                   <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
                     <ThreadTurnsSkeleton />
                   </div>
                 )}
-                <div ref={dock} className="flex shrink-0 flex-col">
+                {/* It shrinks on a short screen, so the composer stays in view. */}
+                <div ref={dock} className="flex min-h-0 flex-col">
                   {slots.cards}
                 </div>
                 {slots.planLine}

@@ -12,6 +12,7 @@ import { readRequestVersion } from "@jrnxf/tiller/chat/protocol"
 
 import { acpAgentsModule } from "./acp-agents"
 import { attachmentsModule, seedFile } from "./attachments"
+import { automationDraftModule } from "./automation-draft"
 import { filesModule } from "./files"
 import { asleep } from "./fixtures/asleep"
 import { cards } from "./fixtures/cards"
@@ -30,6 +31,7 @@ import {
   runningChild,
 } from "./fixtures/pull-requests"
 import { questions } from "./fixtures/questions"
+import { receiptThreads } from "./fixtures/receipts"
 import { reminderThreads } from "./fixtures/reminders"
 import { splitTimer } from "./fixtures/split-timer"
 import { stops } from "./fixtures/stops"
@@ -76,6 +78,8 @@ const modules: FakeModule[] = [
   repositoriesModule,
   // The approvals of the git shell settings (runner spec 5.11).
   gitCommandsModule,
+  // A sentence into a draft of an automation (automations issue 12).
+  automationDraftModule,
 ]
 
 /** The fixture threads. */
@@ -112,6 +116,7 @@ export const fixtures: FakeFixture[] = [
   // The background tasks of the agent (thread screens issue 13).
   ...taskThreads,
   ...reminderThreads,
+  ...receiptThreads,
 ]
 
 /** The id of the fake runner. */

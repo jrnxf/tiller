@@ -31,7 +31,7 @@ import {
   trustedFile,
 } from "../../system/tools"
 import { cleanChoices } from "../../thread/choices"
-import { TOOL_SERVERS } from "../../tools/tool"
+import { servedTools } from "../../tools/tool"
 import { endProcessGroup, killGroup } from "../claude/process"
 import { scrubSecrets } from "../scrub"
 import { makeAcpMap, noTokens, type MapOut } from "./map"
@@ -727,10 +727,10 @@ export function makeAcpDriver(
     if (tools === undefined) return []
     const value = `Bearer ${tools.token}`
     if (p.http) {
-      return TOOL_SERVERS.map((name) => ({
+      return servedTools(tools).map(({ name, url }) => ({
         type: "http",
         name,
-        url: tools.urls[name],
+        url,
         headers: [{ name: "Authorization", value }],
       }))
     }
@@ -741,12 +741,12 @@ export function makeAcpDriver(
       )
       return []
     }
-    return TOOL_SERVERS.map((name) => ({
+    return servedTools(tools).map(({ name, url }) => ({
       name,
       command: bridge.command,
       args: [...bridge.args],
       env: [
-        { name: "TILLER_MCP_URL", value: tools.urls[name] },
+        { name: "TILLER_MCP_URL", value: url },
         { name: "TILLER_MCP_TOKEN", value: tools.token },
       ],
     }))

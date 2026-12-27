@@ -1,4 +1,5 @@
-import { claudeModelOptions, claudeModes } from "../drivers/claude/choices"
+import { claudeModes } from "../drivers/claude/choices"
+import { claudeModelChoices } from "../drivers/claude/default-model"
 import { findOwnerTool } from "../system/tools"
 import { codexModes, codexProvider } from "./codex"
 
@@ -43,7 +44,8 @@ export function claudeProvider(): ProviderInfo {
             "Install Claude Code, then run `claude` in a terminal to sign in.",
           notReady: "not_installed" as const,
         }),
-    models: claudeModelOptions,
+    // The default row names the model that Claude Code runs, as "Opus 5.5".
+    models: claudeModelChoices(),
     defaultModel: "",
     modes: [...claudeModes.modes],
     defaultMode: claudeModes.default,

@@ -126,10 +126,14 @@ export const automationRunSchema = z.looseObject({
    */
   outcome: z.string().nullable(),
   reason: z.string().nullable(),
+  /** One line. While the run waits on the owner, the ask in words. */
   detail: z.string().nullable(),
   startedAt: z.number().nullable(),
   endedAt: z.number().nullable(),
   lateMs: z.number().nullable(),
+  /** When the ask came that the run waits on. Null while it does not wait. */
+  waitsSince: z.number().nullable(),
+  /** How long it waited on the owner, without the wait of now. */
   waitedMs: z.number().nullable(),
   thread: z.string().nullable(),
   by: z.enum(["trigger", "owner"]),

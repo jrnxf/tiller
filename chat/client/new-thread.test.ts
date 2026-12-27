@@ -1,8 +1,16 @@
 import { expect, test } from "bun:test"
 
-import { createCommand, createOrRetry, type NewThreadDraft } from "./new-thread"
+import {
+  NO_FOLDER,
+  createCommand,
+  createOrRetry,
+  placeOf,
+  sendStep,
+  type NewThreadDraft,
+} from "./new-thread"
 import { CLAUDE_PROVIDER } from "./providers"
 import { DEFAULT_SETTINGS, repositoryMode } from "./settings"
+import { deviceZone } from "./time-zone"
 
 // The risk: the runner refuses a `thread.create` with no mode, so a
 // repository with no mode setting must still name one: the default mode of
@@ -31,7 +39,7 @@ test("a new thread with no repository mode sends no mode", () => {
     provider: "claude",
     model: "claude-sonnet-5-5",
     permissionMode: CLAUDE_PROVIDER.defaultMode,
-    message: { id: "draft", text: "Fix the start list" },
+    message: { id: "draft", text: "Fix the start list", ...deviceZone() },
   })
 })
 
@@ -90,4 +98,20 @@ test("the new thread screen cannot send to a provider that is not installed", ()
       },
     }),
   ).toBeNull()
+})
+
+// The risk: a start with no folder sends the folder of the last pick, or
+// opens the trust dialog (or the setup dialog) with an empty path.
+test("a start with no folder sends no folder and asks for no trust", () => {
+  const setup = { setup: { steps: [], hash: "h1", approved: false } }
+  expect(sendStep(NO_FOLDER, [], setup)).toBe("start")
+  const command = createCommand({
+    runner: "runner-01",
+    provider: CLAUDE_PROVIDER,
+    place: placeOf(NO_FOLDER),
+    model: "claude-sonnet-5-5",
+    mode: null,
+    text: "What is a monad?",
+  })
+  expect(command.place).toEqual({})
 })

@@ -1103,6 +1103,8 @@ test("an agent that turns auto-fix off and on gets no more fix tries", async () 
           mode: "default",
           modes: null,
           parent: null,
+          asked: null,
+          automation: null,
         },
         runner,
         signal: new AbortController().signal,

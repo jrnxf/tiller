@@ -258,6 +258,8 @@ export type SteerEvent = {
   attachments?: AttachmentRef[]
   /** The owner's notes that the steer sent (notes spec 5.2). */
   notes?: Note[]
+  /** The time zone of the device that sent it (`Draft`). */
+  timeZone?: string
   /**
    * The `Attached:` lines of its files in the sandbox. A Send now after a
    * restart sends them again (spec 5.3).

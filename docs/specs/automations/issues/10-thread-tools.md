@@ -1,6 +1,19 @@
 # The thread tools
 
-Status: planned.
+Status: built in PR 1058. Changed from the plan:
+
+- Each tool that takes a time has an optional input `timeZone`, for a zone or a city that the owner named. Without it, an older app that sends no zone could never make a reminder: the sentence of the spec tells the agent to ask, and the answer had no place to go.
+- A `change` with a new time keeps the zone of the automation. When the device is in another zone, the tool asks for `timeZone`, so "make it 10" never moves a Paris time to New York.
+- `list` also gives the time now in the zone of the owner. Without it, the agent reads the clock of the machine for "tomorrow".
+- A turn that an automation, the watch or another thread started has no words of the owner. In it, only `list` and `pause` work, so no automation makes more automations. The spec said nothing about this.
+- A reminder works in each thread mode, because it runs no agent. An automation needs a mode that may change things. An ACP agent has no ranks, so its threads make reminders and no automations.
+- The runner checks the live mode of the thread for a `change` and a `resume` too. The service has no copy of a new thread yet.
+- The default mode is the narrower of the thread mode and the default of the owner. A thread in a worktree gives its automation the main checkout, because the worktree goes with its thread. Another repository must be one that the owner trusts on that machine.
+- The `automation.link` entry has the turn of its call, unlike a `reminder` entry. It holds at most 2,000 characters of the prompt. A pause or a resume that changes nothing writes no entry.
+- The runner asks the service only over the credential of an open hub line. With no open line, the tool says that the hub cannot be reached.
+- The thread view shows nothing for the entry yet. The tool step shows as each step does. The receipt card is issue 11.
+- Each tool refuses an input field that it does not know. A real run gave `change` a field with another name, and the agent told the owner of a change that never came. `change` takes `text` for a reminder and `prompt` for an automation, as `remind` and `automate` do.
+- No migration.
 
 Wave 3. Spec: [automations](../spec.md), section 5.12.
 

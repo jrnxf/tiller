@@ -10,6 +10,7 @@
   "exclude": [
     "./support/page-notes-harness.tsx",
     "./support/diff-notes-harness.tsx",
-    "./support/owner-commit-harness.tsx"
+    "./support/owner-commit-harness.tsx",
+    "./support/automation-preview-harness.tsx"
   ]
 }

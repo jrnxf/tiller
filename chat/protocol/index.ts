@@ -43,6 +43,9 @@ export * from "./repositories"
 // Thread protocol issue 09: the seen mark.
 export * from "./seen"
 
+// The rule of a quiet run (automations spec 5.7).
+export * from "./quiet-run"
+
 // Thread protocol issue 10: the summary facts.
 export * from "./summary-facts"
 
@@ -70,3 +73,4 @@ export * from "./automation"
 // Automations issue 03: the ranks of the modes, and the API.
 export * from "./modes"
 export * from "./automation-api"
+export * from "./automation-draft"

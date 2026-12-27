@@ -2,7 +2,7 @@
 // this folder. The route, the secrets and the queue itself are set at
 // Cloudflare.
 {
-  "name": "agents-relay",
+  "name": "tiller-relay",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-30",
   // Only the route that is set at Cloudflare reaches the relay.
@@ -12,6 +12,6 @@
   // records each request, so all logs stay off.
   "observability": { "enabled": false },
   "queues": {
-    "producers": [{ "binding": "QUEUE", "queue": "agents-relay" }],
+    "producers": [{ "binding": "QUEUE", "queue": "tiller-relay" }],
   },
 }

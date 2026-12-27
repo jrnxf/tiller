@@ -418,6 +418,7 @@ export async function startService(options: ServiceOptions): Promise<Service> {
           line?.bus.publish(thread)
           line?.mailbox.kick(runner)
         },
+        isWatched: (thread) => line?.isWatched(thread) ?? false,
       },
       log,
       beforeSlots: async () => {

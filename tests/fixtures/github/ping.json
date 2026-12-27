@@ -10,7 +10,7 @@
     "config": {
       "content_type": "json",
       "insecure_ssl": "0",
-      "url": "https://hooks.example.com/agents/github"
+      "url": "https://hooks.example.com/tiller/github"
     },
     "app_id": 600001,
     "created_at": "2026-11-27T12:00:00Z",

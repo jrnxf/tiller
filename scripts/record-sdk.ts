@@ -810,6 +810,12 @@ async function recordThreadList(): Promise<void> {
       discard: refused,
       record: refused,
     },
+    automations: null,
+    quiet: async () => false,
+    repositories: {
+      list: () => [],
+      trusted: () => ({ kind: "untrusted" }),
+    },
     children: makeChildren({
       threads: () => threads,
       log: () => null,
@@ -825,6 +831,8 @@ async function recordThreadList(): Promise<void> {
             mode: "default",
             modes: claudeModes,
             parent: null,
+            asked: null,
+            automation: null,
           }
         : null,
   })

@@ -403,10 +403,10 @@ test("a change that does not fit a reminder answers 500", async () => {
 test("a run that waits on the owner hides behind the due times it skips", async () => {
   const { id } = await make(device)
   await db.query(
-    `INSERT INTO automation_runs (automation_id, slot_key, due_at, outcome, reason)
-     VALUES ($1, 'a', '2027-01-01T09:00Z', 'ran', NULL),
-            ($1, 'b', '2027-01-02T09:00Z', 'waits', NULL),
-            ($1, 'c', '2027-01-03T09:00Z', 'skipped', 'waits_on_you')`,
+    `INSERT INTO automation_runs (automation_id, slot_key, due_at, outcome, reason, waits_since)
+     VALUES ($1, 'a', '2027-01-01T09:00Z', 'ran', NULL, NULL),
+            ($1, 'b', '2027-01-02T09:00Z', 'waits', NULL, '2027-01-02T09:05Z'),
+            ($1, 'c', '2027-01-03T09:00Z', 'skipped', 'waits_on_you', NULL)`,
     [id],
   )
   const { automations } = await read<AutomationList>(

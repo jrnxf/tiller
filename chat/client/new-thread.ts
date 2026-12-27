@@ -4,11 +4,14 @@
 import { effortOption } from "../protocol"
 import { withEffort } from "./composer"
 import { repositoryLabel } from "./thread-turns"
+import { deviceZone } from "./time-zone"
+import { needsTrust } from "./trust"
 
 import type {
   Command,
   ProviderInfo,
   Repository,
+  RepositorySetup,
   ThreadPlace,
   ThreadSummary,
 } from "../protocol"
@@ -21,6 +24,18 @@ export type RepositoryItem = {
   repository?: string
   /** The repository, else the last part of the folder path. */
   label: string
+  /**
+   * "No project": the thread runs in an empty folder of its own, in the
+   * sandbox (no-folder threads spec 4.1). `folder` is then empty.
+   */
+  none?: true
+}
+
+/** The "No project" item of the repository chip. */
+export const NO_FOLDER: RepositoryItem = {
+  folder: "",
+  label: "No project",
+  none: true,
 }
 
 /**
@@ -71,11 +86,34 @@ export function folderItem(folder: string): RepositoryItem {
   return { folder, label: repositoryLabel({ folder }) ?? folder }
 }
 
-/** The place of `thread.create` for an item: its folder, and no branch. */
+/**
+ * The place of `thread.create` for an item: its folder, and no branch.
+ * "No project" has no folder and no repository.
+ */
 export function placeOf(item: RepositoryItem): ThreadPlace {
+  if (item.none === true) return {}
   return item.repository === undefined
     ? { folder: item.folder }
     : { folder: item.folder, repository: item.repository }
+}
+
+/** What Send does first: the trust step, the setup step, or the start. */
+export type SendStep = "trust" | "setup" | "start"
+
+/**
+ * The first step of a Send. A folder that the owner does not trust gets the
+ * trust step, then a setup script that the owner has not approved gets the
+ * setup step. "No project" has neither: the thread starts in an empty folder.
+ */
+export function sendStep(
+  item: RepositoryItem,
+  trusted: readonly string[],
+  setup: { setup: RepositorySetup } | null,
+): SendStep {
+  if (item.none === true) return "start"
+  if (needsTrust(item.folder, trusted)) return "trust"
+  if (setup !== null && !setup.setup.approved) return "setup"
+  return "start"
 }
 
 /** Model ids, including the empty default, can occur under several providers. */
@@ -162,7 +200,7 @@ export function createCommand(
     model: draft.model,
     ...(draft.effort ? { effort: draft.effort } : {}),
     permissionMode: draft.mode ?? provider.defaultMode,
-    message: { id: makeId(), text: draft.text.trim() },
+    message: { id: makeId(), text: draft.text.trim(), ...deviceZone() },
   }
 }
 

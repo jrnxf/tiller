@@ -134,13 +134,36 @@ function receiptOf(
   }
 }
 
+/**
+ * What a message carries beside its text and its ids. The queue and the log
+ * keep each one, so a message that waits keeps the time zone it was sent
+ * with (automations spec 5.12).
+ */
+function partsOf({
+  attachments,
+  notes,
+  timeZone,
+}: Pick<Draft, "attachments" | "notes" | "timeZone">) {
+  return {
+    ...(attachments ? { attachments } : {}),
+    ...(notes ? { notes } : {}),
+    ...(timeZone ? { timeZone } : {}),
+  }
+}
+
 /** The driver as the queue uses it. The thread host ends the tasks. */
 export type QueueDriver = Omit<
   Driver,
   "endTasks" | "stopTask" | "optionsChanged" | "start"
 > & {
   /** The host applies the options of the setup, and the driver its session. */
-  start(turn: string, message: Draft, setup: TurnSetup): Promise<void>
+  start(
+    turn: string,
+    message: Draft,
+    setup: TurnSetup,
+    /** Who sent the message, when that is not the owner. */
+    from: MessageFrom | undefined,
+  ): Promise<void>
 }
 
 export function makeQueue(options: {
@@ -185,8 +208,7 @@ export function makeQueue(options: {
     draft: {
       id: queued.draftId ?? queued.id,
       text: queued.text,
-      ...(queued.attachments ? { attachments: queued.attachments } : {}),
-      ...(queued.notes ? { notes: queued.notes } : {}),
+      ...partsOf(queued),
     },
     setup: setupOf(queued),
     ...(queued.from === undefined ? {} : { from: queued.from }),
@@ -210,8 +232,7 @@ export function makeQueue(options: {
         at,
         ...(logSeq === undefined ? {} : { logSeq }),
         draftId: draft.id,
-        ...(draft.attachments ? { attachments: draft.attachments } : {}),
-        ...(draft.notes ? { notes: draft.notes } : {}),
+        ...partsOf(draft),
         ...setup,
         ...(from === undefined ? {} : { from }),
       })),
@@ -254,7 +275,9 @@ export function makeQueue(options: {
   async function start(doing: Doing, next: Waiting, queued: boolean) {
     const id = crypto.randomUUID()
     const sent = forDriver(next.draft, next.from)
-    await request(doing, () => options.driver.start(id, sent, next.setup))
+    await request(doing, () =>
+      options.driver.start(id, sent, next.setup, next.from),
+    )
     turn = id
     waiting = waiting.filter((w) => w !== next)
     const { draft, command, setup, from } = next
@@ -263,8 +286,7 @@ export function makeQueue(options: {
       text: draft.text,
       draftId: draft.id,
       ...(queued ? { queuedId: command } : {}),
-      ...(draft.attachments ? { attachments: draft.attachments } : {}),
-      ...(draft.notes ? { notes: draft.notes } : {}),
+      ...partsOf(draft),
       ...setup,
       ...(from === undefined ? {} : { from }),
       command,
@@ -300,8 +322,7 @@ export function makeQueue(options: {
           text: draft.text,
           draftId: draft.id,
           queuedId: command,
-          ...(draft.attachments ? { attachments: draft.attachments } : {}),
-          ...(draft.notes ? { notes: draft.notes } : {}),
+          ...partsOf(draft),
           ...setup,
           ...(from === undefined ? {} : { from }),
           command,
@@ -388,8 +409,7 @@ export function makeQueue(options: {
             type: "steer",
             id: draft.id,
             text: draft.text,
-            ...(draft.attachments ? { attachments: draft.attachments } : {}),
-            ...(draft.notes ? { notes: draft.notes } : {}),
+            ...partsOf(draft),
             command: command.id,
           }
           write(doing, running, event, true)

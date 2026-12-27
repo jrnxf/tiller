@@ -445,13 +445,13 @@ journalctl -u agents --since "3 days ago" | grep "id 00000000-0000-0000-0000-000
 
 The `ci-triage` agent starts a run when a check suite fails. GitHub cannot reach the host, so a relay takes each delivery.
 
-1. The GitHub App sends the event to `https://hooks.example.com/agents/ci-triage`.
-2. The relay, a Cloudflare Worker in `relay/`, checks the signature. Then it puts the delivery in the queue `agents-relay`.
+1. The GitHub App sends the event to `https://hooks.example.com/tiller/ci-triage`.
+2. The relay, a Cloudflare Worker in `relay/`, checks the signature. Then it puts the delivery in the queue `tiller-relay`.
 3. The service pulls the queue over HTTPS. It checks the signature again. Then it starts the run.
 
 `hooks.example.com` is an example. Use your own host name. The [event watcher spec](specs/m2-event-watcher.md) gives the design.
 
-A GitHub App has one webhook URL. When a second agent needs the events of the same App, give each such agent `source: "github"` in its webhook trigger. Then set the App URL to `https://hooks.example.com/agents/github` and use the key `WEBHOOK_SECRET_GITHUB` in place of `WEBHOOK_SECRET_CI_TRIAGE`. The relay accepts each name under `/agents/`, so the Worker needs no change, only the new secret.
+A GitHub App has one webhook URL. When a second agent needs the events of the same App, give each such agent `source: "github"` in its webhook trigger. Then set the App URL to `https://hooks.example.com/tiller/github` and use the key `WEBHOOK_SECRET_GITHUB` in place of `WEBHOOK_SECRET_CI_TRIAGE`. The relay accepts each name under `/tiller/`, so the Worker needs no change, only the new secret.
 
 ### The keys
 
@@ -539,7 +539,7 @@ Do these steps once for each repository that a `tickets` trigger names (ticket l
 
 1. Make the five triage labels: `needs-triage`, `needs-info`, `ready-for-<agent>` (the `label` of the tickets trigger, such as `ready-for-builder`), `ready-for-human`, `wontfix`. Add `docs/agents/triage-labels.md`, so the mattpocock skills write that label in place of `ready-for-agent`.
 2. Turn on sub-issues and issue dependencies in the settings of the repository.
-3. Give the GitHub App Contents (write), Pull requests (write), Issues (read) and Checks (read). The dispatcher reads the issues and their blockers with Issues (read). It reads the default branch of the pull request that closed a blocker with Contents (read). It reads the checks of the head commit of each open ticket pull request with Checks (read), and whether GitHub can merge it with Pull requests (read). The home screen colors the pull request mark of the ticket from them. Subscribe the App to the "Sub-issues" event, so a new sub-issue reaches the service within seconds. The App URL must end in `/agents/github`, and an agent must have a webhook trigger with the source `github` (an `issueLabel` trigger has one). Without the event, the dispatcher still proposes the list after 2 ticks.
+3. Give the GitHub App Contents (write), Pull requests (write), Issues (read) and Checks (read). The dispatcher reads the issues and their blockers with Issues (read). It reads the default branch of the pull request that closed a blocker with Contents (read). It reads the checks of the head commit of each open ticket pull request with Checks (read), and whether GitHub can merge it with Pull requests (read). The home screen colors the pull request mark of the ticket from them. Subscribe the App to the "Sub-issues" event, so a new sub-issue reaches the service within seconds. The App URL must end in `/tiller/github`, and an agent must have a webhook trigger with the source `github` (an `issueLabel` trigger has one). Without the event, the dispatcher still proposes the list after 2 ticks.
 4. On the default branch, require a pull request, and turn on "Delete head branches".
 5. Check what the workflows and the preview builds of the repository do on an `agent/*` branch. They run before you review.
 6. Pick the network level of the repository in the start form: `limited` reaches the package registries and GitHub downloads. A ticket that needs another host ends at "needs you".
@@ -556,24 +556,24 @@ Do the relay setup first, because the GitHub App needs the URL of the relay. Run
 3. Make the queue on the Workers Paid plan. The Free plan keeps a message for only 24h.
 
    ```
-   bunx wrangler queues create agents-relay
+   bunx wrangler queues create tiller-relay
    ```
 
 4. Set the keep time of the queue. The default is 4 days. This command sets the maximum, 14 days.
 
    ```
-   bunx wrangler queues update agents-relay --message-retention-period-secs 1209600
+   bunx wrangler queues update tiller-relay --message-retention-period-secs 1209600
    ```
 
 5. Add the HTTP pull consumer. Keep 3 retries, because the puller sends its notice on attempt 3.
 
    ```
-   bunx wrangler queues consumer http add agents-relay --message-retries 3
+   bunx wrangler queues consumer http add tiller-relay --message-retries 3
    ```
 
 6. Connect the Worker to Cloudflare Workers Builds, which then deploys it from `main`. For a new Worker, select Workers & Pages > Create application, connect GitHub and select the repository. For an existing Worker, select Settings > Builds > Connect. Use these settings:
 
-   - Worker name: `agents-relay`. It must equal the name in `relay/wrangler.jsonc`.
+   - Worker name: `tiller-relay`. It must equal the name in `relay/wrangler.jsonc`.
    - Production branch: `main`.
    - Root directory: `relay`.
    - Deploy command: the default.
@@ -587,20 +587,39 @@ Do the relay setup first, because the GitHub App needs the URL of the relay. Run
    ```
 
 8. Make sure that the host name has a proxied DNS record. For a name with no server, the Cloudflare docs use an `A` record to `192.0.2.1` with the status "Proxied". Only the owner changes DNS.
-9. Add the route. In the Worker, select Settings > Domains & Routes > Add > Route. Select the zone. Set the pattern to `hooks.example.com/agents/*`.
-10. Make the queue token. Select My Profile > API Tokens > Create Token > Create Custom Token. Give it one permission: Account, Queues, Edit. Name it `agents-relay-queue-edit`. It is `CLOUDFLARE_RELAY_QUEUE_EDIT_TOKEN`.
-11. Make a second user token with one permission: Account, "Workers Builds Configuration", Read. Name it `agents-builds-read`. It is `CLOUDFLARE_BUILDS_READ_TOKEN`.
-12. Find the two IDs. The account ID is in Workers & Pages > Account Details > Account ID. The command `bunx wrangler queues info agents-relay` prints the queue ID.
+9. Add the route. In the Worker, select Settings > Domains & Routes > Add > Route. Select the zone. Set the pattern to `hooks.example.com/tiller/*`.
+10. Make the queue token. Select My Profile > API Tokens > Create Token > Create Custom Token. Give it one permission: Account, Queues, Edit. Name it `tiller-relay-queue-edit`. It is `CLOUDFLARE_RELAY_QUEUE_EDIT_TOKEN`.
+11. Make a second user token with one permission: Account, "Workers Builds Configuration", Read. Name it `tiller-builds-read`. It is `CLOUDFLARE_BUILDS_READ_TOKEN`.
+12. Find the two IDs. The account ID is in Workers & Pages > Account Details > Account ID. The command `bunx wrangler queues info tiller-relay` prints the queue ID.
 13. Add the relay keys and the build log keys to the env of the service, and deploy again.
 14. Open the Machine screen. The Relay card must show the time of the last good pull, not "Off".
+
+### Move the relay from `agents-relay`
+
+A host set up before the rename has the Worker and the queue `agents-relay` and the route `/agents/*`. The relay of this release has the name `tiller-relay`, writes to the queue `tiller-relay` and takes only `/tiller/`. Do this move once. No delivery is lost: the new queue keeps each message for 14 days until the service pulls it, and GitHub can redeliver an event of the past 3 days.
+
+Before the merge of the release:
+
+1. Rename the Worker in the dashboard: select the Worker > Settings > General > Name, and enter `tiller-relay`. The Worker keeps its secrets, its route, its queue binding and its Builds connection. If Workers Builds opens a pull request about a name conflict, close it.
+2. Do steps 3, 4 and 5 of "Relay setup" for the new queue `tiller-relay`. The deploy of the release fails while this queue does not exist.
+3. Add the route `hooks.example.com/tiller/*` to the Worker, as in step 9 of "Relay setup". Keep the old route for now.
+
+After the merge:
+
+4. Wait for the Workers Build of `tiller-relay` to pass. From now on, the Worker writes to the new queue and answers 404 on `/agents/`.
+5. At once, set the webhook URL of the GitHub App to `https://hooks.example.com/tiller/<agent id or source>`. Redeliver each delivery that failed between steps 4 and 5 (see "Redeliver events").
+6. Wait until the Relay card on the Machine screen shows a good pull after step 4. The old queue gets no new message, so the service empties it.
+7. Set `CLOUDFLARE_RELAY_QUEUE_ID` in the deploy vault to the ID of the new queue, from `bunx wrangler queues list`, and deploy again. The queue token and the account ID stay.
+8. Change the path of the rate limiting rule to `/tiller/`, if the zone has one.
+9. Remove the route `hooks.example.com/agents/*` from the Worker. Delete the old queue with `bunx wrangler queues delete agents-relay`.
 
 ### GitHub App setup
 
 1. In GitHub, select your profile picture > Settings > Developer settings > GitHub Apps > New GitHub App.
 2. Give the App a unique name of 34 characters or less. Give it a homepage URL.
-3. Under Webhook, keep "Active" selected. Set the webhook URL to `https://hooks.example.com/agents/ci-triage`. Set the webhook secret to the value of relay setup step 1. Keep SSL verification enabled.
+3. Under Webhook, keep "Active" selected. Set the webhook URL to `https://hooks.example.com/tiller/ci-triage`. Set the webhook secret to the value of relay setup step 1. Keep SSL verification enabled.
 4. Under Repository permissions, give "Read-only" to Actions, Checks, Issues and Metadata. Give "Read and write" to Contents and Pull requests. Give no other permission, and no Workflows permission: GitHub then refuses a commit of an agent that changes a workflow file.
-5. Under "Subscribe to events", select "Check suite". Also select "Issues" if an agent has an issue label trigger. Also select "Sub-issues" if an agent has a tickets trigger: the service then proposes the ticket list 15s after the last sub-issue change, not after 2 dispatcher ticks. Issues (read) is enough for it. That trigger uses the source `github`, so the App URL must end in `/agents/github`, as "The keys" above says.
+5. Under "Subscribe to events", select "Check suite". Also select "Issues" if an agent has an issue label trigger. Also select "Sub-issues" if an agent has a tickets trigger: the service then proposes the ticket list 15s after the last sub-issue change, not after 2 dispatcher ticks. Issues (read) is enough for it. That trigger uses the source `github`, so the App URL must end in `/tiller/github`, as "The keys" above says.
 6. Select "Only on this account". Then select "Create GitHub App".
 7. Copy the App ID. It is `GITHUB_APP_ID`.
 8. Make a private key. Select Edit > Credentials > Key pairs > New key. GitHub downloads a PEM file. It is the source of `GITHUB_APP_PRIVATE_KEY`.
@@ -620,12 +639,12 @@ One App serves all agents. Each token that the service makes names one repositor
 
 ### Check the path
 
-Run the public path check from outside the private network. It is a one-time script of the event watcher build, kept outside this repository. It reads the webhook secret from `HOOK_SECRET` and takes the public URL of the route, such as `https://hooks.example.com/agents/ci-triage`. Read the secret with `read -rs HOOK_SECRET && export HOOK_SECRET`, so the shell history does not keep it.
+Run the public path check from outside the private network. It is a one-time script of the event watcher build, kept outside this repository. It reads the webhook secret from `HOOK_SECRET` and takes the public URL of the route, such as `https://hooks.example.com/tiller/ci-triage`. Read the secret with `read -rs HOOK_SECRET && export HOOK_SECRET`, so the shell history does not keep it.
 
 - The five requests must answer 401, 401, 413, 202 and 202.
 - The requests are `check_run` events, so they start no run. The Relay card counts 2 messages as ignored.
-- Each other request on the route `/agents/*` must answer 404.
-- The route covers only `/agents/*`, so Cloudflare sends each other path to the address of the DNS record. Such a path must answer 404, 521, 522 or 523. With 521, 522 or 523, no server took the request. The Cloudflare pages that were read do not say which status the address `192.0.2.1` gives.
+- Each other request on the route `/tiller/*` must answer 404.
+- The route covers only `/tiller/*`, so Cloudflare sends each other path to the address of the DNS record. Such a path must answer 404, 521, 522 or 523. With 521, 522 or 523, no server took the request. The Cloudflare pages that were read do not say which status the address `192.0.2.1` gives.
 - The script marks each other answer with `FAIL` and exits with 1.
 - The script proves no part of criterion 52. Step 4 of "The public path check" in `docs/release.md` checks it by hand.
 
@@ -667,7 +686,7 @@ A redelivery helps in these cases, if the delivery is 3 days old or less:
 A flood of unsigned requests costs Worker requests. No data says how often a URL of this kind gets a flood. The owner can add one rate limiting rule at Cloudflare.
 
 1. In the dashboard of the zone, select Security rules > Create rule > Rate limiting rules.
-2. Match a URI path that starts with `/agents/`. The Free zone plan has no host name field in these rules.
+2. Match a URI path that starts with `/tiller/`. The Free zone plan has no host name field in these rules.
 3. Count the requests by IP address.
 4. Set the action to "Block".
 5. Set the request count, the period and the duration of the block. No measurement gives a threshold. Read your own rate from the delivery list of the App, and set a count well above it.
@@ -683,7 +702,7 @@ A second webhook agent needs no change in `platform/`, `web/` or `relay/`.
 1. Add its definition file to `agents/`.
 2. Add `WEBHOOK_SECRET_<AGENT_ID>` to the env of the service. `<AGENT_ID>` is the agent ID in capital letters, with `_` for each `-`. An agent with a `source` uses `WEBHOOK_SECRET_<SOURCE>` in its place, and the agents of one source share that secret.
 3. Give the Worker a secret with the same name and value.
-4. Send its events as JSON of 64 KiB or less to `https://hooks.example.com/agents/<agent id>`, or to `https://hooks.example.com/agents/<source>` for an agent with a source.
+4. Send its events as JSON of 64 KiB or less to `https://hooks.example.com/tiller/<agent id>`, or to `https://hooks.example.com/tiller/<source>` for an agent with a source.
 
 The relay forwards only these headers: `x-hub-signature-256` or `x-signature-256`, `x-github-delivery` or `x-delivery-id`, `x-github-event`, `x-github-hook-id` and `content-type`. The trigger of the agent must read the signature and the delivery ID from these names.
 

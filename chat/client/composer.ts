@@ -12,6 +12,7 @@ import {
 } from "../protocol"
 import { CLAUDE_PROVIDER, modeName, modelLabelOf } from "./providers"
 import { isSentDraft } from "./session-stream"
+import { deviceZone } from "./time-zone"
 
 import type {
   Anchor,
@@ -315,6 +316,7 @@ export function draftOf(parts: DraftParts, makeId: MakeId = uuid): Draft {
       ? { attachments: [...parts.attachments] }
       : {}),
     ...(notes.length > 0 ? { notes: [...notes] } : {}),
+    ...deviceZone(),
   }
 }
 

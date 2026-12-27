@@ -19,6 +19,17 @@
       window.matchMedia("(prefers-color-scheme: dark)").matches)
   var root = document.documentElement
   root.classList.toggle("dark", dark)
+  // The dark theme, from DARK_THEMES of desktop/contract.ts. Charcoal is the
+  // default (DEFAULT_DARK_THEME). src/theme.test.ts fails when the lists
+  // differ.
+  var darkTheme = "charcoal"
+  try {
+    var heldDark = localStorage.getItem("dark-theme")
+    if (heldDark === "ink" || heldDark === "smoke") darkTheme = heldDark
+  } catch {
+    // A blocked storage leaves the default dark theme.
+  }
+  root.dataset.darkTheme = darkTheme
   try {
     var width = localStorage.getItem("chat-width")
     if (width === "wide" || width === "full") root.dataset.chatWidth = width

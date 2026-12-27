@@ -9,10 +9,11 @@ import {
   AutomationError,
   checkRunRule,
   defaultLimits,
+  dueAfter,
   type AutomationLimits,
 } from "../automations/limits"
 import { nextDueTimes } from "../automations/trigger"
-import { OFFSET_WINDOW_END } from "../triggers/slots"
+import { AUTOMATION_MAX_ATTEMPTS, syncAskJobsIn } from "./automation-jobs"
 import { run, type Db, type Orm } from "./pool"
 import { inTransaction, ormOf } from "./runs"
 import { automations } from "./schema"
@@ -26,9 +27,6 @@ import type {
 
 /** The task of the queue that fires an automation. */
 export const AUTOMATION_TASK = "automation"
-
-// The same count as a reminder: ten tries cover about 3h35m.
-export const AUTOMATION_MAX_ATTEMPTS = 10
 
 const RESTORE_WINDOW_MS = 30 * 86_400_000
 
@@ -183,28 +181,6 @@ export async function syncJob(
           )`,
     ),
   )
-}
-
-/** The first due time after `now`. Throws when there is none. */
-function dueAfter(trigger: AutomationTrigger, now: Date): Date {
-  const { rule } = trigger
-  if (rule.type === "once" && Date.parse(`${rule.at}Z`) >= OFFSET_WINDOW_END) {
-    const year = new Date(OFFSET_WINDOW_END).getUTCFullYear()
-    throw new AutomationError(
-      "too_far",
-      `This time is too far away. Choose a time before ${year}.`,
-    )
-  }
-  const [due] = nextDueTimes(trigger, now, 1)
-  if (due === undefined) {
-    throw new AutomationError(
-      "never_due",
-      rule.type === "once"
-        ? "The time of this automation has passed. Choose a later time."
-        : "No date matches this schedule. Choose another one.",
-    )
-  }
-  return new Date(due.at)
 }
 
 function checkDailyCap(dailyCap: number, limits: AutomationLimits): void {
@@ -448,7 +424,7 @@ export async function resumeAutomation(
 }
 
 /**
- * Deletes an automation and removes its job. The row stays 30 days, with
+ * Deletes an automation and removes its jobs. The row stays 30 days, with
  * its state, for a restore. Null for an unknown id.
  */
 export async function deleteAutomation(
@@ -457,10 +433,10 @@ export async function deleteAutomation(
   options: AutomationWriteOptions = {},
 ): Promise<AutomationRecord | null> {
   const { now = new Date() } = options
-  return write(db, id, { ...options, now }, () => ({
-    deletedAt: now,
-    nextAt: null,
-  }))
+  return write(db, id, { ...options, now }, async (_, tx) => {
+    await syncAskJobsIn(tx, id, { deleted: true, now })
+    return { deletedAt: now, nextAt: null }
+  })
 }
 
 /**
@@ -481,6 +457,7 @@ export async function restoreAutomation(
     { ...options, now },
     async (row, tx) => {
       if (row.deletedAt === null) return null
+      await syncAskJobsIn(tx, id, { deleted: false, now })
       if (row.state !== "active") return { deletedAt: null }
       const [due] = nextDueTimes(row.trigger as AutomationTrigger, now, 1)
       if (due === undefined) return { deletedAt: null, state: "paused" }

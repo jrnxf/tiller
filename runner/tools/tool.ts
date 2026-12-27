@@ -4,6 +4,9 @@
 // driver code: the tool server of `runner/mcp/` serves these.
 
 import type {
+  AutomationFrom,
+  AutomationLinkEvent,
+  AutomationQuietEvent,
   ChatShowEvent,
   Command,
   Entry,
@@ -18,17 +21,55 @@ import type { z } from "zod"
 import type { StoredAttachment } from "../attachments/store"
 import type { Children } from "../core/children"
 import type { GithubClient, PullRequestRead } from "../github/client"
+import type { AutomationApi } from "../hub/automations"
 import type {
   ApprovalAsk,
   ApprovalReply,
   DriverChoice,
   DriverModes,
+  ToolServerAccess,
 } from "../queue/types"
+import type { Repositories } from "../repositories/list"
 import type { StoredPullRequest } from "../store/store"
 
-/** The MCP paths of the tool server. Each one is one MCP server. */
-export const TOOL_SERVERS = ["thread", "pr", "chat"] as const
+/**
+ * The MCP paths of the tool server. Each one is one MCP server. `run` holds
+ * the tools of a turn that an automation started (automations spec 5.7).
+ */
+export const TOOL_SERVERS = [
+  "thread",
+  "pr",
+  "chat",
+  "automations",
+  "run",
+] as const
 export type ToolServerName = (typeof TOOL_SERVERS)[number]
+
+/**
+ * The servers that the agent of a thread gets now, each with its URL. The
+ * `automations` server is one of them only while the runner is paired with a
+ * hub (automations spec 5.12), and `run` only in a turn of an automation. An
+ * agent lists its tools at the start of its session, so a driver compares
+ * this list at each turn with the one that its session started with. The URL
+ * of `run` names its tools, so two turns with other tools differ too.
+ */
+export function servedTools({
+  urls,
+}: ToolServerAccess): { name: ToolServerName; url: string }[] {
+  return TOOL_SERVERS.flatMap((name) => {
+    const url = urls[name]
+    return url === undefined ? [] : [{ name, url }]
+  })
+}
+
+/** One text for the servers of now. It changes when a session lacks a tool. */
+export function servedKey(access: ToolServerAccess | undefined): string {
+  return access === undefined
+    ? ""
+    : servedTools(access)
+        .map(({ url }) => url)
+        .join(" ")
+}
 
 /** What the tool server knows of the calling thread, from its token. */
 export type Caller = {
@@ -46,6 +87,19 @@ export type Caller = {
   modes: DriverModes | null
   /** The parent of the thread, or null for a thread of the owner. */
   parent: string | null
+  /**
+   * The words of the owner that this turn works on, or null for a turn that
+   * an automation, the watch or another thread started.
+   */
+  asked: OwnerWords | null
+  /** The automation whose message started this turn, or null. */
+  automation: AutomationFrom | null
+}
+
+/** The newest message of the owner in a turn (automations spec 5.12). */
+export type OwnerWords = {
+  /** The IANA time zone of the device that sent it, or null with none. */
+  timeZone: string | null
 }
 
 /** The mode of a thread, as the child thread tools compare it. */
@@ -104,10 +158,27 @@ export type ShowAccess = {
   record(thread: string, turn: string, event: ChatShowEvent): Promise<boolean>
 }
 
+/** What the `automations` tools need of the runner (automations spec 5.12). */
+export type AutomationAccess = {
+  /** The automations of the hub, with the credential of this runner. */
+  api: AutomationApi
+  /**
+   * Writes the `automation.link` entry of a call in its turn, also when that
+   * turn ended while the hub answered. False when the thread is gone.
+   */
+  record(
+    thread: string,
+    turn: string,
+    event: AutomationLinkEvent,
+  ): Promise<boolean>
+}
+
 /** The part of the runner core that the tools read and drive. */
 export type ToolRunner = {
   /** The id of the runner. */
   readonly id: string
+  /** The caller facts of a thread with a turn that runs, or null. */
+  caller(thread: string): Caller | null
   /** The summary of each thread, the newest first. */
   threads(): ThreadSummary[]
   /** The state of a thread, or null. */
@@ -144,6 +215,19 @@ export type ToolRunner = {
   pulls: PullRequestAccess | null
   /** The files that a thread shows to the owner. */
   shows: ShowAccess
+  /** The automations, or null for a runner that can have no hub. */
+  automations: AutomationAccess | null
+  /**
+   * Writes the `automation.quiet` entry of a call in its turn. False when
+   * the turn ended or the thread is gone.
+   */
+  quiet(
+    thread: string,
+    turn: string,
+    event: AutomationQuietEvent,
+  ): Promise<boolean>
+  /** The folders of the Mac that the runner knows. */
+  repositories: Pick<Repositories, "list" | "trusted">
 }
 
 export type ToolContext = {
@@ -179,6 +263,11 @@ export type ThreadTool<Input extends z.ZodObject = z.ZodObject> = {
    * `tools/list` of a child (spec 5.6, the depth limit).
    */
   parentsOnly?: boolean
+  /**
+   * For a tool of the `run` server: whether a turn of this automation gets
+   * it. Left out, each turn of an automation does.
+   */
+  serves?: (automation: AutomationFrom) => boolean
   handler(input: z.infer<Input>, context: ToolContext): Promise<ToolResult>
 }
 

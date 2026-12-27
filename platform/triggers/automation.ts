@@ -16,10 +16,15 @@ import { defaultLimits, type AutomationLimits } from "../automations/limits"
 import { LATE_AFTER_MS, trackRunIn, type Tracked } from "../automations/track"
 import { dueTimesUntil, nextDueTimes } from "../automations/trigger"
 import {
+  addAskJobIn,
   addExpireJobIn,
+  ASK_AGAIN_MS,
+  AUTOMATION_ASK_TASK,
+  AUTOMATION_EXPIRE_TASK,
+} from "../db/automation-jobs"
+import {
   addPassedIn,
   armNextIn,
-  AUTOMATION_EXPIRE_TASK,
   claimRunIn,
   endReminderIn,
   endRunNowJobIn,
@@ -41,15 +46,16 @@ import {
   syncJob,
   type AutomationRecord,
 } from "../db/automations"
+import { claimThreadPush, readLastPushAt } from "../db/push"
 import { inTransaction, ormOf } from "../db/runs"
-import { automationUrl } from "../notify/urls"
+import { automationUrl, threadUrl } from "../notify/urls"
 import { lateWords } from "./reminder"
 import { localDay } from "./slots"
 
 import type { Db, Orm } from "../db/pool"
 import type { Notification, NotificationChannel } from "../notify/channel"
 
-export { AUTOMATION_EXPIRE_TASK, AUTOMATION_TASK }
+export { AUTOMATION_ASK_TASK, AUTOMATION_EXPIRE_TASK, AUTOMATION_TASK }
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -113,6 +119,8 @@ export type AutomationDeps = {
    * took one back, so the hub sends the first and wakes the open pages.
    */
   onMailboxChange?: (runner: string, thread: string) => void
+  /** True while an app shows this thread, so the owner needs no push. */
+  isWatched?: (thread: string) => boolean
   log: (message: string) => void
   /**
    * When the service started. The hub was away for a part of the wait of a
@@ -139,7 +147,8 @@ const firePayload = z.union([
 ])
 type FirePayload = z.infer<typeof firePayload>
 
-const expirePayload = z.object({ id: z.uuid(), run: z.uuid() })
+/** The payload of a job of one run (`RunJob`). */
+const runPayload = z.object({ id: z.uuid(), run: z.uuid() })
 
 const actOfKind: AutomationAct = (tx, fire, log) =>
   fire.automation.kind === "run"
@@ -200,7 +209,7 @@ export async function handleAutomationExpire(
   deps: AutomationDeps,
   rawPayload: unknown,
 ): Promise<void> {
-  const target = expirePayload.parse(rawPayload)
+  const target = runPayload.parse(rawPayload)
   await inWork(deps, target.id, async (work) => {
     const row = await readRunIn(work.tx, target.run)
     const state = row === null ? null : await settleCommand(work, row)
@@ -208,6 +217,54 @@ export async function handleAutomationExpire(
     const again = new Date(work.now.getTime() + EXPIRE_AGAIN_MS)
     await addExpireJobIn(work.tx, target, again)
     return false
+  })
+}
+
+/**
+ * The task that tells the owner again of an ask that nobody answered (spec
+ * 5.9). A push lives 24h, so one more goes each 24h. The next job is in the
+ * transaction of this one, so a retry or a restart never makes a second push.
+ */
+export async function handleAutomationAsk(
+  deps: AutomationDeps,
+  rawPayload: unknown,
+): Promise<void> {
+  const target = runPayload.parse(rawPayload)
+  await inWork(deps, target.id, async ({ tx, now, automation, effects }) => {
+    const row = await readRunIn(tx, target.run)
+    if (row === null) return false
+    const { ask, changed, removed } = await trackRunIn(tx, row, now)
+    const { thread } = row
+    if (thread === null) return changed
+    if (removed && automation.runner !== null) {
+      effects.mailbox.push({ runner: automation.runner, thread })
+    }
+    // A restore of the automation makes the job again.
+    if (ask === undefined || automation.deletedAt !== null) return changed
+    // The newest push about the thread can be younger than the ask: a Mac that
+    // was away told of it late, or another ask was open beside this one.
+    const pushed = await readLastPushAt(tx, thread)
+    const last = Math.max(ask.since.getTime(), pushed?.getTime() ?? 0)
+    const due = last + ASK_AGAIN_MS
+    if (due - now.getTime() > EARLY_SLACK_MS) {
+      await addAskJobIn(tx, target, new Date(due))
+      return changed
+    }
+    const next = new Date(now.getTime() + ASK_AGAIN_MS)
+    await addAskJobIn(tx, target, next)
+    const key = `waits:${target.run}:${now.getTime()}`
+    await claimThreadPush({ orm: tx }, { thread, key, at: now })
+    if (deps.isWatched?.(thread) !== true) {
+      const waited = lateWords(
+        now.getTime() - ask.since.getTime() + EARLY_SLACK_MS,
+      )
+      effects.push = {
+        title: automation.name,
+        body: `Still waits on you after ${waited}. ${ask.push}.`,
+        url: threadUrl(thread),
+      }
+    }
+    return changed
   })
 }
 
@@ -431,11 +488,11 @@ async function stopOf(
         ? { outcome: "skipped", reason: "waits_for_runner" }
         : { outcome: "missed", reason: "runner_away", waiting: open.id }
     }
+    if (state === "waits") {
+      return { outcome: "skipped", reason: "waits_on_you" }
+    }
     if (state === "works") {
-      return {
-        outcome: "skipped",
-        reason: open.outcome === "waits" ? "waits_on_you" : "still_working",
-      }
+      return { outcome: "skipped", reason: "still_working" }
     }
   }
 
@@ -477,7 +534,7 @@ async function settleCommand(
   const { state, changed, removed } = await trackRunIn(tx, row, now)
   if (changed) effects.changed = true
   const command =
-    row.command === null || state === "works"
+    row.command === null || state !== "held"
       ? null
       : await readCommandIn(tx, row.command)
   if (removed && row.thread !== null && automation.runner !== null) {
