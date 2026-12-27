@@ -1,6 +1,6 @@
 # Show the folder of a chat
 
-Status: built. Changed from the plan:
+Status: built in PR 1104. Changed from the plan:
 
 - The thread page has no menu. "Show folder" is a row in the Details of the thread panel, which the phone shows in its more sheet.
 - A browser has no way to the runner, so the hub asks it down the line (`home.ask` and `home.answer`, only for a runner that names the feature `thread.home`). A runner that is away or older gives no folder, and the item stays away.
