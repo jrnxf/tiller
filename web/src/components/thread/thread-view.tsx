@@ -16,8 +16,11 @@ import {
   threadTitle,
   threadTurns,
   useThreadLog,
+  turnKeys,
+  withEarly,
   type EarlierTurns,
   type LoadHistory,
+  type Outgoing,
   type ThreadLog,
   type ThreadStatus,
   type ThreadTurn,
@@ -91,6 +94,7 @@ import { setThreadAtEnd } from "@/lib/thread-at-end"
 import { cn } from "@/lib/utils"
 
 import type {
+  SessionInfo,
   SessionSource,
   SourceInfo,
   ThreadSetup,
@@ -133,6 +137,13 @@ export type ThreadViewState = {
    * the runner refused.
    */
   toEnd: () => () => void
+  /**
+   * The state as the view shows it: `running` from the send of a message
+   * that starts a turn. `log` holds only what the stream returned.
+   */
+  viewState: SessionInfo | null
+  /** Shows a sent message as a turn until the stream returns it, or drops it. */
+  showEarly: (message: Outgoing | null) => void
   /**
    * The provider of the thread, from its `thread.start` or else from its
    * summary, or null when the view has neither.
@@ -1273,6 +1284,7 @@ function Turns({
   runner: { id: string | null; name: string | null }
   provider: string | null
 }) {
+  const keys = turnKeys(turns)
   // Read once: the view opens where the owner left it, or at the turn of a
   // hit of the log search.
   const [restore] = React.useState(() =>
@@ -1480,7 +1492,7 @@ function Turns({
             }
           >
             {turns.map((turn, index) => (
-              <ConversationItem key={turn.id} id={turn.id}>
+              <ConversationItem key={keys[index]} id={turn.id}>
                 <ThreadTurnView turn={turn} last={index === turns.length - 1} />
               </ConversationItem>
             ))}
@@ -1588,8 +1600,17 @@ export function ThreadView({
     if (threadId !== undefined) dropPrimedLog(threadId)
   }, [threadId])
   const { log, connection, earlier } = useThreadLog(source, history, primed)
+  // A sent message shows as its turn at once, with "Working", so nothing
+  // moves when the stream returns it.
+  const [early, showEarly] = React.useState<Outgoing | null>(null)
+  const { log: shownLog, done } = React.useMemo(
+    () => withEarly(log, early),
+    [log, early],
+  )
+  if (done) showEarly(null)
+  const viewState = shownLog.state
   const working =
-    log.state?.state === "running" || log.state?.state === "waiting"
+    viewState?.state === "running" || viewState?.state === "waiting"
   // A limit line goes at its reset time, also in a thread with no turn
   // that runs (spec 5.3).
   const limitResets = React.useMemo(
@@ -1602,8 +1623,8 @@ export function ThreadView({
   // A turn of another log never matches: the key holds its entry objects.
   const [turnsCache] = React.useState(createThreadTurnsCache)
   const turns = React.useMemo(
-    () => threadTurns({ log, now, placeFolder }, turnsCache),
-    [log, now, placeFolder, turnsCache],
+    () => threadTurns({ log: shownLog, now, placeFolder }, turnsCache),
+    [shownLog, now, placeFolder, turnsCache],
   )
   // With no pick of the owner, the panel opens once a turn has ended with
   // something to show: a file it changed or a pull request. Never while the
@@ -1635,8 +1656,8 @@ export function ThreadView({
   const start = threadStartOf(log.entries)
   const provider = start?.provider ?? summary?.provider ?? null
   const slotState = React.useMemo(
-    () => ({ log, turns, toEnd, provider }),
-    [log, turns, toEnd, provider],
+    () => ({ log, turns, toEnd, viewState, showEarly, provider }),
+    [log, turns, toEnd, viewState, showEarly, provider],
   )
   const endScrollRef = React.useRef<(() => void) | null>(null)
   const dock = React.useRef<HTMLDivElement>(null)
@@ -1720,7 +1741,7 @@ export function ThreadView({
   // the turns stay, with a notice in place of the state pill.
   const reconnecting = connection === "connecting"
   const label = repositoryLabel(threadPlace)
-  const status = log.state === null ? null : threadStatus(log, turns)
+  const status = log.state === null ? null : threadStatus(shownLog, turns)
 
   return (
     <ViewContexts view={context} entries={log.entries} openPath={openPath}>

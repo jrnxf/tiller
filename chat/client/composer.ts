@@ -585,6 +585,11 @@ export type Outgoing = {
    * line "Review" on the Mac (runner spec 5.11).
    */
   code?: string | null
+  /**
+   * Where it shows until the stream returns it: as the next turn, or in the
+   * queue (`sendPlace`). Unset: as pending, over the composer.
+   */
+  place?: "turn" | "queue" | undefined
 }
 
 /**

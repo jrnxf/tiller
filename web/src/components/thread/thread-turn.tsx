@@ -9,6 +9,8 @@ import {
   deliveryOf,
   deviceOf,
   fromLine,
+  isEarlyTurn,
+  lineOpenOf,
   runnerNameOf,
   formatDuration,
   formatLiveDuration,
@@ -672,12 +674,28 @@ function useOwnSent(draft: string | undefined) {
  */
 function TakenLine({
   message,
+  early,
 }: {
   message: { draftId?: string | undefined; from?: unknown }
+  /** The stream did not return the message yet. */
+  early: boolean
 }) {
   const own = useOwnSent(message.draftId)
   const log = useThreadViewLog()
   const entries = useThreadViewEntries()
+  // The line has its place from the send, so "Taken by" moves nothing.
+  if (early) {
+    return lineOpenOf(log?.state) === null ? null : (
+      <DeliveryLine
+        className="-mt-2"
+        from={null}
+        delivery={{
+          kind: "sent",
+          text: `Sent to ${runnerNameOf(log?.state) ?? "the Mac"}`,
+        }}
+      />
+    )
+  }
   if (own === undefined) return null
   const device = deviceOf(message)
   const from = device === null ? null : fromLine(device)
@@ -1096,7 +1114,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
               )}
             </div>
           )}
-          <TakenLine message={message} />
+          <TakenLine message={message} early={isEarlyTurn(turn.id)} />
         </React.Fragment>
       ))}
       {turn.startLines.map((line, index) => (

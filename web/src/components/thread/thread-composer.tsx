@@ -17,6 +17,7 @@ import {
   draftProblem,
   fileDraft,
   largeDraft,
+  isEarlyTurn,
   lineOpenOf,
   mailboxOf,
   noticeFromOf,
@@ -36,6 +37,7 @@ import {
   retryOutgoing,
   sendCommand,
   sendHowOf,
+  sendPlace,
   uniqueNotes,
   type Delivery,
   type WaitingMessage,
@@ -178,6 +180,9 @@ export function dropPrimedLog(threadId: string) {
   primedLogs.delete(threadId)
 }
 
+/** How long a message that the hub holds for an open Mac shows as taken. */
+const HUB_TAKES_MS = 4000
+
 const PLACEHOLDER = "Message, or select text in an answer to add a note"
 
 /** The text of a refusal or a failed request. */
@@ -195,9 +200,9 @@ export function ThreadComposer({
   /** The options of the summary that wait for a new process. */
   pending?: readonly string[]
 }) {
-  const { log, turns, toEnd, provider } = useThreadView()
+  const { log, turns, toEnd, provider, viewState, showEarly } = useThreadView()
   const state = log.state
-  const controls = composerControls(state)
+  const controls = composerControls(viewState)
   const turn = cancelTurnOf(turns)
   // A plan limit of the provider of the thread that is close or reached
   // (more drivers spec 5.8), as one line under the field.
@@ -435,6 +440,57 @@ export function ThreadComposer({
     ...restored,
     ...outgoing.filter((o) => !landed.includes(o)),
   ].filter((o) => !outgoingLanded(o, log.entries, state))
+  // A message shows in its final place from the send: as the next turn, or
+  // in the queue. One that failed, or that the hub holds for a Mac that is
+  // away, shows over the composer with its line and its actions.
+  const placed = shown.filter((o) => {
+    if (o.place === undefined || o.state === "refused") return false
+    if (o.state !== "held") return true
+    const own = sentCommands.find((s) => s.command === o.command.id)
+    return (
+      lineOpenOf(state) === true &&
+      (own === undefined ||
+        ["waiting", "sent"].includes(deliveryOf(own, deliveryInput).kind))
+    )
+  })
+  const early = placed.findLast((o) => o.place === "turn") ?? null
+  const joining = placed.filter((o) => o.place === "queue")
+  const pendingMessages = shown.filter(
+    (o) => o !== early && !joining.includes(o),
+  )
+  // The last message that showed as a turn. The view drops it by itself once
+  // the stream returned it and its state.
+  const lastEarly = React.useRef<Outgoing | null>(null)
+  const { entries } = log
+  // Before the paint, so no frame shows the message in two places or none.
+  React.useLayoutEffect(() => {
+    const last = lastEarly.current
+    lastEarly.current = early
+    if (early !== null) showEarly(early)
+    else if (last !== null && !outgoingLanded(last, entries, state)) {
+      showEarly(null)
+    }
+  }, [early, lastEarly, showEarly, entries, state])
+  // The Mac did not take a held message in time, so its line and "Take back"
+  // show.
+  const waitsAtHub = placed
+    .filter((o) => o.state === "held")
+    .map((o) => o.command.id)
+    .join(" ")
+  React.useEffect(() => {
+    if (waitsAtHub === "") return
+    const ids = waitsAtHub.split(" ")
+    const timer = setTimeout(
+      () =>
+        setOutgoing((all) =>
+          all.map((o) =>
+            ids.includes(o.command.id) ? { ...o, place: undefined } : o,
+          ),
+        ),
+      HUB_TAKES_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [waitsAtHub])
   // The messages that another device sent and that wait at the hub (hub
   // copy spec 5.8): pending, with "From your phone" and "Take back". A
   // frame can list a command of this device before the POST answers, so
@@ -473,6 +529,38 @@ export function ThreadComposer({
   // The last refusal of the notes limits: a note remove clears only it.
   const notesRefusal = React.useRef<string | null>(null)
   const [cancelling, setCancelling] = React.useState(false)
+  // The draft of a turn that the owner stopped before the stream returned it.
+  const [stopNext, setStopNext] = React.useState<string | null>(null)
+  const stopTurn =
+    stopNext === null
+      ? undefined
+      : turns.findLast((t) => t.messages.some((m) => m.draftId === stopNext))
+  // The turn to stop, once the stream returned it. Null while it did not.
+  // Blank when it was refused, queued or ended: there is no turn to stop.
+  const stopId =
+    stopNext === null || (stopTurn !== undefined && isEarlyTurn(stopTurn.id))
+      ? null
+      : stopTurn?.running === true
+        ? stopTurn.id
+        : ""
+  React.useEffect(() => {
+    if (stopId === null) return
+    const answer =
+      stopId === ""
+        ? Promise.resolve(null)
+        : client
+            .command(cancelCommand(threadId, stopId))
+            .then(
+              (receipt) =>
+                receipt.state === "refused" ? receipt.reason.message : null,
+              reasonOf,
+            )
+    void answer.then((reason) => {
+      if (reason !== null) setError(reason)
+      setStopNext(null)
+      setCancelling(false)
+    })
+  }, [stopId, client, threadId])
   const [removing, setRemoving] = React.useState<string | null>(null)
   const [files, setFiles] = React.useState<readonly DraftFile[]>([])
   // The thumbnails hold memory until they are freed: free the ones left
@@ -529,7 +617,11 @@ export function ThreadComposer({
     return answer === "held" || answer === null ? null : answer.reason
   }
 
-  async function dispatch(message: Outgoing) {
+  async function dispatch(sentMessage: Outgoing) {
+    const message = {
+      ...sentMessage,
+      place: sendPlace(viewState, sentMessage.command.how),
+    }
     const draft = message.command.draft.id
     setOutgoing((all) => [
       ...all.filter((o) => o.command.draft.id !== draft),
@@ -807,6 +899,13 @@ export function ThreadComposer({
   async function cancel() {
     if (turn === null) return
     setCancelling(true)
+    // The runner does not know the turn yet: the stop goes once it does.
+    if (isEarlyTurn(turn)) {
+      setStopNext(
+        turns.find((t) => t.id === turn)?.messages[0]?.draftId ?? null,
+      )
+      return
+    }
     setError(await act(cancelCommand(threadId, turn)))
     setCancelling(false)
   }
@@ -919,6 +1018,19 @@ export function ThreadComposer({
           }),
     }
   })
+  for (const { command } of joining) {
+    const { draft } = command
+    queued.push({
+      // The id that the runner gives it in the queue, so its row stays.
+      id: command.id,
+      text: draft.text,
+      ...(draft.attachments === undefined
+        ? {}
+        : { attachments: draft.attachments }),
+      ...(draft.notes === undefined ? {} : { notes: draft.notes.length }),
+      waiting: true,
+    })
+  }
 
   // The files row of the plus sheet, off while the composer is off (as
   // `takesFiles` turns off the menu row of the desktop). A sheet with no row
@@ -963,7 +1075,7 @@ export function ThreadComposer({
             }}
           />
         ))}
-        {shown.map((message) => {
+        {pendingMessages.map((message) => {
           const own = sentCommands.find((s) => s.command === message.command.id)
           const delivery =
             message.state === "held" && own !== undefined
