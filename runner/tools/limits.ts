@@ -36,6 +36,18 @@ export const NOTICE_ANSWER_CHARS = 2000
 /** A title that an agent gives goes into the prompt of other agents. */
 export const TITLE_CHARS = 120
 
+/**
+ * The secret cards of one turn (secret prompt spec 5.2). No data gives the
+ * number: it stops an agent that asks again after each decline.
+ */
+export const MAX_SECRET_REQUESTS_PER_TURN = 5
+
+/**
+ * The longest wait of a secret card (secret prompt spec 6.3): the longest
+ * under the 65m limit of an MCP call. The card then closes as `cancelled`.
+ */
+export const SECRET_WAIT_MS = 3_600_000
+
 export const LIMIT_REFUSAL = {
   busy: "children_busy",
   full: "children_full",
