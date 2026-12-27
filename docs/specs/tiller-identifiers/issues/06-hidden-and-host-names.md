@@ -1,6 +1,6 @@
 # The hidden names and the host names
 
-Status: item 5 (the relay) is done. The other items are not started.
+Status: done, in [PR 1125](https://github.com/jrnxf/tiller/pull/1125). Item 5 (the relay) landed before it. It lands after `v0.1.0-pre.37`. The host steps 11 and 12 of spec section 7 wait for the owner.
 
 Spec: [the tiller identifiers](../spec.md), sections 5.6, 5.9, 5.10 and 5.11.
 
@@ -40,4 +40,4 @@ None new. The current tests name these values and change with them.
 
 ## Dependencies
 
-None. Lands with issues 01, 02, 03 and 05 before the tag `v0.1.0-pre.36`. The host steps 11 and 12 of spec section 7 come after the deploy.
+None. Lands after `v0.1.0-pre.37`. Issues 01, 02 and 03 landed before the tag `v0.1.0-pre.36`. The host steps 11 and 12 of spec section 7 come after the deploy.

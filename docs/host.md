@@ -2,7 +2,7 @@
 
 This page lists what a Linux server must provide to run agents all the time. The page calls that server the host. It also covers the install, the start, the update, the backups, the logs and the setup for [GitHub events](#github-events).
 
-The host holds two folders. `/srv/agents/tiller` holds the app, installed from the file of a GitHub release. `/srv/agents/app` holds your project: your agent files in `agents/`, and `skills/` next to it if you use skills. Start it from [examples/starter](../examples/starter). `TILLER_AGENTS` in the env file names the agents folder, and [Agents](agents.md#the-agents-folder) has the rules of that folder. Your project does not name a version of the app. This page names no machine.
+The host holds two folders. `/srv/tiller/tiller` holds the app, installed from the file of a GitHub release. `/srv/tiller/app` holds your project: your agent files in `agents/`, and `skills/` next to it if you use skills. Start it from [examples/starter](../examples/starter). `TILLER_AGENTS` in the env file names the agents folder, and [Agents](agents.md#the-agents-folder) has the rules of that folder. Your project does not name a version of the app. This page names no machine.
 
 Contents:
 
@@ -39,7 +39,7 @@ Contents:
 | Sandbox | Rootless Podman for the account, with cgroup v2. See [The sandbox](#the-sandbox) |
 | Backup | A copy of the database, the env file and the data folder on another machine. See [Backups](#backups) |
 | User account | One account with no login shell and no sudo. It owns the app, the project, the data folder and the process |
-| Data folder | A folder that the account owns, for example `/srv/agents/data`. It is the value of `DATA_DIR` |
+| Data folder | A folder that the account owns, for example `/srv/tiller/data`. It is the value of `DATA_DIR` |
 | Secrets | In the environment of the service, from a file that only the account can read |
 
 The service reads no file as a secret store. All secrets come from the environment. The `.env.example` of your project lists each variable. The starter has one. [The keys](#the-keys) lists the variables for GitHub events.
@@ -55,8 +55,8 @@ The console has a sign-in. Each browser, phone and Mac app pairs with the servic
 The first pairing comes from the command line of the host. Run `tiller pair` as the account, with the env file of the service, as in step 7 of the install. Open the link that it prints on the device:
 
 ```
-cd /srv/agents/tiller
-sudo -u agents /usr/local/bin/bun --env-file=/srv/agents/agents.env ./node_modules/.bin/tiller pair
+cd /srv/tiller/tiller
+sudo -u tiller /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller pair
 ```
 
 After that, a signed-in device pairs the next one: in Settings, under Devices, choose "Pair a device". The host command still works for each device. If you removed or lost each device, run `tiller pair` on the host again.
@@ -99,43 +99,43 @@ An agent with a workspace also needs the [GitHub App keys](#the-keys), `GITHUB_A
 1. Create the account and the data folder.
 
    ```
-   sudo useradd --system --create-home --home-dir /srv/agents --shell /usr/sbin/nologin agents
-   sudo install -d -o agents -g agents -m 0750 /srv/agents/data
+   sudo useradd --system --create-home --home-dir /srv/tiller --shell /usr/sbin/nologin tiller
+   sudo install -d -o tiller -g tiller -m 0750 /srv/tiller/data
    ```
 
 2. Install PostgreSQL 17 and Bun 1.4.5 or later.
 3. Create the database and the role. Give the role a password.
 
    ```
-   sudo -u postgres createuser agents --pwprompt
-   sudo -u postgres createdb agents --owner agents
+   sudo -u postgres createuser tiller --pwprompt
+   sudo -u postgres createdb tiller --owner tiller
    ```
 
-4. Put your project into `/srv/agents/app`, for example with a clone of its repository. The account must own it.
-5. Install the app in its own folder, with the version of the newest [GitHub release](https://github.com/jrnxf/tiller/releases) in both places of the URL. The app is not on npm. The package holds the built console, so there is no build step. If your agents need packages of their own, also run `bun install --frozen-lockfile` in `/srv/agents/app`.
+4. Put your project into `/srv/tiller/app`, for example with a clone of its repository. The account must own it.
+5. Install the app in its own folder, with the version of the newest [GitHub release](https://github.com/jrnxf/tiller/releases) in both places of the URL. The app is not on npm. The package holds the built console, so there is no build step. If your agents need packages of their own, also run `bun install --frozen-lockfile` in `/srv/tiller/app`.
 
    ```
-   sudo install -d -o agents -g agents -m 0750 /srv/agents/tiller
-   cd /srv/agents/tiller
-   sudo -u agents -H /usr/local/bin/bun add https://github.com/jrnxf/tiller/releases/download/v<version>/jrnxf-tiller-<version>.tgz
+   sudo install -d -o tiller -g tiller -m 0750 /srv/tiller/tiller
+   cd /srv/tiller/tiller
+   sudo -u tiller -H /usr/local/bin/bun add https://github.com/jrnxf/tiller/releases/download/v<version>/jrnxf-tiller-<version>.tgz
    ```
 
-6. Copy the `.env.example` of your project to `/srv/agents/agents.env`. Fill each value. Add `TILLER_AGENTS=/srv/agents/app/agents`: with none, the service reads `~/.config/tiller/agents` of the account, and it does not start when that folder does not exist. An empty value counts as not set. Set the mode to 0600 and the owner to the account. Skip this step if deploy tooling writes the file. Such tooling can put the file at another path: then use that path in each `--env-file` and `EnvironmentFile` of this guide.
+6. Copy the `.env.example` of your project to `/srv/tiller/tiller.env`. Fill each value. Add `TILLER_AGENTS=/srv/tiller/app/agents`: with none, the service reads `~/.config/tiller/agents` of the account, and it does not start when that folder does not exist. An empty value counts as not set. Set the mode to 0600 and the owner to the account. Skip this step if deploy tooling writes the file. Such tooling can put the file at another path: then use that path in each `--env-file` and `EnvironmentFile` of this guide.
 
    For phone notifications, make one VAPID key pair with the `web-push` package, which the app installs. Put the two keys in `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, and a `mailto:` address in `VAPID_SUBJECT`. Make the pair once. A new pair ends every browser subscription.
 
    ```
-   cd /srv/agents/tiller
-   sudo -u agents -H /usr/local/bin/bun x web-push generate-vapid-keys
+   cd /srv/tiller/tiller
+   sudo -u tiller -H /usr/local/bin/bun x web-push generate-vapid-keys
    ```
 7. Apply the migrations as the account. The service also applies them at each start. Bun reads the environment file with `--env-file`. Do not `source` the file in a shell: the shell runs any command in it, and the secrets stay in the shell after the step.
 
    ```
-   cd /srv/agents/tiller
-   sudo -u agents /usr/local/bin/bun --env-file=/srv/agents/agents.env ./node_modules/.bin/tiller migrate
+   cd /srv/tiller/tiller
+   sudo -u tiller /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller migrate
    ```
 
-8. Create `/etc/systemd/system/agents.service`.
+8. Create `/etc/systemd/system/tiller.service`.
 
    ```
    [Unit]
@@ -144,9 +144,9 @@ An agent with a workspace also needs the [GitHub App keys](#the-keys), `GITHUB_A
    Wants=network-online.target user@<uid>.service
 
    [Service]
-   User=agents
-   WorkingDirectory=/srv/agents/tiller
-   EnvironmentFile=/srv/agents/agents.env
+   User=tiller
+   WorkingDirectory=/srv/tiller/tiller
+   EnvironmentFile=/srv/tiller/tiller.env
    ExecStart=/usr/local/bin/bun ./node_modules/.bin/tiller start
    Restart=on-failure
    KillMode=mixed
@@ -157,7 +157,7 @@ An agent with a workspace also needs the [GitHub App keys](#the-keys), `GITHUB_A
    WantedBy=multi-user.target
    ```
 
-   Set `ExecStart` to the real path of `bun` on the host. It runs the `tiller` command of the installed app. The command starts Bun again in the same process with `--no-install`, so the service never installs a package by itself, and the unit needs no flag for it. Do not use `bun x tiller start`: if the install is missing, it fetches the npm package `tiller`, a MongoDB library that is not this app, and runs it with the secrets of the service. Put the id of the account (`id -u agents`) in place of `<uid>`.
+   Set `ExecStart` to the real path of `bun` on the host. It runs the `tiller` command of the installed app. The command starts Bun again in the same process with `--no-install`, so the service never installs a package by itself, and the unit needs no flag for it. Do not use `bun x tiller start`: if the install is missing, it fetches the npm package `tiller`, a MongoDB library that is not this app, and runs it with the secrets of the service. Put the id of the account (`id -u tiller`) in place of `<uid>`.
 
    Keep `OOMScoreAdjust=0`. Each `podman exec` gets the OOM score of the service, so each `claude` gets it too. The service sets each command in a sandbox to 1000, the maximum. `claude` must score under 1000, or the kernel can kill `claude` in place of the command when a sandbox runs out of memory. 0 is the default of a system unit, and the line keeps it there.
 
@@ -167,7 +167,7 @@ An agent with a workspace also needs the [GitHub App keys](#the-keys), `GITHUB_A
 
    ```
    sudo systemctl daemon-reload
-   sudo systemctl enable --now agents
+   sudo systemctl enable --now tiller
    ```
 
 10. Open `PUBLIC_ORIGIN` in a browser on the private network. The Agents list must show your agents.
@@ -192,54 +192,54 @@ An agent with a workspace runs its commands in a rootless Podman container, as t
    The sandbox writes files under these ids. An account with the same id would own them on the host.
 
    ```
-   sudo usermod --add-subuids 10000-64999 --add-subgids 10000-64999 agents
+   sudo usermod --add-subuids 10000-64999 --add-subgids 10000-64999 tiller
    ```
 
    If the account ran Podman before it had a range, also run `podman system migrate` as the account.
 
-3. Turn on linger. The user manager of the account then runs with no login. The containers of the runs live under it, not under `agents.service`, so a restart of the service leaves them up. The unit of step 8 starts after this manager.
+3. Turn on linger. The user manager of the account then runs with no login. The containers of the runs live under it, not under `tiller.service`, so a restart of the service leaves them up. The unit of step 8 starts after this manager.
 
    ```
-   sudo loginctl enable-linger agents
+   sudo loginctl enable-linger tiller
    ```
 
    During a run, check that the service holds no process of a container. The output must list only `bun` and its `podman exec` clients, and no `conmon`:
 
    ```
-   systemd-cgls --no-pager -u agents.service
+   systemd-cgls --no-pager -u tiller.service
    ```
 
 4. Check that the `cpu`, `memory` and `pids` controllers are delegated to the account. The limits of a sandbox need them. The intake of a bundle from `pr.open` needs the `cpu` and `memory` controllers: on Linux, each git command that reads a bundle runs with `systemd-run --user --scope`, with 1 GiB of memory and 1 processor, and fails when the scope cannot start. If one is missing, add a `Delegate=` drop-in for `user@.service`.
 
    ```
-   uid=$(id -u agents)
+   uid=$(id -u tiller)
    cat /sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/cgroup.controllers
    ```
 
 5. Bring the sandbox image and the proxy image up to date as the account. Podman keeps the images of each account apart, so an image that another account builds does not count.
 
    ```
-   sudo -u agents -H env XDG_RUNTIME_DIR=/run/user/$(id -u agents) \
-     sh -c 'cd /srv/agents/tiller && TILLER_AGENTS=/srv/agents/app/agents ./node_modules/.bin/tiller sandbox ensure'
+   sudo -u tiller -H env XDG_RUNTIME_DIR=/run/user/$(id -u tiller) \
+     sh -c 'cd /srv/tiller/tiller && TILLER_AGENTS=/srv/tiller/app/agents ./node_modules/.bin/tiller sandbox ensure'
    ```
 
-   The command builds the sandbox image `agents-sandbox:2` when it is absent or does not fit the installed package, and pulls the image of the egress proxy (`ENVOY_IMAGE` of the package) when it is absent. It uses the same check as the service at the start of a run. When both images fit, it does no work, prints one line and exits 0. It also checks the custom `workspace.image` of each agent in the agents folder. A custom image keeps the labels of the sandbox image that it is built from, so it goes stale with that image. The command cannot build a custom image. When one does not fit, it prints a warning that names the image and still exits 0: build that image again from `agents-sandbox:2`. Until then, each run of an agent with it fails at its start. The command pulls the proxy image before it builds, so a failed pull leaves the old sandbox image in place. It builds to a tag of its own (`localhost/agents-sandbox-ensure:<process>-<random>`, where the process part is its id and its start time) and checks the new image. Only an image that fits gets the tag `agents-sandbox:2`, so a failed build or check leaves the old image in place. A run that is killed can leave its own tag, as `podman build` goes on after the kill. Each run first removes the tags of runs that no longer run, and keeps the tag of a run that still goes on. A failure exits non-zero and names the failed step. When the build, the check or the tag of the new image fails, fix the cause and run the command again: a plain `tiller sandbox build` moves the tag with no check. Two runs at one time are safe, and so is a run while the service runs sandboxes on the old image.
+   The command builds the sandbox image `tiller-sandbox:2` when it is absent or does not fit the installed package, and pulls the image of the egress proxy (`ENVOY_IMAGE` of the package) when it is absent. It uses the same check as the service at the start of a run. When both images fit, it does no work, prints one line and exits 0. It also checks the custom `workspace.image` of each agent in the agents folder. A custom image keeps the labels of the sandbox image that it is built from, so it goes stale with that image. The command cannot build a custom image. When one does not fit, it prints a warning that names the image and still exits 0: build that image again from `tiller-sandbox:2`. Until then, each run of an agent with it fails at its start. The command pulls the proxy image before it builds, so a failed pull leaves the old sandbox image in place. It builds to a tag of its own (`localhost/tiller-sandbox-ensure:<process>-<random>`, where the process part is its id and its start time) and checks the new image. Only an image that fits gets the tag `tiller-sandbox:2`, so a failed build or check leaves the old image in place. A run that is killed can leave its own tag, as `podman build` goes on after the kill. Each run first removes the tags of runs that no longer run, and keeps the tag of a run that still goes on. A failure exits non-zero and names the failed step. When the build, the check or the tag of the new image fails, fix the cause and run the command again: a plain `tiller sandbox build` moves the tag with no check. Two runs at one time are safe, and so is a run while the service runs sandboxes on the old image.
 
-6. If `tiller sandbox ensure` fails, fix the cause that it names, then run it again. Do not build the image by hand with `tiller sandbox build`: it moves the tag `agents-sandbox:2` with no check, and a service that runs then refuses each run with a workspace when the new image does not fit. A failed check names the label of the new image that does not fit. The command below reads the labels of the image that the service uses now. The label `agents.tools` lists each installed tool and its version. The label `agents.claude` holds the version of the `claude` binary, which must equal the `claude` version that the Agent SDK of the service ships (its `manifest.json`), not the version of the SDK package. The label `agents.build` holds a hash of the files of `sandbox/` in the package that built the image. `tiller sandbox ensure` and the service compare it with the hash of the installed package.
-
-   ```
-   sudo -u agents -H env XDG_RUNTIME_DIR=/run/user/$(id -u agents) \
-     sh -c 'cd /tmp && podman image inspect --format "{{json .Labels}}" agents-sandbox:2'
-   ```
-
-7. If the pull failed, pull the image of the egress proxy by hand as the account. The service runs Envoy from it for each run at the network level `limited` or `full`. The digest must match `ENVOY_IMAGE` in `/srv/agents/tiller/node_modules/@jrnxf/tiller/platform/sandbox/egress.ts`.
+6. If `tiller sandbox ensure` fails, fix the cause that it names, then run it again. Do not build the image by hand with `tiller sandbox build`: it moves the tag `tiller-sandbox:2` with no check, and a service that runs then refuses each run with a workspace when the new image does not fit. A failed check names the label of the new image that does not fit. The command below reads the labels of the image that the service uses now. The label `tiller.tools` lists each installed tool and its version. The label `tiller.claude` holds the version of the `claude` binary, which must equal the `claude` version that the Agent SDK of the service ships (its `manifest.json`), not the version of the SDK package. The label `tiller.build` holds a hash of the files of `sandbox/` in the package that built the image. `tiller sandbox ensure` and the service compare it with the hash of the installed package.
 
    ```
-   sudo -u agents -H env XDG_RUNTIME_DIR=/run/user/$(id -u agents) \
+   sudo -u tiller -H env XDG_RUNTIME_DIR=/run/user/$(id -u tiller) \
+     sh -c 'cd /tmp && podman image inspect --format "{{json .Labels}}" tiller-sandbox:2'
+   ```
+
+7. If the pull failed, pull the image of the egress proxy by hand as the account. The service runs Envoy from it for each run at the network level `limited` or `full`. The digest must match `ENVOY_IMAGE` in `/srv/tiller/tiller/node_modules/@jrnxf/tiller/platform/sandbox/egress.ts`.
+
+   ```
+   sudo -u tiller -H env XDG_RUNTIME_DIR=/run/user/$(id -u tiller) \
      sh -c 'cd /tmp && podman pull docker.io/envoyproxy/envoy@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb'
    ```
 
-The image comes from `sandbox/Containerfile` of the package: Debian 13 with git, ripgrep, Bun, Node, `python3`, `uv` (with `uvx`, for Python tools that need no virtual environment), `procps`, `curl`, `build-essential`, `socat`, a headless Chromium (`chromium-headless-shell` with the font `fonts-dejavu-core`), `agent-browser` and `claude`, each at a pinned version. The env of the image points `agent-browser` at the Debian browser and gives it the flags that the container needs, so a run needs no flag of its own, and the build fails when the browser cannot take a screenshot. The browser adds about 300 MB to the image (not measured). The build copies `claude` from the installed Agent SDK and checks it against the checksum of the SDK manifest, so it downloads nothing for it. The binary adds about 384 MB to the image. The image also holds `live-output`, the command prefix of the Bash tool of `claude`: it puts a link to the output file of a running command in the volume, so the run page shows the output as it comes. The label `agents.live-output` marks an image that has it, and the service refuses an image without the label: bring it up to date with `tiller sandbox ensure`. The label `agents.build` holds a hash of each file in `sandbox/`, except hidden files and links. The service also refuses an image whose hash differs from its own build files, so a change of a build file that changes no other label still needs a new build. The build needs HTTPS to Docker Hub, to the release downloads of GitHub and to `nodejs.org`. It downloads `uv` and `agent-browser` from their GitHub releases. It needs HTTP to `snapshot.debian.org`. It uses the network of the host. A sandbox has no network. So the machine needs no `/dev/net/tun`.
+The image comes from `sandbox/Containerfile` of the package: Debian 13 with git, ripgrep, Bun, Node, `python3`, `uv` (with `uvx`, for Python tools that need no virtual environment), `procps`, `curl`, `build-essential`, `socat`, a headless Chromium (`chromium-headless-shell` with the font `fonts-dejavu-core`), `agent-browser` and `claude`, each at a pinned version. The env of the image points `agent-browser` at the Debian browser and gives it the flags that the container needs, so a run needs no flag of its own, and the build fails when the browser cannot take a screenshot. The browser adds about 300 MB to the image (not measured). The build copies `claude` from the installed Agent SDK and checks it against the checksum of the SDK manifest, so it downloads nothing for it. The binary adds about 384 MB to the image. The image also holds `live-output`, the command prefix of the Bash tool of `claude`: it puts a link to the output file of a running command in the volume, so the run page shows the output as it comes. The label `tiller.live-output` marks an image that has it, and the service refuses an image without the label: bring it up to date with `tiller sandbox ensure`. The label `tiller.build` holds a hash of each file in `sandbox/`, except hidden files and links. The service also refuses an image whose hash differs from its own build files, so a change of a build file that changes no other label still needs a new build. The build needs HTTPS to Docker Hub, to the release downloads of GitHub and to `nodejs.org`. It downloads `uv` and `agent-browser` from their GitHub releases. It needs HTTP to `snapshot.debian.org`. It uses the network of the host. A sandbox has no network. So the machine needs no `/dev/net/tun`.
 
 The egress proxy uses the network of the host too. It listens only on a Unix socket in a folder for each run, which the sandbox mounts. Keep these folders on a disk, not on a tmpfs, so the folder of a run outlives a reboot. The data folder fits. The skills of the agent project go the same way: the service writes them into `DATA_DIR/skills/<run id>/`, and the sandbox mounts that folder read-only. The service removes the folder with the volume of the run, so a volume that you remove by hand leaves its skill folder behind. The proxy reaches only port 443. At the level `limited` it reaches the platform list and the egress list of the agent. At `full` it reaches any public host name, but no IP address and not the model API host. It never reaches a private, loopback or link-local address. The sandbox tests of this repository need HTTPS to `registry.npmjs.org`.
 
@@ -250,24 +250,24 @@ The env file can set three limits and the instance of the sandboxes. Each has a 
 | `SANDBOX_MEMORY_TOTAL_MB` | 8192 | The memory of all sandboxes that run. A run that does not fit stays queued. A run whose agent needs more than this fails at its start. The pool, the parent control group of all sandboxes, holds it plus 64 MiB as its hard memory limit (see below). |
 | `SANDBOX_KEEP_DAYS` | 7 | The days that the volume of an ended run stays, so a retry or a follow-up can copy it. It holds for a succeeded, a failed and a cancelled run. The value is a whole number from 1 to 3650. The sweeper removes the volume after that time. A follow-up of such a run then fails with "the workspace is gone". A run that waits for disk, and each hourly sweep, can remove kept volumes before this time (see `SANDBOX_MIN_FREE_DISK_GB`). |
 | `SANDBOX_MIN_FREE_DISK_GB` | 4 | The free disk of the container storage that a new run with a workspace needs. The run also waits while Podman does not answer the read in 5 s. When the free disk is lower, the service removes kept volumes until this much is free, at once when a run waits and again at each hourly sweep: those of succeeded runs first, then those of failed and cancelled runs, the oldest keep time first in each. It never removes the volume of a live run, or one that a follow-up is copying. 0 turns the check off, and then a kept volume goes only at its keep time. The upload store reads the same value for the disk of the data folder (see [Attachments](#attachments)). |
-| `SANDBOX_INSTANCE` | `db-` and a hash of the host, port and name of the database | The value of the label `agents.instance` on each container, volume and egress proxy of this service. |
+| `SANDBOX_INSTANCE` | `db-` and a hash of the host, port and name of the database | The value of the label `tiller.instance` on each container, volume and egress proxy of this service. |
 
-All sandboxes of the service sit in one pool: a slice of the user manager of the account, `agents-<instance>.slice`, with `MemoryMax` equal to `SANDBOX_MEMORY_TOTAL_MB` plus 64 MiB and no swap. The 64 MiB is for conmon, the Podman monitor of each sandbox, which also sits in the pool: it takes about 2 MB at peak per sandbox. With it, a run that fills its own limit gets the message of its own limit, not a pool kill. A `-` in the instance shows as `\x2d`, as `systemd-escape` writes it. Admission keeps the sum of the sandbox limits under the pool, and the pool makes the kernel hold it too. When the sandboxes together reach the pool, the kernel kills a process in the pool, never a process of the host. The run then fails with a message that names the pool. The service sets the limit with `systemctl --user set-property --runtime` at its start, before each new container and at each start of a container, and checks `memory.max` of the slice. If the limit does not hold, the service logs why at its start, and each new run with a sandbox fails at its start with the same text. A container from before the pool moves into it at the next start of its run. A lower `SANDBOX_MEMORY_TOTAL_MB` applies at the next start of the service, also to live sandboxes: if they hold more than the new pool, the kernel kills a process in one of them. To see the pool and its kills, as the account:
+All sandboxes of the service sit in one pool: a slice of the user manager of the account, `tiller-<instance>.slice`, with `MemoryMax` equal to `SANDBOX_MEMORY_TOTAL_MB` plus 64 MiB and no swap. The 64 MiB is for conmon, the Podman monitor of each sandbox, which also sits in the pool: it takes about 2 MB at peak per sandbox. With it, a run that fills its own limit gets the message of its own limit, not a pool kill. A `-` in the instance shows as `\x2d`, as `systemd-escape` writes it. Admission keeps the sum of the sandbox limits under the pool, and the pool makes the kernel hold it too. When the sandboxes together reach the pool, the kernel kills a process in the pool, never a process of the host. The run then fails with a message that names the pool. The service sets the limit with `systemctl --user set-property --runtime` at its start, before each new container and at each start of a container, and checks `memory.max` of the slice. If the limit does not hold, the service logs why at its start, and each new run with a sandbox fails at its start with the same text. A container from before the pool moves into it at the next start of its run. A lower `SANDBOX_MEMORY_TOTAL_MB` applies at the next start of the service, also to live sandboxes: if they hold more than the new pool, the kernel kills a process in one of them. To see the pool and its kills, as the account:
 
 ```
-systemctl --user status 'agents-*.slice'
-cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/agents.slice/agents-*.slice/memory.events.local
+systemctl --user status 'tiller-*.slice'
+cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/tiller.slice/tiller-*.slice/memory.events.local
 ```
 
 In `memory.events.local`, `oom` counts the times the pool reached its limit. A kill at the limit of one sandbox does not count there.
 
-`/tmp` of a sandbox is a second Podman volume of its run, `agents-scratch-<run id>`, on the disk of the container storage, not in memory. So a large file in `/tmp` uses disk, not the memory limit of the run, and the disk limit of the run counts it with the workspace volume. Plan the free disk of the container storage for it. The service removes the scratch volume with the container of the run, also when it keeps the workspace volume. Do not mount a tmpfs over the volume folder of Podman: the files in `/tmp` would count as memory of the host again.
+`/tmp` of a sandbox is a second Podman volume of its run, `tiller-scratch-<run id>`, on the disk of the container storage, not in memory. So a large file in `/tmp` uses disk, not the memory limit of the run, and the disk limit of the run counts it with the workspace volume. Plan the free disk of the container storage for it. The service removes the scratch volume with the container of the run, also when it keeps the workspace volume. Do not mount a tmpfs over the volume folder of Podman: the files in `/tmp` would count as memory of the host again.
 
-The service removes what runs left in Podman at its start and then each hour. It removes each sandbox and egress proxy with its own `agents.instance` label that its database does not know. It leaves an object with another label or with no label. So two services with their own databases can share one Podman account. They must run the same version of `@jrnxf/tiller`: both use the one tag `agents-sandbox:2`, and each version refuses an image built from other build files. A sandbox from before the label has none, and the sweeper does not remove it. Remove it by hand with `podman rm` and `podman volume rm` when its run has ended. A container from before the scratch volume has a tmpfs at `/tmp`. A run with `claude` in the sandbox that waits in such a container gets a new container on the same volume when it goes on. Another run keeps the tmpfs until it ends.
+The service removes what runs left in Podman at its start and then each hour. It removes each sandbox and egress proxy with its own `tiller.instance` label that its database does not know. It leaves an object with another label or with no label. So two services with their own databases can share one Podman account. They must run the same version of `@jrnxf/tiller`: both use the one tag `tiller-sandbox:2`, and each version refuses an image built from other build files. A sandbox from before the label has none, and the sweeper does not remove it. Remove it by hand with `podman rm` and `podman volume rm` when its run has ended. A container from before the scratch volume has a tmpfs at `/tmp`. A run with `claude` in the sandbox that waits in such a container gets a new container on the same volume when it goes on. Another run keeps the tmpfs until it ends.
 
 After each install of a new version of `@jrnxf/tiller`, and before the restart of the service, run `tiller sandbox ensure` as the account (step 5). A deploy tool must stop when it fails, so the old version keeps running. A build with no change in `sandbox/` reuses its cache. A version that adds the browser to `sandbox/Containerfile` needs this new build before its restart: the hash of the build files changed, so the service refuses the old image. Between the build and the restart, a new run of the old version fails at its start if the new image does not fit the old version. The service reads the hash of its build files and the `claude` version of its SDK at its start. If the deploy updates the files in place and the restart does not come, the error of such a run says to restart the service. If the service cannot read one of them at its start, it logs why one time, and each run with a sandbox fails. An install alone does not fix it: install the dependencies again, then restart the service. A live run keeps the image of its container. While the proxy image is absent, a run at the level `limited` or `full` does not start, and the error gives the command to pull it. While the image is absent or does not fit, no sandbox starts, and the error gives the command to bring it up to date.
 
-A new base image changes the build key of each approved run profile with an image file ([run profile spec](specs/run-profile/spec.md) 3.6), so the next run of each such repository builds its profile image first. `tiller sandbox ensure --profiles` builds them in the deploy instead. It reads the approved profiles from the database, so it needs the env of the service (`DATABASE_URL`). A profile image is `localhost/agents-profile:<16 hex characters>`. The service builds it with the default network of Podman and an empty build context. The sweeper removes a profile image that no current approved profile needs. Podman keeps an image that a container uses.
+A new base image changes the build key of each approved run profile with an image file ([run profile spec](specs/run-profile/spec.md) 3.6), so the next run of each such repository builds its profile image first. `tiller sandbox ensure --profiles` builds them in the deploy instead. It reads the approved profiles from the database, so it needs the env of the service (`DATABASE_URL`). A profile image is `localhost/tiller-profile:<16 hex characters>`. The service builds it with the default network of Podman and an empty build context. The sweeper removes a profile image that no current approved profile needs. Podman keeps an image that a container uses.
 
 On 2026-12-02, `bun run test:sandbox` ran on the host from a system unit, as the account, with no `XDG_RUNTIME_DIR`, as the service runs. 33 of its 34 tests passed. The sweeper test failed because the host has no Postgres programs (`initdb`): its database is on another machine. That test now skips when `initdb` is not on `PATH`.
 
@@ -279,9 +279,9 @@ The suite is in this repository, not in the package. To run it on a host in that
 4. Run the suite from a system unit:
 
    ```
-   sudo systemd-run --wait --pipe --collect --uid=agents --gid=agents \
-     -p WorkingDirectory=/path/to/agents-checkout \
-     -E HOME=/srv/agents -E PATH=/usr/local/bin:/usr/bin:/bin \
+   sudo systemd-run --wait --pipe --collect --uid=tiller --gid=tiller \
+     -p WorkingDirectory=/path/to/tiller-checkout \
+     -E HOME=/srv/tiller -E PATH=/usr/local/bin:/usr/bin:/bin \
      bun run test:sandbox
    ```
 
@@ -352,16 +352,16 @@ bun run check
 If an agent needs a change, merge it first. Then on the host, take the new version of the app and of your project:
 
 ```
-cd /srv/agents/tiller
-sudo -u agents cp package.json bun.lock /srv/agents/data/
-sudo -u agents -H /usr/local/bin/bun add https://github.com/jrnxf/tiller/releases/download/v<new version>/jrnxf-tiller-<new version>.tgz
-before=$(sudo -u agents git -C /srv/agents/app rev-parse HEAD)
-sudo -u agents -H git -C /srv/agents/app pull --ff-only
-sudo -u agents -H /usr/local/bin/bun install --cwd /srv/agents/app --frozen-lockfile
-sudo -u agents -H /usr/local/bin/bun --env-file=/srv/agents/agents.env ./node_modules/.bin/tiller check
-sudo -u agents -H env XDG_RUNTIME_DIR=/run/user/$(id -u agents) \
-  /usr/local/bin/bun --env-file=/srv/agents/agents.env ./node_modules/.bin/tiller sandbox ensure
-sudo systemctl restart agents
+cd /srv/tiller/tiller
+sudo -u tiller cp package.json bun.lock /srv/tiller/data/
+sudo -u tiller -H /usr/local/bin/bun add https://github.com/jrnxf/tiller/releases/download/v<new version>/jrnxf-tiller-<new version>.tgz
+before=$(sudo -u tiller git -C /srv/tiller/app rev-parse HEAD)
+sudo -u tiller -H git -C /srv/tiller/app pull --ff-only
+sudo -u tiller -H /usr/local/bin/bun install --cwd /srv/tiller/app --frozen-lockfile
+sudo -u tiller -H /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller check
+sudo -u tiller -H env XDG_RUNTIME_DIR=/run/user/$(id -u tiller) \
+  /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller sandbox ensure
+sudo systemctl restart tiller
 curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/v1/info
 ```
 
@@ -370,21 +370,72 @@ The service stays up until the restart. At its start, the new version applies it
 If `bun add`, `bun install`, `tiller check` or `tiller sandbox ensure` fails, go back to the versions that run. Do it before a restart of the service: a restart loads the files on the disk.
 
 ```
-sudo -u agents -H git -C /srv/agents/app reset --hard "$before"
-sudo -u agents -H /usr/local/bin/bun install --cwd /srv/agents/app --frozen-lockfile
-sudo -u agents cp /srv/agents/data/package.json /srv/agents/data/bun.lock .
-sudo -u agents -H /usr/local/bin/bun install --frozen-lockfile
+sudo -u tiller -H git -C /srv/tiller/app reset --hard "$before"
+sudo -u tiller -H /usr/local/bin/bun install --cwd /srv/tiller/app --frozen-lockfile
+sudo -u tiller cp /srv/tiller/data/package.json /srv/tiller/data/bun.lock .
+sudo -u tiller -H /usr/local/bin/bun install --frozen-lockfile
 ```
 
-The `tiller sandbox ensure` line keeps the sandbox image and the proxy image up to date. On a host with no sandboxes, leave it out. If your project has no `package.json`, leave out the `bun install --cwd /srv/agents/app` lines.
+The `tiller sandbox ensure` line keeps the sandbox image and the proxy image up to date. On a host with no sandboxes, leave it out. If your project has no `package.json`, leave out the `bun install --cwd /srv/tiller/app` lines.
+
+### Remove the containers, volumes and images with the old names
+
+A release after `v0.1.0-pre.37` gives each sandbox name the prefix `tiller` in place of `agents`. The service of the new release does not see what an older release made, so remove it once by hand, soon after the update: until then the service counts the kept volumes of old runs as removed, but they still fill the disk. A host that never ran an older release has nothing to remove.
+
+Before the restart of the update:
+
+1. Check that no run is live or waits for an answer. The new release cannot find the sandbox of such a run.
+2. Run `tiller sandbox ensure`, as in the update steps. It builds `tiller-sandbox:2`. Without that image, each run with a workspace fails at its start.
+3. Build each custom `workspace.image` again from `tiller-sandbox:2`. An image from the old base has the old labels, so the service refuses it.
+
+After the restart, a retry from the failed step or a follow-up of a run from before the update fails with "the workspace is gone". A retry from the start works. Its old volume still holds its files. If a run has work that was not pushed, copy it out before step 6: the work goes with the volume, and nothing brings it back.
+
+4. Open a shell as the account that ran the old release, which is not `tiller` if you made a new account for the new names:
+
+   ```
+   account='<the account that ran the old release>'
+   sudo -u "$account" -H env XDG_RUNTIME_DIR=/run/user/$(id -u "$account") sh -c 'cd /tmp && exec sh'
+   ```
+
+5. In that shell, list what goes. Read the lists before you go on:
+
+   ```
+   podman ps --all --filter name=^agents-run- --filter name=^agents-egress-
+   podman volume ls --filter name=^agents-run- --filter name=^agents-scratch-
+   podman images --filter reference=localhost/agents-sandbox --filter reference=localhost/agents-sandbox-ensure --filter reference=localhost/agents-profile
+   ```
+
+6. In the same shell, remove them in this order. Podman keeps a volume or an image that a container uses.
+
+   Remove the sandbox and the egress proxy of each old run, also one that still runs:
+
+   ```
+   podman ps --all --quiet --filter name=^agents-run- --filter name=^agents-egress- | xargs -r podman rm --force
+   ```
+
+   Remove the workspace (`agents-run-`) and the `/tmp` files (`agents-scratch-`) of each old run:
+
+   ```
+   podman volume ls --quiet --filter name=^agents-run- --filter name=^agents-scratch- | grep -v '^agents-run-bench-' | xargs -r podman volume rm
+   ```
+
+   Remove the old sandbox image, the tags that a stopped build left, and the old profile images. The service builds a profile image again when a run needs it:
+
+   ```
+   podman images --format '{{.Repository}}:{{.Tag}}' --filter reference=localhost/agents-sandbox --filter reference=localhost/agents-sandbox-ensure --filter reference=localhost/agents-profile | grep -E '^localhost/agents-(sandbox|sandbox-ensure|profile):' | xargs -r podman rmi
+   ```
+
+   The volumes `agents-run-bench-*` stay: they are the inputs of a benchmark, not the work of a run. Podman prints each tag of an image that a filter matches, so the command keeps only the old tags.
+
+7. Run the lists of step 5 again. Only the volumes `agents-run-bench-*` can be left. Old builds can also leave images with no tag. List them with `podman images --filter dangling=true`.
 
 ## Reset the database
 
 Use this during development, for example after test runs that you do not want to keep. Run each command on the host as the account, in the folder of the app, with the service environment from `--env-file`, as in step 7 of the install. For example:
 
 ```
-cd /srv/agents/tiller
-sudo -u agents /usr/local/bin/bun --env-file=/srv/agents/agents.env ./node_modules/.bin/tiller reset
+cd /srv/tiller/tiller
+sudo -u tiller /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller reset
 ```
 
 - `./node_modules/.bin/tiller reset` shows how many rows a reset deletes. It changes nothing.
@@ -405,9 +456,9 @@ Dump the database in the custom format of `pg_dump`. The service can keep runnin
 
 ```
 cd /tmp
-sudo install -d -o postgres -g postgres -m 0700 /var/backups/agents
-sudo -u postgres pg_dump --format=custom --dbname=agents \
-  --file=/var/backups/agents/agents-$(date +%F).dump
+sudo install -d -o postgres -g postgres -m 0700 /var/backups/tiller
+sudo -u postgres pg_dump --format=custom --dbname=tiller \
+  --file=/var/backups/tiller/tiller-$(date +%F).dump
 ```
 
 Run it each day from a systemd timer, and copy the dumps off the host. In a crontab, write each `%` as `\%`: cron reads a bare `%` as a new line.
@@ -416,24 +467,24 @@ Test a restore now and then. Restore into a separate database, so the live one s
 
 ```
 cd /tmp
-sudo -u postgres createdb agents_restore --owner agents
-sudo -u postgres pg_restore --no-owner --role=agents --dbname=agents_restore \
-  /var/backups/agents/agents-2026-12-01.dump
-sudo -u postgres psql --dbname=agents_restore -c 'select count(*) from pgmigrations'
-sudo -u postgres dropdb agents_restore
+sudo -u postgres createdb tiller_restore --owner tiller
+sudo -u postgres pg_restore --no-owner --role=tiller --dbname=tiller_restore \
+  /var/backups/tiller/tiller-2026-12-01.dump
+sudo -u postgres psql --dbname=tiller_restore -c 'select count(*) from pgmigrations'
+sudo -u postgres dropdb tiller_restore
 ```
 
 The count is the number of migrations of your version.
 
-To restore for real, stop the service. Drop the `agents` database, and create it again with the `createdb` line of install step 3. Restore into it with the same `pg_restore` command and `--dbname=agents`. Then start the service.
+To restore for real, stop the service. Drop the `tiller` database, and create it again with the `createdb` line of install step 3. Restore into it with the same `pg_restore` command and `--dbname=tiller`. Then start the service.
 
 ## Logs
 
 The service writes to standard output and standard error. systemd sends both to the journal.
 
 ```
-journalctl -u agents --since "1 hour ago"
-journalctl -u agents -f
+journalctl -u tiller --since "1 hour ago"
+journalctl -u tiller -f
 ```
 
 Configuration errors name the variable and never print a value. The run history, the steps and the events are in the UI and in the database, not in the journal.
@@ -445,7 +496,7 @@ Each delivery that reaches the receive steps writes one line that starts with `D
 To find a delivery that GitHub shows, search the journal for its GUID.
 
 ```
-journalctl -u agents --since "3 days ago" | grep "id 00000000-0000-0000-0000-000000000001,"
+journalctl -u tiller --since "3 days ago" | grep "id 00000000-0000-0000-0000-000000000001,"
 ```
 
 ## GitHub events
@@ -524,8 +575,8 @@ The Host and Origin checks stop a browser page. They do not stop a machine that 
 The runs token is required for the command line, on the host too. Since the sign-in, loopback no longer proves the owner. So `tiller runs`, `tiller reminders` and `tiller tickets propose` send `RUNS_API_TOKEN` with each request from any machine. The command reads the token from its environment. On the host, run it as the account with the env file of the service, as in step 7 of the install. Then the command and the service read the same value:
 
 ```
-cd /srv/agents/tiller
-sudo -u agents /usr/local/bin/bun --env-file=/srv/agents/agents.env ./node_modules/.bin/tiller runs list
+cd /srv/tiller/tiller
+sudo -u tiller /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller runs list
 ```
 
 With no token, the command calls nothing. It prints "Set RUNS_API_TOKEN in the env file of the host. The hub needs it since the sign-in." and exits with 1. `bun run tape` reads the token in the same way.

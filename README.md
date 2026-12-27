@@ -146,8 +146,8 @@ bun run check
 Create a role and a database in PostgreSQL 17. Give the role a password.
 
 ```sh
-sudo -u postgres createuser agents --pwprompt
-sudo -u postgres createdb agents --owner agents
+sudo -u postgres createuser tiller --pwprompt
+sudo -u postgres createdb tiller --owner tiller
 ```
 
 On macOS with Homebrew, run the same two commands with no `sudo -u postgres`.
@@ -158,7 +158,7 @@ Copy `.env.example` to `.env` in your project. Bun reads `.env` from the current
 
 | Variable | Required | Default | What it is |
 |---|---|---|---|
-| `DATABASE_URL` | Yes | | The database, for example `postgres://agents:PASSWORD@127.0.0.1:5432/agents` |
+| `DATABASE_URL` | Yes | | The database, for example `postgres://tiller:PASSWORD@127.0.0.1:5432/tiller` |
 | `PUBLIC_ORIGIN` | Yes | | The origin where your browser opens the console, for example `http://127.0.0.1:3000`. No path. Any host other than `127.0.0.1`, `[::1]` or `localhost` needs `https`. A browser sign-in on loopback `http` works in Chromium. Safari drops the sign-in cookie there, so use `https` for Safari |
 | `ANTHROPIC_API_KEY` | For the `api` pool | | Your Anthropic API key |
 | `CLAUDE_CODE_OAUTH_TOKEN` | For the `plan` pool | | A token from `claude setup-token` |
@@ -223,7 +223,7 @@ tiller runs retry <run id> --from start
 - Each command takes `--json`, which prints one JSON value per line, and `--url <origin>`. With no `--url`, the command calls the origin in `TILLER_URL`. With neither, it calls the service at `LISTEN_HOST` and `LISTEN_PORT`, by default `http://127.0.0.1:3000`.
 - On another machine, give `--url` or `TILLER_URL` the address of the console, such as `https://tiller.example.com`. The service takes a state-changing request only from its own origin, and the command sends that origin, so the address must be the `PUBLIC_ORIGIN` of the service.
 - The `runs` commands import no npm package. Another machine can run them from a copy of `package.json`, `tsconfig.json`, `platform/` and `chat/` with `bun --no-install platform/cli.ts runs ...`, with no `bun install`. A test keeps it so.
-- Each command sends the runs token as a bearer token, from the host too. Since the sign-in, loopback no longer proves the owner. On the host, set `RUNS_API_TOKEN` in the env file of the service and run the command with that file: `bun --env-file=/srv/agents/agents.env /srv/agents/tiller/node_modules/.bin/tiller runs list`. On another machine, put the token in a file and name it in `TILLER_RUNS_TOKEN_FILE`. The file comes before `RUNS_API_TOKEN`. With no token, the command calls nothing. It prints `Set RUNS_API_TOKEN in the env file of the host. The hub needs it since the sign-in.` and exits with 1. `tiller reminders` and `tiller tickets propose` send the same token. `tiller tickets list` sends `TICKETS_API_TOKEN`. [The runs token and trusted peers](docs/host.md#the-runs-token-and-trusted-peers) has the full rules.
+- Each command sends the runs token as a bearer token, from the host too. Since the sign-in, loopback no longer proves the owner. On the host, set `RUNS_API_TOKEN` in the env file of the service and run the command with that file: `bun --env-file=/srv/tiller/tiller.env /srv/tiller/tiller/node_modules/.bin/tiller runs list`. On another machine, put the token in a file and name it in `TILLER_RUNS_TOKEN_FILE`. The file comes before `RUNS_API_TOKEN`. With no token, the command calls nothing. It prints `Set RUNS_API_TOKEN in the env file of the host. The hub needs it since the sign-in.` and exits with 1. `tiller reminders` and `tiller tickets propose` send the same token. `tiller tickets list` sends `TICKETS_API_TOKEN`. [The runs token and trusted peers](docs/host.md#the-runs-token-and-trusted-peers) has the full rules.
 - `tiller dev` needs `RUNS_API_TOKEN` in its own environment too, for example `export RUNS_API_TOKEN=$(openssl rand -hex 32)` before `tiller dev`. The commands that you run in that shell send the same value. With no token in `tiller dev`, `tiller runs list` against it answers only `Not found.`
 - [`skills/tiller-runs`](skills/tiller-runs/SKILL.md) is a skill that tells a coding agent how to hand work to an agent with these commands.
 

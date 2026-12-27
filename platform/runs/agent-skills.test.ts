@@ -15,7 +15,7 @@ import { createFakeSandbox } from "@/platform/sandbox/fake"
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
 
 const spec = {
-  image: "agents-sandbox:test",
+  image: "tiller-sandbox:test",
   limits: { memoryMb: 512, cpus: 1, pids: 64, diskMb: 1024 },
   skills: true,
 }

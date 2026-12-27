@@ -1,7 +1,7 @@
 // The skills of the agent project on the real `claude` (decision 0004). A
 // sandbox run of the real executor, Podman and model proxy, with the proxy
 // upstream on a fake Messages API (fake-model-api.ts), so the check costs
-// nothing and needs no token. It needs Podman and the image agents-sandbox:2.
+// nothing and needs no token. It needs Podman and the image tiller-sandbox:2.
 //
 // The repository has a skill `marker-skill`, and the agent project has a
 // skill of the same name with another marker word. The check shows that:
@@ -280,7 +280,7 @@ test("an agent that opted in runs shared:<name> beside the repository skill of t
     60_000,
   )
   await harness.sandbox.create(run.id, {
-    image: withSkills.workspace?.image ?? "agents-sandbox:2",
+    image: withSkills.workspace?.image ?? "tiller-sandbox:2",
     limits: { memoryMb: 512, cpus: 1, pids: 64, diskMb: 1024 },
     skills: true,
   })

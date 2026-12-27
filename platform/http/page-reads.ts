@@ -58,9 +58,10 @@ const shellReads = [
 // (RepositoriesMeta of web/src/components/workspace/section-sidebar.tsx).
 // Another page reads them only for the mark of a repository that a thread
 // names, so they are no read of its first render while no thread names one.
-// The check counts any run that ever named a repository, also one the
-// sidebar no longer shows. A miss there costs an unused preload, never a
-// late read.
+// The check counts each thread copy and automation that names one, also an
+// archived thread that the sidebar no longer shows. A miss there costs an
+// unused preload. The runs of the agents in code do not count, so a page
+// where only a run names a repository reads the marks after the script.
 const marksRead = "/api/repository-marks"
 // The first segment of each Workspace screen, with the old link of /agents.
 const workspaceScreens = new Set(["agents", "overview"])

@@ -168,7 +168,7 @@ test(
   async () => {
     const runId = testRunId()
     const error = await sandbox
-      .create(runId, { ...spec, image: "agents-sandbox:absent" })
+      .create(runId, { ...spec, image: "tiller-sandbox:absent" })
       .then(
         () => undefined,
         (caught: unknown) => caught,
@@ -195,7 +195,7 @@ test(
   async () => {
     const tools = await sandbox.imageTools(image)
     expect(tools).toEqual(expect.arrayContaining(["git", "ripgrep", "bun"]))
-    expect(await sandbox.imageTools("agents-sandbox:absent")).toBeUndefined()
+    expect(await sandbox.imageTools("tiller-sandbox:absent")).toBeUndefined()
 
     const storage = await sandbox.storage()
     // The storage holds at least the image of the sandboxes.
@@ -414,7 +414,7 @@ test(
 test(
   "a sandbox on a copied volume works when the image of the source run is gone",
   async () => {
-    const old = `agents-sandbox:test-${randomUUID()}`
+    const old = `tiller-sandbox:test-${randomUUID()}`
     const from = testRunId()
     const to = testRunId()
     const copy = testRunId()
@@ -455,7 +455,7 @@ test(
 test(
   "a copy of a volume with no container runs on the image of the new run",
   async () => {
-    const old = `agents-sandbox:test-${randomUUID()}`
+    const old = `tiller-sandbox:test-${randomUUID()}`
     const from = testRunId()
     const to = testRunId()
     expect(Bun.spawnSync(["podman", "tag", image, old]).exitCode).toBe(0)
@@ -492,7 +492,7 @@ describe("the Podman sandbox seen from inside", () => {
   // variables the claude child gets (spec 5.11). Podman runs with them in
   // its env, as under the service.
   const secrets = {
-    DATABASE_URL: `postgres://agents:${canary}@localhost/agents`,
+    DATABASE_URL: `postgres://tiller:${canary}@localhost/tiller`,
     CLAUDE_CODE_OAUTH_TOKEN: `${canary}-plan`,
     ANTHROPIC_API_KEY: `${canary}-api`,
     CLAUDE_CONFIG_DIR: `/home/user/${canary}`,
@@ -701,7 +701,7 @@ echo "agent-browser $(agent-browser --version | cut -d ' ' -f 2)"`,
         "image",
         "inspect",
         "--format",
-        '{{index .Labels "agents.tools"}}',
+        '{{index .Labels "tiller.tools"}}',
         image,
       ])
       expect(JSON.parse(label.stdout.toString())).toEqual(
@@ -870,7 +870,7 @@ stat -c 'mode=%a' /tmp; cd && touch .probe && echo "home=$(pwd)"`,
   test(
     "scratch files go with the container at the end of a run",
     async () => {
-      const scratch = `agents-scratch-${runId}`
+      const scratch = `tiller-scratch-${runId}`
       const write = await runToEnd(sandbox, runId, "echo left > /tmp/left")
       expect(write).toMatchObject({ state: "ended", exitCode: 0 })
       expect(volumeExists(scratch)).toBe(true)
@@ -878,7 +878,7 @@ stat -c 'mode=%a' /tmp; cd && touch .probe && echo "home=$(pwd)"`,
       // A failed run keeps its volume for a retry, and not its /tmp.
       await sandbox.removeContainer(runId)
       expect(volumeExists(scratch)).toBe(false)
-      expect(volumeExists(`agents-run-${runId}`)).toBe(true)
+      expect(volumeExists(`tiller-run-${runId}`)).toBe(true)
 
       // A container on the kept volume starts with an empty /tmp.
       await sandbox.create(runId, spec)
@@ -888,7 +888,7 @@ stat -c 'mode=%a' /tmp; cd && touch .probe && echo "home=$(pwd)"`,
 
       // A crash between the two removals leaves the scratch volume alone.
       // The sweeper finds it in the list and removes it.
-      Bun.spawnSync(["podman", "rm", "--force", `agents-run-${runId}`])
+      Bun.spawnSync(["podman", "rm", "--force", `tiller-run-${runId}`])
       expect(
         (await sandbox.list())
           .filter((entry) => entry.runId === runId)
@@ -1673,14 +1673,18 @@ describe("claude in the Podman sandbox (M4 6.3)", () => {
       expect(code).toBe(0)
       const [reply, env] = text.trim().split(" set /work/.home ")
       expect(reply).toBe("model proxy: /v1/messages")
-      // The image adds PATH and its cache folders, Podman adds `container`,
+      // The image adds PATH, its cache folders and the browser settings, Podman adds `container`,
       // and the sandbox adds the marker of the kill. Nothing of the env of the service passes.
       expect(env?.split(",")).toEqual([
-        "TILLER_ATTACHED",
+        "AGENT_BROWSER_ARGS",
+        "AGENT_BROWSER_EXECUTABLE_PATH",
+        "AGENT_BROWSER_NO_VERSION_CHECK",
         "BUN_INSTALL_CACHE_DIR",
         "HOME",
         "MARK",
         "PATH",
+        "TILLER_ATTACHED",
+        "UV_CACHE_DIR",
         "container",
         "npm_config_cache",
       ])

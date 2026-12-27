@@ -72,7 +72,7 @@ function fakePodman(
   return { deps, tags, builds, pulls, out, err }
 }
 
-const SANDBOX = "agents-sandbox:2"
+const SANDBOX = "tiller-sandbox:2"
 
 const run = (deps: EnsureDeps) => ensureSandbox(deps, { claude: CLAUDE })
 
@@ -117,8 +117,8 @@ describe("tiller sandbox ensure", () => {
     })
     expect(await run(podman.deps)).toBe(0)
     expect([...podman.tags.keys()].toSorted()).toEqual([
-      SANDBOX,
       tag("4242.7-aa"),
+      SANDBOX,
     ])
   })
 

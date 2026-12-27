@@ -15,7 +15,7 @@ import type { PoolClient } from "pg"
 
 import type { TicketChangeKind } from "../tickets/changes"
 
-const CHANNEL = "agents_ticket_changes"
+const CHANNEL = "tiller_ticket_changes"
 const kinds: readonly TicketChangeKind[] = ["list", "claim", "card"]
 
 /** Sends one change in the transaction of `client`. */
@@ -40,7 +40,7 @@ export function listenTicketChanges(
 ): TicketChangeListener {
   return listenChannel(databaseUrl, {
     channel: CHANNEL,
-    applicationName: "agents-ticket-changes",
+    applicationName: "tiller-ticket-changes",
     label: "ticket change",
     onNote: (payload) => {
       const kind = kinds.find((k) => k === payload)

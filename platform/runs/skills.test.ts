@@ -31,7 +31,7 @@ const agent = defineAgent({
   limits: { maxTurns: 6 },
   title: () => "Skills",
   prompt: ({ input }) => String(input ?? ""),
-  workspace: { repository: "example/repo", image: "agents-sandbox:2" },
+  workspace: { repository: "example/repo", image: "tiller-sandbox:2" },
 })
 
 let postgres: TestPostgres
@@ -73,7 +73,7 @@ test("a live run whose list failed at the start reads it again for a steer", asy
   })
   await insertWorkspace(db, {
     runId: run.id,
-    volume: `agents-ws-${run.id}`,
+    volume: `tiller-ws-${run.id}`,
     branch: "agents/skills",
     baseCommit: "a".repeat(40),
   })
@@ -117,7 +117,7 @@ test("the list of a run holds the skills of the repository and of the agent, and
   })
   await insertWorkspace(db, {
     runId: run.id,
-    volume: `agents-ws-${run.id}`,
+    volume: `tiller-ws-${run.id}`,
     branch: "agents/skills-shared",
     baseCommit: "b".repeat(40),
   })
@@ -174,7 +174,7 @@ test("a run with no repository keeps the skills of its agent after its end", asy
   const anyRepository = defineAgent({
     ...agent,
     id: "skills-any-repo",
-    workspace: { image: "agents-sandbox:2" },
+    workspace: { image: "tiller-sandbox:2" },
   })
   const lists = createSkillLists({
     db,
@@ -255,7 +255,7 @@ test("a run that had a workspace keeps its list when its agent drops the workspa
   })
   await insertWorkspace(db, {
     runId: run.id,
-    volume: `agents-ws-${run.id}`,
+    volume: `tiller-ws-${run.id}`,
     branch: "agents/skills-dropped",
     baseCommit: "c".repeat(40),
     repository: "example/repo",

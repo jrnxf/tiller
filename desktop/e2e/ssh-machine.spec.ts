@@ -23,7 +23,7 @@ let hidden: HiddenApp | null = null
 test.beforeAll(() => {
   fake = startFakeSsh()
   // One data folder for both runs of the app, so the list survives a restart.
-  data = mkdtempSync(join(tmpdir(), "agents-desktop-ssh-"))
+  data = mkdtempSync(join(tmpdir(), "tiller-desktop-ssh-"))
 })
 
 test.afterAll(async () => {

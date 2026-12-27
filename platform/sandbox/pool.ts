@@ -31,10 +31,10 @@ const SYSTEMCTL_LIMIT_MS = 10_000
 /**
  * The slice of the pool of an instance. A `-` in a slice name makes a level
  * of the tree, so the instance is escaped as systemd-escape does: all pools
- * sit under `agents.slice`, one level down.
+ * sit under `tiller.slice`, one level down.
  */
 export function poolSlice(instance: string): string {
-  return `agents-${checkInstance(instance).replaceAll("-", "\\x2d")}.slice`
+  return `tiller-${checkInstance(instance).replaceAll("-", "\\x2d")}.slice`
 }
 
 /** One `systemctl --user` call, with a time limit. */

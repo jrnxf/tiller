@@ -110,7 +110,7 @@ describe("PostgresSessionStore", () => {
     store = new PostgresSessionStore(db)
     // The SDK resolves symlinks in cwd (macOS has /var -> /private/var), so
     // the tests work with resolved paths.
-    base = realpathSync(mkdtempSync(join(tmpdir(), "agents-store-")))
+    base = realpathSync(mkdtempSync(join(tmpdir(), "tiller-store-")))
   }, POSTGRES_START_TIMEOUT_MS)
 
   afterAll(async () => {

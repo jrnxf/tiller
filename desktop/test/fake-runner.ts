@@ -742,7 +742,7 @@ export async function startFakeRunner(
     ...ROUTES,
   ]
   // mkdtemp makes the folder with mode 0700.
-  const folder = await mkdtemp(join(tmpdir(), "agents-fake-runner-"))
+  const folder = await mkdtemp(join(tmpdir(), "tiller-fake-runner-"))
   const path = join(folder, "runner.sock")
 
   const sockets = new Set<Socket>()

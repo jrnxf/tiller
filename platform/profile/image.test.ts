@@ -41,7 +41,7 @@ RUN echo hi
 test("Podman image ages use Unix seconds and warn on an unreadable line", () => {
   const warn = spyOn(console, "warn").mockImplementation(() => {})
   try {
-    const tag = "localhost/agents-profile:0123456789abcdef"
+    const tag = "localhost/tiller-profile:0123456789abcdef"
     const dates = parseImageDates(`${tag} 1704067200\n${tag} 2 days ago\n\n`)
     expect(dates.get(tag)).toEqual(new Date("2024-01-01T00:00:00Z"))
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("2 days ago"))
@@ -55,7 +55,7 @@ describe("the build key and the tag", () => {
     const tagOf = (hash: string, base: string, instance = INSTANCE) =>
       profileImageTag(profileBuildKey(hash, base, instance))
     const tag = tagOf(HASH_A, BASE_OLD)
-    expect(tag).toMatch(/^localhost\/agents-profile:[0-9a-f]{16}$/)
+    expect(tag).toMatch(/^localhost\/tiller-profile:[0-9a-f]{16}$/)
     expect(tagOf(HASH_A, BASE_NEW)).not.toBe(tag)
     expect(tagOf(HASH_B, BASE_OLD)).not.toBe(tag)
     expect(tagOf(HASH_A, BASE_OLD, "test")).not.toBe(tag)
@@ -75,7 +75,7 @@ test("the build gets the base by id, an empty context and no host path or proxy"
     expect(dirname(build.containerfilePath)).not.toBe(build.contextDir)
     expect(await Bun.file(build.containerfilePath).text()).toBe(CONTAINERFILE)
     const args = profileBuildArgs({
-      tag: "localhost/agents-profile:0123456789abcdef",
+      tag: "localhost/tiller-profile:0123456789abcdef",
       ...build,
       baseImageId: BASE_OLD,
       instance: INSTANCE,
@@ -86,9 +86,9 @@ test("the build gets the base by id, an empty context and no host path or proxy"
       "--http-proxy=false",
       "--memory=4096m",
       "--memory-swap=4096m",
-      `--label=agents.instance=${INSTANCE}`,
+      `--label=tiller.instance=${INSTANCE}`,
       "--tag",
-      "localhost/agents-profile:0123456789abcdef",
+      "localhost/tiller-profile:0123456789abcdef",
       "--file",
       build.containerfilePath,
       `--build-arg=TILLER_BASE=${BASE_OLD}`,
@@ -130,7 +130,7 @@ function fakePodman(base: string | undefined) {
     imageDates: async () => new Map(),
     listTags: async () =>
       [...images.keys()]
-        .filter((image) => image.startsWith("localhost/agents-profile:"))
+        .filter((image) => image.startsWith("localhost/tiller-profile:"))
         .map((image) => image.split(":")[1] ?? ""),
     expected: () => ({ claude: "2.1.0", build: "b1" }),
     now: () => time,
@@ -240,13 +240,13 @@ describe("the sweep", () => {
       tagOf(HASH_A, BASE_OLD),
       tagOf(HASH_B, BASE_NEW),
       tagOf(HASH_A, BASE_NEW),
-      "localhost/agents-profile:mine",
+      "localhost/tiller-profile:mine",
     ]) {
       podman.images.set(tag, FITS)
     }
     await createProfileImages(podman.deps).sweep(async () => [HASH_A])
     expect(profileTags(podman)).toEqual(
-      [tagOf(HASH_A, BASE_NEW), "localhost/agents-profile:mine"].toSorted(),
+      [tagOf(HASH_A, BASE_NEW), "localhost/tiller-profile:mine"].toSorted(),
     )
   })
 

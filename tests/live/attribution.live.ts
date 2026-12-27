@@ -9,7 +9,7 @@
 // what the real `claude` in the Podman sandbox sends to the model, through
 // the real model proxy, with the upstream on a fake Messages API
 // (fake-model-api.ts). It costs nothing and needs no token. It needs Podman
-// and the image agents-sandbox:2.
+// and the image tiller-sandbox:2.
 //
 // Run: bun run test:live attribution
 

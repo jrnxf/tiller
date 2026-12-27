@@ -7,7 +7,7 @@ Wave 2. Spec: [sign-in and pairing](../spec.md), sections 5.3 (items 5 to 7 and 
 ## What
 
 1. `POST /v1/pair/redeem`, a public path. It takes the body of issue 03 and calls the redeem of issue 01. It answers 429 `pairing_limit` past the limit, and 400 `pairing_invalid` for a wrong, used or ended code.
-2. A device redeem with `client: "browser"` answers `Set-Cookie: __Host-agents_session=<credential>; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=34560000`. Other clients get the credential in the JSON body.
+2. A device redeem with `client: "browser"` answers `Set-Cookie: __Host-tiller_session=<credential>; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=34560000`. Other clients get the credential in the JSON body.
 3. The sign-in page in the web app: the name of the hub (`GET /v1/info`), a field "Pairing code" and the button "Sign in". A page of the hub with no valid cookie shows it.
 4. When the URL holds a code in its fragment, the page fills the field and sends it at once. The page then removes the fragment from the URL and the history.
 5. The field takes a full pasted link too, and reads the code from its fragment.
@@ -30,8 +30,8 @@ Checks:
 
 - `tiller pair` prints a link. A browser opens it, gets the cookie, and the console works. The same link fails a second time with `pairing_invalid`. ("Done when" item 2.)
 - A typed code signs in a page with no fragment, in a WebKit browser test, as the installed web app does. ("Done when" item 3.)
-- The `Set-Cookie` header of a browser redeem holds exactly these attributes, from spec section 5.5: the name `__Host-agents_session`, `Path=/`, `Secure`, `HttpOnly`, `SameSite=Strict` and `Max-Age=34560000` (400 days, the cap of Chromium), and no `Domain`. A test reads the header and fails on a missing, a changed or an extra attribute.
-- `document.cookie` on the signed-in page holds no `__Host-agents_session`.
+- The `Set-Cookie` header of a browser redeem holds exactly these attributes, from spec section 5.5: the name `__Host-tiller_session`, `Path=/`, `Secure`, `HttpOnly`, `SameSite=Strict` and `Max-Age=34560000` (400 days, the cap of Chromium), and no `Domain`. A test reads the header and fails on a missing, a changed or an extra attribute.
+- `document.cookie` on the signed-in page holds no `__Host-tiller_session`.
 - No request of the sign-in flow holds the code in its URL. The test reads the request log of the browser.
 - `bun preflight` passes.
 

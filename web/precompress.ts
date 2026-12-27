@@ -17,7 +17,7 @@ const MIN_BYTES = 1024
 export function precompress(): Plugin {
   let outDir = ""
   return {
-    name: "agents-precompress",
+    name: "tiller-precompress",
     apply: "build",
     configResolved(config) {
       outDir = resolve(config.root, config.build.outDir)

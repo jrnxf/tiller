@@ -14,7 +14,7 @@ import { loadConfig } from "@/platform/config"
 
 function policyFor(listenHost: string) {
   const config = loadConfig({
-    DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+    DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
     PUBLIC_ORIGIN: "https://tiller.example.com",
     LISTEN_HOST: listenHost,
   })
@@ -62,7 +62,7 @@ describe("guardPolicy", () => {
 describe("the ticket API token", () => {
   const token = "0123456789abcdef".repeat(4)
   const base = {
-    DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+    DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
     PUBLIC_ORIGIN: "https://tiller.example.com",
   }
   const answer = (headers: Record<string, string>, ticketToken?: string) =>
@@ -156,7 +156,7 @@ describe("the caller rule and the runs token", () => {
   const proxy = "10.0.1.20"
   const stranger = "10.0.2.9"
   const config = loadConfig({
-    DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+    DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
     PUBLIC_ORIGIN: "https://tiller.example.com",
     LISTEN_HOST: listen,
     RUNS_API_TOKEN: runsToken,
