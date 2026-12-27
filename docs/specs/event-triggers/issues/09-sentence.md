@@ -1,6 +1,6 @@
 # The sentence
 
-Status: built in PR @PR@. Changed from the plan:
+Status: built in PR 1090. Changed from the plan:
 
 - A draft with no repository has the field `event` in place of `trigger`. The request to the runner is strict, so a new field there would make an older hub or runner refuse each sentence. The screen puts its repository in.
 - The answer to an event outside the four has the reason `failed` with its own sentence. An older hub or app refuses a new reason, and would lose the sentence.
