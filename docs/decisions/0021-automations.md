@@ -7,6 +7,8 @@ This record amends two earlier ones:
 - Decision [0013](0013-product-scope.md), item 2, left "a second scheduler in the app" out of the first build. That part comes back, as 0013 allows ("a part of decision 2 comes back when the owner's own use asks for it"). It is not a second scheduler: the one job queue of the service keeps the clock.
 - Decision [0007](0007-the-runner-owns-its-threads.md) says: "Scheduled agents, webhook agents and ticket agents start work on the host only, never on the Mac." For an automation, the service decides when, and the runner that the owner names does the work. The rule of one writer for each thread does not change.
 
+Amended on 2026-12-27. Event triggers come now, from a poll of the runner, and the floor of 1h in item 7 does not hold for them (decision [0023](0023-github-events-come-from-a-poll-of-the-runner.md)).
+
 ## Question
 
 The owner wants a saved prompt with a trigger: an automation. When the trigger fires, a thread starts or continues with no person present. Where does the run happen, what does an automation store, and how does the owner make one and read its output?

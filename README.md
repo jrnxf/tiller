@@ -65,7 +65,8 @@ A new agent needs no change to the app or the console. It shows in the sidebar a
 
 - **Three triggers.** A cron schedule that catches up on a slot it missed, a signed webhook, and a start by hand with optional input.
 - **Webhooks with no open port.** A relay, a Cloudflare Worker, takes each delivery from the internet and puts it in a queue. Your machine pulls the queue.
-- **CI triage.** When a check fails on GitHub, the `ci-triage` agent reads the log and the change. Then it tells you the likely cause on your phone. It needs a GitHub App and the relay ([setup](docs/host.md#github-events)).
+- **CI triage.** When a check fails on GitHub, the `ci-triage` agent reads the log and the change. Then it tells you the likely cause on your phone. This agent in code needs a webhook relay ([setup](docs/host.md#github-events)).
+- **Automations on GitHub events.** A new pull request, a new issue, a label or a failed check starts a saved prompt. It needs only `gh` signed in on the machine that runs it. A GitHub App with the relay is a later choice, not a need ([how it works](docs/automations.md)).
 - **Four controls.** Cancel a run, steer it with a message, approve or deny a tool call, and retry from the step that failed.
 - **A live transcript.** Each step streams over SSE, with its time, tokens and cost. A run survives a restart of the service.
 - **Budgets that protect your plan.** Each agent has a weekly or monthly limit. The platform also keeps a ceiling on the Claude plan limits, so your own work always has room.
@@ -251,11 +252,12 @@ Each agent uses one pool, and the service gives its process exactly one credenti
 ## Documentation
 
 - [Agents](docs/agents.md): how to write an agent, a tool and its tests
+- [Automations](docs/automations.md): start one on a GitHub event, who can start a run, and what the poll cannot do
 - [Run it on your own server](docs/host.md): what the machine must provide, the install, the update, the backups and the logs
 - [The Mac app](docs/desktop.md): build the package, install it, the first open, the runner, the logs, stop and remove
 - [Spec](SPEC.md): the source of truth for every behaviour
 - [Event watcher spec](docs/specs/m2-event-watcher.md): the relay, the read tools and the agent
-- [Host](docs/host.md): what the machine must provide, the install, the update, the logs and the setup for GitHub events
+- [Host](docs/host.md): what the machine must provide, the install, the update, the logs and the webhook setup for agents in code
 - [Criteria](docs/criteria.md): each success criterion and the test that proves it
 - [Release check](docs/release.md): the steps before each release of the app
 - [Decisions](docs/decisions/0001-plan-decisions.md): the choices made while the plan was written

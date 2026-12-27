@@ -1,6 +1,13 @@
 # The docs, two suggestions and the version bump
 
-Status: planned.
+Status: built in PR 0000, but for item 5. Changed from the plan:
+
+- Item 5, the two suggestions, is open. It waits for automations issue 18, which has no suggestion file yet.
+- The decision record is [0023](../../../decisions/0023-github-events-come-from-a-poll-of-the-runner.md).
+- The docs had no page about automations. The limits are in a new one, `docs/automations.md`. It covers only the GitHub events, and automations issue 20 adds the rest.
+- The docs name four more limits that the build found: only the 20 issues and the 50 pull requests that changed last are read, a label of an issue form in the name of a stranger starts nothing, the time of the last read can be 5m old, and an older runner or open app cannot read the list until it updates. Spec section 5.16 has them too.
+- `docs/host.md` keeps the setup of the GitHub App and the relay for the agents in code, and says that an automation needs none of it.
+- The version bump is a pull request of its own, on top of this one.
 
 Wave 5. Spec: [event triggers](../spec.md), sections 5.16 and 5.17.
 

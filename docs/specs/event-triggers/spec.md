@@ -5,7 +5,7 @@ Date: 2026-12-27.
 
 This is a delta spec on [the automations spec](../automations/spec.md), section 5.17, and on [the tools for threads spec](../thread-tools/spec.md), section 5.9. It changes only what it names. Where it is silent, those specs hold.
 
-Each task has its own file in [issues/](issues/). The layout is in [the issue tracker note](../../agents/issue-tracker.md). The decisions behind this spec are decision [0021](../../decisions/0021-automations.md), decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md) and the owner's picks of 2026-12-26 in [the removal spec](../remove-agents-in-code/spec.md), section 2.5.
+Each task has its own file in [issues/](issues/). The layout is in [the issue tracker note](../../agents/issue-tracker.md). The decisions behind this spec are decision [0021](../../decisions/0021-automations.md), decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md) decision [0023](../../decisions/0023-github-events-come-from-a-poll-of-the-runner.md) and the owner's picks of 2026-12-26 in [the removal spec](../remove-agents-in-code/spec.md), section 2.5.
 
 ## 1. Objective
 
@@ -515,6 +515,10 @@ A sentence with no repository takes the repository of the thread, or of the plac
 5. The limit of 5,000 points an hour is one count for the watch, the events and each other use of the owner's `gh` sign-in.
 6. An app with no hub has no automations, so it has no event triggers.
 7. The runner sees only what the owner's sign-in can read.
+8. The poll reads only the 20 open issues and the 50 open pull requests that changed last.
+9. A label that an issue form adds in the name of a stranger starts nothing.
+10. The time of the last read can be 5m old: it is the time of the last report.
+11. When an automation has an event trigger, an older runner or an older app that is still open cannot read the list of automations until it updates.
 
 ### 5.17 The later opt-in: a source on the host
 

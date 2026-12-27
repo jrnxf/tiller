@@ -443,6 +443,10 @@ journalctl -u agents --since "3 days ago" | grep "id 00000000-0000-0000-0000-000
 
 ## GitHub events
 
+**An automation needs nothing from this section.** A GitHub event starts an automation when `gh` is signed in on the machine that runs it (`gh auth login`). The runner there reads GitHub, so the host needs no GitHub App, no relay and no key. See [Automations](automations.md). The App with the relay can become a second source for automations later, as a choice.
+
+The rest of this section is for an agent in code with a webhook trigger, such as `ci-triage`.
+
 The `ci-triage` agent starts a run when a check suite fails. GitHub cannot reach the host, so a relay takes each delivery.
 
 1. The GitHub App sends the event to `https://hooks.example.com/tiller/ci-triage`.
