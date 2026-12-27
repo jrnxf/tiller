@@ -13,7 +13,7 @@ import {
   type Replay,
 } from "./stream"
 
-import type { StoredEvent } from "../protocol"
+import type { SessionInfo, StoredEvent } from "../protocol"
 
 function ended(seq: number, step: number): StoredEvent {
   return {
@@ -157,6 +157,28 @@ describe("the stream of a session", () => {
         data: { type: "tool.output", step: 3, toolUseId: "t3", text: "line" },
       },
       { name: "end", data: { type: "end", state: "succeeded" } },
+    ])
+  })
+
+  test("a client that joins shows an old state of the session", async () => {
+    const at = (state: "running" | "waiting"): SessionInfo => ({
+      state,
+      can: { send: false, cancel: true, approvals: true, attachments: false },
+      options: [],
+      queued: [],
+    })
+    const { log, notify } = logOf({
+      replay: { session: at("running") },
+    })
+    const frames = await framesOf(log, 0, () => {
+      notify({ type: "session", session: at("waiting") })
+      notify({ type: "end", state: "succeeded" })
+    })
+    expect(frames.map(({ name, data }) => data.state ?? name)).toEqual([
+      "running",
+      "live",
+      "waiting",
+      "succeeded",
     ])
   })
 
