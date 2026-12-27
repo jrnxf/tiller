@@ -120,13 +120,16 @@ export const eventTriggerSchema = z.discriminatedUnion("event", [
 ])
 export type EventTrigger = z.infer<typeof eventTriggerSchema>
 
+/** A time in ms that a `Date` can hold. */
+const time = z.number().int().min(0).max(8.64e15)
+
 // --- The event ---------------------------------------------------------------
 
 /** What each event must say, so the filter never guesses about a run. */
 const FACTS = {
   "pull_request.opened": ["number", "writer", "mine"],
   "issue.opened": ["number", "writer", "mine"],
-  "label.added": ["number", "label"],
+  "label.added": ["number", "label", "writer"],
   "check.failed": ["head"],
 } as const satisfies Record<GitHubEventName, readonly string[]>
 
@@ -141,7 +144,7 @@ export const gitHubEventSchema = z
     /** The text that names this event: `gitHubEventKey`. */
     key: z.string().min(1).max(1000),
     /** When it happened, in ms. For `check.failed`, the time of the read. */
-    at: z.number().int(),
+    at: time,
     repository,
     /** The number of the issue or the pull request. */
     number: z.number().int().positive().optional(),
@@ -155,7 +158,10 @@ export const gitHubEventSchema = z
     link: z.string().regex(/^https:\/\/github\.com\/[^\s<>]+$/),
     /** The repository is private. */
     private: z.boolean(),
-    /** The author has write access. */
+    /**
+     * The author has write access. For `label.added`: false when the author
+     * added the label and has none, as an issue form does in their name.
+     */
     writer: z.boolean().optional(),
     /** The author is the signed-in account of the runner. */
     mine: z.boolean().optional(),
@@ -256,7 +262,7 @@ export type GitHubRepositoryState = z.infer<typeof gitHubRepositoryStateSchema>
 /** The body of `POST /v1/automations/events`, from a runner. */
 export const gitHubReportSchema = z.looseObject({
   /** The time of the read, in ms. */
-  readAt: z.number().int(),
+  readAt: time,
   github: gitHubReadStateSchema,
   /** Each repository that the runner reads, by its name in lowercase. */
   repositories: z.record(repository, gitHubRepositoryStateSchema),

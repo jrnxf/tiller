@@ -21,6 +21,8 @@ import {
   type AutomationRunPage,
   type AutomationSettings,
   automationSettingsPatchSchema,
+  type GitHubReportAnswer,
+  gitHubReportSchema,
   type ModeOfProvider,
   REMINDER_TEXT_MAX,
   RUNNER_FEATURES,
@@ -28,6 +30,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 
 import { publishAutomationChange } from "../../automations/changes"
+import { takeEvents } from "../../automations/door"
 import { AutomationError } from "../../automations/limits"
 import {
   checkAutomationMode,
@@ -35,6 +38,7 @@ import {
   ownerModeOf,
 } from "../../automations/modes"
 import { describeTrigger } from "../../automations/trigger"
+import { storeGitHubStates } from "../../db/automation-events"
 import {
   lastAutomationRuns,
   pageAutomationRuns,
@@ -379,6 +383,29 @@ function draftRoute(line: Pick<LineServer, "askDraft">): Route {
   }
 }
 
+/**
+ * Takes the GitHub events that a runner read (event triggers spec 5.7). The
+ * credential names the runner, so a report reaches only its own automations.
+ */
+function eventsRoute(db: Db): Route {
+  return route("POST", "/events", async (context) => {
+    const runner = runnerOf(context)
+    if (runner === null) {
+      throw new HttpError(
+        403,
+        "forbidden",
+        "This path takes a runner credential.",
+      )
+    }
+    const report = await bodyOf(context, gitHubReportSchema)
+    const { events } = report
+    await storeGitHubStates(db, runner, report, new Date())
+    await takeEvents({ db }, { source: "runner", runner, events })
+    const body: GitHubReportAnswer = { taken: events.map(({ key }) => key) }
+    return json(body)
+  })
+}
+
 export function automationRoutes({
   db,
   line,
@@ -525,6 +552,7 @@ export function automationRoutes({
     }),
     route("POST", "", create),
     ...(line === undefined ? [] : [draftRoute(line)]),
+    eventsRoute(db),
     // Before `/:id`: the router takes the first path that fits.
     route("GET", "/settings", async () =>
       json(await readAutomationSettings(db)),
