@@ -1,6 +1,6 @@
 # The hidden names and the host names
 
-Status: done, with the pull request of the branch `t3/hidden-names`. Item 5 (the relay) landed before it. It lands after `v0.1.0-pre.37`. The host steps 11 and 12 of spec section 7 wait for the owner.
+Status: done, in [PR 1125](https://github.com/jrnxf/tiller/pull/1125). Item 5 (the relay) landed before it. It lands after `v0.1.0-pre.37`. The host steps 11 and 12 of spec section 7 wait for the owner.
 
 Spec: [the tiller identifiers](../spec.md), sections 5.6, 5.9, 5.10 and 5.11.
 
