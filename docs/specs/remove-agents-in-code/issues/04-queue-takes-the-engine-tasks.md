@@ -1,6 +1,6 @@
 # The queue takes the tasks of the engine as data
 
-Status: open.
+Status: built in PR 1127. Changed from the plan: see "What changed from the plan".
 
 Wave 2. Spec: [remove the agents in code](../spec.md), section 3, coupling 4.
 
@@ -42,3 +42,11 @@ About 350 lines, most of them moved.
 
 - Issue 01.
 - It can run at the same time as issues 03, 05, 08, 09 and 10. Issue 05 changes the reminder task in the same file: merge `origin/main` before the last preflight.
+
+## What changed from the plan
+
+1. The function that the stop awaits is two: `close()` at the start of the stop, so that no new tick, propose or sweep starts, and `settled()` after the worker has ended. The queue did both before.
+2. The cron lines are a function, not a string. A bad line must stop the start after the lock and before the heartbeat, as before. A test of `schedule.test.ts` guards this.
+3. The wake of the old reminder task is the field `wake` of the same option. With no option, a due wake finds no agent and ends as `failed`, and a push fires as before.
+4. `couplings.txt` loses the 8 lines of `queue.ts` and gets one: `platform/main.ts` to `platform/triggers/engine-tasks.ts`.
+5. `scripts/fake-service.ts` and `tests/support/ticket-service.ts` call `startTriggers` too, so they pass the option.

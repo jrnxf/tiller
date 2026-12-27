@@ -91,6 +91,7 @@ import {
 import { createTapeRunner, type Tape } from "../platform/runtime/tape-runner"
 import { startPostgres } from "../platform/testing/postgres"
 import { publishTicketChange } from "../platform/tickets/changes"
+import { engineTasks } from "../platform/triggers/engine-tasks"
 import { startTriggers, type Triggers } from "../platform/triggers/queue"
 
 import type { AgentEntry, Pool } from "../platform/define"
@@ -832,8 +833,7 @@ async function startApp(
     triggers = await startTriggers({
       databaseUrl: config.databaseUrl,
       db,
-      registry,
-      executor,
+      engine: engineTasks({ db, registry, executor }),
     })
     ticketChanges = listenTicketChanges(config.databaseUrl, publishTicketChange)
   } catch (error) {
