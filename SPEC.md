@@ -336,6 +336,7 @@ The first channel is Web Push, sent by the service itself:
 | `POST /api/push/subscriptions`, `DELETE /api/push/subscriptions` | Store a Web Push subscription of a device, remove it |
 | `GET /api/push/key` | The public VAPID key for the browser, or null when push is off |
 | `GET /api/push/devices` | How many devices have notifications on. At 0 the notifications row of the settings page warns that alerts reach nobody |
+| `GET /api/push/settings`, `PUT /api/push/settings` | The switch "Push when a thread ends" of the hub, off by default. See [the hub copy spec](docs/specs/hub-copy/spec.md) 5.11 |
 | `POST /hooks/:agent` | Webhook trigger |
 
 ### 5.15 Host

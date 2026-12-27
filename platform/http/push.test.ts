@@ -9,7 +9,7 @@ import {
 
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
-import { listPushSubscriptions } from "../db/push"
+import { listPushSubscriptions, readThreadEndSince } from "../db/push"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
 import { startServer, type HttpServer } from "./server"
@@ -216,4 +216,21 @@ describe("DELETE /api/push/subscriptions", () => {
     })
     expect(await listPushSubscriptions(db)).toEqual([])
   })
+})
+
+// Bug: a second write of the switch, as from another device, moves its time
+// on, and the hub drops the "Done" of a thread that ended in between.
+test("PUT /api/push/settings keeps the time of a switch that is on", async () => {
+  const settings = async () =>
+    (await (await call(on, "GET", "/api/push/settings")).json()) as unknown
+  const put = (threadEnd: boolean) =>
+    call(on, "PUT", "/api/push/settings", { threadEnd })
+  expect(await settings()).toEqual({ threadEnd: false })
+  expect((await put(true)).status).toBe(200)
+  const since = await readThreadEndSince(db)
+  await put(true)
+  expect(await readThreadEndSince(db)).toEqual(since)
+  expect(await settings()).toEqual({ threadEnd: true })
+  await put(false)
+  expect(await settings()).toEqual({ threadEnd: false })
 })

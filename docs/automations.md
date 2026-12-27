@@ -58,7 +58,7 @@ Each run works in a thread. You choose which one:
 | One thread that continues | Uses the same thread, and the agent remembers all of it |
 | A new thread each run | Starts a new thread |
 
-When a run ends, its thread is unread. The Mac app also shows a "Done" alert while it runs. You get no push on the phone for a run that went well, only for one that failed or that needs you.
+When a run ends, its thread is unread. The Mac app also shows a "Done" alert while it runs. By default, you get no push on the phone for a run that went well, only for one that failed or that needs you. To get a "Done" push for those runs too, turn on "Push when a thread ends" in Settings, Notifications. It holds for your other threads too. A quiet run never sends one.
 
 **The note.** The agent can leave a short note for its next run, such as the last pull request that it reported. So a fresh session can report only what is new. The page of the automation shows the note, and you can clear it there.
 

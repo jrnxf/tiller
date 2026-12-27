@@ -410,7 +410,9 @@ The owner answered on 2026-12-20 that the runner settings live on the runner, be
 | Repository | Default mode for new threads | "The default of the provider", then the modes of the provider | The shared core settings, stored by the app. `thread.create` requires a mode (protocol section 5.5), so the app always sends one by name. "The default of the provider" sends the default mode of the provider. A folder with no repository has no such setting, so its new thread uses the default mode of the provider. The list of modes of a driver is a gap. Until it exists, the pick reads the fixed provider list of the thread screens (its issue 02) |
 | Notifications | Alert on this Mac when a thread needs you | On (the default) | Local, in the window. The window decides when to alert (section 5.18) |
 | Notifications | Alert on this Mac when a turn ends | Only when the app is in the background (the default), Always, Never | Local, in the window |
-| Notifications | Push to the phone, push when a thread ends, mail a daily digest | As today | The host API of today |
+| Notifications | Push notifications | Off (the default), for each device | The hub, by device (`/api/push/subscriptions`). The browser build only |
+| Notifications | Push when a thread ends | Off (the default), for all devices | The hub (`/api/push/settings`, hub copy spec section 5.11). The browser build only |
+| Notifications | Mail a daily digest | Not built | The host API of today |
 | Approvals | Ask before a push or a pull request | As today | The host API. It holds for host runs only. A Mac thread runs in the mode of its provider (runner rule 5) |
 | Shortcut | Global shortcut | Off (the default), a key the owner picks | The main process. The picker turns down the keys of macOS and a key with one modifier. When the register call gives `false`, the line "This key could not be set. Pick another." shows under the key picker, and the old key stays |
 

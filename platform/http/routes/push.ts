@@ -3,7 +3,9 @@ import { z } from "zod"
 import {
   addPushSubscription,
   countPushSubscriptions,
+  readThreadEndSince,
   removePushSubscription,
+  setThreadEndPush,
 } from "../../db/push"
 import { HttpError, json, type Route } from "../router"
 import { parseBody, readBody } from "./runs"
@@ -13,6 +15,7 @@ import type { RunWatchers } from "../../notify/watchers"
 import type {
   PushDevicesResponse,
   PushKeyResponse,
+  PushSettingsResponse,
   PushSubscribeResponse,
   PushUnsubscribeResponse,
   PushWatchingResponse,
@@ -31,6 +34,7 @@ const subscribeBody = z.object({
   }),
 })
 const unsubscribeBody = z.object({ endpoint: z.string().min(1).max(2048) })
+const settingsBody = z.object({ threadEnd: z.boolean() })
 const watchingBody = z.object({
   endpoint: z.string().min(1).max(2048),
   runId: z.string().min(1).max(64).nullable(),
@@ -65,6 +69,26 @@ export function pushRoutes(deps: {
         const body: PushDevicesResponse = {
           count: await countPushSubscriptions(deps.db),
         }
+        return json(body)
+      },
+    },
+    {
+      method: "GET",
+      path: "/api/push/settings",
+      handler: async () => {
+        const body: PushSettingsResponse = {
+          threadEnd: (await readThreadEndSince(deps.db)) !== null,
+        }
+        return json(body)
+      },
+    },
+    {
+      method: "PUT",
+      path: "/api/push/settings",
+      handler: async ({ request }) => {
+        const { threadEnd } = parseBody(settingsBody, await readBody(request))
+        await setThreadEndPush(deps.db, threadEnd, new Date())
+        const body: PushSettingsResponse = { threadEnd }
         return json(body)
       },
     },

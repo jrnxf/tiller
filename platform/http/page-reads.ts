@@ -73,6 +73,8 @@ const machinesReads = ["/api/machine", "/v1/runners/access", "/v1/runners"]
 // page at `?settings=<section>` (settings dialog spec 5.1). The other
 // sections read nothing past the shell.
 const settingsSectionReads: Record<string, readonly string[]> = {
+  // The switch "Push when a thread ends".
+  notifications: ["/api/push/settings"],
   machines: machinesReads,
   // The image of each repository (repositoryImagesQuery of
   // web/src/api/queries.ts) and the marks of the host.

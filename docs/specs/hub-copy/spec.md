@@ -317,17 +317,27 @@ The hub pushes for runner threads with the Web Push of today. The push of host r
 | `needsYou` became true: an approval | Title, then "Wants to <tool summary>", or "Wants approval" when the name does not have the shape of a tool name | "Push to the phone" |
 | `needsYou` became true: a question | Title, then "Asks a question" | "Push to the phone" |
 | `needsYou` became true with the state `failed` and no open card newer than the last result: a failed turn (a cut turn with no session to resume counts as one), or a host stop, also one that a failed restart check made (a failed turn or a host stop pushes even when a card from before the last result is still open). A cut turn that waits and a limit stop do not fail the turn, and a failed check that no agent fixes does not set `needsYou`, so none of the three pushes. They wait on thread-protocol issue 11. A provider that is gone sends no push: the summary carries its `reason`, and the lists show the failed state | Title, then "Failed" | "Push to the phone" |
-| A turn ended with `result` and no card waits. A quiet run of an automation sends no push (automations spec 5.7). Not sent yet: no switch is stored, and `threadEnd` in `platform/notify/thread-push.ts` is always false | Title, then "Done" | "Push when a thread ends" |
+| A turn ended with `result` and no card waits. Not for a child thread, a quiet run of an automation (automations spec 5.7), a turn that the owner stopped, or an end that the owner saw. None while a subagent or a child thread still runs (see "The end of a thread" below) | Title, then "Done" | "Push when a thread ends": off by default |
 | A waiting command was refused | Title, then "The Mac refused your message" | "Push to the phone" |
 
 - The service sends its own pushes for automations: a reminder, a missed run, and a run that still waits on the owner after each 24h (automations spec 5.3, 5.6 and 5.9).
 - One push for each fact: the key is the thread id and the `seq` of the entry that made it. A failed restart check writes one `restart.failed` entry. When it is the newest entry that is not a `thread.update` or a `reminder`, it is the fact, with the key `entry:<log id>:<seq>`. The age rule of a stop holds for it too. A later failed start writes no second one, so it sends no second push. Any other host stop writes no entry, and neither does a restart check whose write failed, so its key is `stop:<log id>:<seq>:<stateSince>`, with the `seq` of the newest entry that is not a `thread.update` or a `reminder`, and the `stateSince` part when the source sends it. A rename or a model change on a stopped host writes a `thread.update`. Neither that nor a `reminder` is a new fact. The age of a stop is from `stateSince` when the source sends it. A stop pushes only when the thread had an entry in the last 24h (a `restart.failed` entry does not count: it leaves `lastAt`): a runner start marks each thread failed when its provider is gone or its restart check fails.
 - The hub sends no push while an app streams that thread on the hub. The owner is looking at it.
 - The URL opens the thread: `/threads/:thread`.
-- The settings are the two switches of today (desktop shell spec section 5.14, Notifications).
+- The settings are the two switches of the Notifications section (desktop shell spec section 5.14). "Push notifications" is of one device: the row of the device in `push_subscriptions`. "Push when a thread ends" is of the hub, for each device: `push_settings.thread_end_since`, through `GET` and `PUT /api/push/settings`. The hub reads it at each end, so a change applies at once.
 - The push of a new pairing stays with the sign-in spec.
 - No push for an entry older than 24h on the clock of the hub, the TTL of a push. A Mac with a long history that joins the hub sends no push for its old cards.
 - The key of an entry fact holds the log id too (`entry:<log id>:<seq>`): a log that the runner builds again starts its `seq` at 1, and its facts are new.
+
+**The end of a thread.** "Done" tells the owner that the work they gave is over ([issue 23](issues/23-push-when-a-thread-ends.md)):
+
+- The switch holds the time that it went on. A thread that ended before then sends no push.
+- A child thread sends none: it reports to its parent. The parent sends none while a child has a turn, or while a subagent runs in the background (a task of the kind `agent`), because the end of either one starts a turn of the parent, and that turn sends "Done". The hub claims the first end, so it does not go in the moment between the two. A shell in the background holds nothing back: a dev server never ends.
+- A queued message starts in the same write as the end of the turn before it, so the thread is never idle between them, and only the last turn sends "Done". With new runs paused, the thread rests until the owner acts, so each end sends one.
+- An archived thread sends none. The hub claims the end, so it does not go when the thread leaves the archive.
+- An end at or under the seen mark sends none. So a Mac that was away and connects again sends no "Done" for what the owner read on it.
+- A snooze is a mark of one device, and a new turn ends it, so the hub looks at no snooze.
+- A runner that sends no `lastResult` gets no "Done": the hub cannot tell a quiet or a stopped turn from it.
 
 **The Mac.** The Mac app shows its own alerts from the list stream while it runs (desktop shell spec section 5.18). With a hub, that list holds the copies of the other runners too, so the Mac alerts for a thread of another Mac. With the app quit, the Mac gets no alert, unless the owner turned on push in the web app in Safari on the Mac, which is one more Web Push device. A native push to the Mac app needs a signed app. It waits for the final name (decision 0014, item 7). Whether Safari on macOS takes Web Push from an installed web app is not checked yet.
 

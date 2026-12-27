@@ -604,6 +604,33 @@ export async function readPushEntries(
 }
 
 /**
+ * True while a child thread of `thread` has a turn. The runner tells the
+ * parent when it ends, and that starts a turn of the parent. A child lives
+ * on the runner of its parent, so the read takes the index of the runner.
+ */
+export async function hasLiveChild(
+  db: Db,
+  runner: string,
+  thread: string,
+): Promise<boolean> {
+  const rows = await run(
+    db.orm
+      .select({ thread: threadCopies.threadId })
+      .from(threadCopies)
+      .where(
+        and(
+          eq(threadCopies.runnerId, runner),
+          isNull(threadCopies.goneAt),
+          eq(sql`${threadCopies.summary}->>'parent'`, thread),
+          isNotNull(sql`${threadCopies.summary}->>'turn'`),
+        ),
+      )
+      .limit(1),
+  )
+  return rows.length > 0
+}
+
+/**
  * The `seq` of the newest entry of a copy that is not a `thread.update` or
  * the line of a reminder, or null for none. It keys a host stop (spec 5.11): a rename or a model
  * change on a stopped host writes a `thread.update`, which is no new fact.
