@@ -1,5 +1,7 @@
 # Spec: the interactive session
 
+Removed with the agents in code (decision [0022](../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built, but for the live check. The conversation view is in PR 142 and the browser specs are in PR 147. The live check of section 14 (one whole conversation on the host by hand) left no record in this repository, so it counts as not done. Merged before them: the follow-up run (PR 118), Send now (115), attachments (117), model and effort (110), the skill list (111), the thread primitives (114), the PR update (133), the sandbox state events (129), the composer (135) and the composer menus (122). Four fixes came after them (128, 136, 137 and 141). The docs of the owner (`docs/agents.md`) and of the host (`docs/host.md`) describe the build. The spikes of 2026-12-05 answered the SDK questions (3.1). The owner answered the four questions of section 2.2 on 2026-12-05, and the text follows the answers.
 Date: 2026-12-05.
 

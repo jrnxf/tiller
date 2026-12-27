@@ -1,5 +1,7 @@
 # Spec: the model pick
 
+Removed with the agents in code (decision [0022](../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built. The router, the definition, the start route, the ticket pick, the step-up, the tickets trigger for any repository and the report are in PR 184. The web part (the start form, the approval card and the retry) is in PR 191. PR 227 gave the router room to answer after a text reply. The builder agent task lives in a private project and is not checked here.
 Date: 2026-12-07.
 

@@ -1,5 +1,7 @@
 # Blocked attempts
 
+Removed with the agents in code (decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 ## Goal
 
 Record each time the sandbox or the policy blocks an agent run. Show, across all runs, what blocks agents most. Then fix the top causes, for example a tool that the sandbox image lacks.

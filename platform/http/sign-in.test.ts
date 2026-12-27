@@ -25,7 +25,6 @@ import { signIn, type SignedIn } from "@/tests/support/sign-in"
 import type { ApiError } from "./api-types"
 
 const runsToken = "fedcba9876543210".repeat(4)
-const ticketsToken = "0123456789abcdef".repeat(4)
 
 let postgres: TestPostgres
 let db: Db
@@ -48,7 +47,6 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
     RUNS_API_TOKEN: runsToken,
-    TICKETS_API_TOKEN: ticketsToken,
   })
   const whoami = ({ credentialId }: { credentialId: string | null }) =>
     json({ credentialId })
@@ -60,13 +58,6 @@ beforeAll(async () => {
     routes: [
       { method: "GET", path: "/api/test/whoami", handler: whoami },
       { method: "POST", path: "/api/test/whoami", handler: whoami },
-      // No route of the service takes the ticket token now.
-      {
-        method: "GET",
-        path: "/api/test/tickets",
-        acceptsTicketToken: true,
-        handler: whoami,
-      },
       // A runner path, as the line path of a later issue.
       {
         method: "GET",
@@ -237,20 +228,13 @@ test("a request from loopback needs no credential", async () => {
     expect(await response.json()).toEqual({ credentialId: device.id })
   }
 
-  // The tokens of today work on their marked routes only, and a handler gets
-  // no credential id for them.
+  // The runs token works on its marked routes only.
   const runs = await send("GET", "/api/reminders", {
     authorization: `Bearer ${runsToken}`,
   })
   expect(runs.status).toBe(200)
-  const lists = await send("GET", "/api/test/tickets", {
-    authorization: `Bearer ${ticketsToken}`,
-  })
-  expect(lists.status).toBe(200)
-  for (const token of [runsToken, ticketsToken]) {
-    const response = await read({ authorization: `Bearer ${token}` })
-    expect(response.status).toBe(403)
-  }
+  const response = await read({ authorization: `Bearer ${runsToken}` })
+  expect(response.status).toBe(403)
 })
 
 test("a runner credential reads the thread list", async () => {

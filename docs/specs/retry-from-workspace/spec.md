@@ -1,5 +1,7 @@
 # Spec: retry a ticket from its workspace
 
+Removed with the agents in code (decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built in part. The owner accepted the recommendations of section 6 on 2026-12-13. Each issue file names its pull request (PRs 305, 306, 339 and 425). Issue 02 lists what is left.
 Date: 2026-12-12. Updated 2026-12-13.
 

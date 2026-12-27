@@ -37,6 +37,8 @@ const runtimeFiles = [
   "web/dist/index.html",
   "platform/db/migrations/0001_init.sql",
   "scripts/fake-service.ts",
+  // The install of docs/host.md copies it to the env file.
+  ".env.example",
   "dist/types/chat/protocol/index.d.ts",
 ]
 

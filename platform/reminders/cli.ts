@@ -202,7 +202,7 @@ export async function runRemindersCommand(
 
   // Since the sign-in, the service proves each request, from loopback too
   // (sign-in spec 5.13). So a command with no token calls nothing.
-  const token = deps.token ?? hostToken(process.env, "RUNS_API_TOKEN")
+  const token = deps.token ?? hostToken(process.env)
   if (token === undefined) {
     deps.err(missingRunsToken)
     return 1

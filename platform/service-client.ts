@@ -38,9 +38,9 @@ function isApiError(value: unknown): value is ApiError {
 
 /**
  * A client of the service at `origin`, such as http://127.0.0.1:3000. With
- * `token`, each request carries it as a bearer token: the runs token, or the
- * ticket token for a route that takes only it (platform/http/guards.ts).
- * Since the sign-in, each command sends one, from loopback too.
+ * `token`, each request carries it as a bearer token: the runs token
+ * (platform/http/guards.ts). Since the sign-in, each command sends one, from
+ * loopback too.
  */
 export function createClient(origin: string, token?: string): ServiceClient {
   // Another program can answer at the address, such as a web app on the
