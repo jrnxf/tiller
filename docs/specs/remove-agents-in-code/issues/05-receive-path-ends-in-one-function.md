@@ -1,6 +1,6 @@
 # The receive path ends in one function, and the reminder task loses its imports
 
-Status: built in PR NNNN.
+Status: built in PR 1128.
 
 Changed from the plan:
 
