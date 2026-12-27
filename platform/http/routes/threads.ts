@@ -5,6 +5,9 @@
 
 import {
   type ArchivedFilter,
+  COMMANDS_HEADER,
+  COMMANDS_ON_CHANGE,
+  commandsOnChange,
   type Entry,
   formatCursor,
   type LogCursor,
@@ -1273,7 +1276,7 @@ function copyRoutes(
    */
   async function sessionOf(
     row: CopyListRow,
-  ): Promise<{ text: string; key: string } | null> {
+  ): Promise<{ state: ThreadState; key: string } | null> {
     const { copy } = row
     if (copy.state === null) return null
     const last = await readLastEntry(db, copy.threadId, copy.seq)
@@ -1285,7 +1288,6 @@ function copyRoutes(
       copy: last,
       mailbox: [...mailbox],
     }
-    const text = sseText("session", { ...state, type: "session" })
     const key = JSON.stringify([
       copy.state,
       owner.name,
@@ -1294,22 +1296,34 @@ function copyRoutes(
       last,
       mailbox,
     ])
-    return { text, key }
+    return { state, key }
   }
 
   /**
    * The frames of `GET /v1/threads/:thread/events`: `clock`, the state, the
    * entries after the cursor (or the tail, or the whole log), `live`, then
    * each new entry, state, delta and snapshot. The stream ends when the
-   * copy goes, and at a quiet tick past its age.
+   * copy goes, and at a quiet tick past its age. `onChange`: the reader asked
+   * for the slash command list only when it changes (`COMMANDS_HEADER`).
    */
   async function* threadFrames(
     signal: AbortSignal,
     close: () => void,
-    start: { thread: string; cursor: LogCursor | null; tail: number | null },
+    start: {
+      thread: string
+      cursor: LogCursor | null
+      tail: number | null
+      onChange: boolean
+    },
   ): AsyncGenerator<string, void> {
     const endsAt = Date.now() + maxAgeMs()
     const { thread, tail } = start
+    const commands = start.onChange ? commandsOnChange() : null
+    const sessionText = (state: ThreadState) =>
+      sseText("session", {
+        ...(commands === null ? state : commands.next(state)),
+        type: "session",
+      })
     const wake = createWake()
     let written = true
     const queue = createLiveQueue()
@@ -1360,6 +1374,7 @@ function copyRoutes(
             if (dropped || (cursor !== null && cursor.log !== copy.logId)) {
               yield resetText()
               session = null
+              commands?.forget()
             }
             sent = 0
             if (cursor !== null && cursor.log === copy.logId) {
@@ -1381,7 +1396,7 @@ function copyRoutes(
           // Before the entries in the replay, as a runner sends it.
           if (changed && !live) {
             session = state.key
-            yield state.text
+            yield sessionText(state.state)
           }
           while (position < copy.seq) {
             const page = await readEntryPage(db, thread, position + 1, copy.seq)
@@ -1395,7 +1410,7 @@ function copyRoutes(
           }
           if (changed && live) {
             session = state.key
-            yield state.text
+            yield sessionText(state.state)
           }
           if (!live) {
             yield liveText()
@@ -1641,6 +1656,9 @@ function copyRoutes(
             thread,
             cursor,
             tail,
+            onChange:
+              context.request.headers.get(COMMANDS_HEADER) ===
+              COMMANDS_ON_CHANGE,
           }),
         )
       },

@@ -3,6 +3,7 @@
 // in a real Postgres (hub copy spec 5.2 to 5.6, sign-in spec 5.8).
 
 import {
+  HUB_FEATURES,
   type Entry,
   type Log,
   type ThreadSummary,
@@ -286,6 +287,7 @@ test("the welcome does not name the hub", async () => {
     type: "welcome",
     version: 2,
     hub: id,
+    features: Object.values(HUB_FEATURES),
   })
   runner.close()
 })
@@ -611,6 +613,65 @@ test("a state seq too large for the hub closes the line", async () => {
   await runner.next("pong")
   expect(await stateSeqRow(id)).toBe(2)
   expect(line.isOpen("mac-state-huge")).toBe(true)
+  runner.close()
+})
+
+// Bug: the hub stores a state with no slash commands, because it dropped its
+// copy after the runner sent the list. The slash menu of the phone is then
+// empty until the list changes.
+test("the hub stores a state without its slash commands", async () => {
+  const credential = await signIn(db, { runner: "mac-commands" })
+  const thread = threadOf("mac-commands", 1, 2)
+  const { id, seq } = thread.summary
+  const runner = await connectFakeRunner(url, {
+    authorization: credential.authorization,
+    hello: hello("mac-commands"),
+    threads: [thread],
+  })
+  await runner.next("ack", (ack) => ack.seq === seq)
+  const info = {
+    can: { send: false, cancel: false, approvals: false, attachments: false },
+    options: [],
+    queued: [],
+  }
+  const stored = async () => {
+    const rows = await db.query<{ state: unknown }>(
+      "SELECT state FROM thread_copies WHERE thread_id = $1",
+      [id],
+    )
+    return rows[0]?.state ?? null
+  }
+  /** Sends a state, and waits until the hub read it. */
+  const state = async (fields: Record<string, unknown>) => {
+    const pongs = () => runner.received.filter((each) => each.type === "pong")
+    const before = pongs().length
+    runner.send({
+      type: "state",
+      thread: id,
+      seq,
+      state: { ...info, ...fields },
+    })
+    runner.send({ type: "ping" })
+    await runner.next("pong", () => pongs().length > before)
+  }
+  const wants = () =>
+    runner.received.filter((each) => each.type === "want" && each.seq === 0)
+  const asked = wants().length
+
+  await state({ state: "running", commandsKept: true })
+  expect(await stored()).toBeNull()
+  expect(wants()).toHaveLength(asked + 1)
+
+  const commands = [{ name: "plan", description: "Plan.", source: "agent" }]
+  await state({ state: "running", commands })
+  await state({ state: "idle", commandsKept: true })
+  expect(await stored()).toEqual({ ...info, state: "idle", commands })
+
+  // An empty list is a list: it takes the last one away.
+  await state({ state: "idle", commands: [] })
+  await state({ state: "running", commandsKept: true })
+  expect(await stored()).toEqual({ ...info, state: "running", commands: [] })
+  expect(wants()).toHaveLength(asked + 1)
   runner.close()
 })
 
