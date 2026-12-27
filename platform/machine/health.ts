@@ -14,8 +14,8 @@ import {
   insertMachineSample,
   listMachineSamples,
   readDatabase,
-  readRunCounts,
   type MachineSampleRow,
+  type RunCounts,
 } from "../db/machine"
 import { readDisk } from "../disk"
 
@@ -26,7 +26,6 @@ import type {
   ApiSandboxes,
   MachineResponse,
 } from "../http/api-types"
-import type { SandboxStorage } from "../sandbox"
 
 export const SAMPLE_INTERVAL_MS = 5 * 60_000
 export const SAMPLE_WINDOW_MS = 24 * 60 * 60_000
@@ -84,6 +83,8 @@ export type MachineDeps = {
   liveRunLimit: number
   /** The version of the service, or null when it is not known. */
   version: string | null
+  /** The counts of the runs. With none, each count is 0. */
+  runCounts?: () => Promise<RunCounts>
   /** The sandboxes of the runs. With none, the answer has no sandbox part. */
   sandboxes?: SandboxDeps
   /**
@@ -94,6 +95,8 @@ export type MachineDeps = {
   readings?: HostReadings
   now?: () => Date
 }
+
+const noRuns: RunCounts = { running: 0, queued: 0, oldestQueuedMs: null }
 
 export type SandboxDeps = {
   /** `config.sandbox.memoryTotalMb`. */
@@ -107,7 +110,7 @@ export type SandboxDeps = {
   /** The sandboxes that run now. */
   live: () => { runId: string; memoryMb: number }[]
   /** The disk of the container storage. It may throw. */
-  storage: () => Promise<SandboxStorage>
+  storage: () => Promise<ApiSandboxes["disk"]>
 }
 
 /**
@@ -172,12 +175,12 @@ export async function readMachine(deps: MachineDeps): Promise<MachineResponse> {
   ])
 
   let postgres: MachineResponse["postgres"]
-  let runs = { running: 0, queued: 0, oldestQueuedMs: null as number | null }
+  let runs = noRuns
   let samples: ApiMachineSample[] = []
   try {
     const [database, counts, rows] = await Promise.all([
       readDatabase(deps.db),
-      readRunCounts(deps.db),
+      deps.runCounts?.() ?? noRuns,
       listMachineSamples(deps.db, new Date(now.getTime() - SAMPLE_WINDOW_MS)),
     ])
     postgres = { up: true, ...database }
@@ -233,7 +236,7 @@ export async function takeSample(deps: MachineDeps): Promise<void> {
     readings.disk(deps.dataDir),
     readings.freeMemoryBytes(),
     readDatabase(deps.db).catch(() => null),
-    readRunCounts(deps.db),
+    deps.runCounts?.() ?? noRuns,
   ])
   await insertMachineSample(deps.db, {
     at: now,

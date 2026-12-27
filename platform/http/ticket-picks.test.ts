@@ -15,6 +15,7 @@ import { createFakeRunner } from "../runtime/fake-runner"
 import { dispatchTickets, type DispatchDeps } from "../tickets/dispatch"
 import { fakeGraphQL } from "../tickets/fake-github"
 import { createGitHubTicketReader } from "../tickets/github"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import {
@@ -82,20 +83,28 @@ beforeAll(async () => {
   server = startServer({
     config,
     deps: {
-      registry,
       db,
-      executor,
-      ticketReader: reader,
-      // The router picks Sonnet for ticket 3 and Haiku for the others.
-      pickModel: createModelPicker({
+      engine: engineRoutes({
+        config,
+        registry,
         db,
-        call: async ({ prompt }) => ({
-          output: prompt.includes("Ticket 3")
-            ? { model: "claude-sonnet-5-5", effort: "medium", reason: "Hard." }
-            : { model: "claude-haiku-5-5", effort: "low", reason: "Small." },
-          usd: 0.001,
-          inputTokens: 900,
-          outputTokens: 40,
+        executor,
+        ticketReader: reader,
+        // The router picks Sonnet for ticket 3 and Haiku for the others.
+        pickModel: createModelPicker({
+          db,
+          call: async ({ prompt }) => ({
+            output: prompt.includes("Ticket 3")
+              ? {
+                  model: "claude-sonnet-5-5",
+                  effort: "medium",
+                  reason: "Hard.",
+                }
+              : { model: "claude-haiku-5-5", effort: "low", reason: "Small." },
+            usd: 0.001,
+            inputTokens: 900,
+            outputTokens: 40,
+          }),
         }),
       }),
     },

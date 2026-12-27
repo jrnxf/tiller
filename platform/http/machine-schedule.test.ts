@@ -5,6 +5,7 @@ import { createDb, type Db } from "../db/pool"
 import { takeSample } from "../machine/health"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import { defineAgent, manual, schedule, type Agent } from "@/platform/define"
@@ -88,7 +89,11 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor, version: "9.9.9" },
+    deps: {
+      db,
+      version: "9.9.9",
+      engine: engineRoutes({ config, registry, db, executor }),
+    },
     staticDir: "/nonexistent",
     port: 0,
   })

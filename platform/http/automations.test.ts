@@ -18,6 +18,7 @@ import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import { loadRegistry } from "@/platform/registry"
@@ -55,7 +56,11 @@ beforeAll(async () => {
     runner: createFakeRunner({ recordings: "text" }),
     liveRunLimit: config.liveRunLimit,
   })
-  server = startServer({ config, deps: { registry, db, executor }, port: 0 })
+  server = startServer({
+    config,
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
+    port: 0,
+  })
   for (const runner of ["mac-a", "mac-b"]) {
     await db.query(
       "INSERT INTO hub_runners (id, name, version) VALUES ($1, 'Mac', $2)",

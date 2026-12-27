@@ -1,6 +1,7 @@
 import { ACCESS_REFUSAL } from "@jrnxf/tiller/chat/protocol"
 import { describe, expect, test } from "bun:test"
 
+import { engineRoutes } from "./engine-routes"
 import {
   checkRequest,
   guardPolicy,
@@ -164,10 +165,18 @@ describe("the caller rule and the runs token", () => {
   })
   const policy = guardPolicy(config, 3000)
   const routes = defaultRoutes(
-    { registry: {} as never, db: {} as never, executor: {} as never },
+    {
+      db: {} as never,
+      // No handler runs here.
+      engine: engineRoutes({
+        config,
+        registry: {} as never,
+        db: {} as never,
+        executor: { subscribeAll: () => () => undefined } as never,
+      }),
+    },
     config,
-    // No handler runs here.
-    { liveBuffer: undefined as never, keepaliveMs: 1 },
+    { keepaliveMs: 1 },
   )
   const id = "00000000-0000-4000-8000-000000000000"
 

@@ -27,6 +27,7 @@ import { isOverBudget } from "./budget/enforce"
 import { loadConfig, type Env } from "./config"
 import { createCanceller } from "./controls/cancel"
 import { readAutomationLimits } from "./db/automation-settings"
+import { readRunCounts } from "./db/machine"
 import { migrate } from "./db/migrate"
 import { createDb, ping, type Db } from "./db/pool"
 import { listProfileHashesInUse } from "./db/profile-images"
@@ -36,6 +37,7 @@ import {
 } from "./db/ticket-changes"
 import { createGitHubGraphQL } from "./github/app"
 import { createGitHubClient } from "./github/app"
+import { engineRoutes } from "./http/engine-routes"
 import { handoffOf } from "./http/routes/run-extras"
 import { startServer, type HttpServer } from "./http/server"
 import {
@@ -495,6 +497,7 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       db,
       dataDir: config.dataDir,
       liveRunLimit: config.liveRunLimit,
+      runCounts: () => readRunCounts(db),
       version,
       log,
     })
@@ -520,28 +523,34 @@ export async function startService(options: ServiceOptions): Promise<Service> {
     server = startServer({
       config,
       deps: {
-        registry,
         db,
         line,
-        executor,
-        sandbox,
         version,
         relay: () => relay?.state() ?? relayOff,
         log,
-        ticketReader,
-        closesSpecs: tickets?.specs !== undefined,
-        pickModel,
-        titles,
         channel,
-        watchers,
-        attachments,
         hubFiles,
-        skills,
-        credentialHealth,
-        profiles: profileHeads,
-        profileImages,
-        ...(github === undefined ? {} : { github }),
         ...(markLookup === undefined ? {} : { markLookup }),
+        engine: engineRoutes({
+          config,
+          registry,
+          db,
+          executor,
+          sandbox,
+          log,
+          ticketReader,
+          closesSpecs: tickets?.specs !== undefined,
+          pickModel,
+          titles,
+          channel,
+          watchers,
+          attachments,
+          skills,
+          credentialHealth,
+          profiles: profileHeads,
+          profileImages,
+          ...(github === undefined ? {} : { github }),
+        }),
       },
       staticDir: options.staticDir,
     })

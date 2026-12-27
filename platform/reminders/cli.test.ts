@@ -4,6 +4,7 @@ import { runMigrations } from "graphile-worker"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { getReminder, reminderJobKey } from "../db/reminders"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
@@ -48,17 +49,17 @@ beforeAll(async () => {
     log: () => undefined,
     runner: createFakeRunner({ recordings: () => ({ start: "echo-read" }) }),
   })
+  const config = loadConfig({
+    DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
+    PUBLIC_ORIGIN: "https://tiller.example.com",
+    RUNS_API_TOKEN: runsToken,
+  })
   server = startServer({
-    config: loadConfig({
-      DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
-      PUBLIC_ORIGIN: "https://tiller.example.com",
-      RUNS_API_TOKEN: runsToken,
-    }),
+    config,
     deps: {
-      registry,
       db,
-      executor,
       channel: { name: "test", send: async () => undefined },
+      engine: engineRoutes({ config, registry, db, executor }),
     },
     staticDir: "/nonexistent",
     port: 0,

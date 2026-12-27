@@ -13,6 +13,7 @@ import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { SESSION_COOKIE } from "./guards"
 import { json } from "./router"
 import { startServer, type HttpServer } from "./server"
@@ -67,7 +68,7 @@ beforeAll(async () => {
     json({ credentialId })
   server = startServer({
     config,
-    deps: { registry, db, executor },
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
     staticDir: root,
     port: 0,
     routes: [

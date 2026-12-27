@@ -26,6 +26,7 @@ import { loadConfig } from "@/platform/config"
 import { migrate } from "@/platform/db/migrate"
 import { createDb, type Db } from "@/platform/db/pool"
 import { defineAgent, manual } from "@/platform/define"
+import { engineRoutes } from "@/platform/http/engine-routes"
 import { startServer, type HttpServer } from "@/platform/http/server"
 import { createExecutor, type Executor } from "@/platform/runs/executor"
 import { configDirVariable } from "@/platform/runtime/env"
@@ -157,7 +158,7 @@ test("a real rate_limit_event gives a plan window with a utilization value", asy
   })
   server = startServer({
     config,
-    deps: { registry, db, executor },
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
     staticDir: "/nonexistent",
     port: 0,
   })

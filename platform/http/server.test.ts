@@ -8,6 +8,7 @@ import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { json } from "./router"
 import { folderLabel } from "./routes/agents"
 import { startServer, type HttpServer } from "./server"
@@ -82,7 +83,7 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor },
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
     staticDir,
     port: 0,
     routes: [

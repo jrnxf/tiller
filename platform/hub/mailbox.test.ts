@@ -21,6 +21,7 @@ import { moveMailboxRows, readHeldCommand, readMailbox } from "../db/mailbox"
 import { migrate } from "../db/migrate"
 import { createDb, run, type Db } from "../db/pool"
 import { mailboxCommands, threadCopies } from "../db/schema"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
@@ -66,7 +67,11 @@ beforeAll(async () => {
   hub = createLineServer({ db, log: () => {} })
   server = startServer({
     config,
-    deps: { registry, db, executor, line: hub },
+    deps: {
+      db,
+      line: hub,
+      engine: engineRoutes({ config, registry, db, executor }),
+    },
     port: 0,
   })
   base = `http://127.0.0.1:${server.port}`
@@ -460,10 +465,9 @@ test("a command that the hub sent before its restart cannot be taken back", asyn
   const restarted = startServer({
     config,
     deps: {
-      registry,
       db,
-      executor,
       line: createLineServer({ db, log: () => {} }),
+      engine: engineRoutes({ config, registry, db, executor }),
     },
     port: 0,
   })

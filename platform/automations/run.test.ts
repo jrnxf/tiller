@@ -30,6 +30,7 @@ import {
 import { readMailbox } from "../db/mailbox"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import {
   connectFakeRunner,
@@ -83,7 +84,11 @@ beforeAll(async () => {
   hub = createLineServer({ db, log: () => {} })
   server = startServer({
     config,
-    deps: { registry, db, executor, line: hub },
+    deps: {
+      db,
+      line: hub,
+      engine: engineRoutes({ config, registry, db, executor }),
+    },
     port: 0,
   })
   url = `ws://127.0.0.1:${server.port}${LINE_PATH}`

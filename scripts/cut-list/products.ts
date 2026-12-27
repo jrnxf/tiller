@@ -106,6 +106,8 @@ export const GOES: readonly string[] = [
   "platform/db/usage.ts",
   "platform/db/workspaces.ts",
   // The routes.
+  "platform/http/engine-page-reads.ts",
+  "platform/http/engine-routes.ts",
   "platform/http/run-session.ts",
   "platform/http/tool-output.ts",
   "platform/http/routes/agents.ts",
@@ -117,6 +119,7 @@ export const GOES: readonly string[] = [
   "platform/http/routes/outcomes.ts",
   "platform/http/routes/repositories.ts",
   "platform/http/routes/run-attachments.ts",
+  "platform/http/routes/run-events.ts",
   "platform/http/routes/run-extras.ts",
   "platform/http/routes/run-threads.ts",
   "platform/http/routes/runs.ts",

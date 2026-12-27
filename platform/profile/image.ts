@@ -27,6 +27,7 @@ import { type ExpectedImage, imageMismatch } from "../sandbox/image-fit"
 import { INSTANCE_LABEL } from "../sandbox/types"
 import { containerfileProblems } from "./containerfile"
 
+import type { ApiProfileImage } from "../http/api-types"
 import type { ImageLabels } from "../sandbox/types"
 
 /** The repository of each profile image, as Podman lists it. */
@@ -209,16 +210,11 @@ export type EnsureOptions = {
   onBuild?: () => void
 }
 
-export type ProfileImageState =
-  | { state: "none" }
-  | { state: "building" }
-  | { state: "ready"; createdAt: string }
-
 export type ProfileImages = {
   /** A read only. Never starts or waits for a build. */
   states(
     profiles: readonly ProfileImageSource[],
-  ): Promise<Record<string, ProfileImageState>>
+  ): Promise<Record<string, ApiProfileImage>>
   /**
    * The image of a profile: the base when it has no image file, else its
    * tag, built when it is missing. Two calls for one tag share one build.
@@ -314,7 +310,7 @@ export function createProfileImages(deps: ProfileImageDeps): ProfileImages {
 
   return {
     async states(profiles) {
-      const states: Record<string, ProfileImageState> = {}
+      const states: Record<string, ApiProfileImage> = {}
       const custom = profiles.filter(
         (profile) => profile.containerfile !== null,
       )

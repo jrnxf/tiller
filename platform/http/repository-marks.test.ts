@@ -16,6 +16,7 @@ import { profileHash } from "../profile/load"
 import { createMarkLookup } from "../repo/marks"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import {
@@ -116,7 +117,10 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor, profileImages },
+    deps: {
+      db,
+      engine: engineRoutes({ config, registry, db, executor, profileImages }),
+    },
     staticDir: "/nonexistent",
     port: 0,
     hostname: "127.0.0.1",

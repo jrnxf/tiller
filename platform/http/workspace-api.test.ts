@@ -16,6 +16,7 @@ import {
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
 import { createFakeSandbox, sandboxName } from "../sandbox"
+import { engineRoutes } from "./engine-routes"
 import { createRunExtras } from "./routes/run-extras"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
@@ -143,7 +144,10 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor, sandbox },
+    deps: {
+      db,
+      engine: engineRoutes({ config, registry, db, executor, sandbox }),
+    },
     staticDir: "/nonexistent",
     port: 0,
   })

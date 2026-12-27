@@ -68,6 +68,7 @@ import {
   insertTicketList,
   syncBlockerCards,
 } from "../platform/db/tickets"
+import { engineRoutes } from "../platform/http/engine-routes"
 import { SESSION_COOKIE } from "../platform/http/guards"
 import { HttpError, json, type Route } from "../platform/http/router"
 import { startServer } from "../platform/http/server"
@@ -818,11 +819,15 @@ async function startApp(
       config,
       port,
       deps: {
-        registry,
         db,
-        executor: answered,
-        credentialHealth,
         markLookup,
+        engine: engineRoutes({
+          config,
+          registry,
+          db,
+          executor: answered,
+          credentialHealth,
+        }),
       },
       routes: [
         ...fakeCredentialRoutes(credentialHealth, credentials.refused),

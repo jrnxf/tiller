@@ -22,6 +22,7 @@ import { publishProfileChange } from "../profile/heads"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
 import { publishThreadChange } from "../threads/changes"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import { loadRegistry } from "@/platform/registry"
@@ -68,20 +69,24 @@ beforeAll(async () => {
   server = startServer({
     config,
     deps: {
-      registry,
       db,
-      executor,
       line: createLineServer({ db, log: () => {} }),
-      profiles: {
-        waiting: async () => {
-          if (profilesFail) throw new Error("The profile read failed.")
-          return waits
+      engine: engineRoutes({
+        config,
+        registry,
+        db,
+        executor,
+        profiles: {
+          waiting: async () => {
+            if (profilesFail) throw new Error("The profile read failed.")
+            return waits
+          },
+          view: unused,
+          approve: unused,
+          remove: unused,
+          seen: () => undefined,
         },
-        view: unused,
-        approve: unused,
-        remove: unused,
-        seen: () => undefined,
-      },
+      }),
     },
     port: 0,
   })
