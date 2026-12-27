@@ -188,7 +188,9 @@ function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
   return (
     <dl
       data-slot="approval-facts"
-      className="mt-1 grid grid-cols-[minmax(3.5rem,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-ui leading-5"
+      // A long label (`src/a.ts:42 · reply and resolve` of `pr.reply`) wraps
+      // at 40% of the width, so the text of a field keeps its room on a phone.
+      className="mt-1 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-ui leading-5"
     >
       {pr !== null && (
         <>
@@ -221,7 +223,9 @@ function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
       )}
       {fields.map((field, index) => (
         <React.Fragment key={`${index}:${field.label}`}>
-          <dt className="text-muted-foreground">{field.label}</dt>
+          <dt className="min-w-14 wrap-break-word text-muted-foreground">
+            {field.label}
+          </dt>
           <dd className="min-w-0 wrap-break-word whitespace-pre-wrap text-foreground">
             <ShownText
               text={field.value}

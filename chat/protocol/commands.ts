@@ -159,6 +159,32 @@ export const questionAnswerSchema = z.looseObject({
   ]),
 })
 
+/** The longest HPKE encapsulated key of a `secret.answer`, base64url. */
+export const SECRET_ENC_MAX = 200
+/** The longest sealed text of a `secret.answer`, base64url. */
+export const SECRET_SEALED_MAX = 48_000
+
+/**
+ * The answer of the owner to a secret card (secret prompt spec 5.3 and 5.4).
+ * The values are sealed in the app to the key of the request, so the
+ * command rows of the runner and of the hub hold no value in the clear.
+ */
+export const secretAnswerSchema = z.looseObject({
+  ...base,
+  type: z.literal("secret.answer"),
+  /** The `secret.request` event to answer. One that has closed refuses it. */
+  secret: z.string(),
+  answer: z.union([
+    z.literal("decline"),
+    z.looseObject({
+      /** The HPKE encapsulated key, base64url. */
+      enc: z.string().max(SECRET_ENC_MAX),
+      /** The sealed values, base64url. */
+      sealed: z.string().max(SECRET_SEALED_MAX),
+    }),
+  ]),
+})
+
 export const optionSetSchema = z.looseObject({
   ...base,
   type: z.literal("option.set"),
@@ -341,6 +367,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   gitPushSchema,
   prCreateSchema,
   reminderPostSchema,
+  secretAnswerSchema,
 ])
 
 /**
@@ -413,6 +440,15 @@ export const REFUSAL = {
    * or more than one label for a question with a single choice.
    */
   answerInvalid: "answer_invalid",
+  /** The secret card does not exist in the thread (secret prompt spec 5.3). */
+  secretUnknown: "secret_unknown",
+  /** The secret card has an answer, a decline or a cancel already. */
+  secretClosed: "secret_closed",
+  /**
+   * The sealed answer does not open with the key of the card, names a field
+   * that the card lacks, or lacks a required one. The card stays open.
+   */
+  secretInvalid: "secret_invalid",
   /**
    * The owner removed the runner of the thread from the hub (hub copy spec
    * 5.9). The hub refuses each command of the mailbox of that runner, and
@@ -593,6 +629,12 @@ export type ThreadView = {
    * it out, and refuses each `question.answer` as unknown.
    */
   questions?: ReadonlyMap<string, QuestionView>
+  /**
+   * Each secret card of the thread. "closed": it has an answer, or its turn
+   * ended, or the runner lost its key in a restart. A runner with no secret
+   * support leaves it out, and refuses each `secret.answer` as unknown.
+   */
+  secrets?: ReadonlyMap<string, "open" | "closed">
 }
 
 /**
@@ -655,6 +697,21 @@ export function refuseForState(
       if (wrong !== null) {
         return refuse(command, { code: REFUSAL.answerInvalid, message: wrong })
       }
+    }
+  }
+  if (command.type === "secret.answer") {
+    const secret = view.secrets?.get(command.secret)
+    if (secret === undefined) {
+      return refuse(command, {
+        code: REFUSAL.secretUnknown,
+        message: "The thread has no such secret card.",
+      })
+    }
+    if (secret !== "open") {
+      return refuse(command, {
+        code: REFUSAL.secretClosed,
+        message: "The card closed before the Mac got your answer.",
+      })
     }
   }
   if (command.type === "turn.cancel" && command.turn !== view.turn) {

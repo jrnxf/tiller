@@ -89,6 +89,26 @@ function log() {
       })
       return api
     },
+    secret: (turn: string, id: string) => {
+      add(turn, {
+        type: "secret.request",
+        id,
+        step: null,
+        toolUseId: `u-${id}`,
+        label: "GitHub token",
+        reason: "For gh api.",
+        fields: [
+          { name: "token", label: "Token", secret: true, optional: false },
+        ],
+        key: "a-public-key",
+        state: "pending",
+      })
+      return api
+    },
+    decline: (turn: string, id: string) => {
+      add(turn, { type: "secret.update", id, state: "declined", given: [] })
+      return api
+    },
     skip: (turn: string, id: string) => {
       add(turn, {
         type: "question.update",
@@ -209,6 +229,28 @@ describe("the restart rule", () => {
     })
     expect(plan.writes[0]?.events.slice(0, -1)).toEqual([
       { type: "question.update", id: "q1", state: "cancelled", answers: null },
+    ])
+  })
+
+  // Bug: after a restart the agent goes on alone past a secret card, or the
+  // card stays open, and its key died with the process, so no answer opens.
+  test("a thread that waits for a secret card closes it and waits after a restart", () => {
+    const entries = log()
+      .message("t1")
+      .runStart("t1")
+      .secret("t1", "s1")
+      .decline("t1", "s1")
+      .secret("t1", "s2").entries
+
+    const plan = restartRule(input(entries))
+
+    expect(plan.ran).toEqual({
+      kind: "wait",
+      turn: "t1",
+      reason: RESTART_SUBTYPE.approval,
+    })
+    expect(plan.writes[0]?.events.slice(0, -1)).toEqual([
+      { type: "secret.update", id: "s2", state: "cancelled", given: [] },
     ])
   })
 
