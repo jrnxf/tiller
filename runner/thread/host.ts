@@ -3171,7 +3171,21 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       keepReceipt(command, receipt)
       return receipt
     }
+    // halt() and the end of the turn run outside this lane: a host that
+    // closed, or a card that closed, while the answer opened takes no file.
+    const late = () => {
+      if (closed) throw new HostStopped(thread)
+      if (secret.state === "open") return null
+      const receipt = refused(command, {
+        code: REFUSAL.secretClosed,
+        message: "The card closed before the Mac got your answer.",
+      })
+      keepReceipt(command, receipt)
+      return receipt
+    }
     const values = await openAnswer(secret, command.answer)
+    const closedBefore = late()
+    if (closedBefore !== null) return closedBefore
     const own = options.secrets
     if (values === null || own === undefined) return invalid()
     let files: Record<string, string>
@@ -3183,6 +3197,19 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         error instanceof Error ? error.message : String(error),
       )
       return invalid()
+    }
+    if (closed || secret.state !== "open") {
+      // The files of the card went while this write ran.
+      await removeRequestSecrets(own.data, thread, secret.event.id).catch(
+        (error: unknown) => {
+          console.error(
+            `The secret files of a card of the thread ${thread} stay until the next start.`,
+            error instanceof Error ? error.message : String(error),
+          )
+        },
+      )
+      const closedDuring = late()
+      if (closedDuring !== null) return closedDuring
     }
     // Held before the entry: an agent that reads its file at once and
     // prints it gets the mark.

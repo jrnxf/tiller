@@ -11,7 +11,7 @@ import {
   type SecretRequestEvent,
   type SecretUpdateEvent,
 } from "@jrnxf/tiller/chat/protocol"
-import { afterEach, expect, spyOn, test } from "bun:test"
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -37,6 +37,7 @@ import { startToolServer, type ToolServer } from "../mcp/server"
 import { markableTempdir } from "../repositories/markable-temp"
 import { OUTSIDE } from "../tools/chat"
 import { threadTools, toolInstructions } from "../tools/index"
+import * as files from "./files"
 import { secretsRoot } from "./files"
 import { sealSecret, secretAad } from "./seal"
 import { makeSecretValues } from "./values"
@@ -569,4 +570,46 @@ test("a second start of the runner on the same folder keeps the files of the liv
     }),
   ).toThrow()
   expect(existsSync(join(live, "token"))).toBe(true)
+})
+
+// Bug: "a stop of the runner while an answer opens leaves its secret file on
+// disk until the next start". The host removed the files of the thread at
+// once, and the answer wrote its file after that.
+test("a stop of the runner between the open of an answer and its write leaves no file", async () => {
+  const real = { ...files }
+  const reached = Promise.withResolvers<void>()
+  const dropped = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  mock.module("./files", () => ({
+    ...real,
+    async writeSecretFiles(...args: Parameters<typeof real.writeSecretFiles>) {
+      reached.resolve()
+      await gate.promise
+      return real.writeSecretFiles(...args)
+    },
+    async removeThreadSecrets(
+      ...args: Parameters<typeof real.removeThreadSecrets>
+    ) {
+      await real.removeThreadSecrets(...args)
+      dropped.resolve()
+    },
+  }))
+  cleanups.push(() => {
+    mock.module("./files", () => real)
+  })
+  const s = setup(() => [ask(), { kind: "hold" }])
+  const thread = await startThread(s)
+  const card = await openCard(s, thread)
+
+  const answered = answer(s, thread, card, { token: newToken() }).catch(
+    () => null,
+  )
+  await reached.promise
+  const stopped = s.runner.stop()
+  await dropped.promise
+  gate.resolve()
+  await stopped
+  await answered
+
+  expect(everyFile(secretsRoot(s.data))).toEqual([])
 })
