@@ -19,6 +19,7 @@ import {
 
 import { shell } from "../lib/shell"
 import { ApiRequestError, createClient } from "./client"
+import { readHubClock } from "./hub-clock"
 import { keys } from "./keys"
 import { hubBase } from "./protocol-source"
 
@@ -32,7 +33,9 @@ export const NEEDS_HUB =
 const hub = createClient(async (path, init) => {
   const base = await hubBase()
   if (base === null) throw new Error(NO_HUB)
-  return fetch(`${base}${path}`, init)
+  const answer = await fetch(`${base}${path}`, init)
+  readHubClock(answer)
+  return answer
 })
 
 /**
@@ -50,6 +53,8 @@ export function actProblem(error: unknown): string {
 /** The stream of the hub tells of a change. The shell reads no stream. */
 const POLL_MS = shell === undefined ? false : 30_000
 const AWAY_POLL_MS = 10_000
+/** No frame tells of a new read of GitHub (event triggers spec 5.13). */
+const EVENT_POLL_MS = 60_000
 
 /**
  * The list of the hub, or null in a shell with no hub. `after`: see
@@ -96,7 +101,11 @@ export const automationQuery = (id: string) =>
         ? null
         : automationSchema.parse(await hub.get(one(id), signal)),
     refetchInterval: ({ state }) =>
-      state.status === "error" ? AWAY_POLL_MS : POLL_MS,
+      state.status === "error"
+        ? AWAY_POLL_MS
+        : POLL_MS === false && state.data?.trigger.kind === "event"
+          ? EVENT_POLL_MS
+          : POLL_MS,
   })
 
 /** The history of an automation, newest first, in the pages of the hub. */

@@ -2,14 +2,9 @@
 // event (event triggers spec 5.14). An event shows only the fields that it
 // uses, and what the poll of GitHub cannot do.
 import { RadioGroup } from "@base-ui/react/radio-group"
-import {
-  CircleDotIcon,
-  GitBranchIcon,
-  GitPullRequestIcon,
-  TagIcon,
-} from "lucide-react"
 import * as React from "react"
 
+import { EVENT_ICONS } from "../trigger-icon"
 import { FieldProblem, FormInput, PlainOption } from "./form-parts"
 import { useForm } from "./form-view"
 import { ScheduleControl } from "./schedule-control"
@@ -44,13 +39,6 @@ type EventRowId =
   | "event-check"
   | "event-from"
   | "event-mine"
-
-const ICONS: Record<EventForm["event"], React.ReactNode> = {
-  "pull_request.opened": <GitPullRequestIcon />,
-  "issue.opened": <CircleDotIcon />,
-  "label.added": <TagIcon />,
-  "check.failed": <GitBranchIcon />,
-}
 
 export function StartControl() {
   const { values, change } = useForm()
@@ -103,6 +91,7 @@ function EventControl() {
   const { event } = schedule
   const set = (next: Partial<EventForm>) =>
     change({ schedule: { ...schedule, event: { ...event, ...next } } })
+  const EventIcon = EVENT_ICONS[event.event]
   const name = runner === null ? null : names.runner(runner)
   /** The input that the problem is about, with the words under it. */
   const wrong = (at: EventInput) => problems.schedule?.at === at
@@ -241,7 +230,7 @@ function EventControl() {
           aria-hidden
           className="mt-0.5 shrink-0 text-muted-foreground [&_svg]:size-4"
         >
-          {ICONS[event.event]}
+          <EventIcon />
         </span>
         <div className="min-w-0 wrap-break-word">
           <p className="font-medium">{startWords(values)}</p>

@@ -13,7 +13,6 @@ import { Link } from "@tanstack/react-router"
 import {
   BellIcon,
   BellOffIcon,
-  CalendarClockIcon,
   ChevronDownIcon,
   PauseIcon,
   PencilIcon,
@@ -23,6 +22,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { ChecksRow } from "./github-state"
 import {
   Acts,
   FACTS,
@@ -37,15 +37,18 @@ import {
   Text,
 } from "./receipt-parts"
 import { useThreadAutomations } from "./thread-automations"
+import { triggerIcon } from "./trigger-icon"
 import {
   ageWords,
   factsOf,
   foldedWords,
   hasTimes,
   isCurrent,
+  isEvent,
   nextTimes,
   oldTimes,
   waitOf,
+  whenValue,
   whenWords,
   wordOf,
   zoneOf,
@@ -188,6 +191,7 @@ function Receipt({
           shown={deleted ? "deleted" : shown}
           name={shown.name}
           kind={shown.kind}
+          icon={shown.kind === "reminder" ? BellIcon : triggerIcon(shown)}
           loading={live.state === "loading"}
           onGo={() => automations.goTo(id)}
         />
@@ -392,7 +396,7 @@ function AutomationCard(card: CardProps) {
   return (
     <ReceiptFrame loading={loading}>
       <ReceiptHead
-        icon={shown.state === "paused" ? PauseIcon : CalendarClockIcon}
+        icon={shown.state === "paused" ? PauseIcon : triggerIcon(shown)}
         name={shown.name}
         repository={shown.place?.repository}
         label={repositoryLabel(shown.place ?? undefined)}
@@ -556,9 +560,15 @@ function Times({ card, waits }: { card: CardProps; waits: boolean }) {
   return (
     <>
       <ReceiptRow label="When" part="when">
-        <Text>{whenWords(shown)}</Text>
-        <Was value={old.when} />
+        <Text>{whenValue(whenWords(shown))}</Text>
+        <Was value={old.when === null ? null : whenValue(old.when)} />
       </ReceiptRow>
+      {isEvent(shown) && shown.runner !== null && (
+        <ChecksRow
+          shown={shown}
+          runner={automations.runnerName(shown.runner)}
+        />
+      )}
       {hasTimes(shown) && (
         <ReceiptRow
           label="Next"
@@ -676,16 +686,17 @@ function Folded({
   shown,
   name,
   kind,
+  icon: Icon,
   loading,
   onGo,
 }: {
   shown: ShownFields | "deleted"
   name: string
   kind: string
+  icon: LucideIcon
   loading: boolean
   onGo: () => void
 }) {
-  const Icon = kind === "reminder" ? BellIcon : CalendarClockIcon
   return (
     <div
       data-state="folded"

@@ -21,7 +21,16 @@ import {
   todayWords,
   waitingRun,
 } from "@/api/automation-view"
-import { ageWords, factValue, whenWords, zoneOf } from "@/api/receipt-view"
+import { paceWords, sleepWords } from "@/api/event-state"
+import {
+  ageWords,
+  factValue,
+  hasTimes,
+  isEvent,
+  whenValue,
+  whenWords,
+  zoneOf,
+} from "@/api/receipt-view"
 import { RepoMark } from "@/components/repo-mark"
 import {
   AlertDialog,
@@ -85,7 +94,7 @@ export function Sentence({ facts }: { facts: DetailFacts }) {
   const rule = (
     <>
       <b className="font-medium text-foreground">{whenWords(automation)}</b>,{" "}
-      {zoneWords(zoneOf(automation))},{" "}
+      {hasTimes(automation) && <>{zoneWords(zoneOf(automation))}, </>}
     </>
   )
   const named =
@@ -140,6 +149,8 @@ export function NextTimes({
   facts: DetailFacts
 }) {
   const { state } = automation
+  // The settings and the line above the history say how an event comes.
+  if (!hasTimes(automation)) return null
   const chips = nextChips(automation.next, zoneOf(automation), now)
   const line =
     state === "ended" ? (
@@ -202,6 +213,7 @@ export function SettingsList({ facts }: { facts: DetailFacts }) {
     thread !== null && threadTitle !== null ? (
       <ThreadLink id={thread} title={threadTitle} />
     ) : null
+  const from = value("from")
   const repository = repositoryLabel(place ?? undefined)
   // One thread for all runs. Its link shows, and the rule stands below it.
   const resultRule =
@@ -210,9 +222,20 @@ export function SettingsList({ facts }: { facts: DetailFacts }) {
       : "One thread, fresh session each run"
   return (
     <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-2 text-ui leading-5">
-      <Setting label="When" sub={zoneWords(zoneOf(automation))}>
-        {whenWords(automation)}
+      <Setting
+        label="When"
+        sub={hasTimes(automation) ? zoneWords(zoneOf(automation)) : undefined}
+      >
+        {whenValue(whenWords(automation))}
       </Setting>
+      {isEvent(automation) && (
+        <>
+          <Setting label="Checks" sub={sleepWords(runner)}>
+            {paceWords(automation, runner)}
+          </Setting>
+          {from !== null && <Setting label="From">{from}</Setting>}
+        </>
+      )}
       {kind === "reminder" ? (
         <Setting
           label="Where"

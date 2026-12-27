@@ -38,6 +38,7 @@ import { NEEDS_HUB } from "@/api/automations"
 import {
   ageWords,
   dateOf,
+  isEvent,
   nextTimes,
   ownZone,
   zoneOf,
@@ -62,6 +63,7 @@ import {
   type DetailFacts,
   type NoteProps,
 } from "@/components/automations/detail-settings"
+import { GitHubRead } from "@/components/automations/github-state"
 import {
   useAutomationDetail,
   type AutomationDetail,
@@ -293,6 +295,13 @@ function Detail({
       rows: starting && rows !== null ? [startingRow(reminder), ...rows] : rows,
       empty: emptyWords(automation, now),
       zone: zone === ownZone() ? null : zoneWords(zone),
+      ...(isEvent(automation) && {
+        status: <GitHubRead automation={automation} runner={detail.runner} />,
+      }),
+      // The rows of an event stay after a change to a time.
+      events:
+        isEvent(automation) ||
+        history.runs?.some(({ events }) => typeof events === "number") === true,
       more: history.more,
       loadingMore: history.loadingMore,
       error: history.error,
@@ -329,6 +338,9 @@ const startingRow = (reminder: boolean): HistoryRow => ({
   id: STARTING,
   state: "Starting",
   tone: "plain",
+  catchUp: false,
+  events: null,
+  passed: false,
   times: null,
   detail: reminder ? "The push is on its way." : "The run is on its way.",
   todo: null,
@@ -347,6 +359,9 @@ function emptyWords(automation: Automation, now: number): string {
   if (automation.deletedAt !== null) return none
   if (automation.state === "paused") {
     return `${none} None ${starts} while it is paused.`
+  }
+  if (isEvent(automation)) {
+    return `${none} The first one ${starts} with the next event.`
   }
   const next = nextTimes(automation.next, zoneOf(automation), now)
   return next === null
@@ -517,7 +532,9 @@ function Ask({
   const which =
     wait.by === "owner"
       ? "in the run that you started"
-      : `in the run of ${inSentence(pastTime(wait.dueAt, now, zone))}`
+      : typeof wait.eventWords === "string"
+        ? `in the run for ${wait.eventWords}`
+        : `in the run of ${inSentence(pastTime(wait.dueAt, now, zone))}`
   const next = nextTimes(automation.next, zone, now)
   const open =
     wait.thread === null ? null : (
@@ -562,7 +579,8 @@ function Ask({
         </p>
         <p className="mt-0.5 text-ui leading-5 text-pretty">
           Asked {age} ago, {which}. No new run starts while it waits
-          {next !== null && <>, so {inSentence(next.time)} is skipped too</>}.
+          {next !== null && <>, so {inSentence(next.time)} is skipped too</>}
+          {isEvent(automation) && ", and new events wait for the next one"}.
         </p>
       </div>
       {open}
