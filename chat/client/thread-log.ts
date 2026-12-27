@@ -53,6 +53,12 @@ export type ThreadLog = {
   /** The turn of each step, from its `step.start`. */
   stepTurn: ReadonlyMap<number, string>
   /**
+   * The live frames of the steps with no `step.start` yet, in order. The hub
+   * sends a live frame at once, and an entry only after its copy holds it,
+   * so the first words of a step can come before its start.
+   */
+  early: readonly EarlyFrame[]
+  /**
    * The state of the thread from its last `session` frame. The runner adds
    * the owner, the copy mark and the mailbox, which stay on the object.
    * Null until the first one.
@@ -72,12 +78,23 @@ export type ThreadLog = {
   earlier: number
 }
 
+/** A live frame of a step whose `step.start` has not come. */
+type EarlyFrame = { step: number; frame: RunStreamFrame }
+
+/**
+ * The most frames that wait for the start of their step. The start comes
+ * within a round trip of the line of the runner, so only a step whose start
+ * is before the tail of the log fills this. The oldest frame goes first.
+ */
+const EARLY_FRAMES = 1000
+
 export function initialThreadLog(): ThreadLog {
   return {
     cursor: null,
     entries: [],
     turns: new Map(),
     stepTurn: new Map(),
+    early: [],
     state: null,
     live: false,
     clockOffsetMs: 0,
@@ -139,7 +156,9 @@ function onStep(
   frame: RunStreamFrame,
 ): ThreadLog {
   const turn = log.stepTurn.get(step)
-  return turn === undefined ? log : onTurn(log, turn, frame)
+  if (turn !== undefined) return onTurn(log, turn, frame)
+  const early = [...log.early, { step, frame }].slice(-EARLY_FRAMES)
+  return { ...log, early }
 }
 
 /**
@@ -153,6 +172,7 @@ type Fold = {
   cursor: Cursor | null
   entries: ThreadEntry[] | null
   stepTurn: Map<number, string> | null
+  early: readonly EarlyFrame[]
   turns: Map<string, RunView> | null
 }
 
@@ -162,6 +182,7 @@ function foldOf(log: ThreadLog): Fold {
     cursor: log.cursor,
     entries: null,
     stepTurn: null,
+    early: log.early,
     turns: null,
   }
 }
@@ -173,6 +194,7 @@ function endFold(fold: Fold): ThreadLog {
     cursor: fold.cursor,
     entries: fold.entries ?? base.entries,
     stepTurn: fold.stepTurn ?? base.stepTurn,
+    early: fold.early,
     turns: fold.turns ?? base.turns,
   }
 }
@@ -209,11 +231,16 @@ function onEvent(
 function addRun(fold: Fold, entry: ThreadEntry): void {
   const { seq, at, turn, event } = entry
   if (turn === null || !isRunEvent(event)) return
+  let early: readonly EarlyFrame[] = []
   if (event.type === "step.start") {
     const step = num((event as Record<string, unknown>).step)
     if (step !== null) {
       fold.stepTurn ??= new Map(fold.base.stepTurn)
       fold.stepTurn.set(step, turn)
+      early = fold.early.filter((one) => one.step === step)
+      if (early.length > 0) {
+        fold.early = fold.early.filter((one) => one.step !== step)
+      }
     }
   }
   const turns = fold.turns ?? fold.base.turns
@@ -222,7 +249,8 @@ function addRun(fold: Fold, entry: ThreadEntry): void {
     clockOffsetMs: fold.base.clockOffsetMs,
   }
   const data = { ...event, seq, loggedAt: at ?? undefined } as StoredFrame
-  const view = reduceRunView(current, { event: event.type, id: seq, data })
+  let view = reduceRunView(current, { event: event.type, id: seq, data })
+  for (const { frame } of early) view = reduceRunView(view, frame)
   if (view === current && turns.has(turn)) return
   fold.turns ??= new Map(fold.base.turns)
   fold.turns.set(turn, view)
@@ -378,7 +406,10 @@ export function reduceThreadLog(
       const turns = new Map(
         [...log.turns].map(([id, view]) => [id, reduceRunView(view, clock)]),
       )
-      return { ...log, clockOffsetMs, turns }
+      // The clock is the first frame of each stream. The stream before it
+      // lost what came between the two, and the snapshot of this one holds
+      // the whole text, so the frames that wait go.
+      return { ...log, clockOffsetMs, turns, early: [] }
     }
     case "reset":
       return initialThreadLog()
