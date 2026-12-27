@@ -14,7 +14,7 @@ Status: built. Changed from the plan:
 - A retry of the owner is never quiet.
 - No migration.
 
-**The snooze stays through a quiet run.** Help Scout (by default), Productlane and Meetergo end a snooze when a new message comes. A quiet run brings no message. With the old rule, a watch of each hour ended each snooze within the hour. The summary has a new optional field, `newsSeq`: the last `seq` of a turn that moved the thread. A snooze ends only when it goes past the snooze, so an ask or a failure in the middle of a run still ends it, and a rename does not. The snooze also holds the state and the turn. A snooze of an older app has no such mark and follows the old rule.
+**The snooze stays through a quiet run.** Help Scout (by default), Productlane and Meetergo end a snooze when a new message comes. A quiet run brings no message. With the old rule, a watch of each hour ended each snooze within the hour. The summary has a new optional field, `newsSeq`: the last `seq` of a turn that moved the thread. A snooze ends only when it goes past the snooze, so an ask or a failure in the middle of a run still ends it, and a rename does not. The snooze also holds the state and the turn. A snooze of an older app has no such mark, so any news ends it.
 
 **An archived thread comes back, also for a quiet run.** Section 5.4 of the spec says so, and nobody knows at the start of a run whether it is quiet. It comes back to the place that it had before the archive, as read and with the word "Quiet". The Codex app archives a run with nothing to report. To archive the thread again after the run would follow it, but an archive stops the background tasks of the thread and removes its worktree. A pause of the automation keeps its thread away.
 

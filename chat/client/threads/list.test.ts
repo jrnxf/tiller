@@ -800,6 +800,7 @@ test("a quiet run ends the snooze of its thread", () => {
     true,
   )
   expect(snoozeEndedBy(snooze, renamed, true)).toBe(false)
+  expect(snoozeEndedBy({ until: NOW + HOUR, seq: 12 }, asks, false)).toBe(true)
 })
 
 // Bug: the line of a reminder looked like a new turn after a reconnect.

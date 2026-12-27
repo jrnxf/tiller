@@ -479,8 +479,9 @@ export const threadSummarySchema = z.looseObject({
   workSeq: z.number().int().nonnegative().optional(),
   /**
    * The last `seq` of a turn that moved the thread (`foldPlace`), or 0. A
-   * rename or a quiet run leaves it, so it tells a snooze of news. An older
-   * runner leaves it out.
+   * rename or a quiet run leaves it, so it tells a snooze of news. While the
+   * thread is `failed`, a failed restart counts too. An older runner leaves
+   * it out.
    */
   newsSeq: z.number().int().nonnegative().optional(),
   archived: z.boolean(),
@@ -583,7 +584,7 @@ export function matchesArchived(
  * its sessions by the last message, and the end of a background task does
  * not move one up. A thread that leaves the archive goes back to its place
  * (`foldPlace` keeps it): an automation takes its thread out before it knows
- * of any news.
+ * of any news. A mode that the agent changes is part of its turn.
  *
  * The entries of a quiet run need `foldPlace`.
  */
@@ -593,7 +594,9 @@ export function movesThread(event: {
   archived?: unknown
 }): boolean {
   if (event.type === "pr.link") return event.by !== "branch"
-  if (event.type === "thread.update") return event.archived !== false
+  if (event.type === "thread.update") {
+    return event.archived !== false && event.by !== "agent"
+  }
   return (
     event.type !== "restart.failed" &&
     event.type !== "task.stopped" &&

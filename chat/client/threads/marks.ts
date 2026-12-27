@@ -189,16 +189,15 @@ export function snoozeOf(summary: SnoozeInput, until: number): Snooze {
 
 /**
  * Whether a summary shows a new turn after a snooze, which ends it (spec
- * 5.17). A rename or a new model also moves the `seq` with no turn, so a
- * live frame ends a snooze only when it shows the thread running. A frame
- * of the catch-up after a reconnect ends it at any `seq` past the snooze:
- * the app may have missed the frame of the running turn, and sees the
- * thread wait again. The line of a reminder is no turn, so `workSeq` counts.
+ * 5.17). The `newsSeq` of the summary says so: a rename, a new model, a
+ * reminder and a quiet run of an automation leave it. An older runner sends
+ * none, so `workSeq` counts, which leaves out only a reminder.
  *
- * A quiet run of an automation is no news, so it leaves the snooze: the
- * `newsSeq` of the summary stands still. The first news of such a run can
- * come in a frame that is not `running`: another turn, or a thread that now
- * waits or failed.
+ * A live frame ends a snooze when it shows the thread running or failed, or
+ * not as it was then: the first news of a run that could be quiet can come
+ * with a question. A frame of the catch-up after a reconnect ends it in any
+ * state: the app may have missed the frame of the running turn, and sees the
+ * thread wait again.
  */
 export function snoozeEndedBy(
   snooze: Snooze,
@@ -210,8 +209,9 @@ export function snoozeEndedBy(
   const seq = newsSeq ?? summary.workSeq ?? summary.seq
   if (seq <= snooze.seq) return false
   if (catchUp || state === "running") return true
-  // An older app or an older runner knows no quiet run.
-  if (at === undefined || newsSeq === undefined) return false
+  if (newsSeq === undefined) return false
+  // A snooze of an older app does not say how the thread was.
+  if (at === undefined) return true
   return state === "failed" || state !== at.state || turnOf(summary) !== at.turn
 }
 

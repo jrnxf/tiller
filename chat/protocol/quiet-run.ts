@@ -139,7 +139,7 @@ function movesUp({ run }: QuietFold, { turn, event }: Entry): boolean {
 type Place = {
   /** The `at` of the last entry that moved the thread, or null. */
   at: number | null
-  /** The last `seq` of a turn that moved the thread, or 0. */
+  /** The last `seq` of a turn that moved the thread, or of a failed restart. */
   turnSeq: number
   /** The `at` from before the archive, while no work came after it. */
   before?: number | null
@@ -163,6 +163,7 @@ function placeAfter(place: Place, entry: Entry, moves: boolean): Place {
     if (event.archived === false) {
       return before === undefined ? place : { ...rest, at: before }
     }
+    if (!moves) return place
     const kept =
       before === undefined && event.archived === true ? place.at : before
     return { ...rest, at, ...(kept === undefined ? {} : { before: kept }) }
@@ -177,9 +178,15 @@ export function foldPlace(
   quiet: QuietFold,
   entry: Entry,
 ): PlaceFold {
+  const next = placeAfter(work, entry, movesThread(entry.event))
   return {
     news: placeAfter(news, entry, movesUp(quiet, entry)),
-    work: placeAfter(work, entry, movesThread(entry.event)),
+    // A failed restart has no turn and keeps the place, but it is a new
+    // failure while the thread is `failed`.
+    work:
+      entry.event.type === "restart.failed"
+        ? { ...next, turnSeq: entry.seq }
+        : next,
   }
 }
 
