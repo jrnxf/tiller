@@ -217,6 +217,66 @@ export type CheckRunRef = {
   run: number | null
 }
 
+/** What to read of a repository for its events (event triggers spec 5.3). */
+export type RepositoryParts = {
+  /** The head of the default branch. */
+  defaultBranch: boolean
+  /** The heads of these branches. Each one is checked with `isBranchName`. */
+  branches: readonly string[]
+  /** The open pull requests that changed last, with their heads. */
+  pullRequests: boolean
+  /** The open issues that changed last. */
+  issues: boolean
+}
+
+/** A label event of an issue or a pull request. */
+export type LabelRead = {
+  name: string
+  at: number
+  /** The login of who added it, or null for a deleted account. */
+  by: string | null
+}
+
+/** A head commit, and whether its checks failed. */
+export type HeadRead = { head: string; failed: boolean }
+
+/** An open issue, or what an open pull request shares with one. */
+export type OpenItem = {
+  number: number
+  title: string
+  url: string
+  createdAt: number
+  /** The login of the author, or null for a deleted account. */
+  author: string | null
+  /** The author is an owner, a member or a collaborator. */
+  writer: boolean
+  labels: LabelRead[]
+}
+
+export type OpenPullRequest = OpenItem & {
+  draft: boolean
+  fork: boolean
+  /** Null when GitHub gave no commit. */
+  commit: HeadRead | null
+}
+
+/** One read of a repository. A part that was not asked for is empty. */
+export type RepositoryRead = {
+  private: boolean
+  /** The login of the sign-in. */
+  viewer: string
+  /** The name of the default branch, or null in an empty repository. */
+  defaultBranch: string | null
+  /** The heads of the branches that were asked for and that exist. */
+  branches: (HeadRead & { branch: string })[]
+  pullRequests: OpenPullRequest[]
+  /** More open pull requests follow after the first 50. */
+  morePullRequests: boolean
+  issues: OpenItem[]
+  /** The points that the sign-in has left, when GitHub gave them. */
+  remaining: number | null
+}
+
 export type GithubClient = {
   /**
    * The sign-in of `gh` for github.com. `missing`: no `gh` in the `PATH`.
@@ -241,6 +301,16 @@ export type GithubClient = {
     branch: string,
     signal?: AbortSignal,
   ): Promise<FoundPullRequest | null>
+  /**
+   * One read of a repository for its events. It throws a `GithubError`:
+   * `not_found` when the sign-in cannot read the repository, and `failed`
+   * when the answer lacks a part that was asked for.
+   */
+  repository(
+    repository: RepositoryName,
+    parts: RepositoryParts,
+    signal?: AbortSignal,
+  ): Promise<RepositoryRead>
   /** The default branch of a repository. It throws a `GithubError`. */
   defaultBranch(repository: RepositoryName): Promise<string>
   /**
@@ -412,6 +482,66 @@ export const FIND_QUERY = `query($owner: String!, $name: String!, $branch: Strin
     }
   }
 }`
+
+/** The open pull requests that one read of a repository gives. */
+const EVENT_PULL_REQUESTS = 50
+
+/**
+ * The open issues that one read of a repository gives. 50 would cost 2
+ * points in a large repository, not 1 (event triggers spec 2.2).
+ */
+const EVENT_ISSUES = 20
+
+/** The fields of a head commit in `repositoryQuery`. */
+const EVENT_HEAD = "oid statusCheckRollup { state }"
+const EVENT_TARGET = `target { ... on Commit { ${EVENT_HEAD} } }`
+
+// The read of a repository for its events (event triggers spec 5.3). It
+// holds only the parts that are asked for. A branch name is the variable of
+// its alias, never a part of the query text.
+export function repositoryQuery(parts: RepositoryParts): string {
+  const names = parts.branches.map((_, at) => `, $b${at}: String!`).join("")
+  const item = `number title url createdAt author { login } authorAssociation
+        timelineItems(itemTypes: [LABELED_EVENT], last: 20) {
+          nodes { ... on LabeledEvent { createdAt actor { login } label { name } } }
+        }`
+  const newest = "orderBy: { field: UPDATED_AT, direction: DESC }"
+  const read = [
+    "isPrivate",
+    `defaultBranchRef { name ${parts.defaultBranch ? EVENT_TARGET : ""} }`,
+    ...parts.branches.map(
+      (_, at) => `b${at}: ref(qualifiedName: $b${at}) { ${EVENT_TARGET} }`,
+    ),
+    ...(parts.pullRequests
+      ? [
+          `pullRequests(states: OPEN, first: ${EVENT_PULL_REQUESTS}, ${newest}) {
+      pageInfo { hasNextPage }
+      nodes {
+        ${item}
+        isDraft isCrossRepository
+        commits(last: 1) { nodes { commit { ${EVENT_HEAD} } } }
+      }
+    }`,
+        ]
+      : []),
+    ...(parts.issues
+      ? [
+          `issues(states: OPEN, first: ${EVENT_ISSUES}, ${newest}) {
+      nodes {
+        ${item}
+      }
+    }`,
+        ]
+      : []),
+  ]
+  return `query RepositoryEvents($owner: String!, $name: String!${names}) {
+  rateLimit { cost remaining }
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    ${read.join("\n    ")}
+  }
+}`
+}
 
 // The default branch of a repository, the base of a new pull request.
 export const DEFAULT_BRANCH_QUERY = `query($owner: String!, $name: String!) {
@@ -849,6 +979,116 @@ export function foundOf(
   return null
 }
 
+function loginOf(value: unknown): string | null {
+  const login = asNode(value)?.login
+  return typeof login === "string" && login !== "" ? login : null
+}
+
+/** The head of a commit node of `repositoryQuery`, or null with none. */
+function headOf(value: unknown): HeadRead | null {
+  const commit = asNode(value)
+  if (typeof commit?.oid !== "string") return null
+  // A commit has no rollup in the first seconds after a push.
+  const state = asNode(commit.statusCheckRollup)?.state
+  return { head: commit.oid, failed: state === "FAILURE" || state === "ERROR" }
+}
+
+function openItemOf(node: Node): OpenItem | null {
+  const number = lineOf(node.number)
+  const createdAt = time(node.createdAt)
+  if (number === null || createdAt === null || typeof node.url !== "string") {
+    return null
+  }
+  return {
+    number,
+    title: typeof node.title === "string" ? node.title : "",
+    url: node.url,
+    createdAt,
+    author: loginOf(node.author),
+    writer: TRUSTED.has(String(node.authorAssociation)),
+    labels: nodesOf(node.timelineItems).flatMap((event): LabelRead[] => {
+      const name = asNode(event.label)?.name
+      const at = time(event.createdAt)
+      return typeof name === "string" && at !== null
+        ? [{ name, at, by: loginOf(event.actor) }]
+        : []
+    }),
+  }
+}
+
+/**
+ * The read of an answer of `repositoryQuery`. Null when the answer lacks a
+ * part that was asked for: with a part gone, the first read of a repository
+ * would miss what is there, and the next one would take it as new.
+ */
+export function repositoryReadOf(
+  answer: unknown,
+  parts: RepositoryParts,
+): RepositoryRead | null {
+  const data = asNode(asNode(answer)?.data)
+  const repository = asNode(data?.repository)
+  const viewer = loginOf(data?.viewer)
+  if (
+    repository === null ||
+    viewer === null ||
+    typeof repository.isPrivate !== "boolean" ||
+    repository.defaultBranchRef === undefined ||
+    (parts.pullRequests &&
+      !Array.isArray(asNode(repository.pullRequests)?.nodes)) ||
+    (parts.issues && !Array.isArray(asNode(repository.issues)?.nodes))
+  ) {
+    return null
+  }
+  const main = asNode(repository.defaultBranchRef)
+  const defaultBranch = typeof main?.name === "string" ? main.name : null
+  const heads = new Map<string, HeadRead>()
+  const mainHead = headOf(main?.target)
+  if (defaultBranch !== null && mainHead !== null) {
+    heads.set(defaultBranch, mainHead)
+  }
+  for (const [at, branch] of parts.branches.entries()) {
+    const head = headOf(asNode(repository[`b${at}`])?.target)
+    if (head !== null) heads.set(branch, head)
+  }
+  return {
+    private: repository.isPrivate,
+    viewer,
+    defaultBranch,
+    branches: [...heads].map(([branch, head]) => ({ branch, ...head })),
+    pullRequests: nodesOf(repository.pullRequests).flatMap((node) => {
+      const item = openItemOf(node)
+      if (item === null) return []
+      return [
+        {
+          ...item,
+          draft: node.isDraft === true,
+          // Not known reads as a fork: a fork starts fewer runs.
+          fork: node.isCrossRepository !== false,
+          commit: headOf(nodesOf(node.commits)[0]?.commit),
+        },
+      ]
+    }),
+    morePullRequests:
+      asNode(asNode(repository.pullRequests)?.pageInfo)?.hasNextPage === true,
+    issues: nodesOf(repository.issues).flatMap(
+      (node) => openItemOf(node) ?? [],
+    ),
+    remaining: lineOf(asNode(data?.rateLimit)?.remaining),
+  }
+}
+
+/** The sign-in cannot read the repository of an answer with no data for it. */
+function noAccess(answer: unknown): boolean {
+  const errors = asNode(answer)?.errors
+  return (
+    Array.isArray(errors) &&
+    errors.some((error) =>
+      // FORBIDDEN: an organization that asks for its own approval of `gh`.
+      ["NOT_FOUND", "FORBIDDEN"].includes(String(asNode(error)?.type)),
+    )
+  )
+}
+
 /** `--repo` with the host, so `GH_HOST` of the shell does not move it. */
 const repoFlag = (repository: RepositoryName) =>
   `--repo=${HOST}/${formatRepository(repository)}`
@@ -1050,6 +1290,34 @@ export function makeGithubClient(
         signal,
       )
       return foundOf(answer, branch)
+    },
+
+    async repository(repository, parts, signal) {
+      if (!parts.branches.every(isBranchName)) {
+        throw new GithubError("failed", "The name of the branch is not valid.")
+      }
+      const answer = await graphqlInput(
+        repositoryQuery(parts),
+        {
+          owner: repository.owner,
+          name: repository.name,
+          ...Object.fromEntries(
+            parts.branches.map((name, at) => [`b${at}`, `refs/heads/${name}`]),
+          ),
+        },
+        { partial: true, ...(signal === undefined ? {} : { signal }) },
+      )
+      if (asNode(asNode(asNode(answer)?.data)?.repository) === null) {
+        throw noAccess(answer)
+          ? new GithubError(
+              "not_found",
+              `The GitHub sign-in of this Mac cannot read ${formatRepository(repository)}.`,
+            )
+          : new GithubError("failed")
+      }
+      const read = repositoryReadOf(answer, parts)
+      if (read === null) throw new GithubError("failed")
+      return read
     },
 
     async defaultBranch(repository) {

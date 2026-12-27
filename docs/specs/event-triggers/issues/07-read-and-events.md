@@ -1,6 +1,13 @@
 # The read and the events
 
-Status: planned.
+Status: built in PR 1093. Changed from the plan:
+
+- An event whose time is more than 5m before the first read of its watch starts nothing, also when that read did not give it. The read holds only the 50 pull requests and the 20 issues that changed last, so a comment on an old one, or a reopen, brings it in later. The memory of keys alone would take it as new.
+- A row of `event_watches` also has a place: the default branch, a named branch or the pull requests. So a new branch is a first read of that branch only.
+- A key of `event_seen` also has its repository, so the loop can remove the old keys of one repository.
+- An event that the schema refuses is left out, because the service refuses a whole report for one such event.
+- `no_access` also covers an organization that has not let `gh` in. The loop must not call `unseen` for a read with that state: it is no first read.
+- The functions for the loop are `readEvents`, `watchesOf` and `foundOf` in `runner/events/events.ts`, and `unseen` and `take` of `store.events`. The removal of rows and of old keys stays with the loop.
 
 Wave 3. Spec: [event triggers](../spec.md), sections 5.3, 5.4 and 5.6.
 

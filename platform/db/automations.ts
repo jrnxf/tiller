@@ -4,6 +4,7 @@
 // that changes the trigger or the state writes the row and its job in one
 // transaction, so the two agree after any crash.
 
+import { AUTOMATION_RESTORE_MS } from "@jrnxf/tiller/chat/protocol"
 import {
   and,
   asc,
@@ -11,6 +12,7 @@ import {
   desc,
   eq,
   gte,
+  isNotNull,
   isNull,
   lt,
   or,
@@ -25,7 +27,11 @@ import {
   type AutomationLimits,
 } from "../automations/limits"
 import { nextDueTimes } from "../automations/trigger"
-import { AUTOMATION_MAX_ATTEMPTS, syncAskJobsIn } from "./automation-jobs"
+import {
+  AUTOMATION_MAX_ATTEMPTS,
+  syncAskJobsIn,
+  wakeEventsIn,
+} from "./automation-jobs"
 import { run, type Db, type Orm } from "./pool"
 import { inTransaction, ormOf } from "./runs"
 import { automations } from "./schema"
@@ -34,13 +40,12 @@ import type {
   AutomationMaker,
   AutomationResult,
   AutomationTrigger,
+  EventTrigger,
   ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
 /** The task of the queue that fires an automation. */
 export const AUTOMATION_TASK = "automation"
-
-const RESTORE_WINDOW_MS = 30 * 86_400_000
 
 /** The job key of the queue job of an automation. */
 export function automationJobKey(id: string): string {
@@ -78,10 +83,14 @@ export type AutomationRecord = {
   createdAt: Date
   updatedAt: Date
   deletedAt: Date | null
+  /** The last resume or change of the trigger. No older event starts it. */
+  eventsSince: Date | null
 }
 
 type NewReminder = {
   kind: "reminder"
+  /** The runner that reads GitHub for an event trigger with no line. */
+  runner?: string
   /** The thread that gets the line, with its runner. Null: a push only. */
   line: { thread: string; runner: string } | null
 }
@@ -277,7 +286,10 @@ export async function makeAutomation(
   const nextAt = dueAfter(trigger, now)
   let fields: Fields
   if (input.kind === "reminder") {
-    fields = { runner: input.line?.runner, thread: input.line?.thread }
+    fields = {
+      runner: input.line?.runner ?? input.runner,
+      thread: input.line?.thread,
+    }
   } else {
     checkRunRule(trigger, limits, now)
     const dailyCap = input.dailyCap ?? limits.runsPerDay
@@ -363,6 +375,8 @@ async function write(
     // A change of the name or of the prompt leaves the job alone: its time
     // can be now, and the fire that holds it goes on.
     if (fields.nextAt !== undefined) await syncJob(tx, written)
+    // A pause ends the wait of its events, and a restore goes on with it.
+    await wakeEventsIn(tx, id, now)
     return toRecord(written)
   })
 }
@@ -391,11 +405,11 @@ export async function changeAutomation(
     }
     const nextAt = dueAfter(trigger, now)
     if (row.kind === "run") checkRunRule(trigger, limits, now)
-    if (row.state === "paused") return change
+    if (row.state === "paused") return { ...change, eventsSince: now }
     if (row.kind === "run" && row.state === "ended") {
       await checkActiveCount(tx, limits)
     }
-    return { ...change, state: "active", nextAt }
+    return { ...change, state: "active", nextAt, eventsSince: now }
   })
 }
 
@@ -436,7 +450,7 @@ export async function resumeAutomation(
     if (row.state === "active") return null
     const nextAt = dueAfter(row.trigger as AutomationTrigger, now)
     if (row.kind === "run") await checkActiveCount(tx, limits)
-    return { state: "active", nextAt }
+    return { state: "active", nextAt, eventsSince: now }
   })
 }
 
@@ -456,6 +470,13 @@ export async function deleteAutomation(
   })
 }
 
+/** Not deleted, or deleted so late that a restore can take it back. */
+const restorable = (now: Date) =>
+  or(
+    isNull(automations.deletedAt),
+    gte(automations.deletedAt, new Date(now.getTime() - AUTOMATION_RESTORE_MS)),
+  )
+
 /**
  * Takes back a delete of the last 30 days, with the state of before. A
  * "once" automation whose time passed in between comes back paused: it did
@@ -467,7 +488,6 @@ export async function restoreAutomation(
   options: AutomationWriteOptions = {},
 ): Promise<AutomationRecord | null> {
   const { now = new Date(), limits = defaultLimits } = options
-  const since = new Date(now.getTime() - RESTORE_WINDOW_MS)
   return write(
     db,
     id,
@@ -483,7 +503,7 @@ export async function restoreAutomation(
       if (row.kind === "run") await checkActiveCount(tx, limits)
       return { deletedAt: null, nextAt: due ? new Date(due.at) : null }
     },
-    or(isNull(automations.deletedAt), gte(automations.deletedAt, since)),
+    restorable(now),
   )
 }
 
@@ -531,16 +551,27 @@ export async function setAutomationNoteIn(
   )
 }
 
-/** An automation that is not deleted, or null. */
+/** An automation, or null for an unknown id. A deleted one counts as unknown. */
 export async function getAutomation(
   db: Db,
   id: string,
+  options: {
+    /** Also one that a restore can take back now. */
+    deleted?: boolean
+    now?: Date
+  } = {},
 ): Promise<AutomationRecord | null> {
+  const { deleted = false, now = new Date() } = options
   const [row] = await run(
     db.orm
       .select()
       .from(automations)
-      .where(and(eq(automations.id, id), isNull(automations.deletedAt))),
+      .where(
+        and(
+          eq(automations.id, id),
+          deleted ? restorable(now) : isNull(automations.deletedAt),
+        ),
+      ),
   )
   return row ? toRecord(row) : null
 }
@@ -587,4 +618,30 @@ export async function listAutomations(db: Db): Promise<AutomationRecord[]> {
       ),
   )
   return rows.map(toRecord)
+}
+
+/** The event triggers of the active automations, by their runner. */
+export async function readEventTriggers(
+  db: Db,
+): Promise<Map<string, EventTrigger[]>> {
+  const rows = await run(
+    db.orm
+      .select({ runner: automations.runner, trigger: automations.trigger })
+      .from(automations)
+      .where(
+        and(
+          eq(automations.state, "active"),
+          isNull(automations.deletedAt),
+          isNotNull(automations.runner),
+          eq(sql`${automations.trigger}->>'kind'`, "event"),
+        ),
+      ),
+  )
+  const triggers = new Map<string, EventTrigger[]>()
+  for (const { runner, trigger } of rows) {
+    if (runner === null) continue
+    const held = triggers.get(runner) ?? []
+    triggers.set(runner, [...held, trigger as EventTrigger])
+  }
+  return triggers
 }
