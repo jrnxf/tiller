@@ -6,7 +6,6 @@ import {
   readsSentences,
   type Automation,
   type AutomationDraft,
-  type AutomationTrigger,
   type ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 import { useQueryClient } from "@tanstack/react-query"
@@ -330,7 +329,7 @@ export function AutomationForm({
       setRefused(null)
       setBack(false)
     },
-    applyRule: (trigger: AutomationTrigger) =>
+    applyRule: (trigger) =>
       change({
         schedule: formOfTrigger(
           trigger,

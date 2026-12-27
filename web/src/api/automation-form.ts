@@ -25,6 +25,7 @@ import {
   type AutomationSettings,
   type AutomationTrigger,
   type ThreadPlace,
+  type TimeTrigger,
 } from "@jrnxf/tiller/chat/protocol"
 import {
   AutomationError,
@@ -159,11 +160,15 @@ export function dateIn(at: number, timeZone: string): string {
 
 const DAY = 86_400_000
 
+/** The zone of a time. An event has none. */
+const zoneOf = (trigger: AutomationTrigger | null | undefined) =>
+  trigger?.kind === "time" ? trigger.rule.timeZone : undefined
+
 const inZone = (
   trigger: AutomationTrigger,
   timeZone: string,
 ): AutomationTrigger =>
-  trigger.rule.timeZone === timeZone
+  trigger.kind === "event" || trigger.rule.timeZone === timeZone
     ? trigger
     : { ...trigger, rule: { ...trigger.rule, timeZone } }
 
@@ -177,7 +182,7 @@ export function valuesOf(
 ): FormValues {
   const read = draft?.fields ?? {}
   const under = read.trigger ?? base.trigger
-  const timeZone = hand.timeZone ?? under?.rule.timeZone ?? base.timeZone
+  const timeZone = hand.timeZone ?? zoneOf(under) ?? base.timeZone
   const model = hand.model ?? base.model
   return {
     kind: fixedKind ? base.kind : (hand.kind ?? read.kind ?? base.kind),
@@ -214,7 +219,7 @@ export function valuesOf(
 /** The live automation as the base of an edit. */
 export function baseOfLive(live: Automation, defaults: FormBase): FormBase {
   const { kind, name, prompt, trigger } = live
-  const { timeZone } = trigger.rule
+  const timeZone = zoneOf(trigger) ?? defaults.timeZone
   const own = { kind, name, prompt, trigger, timeZone }
   if (kind === "reminder") {
     // The runner of the defaults reads a sentence. A reminder has none.
@@ -266,7 +271,7 @@ export function markOf(
   if (hand[field] !== undefined) return edit ? "changed" : "own"
   const under = edit ? "own" : "default"
   if (field === "timeZone") {
-    const zone = draft?.fields.trigger?.rule.timeZone
+    const zone = zoneOf(draft?.fields.trigger)
     return zone === undefined || zone === base.timeZone ? under : "sentence"
   }
   const read = READ_FIELD[field]
@@ -367,7 +372,7 @@ export function withDraft(
 ): FormState {
   const { fields } = draft
   const { hand } = form
-  const zone = fields.trigger?.rule.timeZone
+  const zone = zoneOf(fields.trigger)
   const other: Partial<Record<FormField, boolean>> = {
     kind: hand.kind !== fields.kind,
     name: hand.name !== fields.name,
@@ -376,7 +381,7 @@ export function withDraft(
       hand.schedule !== undefined &&
       fields.trigger !== undefined &&
       !sameTrigger(
-        triggerOfForm(hand.schedule, fields.trigger.rule.timeZone),
+        triggerOfForm(hand.schedule, zone ?? base.timeZone),
         fields.trigger,
       ),
     place: !samePlace(hand.place ?? null, fields.place ?? null),
@@ -565,7 +570,7 @@ export function slowerRule(
   trigger: AutomationTrigger,
   settings: Pick<AutomationSettings, "limits">,
   now: number,
-): { every: HourStep | null; trigger: AutomationTrigger } | null {
+): { every: HourStep | null; trigger: TimeTrigger } | null {
   return (
     slowerRules(trigger).find((rule) => {
       try {
