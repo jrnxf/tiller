@@ -30,7 +30,7 @@ function embedsClaude(): boolean {
  * Claude is ready when the runner carries its own CLI, or finds `claude` on
  * its PATH (checked on each read). Only the CLI knows its sign-in.
  */
-export function claudeProvider(): ProviderInfo {
+export function claudeProvider(noSandbox: string | null = null): ProviderInfo {
   const ready = embedsClaude() || findOwnerTool("claude") !== null
   return {
     id: "claude",
@@ -44,6 +44,7 @@ export function claudeProvider(): ProviderInfo {
             "Install Claude Code, then run `claude` in a terminal to sign in.",
           notReady: "not_installed" as const,
         }),
+    ...(noSandbox === null ? {} : { noSandbox }),
     // The default row names the model that Claude Code runs, as "Opus 5.5".
     models: claudeModelChoices(),
     defaultModel: "",
@@ -53,10 +54,13 @@ export function claudeProvider(): ProviderInfo {
 }
 
 /** Claude, Codex, then the ACP agents of the owner (spec 5.10). */
-export async function providers(agents?: AcpAgents): Promise<ProviderInfo[]> {
+export async function providers(
+  agents?: AcpAgents,
+  noSandbox: string | null = null,
+): Promise<ProviderInfo[]> {
   const [codex, acp] = await Promise.all([
     codexProvider(),
     agents?.providers() ?? [],
   ])
-  return [claudeProvider(), codex.provider, ...acp]
+  return [claudeProvider(noSandbox), codex.provider, ...acp]
 }
