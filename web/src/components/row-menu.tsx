@@ -287,6 +287,9 @@ function ArmedRowMenu({
   const actions = useRowActions()
   const [renaming, setRenaming] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
+  // The dialog opened before the count of files: its line keeps its height,
+  // so the buttons do not move when the count comes, or comes as none.
+  const [countRoom, setCountRoom] = React.useState(false)
   const { summary } = thread
   const host = thread.place === "host"
   const snoozed = useThreadListValue((snapshot) =>
@@ -416,7 +419,11 @@ function ArmedRowMenu({
           <DropdownMenuItem
             variant="destructive"
             disabled={host}
-            onClick={() => setDeleting(true)}
+            onClick={() => {
+              setCountRoom(!settled)
+              refresh()
+              setDeleting(true)
+            }}
           >
             <Trash2Icon aria-hidden />
             Delete…
@@ -437,6 +444,19 @@ function ArmedRowMenu({
             <AlertDialogDescription>
               “{titleOf(summary)}” and its log leave this Mac. You cannot undo
               this.
+              {/* The runner deletes the folder with the thread. */}
+              {home !== null && home.files > 0 ? (
+                <span data-slot="delete-files" className="mt-2 block">
+                  This also deletes {filesText(home)} in the folder of this
+                  chat.
+                </span>
+              ) : (
+                countRoom && (
+                  <span aria-hidden className="mt-2 block">
+                    &nbsp;
+                  </span>
+                )
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -1,6 +1,6 @@
 # Spec: threads with no folder
 
-Status: issues 01, 02 and 03 are built.
+Status: issues 01 to 04 are built.
 Date: 2026-12-26.
 
 Each task has its own file in [issues/](issues/). The layout is in [the issue tracker note](../../agents/issue-tracker.md).
