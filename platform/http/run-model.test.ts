@@ -27,7 +27,7 @@ import type { Registry } from "../registry"
 import type { ApiError, RunResponse } from "./api-types"
 
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: "https://tiller.example.com",
 })
 

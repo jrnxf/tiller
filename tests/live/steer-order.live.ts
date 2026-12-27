@@ -2,7 +2,7 @@
 // (interactive session spec 5.3). A sandbox run of the real executor, Podman
 // and model proxy, with the proxy upstream on a fake Messages API
 // (fake-model-api.ts), so the check costs nothing and needs no token. It
-// needs Podman and the image agents-sandbox:2.
+// needs Podman and the image tiller-sandbox:2.
 //
 // What `claude` 2.1.332 does (2026-12-05): it takes a plain message into the
 // next model call of the turn in flight, but it starts a message whose text

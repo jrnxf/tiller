@@ -9,7 +9,7 @@ Wave 4. Spec: [sign-in and pairing](../spec.md), sections 5.7 ("Pair a hub" and 
 ## What
 
 1. Settings → Hub in the shell (`web/src/routes/settings.tsx`). With no hub: "Pair a hub", with two fields, the URL of the hub and the pairing code. A pasted link fills both.
-2. Before the redeem, the screen shows the name that `GET /v1/info` gave: "Pair with agents-hub?" Then it calls `pair` of issue 10.
+2. Before the redeem, the screen shows the name that `GET /v1/info` gave: "Pair with tiller-hub?" Then it calls `pair` of issue 10.
 3. With a hub: its name and URL, and the state of the device and of the runner: "This Mac is paired. The runner line is open." "Leave the hub" calls `leave` of issue 10.
 4. After `pair` or `leave` succeeds, call `syncHubSource()` (`web/src/api/thread-sources.ts`, from hub copy issue 06). The thread lists then add or drop the hub source with no reload.
 5. A 401 from the hub shows "The hub removed this Mac. Pair again." with the button "Pair again".

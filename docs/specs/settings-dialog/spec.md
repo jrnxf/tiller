@@ -22,7 +22,7 @@ The build is a success when all of these are true:
 | Fact | Where |
 |---|---|
 | The Workspace view swaps the thread list for a section sidebar with five screens: Agents, Machines, Usage, Repositories, Settings | `web/src/components/workspace/section-sidebar.tsx`, `web/src/components/shell.tsx` |
-| The five paths are `workspacePaths`. `workspaceOf` maps a path to its screen. The shell keeps the last screen in local storage (`agents:workspace-last`) | `web/src/components/nav.ts`, `shell.tsx` |
+| The five paths are `workspacePaths`. `workspaceOf` maps a path to its screen. The shell keeps the last screen in local storage (`tiller:workspace-last`) | `web/src/components/nav.ts`, `shell.tsx` |
 | The foot of the thread sidebar has a "Workspace" row with the quota bar (`QuotaMeta`) | `web/src/components/thin-sidebar.tsx`, `web/src/components/workspace/parts.tsx` |
 | The phone home list has a bottom bar with "Workspace" and compose | `web/src/components/phone-home.tsx` |
 | The Settings screen has the groups General, This Mac, Hub, Providers, Notifications, Approvals, Shortcut, Devices, New threads, Repositories (marks) and This device | `web/src/routes/settings.tsx` |
@@ -95,7 +95,7 @@ The full id of a section is `settings/<id>`, and of a detail `settings/<id>/<det
 
 ### 5.4 The Workspace view goes
 
-- The section sidebar, the Workspace row and its last screen, `workspacePaths`, `workspaceOf` and the key `agents:workspace-last` go.
+- The section sidebar, the Workspace row and its last screen, `workspacePaths`, `workspaceOf` and the key `tiller:workspace-last` go.
 - The Agents screen and the agent pages stay pages, with the thread sidebar, until the removal of the agents in code (decision 0022, item 2). The palette reaches them.
 - The Go menu of the shell lists Agents only. Its Settings item is the "Settings…" item.
 

@@ -33,7 +33,7 @@ import type { Agent } from "@/platform/define"
 import type { Registry } from "@/platform/registry"
 
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: "https://tiller.example.com",
 })
 

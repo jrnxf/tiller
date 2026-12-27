@@ -21,7 +21,7 @@ const source = {
   ANTHROPIC_BASE_URL: "https://example.com",
   ANTHROPIC_AUTH_TOKEN: "another-secret",
   anthropic_model: "lowercase-is-also-blocked",
-  DATABASE_URL: "postgres://user:secret@192.0.2.1/agents",
+  DATABASE_URL: "postgres://user:secret@192.0.2.1/tiller",
   SMTP_PASSWORD: "mail-secret",
   VAPID_PRIVATE_KEY: "push-secret",
   WEBHOOK_SECRET_DAILY_DIGEST: "hook-secret",

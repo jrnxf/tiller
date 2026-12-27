@@ -40,7 +40,7 @@ The spec is a success when all of these are true:
 | An attachment is a reference: `id`, `name`, `kind` (`image` or `file`) and `bytes`. The bytes live with the source that the app talks to | `chat/protocol/events.ts` (`AttachmentRef`), thread protocol 5.9 |
 | A text step keeps its whole text in `step.end.text`. A tool step keeps its output text in `tool.result.output`. Deltas are not stored | `chat/protocol/events.ts` (`StepEndEvent`, `ToolResultEvent`) |
 | The runner sends the hub at most 500 entries and at most 1 MB in one `entries` frame. The size limit of one entry is 64 KiB, and the runner refuses a `user.message` over it | Thread protocol 5.7 and 5.15 |
-| The drafts store keeps the text of each draft only, under the key `agents.thread.drafts.v1`, for 50 threads | `chat/client/drafts.ts` |
+| The drafts store keeps the text of each draft only, under the key `tiller.thread.drafts.v1`, for 50 threads | `chat/client/drafts.ts` |
 | A diff line has the number of the line in the new file only. A removed line has `null` | `chat/client/steps.ts` lines 226 to 237 (`DiffLine`) |
 | Messages render with streamdown. Raw HTML stays text, because rehype-raw is out of the plugins. Diagrams do not render in a message today | `web/src/components/ai/markdown.tsx` (lines 25 and 78 to 79) |
 | The Markdown view of the review reads the source line of each Markdown node, from `position.start.line` | `web/src/components/review/markdown-view.tsx` lines 13 to 45 |
@@ -267,7 +267,7 @@ On the phone, a long press selects text, and the menu gains "Add note". A tap on
 
 **Before the send.** The tray is a row of chips above the field. A chip shows its note number, an icon of its kind, the place (`main.ts:12-18`, "Answer, turn 3", `#pricing h2`), and the first words of the comment, or of the copy when the comment is empty. A click on the chip opens its popover to edit. An × removes it. The tray wraps to a second row, then scrolls. Notes do not go in the text (question 7.3).
 
-The notes stay with the draft. The drafts store moves to `agents.thread.drafts.v2`, with `{ text, notes }` for each thread, and reads a v1 entry as text with no notes. A draft with notes and no text can send.
+The notes stay with the draft. The drafts store moves to `tiller.thread.drafts.v2`, with `{ text, notes }` for each thread, and reads a v1 entry as text with no notes. The rename of the keys to `tiller` removed that read, because nothing writes a v1 entry under the new name. A draft with notes and no text can send.
 
 **In the queue.** A queued draft carries its notes. The queue row shows "+ 2 notes" after its text.
 

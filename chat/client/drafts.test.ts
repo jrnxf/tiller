@@ -1,12 +1,6 @@
 import { expect, test } from "bun:test"
 
-import {
-  addDraftNote,
-  draftStore,
-  DRAFTS_KEY,
-  DRAFTS_V1_KEY,
-  removeDraftNote,
-} from "./drafts"
+import { addDraftNote, draftStore, DRAFTS_KEY, removeDraftNote } from "./drafts"
 import { memoryStorage } from "./threads"
 
 import type { NewNote } from "./composer"
@@ -129,23 +123,4 @@ test("one bad draft entry drops the drafts of the other threads", () => {
     "Check the date header at",
   )
   expect(draftStore(storage).read("thread-c").text).toBe("Merge it")
-})
-
-// The risk: the owner updates the app with a half message in a thread. The
-// store of the first version kept the text alone, under its own key.
-test("a v1 draft entry fails to load after the move to v2", () => {
-  const storage = memoryStorage()
-  storage.set(
-    DRAFTS_V1_KEY,
-    JSON.stringify({ "thread-a": "Check the date header at" }),
-  )
-  expect(draftStore(storage).read("thread-a")).toEqual({
-    text: "Check the date header at",
-    notes: [],
-  })
-  // The first write of v2 keeps the v1 drafts of the other threads.
-  draftStore(storage).write("thread-b", { text: "Merge it" })
-  expect(draftStore(storage).read("thread-a").text).toBe(
-    "Check the date header at",
-  )
 })

@@ -2,7 +2,7 @@
 // 5.4). A sandbox run of the real executor, Podman and model proxy, with the
 // proxy upstream on a fake Messages API (fake-model-api.ts), so the check
 // costs nothing and needs no token. It needs Podman and the image
-// agents-sandbox:2.
+// tiller-sandbox:2.
 //
 // The repository has one skill. The run starts with `/<skill> <args>`. The
 // check shows that:

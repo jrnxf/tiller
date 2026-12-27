@@ -6,7 +6,7 @@
 //   so the build always starts from the base image that the service passes.
 // - It has one stage, and no COPY and no ADD: the build gets an empty folder
 //   as its context, so the two profile files are all that the approval covers.
-// - It does not set `LABEL agents.*`, USER, ENTRYPOINT or CMD, so the labels
+// - It does not set `LABEL tiller.*`, USER, ENTRYPOINT or CMD, so the labels
 //   and the setup of the base reach the run untouched.
 // - A RUN step has no flag, so the build never mounts another image, a cache,
 //   a host path or a secret, and never changes its network.
@@ -96,7 +96,7 @@ function isBeforeFirstInstruction(lines: string[], index: number): boolean {
 }
 
 // The keys of a LABEL instruction: `LABEL key=value ...`, or the old form
-// `LABEL key value`. A key may be in quotes. The labels agents.* belong to
+// `LABEL key value`. A key may be in quotes. The labels tiller.* belong to
 // the base image. A key with a $ comes from an ARG or an ENV, and a key with
 // a backslash can hide its text, so the check cannot read either one.
 function labelProblems(args: string): string[] {
@@ -114,9 +114,9 @@ function labelProblems(args: string): string[] {
       problems.push(
         `a LABEL key with $ or \\ is not allowed (${key}): write the key as plain text`,
       )
-    } else if (/^agents\./i.test(key)) {
+    } else if (/^tiller\./i.test(key)) {
       problems.push(
-        `a label agents.* is not allowed (${key}): the labels of the base image must reach the run`,
+        `a label tiller.* is not allowed (${key}): the labels of the base image must reach the run`,
       )
     }
   }

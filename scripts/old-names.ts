@@ -35,11 +35,23 @@ export const OLD_NAME = new RegExp(
     String.raw`Usage: agents\b|\.bin/agents\b|\bbunx agents\b`,
     String.raw`(?<![\w./-])(?<![a-z] )agents (start|check|migrate|store|pair|devices|runs|reminders|tickets|model-picks|blocked|reset|sandbox|dev|help|--help)\b`,
     String.raw`\b[Tt]he agents (app|service|repository|project|package|platform|product)\b`,
-    // Slice 6: the relay Worker, its queue and its route.
+    // Slice 6: the relay Worker, its queue and its route. Then the Podman, the
+    // Postgres and the page layer names, the storage keys, the session cookie,
+    // the temporary folders and the names on the host.
     String.raw`agents-relay`,
     String.raw`(hooks|relay)\.example\.com/agents/`,
     String.raw`POST /agents/<`,
     String.raw`routePrefix = "/agents/"`,
+    String.raw`(?<![\w-])agents-(sandbox|profile|run-|scratch-|egress-|ws-|queue|access-removals|ticket-changes|page-layer|app\b|note\b|note-|starter|daily-digest|precompress|preload-fonts|pg-|hub\b|desktop-|fake-|host-token-|pack-check-|store-|bundle-)`,
+    String.raw`(?<![\w.])agents\.(claude|live-output|build|tools|instance|image)\b`,
+    String.raw`(?<![\w.])agents\.slice\b(?!\()`,
+    String.raw`\^agents\\\.|LABEL agents\.`,
+    String.raw`agents-\*\.slice`,
+    String.raw`\bagents[:.](feed-display|sidebar|workspace-last|thread-panel|sent-commands|window-settings|source\.tree|threads\.marks|thread\.drafts|settings\.v1|trusted-folders|last-editor)`,
+    String.raw`\bagents_(access_removals|ticket_changes|restore)\b`,
+    String.raw`__Host-agents_session`,
+    String.raw`/srv/agents\b|\bagents\.(env|service)\b|backups/agents\b`,
+    String.raw`\b(createuser|createdb|User=|--owner|-u|--uid=|--role=|--dbname=|enable-linger|systemctl restart) ?agents\b`,
   ].join("|"),
 )
 
@@ -52,7 +64,8 @@ const SKIPPED = [
 
 /**
  * The lines that must keep an old name: an install clears the old label and
- * binary, the relay move names the old Worker, and decision 0016 names what was renamed (spec section 5.11).
+ * binary, the relay move and the removal of the old sandboxes on a host name
+ * what goes, and decision 0016 names what was renamed (spec section 5.11).
  */
 const KEPT: Record<string, readonly string[]> = {
   "runner/launchd/plist.ts": [
@@ -62,6 +75,13 @@ const KEPT: Record<string, readonly string[]> = {
     "### Move the relay from `agents-relay`",
     "A host set up before the rename has the Worker and the queue `agents-relay` and the route `/agents/*`. The relay of this release has the name `tiller-relay`, writes to the queue `tiller-relay` and takes only `/tiller/`. Do this move once. No delivery is lost: the new queue keeps each message for 14 days until the service pulls it, and GitHub can redeliver an event of the past 3 days.",
     "9. Remove the route `hooks.example.com/agents/*` from the Worker. Delete the old queue with `bunx wrangler queues delete agents-relay`.",
+    "   podman ps --all --filter name=^agents-run- --filter name=^agents-egress-",
+    "   podman volume ls --filter name=^agents-run- --filter name=^agents-scratch-",
+    "   podman images --filter reference=localhost/agents-sandbox --filter reference=localhost/agents-sandbox-ensure --filter reference=localhost/agents-profile",
+    "   podman ps --all --quiet --filter name=^agents-run- --filter name=^agents-egress- | xargs -r podman rm --force",
+    "   Remove the workspace (`agents-run-`) and the `/tmp` files (`agents-scratch-`) of each old run:",
+    "   podman volume ls --quiet --filter name=^agents-run- --filter name=^agents-scratch- | xargs -r podman volume rm",
+    "   podman images --format '{{.Repository}}:{{.Tag}}' --filter reference=localhost/agents-sandbox --filter reference=localhost/agents-sandbox-ensure --filter reference=localhost/agents-profile | xargs -r podman rmi",
   ],
   "runner/launchd/paths.ts": [`export const OLD_BINARY_FILE = "agents-runner"`],
   "docs/decisions/0016-the-app-is-named-tiller.md": [

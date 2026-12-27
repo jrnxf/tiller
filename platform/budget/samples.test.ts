@@ -695,7 +695,7 @@ describe("GET /api/usage", () => {
     })
     server = startServer({
       config: loadConfig({
-        DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+        DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
         PUBLIC_ORIGIN: origin,
         PLAN_CEILING: "0.6",
         API_CREDIT_MONTHLY_USD: "50",

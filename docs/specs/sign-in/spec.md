@@ -175,7 +175,7 @@ The same command is the way back when the owner has removed each device or lost 
 
 - A page of the hub with no valid cookie shows the sign-in page: the name of the hub (`GET /v1/info`), a field "Pairing code" and the button "Sign in". When the URL holds a code in its fragment, the page fills the field and sends it at once.
 - The redeem body: `{ code, kind: "device", client: "browser", name }`. The name is the browser and the system from the user agent, such as "Safari on iPhone". The owner can rename it in the access list.
-- The hub answers with `Set-Cookie: __Host-agents_session=<credential>; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=34560000` (400 days, the cap of Chromium). The hub, not the cookie, decides when the credential ends (section 5.2).
+- The hub answers with `Set-Cookie: __Host-tiller_session=<credential>; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=34560000` (400 days, the cap of Chromium). The hub, not the cookie, decides when the credential ends (section 5.2).
   - `HttpOnly`: a script of the page cannot read it. So a script that agent HTML injects cannot take it.
   - `SameSite=Strict`: a request from another site carries no cookie. The `Origin` check of today stays on each request that changes state.
   - `__Host-`: the cookie must be `Secure`, with `Path=/` and no `Domain`. So no other host of the domain can set it.
@@ -203,7 +203,7 @@ The main process keeps the credential and serves the hub on `app://app/hub/`. Se
 
 **Pair a hub.** On a Mac with no hub, Settings → Hub shows "Pair a hub", with two fields: the URL of the hub and the pairing code. A pasted link fills both. The owner gets the link from another signed-in device or from `tiller pair` on the host.
 
-1. The main process reads `GET /v1/info` of the URL. It checks that the kind is `hub`, and shows its name: "Pair with agents-hub?"
+1. The main process reads `GET /v1/info` of the URL. It checks that the kind is `hub`, and shows its name: "Pair with tiller-hub?"
 2. It redeems the code with `{ code, kind: "device", client: "mac-app", name }`. The name is "tiller on <computer name>".
 3. It keeps the credential, the URL and the id of the hub with `safeStorage`, in a file of the user data folder of the app. The renderer never gets the credential.
 4. With the device credential, it makes a second pairing of the kind `runner` and gives its code and the hub URL to its own runner over the socket (section 5.8). So one step of the owner pairs both. The runner credential never passes through the app.
@@ -251,7 +251,7 @@ This replaces two lines of the desktop shell spec section 5.4: the hub origin in
 | Line | Who | Proof | Where it lives |
 |---|---|---|---|
 | App to runner | The Mac app | None. The file mode of the socket (runner spec) | - |
-| App to hub | A browser, the installed web app | The cookie `__Host-agents_session`. The `Origin` check on a request that changes state | The cookie store of the browser |
+| App to hub | A browser, the installed web app | The cookie `__Host-tiller_session`. The `Origin` check on a request that changes state | The cookie store of the browser |
 | App to hub | The Mac app | `Authorization: Bearer agd_…`, added by the main process | `safeStorage` (section 5.7) |
 | App to hub | The Expo app, later | `Authorization: Bearer agd_…` | `expo-secure-store` |
 | Runner to hub | A runner | `Authorization: Bearer agr_…` on the request that opens the line | `hub.json`, mode `0600` |

@@ -81,8 +81,8 @@ const DEFAULT_POLL_MS = 2_000
 const CRON_START_TIMEOUT_MS = 30_000
 
 // The names show in pg_stat_activity.
-const QUEUE_APP = "agents-queue"
-const LOCK_APP = "agents-queue-lock"
+const QUEUE_APP = "tiller-queue"
+const LOCK_APP = "tiller-queue-lock"
 
 export type TriggerOptions = {
   databaseUrl: string

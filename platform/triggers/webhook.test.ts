@@ -52,7 +52,7 @@ import type { Agent } from "@/platform/define"
 const origin = "https://tiller.example.com"
 const secret = "test-secret-value"
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: origin,
   WEBHOOK_SECRET_WEBHOOK_AGENT: secret,
   // "free-hook" has a webhook trigger and no secret.

@@ -287,7 +287,7 @@ export async function listCredentials(db: Db): Promise<AccessListRow[]> {
 // removal sends one NOTIFY with the credential id in its transaction. The
 // command line removes in its own process, so the service hears it here and
 // closes the open streams of that credential.
-const REMOVAL_CHANNEL = "agents_access_removals"
+const REMOVAL_CHANNEL = "tiller_access_removals"
 
 async function notifyRemovalIn(client: PoolClient, id: string): Promise<void> {
   await run(
@@ -310,7 +310,7 @@ export function listenCredentialRemovals(
 ): ChannelListener {
   return listenChannel(databaseUrl, {
     channel: REMOVAL_CHANNEL,
-    applicationName: "agents-access-removals",
+    applicationName: "tiller-access-removals",
     label: "credential removal",
     onNote: options.onRemove,
     onConnect: () => options.onConnect(),

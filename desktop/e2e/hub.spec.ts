@@ -37,7 +37,7 @@ let page: Page
 test.describe.configure({ mode: "serial" })
 
 test.beforeAll(async () => {
-  folder = mkdtempSync(join(tmpdir(), "agents-fake-hub-"))
+  folder = mkdtempSync(join(tmpdir(), "tiller-fake-hub-"))
   hub = await startFakeHub(folder)
   runner = await startFakeRunner()
   hidden = await startHiddenApp({

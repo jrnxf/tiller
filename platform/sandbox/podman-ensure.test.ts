@@ -72,7 +72,7 @@ function fakePodman(
   return { deps, tags, builds, pulls, out, err }
 }
 
-const SANDBOX = "agents-sandbox:2"
+const SANDBOX = "tiller-sandbox:2"
 
 const run = (deps: EnsureDeps) => ensureSandbox(deps, { claude: CLAUDE })
 

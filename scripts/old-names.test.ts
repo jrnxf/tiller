@@ -30,6 +30,16 @@ test("the check finds each old name and leaves the names that stay", () => {
     "./node_modules/.bin/agents check",
     "Run it by hand: agents check",
     "the agents service",
+    'export const defaultImage = "agents-sandbox:2"',
+    "podman volume rm agents-run-1",
+    "LABEL agents.build=x",
+    "MemoryMax of agents.slice",
+    'const LAST_KEY = "agents.last-editor"',
+    'localStorage.getItem("agents:sidebar-hidden")',
+    'const CHANNEL = "agents_ticket_changes"',
+    "__Host-agents_session",
+    "/srv/agents/app",
+    "sudo systemctl restart agents.service",
   ]
   const kept = [
     "~/Library/LaunchAgents/co.jrnxf.tiller.runner.plist",
@@ -39,6 +49,9 @@ test("the check finds each old name and leaves the names that stay", () => {
     ".agents/skills/tiller-runs",
     "AGENTS.md",
     "the loader reads the agents start file",
+    "const rest = agents.slice(shown)",
+    'mkdtempSync(join(tmpdir(), "acp-agents-"))',
+    "agents.max_threads",
   ]
   for (const line of old) expect(oldNames("a.ts", line)).toHaveLength(1)
   for (const line of kept) expect(oldNames("a.ts", line)).toEqual([])
