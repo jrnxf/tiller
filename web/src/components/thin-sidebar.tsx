@@ -87,6 +87,10 @@ import { useSettings } from "@/components/settings/use-settings"
 import { ShownText } from "@/components/shown-text"
 import { TaskMark } from "@/components/task-mark"
 import {
+  ThreadPopover,
+  type ThreadPopoverHandle,
+} from "@/components/thread-popover"
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -397,6 +401,7 @@ const ThinRow = React.memo(function ThinRow({
   muted,
   onNavigate,
   onOpen,
+  popover,
 }: {
   thread: ListThread
   /** The open card of the thread (`ThreadListSnapshot.openCards`), or null. */
@@ -430,6 +435,8 @@ const ThinRow = React.memo(function ThinRow({
   onNavigate?: () => void
   /** Opens a thread from the full list: the list shrinks first. */
   onOpen: (id: string) => void
+  /** The popover of the list: the row tells it about the pointer. */
+  popover: React.RefObject<ThreadPopoverHandle | null>
 }) {
   const { summary } = thread
   const rowBand = useRowBand(thread, seenSeq, openCard, banded || filtered)
@@ -440,6 +447,8 @@ const ThinRow = React.memo(function ThinRow({
   return (
     <div
       data-slot="thread-row"
+      onPointerMove={(event) => popover.current?.over(event, summary.id)}
+      onPointerLeave={() => popover.current?.leave()}
       data-owned={owner !== null || undefined}
       className="group/row relative grid rounded-md data-owned:hover:bg-sidebar-accent/60 data-owned:has-data-selected:bg-sidebar-accent"
     >
@@ -1046,6 +1055,7 @@ export function ThinSidebar({
   // The marked card stays in view. At the grow, the scroll waits for the
   // bands to open, because the cards below the first one move down.
   const navRef = React.useRef<HTMLElement>(null)
+  const popoverRef = React.useRef<ThreadPopoverHandle>(null)
   const scrolledFull = React.useRef(false)
   // Brings a row into view. A row out of view is not in the page: the list
   // scrolls to its item first. The virtual list below sets it.
@@ -1600,6 +1610,7 @@ export function ThinSidebar({
       rowActions={slots.rowActions}
       muted={slots.muted?.(thread) ?? false}
       onNavigate={onRowNavigate}
+      popover={popoverRef}
     />
   )
 
@@ -1796,6 +1807,11 @@ export function ThinSidebar({
           )}
         </DragOverlay>
       </DndContext>
+      <ThreadPopover
+        ref={popoverRef}
+        listRef={navRef}
+        enabled={fullList !== undefined && !banded}
+      />
       <MoveStatus sayToRef={sayToRef} />
       <div
         data-slot="sidebar-foot"

@@ -44,9 +44,9 @@ export function AgentMark({
       title={label}
       data-slot="agent-mark"
       data-provider={provider}
-      className={cn("inline-flex shrink-0", className)}
+      className={cn("inline-flex size-3 shrink-0", className)}
     >
-      <BotIcon aria-hidden className="size-3 text-muted-foreground" />
+      <BotIcon aria-hidden className="size-full text-muted-foreground" />
     </span>
   )
 }

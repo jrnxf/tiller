@@ -290,6 +290,13 @@ The place name: a row says "Mac", as in the owner's mocks, for its width. Each o
 
 A click opens the thread in the main area. The selected row has the `--sidebar-accent` background and a title of weight 500, as in the owner's mocks.
 
+**The thread popover.** A rest of 450ms on a row opens a popover at its right, as in T3 Code. It shows what the row cuts or leaves out:
+
+- The whole title, the repository, the machine, the branch, the folder of the worktree and the model. A line with no value does not show.
+- Then the pull requests, the last linked one first, with the state icon, the number and the title. A pull request of another repository has the name of that repository before its number. At most 5 show, then "N more".
+
+It shows facts only, with no button and no link. While it is open, it follows the pointer to another row at once, in 150ms. It closes 150ms after the pointer leaves the list and the popover. A press or a key in the list, a scroll, a right-click, `Esc`, and a row that leaves the list or hides with the sidebar close it at once. It does not open on touch, in the narrow sheet, in the full list or while a menu of the list is open. With reduced motion, it moves with no transition.
+
 ### 5.8 The full list
 
 "Show the full list" grows the sidebar over the window. The thread stays under it.
@@ -439,7 +446,7 @@ Decision [0013](../../decisions/0013-product-scope.md) cuts themes and a large s
 | App shape | The six dashboard screens (Home, Runs, Known issues, Schedule, Machine, Usage) | Replaced by the five Workspace screens. Runs, Known issues and Schedule stay reachable from the palette and an agent page. The routes are in the table below |
 | Needs you sidebar (2026-12-16) | Sections Needs you, Working, Snoozed, Settled | Replaced by groups by repository, the "Needs you" filter and part 3 of a row. Archived and ended threads leave the list. Archived threads show in the Archived view (section 5.17) |
 | Needs you sidebar | The needs Answer, Offer, Failed and New host | Answer and Failed map to cases of the owner label. Offer and New host are dropped in the first build (section 5.10) |
-| Needs you sidebar | The hover card | Replaced by the band of the full list, which shows the same words |
+| Needs you sidebar | The hover card | Replaced by the band of the full list, which shows the same words. The thin sidebar has a popover with the facts of the thread (section 5.7) |
 | Needs you sidebar | The ⋯ menu and the right-click menu: rename, copy a link, snooze, dismiss | Kept on both the thin row and the band, for both kinds of thread (section 5.17). For a host thread, snooze and dismiss write to the host API. For a Mac thread, snooze is a state of the shared core, and dismiss archives the thread |
 | Needs you sidebar | Generated titles and repository marks | Kept. The title comes from the summary. The mark shows the image of the host API with a hub, else its two letters |
 
