@@ -74,7 +74,7 @@ async function toApi(
   })
 }
 
-/** Who set a reminder, as the run page says it (platform/reminders/note.ts). */
+/** Who set a reminder. */
 function sourceOf(
   reminder: ReminderRecord,
   numbers: ReadonlyMap<string, number>,

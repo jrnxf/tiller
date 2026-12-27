@@ -17,9 +17,7 @@
 // - The usage snapshot on each assistant message. The SDK sends the
 //   output count of the message start there, so step.usage reads the final
 //   message_delta.
-// - A live cost during a query. Cost arrives with each result. The budget
-//   (spec 5.10) estimates the open query from its step.usage events
-//   (platform/budget/rules.ts).
+// - A live cost during a query. Cost arrives with each result.
 
 import type { Note } from "./session"
 
@@ -634,8 +632,7 @@ export type ModelSpendEvent = {
  * session spec 5.7). `starting`: an open of the workspace began, at the
  * first stream or at the start after a wait. `running`: `claude` is
  * attached to the container. `stopped`: the run waits, and its container
- * stopped. The service writes it from the host (platform/runs/workspace.ts),
- * never from the stream of `claude`, so code in the sandbox cannot forge it.
+ * stopped. The service writes it from the host, never from the stream of `claude`, so code in the sandbox cannot forge it.
  * After the end of the run, `ApiRun.workspace` gives the state.
  */
 export type SandboxEvent = {
@@ -648,7 +645,6 @@ export type SandboxState = "starting" | "running" | "stopped"
 /**
  * What a process in the sandbox reaches through the egress proxy (M4 6.8).
  * The type lives here, as the protocol imports nothing from the platform.
- * `platform/sandbox/network.ts` holds the rules of the levels.
  */
 export type NetworkLevel = "none" | "limited" | "full"
 

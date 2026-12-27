@@ -29,10 +29,6 @@ export function serviceUrl(
 export const missingRunsToken =
   "Set RUNS_API_TOKEN in the env file of the host. The hub needs it since the sign-in."
 
-/** The line when the host has no ticket token, for a route that takes only it. */
-export const missingTicketsToken =
-  "Set TICKETS_API_TOKEN in the env file of the host. The hub needs it since the sign-in."
-
 /**
  * A token of the service, from the environment. On the host, the command runs
  * with the env file of the service, which bun reads with --env-file as

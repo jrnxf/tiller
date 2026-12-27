@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
-import { matchSlot, schedulePeriodMs, utcCandidateLine } from "./slots"
+import { matchSlot } from "./slots"
 
-const HOUR = 3_600_000
-const DAY = 24 * HOUR
 const at = (iso: string) => new Date(iso)
 
 function minutesOfDay(startIso: string, days = 1): Date[] {
@@ -176,60 +174,5 @@ describe("half-hour offsets", () => {
         key: "2026-04-05T02:30[Australia/Adelaide]",
       },
     ])
-  })
-})
-
-describe("utcCandidateLine", () => {
-  test("covers every real slot on the days of both changes", () => {
-    const cases: [string, string, string][] = [
-      ["30 1 * * *", "Europe/Lisbon", "2026-03-28T00:00:00Z"],
-      ["30 2 * * *", "America/New_York", "2026-03-07T00:00:00Z"],
-      ["*/20 1-3 * * *", "America/New_York", "2026-11-01T00:00:00Z"],
-      ["45 3 * * *", "Australia/Adelaide", "2026-04-03T00:00:00Z"],
-      ["30 2 * * *", "Australia/Adelaide", "2026-10-02T00:00:00Z"],
-      ["10 8 * * *", "Asia/Kolkata", "2026-03-29T00:00:00Z"],
-      ["30 2 * * *", "Australia/Lord_Howe", "2026-10-03T00:00:00Z"],
-    ]
-    for (const [cron, zone, start] of cases) {
-      const minutes = new Set(
-        utcCandidateLine(cron, zone).split(" ")[0]?.split(",").map(Number),
-      )
-      const found = keysOverRange(cron, zone, start, 3)
-      expect(found.length).toBeGreaterThan(0)
-      for (const entry of found) {
-        const minute = at(entry.at).getUTCMinutes()
-        expect(minutes.has(minute)).toBe(true)
-      }
-    }
-  })
-})
-
-describe("schedulePeriodMs", () => {
-  test("a daily schedule with DST is the short day", () => {
-    expect(schedulePeriodMs("0 7 * * *", "America/New_York")).toBe(23 * HOUR)
-    expect(schedulePeriodMs("0 7 * * *", "Europe/Lisbon")).toBe(23 * HOUR)
-  })
-
-  test("a skipped time that collapses onto the change is not a gap", () => {
-    expect(schedulePeriodMs("0,30 2 * * *", "America/New_York")).toBe(
-      30 * 60_000,
-    )
-  })
-
-  test("an irregular schedule uses its shortest gap, a yearly or leap-day one its long period", () => {
-    expect(schedulePeriodMs("0 7 * * *", "UTC")).toBe(24 * HOUR)
-    expect(schedulePeriodMs("0 9 * * 1-5", "UTC")).toBe(24 * HOUR)
-    expect(schedulePeriodMs("0 9,10 * * *", "UTC")).toBe(HOUR)
-    expect(schedulePeriodMs("0 8,20 * * 1", "UTC")).toBe(12 * HOUR)
-    expect(schedulePeriodMs("0 0 1 * *", "UTC")).toBe(28 * 24 * HOUR)
-    expect(schedulePeriodMs("*/15 * * * *", "UTC")).toBe(15 * 60_000)
-    expect(schedulePeriodMs("* * * * *", "Asia/Kolkata")).toBe(60_000)
-    // A yearly schedule has a period of a year, so a long catch-up fails.
-    expect(schedulePeriodMs("0 0 1 1 *", "UTC")).toBe(365 * DAY)
-    expect(schedulePeriodMs("0 0 29 2 *", "UTC")).toBe(1461 * DAY)
-  })
-
-  test("a schedule that never matches has no period", () => {
-    expect(schedulePeriodMs("0 0 31 2 *", "UTC")).toBe(Infinity)
   })
 })

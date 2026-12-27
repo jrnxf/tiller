@@ -302,17 +302,6 @@
   --link: var(--foreground);
   /* A selected row: the same fill as the selected thin row. */
   --selected: var(--sidebar-accent);
-
-  /* The agent diagram: the neutral ink of the console, no hue. */
-  --dg-paper: oklch(0.985 0 0);
-  --dg-node: oklch(1 0 0);
-  --dg-ink: oklch(0.145 0 0);
-  --dg-muted: oklch(0.47 0 0);
-  --dg-soft: oklch(0.5 0 0);
-  --dg-rule: oklch(0.87 0 0);
-  --dg-accent: oklch(0.205 0 0);
-  --dg-tint: oklch(0.97 0 0);
-  --dg-tag: oklch(0.82 0 0);
 }
 
 /* The native controls and scroll bars follow the theme too. The tokens that
@@ -371,16 +360,6 @@
   --merged: oklch(0.71 0.16 293);
   --tool: oklch(0.71 0.14 255);
   --track: oklch(0.23 0 0);
-
-  --dg-paper: oklch(0.17 0 0);
-  --dg-node: oklch(0.205 0 0);
-  --dg-ink: oklch(0.985 0 0);
-  --dg-muted: oklch(0.72 0 0);
-  --dg-soft: oklch(0.66 0 0);
-  --dg-rule: oklch(1 0 0 / 16%);
-  --dg-accent: oklch(0.922 0 0);
-  --dg-tint: oklch(0.25 0 0);
-  --dg-tag: oklch(1 0 0 / 22%);
 }
 
 /* The dark themes (DARK_THEMES of desktop/contract.ts). `.dark` above is
@@ -978,27 +957,6 @@
   [data-hash-target] {
     animation: none;
   }
-}
-
-/* The agent diagram during a trace (web/src/components/agent-diagram.tsx).
-   The parts that the run did not touch drop to half at once, with no fade.
-   The lit boxes take a mid stroke and the tint, the lit arrows a high one. */
-[data-slot="agent-diagram"] {
-  --dg-mid: color-mix(in oklab, var(--dg-accent) 30%, var(--dg-rule));
-  --dg-hi: color-mix(in oklab, var(--dg-accent) 55%, var(--dg-rule));
-}
-[data-slot="agent-diagram"][data-tracing] [data-node]:not([data-lit]),
-[data-slot="agent-diagram"][data-tracing] path[data-edge]:not([data-lit]) {
-  opacity: 0.5;
-}
-[data-slot="agent-diagram"][data-tracing]
-  [data-node]:not([data-node="agent"])[data-lit]
-  > [data-box] {
-  stroke: var(--dg-mid);
-  fill: var(--dg-tint);
-}
-[data-slot="agent-diagram"][data-tracing] path[data-edge][data-lit] {
-  stroke: var(--dg-hi);
 }
 
 /* The desktop shell (desktop/) hides the title bar (desktop shell spec 5.4).

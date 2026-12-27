@@ -888,8 +888,8 @@ describe("a subagent in the sandbox", () => {
     return ends(fresh.map(end)).find((e) => e.step === child?.step)?.status
   }
 
-  // The frame of `claude` 2.1.332 at the end of a background task, as the
-  // live check recorded it (tests/live/background-subagent.live.ts).
+  // The frame of `claude` 2.1.332 at the end of a background task, as a real
+  // run gave it.
   function notification(toolUseId: string): SDKMessage {
     return {
       type: "system",
