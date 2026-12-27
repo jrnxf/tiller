@@ -44,6 +44,7 @@ import {
 } from "@/components/ui/sheet"
 import { Toaster } from "@/components/ui/toast"
 import { UpdateRow } from "@/components/update-row"
+import { WidthEdge } from "@/components/width-edge"
 import { WindowCorner } from "@/components/window-bar"
 import {
   OpenGroupContext,
@@ -61,6 +62,16 @@ import {
 } from "@/lib/keys"
 import { readsHost, shell } from "@/lib/shell"
 import { openLayer, shortcutKey } from "@/lib/shortcut"
+import {
+  clampWidth,
+  closesAt,
+  cssWidth,
+  readWidth,
+  SIDEBAR,
+  SIDEBAR_ROOM_CSS,
+  sidebarRoom,
+  writeWidth,
+} from "@/lib/side-width"
 import { toggleTerminal } from "@/lib/terminal"
 import { useThreadAtEnd } from "@/lib/thread-at-end"
 import { cn } from "@/lib/utils"
@@ -114,6 +125,74 @@ function useSidebarHidden() {
   // One object until `hidden` changes: the context of the sidebar state
   // depends on it, and a new value draws each row of the list again.
   return React.useMemo(() => ({ hidden, set }), [hidden, set])
+}
+
+const sidebarCss = (width: number) => cssWidth(SIDEBAR, width, SIDEBAR_ROOM_CSS)
+
+/**
+ * The width of the sidebar and its edge. A drag writes the width to the
+ * window box and not to the state, so no move draws the rows of the list
+ * again. A drag to the edge of the window hides the sidebar, and a drag back
+ * shows it. A hidden sidebar keeps the width it had before the drag.
+ */
+function useSidebarWidth(
+  { hidden, set }: { hidden: boolean; set: (hidden: boolean) => void },
+  box: React.RefObject<HTMLDivElement | null>,
+) {
+  const [width, setWidth] = React.useState(() => readWidth(SIDEBAR))
+  // What the drag shows now, between renders.
+  const live = React.useRef({ width, hidden })
+  React.useEffect(() => {
+    live.current.hidden = hidden
+  }, [hidden])
+  const show = (next: number) => {
+    live.current.width = next
+    box.current?.style.setProperty("--sidebar-width", sidebarCss(next))
+  }
+  const keep = (next: number) => {
+    show(next)
+    setWidth(next)
+    writeWidth(SIDEBAR, next)
+  }
+  const edge = (
+    <WidthEdge
+      slot="sidebar-edge"
+      label="Width of the sidebar"
+      side="left"
+      width={hidden ? 0 : width}
+      min={SIDEBAR.min}
+      measure={() =>
+        hidden ? 0 : clampWidth(SIDEBAR, width, sidebarRoom(window.innerWidth))
+      }
+      onDrag={(next) => {
+        const close = closesAt(SIDEBAR, next)
+        show(
+          close
+            ? width
+            : clampWidth(SIDEBAR, next, sidebarRoom(window.innerWidth)),
+        )
+        if (close === live.current.hidden) return
+        live.current.hidden = close
+        set(close)
+      }}
+      onDone={() => {
+        if (live.current.width !== width) keep(live.current.width)
+      }}
+      onReset={() => {
+        keep(SIDEBAR.initial)
+        if (hidden) set(false)
+      }}
+      className={cn(
+        "z-30 hidden md:block",
+        // A hidden sidebar leaves the edge at the side of the window, under
+        // the window corner.
+        hidden
+          ? "top-13 left-0 cursor-e-resize after:left-0 after:translate-x-0"
+          : "left-[calc(var(--sidebar-width)-0.25rem)]",
+      )}
+    />
+  )
+  return { css: sidebarCss(width), edge }
 }
 
 const FOCUS_EVENTS = ["focus", "blur", "pageshow", "pagehide"] as const
@@ -236,6 +315,8 @@ function ShellBody() {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const open = useOpenPage(pathname)
   const sidebar = useSidebarHidden()
+  const box = React.useRef<HTMLDivElement>(null)
+  const sidebarWidth = useSidebarWidth(sidebar, box)
   const hub = useHasHub()
   const { state: startDialog } = useStartDialog()
   const navigate = useNavigate()
@@ -576,7 +657,15 @@ function ShellBody() {
         <SidebarSheetContext.Provider value={openSheet}>
           <SidebarHiddenContext.Provider value={hiddenValue}>
             {/* The full list grows over the page from the left edge of this box. */}
-            <div className="relative flex h-full min-w-0">
+            <div
+              ref={box}
+              className="relative flex h-full min-w-0"
+              style={
+                {
+                  "--sidebar-width": sidebarWidth.css,
+                } as React.CSSProperties
+              }
+            >
               <WindowCorner
                 hidden={sidebar.hidden}
                 onToggle={() => {
@@ -591,7 +680,7 @@ function ShellBody() {
               <aside
                 data-slot="sidebar-aside"
                 className={cn(
-                  "hidden w-64 shrink-0 border-r",
+                  "hidden w-(--sidebar-width) shrink-0 border-r",
                   !sidebar.hidden && "md:flex",
                 )}
               >
@@ -609,6 +698,7 @@ function ShellBody() {
                   />
                 )}
               </aside>
+              {!fullList.mounted && sidebarWidth.edge}
               {/* The full list covers the page: no focus, no click, no key. */}
               <div
                 data-slot="main-column"

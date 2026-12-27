@@ -45,7 +45,7 @@ import {
   usePanelOpen,
 } from "./thread-context"
 import { ThreadEntriesContext, ThreadLogContext } from "./thread-log-context"
-import { ThreadPanelSkeleton } from "./thread-panel"
+import { ThreadPanelSide, ThreadPanelSkeleton } from "./thread-panel"
 import {
   MoreButton,
   PhoneHeader,
@@ -795,7 +795,11 @@ export function ThreadViewSkeleton({ threadId }: { threadId?: string }) {
           </div>
           <ThreadComposerSkeleton />
         </div>
-        {panelOpen && <ThreadPanelSkeleton />}
+        {panelOpen && (
+          <ThreadPanelSide>
+            <ThreadPanelSkeleton />
+          </ThreadPanelSide>
+        )}
       </div>
     </div>
   )
@@ -1830,7 +1834,9 @@ export function ThreadView({
                 {log.live && <AfterComposer scrollRef={endScrollRef} />}
                 {terminalOn && slots.terminal}
               </div>
-              {!phone && panelOpen && slots.panel}
+              {!phone && panelOpen && slots.panel !== undefined && (
+                <ThreadPanelSide>{slots.panel}</ThreadPanelSide>
+              )}
             </div>
             {phone && slots.panel !== undefined && (
               <PhoneSheet
