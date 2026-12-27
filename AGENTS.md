@@ -5,6 +5,7 @@
 - UI text: write an abbreviated time with no space between the number and the unit (`12s`, `18m`, `2d`).
 - Database: write each query with Drizzle, in `platform/db/` for the service (`db.orm`, awaited through `run()` of `platform/db/pool`) and in `runner/store/` for the runner (through `run()` of `runner/store/run`). A raw `.query()` call fails the `tiller/no-raw-sql` lint rule. A PRAGMA through `exec` does not. Keep raw SQL only where Drizzle cannot write the query, with an `oxlint-disable-next-line tiller/no-raw-sql -- <reason>` comment. Tests may use raw SQL.
 - Product behavior: follow what most comparable products do (for example, Claude Code sends a queued message after a cancel). The current app's behavior is not a reason, because the owner does not use it.
+- Users: the owner is the only user today. Add no waiting period, migration period or compatibility layer for other users. Still design for a wider audience.
 - Never give the owner a phone task (a manual phone or Safari pass). Run the check yourself, or say that no automated check exists.
 - Stable ids: when you touch a command or a panel, give it a stable logical id in code if it has none, in the form of the ids in `web/src/lib/keys.ts` (`new-thread`). No app code may depend on a DOM selector of another part (`docs/decisions/0017-mod-code-stays-out-of-the-page.md`).
 
