@@ -1,6 +1,6 @@
 # Spec: automations
 
-Status: built. The twenty tasks of section 6 and the lock of thread worktrees are done, and version 0.1.0-pre.36 holds the change of the version. The tag waits for the owner's word. Section 8 says which lines hold.
+Status: built. The twenty tasks of section 6 and the lock of thread worktrees are done. Version 0.1.0-pre.36 has all of it but the lock and the docs page, which came after its tag. Section 8 says which lines hold.
 Date: 2026-12-26.
 
 This is a delta spec on [the thread protocol spec](../thread-protocol/spec.md), [the hub copy spec](../hub-copy/spec.md), [the runner spec](../runner/spec.md), [the tools for threads spec](../thread-tools/spec.md) and [the desktop shell spec](../desktop-shell/spec.md). It changes only what it names. Where it is silent, those specs hold.

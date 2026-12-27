@@ -2,7 +2,7 @@
 
 Status: built. Changed from the plan:
 
-- The version bump to 0.1.0-pre.36 landed before this task, in PR 1101. The tag waits for the owner's word.
+- The version bump to 0.1.0-pre.36 landed before this task, in PR 1101. The tag came before the docs page, so the next version has the page.
 - The page is `docs/automations.md`. It had only the GitHub events, and it now covers all of it. The README has one short entry and one link.
 - The three specs held most changes of this build already. This task added what they lacked:
   - The protocol spec: the `quiet` field of `from`, the frames `draft.ask`, `draft.cancel`, `draft.answer`, `home.ask` and `home.answer`, the paths of automations, the code `service_command`, and what the mailbox does with a command of the service.
