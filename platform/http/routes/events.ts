@@ -26,11 +26,11 @@ import {
   subscribeTicketChanges,
   type TicketChangeKind,
 } from "../../tickets/changes"
+import { uuidPattern } from "../request"
 import { HttpError, type Route, type RouteContext } from "../router"
 import { runSession } from "../run-session"
 import { toolLimitSec, toolOutputFormat } from "../tool-output"
 import { openCredentialPauses } from "./credentials"
-import { uuidPattern } from "./runs"
 
 import type { StoredEvent } from "@jrnxf/tiller/chat/protocol"
 

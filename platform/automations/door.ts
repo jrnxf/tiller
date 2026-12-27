@@ -5,7 +5,7 @@
 import { claimEventsIn, listEventAutomations } from "../db/automation-events"
 import { wakeEventsIn } from "../db/automation-jobs"
 import { lockAutomationIn } from "../db/automation-runs"
-import { inTransaction, ormOf } from "../db/runs"
+import { inTransaction, ormOf } from "../db/transaction"
 
 import type { EventTrigger, GitHubEvent } from "@jrnxf/tiller/chat/protocol"
 

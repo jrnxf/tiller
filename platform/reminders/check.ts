@@ -3,12 +3,8 @@
 // the same things with the same words. Each message tells the caller what to
 // change: a model reads it as a tool error, a person as an HTTP 400.
 
-import {
-  reminderTriggerOf,
-  repositoryPattern,
-  type Agent,
-  type Json,
-} from "../define"
+import { reminderTriggerOf, type Agent, type Json } from "../define"
+import { repositoryPattern } from "../repo/name"
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE

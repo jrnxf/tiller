@@ -1,6 +1,6 @@
 # Spec: remove the agents in code
 
-Status: a draft. It holds the decision, the survey and the order of the work. It has no issue files yet. Task 1 of section 5 is built: `bun scripts/cut-list.ts` proves the cut list from the import graph, and section 2 holds its result.
+Status: a draft. It holds the decision, the survey and the order of the work. Task 1 of section 5 is built: `bun scripts/cut-list.ts` proves the cut list from the import graph, and section 2 holds its result. Task 2 is built too ([issue 01](issues/01-shared-helpers.md)), so the files and the counts of section 2 are those from before it.
 Date: 2026-12-26.
 
 The decision is in decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md), item 2. The layout of a build is in [the issue tracker note](../../agents/issue-tracker.md).
@@ -139,7 +139,7 @@ A plain delete breaks each of these. They are in the order of their risk.
 Each line is one or more pull requests. Each one ships alone, and the service works after each.
 
 1. **Prove the cut list.** A script that lists, for each file, which product imports it. It replaces the survey of section 2 with a result that a test can check. Built: `scripts/cut-list.ts`. `bun preflight` runs it with `--check`, which fails on an import from what stays to what goes that `scripts/cut-list/couplings.txt` does not list. Each later task shortens that file with `--write`.
-2. **Move the shared helpers out** of the files of the agents in code (coupling 2, 9 and 10), with no change in behavior.
+2. **Move the shared helpers out** of the files of the agents in code (coupling 2, 9 and 10), with no change in behavior. Built: [issue 01](issues/01-shared-helpers.md), which also says which types stay coupled until their part goes. Coupling 9 is open for `platform/config.ts`.
 3. **Let the service start with no registry and no executor** (coupling 3), behind the same entry point.
 4. **Give the browser and the phone a source for the thread protocol through the hub** (coupling 1). This may belong to the thread screens build: check its plan first.
 5. **Trim the queue** to the tasks that stay (coupling 4), and park the receive path (coupling 5).

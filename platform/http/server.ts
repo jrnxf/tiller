@@ -33,7 +33,7 @@ import {
 } from "./router"
 import { accessRoutes } from "./routes/access"
 import { agentRoutes } from "./routes/agents"
-import { attachmentRoutes, hubAttachmentRoutes } from "./routes/attachments"
+import { hubAttachmentRoutes } from "./routes/attachments"
 import { automationRoutes } from "./routes/automations"
 import { controlRoutes } from "./routes/controls"
 import { credentialRoutes } from "./routes/credentials"
@@ -51,7 +51,9 @@ import { pushRoutes } from "./routes/push"
 import { reminderRoutes } from "./routes/reminders"
 import { repositoryRoutes } from "./routes/repositories"
 import { repositoryMarkRoutes } from "./routes/repository-marks"
+import { attachmentRoutes } from "./routes/run-attachments"
 import { createRunExtras } from "./routes/run-extras"
+import { hostThreads, runThreadRoutes } from "./routes/run-threads"
 import { runRoutes } from "./routes/runs"
 import { scheduleRoutes } from "./routes/schedule"
 import { skillRoutes } from "./routes/skills"
@@ -217,7 +219,15 @@ export function defaultRoutes(
     }),
     ...modelPickRoutes(deps),
     ...runRoutes({ ...deps, runExtras }),
-    ...threadRoutes({ ...deps, runExtras, pullStates }),
+    ...(deps.line === undefined
+      ? []
+      : threadRoutes({
+          db: deps.db,
+          line: deps.line,
+          host: hostThreads(deps),
+          copyStreams: deps.copyStreams,
+        })),
+    ...runThreadRoutes({ ...deps, runExtras, pullStates }),
     ...controlRoutes(deps),
     ...(attachments === undefined
       ? []

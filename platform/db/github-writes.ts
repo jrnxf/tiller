@@ -7,8 +7,8 @@
 import { and, desc, eq, isNull, sql } from "drizzle-orm"
 
 import { run, type Db } from "./pool"
-import { inTransaction, ormOf } from "./runs"
 import { githubWrites, workspaces } from "./schema"
+import { inTransaction, ormOf } from "./transaction"
 
 /** What the service last wrote on GitHub for the chat of a run. */
 export type GitHubRecord = {

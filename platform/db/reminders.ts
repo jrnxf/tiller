@@ -8,8 +8,8 @@ import { and, desc, eq, gte, inArray, sql } from "drizzle-orm"
 
 import { ReminderError, reminderLimits } from "../reminders/check"
 import { run, type Db, type Orm } from "./pool"
-import { inTransaction, ormOf } from "./runs"
 import { reminders, runs } from "./schema"
+import { inTransaction, ormOf } from "./transaction"
 
 import type { PoolClient } from "pg"
 

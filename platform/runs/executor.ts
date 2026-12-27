@@ -94,7 +94,6 @@ import {
   appendServiceEvents,
   createRun,
   createRunIn,
-  inTransaction,
   addRunningMs,
   markRunningSince,
   getRun,
@@ -120,6 +119,7 @@ import {
 } from "../db/runs"
 import { readSteerIds } from "../db/steers"
 import { createAgentStore } from "../db/store"
+import { inTransaction } from "../db/transaction"
 import { recordWorkspaceDisk } from "../db/workspaces"
 import {
   assertRunModel,

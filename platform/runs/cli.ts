@@ -16,20 +16,19 @@
 
 import { parseArgs } from "node:util"
 
-import { efforts } from "../define/run-model"
+import { efforts } from "../effort"
 import { hostToken, missingRunsToken } from "../service-address"
+import { createClient, ServiceError } from "../service-client"
 import { credentialFact } from "./credential-fact"
 import { feedFilters } from "./feed"
 import {
-  createClient,
   readEvents,
   runHead,
   runLine,
   runPath,
-  ServiceError,
   transcriptLines,
   type Frame,
-} from "./service-client"
+} from "./run-client"
 
 import type {
   AllRunsResponse,
