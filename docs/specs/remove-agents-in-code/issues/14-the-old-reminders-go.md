@@ -84,7 +84,7 @@ Measured on 2026-12-27 with `tiller start` on a throwaway database, with one ove
 |---|---|
 | Does the service start with `RUNS_API_TOKEN` in its environment? | Yes, with a valid value, with a value that the older version refused, and with an empty one. It logs nothing about it |
 | What does a request with the old token get? | 401 on `GET /api/machine` and `GET /api/push/devices` |
-| Does the web app still read both? | Yes: 200 with the cookie of a paired browser. The two screens that read them send no other credential |
+| Does the web app still read both? | Yes: 200 with the cookie of a paired browser, which is what the web app sends |
 | What happens to the pending reminder? | Nothing: the row stays `pending`, and its job has 0 attempts, no error and no lock |
 
 ## Who called the two reads
