@@ -197,7 +197,7 @@ export function ReceiptEditor({
         await readSentence(
           runner === ownRunner ? "runner" : "hub",
           // A time with no zone keeps the zone of the automation.
-          { runner, provider, timeZone: parts?.timeZone ?? deviceZone() },
+          { runner, provider, timeZone: parts?.timeZone ?? ownZone() },
           said,
           signal,
         ),
@@ -520,8 +520,7 @@ function Summary({
 }) {
   const { words, next: slots } = describeTrigger(trigger, new Date(now))
   const times = slots.map(({ at }) => at)
-  const timeZone =
-    trigger.kind === "time" ? trigger.rule.timeZone : deviceZone()
+  const timeZone = trigger.kind === "time" ? trigger.rule.timeZone : ownZone()
   return (
     <>
       <p className="text-sm leading-5 font-medium text-pretty">{words}</p>
