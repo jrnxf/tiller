@@ -258,11 +258,18 @@ async function show(s: Setup, thread: string, path: string): Promise<string> {
 // the runner", "a token that the owner gave shows in the thread when the
 // agent prints its file", "a token that comes in two parts of a live stream
 // shows in the thread", "the secret file is still on disk after its turn
-// ended", and "chat.show shows a secret file in the chat".
+// ended", "chat.show shows a secret file in the chat", and "a password
+// with a quote, a backslash or a tab is stored in clear, because JSON
+// escapes them".
 test("a token that the owner gives an agent reaches its file and no stored row, log line or stream", async () => {
   // A password, not a token of GitHub: the `!` and the `.` are no token
   // characters, so only the hold of a live value keeps the first part back.
-  const token = `s3cr3t!pass.word#${crypto.randomUUID().slice(0, 8)}`
+  // JSON escapes the `\`, the `"` and the tab, so a stored row holds the
+  // value only in its escaped form.
+  const token = `s3cr3t!pa\\ss"wo\trd.#${crypto.randomUUID().slice(0, 8)}`
+  const escaped = JSON.stringify(token).slice(1, -1)
+  const forms = [token, escaped, JSON.stringify(escaped).slice(1, -1)]
+  const holds = (text: string) => forms.some((form) => text.includes(form))
   const cut = 9
   const lines: string[] = []
   for (const method of ["log", "error", "warn"] as const) {
@@ -303,6 +310,35 @@ test("a token that the owner gives an agent reaches its file and no stored row, 
         output: `${token}\n`,
       },
     },
+    // The agent prints it as JSON, as `jq` does: the escaped form is in the
+    // text itself.
+    {
+      kind: "event",
+      event: {
+        type: "tool.result",
+        step: 1,
+        toolUseId: "toolu_jq",
+        isError: false,
+        output: JSON.stringify({ password: token }),
+      },
+    },
+    // The value in the input of an approval, and in the saved data.
+    {
+      kind: "approval",
+      request: {
+        step: 1,
+        toolName: "Bash",
+        toolUseId: "toolu_echo",
+        input: { command: `echo '${token}' | gh auth login --with-token` },
+        reason: null,
+        question: "Run this command?",
+        effect: "It runs a command.",
+        fields: [],
+        body: null,
+        calls: 1,
+      },
+    },
+    { kind: "saved", data: { note: `the password is ${token}` } },
     { kind: "hold" },
   ])
   const thread = await startThread(s)
@@ -323,6 +359,27 @@ test("a token that the owner gives an agent reaches its file and no stored row, 
     "accepted",
   )
   const fake = s.drivers.get(thread)
+  await waitFor(
+    () =>
+      (s.runner.log(thread) ?? []).some(
+        (entry) => entry.event.type === "approval",
+      ),
+    "the approval opens",
+  )
+  const approval = (s.runner.log(thread) ?? []).find(
+    (entry) => entry.event.type === "approval",
+  )?.event as { id: string } | undefined
+  expect(
+    (
+      await s.runner.command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "approval.answer",
+        approval: approval?.id ?? "",
+        answer: "approve",
+      })
+    ).state,
+  ).toBe("accepted")
   await fake?.held()
 
   // The agent got a path, and the path holds the exact value.
@@ -343,6 +400,7 @@ test("a token that the owner gives an agent reaches its file and no stored row, 
       (entry.event as { toolUseId?: string }).toolUseId === "toolu_cat",
   )
   expect(JSON.stringify(result?.event)).toContain("[redacted]")
+  expect(holds(JSON.stringify(s.runner.log(thread)))).toBe(false)
   const live = deltas
     .map((delta) => ("text" in delta ? delta.text : ""))
     .join("")
@@ -356,14 +414,14 @@ test("a token that the owner gives an agent reaches its file and no stored row, 
 
   // No stored row, no log line and no frame holds the value.
   await s.stop()
-  const needle = Buffer.from(token)
-  const leaks = everyFile(s.data).filter(({ bytes }) => bytes.includes(needle))
-  expect(leaks.map((leak) => leak.path)).toEqual([])
-  expect(JSON.stringify(s.runner.log(thread))).not.toContain(token)
-  expect(JSON.stringify(deltas)).not.toContain(token)
-  expect([...lines, ...s.lines].filter((line) => line.includes(token))).toEqual(
-    [],
+  const needles = forms.map((form) => Buffer.from(form))
+  const leaks = everyFile(s.data).filter(({ bytes }) =>
+    needles.some((needle) => bytes.includes(needle)),
   )
+  expect(leaks.map((leak) => leak.path)).toEqual([])
+  expect(holds(JSON.stringify(s.runner.log(thread)))).toBe(false)
+  expect(holds(JSON.stringify(deltas))).toBe(false)
+  expect([...lines, ...s.lines].filter(holds)).toEqual([])
 })
 
 // Bug: "an answer sealed for one card opens another card".

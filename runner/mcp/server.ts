@@ -306,7 +306,10 @@ export function startToolServer(options: ToolServerOptions): ToolServer {
           ? (text: string) => secrets.redact(thread, registry.redact(text))
           : registry.redact,
         ...(secrets
-          ? { hold: (text: string) => secrets.hold(thread, text) }
+          ? {
+              hold: (text: string) => secrets.hold(thread, text),
+              live: () => secrets.live(thread),
+            }
           : {}),
       }
     },

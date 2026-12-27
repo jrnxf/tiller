@@ -139,6 +139,10 @@ export function redactedSink(
   const { token } = access
   const hold = token.length - 1
   const secretHold = access.hold ?? (() => 0)
+  // While the thread holds a live secret value, no check of the JSON text
+  // decides that a value is clean: JSON escapes a `"`, a `\\` or a tab, so
+  // the text holds another form of the value (secret prompt spec 5.7).
+  const holdsSecret = access.live ?? (() => false)
   const scan = tokenScan(token, mark)
   // The tokens of other threads.
   const others = (text: string) => access.redact?.(text) ?? text
@@ -149,7 +153,8 @@ export function redactedSink(
   // token character. So a JSON with no match holds no token.
   function clean<T>(value: T): T {
     const json = JSON.stringify(value)
-    if (json === undefined || redact(json) === json) return value
+    if (json === undefined) return value
+    if (!holdsSecret() && redact(json) === json) return value
     return eachString(json, redact)
   }
 
@@ -160,7 +165,7 @@ export function redactedSink(
   function cleanStored<T>(value: T): T {
     const json = JSON.stringify(value)
     if (json === undefined) return value
-    const other = others(json) !== json
+    const other = holdsSecret() || others(json) !== json
     if (!other && !scan.holds(json)) return value
     return eachString(
       json,

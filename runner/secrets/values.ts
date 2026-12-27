@@ -19,7 +19,13 @@ export type SecretValues = {
   forget(thread: string, request: string): void
   /** Forgets each value of a thread. */
   forgetThread(thread: string): void
-  /** The text with each whole live value of the thread marked. */
+  /** True while the thread holds a live value. */
+  live(thread: string): boolean
+  /**
+   * The text with each whole live value of the thread marked, as it is and
+   * in its JSON-escaped form: JSON escapes a `"`, a `\\` or a tab, so a log
+   * line of JSON or a value that the agent printed as JSON holds that form.
+   */
   redact(thread: string, text: string): string
   /**
    * The length of the longest end of the text that is the start of a live
@@ -64,10 +70,18 @@ export function makeSecretValues(): SecretValues {
     forgetThread(thread) {
       threads.delete(thread)
     },
+    live(thread) {
+      return liveOf(thread).length > 0
+    },
     redact(thread, text) {
       let clean = text
       for (const value of liveOf(thread)) {
-        if (clean.includes(value)) clean = clean.replaceAll(value, mark)
+        for (const form of new Set([
+          value,
+          JSON.stringify(value).slice(1, -1),
+        ])) {
+          if (clean.includes(form)) clean = clean.replaceAll(form, mark)
+        }
       }
       return clean
     },

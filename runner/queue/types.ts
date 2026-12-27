@@ -380,6 +380,12 @@ export type ToolServerAccess = {
    * live secret value of this thread. The redact sink holds it back.
    */
   hold?: (text: string) => number
+  /**
+   * True while this thread holds a live secret value. The redact sink then
+   * runs `redact` on each string of a value, and trusts no check of its JSON
+   * text, which holds an escaped form of a value.
+   */
+  live?: () => boolean
 }
 
 /**
