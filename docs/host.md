@@ -373,7 +373,7 @@ The `tiller sandbox ensure` line keeps the sandbox image and the proxy image up 
 
 ### Remove the containers, volumes and images with the old names
 
-A release after `v0.1.0-pre.37` gives each sandbox name the prefix `tiller` in place of `agents`. The service of the new release does not see what an older release made, so remove it once by hand. A host that never ran an older release has nothing to remove.
+A release after `v0.1.0-pre.37` gives each sandbox name the prefix `tiller` in place of `agents`. The service of the new release does not see what an older release made, so remove it once by hand, soon after the update: until then the service counts the kept volumes of old runs as removed, but they still fill the disk. A host that never ran an older release has nothing to remove.
 
 Before the restart of the update:
 
@@ -381,12 +381,12 @@ Before the restart of the update:
 2. Run `tiller sandbox ensure`, as in the update steps. It builds `tiller-sandbox:2`. Without that image, each run with a workspace fails at its start.
 3. Build each custom `workspace.image` again from `tiller-sandbox:2`. An image from the old base has the old labels, so the service refuses it.
 
-After the restart, a retry or a follow-up of a run from before the update fails with "the workspace is gone". Its old volume still holds its files. If a run has work that was not pushed, copy it out before step 6: the work goes with the volume, and nothing brings it back.
+After the restart, a retry from the failed step or a follow-up of a run from before the update fails with "the workspace is gone". A retry from the start works. Its old volume still holds its files. If a run has work that was not pushed, copy it out before step 6: the work goes with the volume, and nothing brings it back.
 
-4. Open a shell as the account that ran the old release. If you made a new account for the new names, use the old account here:
+4. Open a shell as the account that ran the old release, which is not `tiller` if you made a new account for the new names:
 
    ```
-   account=tiller
+   account='<the account that ran the old release>'
    sudo -u "$account" -H env XDG_RUNTIME_DIR=/run/user/$(id -u "$account") sh -c 'cd /tmp && exec sh'
    ```
 
@@ -409,16 +409,18 @@ After the restart, a retry or a follow-up of a run from before the update fails 
    Remove the workspace (`agents-run-`) and the `/tmp` files (`agents-scratch-`) of each old run:
 
    ```
-   podman volume ls --quiet --filter name=^agents-run- --filter name=^agents-scratch- | xargs -r podman volume rm
+   podman volume ls --quiet --filter name=^agents-run- --filter name=^agents-scratch- | grep -v '^agents-run-bench-' | xargs -r podman volume rm
    ```
 
    Remove the old sandbox image, the tags that a stopped build left, and the old profile images. The service builds a profile image again when a run needs it:
 
    ```
-   podman images --format '{{.Repository}}:{{.Tag}}' --filter reference=localhost/agents-sandbox --filter reference=localhost/agents-sandbox-ensure --filter reference=localhost/agents-profile | xargs -r podman rmi
+   podman images --format '{{.Repository}}:{{.Tag}}' --filter reference=localhost/agents-sandbox --filter reference=localhost/agents-sandbox-ensure --filter reference=localhost/agents-profile | grep -E '^localhost/agents-(sandbox|sandbox-ensure|profile):' | xargs -r podman rmi
    ```
 
-7. Run the lists of step 5 again. They must be empty.
+   The volumes `agents-run-bench-*` stay: they are the inputs of a benchmark, not the work of a run. Podman prints each tag of an image that a filter matches, so the command keeps only the old tags.
+
+7. Run the lists of step 5 again. Only the volumes `agents-run-bench-*` can be left. Old builds can also leave images with no tag. List them with `podman images --filter dangling=true`.
 
 ## Reset the database
 

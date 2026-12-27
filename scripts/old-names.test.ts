@@ -40,6 +40,13 @@ test("the check finds each old name and leaves the names that stay", () => {
     "__Host-agents_session",
     "/srv/agents/app",
     "sudo systemctl restart agents.service",
+    "sudo systemctl enable --now agents",
+    "sudo -u agents -H bun install",
+    "createdb app --owner agents",
+    "install -d -o agents -g agents data",
+    "DATABASE_URL=postgres://app:x@127.0.0.1:5432/agents",
+    "return `agents-${checkInstance(instance)}.slice`",
+    "app/agents-$(date +%F).dump",
   ]
   const kept = [
     "~/Library/LaunchAgents/co.jrnxf.tiller.runner.plist",

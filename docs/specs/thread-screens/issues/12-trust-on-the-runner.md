@@ -54,7 +54,7 @@ In the hidden desktop check (`bun run test:desktop`), on the fake runner of `des
 
 And:
 
-- With a window storage that holds `tiller.trusted-folders.v1`, the key is gone after the first start, and no `POST` goes to the runner for its folders.
+- With a window storage that holds the old trusted folders key, no `POST` goes to the runner for its folders. The removal of that key went with the rename of the storage keys (identifiers spec, section 5.6).
 - A run of `bun run test:desktop` passes, and `bun preflight` passes.
 
 ## Tests
