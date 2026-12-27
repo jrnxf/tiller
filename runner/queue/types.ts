@@ -368,6 +368,11 @@ export type ToolServerAccess = {
      * start of the runner counts too.
      */
     readonly automations?: string | undefined
+    /**
+     * Only in a turn that an automation started, with a tool for it
+     * (automations spec 5.7). A driver reads it at the start of each turn.
+     */
+    readonly run?: string | undefined
   }
   token: string
   /**

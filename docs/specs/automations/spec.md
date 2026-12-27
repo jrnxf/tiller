@@ -1,6 +1,6 @@
 # Spec: automations
 
-Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the asks with nobody present, the sentence draft and the thread tools are built.
+Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the asks with nobody present, the sentence draft, the thread tools, the receipt card and the quiet runs are built.
 Date: 2026-12-26.
 
 This is a delta spec on [the thread protocol spec](../thread-protocol/spec.md), [the hub copy spec](../hub-copy/spec.md), [the runner spec](../runner/spec.md), [the tools for threads spec](../thread-tools/spec.md) and [the desktop shell spec](../desktop-shell/spec.md). It changes only what it names. Where it is silent, those specs hold.
@@ -177,6 +177,8 @@ The service sends one command through the mailbox, with no device. Its `from` is
 { kind: "automation", automation: "<id>", name: "<name>", run: "<run id>" }
 ```
 
+A run that may be quiet (section 5.7) has `quiet: true` in it too.
+
 | Result place | The command |
 |---|---|
 | A new thread each run | `thread.create`, with the runner, the place, the provider, the model, the mode, the title "<name>, <date>" and the first message |
@@ -219,14 +221,22 @@ The line shows the text and the time. When the runner was away, it says both tim
 
 A turn that an automation started gets a tool, `quiet`, with one argument: a reason of at most 200 characters. The tool is served only when the automation has `quiet` on.
 
+**How a turn gets it.** The `from` of the message says `quiet: true`. The runner then serves one more tool server for that turn, `run`, with the tools that only a turn of an automation has. An agent lists its tools at the start of its session, and one thread can hold turns of the owner and of automations. So the driver changes the list between two turns. A live Claude Code takes or drops the server in place, and its background tasks live on. Codex goes on with the same session in a new process. A command that a Codex turn left in the background would end with the old process, so Codex keeps that process, and its old tools, while such a command runs. An ACP agent does not tell of such a command, so its process always stays, until its idle end. In a process with the old tools, a run is not quiet, although its first message names the tool, and a call of a tool that the turn may not use is refused.
+
+**An older runner.** The service sets `quiet`, and adds the line of the first message, only for a runner that names the feature `automation.quiet` in its `hello` (hub copy spec 5.4). A run on an older runner works as before, and it is never quiet.
+
 When the agent calls it, the runner writes an `automation.quiet` entry. At the end of that turn:
 
-- The runner raises the seen mark of the thread to the end of the log. So the thread has no unread dot.
-- The hub sends no "Done" push for the turn.
+- The runner raises the seen mark of the thread to the end of the log. So the thread has no unread dot. It does so only when the owner saw all that came before the run. A mark covers each entry under it, so it would else hide the report of an earlier run.
+- The summary of the thread has `quiet: true` in its `lastResult`. The hub sends no "Done" push for the turn, and the Mac app shows no "Done" alert.
 - The thread list shows the word "Quiet" where the age sits, in the muted color.
 - The history says `Quiet`, with the reason.
 
-A turn that failed, or that asks the owner, is never quiet, whatever the agent called.
+A turn that failed, or that asks the owner, is never quiet, whatever the agent called. An ask that has an answer counts too. A turn that the owner stopped, or wrote in, is not quiet either.
+
+A turn that a restart cut and the next turn that goes on with it are one run, so a call in the first one counts. A turn that a background task starts after the run needs a call of its own.
+
+One pure function gives the rule to the runner, the summary and the run tracker: `foldQuiet` in `chat/protocol/quiet-run.ts`.
 
 ### 5.8 The note
 

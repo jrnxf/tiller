@@ -433,6 +433,16 @@ export function fakeQuery(plays: Play[]) {
         call.changes.push({ mode })
         return { mode }
       },
+      // `prompts`: the user messages that Claude Code had by then.
+      setMcpServers: async (servers: Record<string, unknown>) => {
+        const change = {
+          servers: Object.keys(servers),
+          prompts: call.prompts.length,
+        }
+        await play.onChange?.(change)
+        call.changes.push(change)
+        return { added: [], removed: [], errors: {} }
+      },
       applyFlagSettings: async (settings: Record<string, unknown>) => {
         await play.onChange?.(settings)
         call.changes.push(settings)

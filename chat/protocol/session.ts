@@ -485,6 +485,11 @@ export type AutomationFrom = {
   name: string
   /** The id of the run. */
   run: string
+  /**
+   * The run may end with no word to the owner (automations spec 5.7). The
+   * runner then serves the agent the tool that says so.
+   */
+  quiet?: boolean
 }
 
 /**

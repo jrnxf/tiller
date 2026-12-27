@@ -233,6 +233,8 @@ export function threadPushOf(input: ThreadPushInput): ThreadPush | null {
     card === null &&
     summary.state === "idle" &&
     summary.turn === undefined &&
+    // A run of an automation with nothing to report (automations spec 5.7).
+    summary.lastResult?.quiet !== true &&
     (result.event as ResultEvent).status === "success"
   ) {
     return push(result, PUSH_TEXT.done)

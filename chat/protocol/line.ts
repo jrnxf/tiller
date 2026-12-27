@@ -38,6 +38,7 @@ export const RUNNER_FEATURES = {
   reminderPost: "reminder.post",
   automationDraft: "automation.draft",
   secretAnswer: "secret.answer",
+  automationQuiet: "automation.quiet",
 } as const
 
 /**

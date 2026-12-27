@@ -57,6 +57,7 @@ import { makeThreadList, type ListFollow } from "./list"
 import { ownerGit } from "./owner-git"
 
 import type {
+  AutomationQuietEvent,
   ArchivedFilter,
   Command,
   Entry,
@@ -314,6 +315,12 @@ export type Runner = {
   readonly automations: AutomationAccess | null
   /** The secret cards for `chat.request_secret` (secret prompt spec 5.3). */
   readonly secrets: SecretAccess
+  /** Writes that a run of an automation found nothing (spec 5.7). */
+  quiet(
+    thread: string,
+    turn: string,
+    event: AutomationQuietEvent,
+  ): Promise<boolean>
   /** The attachment store: the bytes and their rows (runner spec 5.9). */
   readonly attachments: AttachmentStore
   /** The ACP agents of the owner, and their commands (spec 5.10). */
@@ -1340,6 +1347,11 @@ export function startRunner(options: RunnerOptions): Runner {
     repositories,
     shows,
     automations,
+    async quiet(thread, turn, event) {
+      const host = hosts.get(thread)
+      if (host === undefined || host.closed || host.deleting) return false
+      return host.quiet(turn, event).catch(() => false)
+    },
     attachments,
     acpAgents,
     drafts,
@@ -1454,6 +1466,7 @@ export function startRunner(options: RunnerOptions): Runner {
         modes: ranks,
         parent: host.facts().parent ?? null,
         asked: host.asked(),
+        automation: host.startedBy(),
       }
     },
     driver(thread) {

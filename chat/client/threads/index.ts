@@ -26,3 +26,5 @@ export * from "./answers"
 export * from "./phone"
 // The list as a tree of parents and children (thread tools issue 09).
 export * from "./tree"
+// The starters of the new thread page.
+export * from "./starters"

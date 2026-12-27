@@ -946,6 +946,7 @@ export const automationFromSchema = z.looseObject({
   automation: z.uuid(),
   name: z.string(),
   run: z.uuid(),
+  quiet: z.boolean().optional(),
 })
 
 const KNOWN_FROM_KINDS: ReadonlySet<string> = new Set([
@@ -1454,6 +1455,21 @@ export const secretUpdateEventSchema = z.looseObject({
   given: z.array(z.string()),
 })
 export type SecretUpdateEvent = z.infer<typeof secretUpdateEventSchema>
+/** The most characters of the reason of a quiet run. */
+export const QUIET_REASON_MAX = 200
+
+/**
+ * The agent of an automation called `quiet`: it has nothing to report
+ * (automations spec 5.7). The runner writes it in the turn of the call. The
+ * run is quiet only when it also ends well and asks nothing (`foldQuiet`).
+ */
+export const automationQuietEventSchema = z.looseObject({
+  type: z.literal("automation.quiet"),
+  /** The id of the automation. */
+  automation: z.string(),
+  reason: z.string(),
+})
+export type AutomationQuietEvent = z.infer<typeof automationQuietEventSchema>
 
 export type ThreadEvent =
   | ThreadStartEvent
@@ -1467,6 +1483,7 @@ export type ThreadEvent =
   | AutomationLinkEvent
   | SecretRequestEvent
   | SecretUpdateEvent
+  | AutomationQuietEvent
 
 // --- The run stream (stream.ts) ---------------------------------------------
 
@@ -1585,6 +1602,7 @@ const knownEventSchemas = new Map<string, z.ZodType>([
   ["automation.link", automationLinkEventSchema],
   ["secret.request", secretRequestEventSchema],
   ["secret.update", secretUpdateEventSchema],
+  ["automation.quiet", automationQuietEventSchema],
 ])
 
 const typedSchema = z.looseObject({ type: z.string() })

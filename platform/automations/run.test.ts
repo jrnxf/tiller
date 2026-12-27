@@ -302,6 +302,7 @@ const message = (sent: Sent): Event => ({
   type: "user.message",
   text: sent.type === "message.send" ? sent.draft.text : sent.message.text,
   command: sent.id,
+  ...(sent.from === undefined ? {} : { from: sent.from }),
 })
 
 // Bug: the second run goes on in the session of the first one, so it reads
@@ -318,7 +319,9 @@ test("a fresh session run sees the turns of the run before it", async () => {
     place: { folder: "/home/user/shop" },
     permissionMode: "default",
     title: expect.stringMatching(/^Check the deploy, [A-Z][a-z]{2} \d+$/),
-    message: { text: "Check that the last deploy is healthy." },
+    message: {
+      text: "Check that the last deploy is healthy.\n\nWhen you have nothing to report, call the quiet tool and stop.",
+    },
     from: { kind: "automation", automation: mac.id, run: first },
   })
   await mac.write(
@@ -798,4 +801,38 @@ test("a run that waits for the Mac starts in a mode that the owner took back", a
     await narrow(null)
     mac.line.close()
   }
+})
+
+// Bug: the history calls a failed run quiet, since its agent called the tool
+// first. An older Mac has no such tool, so its agent must not hear of it.
+test("a failed run that called quiet shows as quiet", async () => {
+  const mac = await setUp()
+  const quiet: Event = {
+    type: "automation.quiet",
+    automation: mac.id,
+    reason: "No deploy since the last run.",
+  }
+  const ends: [Event, Record<string, unknown>][] = [
+    [result(), { outcome: "quiet", detail: "No deploy since the last run." }],
+    [failed("max_turns", "Too long."), { outcome: "failed" }],
+  ]
+  for (const [end, expected] of ends) {
+    const run = await mac.fire()
+    const sent = await mac.take(run)
+    expect(sent.from).toMatchObject({ quiet: true })
+    const turn = `turn-${run}`
+    await mac.write(sent, [
+      { turn, event: message(sent) },
+      { turn, event: quiet },
+      { turn, event: end },
+    ])
+    expect(await mac.ended(run)).toMatchObject(expected)
+  }
+  mac.line.close()
+
+  const old = await setUp({ features: [RUNNER_FEATURES.turnSetup] })
+  const sent = await old.take(await old.fire())
+  expect(sent.from).not.toHaveProperty("quiet")
+  expect(JSON.stringify(sent)).not.toContain("quiet tool")
+  old.line.close()
 })

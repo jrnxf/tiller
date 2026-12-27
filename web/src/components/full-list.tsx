@@ -302,7 +302,7 @@ export function KeyHint() {
 
 // --- Part 1 -----------------------------------------------------------------
 
-function Ring({ className }: { className?: string }) {
+export function Ring({ className }: { className?: string }) {
   return (
     <span
       aria-hidden
@@ -445,7 +445,7 @@ function PullRequestsSummary({ text }: { text: string }) {
   )
 }
 
-function WorkRow({ line }: { line: WorkLine }) {
+export function WorkRow({ line }: { line: WorkLine }) {
   switch (line.kind) {
     case "uncommitted":
       return (
@@ -689,7 +689,14 @@ export function useRowCommands(
 }
 
 /** The buttons of part 3 and the receipt of the last command. */
-export function OwnerButtons({ commands }: { commands: RowCommands }) {
+export function OwnerButtons({
+  commands,
+  wrap = false,
+}: {
+  commands: RowCommands
+  /** The buttons wrap and cut their label, for a narrow card (the board). */
+  wrap?: boolean
+}) {
   const { actions, keys, sent, run } = commands
   // Off from the click to the receipt, and after it until the thread moves
   // on. A refusal turns them on again.
@@ -699,7 +706,10 @@ export function OwnerButtons({ commands }: { commands: RowCommands }) {
       {actions.length > 0 && (
         <div
           data-slot="owner-actions"
-          className="pointer-events-auto flex gap-1.5"
+          className={cn(
+            "pointer-events-auto flex gap-1.5",
+            wrap && "max-w-full min-w-0 flex-wrap",
+          )}
         >
           {actions.map((action, at) => (
             <Button
@@ -708,6 +718,7 @@ export function OwnerButtons({ commands }: { commands: RowCommands }) {
               variant={action.primary ? "default" : "outline"}
               disabled={off}
               onClick={() => run(action)}
+              className={cn(wrap && "max-w-full min-w-0 justify-start")}
             >
               <ShownText
                 text={action.label}

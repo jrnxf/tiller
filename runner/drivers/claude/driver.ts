@@ -50,6 +50,7 @@ import {
   type CanUseTool,
   type EffortLevel,
   type HookCallback,
+  type McpHttpServerConfig,
   type Options,
   type PermissionMode,
   type PermissionResult,
@@ -86,6 +87,7 @@ import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { scrubSecrets } from "../scrub"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
+import { claudeModelChoices, reportDefaultModel } from "./default-model"
 import { isReadBack, makeInput, userContent, type Input } from "./input"
 import { denyLaterRun, readCheckoutDeny } from "./later-run"
 import {
@@ -282,6 +284,12 @@ type Turn = {
   answered: boolean
   /** A model call of the main agent came since the last result. */
   called: boolean
+  /**
+   * Resolves when the message of the turn went into the live query, or null
+   * when it went at once. It waits for the tools of the turn, and a steer
+   * goes after it.
+   */
+  sent: Promise<void> | null
   /** Resolves when the turn ended. */
   ended: Promise<void>
   end: () => void
@@ -316,6 +324,10 @@ type Live = {
   prePlan?: ClaudeThreadOptions["mode"]
   /** The folder of the copies in `additionalDirectories` of the process. */
   files: string | null
+  /** The URL of the `run` server that the process has, or null. */
+  run: string | null
+  /** The process can drop the `run` server (see `serveRun`). */
+  runNamed: boolean
   /** The process loaded the project and local settings of the folder. */
   project: boolean
   input: Input<SDKUserMessage>
@@ -559,6 +571,16 @@ function permissionModeOf(message: SDKMessage): string | null {
 /** The hook matcher of the runner tools: `mcp__thread__send` and the rest. */
 const TOOL_MATCHER = `^mcp__(${TOOL_SERVERS.join("|")})__`
 
+/** The hook matcher of the tools of the `run` server. */
+const RUN_MATCHER = "^mcp__run__"
+
+/** Runs the work in a task of its own, after the step that asks for it. */
+function later<T>(work: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    setTimeout(() => void work().then(resolve, reject), 0)
+  })
+}
+
 /** The plan mode of Claude Code. */
 const PLAN_MODE = "plan" satisfies PermissionMode
 
@@ -742,6 +764,24 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       )
       return {}
     }
+
+  /**
+   * Allows the tools of the `run` server while the process has it. No rule
+   * of `allowedTools` does: those are fixed at the start of the process, and
+   * this server comes and goes with the turns. The owner can have a server
+   * with the same name.
+   */
+  const runHook =
+    (q: Live): HookCallback =>
+    async () =>
+      q.run === null
+        ? {}
+        : {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "allow",
+            },
+          }
 
   const canUseTool =
     (q: Live): CanUseTool =>
@@ -1412,6 +1452,54 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // query reads the git folders of the worktree once it exists.
   let checkoutDeny: Promise<string[]> | null = null
 
+  /** The `run` server of the turn that starts now, or null. */
+  function runUrl(): string | null {
+    return config.threadTools?.urls.run ?? null
+  }
+
+  function serverConfig(url: string): McpHttpServerConfig {
+    const headers = {
+      Authorization: `Bearer ${config.threadTools?.token ?? ""}`,
+    }
+    return { type: "http", url, headers, timeout: 3_900_000 }
+  }
+
+  /**
+   * The `run` server as Claude Code gets it. The first message can name its
+   * tools, so they are in the prompt and not behind the tool search.
+   */
+  function runServer(url: string | null): Record<string, McpHttpServerConfig> {
+    return url === null
+      ? {}
+      : { run: { ...serverConfig(url), alwaysLoad: true } }
+  }
+
+  /**
+   * Gives a live process the `run` server of the turn that starts, or takes
+   * it away. A new process would end the background tasks of the thread.
+   * Claude Code drops only a server that an earlier call named, so one of
+   * the start of the process goes in two calls (measured on claude 2.1.332).
+   * A change that fails is only a missing tool: the turn goes on, and the
+   * tool server refuses a tool that the turn does not have.
+   */
+  function serveRun(q: Live, url: string | null): Promise<boolean> {
+    const link = q.changes.then(async () => {
+      const running = q.query
+      if (running === null || url === q.run) return
+      const before = runServer(q.run)
+      if (url === null) q.run = null
+      if (url === null && !q.runNamed) await running.setMcpServers(before)
+      const { errors } = await running.setMcpServers(runServer(url))
+      q.runNamed = true
+      if (errors.run !== undefined) throw new Error(errors.run)
+      q.run = url
+    })
+    q.changes = link.catch(() => {
+      console.error("Claude Code did not take the tools of an automation.")
+    })
+    return settles(link)
+  }
+
   function queryOptions(
     q: Live,
     resume: string | null,
@@ -1427,9 +1515,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // `allowedTools` pre-approves the tools: the server itself refuses a
     // tool that changes something in the narrowest mode.
     const tools = config.threadTools
-    const served = tools === undefined ? [] : servedTools(tools)
-    const headers = { Authorization: `Bearer ${tools?.token ?? ""}` }
-    const timeout = 3_900_000
+    const served =
+      tools === undefined
+        ? []
+        : servedTools(tools).filter(({ name }) => name !== "run")
+    q.run = runUrl()
     return {
       cwd: config.cwd,
       ...(config.projectConfigRoot === undefined
@@ -1476,7 +1566,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       // 15). Runner issue 16 left it off, so a cancel ends a subagent.
       abortController: q.abort,
       canUseTool: canUseTool(q),
-      hooks: { PreToolUse: [{ matcher: TOOL_MATCHER, hooks: [modeHook(q)] }] },
+      hooks: {
+        PreToolUse: [
+          { matcher: TOOL_MATCHER, hooks: [modeHook(q)] },
+          { matcher: RUN_MATCHER, hooks: [runHook(q)] },
+        ],
+      },
       spawnClaudeCodeProcess: spawnInGroup(
         (group) => {
           q.groups.push(group)
@@ -1498,12 +1593,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       ...(tools === undefined
         ? {}
         : {
-            mcpServers: Object.fromEntries(
-              served.map(({ name, url }) => [
-                name,
-                { type: "http", url, headers, timeout },
-              ]),
-            ),
+            mcpServers: {
+              ...Object.fromEntries(
+                served.map(({ name, url }) => [name, serverConfig(url)]),
+              ),
+              ...runServer(q.run),
+            },
             mcpServersDelivery: "initialize",
             // The tools check the mode and ask the owner themselves, and
             // chat.show checks its path itself (runner spec 5.10). See
@@ -1667,6 +1762,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           else q.stops.delete(message.task_id)
         }
         if (message.type === "system" && message.subtype === "init") {
+          // A turn that names no model runs the default of Claude Code.
+          if (q.options.model === undefined) reportDefaultModel(message.model)
           commandList.tags({
             skills: message.skills,
             terminal: message.terminal_slash_commands ?? [],
@@ -1704,7 +1801,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   }
 
   // A task turn has no message.
-  function makeTurn(id: string, q: Live, message: Message | null): Turn {
+  function makeTurn(
+    id: string,
+    q: Live,
+    message: Message | null,
+    ready?: Promise<unknown>,
+  ): Turn {
     const { promise: ended, resolve: end } = Promise.withResolvers<void>()
     const { promise: taken, resolve: take } = Promise.withResolvers<void>()
     const prompt: UUID = randomUUID()
@@ -1726,6 +1828,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       final: false,
       answered: false,
       called: false,
+      sent: null,
       ended,
       end,
     }
@@ -1736,7 +1839,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // one that it entered by itself in an earlier turn.
     if (q.mode !== null) sink.mode(id, q.mode)
     if (message !== null) {
-      q.input.push(userMessage(message.content, { uuid: prompt }))
+      const send = () => {
+        if (turn.finished || turn.stopped || !q.input.open) return
+        q.input.push(userMessage(message.content, { uuid: prompt }))
+      }
+      if (ready === undefined) send()
+      else turn.sent = ready.then(send)
     }
     return turn
   }
@@ -1879,7 +1987,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         // The next message goes into the live query: no new process. It
         // takes the steps of a turn of Claude Code that ran first.
         const own = adopt(open)
-        const turn = makeTurn(id, open, message)
+        // The tools of the turn change while its message waits. Claude Code
+        // asks the tool server for them, which answers only a turn that the
+        // thread runs, so `start` does not wait for it.
+        const run = runUrl()
+        const ready =
+          run === open.run ? undefined : later(() => serveRun(open, run))
+        const turn = makeTurn(id, open, message, ready)
         turn.mapper = own.mapper ?? mapperOf(open)
         for (const early of own.messages) {
           if (turn.finished) break
@@ -1903,6 +2017,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       bypass: options.mode === "bypassPermissions",
       mode: null,
       files: null,
+      run: null,
+      runNamed: false,
       project: false,
       input: makeInput<SDKUserMessage>(),
       abort: new AbortController(),
@@ -1940,7 +2056,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
 
   return {
     modes: claudeModes,
-    models: claudeModelOptions,
+    // The default row names the model that Claude Code runs, as "Opus 5.5".
+    models: claudeModelChoices(),
     attachments: true,
     async start(turn, message: DriverDraft, setup) {
       const content = await userContent(message)
@@ -1965,6 +2082,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     async steer(id, message: DriverDraft) {
       takesInput(id)
       const content = await userContent(message)
+      await turns.get(id)?.sent
       // The turn can end while the driver reads an image.
       const { turn, q } = takesInput(id)
       // A fresh uuid for each user message: its read-back names it.

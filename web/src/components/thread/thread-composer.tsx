@@ -1208,6 +1208,19 @@ export function Pick({
             title={item.option === "provider" ? choice.label : choice.value}
           >
             <span className="truncate">{choice.label}</span>
+            {/* The empty model is the default of the agent. A runner that
+                knows that model names it, so the row says it is the
+                default, as the menu lists that model again by its id. */}
+            {item.option === "model" &&
+              choice.value === "" &&
+              choice.label !== "Default" && (
+                <span
+                  data-slot="composer-pick-default"
+                  className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground"
+                >
+                  default
+                </span>
+              )}
           </DropdownMenuRadioItem>
         ))}
       </DropdownMenuRadioGroup>

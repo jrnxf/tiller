@@ -475,8 +475,8 @@ describe("the queue of a thread", () => {
     // entry is a stand-in for any event of a turn: only its seq counts here.
     const driver: QueueDriver = {
       ...fake.driver,
-      start: async (turn, message, setup) => {
-        await fake.driver.start(turn, message, setup)
+      start: async (turn, message, setup, from) => {
+        await fake.driver.start(turn, message, setup, from)
         log.append(turn, { type: "run.cancel", from: "running", step: null })
       },
     }
