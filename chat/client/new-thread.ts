@@ -97,6 +97,19 @@ export function placeOf(item: RepositoryItem): ThreadPlace {
     : { folder: item.folder, repository: item.repository }
 }
 
+/**
+ * Why a provider starts no thread with "No project", or null (no-folder
+ * threads spec 4.4). The item promises a sandboxed folder: Claude gives one
+ * where its sandbox can start, and an ACP agent has no sandbox of its own.
+ */
+export function noFolderOff(
+  provider: Pick<ProviderInfo, "kind" | "noSandbox"> | undefined,
+): string | null {
+  if (provider === undefined) return null
+  if (provider.kind === "acp") return "This agent has no sandbox"
+  return provider.noSandbox ?? null
+}
+
 /** What Send does first: the trust step, the setup step, or the start. */
 export type SendStep = "trust" | "setup" | "start"
 

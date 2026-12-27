@@ -42,6 +42,10 @@ import {
 } from "./drivers/claude/driver"
 import { extractCli } from "./drivers/claude/extract"
 import {
+  makeSandboxCheck,
+  type SandboxCheck,
+} from "./drivers/claude/sandbox-check"
+import {
   claudePlace,
   makeThreadHome,
   threadHomeOf,
@@ -251,6 +255,7 @@ async function makeDriver(
   folder: string,
   script: ReturnType<typeof readFakeScript> | null,
   cli: EmbeddedCli,
+  sandbox: SandboxCheck | null,
 ): Promise<RunnerOptions["makeDriver"]> {
   // The host checks the effort of a new Codex thread against the models of
   // the probe, so the probe starts with the runner.
@@ -368,6 +373,7 @@ async function makeDriver(
         await cli?.restore()
       },
       options: () => claudeThreadOptions(settings()),
+      onNoSandbox: () => void sandbox?.check(),
       ownerMode: () => settings().ownerMode ?? "",
       ...(data !== null && isClaudeData(data) ? { data } : {}),
     })
@@ -487,9 +493,21 @@ async function main() {
   const scriptFile = process.env.TILLER_RUNNER_FAKE_SCRIPT
   const script = scriptFile ? readFakeScript(scriptFile) : null
   const cli = script === null ? await embeddedCli() : null
-  const driver = await makeDriver(tools, dataFolder(), folder, script, cli)
   const claude =
     cli === null ? {} : { executable: cli.path, before: cli.restore }
+  // A fake runner of a test starts no Claude Code.
+  const sandbox =
+    script === null
+      ? makeSandboxCheck({ ...claude, cwd: join(folder, "sandbox-check") })
+      : null
+  const driver = await makeDriver(
+    tools,
+    dataFolder(),
+    folder,
+    script,
+    cli,
+    sandbox,
+  )
   const name = await runnerName()
   let line: HubLine | null = null
   const core: Runner = startRunner({
@@ -528,7 +546,7 @@ async function main() {
   line = hub
   let server: RunnerServer
   try {
-    server = startServer({ folder, core, name, hub })
+    server = startServer({ folder, core, name, hub, sandbox })
   } catch (error) {
     await tools.stop()
     await core.stop()
@@ -542,6 +560,7 @@ async function main() {
   }
   stopOn({ path: server.path, stop }, tools, core, log, folder)
   console.log(`The runner serves ${server.path}.`)
+  if (claudeProvider().ready) void sandbox?.check()
   // Each runner with a version, a service runner too: each one migrates the
   // store. `start` of an older version reads it and starts nothing.
   if (version !== null) {

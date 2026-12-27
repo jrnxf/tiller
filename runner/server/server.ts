@@ -65,6 +65,7 @@ import { runnerCommand } from "./runner-commands"
 import { terminalPaths } from "./terminal-paths"
 
 import type { ListFrame } from "../core/list"
+import type { SandboxCheck } from "../drivers/claude/sandbox-check"
 import type { StreamFrame } from "../thread/follow"
 
 export { SOCKET_FILE }
@@ -77,6 +78,8 @@ export { SOCKET_FILE }
 export const MAX_SOCKET_PATH_BYTES = 103
 
 export type ServerOptions = {
+  /** Whether a Claude thread with no folder can start. None: it can. */
+  sandbox?: Pick<SandboxCheck, "reason"> | null
   /** The data folder of the runner. The core opened its store there first. */
   folder: string
   core: Runner
@@ -851,7 +854,12 @@ export function startServer(options: ServerOptions): RunnerServer {
       return problem(400, `version_${version.update}`, version.message)
     }
     if (url.pathname === "/v1/providers" && method === "GET") {
-      return Response.json({ providers: await providers(core.acpAgents) })
+      return Response.json({
+        providers: await providers(
+          core.acpAgents,
+          options.sandbox?.reason() ?? null,
+        ),
+      })
     }
     if (url.pathname === "/v1/commands" && method === "POST") {
       return runnerCommand(core.acpAgents, request)
