@@ -229,6 +229,26 @@ test("a repository that is gone costs a call each minute", async () => {
   expect(gh.calls()).toHaveLength(9)
 })
 
+test("a Mac that is signed out tells nobody", async () => {
+  issues([])
+  signIn = "signed_out"
+  start()
+  triggers.set([labels])
+  await pass(6 * MINUTE)
+  expect(gh.calls()).toEqual([])
+  // One at the start, and one more inside 5m.
+  expect(reports).toMatchObject([
+    { github: "signed_out", repositories: {} },
+    { github: "signed_out", repositories: {} },
+  ])
+  reports = []
+  signIn = "signed_in"
+  await loop.tick()
+  expect(reports).toMatchObject([
+    { github: "ok", repositories: { [REPOSITORY]: "ok" } },
+  ])
+})
+
 test("an event of a pause starts a run at the resume", async () => {
   issues([])
   start()

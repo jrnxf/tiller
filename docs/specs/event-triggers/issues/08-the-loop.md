@@ -1,6 +1,25 @@
 # The loop
 
-Status: planned.
+Status: built in PR PRNUMBER. Changed from the plan:
+
+- A report names only the repository of its read, so the time of the last read is right for each one. The state of `gh` goes in each report, and alone when no read can carry it.
+- The first read of a repository that joins the list, or whose entry changed, comes at once and always sends a report. A read whose entry changed while it ran counts for nothing.
+- `no_access` counts as a failed read for the pace, so a repository that is gone costs a call every 5m after five reads.
+- A read that GitHub refuses for its limit stops each read for 5m, and gives the state `limited` at once.
+- A part of a report that the service refuses holds back no other part. With no answer, the rest waits for the next read.
+- The service took a body of at most 64 KiB, so it refused 100 events with long titles (413) at each read. This path now takes 512 KiB.
+- A read that finds the sign-in gone makes the watch check it at once. The loop has no check of its own.
+- The first bug test counts the reads of a stub client. The fake `gh` starts a process for each read, and 1,250 of them take minutes. The other tests use the fake `gh`.
+- Two more bug tests: "a Mac that is signed out tells nobody" and "an event of a pause starts a run at the resume".
+
+Measured on 2026-12-27 on a Mac, with a throwaway service and runner, the real `gh`, and a private scratch repository, merged with fold and fire:
+
+| What | Result |
+|---|---|
+| The first read, with 12 open pull requests and 8 issues | 2.0s after the save. No event, and no row in the history |
+| A pull request, an issue and a label, then the failed check of that pull request | Each one in its history at most 52.1s after it was made, in one read |
+| A label while the runner restarted | In the history 6.1s after the start of the runner. One row, and no event of before came again in the next 70s |
+| Three issues while the runner was off | One run with three events, 6.1s after the start |
 
 Wave 3. Spec: [event triggers](../spec.md), sections 5.5, 5.6, 5.7 and 5.11.
 
