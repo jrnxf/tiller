@@ -1,6 +1,6 @@
 # Say before a start that the sandbox cannot start
 
-Status: built. Changed from the plan:
+Status: built in PR 1108. Changed from the plan:
 
 - The check starts Claude Code with the sandbox settings of such a thread and sends no message, so no model runs. On a Linux host with no `bwrap` it refused in about 1s, and on a Mac it started in about 0.6s.
 - The cause names each missing tool: "Host has no sandbox (bwrap and socat are missing)".
