@@ -527,6 +527,11 @@ export const REFUSAL = {
    * entry (spec 5.15). The runner never cuts the words of the owner.
    */
   messageTooLarge: "message_too_large",
+  /**
+   * The messages that wait in the thread are at the size cap of the queue
+   * (thread protocol issue 19). The runner never drops or cuts one.
+   */
+  queueFull: "queue_full",
   // More drivers issue 11: the ACP agents of the runner.
   /** The runner holds no ACP agent with this id. */
   agentUnknown: "agent_unknown",
