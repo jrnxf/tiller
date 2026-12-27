@@ -186,14 +186,12 @@ export function buildGraph(cwd = root): Graph {
     )
   for (const { from, to, kind, names } of edges.values()) {
     if (!barrels.has(to) || barrels.has(from)) continue
-    for (const name of names) {
-      if (name === "*") {
-        for (const file of behind(to, new Set()))
-          add(from, join(cwd, file), kind, ["*"])
-      } else {
-        for (const file of holders(to, name, new Set()))
-          add(from, join(cwd, file), kind, [name])
-      }
+    for (const name of names.length > 0 ? names : ["*"]) {
+      const found = name === "*" ? [] : holders(to, name, new Set())
+      // With no file for the name, each file behind the barrel counts, so
+      // that a name which this reader does not find hides no import.
+      for (const file of found.length > 0 ? found : behind(to, new Set()))
+        add(from, join(cwd, file), kind, [name])
     }
   }
   return { files, edges: [...edges.values()], barrels, unseen }
