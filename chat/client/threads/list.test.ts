@@ -9,6 +9,7 @@ import {
   memoryStorage,
   readMarks,
   snoozeEndedBy,
+  snoozeOf,
   writeMarks,
 } from "./marks"
 import { needsYouSet, ownerInputOf } from "./needs-you"
@@ -736,8 +737,8 @@ test("a snoozed Mac thread leaves the set and comes back at its time or a new tu
   expect(needsYouSet(snoozed.threads, context).has(waiting.id)).toBe(true)
 
   // A new turn starts and waits again, within the hour.
-  runner.put({ ...waiting, state: "running", seq: 13 })
-  runner.put({ ...waiting, state: "waiting", seq: 15 })
+  runner.put({ ...waiting, state: "running", seq: 13, lastAt: NOW })
+  runner.put({ ...waiting, state: "waiting", seq: 15, lastAt: NOW })
   const back = await until(list, (snapshot) => snapshot.needsYou.size === 1)
   expect(back.counts.needYou).toBe(1)
 })
@@ -754,6 +755,35 @@ test("a rename of a snoozed thread keeps it snoozed", async () => {
     (snapshot) => snapshot.all[0]?.summary.title === "Renamed",
   )
   expect(renamed.needsYou.size).toBe(0)
+})
+
+// Bug: a watch that runs each hour ended each snooze within the hour, with
+// nothing new. A run that asks after its start must still end one.
+test("a quiet run ends the snooze of its thread", () => {
+  const idle = gapSummary({
+    state: "idle",
+    seq: 12,
+    lastResult: { ...lastResult("success", "success"), turn: "t1" },
+  })
+  const snooze = snoozeOf(idle, NOW + HOUR)
+  const runs = { ...idle, state: "running", turn: "t2", seq: 14 } as const
+  const quiet = {
+    ...idle,
+    seq: 18,
+    lastResult: {
+      ...lastResult("success", "success"),
+      turn: "t2",
+      quiet: true,
+    },
+  }
+  const asks = { ...runs, state: "waiting", seq: 16, lastAt: NOW } as const
+  const renamed = { ...idle, seq: 13, lastAt: NOW }
+  expect(
+    [runs, quiet, asks, renamed].map((one) =>
+      snoozeEndedBy(snooze, one, false),
+    ),
+  ).toEqual([false, false, true, false])
+  expect(snoozeEndedBy(snooze, quiet, true)).toBe(false)
 })
 
 // Bug: the line of a reminder looked like a new turn after a reconnect.

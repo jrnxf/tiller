@@ -33,7 +33,15 @@ export const MARKS_KEY = "agents.threads.marks.v1"
  * A snooze: until when, and the last `seq` of the thread when the owner
  * snoozed it, so a new turn after it ends the snooze.
  */
-export type Snooze = { until: number; seq: number }
+export type Snooze = {
+  until: number
+  seq: number
+  /** What the thread showed then. A snooze of an older app has none. */
+  at?: SnoozeMark
+}
+
+/** The turn whose news the owner saw (null while one runs), and `lastAt`. */
+type SnoozeMark = { turn: string | null; lastAt: number }
 
 const marksSchema = z.object({
   seen: z.record(z.string(), z.number().int().nonnegative()).catch({}),
@@ -43,6 +51,9 @@ const marksSchema = z.object({
       z.object({
         until: z.number(),
         seq: z.number().int().nonnegative(),
+        at: z
+          .object({ turn: z.string().nullable(), lastAt: z.number() })
+          .optional(),
       }),
     )
     .catch({}),
@@ -145,6 +156,32 @@ export function snoozeHolds(
   return snooze != null && snooze.until > now
 }
 
+type SnoozeInput = {
+  seq: number
+  workSeq?: number
+  state: string
+  turn?: string
+  lastAt?: number | null
+  lastResult?: { turn: string | null } | null
+}
+
+function turnOf({ turn, lastResult }: SnoozeInput): string | null {
+  return turn ?? lastResult?.turn ?? null
+}
+
+/** The snooze of a thread from its summary now. */
+export function snoozeOf(summary: SnoozeInput, until: number): Snooze {
+  return {
+    until,
+    seq: summary.seq,
+    at: {
+      // A turn that runs still has its news to tell. One that waits told it.
+      turn: summary.state === "running" ? null : turnOf(summary),
+      lastAt: summary.lastAt ?? 0,
+    },
+  }
+}
+
 /**
  * Whether a summary shows a new turn after a snooze, which ends it (spec
  * 5.17). A rename or a new model also moves the `seq` with no turn, so a
@@ -152,14 +189,22 @@ export function snoozeHolds(
  * of the catch-up after a reconnect ends it at any `seq` past the snooze:
  * the app may have missed the frame of the running turn, and sees the
  * thread wait again. The line of a reminder is no turn, so `workSeq` counts.
+ *
+ * A quiet run of an automation is no news, so it leaves the snooze: the turn
+ * must have moved the thread too (`lastAt`). A run that could be quiet has
+ * its first news, such as an ask or a failure, in a frame that is not
+ * `running`, so there the new turn ends the snooze.
  */
 export function snoozeEndedBy(
   snooze: Snooze,
-  summary: { seq: number; workSeq?: number; state: string },
+  summary: SnoozeInput,
   catchUp: boolean,
 ): boolean {
   if ((summary.workSeq ?? summary.seq) <= snooze.seq) return false
-  return catchUp || summary.state === "running"
+  const { at } = snooze
+  if (at !== undefined && (summary.lastAt ?? 0) <= at.lastAt) return false
+  if (catchUp || summary.state === "running") return true
+  return at !== undefined && turnOf(summary) !== at.turn
 }
 
 /** "Snooze until tomorrow": 09:00 of the next day, in the local time zone. */

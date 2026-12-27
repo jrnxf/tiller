@@ -4,6 +4,7 @@
 // of the hub writes the history with it, so the three never disagree.
 
 import { isAutomationFrom } from "./session"
+import { movesThread } from "./thread"
 
 import type { ResultEvent, RunStartEvent } from "./events"
 import type { AutomationQuietEvent } from "./schema"
@@ -119,6 +120,19 @@ export function foldQuiet(fold: QuietFold, entry: Entry): QuietFold {
 /** Why the last turn had nothing to report, or null when it was not quiet. */
 export function quietReason({ run }: QuietFold): string | null {
   return run !== null && run.ended && !run.loud ? run.reason : null
+}
+
+/**
+ * Whether an entry moves its thread up the list (`lastAt`), with the fold
+ * after it. A run that may be quiet leaves the thread in its place until it
+ * has news: an ask, a message of the owner, a failure, or an end with no call
+ * of `quiet`. So a row does not go up at the start of a run and down again
+ * at its quiet end.
+ */
+export function movesUp({ run }: QuietFold, { turn, event }: Entry): boolean {
+  if (!movesThread(event)) return false
+  if (run === null || turn !== run.turn || run.loud) return true
+  return run.ended && run.reason === null
 }
 
 /**

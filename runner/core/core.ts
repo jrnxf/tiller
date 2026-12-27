@@ -663,9 +663,12 @@ export function startRunner(options: RunnerOptions): Runner {
       provider: facts.provider,
       model: facts.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
+      ...(facts.startedBy === undefined ? {} : { startedBy: facts.startedBy }),
       ...(turn === null ? {} : { turn }),
       firstAt: facts.firstAt,
-      lastAt: facts.lastAt,
+      // A thread that fails is news, also when its host stopped in a run that
+      // could be quiet. The push reads its age from this time.
+      lastAt: state === "failed" ? facts.workAt : facts.lastAt,
       seq: facts.seq,
       ...(facts.workSeq < facts.seq ? { workSeq: facts.workSeq } : {}),
       seenSeq: facts.seenSeq,

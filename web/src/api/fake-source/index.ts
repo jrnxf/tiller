@@ -15,6 +15,7 @@ import { attachmentsModule, seedFile } from "./attachments"
 import { automationDraftModule } from "./automation-draft"
 import { filesModule } from "./files"
 import { asleep } from "./fixtures/asleep"
+import { automationRuns } from "./fixtures/automation-runs"
 import { cards } from "./fixtures/cards"
 import { bugChild, childSteps, testsChild } from "./fixtures/child-steps"
 import { noCancel, sendOff, takesFiles } from "./fixtures/controls"
@@ -116,6 +117,8 @@ export const fixtures: FakeFixture[] = [
   // The background tasks of the agent (thread screens issue 13).
   ...taskThreads,
   ...reminderThreads,
+  // The threads that automations started (automations issue 16).
+  ...automationRuns,
   ...receiptThreads,
 ]
 

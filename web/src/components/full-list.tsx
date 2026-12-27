@@ -329,6 +329,12 @@ function leadLook(band: Band, openCard: OpenCard | null) {
     case "failed":
       return { icon: <CircleXIcon className="text-attn" />, tone: "text-attn" }
     case "idle":
+      if (band.label.word === "Quiet") {
+        return {
+          icon: <CircleCheckIcon className="text-muted-foreground" />,
+          tone: "text-muted-foreground",
+        }
+      }
       return {
         icon: <CircleCheckIcon className="text-pass" />,
         tone: "text-foreground",

@@ -1,6 +1,6 @@
 # Spec: automations
 
-Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view, the form and the Automations page are built.
+Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view, the form, the Automations page, and the automation icon with the quiet row are built.
 Date: 2026-12-26.
 
 This is a delta spec on [the thread protocol spec](../thread-protocol/spec.md), [the hub copy spec](../hub-copy/spec.md), [the runner spec](../runner/spec.md), [the tools for threads spec](../thread-tools/spec.md) and [the desktop shell spec](../desktop-shell/spec.md). It changes only what it names. Where it is silent, those specs hold.
@@ -195,7 +195,7 @@ The first message of a run is the prompt, then the note block (section 5.8), the
 
 A run that the service missed gets the same check at the next start of the service, and at the next fire of its automation.
 
-**A thread that is gone.** When the thread of an automation was deleted, the next run starts a new one. The same holds when the owner changed the Mac, the folder or the provider of the automation, because a thread cannot move to another one. When it is archived, the run still goes to it and removes the archive mark, because the owner asked for the result.
+**A thread that is gone.** When the thread of an automation was deleted, the next run starts a new one. The same holds when the owner changed the Mac, the folder or the provider of the automation, because a thread cannot move to another one. When it is archived, the run still goes to it and removes the archive mark, because the owner asked for the result. The thread goes back to its place in the list, not to the top. It stays out of the archive after a quiet run too.
 
 ### 5.5 The clock and the work
 
@@ -229,10 +229,12 @@ When the agent calls it, the runner writes an `automation.quiet` entry. At the e
 
 - The runner raises the seen mark of the thread to the end of the log. So the thread has no unread dot. It does so only when the owner saw all that came before the run. A mark covers each entry under it, so it would else hide the report of an earlier run.
 - The summary of the thread has `quiet: true` in its `lastResult`. The hub sends no "Done" push for the turn, and the Mac app shows no "Done" alert.
-- The thread list shows the word "Quiet" where the age sits, in the muted color.
+- The thread list shows the word "Quiet" where the age sits, in the muted color. The title is muted too.
+- The thread keeps its place in the list. A run that may be quiet moves its thread only at its first news: an ask, a message of the owner, a failure, or an end with no call of `quiet`. So the row does not go up at the start and down again at the end. `lastAt` of the summary holds this rule (`movesUp` in `chat/protocol/quiet-run.ts`). While the thread is `failed`, the entries of the run count, also when its host stopped in the middle.
+- A snooze of the thread stays. The first news of a run ends it.
 - The history says `Quiet`, with the reason.
 
-A turn that failed, or that asks the owner, is never quiet, whatever the agent called. An ask that has an answer counts too. A turn that the owner stopped, or wrote in, is not quiet either. A retry comes from the owner, so the runner starts it with no `quiet` in its `from`, and it is never quiet.
+A turn that failed, or that asks the owner (an approval, a question or a secret), is never quiet, whatever the agent called. An ask that has an answer counts too. A turn that the owner stopped, or wrote in, is not quiet either. A retry comes from the owner, so the runner starts it with no `quiet` in its `from`, and it is never quiet.
 
 A turn that a restart cut and the next turn that goes on with it are one run, so a call in the first one counts. A turn that a background task starts after the run needs a call of its own.
 
@@ -394,7 +396,7 @@ Each screen follows its approved mock. The mocks are not in the repository. Each
 | The form | "Say it, then check it": the sentence, then the summary with the next three times, then each field in the groups of a settings page. A field that the sentence set and a field that took a default carry different quiet marks |
 | The receipt in a thread | A head with the icon, the name and the state. Then one labelled line for each fact: When, Next (the heaviest line, with its zone, then the two later times), Result, Mode, Runs on. The actions on the right: Delete, Pause, Edit. A reminder gets a smaller card with two facts and "No model runs". A change strikes out the old value, and the earlier card folds to one line |
 | The detail view | Two columns. Left: the summary sentence with the next three times, the settings, the prompt and the note. Right: the run history. The head has Run now, Pause, Edit and a menu with Delete. When it waits on the owner, the view leads with the ask and a button that opens the thread |
-| The thread list | A thread that an automation started sits in the list like any thread, with the automation icon before its title. A quiet run shows "Quiet" in place of the age |
+| The thread list | A thread that an automation started sits in the list like any thread, with the automation icon before its title. A quiet run shows "Quiet" in place of the age. The summary names the automation in `startedBy` |
 | The entry points | A row "Automations" at the top of the sidebar, beside Needs you, with no count. The palette has "Automations" in "Go to", the commands "New automation" and "Pause all automations", and it reads a typed sentence into one row with what it understood. The key is ⌘⌥S |
 | Settings, Automations | A section of the settings dialog with the limits and the defaults of a new automation (section 5.10) |
 

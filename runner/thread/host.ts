@@ -68,6 +68,7 @@ import {
   isDeviceFrom,
   lastTurnFailed,
   movesThread,
+  movesUp,
   notesProblem,
   questionItemsSchema,
   raiseSeen,
@@ -549,8 +550,12 @@ export type ThreadFacts = {
   parent?: string
   /** The `at` of the first entry, or null for a log with no entry. */
   firstAt: number | null
-  /** The `at` of the last entry, or null for a log with no entry. */
+  /** The automation that sent the first message. */
+  startedBy?: { id: string; name: string }
+  /** The `at` of the last entry that moves the thread up, or null (`movesUp`). */
   lastAt: number | null
+  /** The same, with the entries of a quiet run (`movesThread`). */
+  workAt: number | null
   /** The last `seq` of the log, or 0. */
   seq: number
   /** The last `seq` that is not the line of a reminder, or 0. */
@@ -669,8 +674,11 @@ type Facts = {
   firstLine?: string
   archived: boolean
   parent?: string
+  /** The automation that sent the first message. Null: another sender. */
+  origin?: AutomationFrom | null
   firstAt: number | null
   lastAt: number | null
+  workAt: number | null
   seq: number
   workSeq: number
   /** The seen mark that the store holds. */
@@ -757,6 +765,7 @@ function emptyFacts(): Facts {
     archived: false,
     firstAt: null,
     lastAt: null,
+    workAt: null,
     seq: 0,
     workSeq: 0,
     seenSeq: 0,
@@ -838,8 +847,9 @@ function observe(facts: Facts, entry: Entry, thread: string) {
   summaryFacts(facts.summary, entry)
   facts.firstAt ??= entry.at
   // The runner's own facts keep an idle thread in its place in the sidebar
-  // and keep its age (`movesThread`).
-  if (movesThread(entry.event)) facts.lastAt = entry.at
+  // and keep its age (`movesThread`), and so does a quiet run (`movesUp`).
+  if (movesThread(entry.event)) facts.workAt = entry.at
+  if (movesUp(facts.summary.quiet, entry)) facts.lastAt = entry.at
   facts.seq = entry.seq
   if (entry.event.type !== "reminder") facts.workSeq = entry.seq
   switch (event.type) {
@@ -897,6 +907,7 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       return
     case "user.message":
       facts.firstLine ??= firstLine(event.text)
+      if (facts.origin === undefined) facts.origin = automationOf(event.from)
       facts.lastMessage = {
         id: event.draftId ?? crypto.randomUUID(),
         text: event.text,
@@ -4385,7 +4396,16 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       model: facts.settings.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
       firstAt: facts.firstAt,
+      ...(facts.origin == null
+        ? {}
+        : {
+            startedBy: {
+              id: facts.origin.automation,
+              name: facts.origin.name,
+            },
+          }),
       lastAt: facts.lastAt,
+      workAt: facts.workAt,
       seq: facts.seq,
       workSeq: facts.workSeq,
       seenSeq: facts.seenSeq,
