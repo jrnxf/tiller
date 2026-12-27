@@ -1,15 +1,16 @@
-// The tools of a turn that an automation started: `run.quiet` (automations
-// spec 5.7). No other turn lists them.
+// The tools of a turn that an automation started: `run.note` (automations
+// spec 5.8, `./note.ts`) and `run.quiet` (5.7). No other turn lists them.
 
 import { QUIET_REASON_MAX } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
+import { runNote } from "./note"
 import { defineTool, fail, ok, type ThreadTool } from "./tool"
 
 const quiet = defineTool({
   name: "quiet",
   description:
-    "Call this when this run of the automation found nothing to report. The owner then gets no alert, and the history shows your reason. Call it last, and then stop. Do not call it when you found something new, changed something, or could not do the work.",
+    "Call this when this run of the automation found nothing to report. The owner then gets no alert, and the history shows your reason. If the next run needs a note, call note first. Call this last, and then stop. Do not call it when you found something new, changed something, or could not do the work.",
   input: z.strictObject({
     reason: z
       .string()
@@ -36,4 +37,4 @@ const quiet = defineTool({
   },
 })
 
-export const runTools: readonly ThreadTool[] = [quiet]
+export const runTools: readonly ThreadTool[] = [runNote, quiet]
