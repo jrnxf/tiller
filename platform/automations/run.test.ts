@@ -1036,6 +1036,7 @@ test("a pull request that opens during a run gets no run, or a second run beside
   await opens(1)
   const [first] = await rows()
   const create = await mac.take(first?.id ?? "")
+  expect(JSON.stringify(create)).toContain("#1 by octocat https://")
   await mac.write(create, [{ turn: "t1", event: message(create) }])
   await opens(2)
   expect(await words()).toEqual(["#1 opened by octocat"])

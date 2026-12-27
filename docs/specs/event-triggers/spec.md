@@ -396,7 +396,9 @@ These lines are data from GitHub. Other people can write the titles and the name
 ```
 
 - The block holds at most 20 events, newest first, then a line "and 14 more".
-- A title has no line break and no `<` or `>`. The runner removes them before the report.
+- An event of a label says `labeled "bug"` before the login. A failed check on a pull request has the number and the title of the pull request, and no branch.
+- A title, a label, a branch, a login and a link have no line break, no other hidden character and no `<` or `>`, and at most 200 characters each. The runner removes the rest before the report, and the service does so again before it writes the block.
+- A title and a label stand in quotes, as JSON writes a text: a quote in a title is `\"`, so a title cannot end early and name another login. A branch or a login gets quotes only when it holds more than letters, digits and `._/+-[]`.
 - The block holds no body of a pull request or an issue. The agent reads it with its own tools when the prompt asks for it.
 - The permission mode of the run follows automations spec 5.9, with no change.
 

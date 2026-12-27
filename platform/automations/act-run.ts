@@ -79,7 +79,7 @@ async function goesOnIn(
 }
 
 export const actRun: AutomationAct = async (tx, fire) => {
-  const { automation, run, now } = fire
+  const { automation, run, now, events } = fire
   const target = targetOf(automation)
   const { runner, provider, model, mode } = target
   // The default mode of the owner can be narrower than at the save.
@@ -105,7 +105,10 @@ export const actRun: AutomationAct = async (tx, fire) => {
   }
   const send = (command: Command) =>
     storeFromServiceIn(tx, { command, runner, from, at: now.getTime() })
-  const message = { id: randomUUID(), text: firstMessageOf(automation, quiet) }
+  const message = {
+    id: randomUUID(),
+    text: firstMessageOf(automation, { events, quiet }),
+  }
   const options: TurnOptions = {
     model,
     ...(automation.effort === null ? {} : { effort: automation.effort }),
