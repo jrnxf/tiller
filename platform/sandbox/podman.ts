@@ -63,8 +63,8 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 
+import { sandboxDefaults } from "../config-values"
 import { readDisk } from "../disk"
-import { sandboxDefaults } from "./defaults"
 import { IMAGE_LABELS_FORMAT, parseImageLabels } from "./image-fit"
 import { inFolder, inVolume, SKILLS, skillSetName, WORK } from "./paths"
 import { podmanEnv, runPodman, type PodmanResult } from "./podman-run"

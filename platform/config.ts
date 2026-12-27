@@ -5,8 +5,7 @@ import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { z } from "zod"
 
-import { agentIdPattern } from "./define/ids"
-import { sandboxDefaults } from "./sandbox/defaults"
+import { agentIdPattern, sandboxDefaults } from "./config-values"
 
 export type Env = Record<string, string | undefined>
 

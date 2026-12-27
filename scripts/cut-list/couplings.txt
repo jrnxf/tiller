@@ -13,8 +13,6 @@ platform/cli.ts -> platform/sandbox/podman-ensure.ts
 platform/cli.ts -> platform/sandbox/podman-image.ts
 platform/cli.ts -> platform/sandbox/podman-profile-image.ts
 platform/cli.ts -> platform/tickets/cli.ts
-platform/config.ts -> platform/define/ids.ts
-platform/config.ts -> platform/sandbox/defaults.ts
 platform/http/api-types.ts -> platform/diagram/types.ts
 platform/http/api-types.ts -> platform/profile/image.ts
 platform/http/page-reads.ts -> platform/db/chains.ts
@@ -123,7 +121,6 @@ platform/triggers/webhook.ts -> platform/runs/executor.ts
 platform/triggers/webhook.ts -> platform/tickets/ready.ts
 platform/triggers/webhook.ts -> platform/tickets/sub-issues.ts
 platform/triggers/webhook.ts -> platform/triggers/ci-red.ts
-relay/src/index.ts -> platform/define/ids.ts
 web/src/api/keys.ts -> web/src/api/feed-view.ts
 web/src/api/queries.ts -> web/src/api/feed-view.ts
 web/src/api/queries.ts -> web/src/api/profile-view.ts
