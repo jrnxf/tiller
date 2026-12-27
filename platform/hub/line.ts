@@ -44,8 +44,12 @@ import {
 import { connections as openConnections } from "../access/connections"
 import { refreshCredentialUse } from "../access/credential"
 import { joinLine, lineCheck } from "../access/line"
-import { subscribeAutomationChanges } from "../automations/changes"
+import {
+  publishAutomationChange,
+  subscribeAutomationChanges,
+} from "../automations/changes"
 import { hubIdReader } from "../db/access"
+import { listEventAutomations } from "../db/automation-events"
 import { readEventTriggers } from "../db/automations"
 import {
   type CopyFrame,
@@ -486,6 +490,20 @@ export function createLineServer(options: LineServerOptions): LineServer {
     readsTriggers = false
   }
 
+  /**
+   * The line of a runner opened or closed, so its event automations show
+   * another state (event triggers spec 5.11). The open apps read them again.
+   */
+  async function tellApps(runner: string): Promise<void> {
+    if (stopping) return
+    try {
+      const automations = await listEventAutomations(db, runner)
+      if (automations.length > 0) publishAutomationChange()
+    } catch (error) {
+      log(`the automations of ${runner} could not be read: ${String(error)}`)
+    }
+  }
+
   const endTriggers = subscribeAutomationChanges(() => void sendTriggers())
 
   function logOnce(line: Line, cause: string, message: string): void {
@@ -594,6 +612,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
     // wait for it. It logs its own errors.
     void sendMissingFiles(line, frame.runner)
     void sendTriggers()
+    void tellApps(frame.runner)
   }
 
   /**
@@ -1022,6 +1041,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
         // (issue 13), after the row holds the mark for the streams that
         // come back with a cursor.
         const runner = line.runner
+        void tellApps(runner)
         void markLineChange(db, runner)
           .catch((error: unknown) => {
             log(`the line mark of ${runner} failed: ${String(error)}`)

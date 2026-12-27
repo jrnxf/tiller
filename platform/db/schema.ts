@@ -26,7 +26,11 @@ import {
   uuid,
 } from "drizzle-orm/pg-core"
 
-import type { GitHubEvent } from "@jrnxf/tiller/chat/protocol"
+import type {
+  GitHubEvent,
+  GitHubReadState,
+  GitHubRepositoryState,
+} from "@jrnxf/tiller/chat/protocol"
 
 // The `pg` driver parses json and jsonb itself. The json columns of Drizzle
 // parse a string value again, so a stored JSON string "42" would come back as
@@ -1082,8 +1086,10 @@ export const automationEvents = pgTable(
 /** The GitHub sign-in of a runner (event triggers spec 5.11). */
 export const runnerGithub = pgTable("runner_github", {
   runner: text("runner").primaryKey(),
-  state: text("state").notNull(),
+  state: text("state").$type<GitHubReadState>().notNull(),
   readAt: timestamp("read_at", { withTimezone: true, mode: "date" }).notNull(),
+  /** The owner has the push of this state. Only for one that has a push. */
+  pushed: boolean("pushed").default(false).notNull(),
 })
 
 /** Each repository that a runner reads for its automations. */
@@ -1092,11 +1098,13 @@ export const runnerGithubRepositories = pgTable(
   {
     runner: text("runner").notNull(),
     repository: text("repository").notNull(),
-    state: text("state").notNull(),
+    state: text("state").$type<GitHubRepositoryState>().notNull(),
     readAt: timestamp("read_at", {
       withTimezone: true,
       mode: "date",
     }).notNull(),
+    /** As `pushed` of `runner_github`. */
+    pushed: boolean("pushed").default(false).notNull(),
   },
   (table) => [primaryKey({ columns: [table.runner, table.repository] })],
 )
