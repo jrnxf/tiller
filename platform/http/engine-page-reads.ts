@@ -57,7 +57,7 @@ const runPath = (id: string) => `/api/runs/${encodeURIComponent(id)}`
 /** The reads that the agents in code add to a page. */
 export function enginePageReads(deps: EnginePageReadDeps): PageReader {
   return async (segments, search) => {
-    const [first, second, ...rest] = segments
+    const [first] = segments
     // The phone approval page has no shell and loads its own data.
     if (first === "approve") return null
     return [
