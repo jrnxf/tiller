@@ -2,7 +2,6 @@
 // the host, a machine over SSH, and a repository. Each draws its header and
 // its column through the pane of the dialog, as a screen does.
 import { useSuspenseQuery } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
 
 import { readsHub } from "@/api/access"
 import { remoteMachinesQuery } from "@/api/remote-machines"
@@ -12,7 +11,6 @@ import { MacSettings } from "@/components/mac-settings"
 import { SshMachineStep } from "@/components/machines/ssh-machine-sheet"
 import { PageHeader } from "@/components/page"
 import { useSettings } from "@/components/settings/use-settings"
-import { Button } from "@/components/ui/button"
 import { WorkspaceColumn } from "@/components/workspace/parts"
 import { repositoryParams } from "@/lib/repository-params"
 import { readsHost, shell } from "@/lib/shell"
@@ -141,13 +139,9 @@ export function MachineDetail({ id }: { id: string }) {
   )
 }
 
-/**
- * A repository, by its `owner/name`: the settings of its new threads, and a
- * link to its run profile page.
- */
+/** A repository, by its `owner/name`: the settings of its new threads. */
 export function RepositoryDetail({ repository }: { repository: string }) {
-  const params = repositoryParams(repository)
-  if (params.name === "") {
+  if (repositoryParams(repository).name === "") {
     return (
       <MissingDetail
         title={repository}
@@ -159,19 +153,7 @@ export function RepositoryDetail({ repository }: { repository: string }) {
     <div data-screen="repository-settings" className={detailScreen}>
       <PageHeader
         title={<span className="font-mono text-sm">{repository}</span>}
-      >
-        {readsHost && (
-          <Button
-            variant="outline"
-            size="sm"
-            nativeButton={false}
-            data-slot="repository-profile-link"
-            render={<Link to="/repositories/$owner/$name" params={params} />}
-          >
-            Run profile
-          </Button>
-        )}
-      </PageHeader>
+      />
       <WorkspaceColumn className="flex flex-col gap-5">
         <RepositorySettingsGroups repository={repository} />
       </WorkspaceColumn>

@@ -296,14 +296,14 @@ test.afterAll(async () => {
 })
 
 /**
- * Leaves the thread for the Agents screen through the Go menu, then opens
+ * Leaves the thread for the Automations page through the Go menu, then opens
  * the thread again from its row in the sidebar, in the window.
  */
 async function awayAndBack(): Promise<void> {
   await hidden.app.evaluate(({ Menu }) => {
-    Menu.getApplicationMenu()?.getMenuItemById("go:/agents")?.click()
+    Menu.getApplicationMenu()?.getMenuItemById("automations")?.click()
   })
-  await page.waitForURL("app://app/agents")
+  await page.waitForURL("app://app/automations")
   await page.locator(`[data-slot="thin-row"][data-thread="${ID}"]`).click()
   await page.waitForURL(`app://app/threads/${ID}`)
 }
@@ -518,9 +518,9 @@ test("a restore into an older turn shows no tail turn before the jump", async ()
 
   holdPages(1)
   await hidden.app.evaluate(({ Menu }) => {
-    Menu.getApplicationMenu()?.getMenuItemById("go:/agents")?.click()
+    Menu.getApplicationMenu()?.getMenuItemById("automations")?.click()
   })
-  await page.waitForURL("app://app/agents")
+  await page.waitForURL("app://app/automations")
   // The turns that show in the view, from the top, after each change of the
   // page and each scroll: a change that could paint. Not each frame: the
   // hidden window paints about one frame a second.

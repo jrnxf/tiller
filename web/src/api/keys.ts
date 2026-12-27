@@ -1,14 +1,6 @@
-import type { FeedQuery } from "./feed-view"
-
 /** The keys of the query caches. A shorter key is the prefix of a family. */
 export const keys = {
   agents: ["agents", "list"] as const,
-  agent: (id: string) => ["agents", "detail", id] as const,
-  workspaceTools: (id: string) => ["agents", "workspace-tools", id] as const,
-  source: (id: string) => ["agents", "source", id] as const,
-  sourceFile: (id: string, path: string) =>
-    ["agents", "source", id, "file", path] as const,
-  store: (id: string) => ["agents", "store", id] as const,
   // All run lists of one agent share this prefix, so one call refreshes them.
   agentRuns: (id: string) => ["agents", "runs", id] as const,
   recent: (id: string) => ["agents", "runs", id, "recent"] as const,
@@ -18,18 +10,12 @@ export const keys = {
   endedRun: (id: string) => ["ended-run", id] as const,
   // The prefixes of all stored run data, for a refresh after a gap.
   allAgentRuns: ["agents", "runs"] as const,
-  allStores: ["agents", "store"] as const,
   allRuns: ["runs"] as const,
-  // The prefix of every thread feed. A changed run refreshes it.
+  // The prefix of the thread lists. A changed run refreshes it.
   allFeeds: ["runs", "feed"] as const,
-  // One thread feed for each scope (one agent, or "" for all), query and
-  // time zone of the day groups.
-  threads: (scope: string, query: FeedQuery, timeZone: string) =>
-    ["runs", "feed", "threads", scope, query, timeZone] as const,
-  // The sections of the sidebar, and the pages of one section past its
-  // first rows. Under the feed prefix, so a changed run refreshes them.
+  // The sections of the sidebar. Under the feed prefix, so a changed run
+  // refreshes them.
   sidebar: ["runs", "feed", "sidebar"] as const,
-  section: (section: string) => ["runs", "feed", "section", section] as const,
   // The skills of a repository (interactive session spec 5.4). Apart from
   // the run keys, so a refresh of a run does not read its list again: the
   // list of a run is fixed at the base commit of its chat.
@@ -40,11 +26,6 @@ export const keys = {
   // The marks of the repositories that threads name (needs-you sidebar,
   // issue 06). A `marks` frame of the live stream reads it again.
   repositoryMarks: ["repository-marks"] as const,
-  // The run profile of a repository (run profile spec 3.2). A `profiles`
-  // frame of the live stream reads each one again.
-  allProfiles: ["repository-profile"] as const,
-  profile: (repository: string) =>
-    ["repository-profile", repository.toLowerCase()] as const,
   // The workflow warning of one repository (M4 6.15, S12).
   repositoryWorkflows: (name: string) =>
     ["repository-workflows", name] as const,
@@ -55,9 +36,7 @@ export const keys = {
   // spec 5.3). An attachment does not change, so it is read once.
   agentHtml: (path: string) => ["runner", "agent-html", path] as const,
   machine: ["machine"] as const,
-  usage: ["usage"] as const,
   schedule: ["schedule"] as const,
-  reminders: ["reminders"] as const,
   // The prefix of each read of `/v1/automations`. An `automations` frame of
   // the live stream reads them again.
   automations: ["automations"] as const,
@@ -74,15 +53,6 @@ export const keys = {
   // One automation, also a deleted one that can come back, and its history.
   automation: (id: string) => ["automations", "detail", id] as const,
   automationRuns: (id: string) => ["automations", "runs", id] as const,
-  // The open handoff offers for "Waiting for you" on Home (findings 5.9).
-  handoffs: ["handoffs"] as const,
-  // The findings of the Known issues screen (findings spec 5.8). All lists
-  // and details share the prefix, so a change refreshes them all.
-  findings: ["findings"] as const,
-  findingList: ["findings", "list"] as const,
-  finding: (id: string) => ["findings", "detail", id] as const,
-  // The lists, claims and blocker cards of the ticket loop, in one query.
-  tickets: ["tickets"] as const,
   // The router's pick for one task of the start form (model pick spec 10).
   modelPick: (agentId: string, repository: string, input: string) =>
     ["model-pick", agentId, repository, input] as const,

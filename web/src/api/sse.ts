@@ -399,8 +399,6 @@ export function useLiveRuns(
             agentId: frame.agentId,
           })
         }
-        // A write of the ticket loop: the Tickets card reads its lists again.
-        if (frame.type === "tickets") void refresh(client, keys.tickets)
         // A snooze, a settle or a new title in any tab.
         if (frame.type === "thread") {
           threadChanged(client, frame.chain)
@@ -408,12 +406,10 @@ export function useLiveRuns(
         // An upload, a removal or a new file of a repository: the marks of
         // the sidebar and of Settings load again.
         if (frame.type === "marks") void refresh(client, keys.repositoryMarks)
-        // A run profile started or stopped waiting: its row in Needs you,
-        // its page and the repositories with a profile (the marks read)
-        // load again.
+        // A run profile started or stopped waiting: the repositories with a
+        // profile (the sidebar and the marks reads) load again.
         if (frame.type === "profiles") {
           void refresh(client, keys.sidebar)
-          void refresh(client, keys.allProfiles)
           void refresh(client, keys.repositoryMarks)
         }
         // A save, a pause or a run of an automation, in any app.

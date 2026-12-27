@@ -64,10 +64,6 @@ test("a settings section in the shell reads no host path", async ({ page }) => {
     "/?settings=usage",
     "/?settings=repositories",
     "/?settings=general",
-    "/runs",
-    "/tickets",
-    "/schedule",
-    "/known-issues",
   ]
   const byPath: Record<string, string[]> = {}
   for (const path of paths) {

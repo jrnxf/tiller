@@ -1,5 +1,5 @@
 // The items of the palette (desktop shell spec 5.11, issue 08): "Go to",
-// then threads, then the hits of the log search, then agents. The automations
+// then threads, then the hits of the log search. The automations
 // have a group too, and a sentence that asks for one gives the first row
 // (automations spec 5.15). Pure, so the
 // palette reads it on each key press: the thread search runs in the shared
@@ -58,8 +58,7 @@ export type GoTo = {
 
 /**
  * The "Go to" group, in its order (spec 5.11): the four of the owner's
- * mocks, the Agents screen and the sections of the settings dialog, the routes that left the sidebar, and last
- * the Archived view. The screens come from the one list of `nav.ts`. The
+ * mocks, the sections of the settings dialog, and last the Archived view. The screens come from the one list of `nav.ts`. The
  * keys task (issue 11) takes this table over with the key table.
  */
 export const goToTable: readonly GoTo[] = [
@@ -71,7 +70,6 @@ export const goToTable: readonly GoTo[] = [
   },
   { id: "needs-you", label: "Needs you", icon: InboxIcon, action: "needs-you" },
   { ...screens.automations, key: "automations" },
-  screens.agents,
   screens.board,
   { ...newThreadPage, key: "new-thread" },
   {
@@ -96,10 +94,6 @@ export const goToTable: readonly GoTo[] = [
     key: "settings",
     action: "settings",
   },
-  screens.runs,
-  screens["known-issues"],
-  screens.schedule,
-  screens.tickets,
   {
     id: "archived",
     label: "Archived threads",
@@ -179,22 +173,9 @@ export type PaletteItem =
       /** The title of the thread. */
       hint: string | null
     }
-  | {
-      kind: "agent"
-      value: string
-      label: string
-      agentId: string
-      hint: string | null
-    }
 
 export type PaletteGroup = {
-  value:
-    | "Sentence"
-    | "Go to"
-    | "Automations"
-    | "Threads"
-    | "Messages"
-    | "Agents"
+  value: "Sentence" | "Go to" | "Automations" | "Threads" | "Messages"
   items: PaletteItem[]
   /** The matches past the cap that the group does not draw. */
   more: number
@@ -243,9 +224,6 @@ export function hitLabel(snippet: string, query: string): string {
  * over one frame (issue 08). A last row names the rest.
  */
 export const PALETTE_THREADS = 20
-
-/** An agent of the hub, as the palette lists it. */
-export type PaletteAgent = { id: string; description: string }
 
 function holds(words: readonly string[], ...fields: string[]): boolean {
   const text = fields.join("\n").toLowerCase()
@@ -310,7 +288,6 @@ export function paletteGroups(input: {
   query: string
   /** Each thread of the sources, archived and ended ones too. */
   threads: readonly ListThread[]
-  agents: readonly PaletteAgent[]
   needsCount: number
   actions: ReadonlySet<PaletteAction>
   now: number
@@ -404,15 +381,6 @@ export function paletteGroups(input: {
             } satisfies PaletteItem,
           ]
         })
-  const agents: PaletteItem[] = input.agents
-    .filter((agent) => holds(words, agent.id, agent.description))
-    .map((agent) => ({
-      kind: "agent",
-      value: `agent:${agent.id}`,
-      label: agent.id,
-      agentId: agent.id,
-      hint: agent.description === "" ? null : agent.description,
-    }))
   const automations: PaletteGroup = {
     value: "Automations",
     items:
@@ -450,7 +418,6 @@ export function paletteGroups(input: {
       more: Math.max(0, found.length - PALETTE_THREADS),
     },
     ...(early ? [] : [automations]),
-    { value: "Agents", items: agents, more: 0 },
     {
       value: "Messages",
       items: hits,

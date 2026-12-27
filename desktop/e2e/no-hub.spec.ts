@@ -53,11 +53,9 @@ test("no screen of the shell reads the hub", async () => {
     "/repositories/owner/name",
     "/repositories/owner/name/settings",
     "/approve/no-such-run",
-    "/agents/x",
     "/machines",
     "/agents",
     "/usage",
-    "/schedule",
     "/automations",
     // The sections and details of the settings dialog.
     "/?settings=machines",
@@ -71,7 +69,7 @@ test("no screen of the shell reads the hub", async () => {
     // A loader reads at the navigation, so a short settle shows its reads.
     await page.waitForTimeout(400)
   }
-  // The palette reads the agents in the browser.
+  // The palette reads nothing of the hub either.
   await page.goto("app://app/")
   await page.getByRole("button", { name: "Search" }).first().click()
   await expect(page.locator('[data-slot="palette"]')).toBeVisible()

@@ -223,13 +223,10 @@ export function HiddenSidebarBar() {
  */
 export function SearchRow({
   onSearch,
-  agent,
   onNavigate,
   children,
 }: {
   onSearch: () => void
-  /** The agent of the open page, for the new thread form. */
-  agent?: string
   onNavigate?: () => void
   children?: React.ReactNode
 }) {
@@ -257,7 +254,6 @@ export function SearchRow({
       </button>
       <Link
         to={newThreadTo(phone)}
-        search={agent === undefined ? {} : { agent }}
         state={{ startFocus: true }}
         onClick={onNavigate}
         data-slot="new-thread-row"

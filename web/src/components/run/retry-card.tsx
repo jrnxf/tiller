@@ -1,5 +1,4 @@
-import { Link } from "@tanstack/react-router"
-import { CircleXIcon, DatabaseIcon, RotateCcwIcon } from "lucide-react"
+import { CircleXIcon, RotateCcwIcon } from "lucide-react"
 
 import { useRunControls } from "./controls"
 import { EndCard, EndPart, PaneCode } from "./end-card"
@@ -8,8 +7,7 @@ import { failureView, type RunFailure } from "@/api/failure"
 import { CodeSpans } from "@/components/chat/code-spans"
 import { CopyAction } from "@/components/chat/copy-action"
 import { inputText } from "@/components/chat/steps"
-import { Button, buttonVariants } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
 
 import type { StreamStep } from "@jrnxf/tiller/chat/client"
 import type { ApiFailedRequest } from "@platform/http/api-types"
@@ -54,7 +52,6 @@ export function RetryCard({
   failure,
   call = null,
   saidAt,
-  agentId,
   anchorRef,
 }: {
   failure: RunFailure
@@ -62,8 +59,6 @@ export function RetryCard({
   call?: StreamStep | null
   /** The step of the last text of the model, for the quote. */
   saidAt?: number | null
-  /** The agent of the run, for the link to its Store tab. */
-  agentId?: string
   anchorRef?: AnchorRef
 }) {
   const controls = useRunControls()
@@ -71,16 +66,6 @@ export function RetryCard({
   const view = failureView(failure)
   const { step } = failure
   const fromStep = view.fromStep && step !== null
-  // The store holds the input of the agent, so a fix that writes the store
-  // gets a link to it. A store set command names its agent and its key: the
-  // link opens that key ready to fill, and it is the main action of the card.
-  const target = agentId === undefined ? null : view.storeTarget
-  const store =
-    target === null &&
-    agentId !== undefined &&
-    /\bstore\b/.test(view.command ?? "")
-      ? agentId
-      : null
   // The quote is left out when the quoted step is the step just above.
   const said = view.said !== null && saidAt !== step ? view.said : null
   const message = view.said === null ? failure.message : null
@@ -107,34 +92,10 @@ export function RetryCard({
       alert={controls.retryError}
       buttons={
         <>
-          {target !== null && (
-            <Link
-              to="/agents/$agentId"
-              params={{ agentId: target.agentId }}
-              search={{ tab: "store", key: target.key }}
-              className={buttonVariants({ size: "sm" })}
-            >
-              {target.agentId === agentId
-                ? `Add ${target.key} in Store`
-                : `Add ${target.key} in the store of ${target.agentId}`}
-            </Link>
-          )}
-          {store !== null && (
-            <Link
-              to="/agents/$agentId"
-              params={{ agentId: store }}
-              search={{ tab: "store" }}
-              className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-            >
-              <DatabaseIcon />
-              Open Store
-            </Link>
-          )}
           <Button
             size="sm"
-            // With no retry from the step this is the one way to retry, unless
-            // the fix in the Store comes first.
-            variant={fromStep || target !== null ? "outline" : "default"}
+            // With no retry from the step this is the one way to retry.
+            variant={fromStep ? "outline" : "default"}
             disabled={busy}
             onClick={() => controls.retry("start")}
           >

@@ -16,8 +16,6 @@ import * as React from "react"
 import { loadNewAutomationDefaults } from "@/api/automation-defaults"
 import { automationSettingsQuery, automationsQuery } from "@/api/automations"
 import { ApiRequestError, signinGate } from "@/api/client"
-import { feedQueryOf } from "@/api/feed-view"
-import { filterOfSearch, parseFindingSearch } from "@/api/findings-view"
 import { loadHubFacts } from "@/api/new-thread-facts"
 import { appChooseFolder, appSettings } from "@/api/new-thread-ports"
 import {
@@ -36,33 +34,16 @@ import {
   protocolThreadsQuery,
 } from "@/api/protocol-source"
 import {
-  agentQuery,
   agentsQuery,
-  findingsQuery,
-  threadFeedQuery,
   queryClient,
   recentQuery,
   repositoriesQuery,
   runQuery,
-  remindersQuery,
   scheduleQuery,
-  ticketsQuery,
-  profileQuery,
-  sourceQuery,
-  storeQuery,
-  usageQuery,
   useSuspenseRun,
 } from "@/api/queries"
 import { offerOfRun } from "@/app/handoff-dialog-state"
-import {
-  KnownIssuesSkeleton,
-  NewThreadSkeleton,
-  RepositoryProfileSkeleton,
-  RunSkeleton,
-  RunsSkeleton,
-  ScheduleSkeleton,
-  TicketsScreenSkeleton,
-} from "@/app/skeletons"
+import { NewThreadSkeleton, RunSkeleton } from "@/app/skeletons"
 import { AutomationsSkeleton } from "@/components/automations/page-frame"
 import { useOpenHandoffOnce } from "@/components/handoff-dialog"
 import { PageHeader, ScreenError } from "@/components/page"
@@ -70,35 +51,24 @@ import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
 import { Shell } from "@/components/shell"
 // The gate that keeps the shell from reading the host API (desktop shell
 // issue 09).
-import { hostLoader, hostScreen } from "@/components/workspace/parts"
-import { readFeedDisplay } from "@/hooks/use-feed-display"
+import { hostScreen } from "@/components/workspace/parts"
 import { isPhoneNow, useIsPhone } from "@/hooks/use-media-query"
+import { removedPath } from "@/lib/removed-path"
 import { shell, readsHost } from "@/lib/shell"
 import { useWantedDefaults } from "@/lib/thread-defaults"
-import {
-  AgentScreen,
-  AgentSkeleton,
-  parseAgentTab,
-  type AgentTab,
-} from "@/routes/agent"
-import { AgentsScreen, AgentsSkeleton } from "@/routes/agents"
 import { ApprovalPage } from "@/routes/approval"
 import { AutomationScreen } from "@/routes/automation"
 import { AutomationFormScreen } from "@/routes/automation-form"
 import { BoardScreen } from "@/routes/board"
-import { KnownIssuesScreen } from "@/routes/known-issues"
 import { NewThreadScreen } from "@/routes/new-thread"
 import {
   ProtocolNewThreadPage,
   ProtocolNewThreadSkeleton,
 } from "@/routes/protocol-new-thread"
 import { ProtocolThreadPage, ThreadPending } from "@/routes/protocol-thread"
-import { RepositoryProfileScreen } from "@/routes/repository-profile"
+import { RemovedScreen } from "@/routes/removed"
 import { RunLinkPage, ThreadPage, threadRunOf } from "@/routes/run"
-import { RunsScreen } from "@/routes/runs"
-import { ScheduleScreen } from "@/routes/schedule"
 import { PAIR_PATH, SignInPage } from "@/routes/sign-in"
-import { TicketsScreen } from "@/routes/tickets"
 
 import type { AutomationFormStart } from "@/api/automation-form-start"
 
@@ -284,19 +254,12 @@ function validateAgentSearch(search: Record<string, unknown>): {
 // The new thread page (app shape spec 6.2). The app opens on it. The phone
 // opens on its home list here (thread screens issue 09), which reads the
 // shared thread list and needs no loader: the phone skips it, and an error
-// page never hides the home list. An agent in the URL picks that agent in
-// the form, so the N key on an agent page starts a thread of that agent.
+// page never hides the home list. An agent in the URL opens the form
+// of the agents in code on that agent. No link of the app names one.
 const newThreadRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/",
   validateSearch: validateAgentSearch,
-  // A ticket push sent before the Tickets screen links to `/#ticket-…`, the
-  // ticket graph of Home then. It goes to the graph.
-  beforeLoad: ({ location }) => {
-    if (location.hash.startsWith("ticket-")) {
-      throw redirect({ to: "/tickets", hash: location.hash, replace: true })
-    }
-  },
   loaderDeps: ({ search: { agent } }) => ({ agent }),
   loader: ({ deps: { agent } }) =>
     isPhoneNow() ? null : newThreadLoader(agent),
@@ -333,144 +296,6 @@ const newThreadRoute = createRoute({
     if (data === null) return <NewThreadPendingBody />
     return <NewThreadBody agent={agent} data={data} />
   },
-})
-
-// The Agents screen (desktop shell spec 5.13): the agents in their groups.
-// It reads the host API, so the shell shows "Pair a hub to see this."
-const overviewRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "/agents",
-  loader: hostLoader(async () => {
-    const [agents] = await Promise.all([
-      queryClient.ensureQueryData(agentsQuery),
-      queryClient.ensureQueryData(scheduleQuery),
-    ])
-    // The cost of the week holds its place, so the page does not wait.
-    void queryClient.prefetchQuery(usageQuery)
-    await Promise.all(
-      agents.agents.map((agent) =>
-        queryClient.ensureQueryData(recentQuery(agent.id)),
-      ),
-    )
-  }),
-  pendingComponent: AgentsSkeleton,
-  errorComponent: ({ error }) => (
-    <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="Agents" />
-      <ScreenError
-        error={error}
-        what="the agents"
-        missing="No agents were found."
-      />
-    </div>
-  ),
-  component: hostScreen("Agents", AgentsScreen),
-})
-
-const agentRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "/agents/$agentId",
-  // The open tab is in the URL, so a reload and a link keep it. The Runs tab
-  // is the default and has no value. A key opens the Store tab with that key
-  // ready to fill, for the fix of a failed run. A file opens that file of
-  // the Source tab, so a link can point at one file of the agent folder.
-  validateSearch: (
-    search: Record<string, unknown>,
-  ): { tab?: AgentTab; key?: string; file?: string } => {
-    const tab = parseAgentTab(search.tab)
-    if (tab === "runs") return {}
-    if (tab === "store" && typeof search.key === "string" && search.key !== "")
-      return { tab, key: search.key }
-    if (
-      tab === "source" &&
-      typeof search.file === "string" &&
-      search.file !== ""
-    )
-      return { tab, file: search.file }
-    return { tab }
-  },
-  loader: async ({ params: { agentId }, location }) => {
-    if (!readsHost) return
-    // The page waits for the agent and for the data of the open tab only.
-    // The cards of the Settings tab show what the agent gives and hold the
-    // place of the rest, so that tab waits for nothing more.
-    const search: Record<string, unknown> = location.search
-    const open = {
-      runs: () =>
-        queryClient.ensureInfiniteQueryData(
-          threadFeedQuery(feedQueryOf(readFeedDisplay(), agentId), agentId),
-        ),
-      // The diagram draws from the agent. Only its last-run chip waits.
-      diagram: () => undefined,
-      settings: () => undefined,
-      store: () => queryClient.ensureQueryData(storeQuery(agentId)),
-      source: () => queryClient.ensureQueryData(sourceQuery(agentId)),
-    }[parseAgentTab(search.tab)]
-    // The other tabs are one click away. Their data is small, so it loads
-    // early without holding the page.
-    void queryClient.prefetchInfiniteQuery(
-      threadFeedQuery(feedQueryOf(readFeedDisplay(), agentId), agentId),
-    )
-    void queryClient.prefetchQuery(storeQuery(agentId))
-    void queryClient.prefetchQuery(sourceQuery(agentId))
-    void queryClient.prefetchQuery(recentQuery(agentId))
-    void queryClient.prefetchQuery(scheduleQuery)
-    void queryClient.prefetchQuery(usageQuery)
-    await Promise.all([
-      queryClient.ensureQueryData(agentQuery(agentId)),
-      open(),
-    ])
-  },
-  pendingComponent: function AgentPending() {
-    const { agentId } = agentRoute.useParams()
-    const { tab } = agentRoute.useSearch()
-    return <AgentSkeleton agentId={agentId} tab={tab ?? "runs"} />
-  },
-  errorComponent: function AgentError({ error }) {
-    const { agentId } = agentRoute.useParams()
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <PageHeader
-          title={<span className="font-mono text-sm">{agentId}</span>}
-        />
-        <ScreenError
-          error={error}
-          what="this agent"
-          missing="No agent has this id."
-        />
-      </div>
-    )
-  },
-  component: hostScreen("Agent", function AgentRoute() {
-    const { agentId } = agentRoute.useParams()
-    const { tab, key, file } = agentRoute.useSearch()
-    const navigate = agentRoute.useNavigate()
-    return (
-      <AgentScreen
-        key={agentId}
-        agentId={agentId}
-        tab={tab ?? "runs"}
-        onTab={(next) =>
-          void navigate({
-            search: next === "runs" ? {} : { tab: next },
-            replace: true,
-          })
-        }
-        storeKey={key}
-        // The key opens its editor once. A reload then shows the plain list.
-        onStoreKeyUsed={() =>
-          void navigate({ search: { tab: "store" }, replace: true })
-        }
-        sourceFile={file}
-        onSourceFile={(next) =>
-          void navigate({
-            search: { tab: "source", file: next },
-            replace: true,
-          })
-        }
-      />
-    )
-  }),
 })
 
 /**
@@ -626,80 +451,6 @@ const usageRoute = createRoute({
   beforeLoad: ({ location }) => toSettings("usage", location),
 })
 
-// T48 builds these three screens. Until then each one has its header and
-// the shape of its list, so the links of the sidebar lead somewhere.
-const runsRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "/runs",
-  loader: hostLoader(async () => {
-    await Promise.all([
-      queryClient.ensureInfiniteQueryData(
-        threadFeedQuery(feedQueryOf(readFeedDisplay(), "")),
-      ),
-      queryClient.ensureQueryData(agentsQuery),
-    ])
-  }),
-  pendingComponent: RunsSkeleton,
-  errorComponent: ({ error }) => (
-    <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="Runs" />
-      <ScreenError error={error} what="the runs" missing="No runs found." />
-    </div>
-  ),
-  component: hostScreen("Runs", RunsScreen),
-})
-
-// The Known issues screen (findings spec 5.8). The filters and the open
-// panel are in the URL, so a reload and a link keep them.
-const knownIssuesRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "/known-issues",
-  validateSearch: parseFindingSearch,
-  loader: hostLoader(() => queryClient.ensureQueryData(findingsQuery)),
-  pendingComponent: KnownIssuesSkeleton,
-  errorComponent: ({ error }) => (
-    <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="Known issues" />
-      <ScreenError
-        error={error}
-        what="the findings"
-        missing="No findings found."
-      />
-    </div>
-  ),
-  component: hostScreen("Known issues", function KnownIssuesRoute() {
-    const search = knownIssuesRoute.useSearch()
-    const navigate = knownIssuesRoute.useNavigate()
-    return (
-      <KnownIssuesScreen
-        filter={filterOfSearch(search)}
-        findingId={search.finding ?? null}
-        onSearch={(next) => void navigate({ search: next, replace: true })}
-      />
-    )
-  }),
-})
-
-// The Tickets screen (app shape spec 5.2 item 6): the ticket graph that was
-// on Home. A failed read shows in the page, with its Try again.
-const ticketsRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "/tickets",
-  loader: hostLoader(() => queryClient.ensureQueryData(ticketsQuery)),
-  pendingComponent: TicketsScreenSkeleton,
-  errorComponent: ({ error }) => (
-    <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="Tickets" />
-      <ScreenError
-        error={error}
-        what="the tickets"
-        missing="No tickets were found."
-      />
-    </div>
-  ),
-  component: hostScreen("Tickets", TicketsScreen),
-})
-
 // The board (a throwaway demo of the board review): the threads in columns
 // by who owes the next step. It reads the shared thread list, so it needs
 // no loader.
@@ -707,29 +458,6 @@ const boardRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/board",
   component: BoardScreen,
-})
-
-const scheduleRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "/schedule",
-  loader: hostLoader(() =>
-    Promise.all([
-      queryClient.ensureQueryData(scheduleQuery),
-      queryClient.ensureQueryData(remindersQuery),
-    ]),
-  ),
-  pendingComponent: ScheduleSkeleton,
-  errorComponent: ({ error }) => (
-    <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="Schedule" />
-      <ScreenError
-        error={error}
-        what="the schedule"
-        missing="No schedule found."
-      />
-    </div>
-  ),
-  component: hostScreen("Schedule", ScheduleScreen),
 })
 
 const machineRoute = createRoute({
@@ -749,40 +477,6 @@ const settingsRoute = createRoute({
   },
 })
 
-// The run profile of a repository (run profile spec 3.2). Each load reads
-// the default branch again, so Approve approves what the page shows.
-const repositoryProfileRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "/repositories/$owner/$name",
-  loader: ({ params }) =>
-    readsHost
-      ? queryClient.ensureQueryData(
-          profileQuery(`${params.owner}/${params.name}`),
-        )
-      : undefined,
-  pendingComponent: function RepositoryProfilePending() {
-    const { owner, name } = repositoryProfileRoute.useParams()
-    return <RepositoryProfileSkeleton repository={`${owner}/${name}`} />
-  },
-  errorComponent: function RepositoryProfileError({ error }) {
-    const { owner, name } = repositoryProfileRoute.useParams()
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <PageHeader title="Run profile" sub={`${owner}/${name}`} />
-        <ScreenError
-          error={error}
-          what="the run profile"
-          missing="The service has no such repository."
-        />
-      </div>
-    )
-  },
-  component: hostScreen("Run profile", function RepositoryProfileRoute() {
-    const { owner, name } = repositoryProfileRoute.useParams()
-    return <RepositoryProfileScreen repository={`${owner}/${name}`} />
-  }),
-})
-
 const approveRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/approve/$runId",
@@ -794,24 +488,8 @@ const approveRoute = createRoute({
 })
 
 // --- The thin sidebar: the route table of desktop shell spec 5.15 ---------
-// The old paths of the moved screens send the owner to the new ones, so a
-// link in a push or a bookmark still opens its screen, with its query and
-// its hash.
-function movedTo(path: "/agents", location: ParsedLocation): never {
-  throw redirect({
-    to: path,
-    search: location.search,
-    hash: location.hash,
-    replace: true,
-  })
-}
-
-const overviewMovedRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: "/overview",
-  beforeLoad: ({ location }) => movedTo("/agents", location),
-})
-
+// The old paths of the moved screens open their section of the settings
+// dialog, so a link in a push or a bookmark still opens its screen.
 const machineMovedRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/machine",
@@ -824,11 +502,7 @@ const repositoriesRoute = createRoute({
   beforeLoad: ({ location }) => toSettings("repositories", location),
 })
 
-const shellTableRoutes = [
-  overviewMovedRoute,
-  machineMovedRoute,
-  repositoriesRoute,
-] as const
+const shellTableRoutes = [machineMovedRoute, repositoriesRoute] as const
 // --- End of the thin sidebar block ------------------------------------------
 
 // --- The phone home list (thread screens issue 09) --------------------------
@@ -941,22 +615,37 @@ const automationRoutes = [
 ] as const
 // --- End of the Automations block -------------------------------------------
 
+function NoPage() {
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader title="Not found" />
+      <p className="px-6 py-5 text-ui text-muted-foreground">
+        No page at this URL.
+      </p>
+    </div>
+  )
+}
+
+// Each path with no route of its own. The screens of the agents in code are
+// gone, and an old link to one says so (lib/removed-path.ts).
+const otherRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "$",
+  component: function OtherRoute() {
+    const pathname = useRouterState({ select: (s) => s.location.pathname })
+    return removedPath(pathname) ? <RemovedScreen /> : <NoPage />
+  },
+})
+
 const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     newThreadRoute,
-    overviewRoute,
-    agentRoute,
-    runsRoute,
     runRoute,
     threadRoute,
-    ticketsRoute,
     boardRoute,
-    knownIssuesRoute,
-    scheduleRoute,
     machineRoute,
     usageRoute,
     settingsRoute,
-    repositoryProfileRoute,
     // The thin sidebar: the moved and the new routes of spec 5.15.
     ...shellTableRoutes,
     // The phone home list: the new thread above it (issue 09).
@@ -964,6 +653,7 @@ const routeTree = rootRoute.addChildren([
     // The settings screens of desktop shell issue 10.
     ...settingsScreenRoutes,
     ...automationRoutes,
+    otherRoute,
   ]),
   approveRoute,
   signInRoute,
@@ -979,14 +669,7 @@ export const router = createRouter({
   defaultPendingMinMs: 300,
   // The query cache decides when data is old. The router only waits for it.
   defaultPreloadStaleTime: 0,
-  defaultNotFoundComponent: () => (
-    <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="Not found" />
-      <p className="px-6 py-5 text-[0.8125rem] text-muted-foreground">
-        No page at this URL.
-      </p>
-    </div>
-  ),
+  defaultNotFoundComponent: NoPage,
 })
 
 declare module "@tanstack/react-router" {

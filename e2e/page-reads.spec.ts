@@ -10,7 +10,6 @@ test.use({ baseURL, storageState: sharedState() })
 // route where each one lands. The screens that moved into the settings
 // dialog land on the new thread page, under the dialog.
 const moved: Record<string, string> = {
-  "/overview": "/agents",
   "/machine": "/",
   "/repositories/acme/web/settings": "/",
 }
@@ -45,13 +44,10 @@ test("a cold load of each page reads only what its Link header names", async ({
     "/threads/new",
     // The form of the agents in code.
     "/?agent=echo",
-    "/agents",
-    "/runs",
     `/runs/${run.id}`,
     `/threads/${run.id}`,
-    "/agents/echo",
-    "/tickets",
-    "/schedule",
+    // The page of the removed screens (web/src/lib/removed-path.ts).
+    "/agents",
     "/automations",
     "/automations/new",
     // No automation has this id, and the page makes the same reads for it.
@@ -59,7 +55,6 @@ test("a cold load of each page reads only what its Link header names", async ({
     "/usage",
     "/machines",
     "/repositories",
-    "/known-issues",
     "/settings",
     "/?settings=general",
     "/?settings=devices",
@@ -69,7 +64,7 @@ test("a cold load of each page reads only what its Link header names", async ({
     "/?settings=repositories/acme/web",
     "/?settings=usage",
     "/?settings=automations",
-    "/agents?settings=notifications",
+    "/automations?settings=notifications",
     ...Object.keys(moved),
   ]
   const unnamed: Record<string, string[]> = {}

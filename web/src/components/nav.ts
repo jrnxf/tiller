@@ -3,29 +3,23 @@ import {
   BlocksIcon,
   BotIcon,
   CalendarClockIcon,
-  CalendarIcon,
   ChartNoAxesColumnIcon,
-  CircleAlertIcon,
   CommandIcon,
   KanbanIcon,
-  ListIcon,
   ServerIcon,
   Settings2Icon,
   ShieldIcon,
   SmartphoneIcon,
   SquarePenIcon,
-  TicketIcon,
   type LucideIcon,
 } from "lucide-react"
 
 /**
  * The screens that the "Go to" group of the palette lists (spec 5.11), by
  * id. The palette reads them from here, so the app keeps one list of
- * screens (app shape spec, row 24). Runs, Tickets, Known issues and Schedule
- * left the sidebar: the palette and an agent page reach them (spec 5.15).
+ * screens (app shape spec, row 24).
  */
 export const screens = {
-  agents: { id: "agents", to: "/agents", label: "Agents", icon: BotIcon },
   board: { id: "board", to: "/board", label: "Board", icon: KanbanIcon },
   machines: {
     id: "machines",
@@ -50,25 +44,6 @@ export const screens = {
     to: "/automations",
     label: "Automations",
     icon: CalendarClockIcon,
-  },
-  runs: { id: "runs", to: "/runs", label: "Runs", icon: ListIcon },
-  tickets: {
-    id: "tickets",
-    to: "/tickets",
-    label: "Tickets",
-    icon: TicketIcon,
-  },
-  "known-issues": {
-    id: "known-issues",
-    to: "/known-issues",
-    label: "Known issues",
-    icon: CircleAlertIcon,
-  },
-  schedule: {
-    id: "schedule",
-    to: "/schedule",
-    label: "Schedule",
-    icon: CalendarIcon,
   },
 } as const satisfies Record<
   string,

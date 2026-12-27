@@ -36,8 +36,6 @@ export type FailureView = {
   said: string | null
   /** A command to copy: the first `code` span in the words of the model. */
   command: string | null
-  /** The agent and the key that the command sets, for a store set command. */
-  storeTarget: StoreTarget | null
   /** The error text that the failed step shows. */
   stepError: string | null
   /** True when a retry from the failed step can pass. */
@@ -54,31 +52,6 @@ export function firstCommand(text: string | null): string | null {
   const match = /`([^`\n]+)`/.exec(text)
   const command = match?.[1]?.trim() ?? ""
   return command === "" ? null : command
-}
-
-// `tiller store set <agent> <key> <json>`, or the older `bun run store set`
-// of a run that failed before. A word in quotes is one word.
-const storeSet =
-  /(?:^|\s)store\s+set\s+('[^']*'|"[^"]*"|\S+)\s+('[^']*'|"[^"]*"|\S+)/
-
-function unquote(word: string): string {
-  const quoted = /^(['"])(.*)\1$/.exec(word)
-  return quoted ? (quoted[2] ?? "") : word
-}
-
-export type StoreTarget = { agentId: string; key: string }
-
-/**
- * The agent and the key that a store set command writes, so the run view can
- * open that Store tab with the key ready to fill. Null for any other command.
- */
-export function storeTargetOf(command: string | null): StoreTarget | null {
-  if (command === null) return null
-  const match = storeSet.exec(command)
-  if (match === null) return null
-  const agentId = unquote(match[1] ?? "")
-  const key = unquote(match[2] ?? "")
-  return agentId === "" || key === "" ? null : { agentId, key }
 }
 
 /**
@@ -144,7 +117,6 @@ export function failureView(failure: RunFailure): FailureView {
       heading: "The agent could not give a result that fits its schema",
       said: message,
       command: firstCommand(message),
-      storeTarget: storeTargetOf(firstCommand(message)),
       stepError: failure.detail,
       fromStep: false,
       note:
@@ -165,7 +137,6 @@ export function failureView(failure: RunFailure): FailureView {
           : "The tools of the agent do not match its file",
       said: null,
       command: null,
-      storeTarget: null,
       stepError: message,
       fromStep: false,
       note: "A retry starts the run again.",
@@ -181,7 +152,6 @@ export function failureView(failure: RunFailure): FailureView {
       heading: "The child exited at startup, before the model ran",
       said: null,
       command: null,
-      storeTarget: null,
       stepError: message,
       fromStep: false,
       note: "A retry runs the same setup and will likely fail the same way. Fix the cause, then start the run again.",
@@ -199,7 +169,6 @@ export function failureView(failure: RunFailure): FailureView {
       ...stopWords(kind, step),
       said: null,
       command: null,
-      storeTarget: null,
       stepError: message,
       fromStep: false,
       note: gone
@@ -215,7 +184,6 @@ export function failureView(failure: RunFailure): FailureView {
     ...stopWords(kind, step),
     said: null,
     command: null,
-    storeTarget: null,
     stepError: message,
     fromStep,
     note: step === null ? "A retry starts the run again." : keptNote(step),

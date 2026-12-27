@@ -1,9 +1,7 @@
 // The rows of the Repositories screen, from the thread list, the runner's
 // folders and two reads of the host with no Podman (desktop shell spec 5.12 and 5.13). The screen and
 // the count of its section in the settings dialog both call `useRepositoryRows`, so the count
-// is the number of rows that the screen shows (issue 22). The images of the
-// rows need Podman, so only the screen reads them, and a row shows its
-// image when that read answers.
+// is the number of rows that the screen shows (issue 22).
 import { useQuery } from "@tanstack/react-query"
 import * as React from "react"
 
@@ -30,8 +28,6 @@ export type RepositoryRowsView = {
   settled: boolean
   /** The marks read failed and holds no answer: the rows may miss one. */
   marksFailed: boolean
-  /** The lowercase repositories whose run profile waits for the owner. */
-  waits: ReadonlySet<string>
 }
 
 export function useRepositoryRows(): RepositoryRowsView {
@@ -46,10 +42,6 @@ export function useRepositoryRows(): RepositoryRowsView {
   // Undefined while the runner's list loads, null with no runner list.
   const runnerFolders = useRunnerFolders()
   const waitNames = waitList.data ?? NO_WAITS
-  const waits = React.useMemo(
-    () => new Set(waitNames.map((name) => name.toLowerCase())),
-    [waitNames],
-  )
   const rows = React.useMemo(
     () =>
       repositoryRows(snapshot.groups, {
@@ -67,6 +59,5 @@ export function useRepositoryRows(): RepositoryRowsView {
     rows,
     settled: snapshot.loaded && runnerFolders !== undefined && hostSettled,
     marksFailed: readsHost && names.isError && names.data === undefined,
-    waits,
   }
 }
