@@ -1,5 +1,6 @@
 // The edge of a side of the window. A drag or the arrow keys change the
-// width of the side, and a double-click sets it back.
+// width of the side, and a double-click sets it back. A closed side has no
+// edge, as in T3 Code.
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
@@ -45,6 +46,9 @@ export function WidthEdge({
     setDragging(false)
     onDone()
   }
+  // The drag that closes a side keeps its edge until the pointer lets go, so
+  // the same drag can open the side again.
+  if (width === 0 && !dragging) return null
   return (
     <div
       role="separator"
@@ -87,8 +91,6 @@ export function WidthEdge({
               : 0
         if (step === 0) return
         event.preventDefault()
-        // A closed side opens with a step away from the window edge.
-        if (width === 0 && step * outward < 0) return
         onDrag(Math.max(min, measure() + step * outward))
         onDone()
       }}

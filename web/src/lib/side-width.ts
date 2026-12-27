@@ -15,7 +15,7 @@ export type Side = {
 export const SIDEBAR: Side = {
   key: "tiller:sidebar-width",
   initial: 256,
-  min: 208,
+  min: 256,
   max: Number.POSITIVE_INFINITY,
 }
 
