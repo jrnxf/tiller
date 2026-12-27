@@ -588,6 +588,11 @@ The service reads the peer address from the connection, never from a header. A p
 - `POST /api/runs/:id/cancel`, `/steer`, `/retry` and `/follow-up`
 - `GET` and `POST /api/reminders`, `PATCH` and `DELETE /api/reminders/:id`
 - `POST /api/ticket-lists`, a proposal of a ticket list. The list waits for the answer of the owner
+- `GET /api/outcomes` and `GET /api/agents/:id/outcomes`
+- `GET /api/findings`, `GET` and `PATCH /api/findings/:id`
+- `GET /api/machine`, the readings of the host, and `GET /api/push/devices`, the count of the devices with notifications on
+
+A tool of an agent that reads the service sends the same token, from the environment of the service.
 
 Every other route refuses that peer, and every other route refuses the token from any peer. The owner controls stay with the console: an approval answer, a budget override, a ticket answer, a claim retry or release, and the network level of a repository. A trusted peer behind the proxy, such as the external status app, keeps its own token.
 

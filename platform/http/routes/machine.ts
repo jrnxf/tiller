@@ -12,6 +12,9 @@ export function machineRoutes(deps: MachineDeps): Route[] {
     {
       method: "GET",
       path: "/api/machine",
+      // A tool of an agent reads the host with the token of the service
+      // (guards.ts). It is a read, and it holds no secret.
+      acceptsRunsToken: true,
       handler: async () => {
         const body: MachineResponse = await readMachine(deps)
         return json(body)
