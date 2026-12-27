@@ -44,6 +44,7 @@ import { makeRepositories } from "../repositories/list"
 import { markableTempdir } from "../repositories/markable-temp"
 import { RESTART_SUBTYPE } from "../restart/rule"
 import { openStore, STORE_FILE, type Store } from "../store/store"
+import { CHOICE_ROWS_MAX } from "../thread/choices"
 import { HOST_REFUSAL, makeThreadHost, PAUSED_REASON } from "../thread/host"
 import { systemProcesses, type ProcessTable } from "../thread/process"
 import {
@@ -4501,6 +4502,56 @@ describe("the value cap of an option", () => {
     expect(model()).toBe("m")
     expect((await set(atCap)).state).not.toBe("refused")
     expect(model()).toBe(atCap)
+  })
+
+  // Bug: the state carried each effort level of the agent, with no cap, so a
+  // huge list closes the hub line as a huge model list did.
+  test("a long effort list keeps the caps", async () => {
+    const h = harness()
+    const efforts = ["low", "x".repeat(5_000_000)]
+    for (let at = 0; at < 2_000; at++) efforts.push(`level-${at}`)
+    h.make = ({ sink }) => {
+      const models = [{ value: "m", label: "M", efforts }]
+      const fake = makeFakeDriver({ sink, models, script: (r) => h.script(r) })
+      h.drivers.push(fake)
+      return fake
+    }
+    const runner = await h.start()
+    await runner.command({ ...create(h, "a"), effort: "low" })
+    const effort = runner
+      .state(h.thread)
+      ?.options.find((option) => option.id === "effort")
+    expect(effort?.value).toBe("low")
+    const values = effort?.choices.map((choice) => choice.value) ?? []
+    // The levels that fit keep their order after the default of the agent.
+    expect(values.slice(0, 3)).toEqual(["", "low", "level-0"])
+    expect(values).toHaveLength(1 + CHOICE_ROWS_MAX)
+  })
+
+  // Bug: a turn that resumed copied the long model of its old `run.start`
+  // into a new entry, and the app showed it as the model of the run.
+  test("a cut turn resumes with a saved model over the cap", async () => {
+    const h = harness()
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await driver(h).held()
+    await h.runner.stop()
+    // The log as a runner before the cap left it.
+    const side = new Database(join(h.folder, STORE_FILE))
+    side
+      .query(
+        `UPDATE entries SET body = json_set(body, '$.event.model', ?)
+         WHERE thread = ? AND json_extract(body, '$.event.type') = 'run.start'`,
+      )
+      .run("x".repeat(5_000), h.thread)
+    side.close()
+
+    const again = await h.start()
+    await again.ready
+    const models = (again.log(h.thread) ?? []).flatMap(({ event }) =>
+      event.type === "run.start" && event.resumed === true ? [event.model] : [],
+    )
+    expect(models).toEqual([""])
   })
 
   // Bug: a value saved before the cap came back whole on a restart, in the
