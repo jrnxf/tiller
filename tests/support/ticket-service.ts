@@ -24,6 +24,7 @@ import {
 } from "@/platform/tickets/fake-github"
 import { createGitHubTicketReader } from "@/platform/tickets/github"
 import { retryTicket, type ClaimKey } from "@/platform/tickets/retry"
+import { engineTasks } from "@/platform/triggers/engine-tasks"
 import { startTriggers } from "@/platform/triggers/queue"
 
 import type { Registry } from "@/platform/registry"
@@ -96,9 +97,13 @@ const recovery: { report?: RecoverReport } = {}
 await startTriggers({
   databaseUrl,
   db,
-  registry,
-  executor,
-  tickets: { reader, executor, ownerLogin: "owner" },
+  engine: engineTasks({
+    db,
+    registry,
+    executor,
+    tickets: { reader, executor, ownerLogin: "owner" },
+    log,
+  }),
   log,
   beforeSlots: async () => {
     recovery.report = await executor.recover()
