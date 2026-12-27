@@ -161,7 +161,12 @@ test("a quiet run marks its thread unread", async () => {
 test("a thread of the owner gets the quiet tool", async () => {
   const s = setUp()
   await s.start(automation)
-  expect(s.tools()).toContain("quiet")
+  expect(s.tools()).toEndWith("?tools=note,quiet")
+  await s.finish()
+  // Each automation may leave a note. Another list is another set of tools,
+  // so the driver changes the ones that the session has.
+  await s.start({ ...automation, quiet: false })
+  expect(s.tools()).toEndWith("?tools=note")
   await s.finish()
   await s.start(null)
   expect(s.tools()).toBeUndefined()
