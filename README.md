@@ -102,7 +102,7 @@ Run each command on the host with the env file of the service, as [the host page
 | `tiller migrate` | Applies the database migrations |
 | `tiller pair [--runner]` | Makes a one-time pairing for a new device, or for a runner with `--runner` |
 | `tiller devices list\|remove` | Lists the paired devices and runners, or removes one by its id |
-| `tiller reset [--all] [--yes]` | Deletes the machine samples and the run history of older versions, or every table with `--all` |
+| `tiller reset [--all --yes]` | Shows what the database holds. With `--all --yes`, deletes every table |
 | `tiller dev` | Serves the hub on a throwaway database. It needs no key |
 
 ## Documentation

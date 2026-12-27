@@ -238,7 +238,21 @@ A release after `v0.1.0-pre.38` runs no agents in code. Do these steps once.
 
 The command `tiller reminders` and its routes are gone too. A reminder that it made does not fire now: make it again on the [Automations](automations.md) page.
 
-The database keeps the rows of the old runs and reminders, and `DATA_DIR` keeps the files of the runs. The service does not use a GitHub App now. Keep the App at GitHub when other software reads its webhook.
+The migration `0100_drop_agents_in_code` deletes the rows of the old runs, tickets, stores and reminders. Nothing brings them back except the backup, so [test a restore](#backups) before the update that holds it. The release before that one starts on the new tables, but its Machines page gets no new samples. `v0.1.0-pre.38` and older do not start on them: to go back that far, restore the backup into a new database first.
+
+The service does not use a GitHub App now. Keep the App at GitHub when other software reads its webhook.
+
+### Remove the folders of the old runs
+
+The service does not read these folders of `DATA_DIR`, and it does not remove them: `attachments`, `claude-config`, `egress`, `mirrors`, `skills` and `work`. Keep `hub-files`: it holds the files of the threads. Remove them when you do not plan to go back to an older version. The first command only shows their size:
+
+```
+cd /srv/tiller/data
+sudo du -sch attachments claude-config egress mirrors skills work
+sudo rm -r attachments claude-config egress mirrors skills work
+```
+
+A folder that never existed gives an error line, and the others still go.
 
 ### Remove the containers, volumes and images of the old runs
 
@@ -331,8 +345,7 @@ cd /srv/tiller/tiller
 sudo -u tiller -H /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller reset
 ```
 
-- `tiller reset` shows how many rows a reset deletes. It changes nothing.
-- `tiller reset --yes` deletes the samples of the Machines page and the run history of an older version. The threads, the automations and the paired devices stay.
+- `tiller reset` shows how many threads, automations and paired devices the database holds. It changes nothing.
 - `tiller reset --all --yes` deletes every table and the job queue, then applies the migrations again. Each device must pair again. Stop the service first. The command refuses while the service runs.
 
 ## Webhooks

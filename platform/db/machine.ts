@@ -30,10 +30,6 @@ export async function insertMachineSample(
             ? null
             : Math.round(sample.diskFreeBytes),
         dbBytes: sample.dbBytes === null ? null : Math.round(sample.dbBytes),
-        // The counts of the runs of the agents in code: none runs. The
-        // columns stay until the tables of those agents go.
-        liveRuns: 0,
-        queuedRuns: 0,
       })
       .onConflictDoNothing({ target: machineSamples.at }),
   )

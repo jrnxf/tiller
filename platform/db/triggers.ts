@@ -8,7 +8,7 @@ import { drizzle } from "drizzle-orm/node-postgres"
 import { Client } from "pg"
 
 import { run, type Db } from "./pool"
-import { runs, serviceHeartbeat, webhookDeliveries } from "./schema"
+import { serviceHeartbeat, webhookDeliveries } from "./schema"
 
 const heartbeatRow = 1
 
@@ -20,16 +20,6 @@ function deliveryOf(agentId: string, deliveryId: string) {
   return and(
     eq(webhookDeliveries.agentId, agentId),
     eq(webhookDeliveries.deliveryId, deliveryId),
-  )
-}
-
-// The run that a delivery started, found by the delivery id in its trigger
-// detail.
-function startedBy(agentId: string, deliveryId: string) {
-  return and(
-    eq(runs.agentId, agentId),
-    eq(runs.triggerKind, "webhook"),
-    sql`${runs.triggerDetail}->>'deliveryId' = ${deliveryId}`,
   )
 }
 
@@ -123,18 +113,18 @@ export async function listJobLockers(db: Db): Promise<string[]> {
 export type DeliveryClaim =
   // `token` identifies this claim, for `releaseDelivery`.
   | { claimed: true; token: string }
-  // The delivery is known. `runId` is null while the first request still
-  // starts its run.
-  | { claimed: false; runId: string | null }
+  // The delivery is known: it has its run, or a start holds a young claim.
+  | { claimed: false }
 
 /** The age at which the next call takes over a delivery claim with no run. */
 export const deliveryClaimExpiryMs = 5 * 60_000
 
 /**
- * Takes a webhook delivery id of an agent. A claim that has no run after
+ * Takes a webhook delivery id of an agent. A claim that has no run id after
  * `deliveryClaimExpiryMs` is the trace of a crash between the claim and the
- * start, so the next call takes it over. A delivery that has a run (found by the delivery id in the detail of the run) is never
- * taken over, also when the write of the run id failed.
+ * write of the run id, so the next call takes it over. The run can exist all
+ * the same, so the caller looks for it before it starts one. A claim with a
+ * run id is never taken over.
  */
 export async function claimDelivery(
   db: Db,
@@ -150,30 +140,12 @@ export async function claimDelivery(
         set: { claimedAt: sql`now()`, claimToken: sql`gen_random_uuid()` },
         setWhere: sql`${webhookDeliveries.runId} IS NULL
           AND ${webhookDeliveries.claimedAt}
-            < now() - make_interval(secs => ${deliveryClaimExpiryMs / 1000})
-          AND NOT EXISTS (SELECT 1 FROM ${runs} WHERE ${startedBy(agentId, deliveryId)})`,
+            < now() - make_interval(secs => ${deliveryClaimExpiryMs / 1000})`,
       })
       .returning({ claimToken: webhookDeliveries.claimToken }),
   )
   const token = taken[0]?.claimToken
-  if (token !== undefined) return { claimed: true, token }
-  const firstRun = db.orm
-    .select({ id: runs.id })
-    .from(runs)
-    .where(startedBy(agentId, deliveryId))
-    .orderBy(runs.createdAt)
-    .limit(1)
-  const rows = await run(
-    db.orm
-      .select({
-        runId: sql<
-          string | null
-        >`COALESCE(${webhookDeliveries.runId}, (${firstRun}))`,
-      })
-      .from(webhookDeliveries)
-      .where(deliveryOf(agentId, deliveryId)),
-  )
-  return { claimed: false, runId: rows[0]?.runId ?? null }
+  return token === undefined ? { claimed: false } : { claimed: true, token }
 }
 
 export async function setDeliveryRun(

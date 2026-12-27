@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { randomUUID } from "node:crypto"
 
 import { migrate } from "./migrate"
 import { createDb, type Db } from "./pool"
@@ -8,7 +9,6 @@ import {
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import { insertHookRun } from "@/tests/support/hook-receiver"
 
 let postgres: TestPostgres
 let db: Db
@@ -27,9 +27,10 @@ afterAll(async () => {
 let counter = 0
 const unique = (name: string) => `${name}-${++counter}`
 
-const takeOver = () =>
+/** Makes each claim older than its expiry. */
+const age = () =>
   db.query(
-    "UPDATE webhook_deliveries SET claimed_at = now() - interval '1 hour' WHERE run_id IS NULL",
+    "UPDATE webhook_deliveries SET claimed_at = now() - interval '1 hour'",
   )
 
 describe("the claim of a webhook delivery", () => {
@@ -37,43 +38,22 @@ describe("the claim of a webhook delivery", () => {
     const agent = unique("hook-agent")
     const first = await claimDelivery(db, agent, "d1")
     if (!first.claimed) throw new Error("The first claim must succeed.")
-    await takeOver()
+    await age()
     const second = await claimDelivery(db, agent, "d1")
     if (!second.claimed) throw new Error("The takeover must succeed.")
     expect(second.token).not.toBe(first.token)
 
     await releaseDelivery(db, agent, "d1", first.token)
-    expect(await claimDelivery(db, agent, "d1")).toEqual({
-      claimed: false,
-      runId: null,
-    })
+    expect(await claimDelivery(db, agent, "d1")).toEqual({ claimed: false })
     await releaseDelivery(db, agent, "d1", second.token)
     expect((await claimDelivery(db, agent, "d1")).claimed).toBe(true)
   })
 
-  test("a delivery whose run exists is not taken over and gives its run", async () => {
+  test("a delivery that has its run is claimed again when it is old", async () => {
     const agent = unique("hook-agent")
     await claimDelivery(db, agent, "d1")
-    const run = await insertHookRun(db, agent, "d1")
-    // The write of the run id failed, so the claim has no run id.
-    await takeOver()
-    expect(await claimDelivery(db, agent, "d1")).toEqual({
-      claimed: false,
-      runId: run.id,
-    })
-  })
-
-  test("the run of a claim cannot be deleted", async () => {
-    const agent = unique("hook-agent")
-    await claimDelivery(db, agent, "d1")
-    const run = await insertHookRun(db, agent, "d1")
-    await setDeliveryRun(db, agent, "d1", run.id)
-    await expect(
-      db.query("DELETE FROM runs WHERE id = $1", [run.id]),
-    ).rejects.toMatchObject({ code: "23503" })
-    expect(await claimDelivery(db, agent, "d1")).toEqual({
-      claimed: false,
-      runId: run.id,
-    })
+    await setDeliveryRun(db, agent, "d1", randomUUID())
+    await age()
+    expect(await claimDelivery(db, agent, "d1")).toEqual({ claimed: false })
   })
 })

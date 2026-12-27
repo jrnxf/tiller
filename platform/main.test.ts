@@ -105,37 +105,6 @@ test("a stop whose queue fails still stops the server and the pool", async () =>
   await expect(ownDb.query("SELECT 1")).rejects.toThrow()
 })
 
-// Bug: a run of an agent in code that was live at the update starts again, or
-// the service changes the rows that a rollback and the backup need.
-test("a run that was live at the update starts again on a service with no agents", async () => {
-  const env = await freshEnv("live-run")
-  await migrate(env.DATABASE_URL)
-  const ownDb = createDb(env.DATABASE_URL)
-  try {
-    await ownDb.query(
-      `INSERT INTO runs (id, chain, agent_id, number, title, state, trigger_kind, pool)
-       SELECT id, id, 'daily', 1, 'Daily', 'running', 'manual', 'plan'
-       FROM (SELECT gen_random_uuid() AS id) AS run`,
-    )
-    const rows = () => ownDb.query("SELECT * FROM runs")
-    const before = await rows()
-    expect(before).toHaveLength(1)
-    const service = await startService({ env, log: () => undefined })
-    try {
-      const { authorization } = await signIn(ownDb)
-      const response = await fetch(`${service.url}/api/runs`, {
-        headers: { authorization },
-      })
-      expect(response.status).toBe(404)
-    } finally {
-      await service.stop()
-    }
-    expect(await rows()).toEqual(before)
-  } finally {
-    await ownDb.close()
-  }
-}, 30_000)
-
 // Bug: an update stops the service of an owner that still has an agents
 // folder, or the agents stop with no word in the log.
 test("tiller does not start on a host with an agents folder that it cannot load", async () => {

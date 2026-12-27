@@ -44,8 +44,8 @@ On 2026-12-27, at `607ed723c`, the script counts: `platform` 18,366 lines that s
 | Group | Tables |
 |---|---|
 | Stay | `automations`, `automation_runs`, `automation_settings`, `automation_events`, `runner_github`, `runner_github_repositories`, `push_settings`, `access_credentials`, `access_pairings`, `hub_identity`, `hub_runners`, `thread_copies`, `thread_copy_purged`, `thread_entries`, `mailbox_commands`, `thread_seen`, `thread_files`, `hub_files`, `thread_push_claims`, `push_subscriptions`, `service_heartbeat`, `webhook_deliveries`, `repository_marks`, `machine_samples` |
-| Go, with no reader since issue 14 | `reminders`, the table of the old reminders. The owner picked the removal on 2026-12-27 ([issue 14](issues/14-the-old-reminders-go.md)) |
-| Go | `runs`, `run_events`, `run_steps`, `session_entries`, `agent_run_counters`, `approvals`, `approval_changes`, `missed_slots`, `schedule_controls`, `schedule_skips`, `schedule_slots`, `workspaces`, `repository_networks`, `profiles`, `repository_profiles`, `profile_heads`, `thread_views`, `threads`, `title_calls`, `pull_request_states`, each ticket table (`ticket_lists`, `ticket_list_items`, `ticket_cards`, `ticket_claims`, `ticket_spec_watches`), `model_picks`, `model_requests`, `budget_overrides`, `agent_store`, `tool_calls`, `github_writes`, `attachments`, `credential_pauses`, each finding table (`findings`, `finding_sightings`, `finding_trigger_runs`), `blocked_attempts`. 37 tables of the 62 of `platform/db/schema.ts` |
+| Go, with no reader since issue 14 | `reminders` (table 38 of the drop), the table of the old reminders. The owner picked the removal on 2026-12-27 ([issue 14](issues/14-the-old-reminders-go.md)) |
+| Go | `runs`, `run_events`, `run_steps`, `session_entries`, `agent_run_counters`, `approvals`, `approval_changes`, `missed_slots`, `schedule_controls`, `schedule_skips`, `schedule_slots`, `workspaces`, `repository_networks`, `profiles`, `repository_profiles`, `profile_heads`, `thread_views`, `threads`, `title_calls`, `pull_request_states`, each ticket table (`ticket_lists`, `ticket_list_items`, `ticket_cards`, `ticket_claims`, `ticket_spec_watches`), `model_picks`, `model_requests`, `budget_overrides`, `agent_store`, `tool_calls`, `github_writes`, `attachments`, `credential_pauses`, each finding table (`findings`, `finding_sightings`, `finding_trigger_runs`), `blocked_attempts`. 37 tables of the 62 of `platform/db/schema.ts`. The view `usage_samples` on `run_events` goes too |
 
 Four files that stay read a table that goes: `db/reminders.ts`, `db/machine.ts` and `db/repository-marks.ts` read `runs` (the last one reads `workspaces` too), and `db/triggers.ts` reads `runs`, `missed_slots` and `schedule_slots`. Raw SQL is outside this check.
 
@@ -185,7 +185,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 | 4 | [14](issues/14-the-old-reminders-go.md) | The old reminders go. Built in PR 1145 | built | | |
 | 5 | [15](issues/15-delete-the-engine-files.md) | Delete the files of the engine. Built in PR 1142 | built | | |
 | 5 | [16](issues/16-folders-keys-and-docs.md) | The folders, the keys and the docs. Built in PR 1143 | built | | |
-| 6 | [17](issues/17-drop-the-tables.md) | Drop the tables | 600 | 15, 16, one release on the host, the owner's word, a tested backup | |
+| 6 | [17](issues/17-drop-the-tables.md) | Drop the tables. Built as a draft in PR PRNUM, which waits for the gate | 600 | 15, 16, one release on the host, the owner's word, a tested backup | |
 
 What runs at the same time, with no conflict beyond a call site in `platform/main.ts`:
 

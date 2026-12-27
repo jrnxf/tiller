@@ -14,7 +14,7 @@ Commands:
   migrate                Apply the database migrations
   pair [--runner]        Make a one-time pairing for a new device, or a runner with --runner
   devices list|remove    List the paired devices and runners, or remove one by its id
-  reset [--all] [--yes]  Delete the run history, or every table with --all
+  reset [--all --yes]    Show what the database holds, or delete it all with --all --yes
   dev                    Run the app on a throwaway database. No key is needed
 
 Run each command in the service's own install, with its npm packages.`

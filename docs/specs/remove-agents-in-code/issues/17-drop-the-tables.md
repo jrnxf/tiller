@@ -1,6 +1,6 @@
 # Drop the tables of the agents in code
 
-Status: open. Gate: the owner's explicit word, after a backup. The word "start now" of 2026-12-27 does not cover this issue. Do not build the migration into `main` before the word.
+Status: built in PR PRNUM, a draft that waits for the gate. Gate: the owner's explicit word, after a backup. The word "start now" of 2026-12-27 does not cover this issue. Do not merge the migration into `main` before the word. Changed from the plan: see the end of this file.
 
 Wave 6. Spec: [remove the agents in code](../spec.md), section 2.2 and section 5, task 9. This is the one pull request of the build that deletes data, and the only one-way door.
 
@@ -20,7 +20,7 @@ The tables hold the runs, the tickets and the stores of the agents in code: the 
 
 ## The gate
 
-In this order. The worker stops after step 2 and reports.
+The plan had this order. On 2026-12-27 the owner allowed the preparation and not the drop, so step 2 came first: the draft is built, and step 1 is still open. The worker stops after step 2 and reports. The draft merges only when three things are true: a release after `v0.1.0-pre.38` ran on the host with no error, a backup is tested, and the owner said the word.
 
 1. The owner says the word for this issue.
 2. The worker writes the migration and the restore test on a branch, and opens the pull request as a draft with "Risk: one-way door - the runs, tickets and stores of the agents in code on the host".
@@ -60,9 +60,11 @@ To delete: the tests of `platform/db/reset.ts` for the tables that go.
 
 There is none without the backup. A service that goes back one version after this migration:
 
-- The migration runner of the older version finds a migration in `pgmigrations` that it has no file for. Measure what `node-pg-migrate` does then, with a test database, and write the result in the pull request. It is not measured in this plan.
-- If the older version is from before issue 15, its code reads `runs` at the start and fails.
-- If it is the version of issue 16, it has no reader of a dropped table. Its `schema.ts` names them, and no query uses them, so it runs.
+- Its migration runner finds a migration in `pgmigrations` that it has no file for. `node-pg-migrate` compares only the names that both sides have, so it applies nothing and goes on.
+- `v0.1.0-pre.38`, the last release with the engine, stops at the start with exit code 1 and `relation "credential_pauses" does not exist`.
+- `main` before this issue starts, answers, shows the threads and fires an automation. It logs `Machine sample failed: column "live_runs" of relation "machine_samples" does not exist` every 5m, so the Machines page gets no new samples. Its `tiller reset` fails.
+
+Measured on 2026-12-27, with each version on a database that holds the migration.
 
 So the way back past this issue is: stop the service, restore the dump of the gate into a new database, start the older version on it. Each thread copy, automation and device that changed after the dump is lost in that case. The runner still holds its threads and sends the copy again, the devices pair again, and the automations of the gap are gone.
 
@@ -74,3 +76,27 @@ About 600 lines: the migration, `schema.ts`, `reset.ts` and the tests.
 
 - Issues 15 and 16, and one release that ran on the host with no error, so no rollback past issue 15 is still likely.
 - The owner's word and the tested backup.
+
+## Changed from the plan
+
+- `reminders` is table 38: the owner picked the removal (issue 14).
+- The view `usage_samples` reads `run_events`, and no list named it. The migration drops it by name. Without that line the drop fails, because no statement says `CASCADE`.
+- `claimDelivery` read `runs` to find a run whose id was not stored with the delivery. Now `startOnce` asks the receiver for the run of the delivery id before it starts one, so the receive path names no table of the agents. `webhook_deliveries.run_id` stays, with no foreign key: it marks a delivery that had its start. Before the drop, the migration writes the id into each old delivery that lacks it, so an old delivery never counts as new. An old delivery that comes again gets the answer "busy", and starts nothing.
+- `machine_samples` loses `live_runs` and `queued_runs` in the same migration. No query, API type or screen read them.
+- The jobs of the six removed tasks go also when a killed service holds them. Every row of the cron table of the queue goes, because automations have no cron line. The names of the tasks and of the named queues stay in the tables of the queue: they are a few words each.
+- The service runs the migrations before the queue makes its tables, so the migration looks for them first. On a new install they are not there.
+- `tiller reset` with no flag shows what the database holds. Only `--all --yes` deletes. After the drop, a reset of "the history" would hold only the machine samples, and the service deletes those by itself after 24h. `--yes` alone is refused and does not get a new meaning, because an old habit would then delete the threads.
+- The `rg` line of the acceptance check finds ordinary words, such as `runs` and `threads`. The check that holds is the test of the table list, plus `platform/db/schema.ts`: it describes the 24 tables that stay, and the lint rule `tiller/no-raw-sql` refuses other queries.
+
+## Measured
+
+On 2026-12-27, PostgreSQL 17.10, on throwaway databases.
+
+| Question | Result |
+|---|---|
+| How long does the migration take? | About 0.1s (89ms, 92ms and 104ms), with 794,000 rows in the 38 tables (2,000 runs, 400,000 run events, 200,000 session entries), 200,000 thread entries and 10,000 webhook deliveries. The numbers of rows are a guess: nobody counted the host |
+| What does it free? | 787 MB before, 138 MB after |
+| Do the tables that stay keep their rows? | Yes, the same count in each of the 24 |
+| Do the backup and restore commands of `docs/host.md` work? | Yes, with the same flags, a role `tiller` that owns the database, and TCP in place of `sudo -u postgres` on the socket |
+| Does an older version start on the restored dump? | Yes: `v0.1.0-pre.38` and `main` before this issue |
+| Does a new install work? | Yes: 96 migrations from zero, then the service starts and makes the queue |

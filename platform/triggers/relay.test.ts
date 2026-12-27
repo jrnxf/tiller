@@ -29,7 +29,7 @@ import {
   type TestClock,
 } from "@/tests/support/fake-queue"
 import { hookedDb } from "@/tests/support/faulty-db"
-import { receiveHooks } from "@/tests/support/hook-receiver"
+import { createHookRuns, receiveHooks } from "@/tests/support/hook-receiver"
 
 import type { Notification } from "../notify/channel"
 import type { ReceiveOutcome } from "./webhook"
@@ -47,6 +47,7 @@ beforeAll(async () => {
   postgres = await startPostgres()
   await migrate(postgres.url)
   db = createDb(postgres.url)
+  await createHookRuns(db)
 }, POSTGRES_START_TIMEOUT_MS)
 
 afterAll(async () => {
@@ -88,7 +89,7 @@ function relayMessage(
 
 async function runsOf(deliveryId: string): Promise<number> {
   const rows = await db.query<{ n: string }>(
-    "SELECT count(*) AS n FROM runs WHERE trigger_detail->>'deliveryId' = $1",
+    "SELECT count(*) AS n FROM hook_runs WHERE delivery_id = $1",
     [deliveryId],
   )
   return Number(rows[0]?.n)

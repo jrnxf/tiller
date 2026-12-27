@@ -135,29 +135,35 @@ export async function startOnce<Run extends { id: string }>(deps: {
   /** Who takes the delivery: the same id for another name is a new delivery. */
   name: string
   deliveryId: string
+  /** It stores the delivery id with the run, in the same write. */
   start: () => Promise<Run>
-  find: (id: string) => Promise<Run | null>
+  /** The run that `start` made for this delivery id, or null. */
+  find: () => Promise<Run | null>
   log?: (message: string) => void
 }): Promise<DeliveryResult<Run>> {
   const { db, name, deliveryId } = deps
   const log = deps.log ?? warn
   const claim = await claimDelivery(db, name, deliveryId)
   if (!claim.claimed) {
-    const run = claim.runId === null ? null : await deps.find(claim.runId)
-    // The first request holds the claim and has not set its run yet.
+    const run = await deps.find()
+    // The first request holds the claim and has not made its run yet.
     return run === null ? { kind: "busy" } : { kind: "repeat", run }
   }
   let run: Run
+  let kind: "started" | "repeat" = "started"
   try {
-    run = await deps.start()
+    // The claim can come from a request that made its run and then could not
+    // store the run id. That run is the run of this delivery.
+    const earlier = await deps.find()
+    if (earlier !== null) kind = "repeat"
+    run = earlier ?? (await deps.start())
   } catch (error) {
     // No run started, so the sender may send the same delivery again.
     await releaseDelivery(db, name, deliveryId, claim.token)
     throw error
   }
-  // The run exists from here on, so the claim stays whatever happens. The
-  // delivery id is in the detail of the run, and a repeat finds the run there
-  // when the write of the run id fails.
+  // The run exists from here on, so the claim stays whatever happens. A repeat
+  // finds the run when the write of the run id fails.
   try {
     await setDeliveryRun(db, name, deliveryId, run.id)
   } catch (error) {
@@ -165,7 +171,7 @@ export async function startOnce<Run extends { id: string }>(deps: {
       `The run ${run.id} started, but its delivery id was not stored: ${errorText(error)}`,
     )
   }
-  return { kind: "started", run }
+  return { kind, run }
 }
 
 /** A delivery that passed the signature, the id and the JSON checks. */

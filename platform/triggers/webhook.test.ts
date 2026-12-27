@@ -15,6 +15,7 @@ import {
 } from "@/platform/testing/postgres"
 import { hookedDb } from "@/tests/support/faulty-db"
 import {
+  createHookRuns,
   findHookRun,
   insertHookRun,
   receiveHooks,
@@ -27,6 +28,7 @@ beforeAll(async () => {
   postgres = await startPostgres()
   await migrate(postgres.url)
   db = createDb(postgres.url)
+  await createHookRuns(db)
 }, POSTGRES_START_TIMEOUT_MS)
 
 afterAll(async () => {
@@ -36,7 +38,7 @@ afterAll(async () => {
 
 async function runsOf(name: string): Promise<number> {
   const [row] = await db.query<{ n: number }>(
-    "SELECT count(*)::int AS n FROM runs WHERE agent_id = $1",
+    "SELECT count(*)::int AS n FROM hook_runs WHERE name = $1",
     [name],
   )
   return row?.n ?? 0
@@ -56,7 +58,7 @@ function once(
     name,
     deliveryId: "d-1",
     start: over.start ?? (() => insertHookRun(db, name, "d-1")),
-    find: (id) => findHookRun(db, id),
+    find: () => findHookRun(db, name, "d-1"),
     log: over.log ?? (() => undefined),
   })
 }
@@ -153,7 +155,7 @@ test("a delivery whose run id was not stored starts a second run", async () => {
   expect(logged).toHaveLength(1)
   expect(logged[0]).toContain("delivery id was not stored")
 
-  // The claim is old and has no run id, so the stale rule would take it.
+  // The claim is old and has no run id, so the next request takes it over.
   await db.query(
     "UPDATE webhook_deliveries SET claimed_at = now() - interval '1 hour' WHERE agent_id = 'unwritten'",
   )
