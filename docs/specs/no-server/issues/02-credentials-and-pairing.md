@@ -1,6 +1,6 @@
 # Credentials and pairing in the runner
 
-Status: built. Changed from the plan:
+Status: built in PR 1155. Changed from the plan:
 
 - A removal deletes the row of the device, as the spec says ("Remove" deletes the credential), so the table has no "removed at". No part reads a removed row.
 - A device row holds its client too (browser, Mac app, phone app), so `GET /v1/devices` answers in the form that the devices screen of the hub reads today.
