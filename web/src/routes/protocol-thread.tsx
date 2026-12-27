@@ -16,6 +16,7 @@ import {
 } from "@/api/protocol-source"
 import { RunSkeleton } from "@/app/skeletons"
 import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
+import { SendArrival, THREAD_STAGE } from "@/components/new-thread/send-motion"
 import { threadFaceKey } from "@/components/run/kept-face"
 import {
   blocksThread,
@@ -184,15 +185,19 @@ export function ProtocolThreadPage({
       folder={summary?.place.folder}
       title={summary?.title}
     >
-      <ThreadView
-        source={source}
-        history={history}
-        summary={summary}
-        info={info}
-        threadId={threadId}
-        slots={withDown}
-        openAt={openAt}
-      />
+      {/* The send of the new thread page plays its last part here. */}
+      <div className="relative h-full min-h-0">
+        <ThreadView
+          source={source}
+          history={history}
+          summary={summary}
+          info={info}
+          threadId={threadId}
+          slots={withDown}
+          openAt={openAt}
+        />
+        <SendArrival threadId={threadId} stage={THREAD_STAGE} />
+      </div>
     </ThreadActionsProvider>
   )
 }

@@ -102,7 +102,7 @@ export function runnerState(
           CLAUDE_PROVIDER.models.some((m) => m.value === options.model)
             ? []
             : [{ value: options.model, label: options.model }]),
-          { value: "", label: "Default" },
+          { value: "", label: "Opus 5.5" },
           ...CLAUDE_PROVIDER.models.map((m) => ({
             value: m.value,
             label: m.label,
