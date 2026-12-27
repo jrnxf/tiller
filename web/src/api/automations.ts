@@ -131,7 +131,10 @@ export type AutomationAct =
   | "run"
   | "clear-note"
 
-/** Does one act of the owner, and gives the automation after it. */
+/**
+ * Does one act of the owner, and gives the automation after it. "run" answers
+ * before the run starts, so its history row comes later.
+ */
 export async function actOnAutomation(
   id: string,
   act: AutomationAct,

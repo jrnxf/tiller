@@ -8,6 +8,7 @@ import {
   actOnAutomation,
   actProblem,
   changeAutomation,
+  makeAutomation,
   putAutomation,
   type AutomationAct,
 } from "./automations"
@@ -15,12 +16,18 @@ import { ApiRequestError } from "./client"
 import { keys } from "./keys"
 import { refresh } from "./refresh"
 
-import type { Automation, AutomationPatch } from "@jrnxf/tiller/chat/protocol"
+import type {
+  Automation,
+  AutomationCreate,
+  AutomationPatch,
+} from "@jrnxf/tiller/chat/protocol"
 
 export type AutomationActs = {
+  /** Makes one, and gives it. It rejects with the words for the owner. */
+  create: (body: AutomationCreate) => Promise<Automation>
   /** Does an act. It rejects with the words for the owner. */
   act: (id: string, act: AutomationAct) => Promise<void>
-  change: (id: string, patch: AutomationPatch) => Promise<void>
+  change: (id: string, patch: AutomationPatch) => Promise<Automation>
 }
 
 export function useAutomationActs(): AutomationActs {
@@ -31,7 +38,9 @@ export function useAutomationActs(): AutomationActs {
       wordsOf: (error: unknown) => string = actProblem,
     ) => {
       try {
-        putAutomation(client, await call())
+        const automation = await call()
+        putAutomation(client, automation)
+        return automation
       } catch (error) {
         throw new Error(wordsOf(error), { cause: error })
       } finally {
@@ -41,11 +50,13 @@ export function useAutomationActs(): AutomationActs {
       }
     }
     return {
-      act: (id, act) =>
-        write(
+      create: (body) => write(() => makeAutomation(body)),
+      act: async (id, act) => {
+        await write(
           () => actOnAutomation(id, act),
           act === "restore" ? restoreProblem : actProblem,
-        ),
+        )
+      },
       change: (id, patch) => write(() => changeAutomation(id, patch)),
     }
   }, [client])

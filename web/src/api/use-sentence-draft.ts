@@ -15,6 +15,7 @@ import {
 } from "./automation-draft-view"
 import { ProtocolError } from "./protocol-client"
 import { sourceClient } from "./protocol-source"
+import { ownZone } from "./receipt-view"
 import {
   makeSentenceDraft,
   type SentenceOptions,
@@ -38,7 +39,7 @@ export async function readSentence(
     runner,
     provider,
     place,
-    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+    timeZone = ownZone(),
   }: Pick<DraftDefaults, "runner" | "provider" | "place"> & {
     /** The zone of a time with no zone in the text. With none, the device's. */
     timeZone?: string

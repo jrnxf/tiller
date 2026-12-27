@@ -151,6 +151,15 @@ export const automationRunSchema = z.looseObject({
    */
   threadOpens: z.boolean().optional(),
   by: z.enum(["trigger", "owner"]),
+  /**
+   * How many GitHub events the row holds. Null for a due time and a "Run
+   * now". An older service does not send these three.
+   */
+  events: z.number().int().nullish(),
+  /** "#431 opened by octocat", or "3 events: #428, #429 and #430 opened". */
+  eventWords: z.string().nullish(),
+  /** The run got the events of an absence of its runner. */
+  catchUp: z.boolean().optional(),
 })
 export type AutomationRun = z.infer<typeof automationRunSchema>
 
@@ -184,6 +193,31 @@ export const automationSchema = z.looseObject({
   createdAt: z.number(),
   updatedAt: z.number(),
   deletedAt: z.number().nullable(),
+  /**
+   * What is wrong with its GitHub events now, or null with no known cause.
+   * Only for an event trigger. A text, so an older app can read a value that
+   * it does not know. When two hold, the first of this list:
+   *
+   * - `runner_too_old`: the tiller of its runner cannot read events.
+   * - `github_signed_out`, `github_missing`: `gh` has no sign-in there, or is
+   *   not installed.
+   * - `repository_no_access`: the sign-in cannot read the repository.
+   * - `runner_offline`: the line of the runner is closed.
+   * - `github_limited`: the limit of the sign-in is near, so GitHub is read
+   *   every 5m. Events still start it.
+   * - `repository_partial`: only the 50 open pull requests that changed last
+   *   are read. Events still start it.
+   *
+   * Absent from an older service.
+   */
+  eventTrouble: z.string().nullable().optional(),
+  /**
+   * When its runner last read its repository on GitHub, in ms, as the last
+   * report said. Null before the first read, and with no event trigger. A
+   * report comes at least every 5m, and no frame tells of a new time. So a
+   * screen that shows the time reads the automation again by itself.
+   */
+  eventReadAt: z.number().nullable().optional(),
   /**
    * The newest run that started or is to start. A due time that was skipped
    * or missed is no run, so a run that waits on the owner stays here while

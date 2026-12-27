@@ -9,7 +9,6 @@ import {
   type AutomationDraft,
   type ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
-import { useQueryClient } from "@tanstack/react-query"
 import { useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router"
 import {
   ChevronDownIcon,
@@ -34,6 +33,7 @@ import { previewOf } from "@/api/automation-draft-view"
 import {
   changedElsewhere,
   createOf,
+  baseOfPicked,
   dateIn,
   emptyForm,
   fieldOfRefusal,
@@ -63,16 +63,8 @@ import {
   keepForm,
   keptForm,
 } from "@/api/automation-form-drafts"
-import { lostPlaceOf, samePlaceOn } from "@/api/automation-options"
-import {
-  actProblem,
-  changeAutomation,
-  makeAutomation,
-  putAutomation,
-} from "@/api/automations"
+import { lostPlaceOf, modelWords, samePlaceOn } from "@/api/automation-options"
 import { ApiRequestError } from "@/api/client"
-import { keys } from "@/api/keys"
-import { refresh } from "@/api/refresh"
 import { formOfTrigger, sameTrigger } from "@/api/schedule-parts"
 import { readSentence, useSentenceDraft } from "@/api/use-sentence-draft"
 import { PageHeader, SectionLabel } from "@/components/page"
@@ -100,8 +92,9 @@ const TRY = [
 /** What the route loaded for the form. */
 export type FormData = Pick<
   FormView,
-  "base" | "settings" | "runners" | "names" | "device"
+  "base" | "settings" | "runners" | "device"
 > & {
+  names: Omit<FormView["names"], "model">
   /** The live automation, also a deleted one. Null for a new one. */
   live: Automation | null
   /** The runner of this Mac, or null in a browser. */
@@ -115,29 +108,81 @@ export type FormData = Pick<
   knowsProviders: (runner: string) => boolean
 }
 
+/** False for no Mac, and for one that the owner removed from the hub. */
+const isPaired = (runners: FormData["runners"], runner: string | null) =>
+  runners.some(
+    ({ id, state }) =>
+      id === runner && (state === "online" || state === "offline"),
+  )
+
+/**
+ * A new form on a Mac that the hub still has. The folder of a removed one
+ * means nothing on the next one, so the same repository there replaces it.
+ */
+function onPaired(form: FormState, data: FormData): FormState {
+  const old = form.picked
+  if (old !== undefined && isPaired(data.runners, old.runner)) return form
+  const { runner, model, place } = data.base
+  const next = { ...form, picked: { runner, model, place } }
+  const said = form.hand.place ?? form.draft?.fields.place
+  if (old === undefined || said == null || form.hand.runner !== undefined) {
+    return next
+  }
+  const there = samePlaceOn(said, data.placesOf(runner))
+  return {
+    ...next,
+    hand: { ...form.hand, place: there === null ? null : placeOf(there) },
+  }
+}
+
 type Start = { form: FormState; back: boolean; aside: FormState[] }
 
 /**
  * The form of the first render. What the screen before handed over wins over
  * the kept work, unless the kept work grew out of it (a reload).
  */
-function startOf(id: string | null, start: AutomationFormStart | null): Start {
-  const kept = keptForm(id)
-  const aside = asideForms(id)
+function startOf(
+  id: string | null,
+  start: AutomationFormStart | null,
+  data: FormData,
+): Start {
+  const fit = (form: FormState) => (id === null ? onPaired(form, data) : form)
+  const found = keptForm(id)
+  const kept = found === null ? null : fit(found)
+  const aside = asideForms(id).map(fit)
   if (start === null || (start.text.trim() === "" && start.draft === null)) {
     const form = kept ?? aside.at(-1) ?? null
     return {
-      form: form ?? emptyForm,
+      form: form ?? fit(emptyForm),
       back: form !== null,
       aside: kept === null ? aside.slice(0, -1) : aside,
     }
   }
-  const handed = JSON.stringify([start.text, start.draft])
+  const handed = JSON.stringify([start.text, start.draft, start.defaults])
   if (kept?.handed === handed) return { form: kept, back: false, aside }
-  const { text, draft } = start
+  const { text, draft, defaults } = start
   const read = draft === null ? null : text.trim()
   return {
-    form: { ...emptyForm, text, draft, read, handed },
+    form: fit({
+      ...emptyForm,
+      text,
+      draft,
+      read,
+      handed,
+      // The preview that led here showed its own.
+      picked:
+        id === null && defaults != null
+          ? {
+              runner: defaults.runner,
+              model: {
+                provider: defaults.provider,
+                model: defaults.model,
+                effort: defaults.effort ?? null,
+              },
+              place: defaults.place ?? null,
+            }
+          : undefined,
+    }),
     back: false,
     aside: kept === null ? aside : [...aside, kept],
   }
@@ -192,22 +237,34 @@ export function AutomationForm({
   start: AutomationFormStart | null
   data: FormData
 }) {
-  const { base, live, settings, runners, names, device } = data
+  const { live, settings, runners, device } = data
   const edit = id !== null
   const phone = useIsPhone()
-  const client = useQueryClient()
   const navigate = useNavigate()
   const router = useRouter()
   const canGoBack = useCanGoBack()
   const { open } = useSettings()
-  const { act } = useAutomationActs()
+  const acts = useAutomationActs()
   const now = useClockValue((at) => Math.floor(at / MINUTE)) * MINUTE
 
-  const [first] = React.useState(() => ({ ...startOf(id, start), base }))
+  const [first] = React.useState(() => ({
+    ...startOf(id, start, data),
+    base: data.base,
+  }))
   const [form, setForm] = React.useState(first.form)
   const [back, setBack] = React.useState(first.back)
   const [aside, setAside] = React.useState(first.aside)
   const other = aside.at(-1)
+  const { picked } = form
+  const base =
+    picked !== undefined && isPaired(runners, picked.runner)
+      ? baseOfPicked(data.base, picked, settings)
+      : data.base
+  const names: FormView["names"] = {
+    ...data.names,
+    model: (provider, model) =>
+      modelWords(data.providersOf(base.runner), provider, model),
+  }
   const [tried, setTried] = React.useState(false)
   const [busy, setBusy] = React.useState<"save" | "delete" | null>(null)
   /** What the service refused, until the owner changes a field. */
@@ -394,31 +451,30 @@ export function AutomationForm({
     try {
       const saved =
         body !== null
-          ? await makeAutomation(body)
+          ? await acts.create(body)
           : live !== null && Object.keys(patch).length === 0
             ? live
-            : await changeAutomation(id ?? "", patch)
-      putAutomation(client, saved)
+            : await acts.change(id ?? "", patch)
       done.current = true
       keepForm(id, null)
       // The owner can be on another page when the answer comes.
       if (mounted.current) leave(saved.id)
       return saved
     } catch (error) {
-      const refusal = error instanceof ApiRequestError ? error : null
+      const cause = error instanceof Error ? error.cause : null
+      const refusal = cause instanceof ApiRequestError ? cause : null
       const sent =
         refusal !== null && refusal.status >= 400 && refusal.status < 500
       const field = sent ? fieldOfRefusal(refusal.code) : null
       const text =
         sent || edit
-          ? actProblem(error)
+          ? wordsOf(error)
           : "The hub did not answer. The automation can be there already, so look at the list before you try again."
       setRefused({ field, text })
       if (field !== null) goTo(field)
       throw error
     } finally {
       setBusy(null)
-      void refresh(client, keys.automations)
     }
   }
 
@@ -472,7 +528,7 @@ export function AutomationForm({
     setBusy("delete")
     setRefused(null)
     try {
-      await act(id, "delete")
+      await acts.act(id, "delete")
     } catch (error) {
       setRefused({ field: null, text: wordsOf(error) })
       setBusy(null)
@@ -497,7 +553,7 @@ export function AutomationForm({
 
   const restore = async (gone: string) => {
     try {
-      await act(gone, "restore")
+      await acts.act(gone, "restore")
     } catch (error) {
       toast.add({
         title: "It did not come back",
@@ -679,7 +735,7 @@ export function AutomationForm({
             label: "Discard",
             command: "discard-form",
             onClick: () => {
-              setForm(emptyForm)
+              setForm({ ...emptyForm, picked: form.picked })
               setBack(false)
               field.setText("")
             },
@@ -699,6 +755,12 @@ export function AutomationForm({
                 ...aside.slice(0, -1),
               ])
               setForm(other)
+              // Its own Mac reads its text.
+              setReader({
+                runner:
+                  other.hand.runner ?? other.picked?.runner ?? reader.runner,
+                provider: other.picked?.model.provider ?? reader.provider,
+              })
               readAgain(other)
             },
           }}

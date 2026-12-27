@@ -306,6 +306,52 @@ test("a label trigger with no label name saves", async () => {
   }
 })
 
+test("a runner starts an automation of another Mac with its report", async () => {
+  const trigger = {
+    kind: "event",
+    source: "github",
+    event: "check.failed",
+    filter: { repository: "octo/shop" },
+  }
+  const { id } = await make(device, { trigger })
+  const key = "github:check.failed:octo/shop:main:1a2b3c4"
+  const report = {
+    readAt: Date.now(),
+    github: "ok",
+    repositories: { "octo/shop": "ok" },
+    events: [
+      {
+        event: "check.failed",
+        key,
+        at: Date.now(),
+        repository: "octo/shop",
+        branch: "main",
+        defaultBranch: true,
+        head: "1a2b3c4",
+        link: "https://github.com/octo/shop/commit/1a2b3c4",
+        private: false,
+      },
+    ],
+  }
+  const claims = () =>
+    db.query("SELECT state FROM automation_events WHERE automation_id = $1", [
+      id,
+    ])
+
+  // The answer names the key, or the runner would report it again for ever.
+  const other = await send(macB, "POST", "/events", report)
+  expect(await read(other)).toEqual({ taken: [key] })
+  expect(await refusal(await send(device, "POST", "/events", report))).toEqual([
+    403,
+    "forbidden",
+  ])
+  expect(await claims()).toEqual([])
+
+  const own = await send(macA, "POST", "/events", report)
+  expect(await read(own)).toEqual({ taken: [key] })
+  expect(await claims()).toEqual([{ state: "waits" }])
+})
+
 test("a restore brings back an automation with no job", async () => {
   const made = await make(device)
   await send(device, "DELETE", `/${made.id}`)
@@ -482,6 +528,41 @@ test("a change that does not fit a reminder answers 500", async () => {
     const response = await send(device, "PATCH", `/${id}`, patch)
     expect(await refusal(response)).toEqual([400, "invalid"])
   }
+})
+
+test("a reminder on an event saves with no Mac that reads GitHub", async () => {
+  const trigger = {
+    kind: "event",
+    source: "github",
+    event: "check.failed",
+    filter: { repository: "octo/shop" },
+  }
+  const reminder = {
+    kind: "reminder",
+    name: "Main is red",
+    prompt: "Look at main.",
+    madeBy: { kind: "page" },
+  }
+  const post = (body: object) =>
+    send(device, "POST", "", { ...reminder, ...body })
+  expect(await refusal(await post({ trigger }))).toEqual([400, "invalid"])
+  const made = await read<Automation>(
+    await post({ trigger, runner: "mac-a" }),
+    201,
+  )
+  expect(made).toMatchObject({ runner: "mac-a", thread: null })
+  const patch = (id: string, body: object) =>
+    send(device, "PATCH", `/${id}`, body)
+  expect(await refusal(await patch(made.id, { runner: null }))).toEqual([
+    400,
+    "invalid",
+  ])
+  const timed = await read<Automation>(await post({ trigger: hourly }), 201)
+  expect(await refusal(await patch(timed.id, { trigger }))).toEqual([
+    400,
+    "invalid",
+  ])
+  await read(await patch(timed.id, { trigger, runner: "mac-a" }))
 })
 
 test("a run that waits on the owner hides behind the due times it skips", async () => {

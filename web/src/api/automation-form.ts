@@ -106,6 +106,13 @@ const handSchema = z
 export type FormHand = z.infer<typeof handSchema>
 export type FormField = keyof FormHand
 
+const pickedSchema = baseSchema.pick({
+  runner: true,
+  model: true,
+  place: true,
+})
+export type FormPicked = z.infer<typeof pickedSchema>
+
 /** What the form keeps when the owner leaves it. */
 export const formStateSchema = z.object({
   text: z.string(),
@@ -134,6 +141,11 @@ export const formStateSchema = z.object({
       place: threadPlaceSchema.nullable(),
     })
     .nullable(),
+  /**
+   * What a new one takes where nothing else says it. It stays with the form,
+   * so a thread that works does not move a kept form to another repository.
+   */
+  picked: pickedSchema.optional(),
 })
 export type FormState = z.infer<typeof formStateSchema>
 
@@ -279,6 +291,17 @@ export function valuesOf(
           ? Number(hand.cap)
           : null,
   }
+}
+
+/** The base of a new one, with what its form took when it opened. */
+export function baseOfPicked(
+  base: FormBase,
+  picked: FormPicked,
+  settings: AutomationSettings,
+): FormBase {
+  const { runner, model, place } = picked
+  const mode = ownerModeOf(settings, model.provider)
+  return { ...base, runner, model, place, mode }
 }
 
 /** The live automation as the base of an edit. */

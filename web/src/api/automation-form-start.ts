@@ -6,6 +6,8 @@ import type {
   AutomationDraftField,
 } from "@jrnxf/tiller/chat/protocol"
 
+import type { NewAutomationDefaults } from "./automation-defaults"
+
 export type AutomationFormStart = {
   /** The sentence that the owner typed. "" with none. */
   text: string
@@ -13,4 +15,9 @@ export type AutomationFormStart = {
   draft: AutomationDraft | null
   /** The field to open the form at. Null: its top. */
   field: AutomationDraftField | null
+  /**
+   * What the preview took where the text names nothing, so the form shows the
+   * same Mac and the same repository. With none, the form picks them.
+   */
+  defaults?: NewAutomationDefaults["defaults"]
 }

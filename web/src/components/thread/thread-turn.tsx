@@ -76,6 +76,7 @@ import { ThreadCallDetail, useWholeText } from "./whole-text"
 import { MarkdownText } from "@/components/ai/markdown"
 import { Shimmer } from "@/components/ai/shimmer"
 import { Receipts } from "@/components/automations/receipt-card"
+import { Leaf } from "@/components/brand"
 import { CodeSpans } from "@/components/chat/code-spans"
 import { NoteTarget } from "@/components/notes/add-note-button"
 import { NoteList } from "@/components/notes/note-list"
@@ -297,7 +298,37 @@ function Fold({
           />
         }
       >
-        {empty && !fold.live ? (
+        {fold.live ? (
+          // While the turn runs, the tiller leaf takes the place of the
+          // chevron: it pulses while the agent works and holds still while
+          // the turn waits for the owner. The chevron comes back on hover,
+          // on focus and while the steps are open, as a step row swaps its
+          // icon for a chevron, unless nothing opens. Under reduced motion
+          // the leaf holds still.
+          <span className="relative flex size-3.5">
+            {/* The pulse sets the opacity of the leaf, so the hover fade sits on its own box. */}
+            <span
+              className={cn(
+                "flex size-3.5",
+                !empty &&
+                  "transition-opacity duration-120 group-hover/fold:opacity-0 group-focus-visible/fold:opacity-0 group-data-[panel-open]/fold:opacity-0 motion-reduce:transition-none",
+              )}
+            >
+              <Leaf
+                className={cn(
+                  "size-3.5",
+                  !waiting && "animate-leaf-pulse motion-reduce:animate-none",
+                )}
+              />
+            </span>
+            {!empty && (
+              <ChevronRightIcon
+                aria-hidden
+                className="absolute inset-0 size-3.5 opacity-0 transition duration-120 ease-out group-hover/fold:opacity-100 group-focus-visible/fold:opacity-100 group-data-[panel-open]/fold:rotate-90 group-data-[panel-open]/fold:opacity-100 motion-reduce:transition-none"
+              />
+            )}
+          </span>
+        ) : empty ? (
           // A receipt took the place of the only step, so nothing opens.
           <ClockIcon aria-hidden className="size-3.5" />
         ) : (

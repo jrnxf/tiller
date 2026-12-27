@@ -1,0 +1,219 @@
+// The events of one read of a repository (event triggers spec 5.3 and 5.4).
+// `eventsOf` is a pure function: one answer of GitHub always gives the same
+// keys, so one event never starts two runs.
+import {
+  gitHubEventKey,
+  gitHubEventSchema,
+  parseRepository,
+} from "@jrnxf/tiller/chat/protocol"
+
+import { GithubError } from "../github/client"
+
+import type {
+  GitHubEvent,
+  GitHubRepositoryState,
+  GitHubTriggers,
+} from "@jrnxf/tiller/chat/protocol"
+
+import type {
+  GithubClient,
+  LabelRead,
+  OpenItem,
+  OpenPullRequest,
+  RepositoryParts,
+  RepositoryRead,
+} from "../github/client"
+import type { EventWatch, FoundEvent } from "../store/events"
+
+const DEFAULT_BRANCH = "default"
+const PULL_REQUESTS = "pull_requests"
+const branchPlace = (branch: string) => `branch:${branch}`
+
+/** The parts of a repository that its triggers need, and no other one. */
+export function partsOf({ events, checks }: GitHubTriggers): RepositoryParts {
+  const labels = events.includes("label.added")
+  return {
+    defaultBranch: checks?.defaultBranch ?? false,
+    branches: checks?.branches ?? [],
+    pullRequests:
+      labels ||
+      events.includes("pull_request.opened") ||
+      (checks?.pullRequests ?? false),
+    issues: labels || events.includes("issue.opened"),
+  }
+}
+
+/** Each watch of a repository, as the store keeps it. */
+export function watchesOf({ events, checks }: GitHubTriggers): EventWatch[] {
+  return events.flatMap((event): EventWatch[] => {
+    if (event !== "check.failed") return [{ event, place: "" }]
+    return [
+      ...(checks?.defaultBranch ? [DEFAULT_BRANCH] : []),
+      ...(checks?.branches ?? []).map(branchPlace),
+      ...(checks?.pullRequests ? [PULL_REQUESTS] : []),
+    ].map((place) => ({ event, place }))
+  })
+}
+
+/** The watches of `wanted` that find this event. */
+function watchesFor(event: GitHubEvent, wanted: GitHubTriggers): EventWatch[] {
+  return watchesOf(wanted).filter((watch) => {
+    if (watch.event !== event.event) return false
+    if (event.event !== "check.failed") return true
+    if (event.branch === undefined) return watch.place === PULL_REQUESTS
+    return (
+      watch.place === branchPlace(event.branch) ||
+      (event.defaultBranch === true && watch.place === DEFAULT_BRANCH)
+    )
+  })
+}
+
+const sameLogin = (a: string | null, b: string | null) =>
+  a?.toLowerCase() === b?.toLowerCase()
+
+/** The facts of a person: the author of an item, or who added a label. */
+const person = (login: string | null, writer: boolean, viewer: string) => ({
+  ...(login === null ? {} : { login }),
+  writer,
+  mine: sameLogin(login, viewer),
+})
+
+/**
+ * Who added a label can start a run, less one case: an issue form adds its
+ * labels in the name of the author, who can be a stranger (spec 5.10). Two
+ * deleted accounts count as one person.
+ */
+const labelWriter = (item: OpenItem, label: LabelRead) =>
+  item.writer || !sameLogin(label.by, item.author)
+
+/** What `gitHubEventKey` reads, and the other facts of an event. */
+type KeylessEvent = Parameters<typeof gitHubEventKey>[0] & Partial<GitHubEvent>
+
+/**
+ * The events of a read that `wanted` asks for, the oldest first, each one
+ * once. `readAt` is the time of the read, in ms.
+ */
+export function eventsOf(
+  wanted: GitHubTriggers,
+  read: RepositoryRead,
+  readAt: number,
+): GitHubEvent[] {
+  const { repository } = wanted
+  const wants = new Set(wanted.events)
+  const facts = { repository, private: read.private }
+  const found: KeylessEvent[] = []
+
+  function addItem(item: OpenItem, pullRequest: OpenPullRequest | null) {
+    const about = {
+      ...facts,
+      number: item.number,
+      title: item.title,
+      link: item.url,
+      ...(pullRequest === null
+        ? {}
+        : {
+            draft: pullRequest.draft,
+            fork: pullRequest.fork,
+            ...(pullRequest.commit === null
+              ? {}
+              : { head: pullRequest.commit.head }),
+          }),
+    }
+    const author = person(item.author, item.writer, read.viewer)
+    const opened = pullRequest === null ? "issue.opened" : "pull_request.opened"
+    if (wants.has(opened)) {
+      found.push({ ...about, ...author, event: opened, at: item.createdAt })
+    }
+    if (wants.has("label.added")) {
+      for (const label of item.labels) {
+        found.push({
+          ...about,
+          ...person(label.by, labelWriter(item, label), read.viewer),
+          event: "label.added",
+          label: label.name,
+          at: label.at,
+        })
+      }
+    }
+    if (wanted.checks?.pullRequests && pullRequest?.commit?.failed) {
+      found.push({ ...about, ...author, event: "check.failed", at: readAt })
+    }
+  }
+  for (const item of read.pullRequests) addItem(item, item)
+  for (const item of read.issues) addItem(item, null)
+  for (const { branch, head, failed } of read.branches) {
+    if (!failed) continue
+    found.push({
+      ...facts,
+      event: "check.failed",
+      at: readAt,
+      branch,
+      head,
+      defaultBranch: branch === read.defaultBranch,
+      link: `https://github.com/${repository}/commit/${head}`,
+    })
+  }
+
+  const byKey = new Map<string, GitHubEvent>()
+  for (const event of found) {
+    // The service refuses a whole report for one event that is not valid, so
+    // such an event stops here. The schema also cleans the texts.
+    const checked = gitHubEventSchema.safeParse({
+      ...event,
+      key: gitHubEventKey(event),
+    })
+    if (checked.success) byKey.set(checked.data.key, checked.data)
+  }
+  return [...byKey.values()].toSorted((a, b) => a.at - b.at)
+}
+
+/** The events with their watches, as `unseen` of the store takes them. */
+export function foundOf(
+  wanted: GitHubTriggers,
+  events: readonly GitHubEvent[],
+): FoundEvent[] {
+  return events.map((event) => ({
+    key: event.key,
+    at: event.at,
+    watches: watchesFor(event, wanted),
+  }))
+}
+
+/** The answer of one read, for the report and for the pace. */
+export type RepositoryEvents = {
+  state: GitHubRepositoryState
+  events: GitHubEvent[]
+  /** The points that the sign-in has left, when GitHub gave them. */
+  remaining: number | null
+}
+
+/**
+ * Reads one repository. A repository that the sign-in cannot read is a
+ * state, `no_access`. It throws a `GithubError` for each other failure.
+ *
+ * Give the events to `unseen` of the store only with the state `ok` or
+ * `partial`. With `no_access` nothing was read, so it is no first read.
+ */
+export async function readEvents(
+  client: Pick<GithubClient, "repository">,
+  wanted: GitHubTriggers,
+  readAt: number,
+  signal?: AbortSignal,
+): Promise<RepositoryEvents> {
+  const name = parseRepository(wanted.repository)
+  if (name === null) throw new GithubError("failed")
+  let read: RepositoryRead
+  try {
+    read = await client.repository(name, partsOf(wanted), signal)
+  } catch (error) {
+    if (error instanceof GithubError && error.kind === "not_found") {
+      return { state: "no_access", events: [], remaining: null }
+    }
+    throw error
+  }
+  return {
+    state: read.morePullRequests ? "partial" : "ok",
+    events: eventsOf(wanted, read, readAt),
+    remaining: read.remaining,
+  }
+}

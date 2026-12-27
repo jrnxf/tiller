@@ -1,17 +1,19 @@
 // The form that makes or changes an automation (automations spec 5.15), with
 // the stable ids `new-automation` and `edit-automation`. This file loads what
 // the form needs, and says why when it cannot.
-import { titleOf } from "@jrnxf/tiller/chat/client"
+import { CLAUDE_PROVIDER, titleOf } from "@jrnxf/tiller/chat/client"
 import { ownerModeOf } from "@platform/automations/modes"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import * as React from "react"
 
+import {
+  newAutomationDefaults,
+  RUNNERS_POLL_MS,
+} from "@/api/automation-defaults"
 import { baseOfLive, type FormBase } from "@/api/automation-form"
 import { formRound } from "@/api/automation-form-drafts"
 import {
-  defaultModel,
-  modelWords,
   placeOptions,
   providerOptions,
   runnerOptions,
@@ -64,9 +66,6 @@ function useFailure({
   if (error !== null && error !== last) setLast(error)
   return data === undefined ? (error ?? last) : null
 }
-
-/** "Runs on" says which Mac is online. */
-const RUNNERS_POLL_MS = 15_000
 
 export function AutomationFormScreen({
   id,
@@ -216,46 +215,35 @@ function Loaded({
           ?.name ??
         "Another Mac")
 
-  // The Mac and the model of a new automation, as they were when the form
-  // opened: a Mac that goes to sleep must not change them under the owner.
-  const [picked] = React.useState(() => {
-    const options = runnerOptions({
-      runners,
-      machines: [],
-      own: ownRunner,
-      current: null,
-      nameOf,
-    })
-    // A Mac that is away reads no sentence, so one that is online goes first.
-    const online = options.filter(({ state }) => state === "online")
-    const from = online.length > 0 ? online : options
-    const last = all
-      .map(({ summary }) => summary)
-      .filter(({ runner }) => from.some((one) => one.id === runner))
-      .toSorted((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))[0]
-    const runner =
-      options.find(({ own }) => own)?.id ?? last?.runner ?? from[0]?.id ?? null
-    return {
-      runner,
-      model: defaultModel(
-        threadsOf(runner),
-        runner === ownRunner ? providers : null,
-        appSettings.read(),
-      ),
-    }
-  })
+  // What a new automation takes, as it was when the form opened: a Mac that
+  // goes to sleep must not change it under the owner.
+  const [picked] = React.useState(
+    () =>
+      newAutomationDefaults({
+        own: ownRunner,
+        runners,
+        providers,
+        threads: all.map(({ summary }) => summary),
+        settings: appSettings.read(),
+      }).defaults,
+  )
+  const model = {
+    provider: picked?.provider ?? CLAUDE_PROVIDER.id,
+    model: picked?.model ?? "",
+    effort: picked?.effort ?? null,
+  }
   const defaults: FormBase = {
     kind: "run",
     name: "",
     prompt: "",
     trigger: null,
     timeZone: device,
-    place: null,
-    runner: picked.runner,
-    model: picked.model,
+    place: picked?.place ?? null,
+    runner: picked?.runner ?? null,
+    model,
     result: settings.defaults.result,
     quiet: settings.defaults.quiet,
-    mode: ownerModeOf(settings, picked.model.provider),
+    mode: ownerModeOf(settings, model.provider),
     cap: settings.limits.runsPerDay,
     line: false,
   }
@@ -287,8 +275,6 @@ function Loaded({
         }),
         names: {
           runner: nameOf,
-          model: (provider, model) =>
-            modelWords(providersOf(base.runner), provider, model),
           thread:
             live === null || live.thread === null
               ? null

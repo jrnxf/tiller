@@ -4,14 +4,12 @@
 // it ran tell what it has.
 import {
   CLAUDE_PROVIDER,
-  lastModel,
   modelLabelOf,
   needsTrust,
   providerLabelOf,
   repositoryItems,
   repositoryLabel,
   trustedFolders,
-  type AppSettings,
   type RepositoryItem,
 } from "@jrnxf/tiller/chat/client"
 
@@ -22,8 +20,6 @@ import type {
   ThreadPlace,
   ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
-
-import type { FormModel } from "./automation-form"
 
 /** A Mac or a host that can run an automation. */
 export type RunnerOption = {
@@ -137,33 +133,6 @@ export function providerOptions(
     modes: [],
     defaultMode: "",
   }))
-}
-
-/** The model of a new automation, as the new thread page picks it. */
-export function defaultModel(
-  threads: readonly ThreadSummary[],
-  known: readonly ProviderInfo[] | null,
-  settings: AppSettings,
-): FormModel {
-  const provider = known?.find(({ ready }) => ready) ?? known?.[0]
-  if (provider !== undefined) {
-    const model = lastModel(settings, provider)
-    const effort =
-      model === null ? undefined : settings.lastEfforts[provider.id]
-    return {
-      provider: provider.id,
-      model: model ?? provider.defaultModel,
-      effort: effort === undefined || effort === "" ? null : effort,
-    }
-  }
-  const newest = threads.toSorted(
-    (a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0),
-  )[0]
-  return {
-    provider: newest?.provider ?? CLAUDE_PROVIDER.id,
-    model: newest?.model ?? "",
-    effort: null,
-  }
 }
 
 /**

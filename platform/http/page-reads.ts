@@ -264,8 +264,13 @@ async function readsOf(
       tickets: ticketReads,
       schedule: ["/api/schedule", "/api/reminders"],
       // The Automations page (automations spec 5.15). Its settings give the
-      // limit of the count line.
-      automations: ["/v1/automations", "/v1/automations/settings"],
+      // limit of the count line. The runners give the Mac that a new one runs
+      // on (loadNewAutomationDefaults of web/src/api/automation-defaults.ts).
+      automations: [
+        "/v1/automations",
+        "/v1/automations/settings",
+        "/v1/runners",
+      ],
       "known-issues": ["/api/findings?state=open,known,fixed&limit=500"],
     }
     return fixed[first] ?? []

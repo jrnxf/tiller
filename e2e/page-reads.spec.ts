@@ -50,6 +50,7 @@ test("a cold load of each page reads only what its Link header names", async ({
     "/agents/echo",
     "/tickets",
     "/schedule",
+    "/automations",
     "/automations/new",
     // No automation has this id, and the page makes the same reads for it.
     "/automations/00000000-0000-4000-8000-000000000000",

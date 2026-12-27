@@ -50,7 +50,31 @@ Measured on 2026-12-26 with the owner's `gh` sign-in, through `gh api graphql`. 
 | The limit of the sign-in | 5,000 points an hour |
 | `remaining` in four reads inside one minute | 4,855, 4,998, 4,853, 4,997. So the answers come from two counts, and one answer is no proof |
 | A label event in the read | It has an id, a time, the login of the actor and the label name |
-| An issue with a label at 22:29:40 | Its `updatedAt` was 22:29:53. One sample. It does not prove that a label changes `updatedAt` |
+
+Measured on 2026-12-27 with the owner's `gh` sign-in (gh 2.103.3), by the first task. The repository was a private scratch repository with 8 open issues, up to 12 open pull requests and one workflow job on `ubuntu-latest` that runs `exit 1`. "The read" is the query of section 5.3 with `viewer`, one branch alias and `updatedAt`, saved as `read.graphql`:
+
+```sh
+gh api graphql -f owner=<owner> -f name=<name> -f b0=refs/heads/<branch> -F query=@read.graphql
+```
+
+A delay is the time from the return of the write to the end of the first read that shows the change. The reads started every 2s, and one took about 1s, so a delay is exact to about 2s.
+
+| What | Result | The command |
+|---|---|---|
+| A label on an old issue | `updatedAt` changes, 5 of 5. It is the time of the label event, or 1s later. Each issue went from place 8 of 8 to place 1 in the first read, 0.8s to 1.0s after the write | `gh api repos/<repo>/issues/<n>/labels -f 'labels[]=probe'`, then the read |
+| A label on an old pull request | `updatedAt` changes, 4 of 4, to the time of the label event. The order of the list can lag: in 3 of 4, the first read had the new `updatedAt` and the label event, but the pull request was still at place 8 of 8. The next read, 2.9s to 3.0s after the write, had it at place 1 | The same |
+| A new pull request in the read | In the first read, 4 of 4, 0.9s to 1.0s after the write | `gh api repos/<repo>/pulls -f title=… -f head=… -f base=main`, then the read |
+| The rollup `FAILURE` of a check that fails at once | 14.5s to 23.0s after the pull request opened (8 samples). 14.5s to 16.8s after a push of a second commit (4 samples). Most of it is the start of the job | `git push`, then the read |
+| The part of that delay that is GitHub's API | 0.2s to 3.3s from `completed_at` of the check to the read that shows `FAILURE` (3 samples) | `gh api repos/<repo>/commits/<sha>/check-runs` |
+| A check that completes | It does not change `updatedAt` of its pull request, 16 of 16 heads, read 12s to 3m after the end of the check. The rollup in the same answer does change | The read |
+| The rollup in the first seconds after a push | `null`, then `PENDING` 2s to 4s later (3 samples) | The read |
+| One `gh api graphql` process, mean of 20 reads of the tiller repository, measured twice | 0.05s and 0.04s of CPU time, 0.89s and 0.91s of wall time. `gh --version` alone costs 0.03s of CPU time. The peak memory of one process is 46 MB. Other work ran on the machine | `/usr/bin/time -p sh -c 'for i in $(seq 20); do <the read> >/dev/null; done'`, and `/usr/bin/time -l <the read>` |
+| The final shape on the scratch repository (12 open pull requests, 8 issues) | 1 point. 0.9s to 1.1s, 5 reads | `time <the read>` |
+| The final shape on `jrnxf/tiller` (9 open pull requests, 3 issues) | 1 point. 0.8s to 1.4s, 5 reads | The same |
+| The final shape on `microsoft/vscode` (the full 50 pull requests and 20 issues) | 1 point. 1.8s to 3.7s, 5 reads | The same |
+| The same with `first: 50` for the issues | 2 points on `microsoft/vscode`, 3 of 3. There the 20 issues that changed last reach back 7h30m, and the 50 reach back 22h | The same, with `updatedAt` of the issues |
+| Seven labels added to one issue in one call | `last: 5` gives five of them, so two are never seen. With `last: 20` the read still costs 1 point: 1.0s on `jrnxf/tiller`, 3.6s on `microsoft/vscode`, one read each | `gh api repos/<repo>/issues/<n>/labels` with seven `-f 'labels[]=…'`, then the read |
+| Who the label event names when an issue form adds the label | The person who opened the issue. On `oven-sh/bun`, 12 of the 50 newest issues have a label event whose actor is the author, and none of these authors is an owner, a member or a collaborator | `gh api graphql` with `issues(first: 50, orderBy: {field: CREATED_AT, direction: DESC})`, `authorAssociation` and the label events |
 
 From the tools for threads spec, section 5.9 (2026-12-21): the read of one pull request costs 1 point and takes 0.6s to 0.9s. Ten pull requests at 30s and four branches with a live turn cost 1,680 points an hour.
 
@@ -72,6 +96,8 @@ Read on 2026-12-26.
 | `StatusCheckRollup`: "Represents the rollup for both the check runs and status for a commit." Its `state` is one of EXPECTED, ERROR, FAILURE, PENDING, SUCCESS | The public schema |
 | The Events API "is not built to serve real-time use cases", with a latency "from 30s to 6h". It has no event for a check | [Events](https://docs.github.com/en/rest/activity/events) |
 | The Notifications API is "optimized for polling". Its `ci_activity` reason is "A GitHub Actions workflow run that you triggered was completed" | [Notifications](https://docs.github.com/en/rest/activity/notifications) |
+| Read on 2026-12-27. "Anyone with triage access to a repository can apply and dismiss labels." The table of roles gives "Apply/dismiss labels" to Triage and each role above it, and not to Read. A repository of a personal account has only the owner and collaborators, and a collaborator can push | [Managing labels](https://docs.github.com/en/issues/using-labels-and-milestones-to-track-work/managing-labels), [Repository roles](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/repository-roles-for-an-organization), [Personal repositories](https://docs.github.com/en/account-and-profile/setting-up-and-managing-your-personal-account-on-github/managing-user-account-settings/permission-levels-for-a-personal-account-repository) |
+| Read on 2026-12-27. The key `labels` of an issue form: "Labels that will automatically be added to issues created with this template." So a person with read access can cause a label event, with a label that the form names | [Issue forms](https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms) |
 | The sign-in of `gh` holds at least the scopes `repo`, `read:org` and `gist` | [gh auth login](https://cli.github.com/manual/gh_auth_login) |
 
 ### 2.4 Comparable products
@@ -101,14 +127,8 @@ Two results stand out:
 
 ### 2.5 Not confirmed
 
-1. Whether a new label changes `updatedAt` of its issue. The read of section 5.3 sorts by it.
-2. Whether a check that completes changes `updatedAt` of its pull request. The read does not depend on it.
-3. How long GitHub takes to show a change in GraphQL. No page states it.
-4. The cost of one `gh` process for each read. The tools for threads spec did not measure it.
-5. Why `remaining` gives two series.
-6. Whether GitHub lets only a person with triage access or more add a label. The GitHub page on repository roles was not read for this spec.
-
-The first task measures items 1, 3, 4 and 6.
+1. Why `remaining` gives two series. The reads of 2026-12-27 show them too: 4,681, 4,901, 4,900, 4,680 in four reads in a row.
+2. How long GitHub takes to show a change in GraphQL when it has an incident or a high load. The delays of section 2.2 are from one quiet repository in 5 minutes of one night. No page states a limit.
 
 ## 3. Terms
 
@@ -177,11 +197,11 @@ type Trigger =
     }
 ```
 
-- The record of an automation gets no new column. `next_at` is empty for an event trigger, and no job sits in the queue. A check of the table refuses an active automation with no `next_at`. Migration 0095 makes it hold for a time trigger only.
+- The record of an automation gets one new column, `events_since` (section 5.6). `next_at` is empty for an event trigger, and no job sits in the queue. A check of the table refuses an active automation with no `next_at`. Migration 0095 makes it hold for a time trigger only.
 - A filter takes only the fields of its event. Another field is refused.
 - GitHub ignores the case of a repository name and of a label. The schemas of the trigger and of the event write both in lowercase, in the service and in the runner (`chat/protocol/automation-events.ts`). So the door compares the two texts as they are, and a key cannot differ by case. A branch name keeps its case, because git does.
 - The words of a trigger: "When a pull request opens in owner/name", "When an issue opens in owner/name", "When the label bug is added in owner/name", "When a check fails on main of owner/name", "When a check fails on a pull request of owner/name". With no branch: "When a check fails on the default branch of owner/name".
-- `from` is `writers` when it is not set. `mine` is false when it is not set, so an automation that opens a pull request does not start itself.
+- `from` is `writers` when it is not set. `mine` is false when it is not set, so an automation that opens a pull request does not start itself. With `mine`, what the owner opened counts also where the owner has no write access.
 - The repository must be one that the runner of the automation can read. The service cannot check that. The runner reports it (section 5.11).
 
 ### 5.2 Who fires
@@ -224,17 +244,17 @@ query($owner: String!, $name: String!) {
       pageInfo { hasNextPage }
       nodes {
         number title url createdAt isDraft isCrossRepository
-        author { login } authorAssociation headRefName headRefOid
+        author { login } authorAssociation
         commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
-        timelineItems(itemTypes: [LABELED_EVENT], last: 5) {
-          nodes { ... on LabeledEvent { id createdAt actor { login } label { name } } }
+        timelineItems(itemTypes: [LABELED_EVENT], last: 20) {
+          nodes { ... on LabeledEvent { createdAt actor { login } label { name } } }
         }
       }
     }
     issues(states: OPEN, first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
         number title url createdAt author { login } authorAssociation
-        timelineItems(itemTypes: [LABELED_EVENT], last: 5) { nodes { … } }
+        timelineItems(itemTypes: [LABELED_EVENT], last: 20) { nodes { … } }
       }
     }
   }
@@ -242,6 +262,13 @@ query($owner: String!, $name: String!) {
 ```
 
 - The read asks only for the parts that a trigger of that repository needs. A repository with only `check.failed` on its default branch reads no list.
+- The order by `UPDATED_AT` finds a label on an old issue or pull request (section 2.2). The order of the pull requests can lag by about 3s, so in a repository with more than 50 of them a label can show one read later.
+- The order does not find a check: a check that completes does not change `updatedAt`. With more than 50 open pull requests, a check that fails on one outside the first 50 is not seen until that pull request changes. The status of the repository says so (below).
+- `last: 20` for the labels: one call can add many labels, and `last: 5` lost two of seven. The cost is the same 1 point (section 2.2).
+- The read sees only the 20 issues that changed last. In a very busy repository, more than 20 can change while the machine sleeps, and an issue or a label past them is lost. 50 issues cost 2 points, not 1 (section 2.2), so the read keeps 20.
+- A rollup is `null` in the first seconds after a push. That is no failure and no success.
+- An answer that lacks a part of the query is a failed read. Else a first read would miss what is there, and the next read would take it as new.
+- GitHub answers `NOT_FOUND` for a repository that does not exist or that the sign-in cannot see, and `FORBIDDEN` when an organization has not let `gh` in. Both give the state `no_access`. It is no first read, so the runner writes no row for it.
 - The read never writes. The runner never reads a token: `gh` holds the sign-in (tools for threads spec, rule 7).
 - The reads run one after the other, as GitHub asks (section 2.3). They are no part of the 4 calls of the watch.
 - A repository with more than 50 open pull requests gets only the 50 that changed last. The status of that repository says so (section 5.11). A second page is a later step.
@@ -262,7 +289,7 @@ Rules:
 - A draft pull request is an event like each other one. The event says that it is a draft.
 - The label name in a key is in lower case.
 
-Each event carries what the service needs for the filter and for the run: the event name, the repository, the number or the branch, the head commit, the title cut to 200 characters, the login of the author or the actor, the link, whether the repository is private, whether the author has write access (`authorAssociation` is OWNER, MEMBER or COLLABORATOR), and whether the author is the signed-in account. It also says whether a pull request is a draft or comes from a fork, and whether the branch of a failed check is the default one: a trigger that names no branch needs it. A field that an event does not have is absent. The schema refuses an event with no fact that its filter reads.
+Each event carries what the service needs for the filter and for the run: the event name, the repository, the number or the branch, the head commit, the title cut to 200 characters, the login of the author or the actor, the link, whether the repository is private, whether the author has write access (`authorAssociation` is OWNER, MEMBER or COLLABORATOR), and whether the author is the signed-in account. For `label.added`, "has write access" is about the person who added the label: it is false only when the actor is the author of the issue or pull request and that author has no write access (section 5.10). An event also says whether a pull request is a draft or comes from a fork, and whether the branch of a failed check is the default one: a trigger that names no branch needs it. A field that an event does not have is absent. The schema refuses an event with no fact that its filter reads.
 
 ### 5.5 The pace and the cost
 
@@ -291,15 +318,18 @@ One query for many repositories costs less (3 points for 5), but one repository 
 
 Two tables in the store of the runner:
 
-- `event_watches`: one row for each repository and event that the service asked for, with the time of its first read.
-- `event_seen`: one row for each key that the service took, with its time.
+- `event_watches`: one row for each repository, event and place that the service asked for, with the time of its first read. Only `check.failed` has a place: `default`, `branch:<name>` or `pull_requests`. So a new branch is a first read of that branch alone.
+- `event_seen`: one row for each key that needs no report, with its repository and its time: the service took it, or it was there before the first read.
 
 Rules:
 
 1. **The first read starts nothing.** For a new row of `event_watches`, the runner writes each key of the first read to `event_seen` and reports none. So an automation never fires for what was there before it.
-2. A later read reports each key that is not in `event_seen`.
+2. A later read reports each key that is not in `event_seen`. An event whose time is more than 5m before the first read is old, and its key goes to `event_seen` with no report. The read holds only what changed last (section 5.3), so a comment can bring an old pull request or a label of last week into a later read, and so can a reopen. The 5m allow for a clock of the machine that is ahead of GitHub's. A `check.failed` has the time of its read, so this rule does not hold for it.
 3. The runner writes a key to `event_seen` only after the service took it. With no answer, the next read finds the key again and reports it again.
 4. A pause removes the row of `event_watches`. A resume is a first read again, so events during a pause start nothing. The same holds for a change of the repository, the event or the branch.
+   - The service holds the same rule for a runner that was away and never saw the pause. It stores the time of the last resume and of the last change of the trigger (`events_since`), and an event from before that time starts nothing. A `check.failed` has the time of its read, so this does not hold for it.
+   - A pause or a change of the trigger also ends the wait of the events that the service took before it. They join one `skipped` row with the reason `changed`. A resume does not start them.
+   - A delete keeps the events that wait. A restore goes on with them, and one that is then more than 12h old is missed. So an undo of a delete loses nothing in silence.
 5. The runner removes a key that is older than 90 days and that the last read did not give.
 
 ### 5.7 The report and the door
@@ -316,22 +346,26 @@ Rules:
 // 200: { taken: string[] }
 ```
 
-The door is one function of the service. It takes events and their source, and does these steps in one transaction for each automation:
+The door is one function of the service. It takes events and their source, and does the first three steps and the wake of step 4 in one transaction for each automation:
 
 1. Find each active automation of that runner whose trigger names the event and the repository.
 2. Apply the filter: `from`, `mine`, `label`, `branch` and `pullRequests`.
 3. Claim the pair of the automation and the key in a new table, `automation_events`. A pair that exists is a repeat and changes nothing.
-4. Settle the automation (section 5.8).
+4. Wake the settle of the automation (section 5.8), once for all the events that this report claimed. The settle is a job of the queue, and the claim and the job are written together.
 
-The answer names each key that the door read, also one that no automation wanted. A report with no event still carries the states of section 5.11. The runner sends one at each change of a state, and at least every 5m.
+An event that is older than the automation starts nothing: a Mac that slept can report it for another automation of the same repository. `check.failed` has the time of its read, so this rule does not hold for it.
+
+An error of one automation takes back its own claim and no other. The answer is then an error, so the runner reports the events again.
+
+The answer names each key that the door read, also one that no automation wanted. A report with no event still carries the states of section 5.11. A repository that a report does not name keeps its last state and the time of its last read. The runner sends one at each change of a state, and at least every 5m.
 
 So an event has two guards against a second run: the memory of the runner, and the claim of the service. The claim alone is enough. It holds when the runner loses its store, and when a second source reports the same event later.
 
 ### 5.8 Fold, catch-up and the limits
 
-The service settles an automation after each claim, and after each run of it ends. In this order, the first that holds decides:
+The service settles an automation after the claims of a report, after each run of it ends, and when the first event that waits gets 12h old. The settle is one job of the queue for each automation, so it has the retries, the push and the mailbox of each other fire. What wakes it adds the job in its own transaction, so a stop of the service loses no event. The door, the run tracker, the settle and each write of the owner take the lock of the automation row first, so two of them never act at one time. In this order, the first that holds decides:
 
-1. **Too old.** Each event whose time is more than 12h before now joins one `missed` row, with the reason `runner_away` and a count. The owner gets one push. 12h is the catch-up window of a time trigger.
+1. **Too old.** Each event whose time is more than 12h before now joins one `missed` row with a count. The owner gets one push. 12h is the catch-up window of a time trigger. The reason is `runner_away` when the runner told of the event 12h late or did not take the last command, `waits_on_you` or `still_working` when the event waited for the last run, and `hub_away` when the service was off.
 2. **A run works or waits on the owner, or its command waits in the mailbox.** The events stay. Nothing starts.
 3. **The daily cap is reached.** The events join one `skipped` row with the reason `daily_cap` and a count.
 4. **Else: one run starts with each event that waits.**
@@ -343,9 +377,11 @@ So:
 - An automation never has two runs at one time.
 - The limit of 1h between two due times does not hold for events (section 11, pick 6). The limit of 24 runs a day for each automation and the limit of 20 active automations hold. An event has no time zone, so its day is the 24h before the run.
 - "Run now" starts a run with no event.
-- A reminder with an event trigger sends one push for each settle, and adds one line. No model runs. Its text gets one line for the events: "#421 opened by octocat", or "3 events" with the first one.
+- A run that cannot start (a refused command, or a fire that failed on each try) is a `failed` row that holds its events. They do not start another run, as a due time does not.
+- A reminder with an event trigger sends one push for each settle, and adds one line. No model runs. Its text gets one line for the events: "#421 opened by octocat", or "3 events: #428, #429 and #430 opened".
+- An event trigger needs a runner that reads GitHub, also for a reminder with no thread. Such a reminder names it in `runner`. The API refuses one with no runner.
 
-A `check.failed` event has the time of its read, so it is never too old: it says that the head is red now.
+A `check.failed` event has the time of its read, so it is never too old when the runner reports it: it says that the head is red now. It can get too old while it waits for a run.
 
 ### 5.9 The run
 
@@ -371,7 +407,7 @@ A run uses the owner's sign-ins and folders. On a public repository, any GitHub 
 - `from: "writers"` is the default. An event of a person with no write access starts nothing and writes no history row.
 - `from: "anyone"` is a choice in the form. On a public repository the form says: "A stranger can then start a run on this Mac."
 - A `check.failed` on a pull request from a fork counts only with `from: "anyone"`.
-- `label.added` has no `from`. Section 2.5, item 6: the first task confirms that only a person with triage access or more can add a label.
+- `label.added` has no `from`. Only a person with triage access or more can add a label by hand (section 2.3). But an issue form adds its own labels, and GitHub then names the author of the issue as the actor (section 2.2). So a label event whose actor is the author, with no write access, starts nothing. A label that a bot of the repository adds to the issue of a stranger does count: the owner of the repository set up that bot. A bot that labels its own pull request, as Dependabot does, has the `authorAssociation` NONE, so that label starts nothing.
 - On a private repository, each person who can open a pull request is one that the owner let in. `from` holds there too, with the same default.
 
 Four of the five products of section 2.4 limit who can trigger.
@@ -389,11 +425,15 @@ Four of the five products of section 2.4 limit who can trigger.
 
 Each state shows in the detail view and on the receipt. A state that ends shows no more.
 
+When two states hold, the first of this order shows: the runner is too old, `gh` is signed out or missing, the sign-in cannot read the repository, the runner is offline, the limit is near, more than 50 open pull requests. A paused automation shows only the first one: the runner reads nothing for it, so the others can be old.
+
+"One push, once" holds until the state ends and starts again. A state that no active automation is about sends no push.
+
 ### 5.12 The run history
 
-- `automation_runs` gets one column, `events`: the count of events of the run. `detail` holds the first event in words: "#431 opened by octocat", or "3 events: #428, #429 and #430 opened".
-- A run of several events that follows an absence gets the mark "catch-up".
-- A `missed` row and a `skipped` row count events: "Missed, 5 events".
+- `automation_runs` gets three columns. `events` is the count of events of the row. `event_words` holds them in words: "#431 opened by octocat", or "3 events: #428, #429 and #430 opened". `catch_up` is the mark below. `detail` stays the answer of the run: the end of a run writes it, so it cannot hold the events too.
+- A run of two or more events gets the mark "catch-up" when the runner told of one of them 10m or more after it happened. The slowest pace is 5m, so the runner was then away.
+- A `missed` row and a `skipped` row count events: "Missed, 5 events". The times of such a row are those of its first and its last event. The due time of a run of events is the time of its settle.
 - `automation_events` holds each claim: the automation, the key, the event, its time, and the run that got it.
 
 ### 5.13 The API and the line
@@ -403,8 +443,30 @@ Each state shows in the detail view and on the receipt. A state that ends shows 
 | `POST /v1/automations/events` | The report (section 5.7). Only a runner credential opens it |
 | The frame `triggers`, from the hub to the runner | The repositories and events that the runner must read. The hub sends it after `welcome` and at each change. It goes through the protocol spec (decision 0014, item 5) |
 | The feature `triggers.github` in `hello` | The hub sends the frame only to a runner that names it |
-| `POST` and `PATCH /v1/automations` | They take an event trigger, and check its shape and the repository name |
+| `POST` and `PATCH /v1/automations` | They take an event trigger, and check its shape and the repository name. An event trigger needs a `runner`, also in a reminder with no `line` |
 | `GET /v1/automations` and `/:id` | They give the words of the trigger, the states of section 5.11 and the time of the last read |
+
+The list of the frame, in the field `github`:
+
+```ts
+{
+  repository: string      // owner/name in lowercase, each one once
+  events: GitHubEventName[]
+  checks?: {              // only with check.failed
+    defaultBranch: boolean
+    branches: string[]
+    pullRequests: boolean
+  }
+}[]
+```
+
+- Each frame holds the whole list. The hub sends one after each `welcome`, also an empty one, and after a write only when the list of that runner changed.
+- The list says nothing about who can start a run or about a label. The door applies those.
+- The runner checks each entry. It skips one that is not valid and an event that it does not know, and logs that once for each line. The other entries hold. A value that is no list changes nothing. The line stays open in each case.
+- The runner holds the last list while the line is closed. An empty list, a leave of the hub and a pairing with another hub all mean that nothing is wanted. Before the first list, and after a line that stopped for good, the runner has no list: it reads nothing and forgets nothing.
+- A runner names `triggers.github` only when the loop of the reads runs in it. A runner that takes the frame and does not read must not name it.
+- `eventTrouble` on an automation of the API gives its state of section 5.11: `runner_too_old`, `github_signed_out`, `github_missing`, `repository_no_access`, `runner_offline`, `github_limited` or `repository_partial`. It is null with no known cause, and for a runner that never opened a line.
+- `eventReadAt` gives the time of the last read of its repository, as the last report said. A new time alone sends no frame to the open apps. The detail view reads the automation again every 60s while it is open.
 
 A runner with no event trigger reads nothing and sends no report.
 
@@ -482,6 +544,7 @@ Each task is one pull request. A pull request names its issue file. A time is th
 | Fold and fire | [04-fold-and-fire](issues/04-fold-and-fire.md) | 1h15m |
 | The event block | [05-event-block](issues/05-event-block.md) | 30m |
 | The trigger list for the runner | [06-trigger-list](issues/06-trigger-list.md) | 45m |
+| The GitHub states | [13-github-states](issues/13-github-states.md) | 45m |
 
 ### 6.3 Wave 3: the runner
 
@@ -504,7 +567,7 @@ Each task is one pull request. A pull request names its issue file. A time is th
 |---|---|---|
 | The docs, two suggestions and the version bump | [12-docs-and-version-bump](issues/12-docs-and-version-bump.md) | 30m |
 
-The sum is about 10h one after the other. Wave 2 and wave 3 can run side by side after the trigger shape, so about 6h with two workers. The tag waits for the owner's word.
+The sum is about 11h one after the other. Wave 2 and wave 3 can run side by side after the trigger shape, so about 6h with two workers. The tag waits for the owner's word.
 
 ## 7. Tests
 
@@ -521,10 +584,11 @@ Each test guards a named bug (`docs/testing.md`). The issue file of each task na
 | "A title with an instruction reaches the agent outside the data block" | The event block |
 | "An automation that opens a pull request starts itself" | The door |
 | "Fifty repositories use up the GitHub limit" | The loop |
+| "A Mac that is signed out sends a push at each report" | The GitHub states |
 
 ## 8. Done when
 
-1. The twelve tasks are on `main`.
+1. The thirteen tasks are on `main`.
 2. The five lines of section 1 hold on the owner's Mac, with the owner's `gh` sign-in and no GitHub App.
 3. The form, the receipt, the list and the detail view match their mocks at desktop and phone width, light and dark.
 4. `docs/host.md` and the README name no GitHub App as a need for GitHub events.

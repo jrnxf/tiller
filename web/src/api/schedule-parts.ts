@@ -279,7 +279,10 @@ function presetOf(parts: ScheduleParts): Preset {
   return parts.days === "1-5" ? "weekdays" : "weekly"
 }
 
-/** The controls of a trigger. `tomorrow` as `2027-03-01`. */
+/**
+ * The controls of a trigger. `tomorrow` as `2027-03-01`. No control shows an
+ * event, so an event reads as no time.
+ */
 export function formOfTrigger(
   from: AutomationTrigger | null,
   tomorrow: string,

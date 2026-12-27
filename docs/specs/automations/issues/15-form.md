@@ -11,7 +11,7 @@ Status: built in PR 1091. Changed from the plan:
 - The limit message is in the summary, with the next times after the fix. The schedule control has a short line and the same way out. The way out never adds an hour or a day to the rule, so a rule for one hour of the day gets "Make it one run an hour".
 - "Change your limits" opens the section Automations of the settings dialog, which is empty until issue 19.
 - Another Mac lists only the folders and the models that its threads used, because the hub has no list of them.
-- A new automation starts on this Mac. In a browser it starts on the Mac of the last thread, and a Mac that is online goes before one that is away, because a Mac that is away reads no sentence.
+- A new automation starts on this Mac. In a browser it starts on the Mac of the last thread, and a Mac that is online goes before one that is away, because a Mac that is away reads no sentence. It takes the last repository of that Mac, as the preview on the Automations page does (issue 13). These stay with a kept form, so a thread that works does not move it to another repository.
 - On the phone, a field opens a sheet, and the window of the hours is in the sheet of "Repeats".
 - "Skip dates" of an early draft is not here: a trigger has no place for them.
 

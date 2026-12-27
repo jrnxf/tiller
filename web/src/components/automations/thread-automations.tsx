@@ -39,7 +39,7 @@ export type ThreadAutomations = {
   deleted: ReadonlySet<string>
   /** Does an act. It rejects with the words for the owner. */
   act: (id: string, act: AutomationAct) => Promise<void>
-  change: (id: string, patch: AutomationPatch) => Promise<void>
+  change: (id: string, patch: AutomationPatch) => Promise<Automation>
   /** The name of a runner: "This Mac", or the name that its owner gave. */
   runnerName: (id: string) => string
   /** The runner of this Mac, or null in a browser with none. */
