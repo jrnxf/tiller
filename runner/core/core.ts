@@ -1292,6 +1292,33 @@ export function startRunner(options: RunnerOptions): Runner {
     () => undefined,
   )
 
+  /**
+   * Fills the repository of each thread that has a folder and no name: an
+   * older runner kept the place as the app sent it. In the background, one
+   * folder at a time. A folder with no `origin` on GitHub is read again at
+   * the next start.
+   */
+  async function nameThreads() {
+    const names = new Map<string, string | null>()
+    for (const { id, place } of store.threads()) {
+      // The checkout of a worktree that is gone has the same remote.
+      const folder = place.worktree?.main ?? place.folder
+      if (!folder || place.repository) continue
+      let name = names.get(folder)
+      if (name === undefined) {
+        name = await repositories.nameOf(folder)
+        if (stopped) return
+        names.set(folder, name)
+      }
+      if (name !== null) hosts.get(id)?.nameRepository(name)
+    }
+  }
+  void ready
+    .then(() => (stopped ? undefined : nameThreads()))
+    .catch((error: unknown) => {
+      console.error("The repositories of the threads were not read.", error)
+    })
+
   // A stop during "Take new runs" leaves the rest of the queue in idle
   // threads, and the recover of a host starts no queued message. So a start
   // with new runs not paused runs the same pass once (runner issue 17). A

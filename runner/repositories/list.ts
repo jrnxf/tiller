@@ -232,6 +232,11 @@ export type Repositories = {
    */
   note(folder: string): Promise<void>
   /**
+   * The `owner/name` of the `origin` remote of a folder now, or null for a
+   * folder that is in no repository of GitHub.
+   */
+  nameOf(folder: string): Promise<string | null>
+  /**
    * Reads the repository of each row that the runner never read, such as
    * the marks of the first start.
    */
@@ -395,6 +400,8 @@ export function makeRepositories(
       if (row === null) return
       store.nameRepository(row.id, await repositoryOf(folder))
     },
+
+    nameOf: repositoryOf,
 
     async fill() {
       for (const row of store.repositories()) {

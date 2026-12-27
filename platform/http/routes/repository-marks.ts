@@ -6,6 +6,7 @@
 // so it never runs on the origin of the app: nosniff, and a sandbox CSP that
 // allows no script. The app shows it only in an img tag.
 
+import { ICON_MAX_BYTES } from "@jrnxf/tiller/chat/protocol"
 import { imageTypeOf, sniff } from "@jrnxf/tiller/chat/server"
 
 import { listCurrentProfiles } from "../../db/profile-images"
@@ -15,7 +16,7 @@ import {
   listRepositoryMarks,
   setUploadedMark,
 } from "../../db/repository-marks"
-import { MARK_MAX_BYTES, publishMarkChange } from "../../repo/marks"
+import { publishMarkChange } from "../../repo/marks"
 import { repositoryParam } from "../request"
 import { HttpError, json, type Route } from "../router"
 
@@ -47,7 +48,7 @@ export const markHeaders = {
 export function repositoryMarkRoutes(deps: {
   db: Db
   profileImages?: Pick<ProfileImages, "states">
-  /** With none, the GitHub App is not set up: a removal reads no file. */
+  /** With none, a removal asks no runner for the file of the repository. */
   lookup?: Pick<MarkLookup, "check">
 }): Route[] {
   const { db, lookup } = deps
@@ -130,15 +131,9 @@ export function repositoryMarkRoutes(deps: {
           )
         }
         publishMarkChange()
-        // The file of the repository shows again once the lookup has read
-        // it. The answer does not wait for GitHub: the lookup sends its own
-        // frame, and its stop waits for the read.
-        if (lookup !== undefined) {
-          void lookup.check(repository).catch((error: unknown) => {
-            const text = error instanceof Error ? error.message : String(error)
-            console.warn(`The mark lookup of ${repository} failed: ${text}`)
-          })
-        }
+        // The file of the repository shows again once a runner sent it. The
+        // answer does not wait for it: the lookup sends its own frame.
+        lookup?.check(repository)
         return json(await markBody(db))
       },
     },
@@ -153,7 +148,7 @@ async function markBody(db: Db): Promise<RepositoryMarksResponse> {
   return { marks, profiled: profiles.map((profile) => profile.repository) }
 }
 
-// The body of an upload, up to MARK_MAX_BYTES. The Content-Length decides
+// The body of an upload, up to ICON_MAX_BYTES. The Content-Length decides
 // before a byte is read, and the read checks it again.
 async function readMark(request: Request): Promise<Uint8Array> {
   const header = request.headers.get("content-length")
@@ -165,9 +160,9 @@ async function readMark(request: Request): Promise<Uint8Array> {
       "The upload needs a Content-Length.",
     )
   }
-  if (length > MARK_MAX_BYTES) throw tooLarge()
+  if (length > ICON_MAX_BYTES) throw tooLarge()
   const bytes = new Uint8Array(await request.arrayBuffer())
-  if (bytes.byteLength > MARK_MAX_BYTES) throw tooLarge()
+  if (bytes.byteLength > ICON_MAX_BYTES) throw tooLarge()
   if (bytes.byteLength === 0 || imageTypeOf(bytes) === null) {
     throw new HttpError(
       415,
@@ -182,6 +177,6 @@ function tooLarge(): HttpError {
   return new HttpError(
     413,
     "payload_too_large",
-    `A mark is at most ${MARK_MAX_BYTES / 1024}KB.`,
+    `A mark is at most ${ICON_MAX_BYTES / 1024}KB.`,
   )
 }

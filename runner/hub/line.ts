@@ -60,6 +60,7 @@ import {
   HubFilesUnavailable,
   type HubTarget,
 } from "./files"
+import { createIconSender, type ReadIcon } from "./icons"
 import {
   BACKOFF_RESET_MS,
   type LineWatch,
@@ -200,6 +201,8 @@ export type HubLineOptions = {
   connect?: Connect
   probe?: Probe
   timers?: Timers
+  /** Reads the icon of the repository of a folder. A test gives a fake one. */
+  readIcon?: ReadIcon
   log?: (message: string) => void
 }
 
@@ -443,6 +446,13 @@ export function openHubLine(options: HubLineOptions): HubLine {
       ? null
       : createFileSender({ store: core.attachments, hub: openHub, log })
 
+  /** The icons of the repositories of the threads (protocol 5.29). */
+  const icons = createIconSender({
+    threads: () => core.threads(),
+    now: () => timers.now(),
+    ...(options.readIcon === undefined ? {} : { read: options.readIcon }),
+  })
+
   /**
    * Where a request goes: the hub of the line that got `welcome`.
    * With no such line, null, and the sender waits for the next `welcome`.
@@ -528,7 +538,10 @@ export function openHubLine(options: HubLineOptions): HubLine {
 
   /** Lets go of a connection: its timers, its streams and its core watch. */
   function drop(line: Connection): void {
-    if (current === line) current = null
+    if (current === line) {
+      current = null
+      icons.close()
+    }
     line.closing.abort()
     line.watch?.stop()
     if (line.steady !== null) timers.clearTimeout(line.steady)
@@ -1049,6 +1062,9 @@ export function openHubLine(options: HubLineOptions): HubLine {
       case "triggers":
         takeTriggers(line, each.github)
         return
+      case "icon.want":
+        icons.want(each.repository)
+        return
       case "ping":
         send(line, { type: "pong" })
         return
@@ -1362,10 +1378,11 @@ export function openHubLine(options: HubLineOptions): HubLine {
       })
     })
     void sendMachine(line)
-    line.machine = timers.setInterval(
-      () => void sendMachine(line),
-      MACHINE_EVERY_MS,
-    )
+    line.machine = timers.setInterval(() => {
+      void sendMachine(line)
+      icons.refresh()
+    }, MACHINE_EVERY_MS)
+    icons.open((frame) => send(line, frame))
   }
 
   /**
@@ -1378,6 +1395,7 @@ export function openHubLine(options: HubLineOptions): HubLine {
   ): IndexThread | null {
     const head = core.logAfter(summary.id, summary.seq, 1)
     if (head === null) return null
+    icons.saw(summary)
     const known = line.copies.get(summary.id)
     const json = JSON.stringify(summary)
     if (known === undefined) {

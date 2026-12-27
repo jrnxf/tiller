@@ -71,7 +71,6 @@ import type { RunWatchers } from "../notify/watchers"
 import type { ProfileHeads } from "../profile/heads"
 import type { ProfileImages } from "../profile/image"
 import type { Registry } from "../registry"
-import type { MarkLookup } from "../repo/marks"
 import type { CredentialHealth } from "../runs/credential-health"
 import type { Executor } from "../runs/executor"
 import type { Sandbox } from "../sandbox"
@@ -117,9 +116,6 @@ export type ServerDeps = {
   // The repository list and the workflow warning of the start form (M4
   // 6.15). With none, the GitHub App is not set up, and both get 503.
   github?: Pick<GitHubClient, "repositories" | "request">
-  // The lookup of the repository marks (needs-you sidebar, issue 06). With
-  // none, the removal of an upload reads no file of the repository.
-  markLookup?: Pick<MarkLookup, "check">
   // The router of the model pick (model pick spec 5). With none, the start
   // form route answers 503, and a proposed list pins no picks.
   pickModel?: PickModel
@@ -264,7 +260,7 @@ export function defaultRoutes(
       ...(deps.profileImages === undefined
         ? {}
         : { profileImages: deps.profileImages }),
-      ...(deps.markLookup === undefined ? {} : { lookup: deps.markLookup }),
+      ...(deps.line === undefined ? {} : { lookup: deps.line.marks }),
     }),
     ...pushRoutes({
       db: deps.db,

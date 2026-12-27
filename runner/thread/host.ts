@@ -356,6 +356,11 @@ export type ThreadHost = {
    */
   seen(seq: number): number | null
   /**
+   * Fills the repository of the place of a thread that was made with none,
+   * as `owner/name`. A name that the place holds stays.
+   */
+  nameRepository(repository: string): void
+  /**
    * Links a pull request to the thread in one step: the `pr.link` entry and
    * the pull request row (tools for threads spec 5.9). `read` is the first
    * read of the row. A pull request that the thread has gets no second
@@ -460,7 +465,7 @@ export type HostOptions = {
    * The trust rule (runner spec 5.11). `thread.create` in a folder that it
    * does not trust is refused before any write.
    */
-  repositories: Pick<Repositories, "trusted" | "note" | "setup">
+  repositories: Pick<Repositories, "trusted" | "note" | "setup" | "nameOf">
   thread: string
   makeDriver: MakeDriver
   processes: ProcessTable
@@ -1432,6 +1437,12 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
 
   const log = store.log(thread)
   for (const entry of log?.entries ?? []) observe(facts, entry, thread)
+  // `thread.start` never changes, so a name that the runner filled later is
+  // in the row of the thread only.
+  const filled = store.thread(thread)?.place.repository
+  if (filled && !facts.place.repository) {
+    facts.place = { ...facts.place, repository: filled }
+  }
   // A turn that got past the make of the worktree: only a failed make ends
   // a turn with that subtype.
   // A run that started may have made it before a crash: a missing folder
@@ -4009,6 +4020,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         return refused(command, trustRefusal(trust))
       }
       place = { ...place, folder: trust.folder }
+      // The hub and the app find the icon of a thread by this name, and an
+      // app knows none for a folder of the dialog.
+      if (!place.repository) {
+        const repository = await options.repositories.nameOf(trust.folder)
+        if (closed) throw new HostStopped(thread)
+        if (repository !== null) place = { ...place, repository }
+      }
     }
     // The worktree place (runner spec 5.12): the plan goes in
     // `thread.start` and in the row of the step. The first start makes it.
@@ -4476,6 +4494,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       facts.seenSeq = stored
       options.onChange?.()
       return stored
+    },
+    // Not a job of the lane, as the seen mark: the name is no entry.
+    nameRepository(repository) {
+      if (deleting || facts.place.repository) return
+      store.namePlace(thread, repository)
+      facts.place = { ...facts.place, repository }
+      options.onChange?.()
     },
     mergeCancelled: (number) =>
       serial(async () => {

@@ -71,6 +71,9 @@ export * from "./file-list"
 // No-folder threads issue 03: the own folder of a thread with no folder.
 export * from "./thread-home"
 
+// Remove the agents in code issue 10: the icon of a repository.
+export * from "./icons"
+
 // Automations issue 01: the trigger of an automation.
 export * from "./automation"
 

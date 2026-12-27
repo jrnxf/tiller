@@ -1,11 +1,10 @@
 import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
-import { afterAll, beforeAll, expect, spyOn, test } from "bun:test"
+import { afterAll, beforeAll, expect, test } from "bun:test"
 
 import { copyIndex } from "../db/copy"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { approveProfile } from "../db/profiles"
-import { repositoriesToCheck } from "../db/repository-marks"
 import { defaultImage } from "../define/agent"
 import {
   createProfileImages,
@@ -31,7 +30,6 @@ import type {
   RepositoryImagesResponse,
   RepositoryMarksResponse,
 } from "./api-types"
-import type { GitHubClient } from "@/platform/github/app"
 import type { Registry } from "@/platform/registry"
 
 const origin = "https://tiller.example.com"
@@ -53,22 +51,31 @@ const svg = new TextEncoder().encode(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><script>parent.alert(document.cookie)</script><rect width="16" height="16"/></svg>',
 )
 
-// The tree and contents APIs of GitHub: each repository has a favicon.svg
-// only.
-const github: Pick<GitHubClient, "request"> = {
-  request: async (_repo, path) =>
-    path === "git/trees/HEAD?recursive=1"
-      ? Response.json({
-          tree: [{ type: "blob", path: "favicon.svg", size: svg.byteLength }],
-        })
-      : path === "contents/favicon.svg"
-        ? Response.json({
-            type: "file",
-            encoding: "base64",
-            size: svg.byteLength,
-            content: Buffer.from(svg).toString("base64"),
-          })
-        : new Response("{}", { status: 404 }),
+/** The hash that a runner offers for the bytes of an icon. */
+const hashOf = (bytes: Uint8Array) =>
+  new Bun.CryptoHasher("sha256").update(bytes).digest("hex")
+
+/** A runner that offers `favicon.svg` and sends it when the hub asks. */
+async function sendIcon(repository: string, bytes: Uint8Array) {
+  const lookup = createMarkLookup({ db })
+  const wanted: string[] = []
+  const line = { want: (one: string) => wanted.push(one) }
+  const icon = { path: "favicon.svg", hash: hashOf(bytes) }
+  await lookup.offered(line, { type: "icons", icons: [{ repository, icon }] })
+  for (const one of wanted) {
+    await lookup.received(line, {
+      type: "icon",
+      repository: one,
+      path: icon.path,
+      data: Buffer.from(bytes).toString("base64"),
+    })
+  }
+  return { lookup, line, wanted }
+}
+
+async function listMarks(): Promise<RepositoryMarksResponse["marks"]> {
+  const response = await api(`${base}/api/repository-marks`)
+  return ((await response.json()) as RepositoryMarksResponse).marks
 }
 
 const dates = new Map<string, Date>()
@@ -208,7 +215,7 @@ function png(): Uint8Array<ArrayBuffer> {
 // opens the image URL must get a document that runs no script and is never
 // read as HTML.
 test("an SVG from a repository runs a script in the app", async () => {
-  await createMarkLookup({ db, github }).check("example-org/site")
+  await sendIcon("example-org/site", svg)
 
   const response = await api(`${base}/api/repositories/example-org/site/mark`)
   expect(response.status).toBe(200)
@@ -224,8 +231,8 @@ test("an SVG from a repository runs a script in the app", async () => {
 })
 
 // The bug: an icon file in the repository wins over an upload. The owner
-// uploads an image, the daily lookup finds a favicon.svg, and the sidebar
-// shows the file of the repository in place of the upload.
+// uploads an image, a runner offers a favicon.svg, and the sidebar shows
+// the file of the repository in place of the upload.
 test("an icon file in the repository wins over an upload", async () => {
   const image = png()
   const put = await api(`${base}/api/repositories/example-org/shop/mark`, {
@@ -235,62 +242,60 @@ test("an icon file in the repository wins over an upload", async () => {
   })
   expect(put.status).toBe(200)
 
-  await createMarkLookup({ db, github }).check("Example-Org/Shop")
+  const { lookup, line, wanted } = await sendIcon("Example-Org/Shop", svg)
+  expect(wanted).toEqual([])
+  // An offer from before the upload: its bytes come after it.
+  await lookup.received(line, {
+    type: "icon",
+    repository: "example-org/shop",
+    path: "favicon.svg",
+    data: Buffer.from(svg).toString("base64"),
+  })
 
   const read = await api(`${base}/api/repositories/example-org/shop/mark`)
   expect(read.headers.get("content-type")).toBe("image/png")
   expect(new Uint8Array(await read.arrayBuffer())).toEqual(image)
-  const list = (await (
-    await api(`${base}/api/repository-marks`)
-  ).json()) as RepositoryMarksResponse
+  const marks = await listMarks()
   expect(
-    list.marks.find((mark) => mark.repository === "example-org/shop")?.source,
+    marks.find((mark) => mark.repository === "example-org/shop")?.source,
   ).toBe("upload")
+
+  // The removal brings the file of the repository back.
+  lookup.check("example-org/shop")
+  expect(wanted).toEqual(["example-org/shop"])
 })
 
-// The bug: a repository that only threads of a runner use never gets its
-// icon, because the lookup reads the names of the runs. A thread in a folder
-// with no known repository must add no name.
-test("a repository that only threads use never gets its icon", async () => {
+// The bug: a repository that only threads of a runner use is not in the list
+// of the marks. A thread in a folder with no known repository must add no
+// name.
+test("a repository that only threads use is not in the list of the marks", async () => {
   await copyThread({ folder: "/home/user/notes" })
   await copyThread({ folder: "/home/user/app", repository: "Example/App" })
   await copyThread({ folder: "/home/user/app-2", repository: "example/app" })
 
-  const now = new Date()
-  expect(
-    await repositoriesToCheck(db, { staleBefore: now, retryBefore: now }, 20),
-  ).toEqual(["Example/App"])
+  const names = (await listMarks()).map((mark) => mark.repository)
+  expect(names.filter((name) => /app|notes/i.test(name))).toEqual([
+    "Example/App",
+  ])
 })
 
-// The bug: twenty repositories that the GitHub App does not reach hold the
-// sweep window, so no other repository ever gets its mark.
-test("twenty unreachable repositories keep every other mark from loading", async () => {
-  // Twenty names that sort before the one that works.
-  const names = [
-    ...Array.from({ length: 20 }, (_, i) => `example-org/gone-${i}`),
-    "example-org/later",
-  ]
-  for (const name of names) await copyThread({ repository: name })
-  const reaches: Pick<GitHubClient, "request"> = {
-    request: async (repo, path) =>
-      repo.includes("/gone-")
-        ? new Response("{}", { status: 502 })
-        : github.request(repo, path),
-  }
-  const lookup = createMarkLookup({ db, github: reaches })
-  const warn = spyOn(console, "warn").mockImplementation(() => undefined)
-  try {
-    await lookup.sweep()
-    await lookup.sweep()
-  } finally {
-    warn.mockRestore()
-  }
+// The bugs: an older runner, which offers nothing, removes the icon of each
+// repository. So does one Mac with an old checkout, while another Mac has the
+// icon. And an icon that the owner deleted from the repository stays.
+test("a runner with no icon removes the icon that another runner sent", async () => {
+  const repository = "example-org/kept"
+  const version = async () =>
+    (await listMarks()).find((mark) => mark.repository === repository)?.version
+  const { lookup, line } = await sendIcon(repository, svg)
+  const stored = hashOf(svg).slice(0, 16)
+  expect(await version()).toBe(stored)
 
-  const list = (await (
-    await api(`${base}/api/repository-marks`)
-  ).json()) as RepositoryMarksResponse
-  const later = list.marks.find(
-    (mark) => mark.repository === "example-org/later",
-  )
-  expect(later?.version ?? null).not.toBeNull()
+  const none = { type: "icons" as const, icons: [{ repository, icon: null }] }
+  const other = { want: () => undefined }
+  await lookup.offered(other, { type: "icons", icons: [] })
+  await lookup.offered(other, none)
+  expect(await version()).toBe(stored)
+
+  await lookup.offered(line, none)
+  expect(await version()).toBeNull()
 })
