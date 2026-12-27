@@ -1,6 +1,6 @@
 # Fold and fire
 
-Status: built in PR 0000. Changed from the plan:
+Status: built in PR 1095. Changed from the plan:
 
 - The settle is a job of the queue (`platform/automations/settle.ts`). The door and the run tracker add the job in their own transaction (`wakeEventsIn`). So the settle has the retries, the push and the mailbox of each other fire, a fire that fails does not make the runner report the same events for ever, and a stop of the service loses nothing. The door has no work after its commit.
 - The same job wakes when the first event that waits gets 12h old. Without it, an event that waits for the owner is `missed` only at the next report.
