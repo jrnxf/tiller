@@ -82,7 +82,7 @@ Read on 2026-12-26, on `main` at `265230484`. The owner picked on the same day: 
 | The repository list of the start form, and the workflow scan | `platform/http/routes/repositories.ts` | Only the agents in code |
 | The ticket loop | `platform/tickets/` | Only the agents in code |
 | The pull request states of the runs | `platform/runs/pull-states.ts` | Only the agents in code |
-| The icon lookup of a repository | `platform/repo/marks.ts` | Stays. It is the one caller that the removal keeps |
+| The icon lookup of a repository | None since issue 10: the runner reads the icon | Stays, with no use of the App |
 
 A thread never uses the App. The runner runs `gh` with the owner's sign-in ([the tools for threads spec](../thread-tools/spec.md), section 4, rule 7).
 

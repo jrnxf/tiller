@@ -1,6 +1,6 @@
 # The runner reads the icon of a repository
 
-Status: open.
+Status: built in PR 1133. Changed from the plan: see "What changed from the plan".
 
 Wave 2. Spec: [remove the agents in code](../spec.md), section 5, task 6, and section 2.5, the last row.
 
@@ -60,3 +60,12 @@ About 700 lines.
 ## Rollback
 
 It changes no table. A service that goes back one version reads GitHub again, while the App keys are set.
+
+## What changed from the plan
+
+1. Three line frames, not the file path of the hub: `PUT /v1/runner/files/:sha256` refuses a file that no entry names, so an icon would need a new rule for the runner credential. The runner offers a hash, the hub asks for the bytes, and the runner sends them ([thread protocol](../../thread-protocol/spec.md) 5.29).
+2. `createMarkLookup` belongs to the line server, not to `platform/main.ts`: it needs the open lines, and it has no timer to start or stop.
+3. `repositoriesToCheck`, `touchLookedUpMark` and `markLookupFailed` are gone with the daily check. The columns `checked_at` and `failed_at` stay, so a rollback of one version works.
+4. A repository that only an automation names, with no thread yet, shows its letters until its first run makes a thread.
+5. The name of a thread that the runner already held goes in the `place` of its row in the runner store. The log does not change, and no migration is needed.
+6. The test of issue 09 that asserted `repositoriesToCheck` asserts the list of the marks now. The test of twenty unreachable repositories is gone with the sweep that it guarded.

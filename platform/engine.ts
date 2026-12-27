@@ -22,11 +22,7 @@ import {
   listenTicketChanges,
   type TicketChangeListener,
 } from "./db/ticket-changes"
-import {
-  createGitHubClient,
-  createGitHubGraphQL,
-  type GitHubClient,
-} from "./github/app"
+import { createGitHubClient, createGitHubGraphQL } from "./github/app"
 import { engineRoutes } from "./http/engine-routes"
 import { handoffOf } from "./http/routes/run-extras"
 import { createModelPicker } from "./model-pick/router"
@@ -102,8 +98,6 @@ export type EngineOptions = {
 export type Engine = {
   /** What `openChannel` gave. */
   channel: NotificationChannel | undefined
-  /** The GitHub App. Undefined when the config has none. */
-  github: GitHubClient | undefined
   /** The tasks of the queue, and the recovery that runs before them. */
   queue: Required<Pick<TriggerOptions, "engine" | "beforeSlots">>
   /** The queue runs, so the recovery ended. Returns the recovered runs. */
@@ -389,7 +383,6 @@ export async function createEngine(options: EngineOptions): Promise<Engine> {
     }
     return {
       channel,
-      github,
       queue: {
         engine: engineTasks({
           db,

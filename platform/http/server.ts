@@ -48,7 +48,6 @@ import type { HostFeed } from "../hub/host-threads"
 import type { MachineDeps } from "../machine/health"
 import type { NotificationChannel, RunWatchers } from "../notify/channel"
 import type { CheckWake } from "../reminders/check"
-import type { MarkLookup } from "../repo/marks"
 import type { ApiRelay } from "./api-types"
 
 /**
@@ -90,9 +89,6 @@ export type ServerDeps = {
   log?: (message: string) => void
   // The push channel. With none, push is off.
   channel?: NotificationChannel
-  // The lookup of the repository marks (needs-you sidebar, issue 06). With
-  // none, the removal of an upload reads no file of the repository.
-  markLookup?: Pick<MarkLookup, "check">
   // The line server of the hub (hub copy spec 5.2). With none, the server
   // makes its own.
   line?: LineServer
@@ -164,7 +160,7 @@ export function defaultRoutes(
     ...repositoryMarkRoutes({
       db,
       profiles: engine?.profiles,
-      ...(deps.markLookup === undefined ? {} : { lookup: deps.markLookup }),
+      ...(deps.line === undefined ? {} : { lookup: deps.line.marks }),
     }),
     ...pushRoutes({ db, push: config.push, watchers: engine?.watchers }),
     ...machineRoutes({

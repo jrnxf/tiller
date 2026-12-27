@@ -55,3 +55,4 @@ Rules of the files:
 - A fixture holds no real host name, path or address.
 - A `history` page is a range of `seq` with no hole. It starts one after the `seq` of its `before`, or at `seq` 1 when `before` is null (lines 1 to 3 of `history.invalid.jsonl`). Line 1 of `history.valid.jsonl` holds the late `result` of an older turn: a page holds each entry of its range.
 - The `file-list` files hold the answer of the file list (spec 5.25). A row with a field that the protocol does not name passes, as does an answer with one (line 3 of `file-list.valid.jsonl`). A row with a kind other than `file` or `folder` fails (line 1 of `file-list.invalid.jsonl`), as do an empty path (line 2) and more than 50 rows (line 3).
+- The `icons` files hold the frames of the icon of a repository (spec 5.29). An offer with no `icon` fails, and `null` says that the repository has none.

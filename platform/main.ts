@@ -72,7 +72,6 @@ import { createLineServer, type LineServer } from "./hub/line"
 import { startMachineSampler, type MachineSampler } from "./machine/health"
 import { startThreadPush, type ThreadPushWatch } from "./notify/thread-push"
 import { createWebPushChannel } from "./notify/web-push"
-import { createMarkLookup, type MarkLookup } from "./repo/marks"
 import { startTriggers, type Triggers } from "./triggers/queue"
 import {
   relayOff,
@@ -138,7 +137,6 @@ export async function startService(options: ServiceOptions): Promise<Service> {
   let sampler: MachineSampler | undefined
   let relay: RelayPuller | undefined
   let hubFileSweeper: HubFileSweeper | undefined
-  let markLookup: MarkLookup | undefined
   let accessRemovals: ChannelListener | undefined
   try {
     // With no VAPID keys push is off.
@@ -211,13 +209,6 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       version,
       log,
     })
-    const github = engine?.github
-    // The icon files of the repositories that threads name (needs-you
-    // sidebar, issue 06). It needs the GitHub App.
-    if (github !== undefined) {
-      markLookup = createMarkLookup({ db, github })
-      markLookup.start()
-    }
     // One store for the routes and the sweep, so they share the lock of
     // each id (hub copy spec 5.10).
     const hubFiles = createHubFileStore({
@@ -241,7 +232,6 @@ export async function startService(options: ServiceOptions): Promise<Service> {
         log,
         channel,
         hubFiles,
-        ...(markLookup === undefined ? {} : { markLookup }),
         ...(engine === undefined ? {} : { engine: engine.server() }),
       },
       staticDir: options.staticDir,
@@ -275,7 +265,6 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       sampler,
       relay,
       hubFileSweeper,
-      markLookup,
       accessRemovals,
       recovered,
     })
@@ -289,7 +278,6 @@ export async function startService(options: ServiceOptions): Promise<Service> {
     await stops?.sweeper().catch(() => undefined)
     await stops?.attachmentSweeper().catch(() => undefined)
     await hubFileSweeper?.stop().catch(() => undefined)
-    await markLookup?.stop().catch(() => undefined)
     await sampler?.stop().catch(() => undefined)
     await triggers?.stop().catch(() => undefined)
     await stops?.runs().catch(() => undefined)
@@ -332,7 +320,6 @@ export function serviceOf(parts: {
   runTracker?: Pick<RunTracker, "stop">
   relay?: RelayPuller
   hubFileSweeper?: Pick<HubFileSweeper, "stop">
-  markLookup?: Pick<MarkLookup, "stop">
   accessRemovals?: Pick<ChannelListener, "stop">
   recovered: string[]
 }): Service {
@@ -379,7 +366,6 @@ export function serviceOf(parts: {
         await attempt(async () => parts.hubFileSweeper?.stop())
         // An open title call writes to the pool.
         await attempt(async () => engine?.titles())
-        await attempt(async () => parts.markLookup?.stop())
         // The cost records that wait in memory get one last write.
         await attempt(async () => engine?.modelProxy())
         await attempt(() => db.close())

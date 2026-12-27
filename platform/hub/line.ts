@@ -71,6 +71,7 @@ import {
 import { missingRunnerFiles } from "../db/hub-files"
 import { heardRunner, readSeenMarks, storeMachine } from "../db/hub-line"
 import { HttpError, type Route } from "../http/router"
+import { createMarkLookup, type MarkLookup } from "../repo/marks"
 import { type CopyBus, createCopyBus } from "./bus"
 import { createHubMailbox, type HubMailbox } from "./mailbox"
 
@@ -268,6 +269,8 @@ export type Line = {
   heardAt: number
   // The causes that the hub logged once for this line.
   logged: Set<string>
+  // Asks the runner of the line for the icon of a repository.
+  want(repository: string): void
   leave: () => void
 }
 
@@ -323,6 +326,8 @@ export type LineServer = {
    * `NEW_ASK_MS`.
    */
   askNewThread(runner: string): Promise<NewThreadAnswer>
+  /** The icons that the runners read in their repositories (protocol 5.29). */
+  readonly marks: Pick<MarkLookup, "check">
   /** The versions that the hub speaks on a line (spec 5.4). */
   readonly versions: VersionRange
   /** Wakes the copy streams after each write of the copy that a frame made. */
@@ -405,6 +410,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
     string,
     { line: Line; end: (answer: NewThreadAnswer) => void }
   >()
+  const marks = createMarkLookup({ db })
   let closedAll: (() => void) | null = null
   // True from the start of `close()`: an upgrade then gets a 503.
   let stopping = false
@@ -935,6 +941,18 @@ export function createLineServer(options: LineServerOptions): LineServer {
         one.end(answer.success ? answer.data : { facts: null })
         return
       }
+      case "icons":
+        await marks.offered(line, each)
+        return
+      case "icon":
+        if (!(await marks.received(line, each))) {
+          logOnce(
+            line,
+            "icon",
+            "sent an icon that it did not offer or that is no small SVG.",
+          )
+        }
+        return
       default:
         // Only a second `hello` is left: one `hello` for each line.
         closeLine(line, LINE_CLOSE.frameInvalid)
@@ -1141,6 +1159,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
       const line = socket.data
       line.closed = true
       endAsks(line)
+      marks.left(line)
       stopHelloTimer(line)
       sockets.delete(line)
       line.leave()
@@ -1202,6 +1221,9 @@ export function createLineServer(options: LineServerOptions): LineServer {
         held: false,
         heardAt: 0,
         logged: new Set(),
+        want(repository) {
+          send(line, { type: "icon.want", repository })
+        },
         leave: () => {},
       }
       if (!server.upgrade(request, { data: line })) {
@@ -1246,6 +1268,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
     askDraft,
     askHome,
     askNewThread,
+    marks,
     onReady(listener) {
       readyListeners.add(listener)
       return () => readyListeners.delete(listener)

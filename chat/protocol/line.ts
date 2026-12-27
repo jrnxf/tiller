@@ -265,6 +265,39 @@ export const lineNewAnswerSchema = z.looseObject({
 export type LineNewAnswer = z.infer<typeof lineNewAnswerSchema>
 
 /**
+ * The icon of each repository that the runner read since the last frame, as
+ * an offer (spec 5.29): the hub asks for the bytes that it lacks. A long list
+ * comes in more than one frame. The hub checks each value apart: a frame that
+ * fails its schema closes the line, and a bad offer must not. An older hub
+ * skips the frame (rule 7).
+ */
+export const lineIconsSchema = z.looseObject({
+  type: z.literal("icons"),
+  icons: z.array(
+    z.looseObject({
+      /** The repository, as `owner/name`. */
+      repository: z.string(),
+      /**
+       * The path of the file in the repository, and the SHA-256 of its bytes
+       * in hex. Null: the runner read the repository and it has no icon.
+       */
+      icon: z.looseObject({ path: z.string(), hash: z.string() }).nullable(),
+    }),
+  ),
+})
+export type LineIcons = z.infer<typeof lineIconsSchema>
+
+/** The icon that an `icon.want` asked for. */
+export const lineIconSchema = z.looseObject({
+  type: z.literal("icon"),
+  repository: z.string(),
+  path: z.string(),
+  /** The bytes in base64: at most `ICON_MAX_BYTES` before it. */
+  data: z.string(),
+})
+export type LineIcon = z.infer<typeof lineIconSchema>
+
+/**
  * One runner of `GET /v1/runners` on the hub, for Machines (hub copy spec
  * 5.12): each runner that ever opened a line. `removed`: the owner removed
  * it, and it has not paired again. Its copy stays readable until the owner
@@ -442,6 +475,17 @@ export const lineNewAskSchema = z.looseObject({
 })
 export type LineNewAsk = z.infer<typeof lineNewAskSchema>
 
+/**
+ * The hub lacks the icon that the runner offered for this repository (spec
+ * 5.29). Only a runner that sent an `icons` frame gets it, so it needs no
+ * feature name.
+ */
+export const lineIconWantSchema = z.looseObject({
+  type: z.literal("icon.want"),
+  repository: z.string(),
+})
+export type LineIconWant = z.infer<typeof lineIconWantSchema>
+
 // --- Both -------------------------------------------------------------------
 
 /** Is the line alive? The other side answers with `pong`. */
@@ -485,6 +529,8 @@ export const runnerFrameSchema = z.discriminatedUnion("type", [
   lineDraftAnswerSchema,
   lineHomeAnswerSchema,
   lineNewAnswerSchema,
+  lineIconsSchema,
+  lineIconSchema,
 ])
 export type RunnerFrame = z.infer<typeof runnerFrameSchema>
 
@@ -504,6 +550,7 @@ export const hubFrameSchema = z.discriminatedUnion("type", [
   lineTriggersSchema,
   lineHomeAskSchema,
   lineNewAskSchema,
+  lineIconWantSchema,
 ])
 export type HubFrame = z.infer<typeof hubFrameSchema>
 

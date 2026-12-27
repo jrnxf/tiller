@@ -23,6 +23,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { Database } from "bun:sqlite"
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
+import { spawnSync } from "node:child_process"
 import {
   mkdirSync,
   mkdtempSync,
@@ -65,6 +66,7 @@ import {
 } from "@/runner/drivers/fake"
 import { openHubLine, type HubLine, type LineCore } from "@/runner/hub/line"
 import { systemTimers, type Timers } from "@/runner/hub/liveness"
+import { markableTempdir } from "@/runner/repositories/markable-temp"
 import { fetchAs, signIn } from "@/tests/support/sign-in"
 
 import type { HubPairing, PairedFile } from "@/runner/hub/pairing"
@@ -1212,6 +1214,79 @@ async function framesOf(
   })().catch(() => undefined)
   return frames
 }
+
+// Remove the agents in code issue 10. The bugs: a thread in a folder from the
+// dialog never gets its icon, as the app sends no repository name. A thread
+// that an older runner made with no name keeps none. A repository shows no
+// icon once the service reads no GitHub.
+test("a thread in a folder from the dialog never gets its icon", async () => {
+  const folder = realpathSync(mkdtempSync(join(markableTempdir(), "icon-")))
+  cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+  const git = (...args: string[]) => {
+    const done = spawnSync("git", ["-C", folder, ...args])
+    if (done.status !== 0) throw new Error(done.stderr.toString())
+  }
+  const icon = "<svg><script>alert(1)</script></svg>"
+  git("init", "--quiet")
+  mkdirSync(join(folder, "web/public"), { recursive: true })
+  writeFileSync(join(folder, "web/public/favicon.svg"), icon)
+  writeFileSync(join(folder, "logo.svg"), "<svg></svg>")
+  git("add", ".")
+
+  const data = mkdtempSync(join(tmpdir(), "hub-icon-"))
+  cleanups.push(() => rmSync(data, { recursive: true, force: true }))
+  const create = async (core: Runner) => {
+    const thread = crypto.randomUUID()
+    const receipt = await core.command({
+      id: crypto.randomUUID(),
+      thread,
+      type: "thread.create",
+      runner: core.id,
+      place: { folder },
+      provider: "fake",
+      model: "m",
+      permissionMode: "default",
+      message: { id: crypto.randomUUID(), text: "Hello" },
+    })
+    expect(receipt.state).toBe("accepted")
+    await waitFor(() => results(core, thread) === 1, "the turn ends")
+    return thread
+  }
+  const before = startCore({ pairs: 1, size: 1, folder: data })
+  await before.repositories.add(folder, true)
+  // With no `origin`, the thread is as an older runner made it.
+  const held = await create(before)
+  expect(before.thread(held)?.place.repository).toBeUndefined()
+  await before.stop()
+
+  git("remote", "add", "origin", "git@github.com:Example-Org/Icons.git")
+  const core = startCore({ pairs: 1, size: 1, folder: data })
+  const hub = startHub()
+  cleanups.push(() => hub.server.stop())
+  startLine(core, await pairingFor(core, hub.server.url))
+  const fresh = await create(core)
+  expect(core.thread(fresh)?.place.repository).toBe("Example-Org/Icons")
+
+  const browser = fetchAs(await signIn(db))
+  const get = (path: string) => browser(new URL(path, hub.server.url))
+  for (const thread of [held, fresh]) {
+    await waitFor(async () => {
+      const answer = await browser(new URL("/v1/threads", hub.server.url), {
+        headers: { [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION) },
+      })
+      const { threads } = (await answer.json()) as { threads: ThreadSummary[] }
+      return (
+        threads.find((one) => one.id === thread)?.place.repository ===
+        "Example-Org/Icons"
+      )
+    }, "the copy gets the name of the repository")
+  }
+  const mark = "/api/repositories/example-org/icons/mark"
+  await waitFor(async () => (await get(mark)).ok, "the icon")
+  const answer = await get(mark)
+  expect(await answer.text()).toBe(icon)
+  expect(answer.headers.get("content-security-policy")).toContain("sandbox")
+}, 60_000)
 
 /** The `session` frames of the stream of a thread, as they come. */
 async function sessionsOf(

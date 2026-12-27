@@ -340,6 +340,9 @@ The runner opens one line to the hub and keeps it open (question 7.1). The frame
 | Runner to hub | `home.answer` | The answer to the `home.ask` of the same `id` |
 | Hub to runner | `new.ask` | Asks what a new thread on this runner can take, with an `id`. The hub sends it only to a runner that names the feature `thread.new` (section 5.28) |
 | Runner to hub | `new.answer` | The answer to the `new.ask` of the same `id` |
+| Runner to hub | `icons` | The icon of each repository that the threads of the runner name, as an offer: `{ repository, icon: { path, hash } }`, with `icon: null` for a repository with none (section 5.29) |
+| Hub to runner | `icon.want` | The hub lacks the icon that the runner offered for this `repository` |
+| Runner to hub | `icon` | The bytes of that icon: `{ repository, path, data }`, with `data` in base64 |
 | Runner to hub | `receipt` | The receipt of a command |
 | Runner to hub | `gone` | The owner deleted this thread |
 | Runner to hub | `machine` | The numbers of the Mac, each 60s: `{ turns, cpu, memory: { used, total }, disk: { free } }` (hub copy spec 5.12). The hub keeps the last one |
@@ -784,6 +787,20 @@ Reversible: two new paths, two new frames and one feature name. A phone or a bro
 - A `thread.create` that waits in the mailbox has no copy yet. The hub serves the thread from the command: `GET /v1/threads/:thread` gives its summary, and `GET /v1/threads/:thread/events` gives its state, with the command in `mailbox` and no entry. When the copy comes, the same stream goes on with `reset` and the entries. When the owner takes the command back, the stream ends after 10s.
 - Such a thread is not in `GET /v1/threads` until the runner makes it.
 - The answer to a `thread.create` that the runner accepts comes after the first write of the copy, or after 5s. So the app that opens the thread at once finds it.
+
+### 5.29 The icon of a repository
+
+Reversible: three new frames, with no new version and no feature name. The hub reads no GitHub for an icon ([remove the agents in code](../remove-agents-in-code/issues/10-icon-lookup-through-the-runner.md)).
+
+- The runner reads the icon in the folder of a thread whose place has a `repository`. For a worktree of the runner, it reads the main checkout. With more than one folder, the folder of the newest thread that can be read counts.
+- git lists the tracked files of the whole checkout. The best name wins (`favicon.svg`, then `icon.svg` or `app-icon.svg`, then `logo.svg`), then the fewest folders. Test, fixture and vendor folders do not count. The file must be an SVG of at most 256 KiB.
+- A path that leads out of the checkout through a link is never read. A link to another file of the checkout counts only when git tracks that file.
+- The runner sends `icons` after the `index` of each line, and again when the SHA-256 of a file changes. It reads each repository again once an hour, and at the first thread in a new folder.
+- The hub answers `icon.want` when its copy has another hash or path. So the bytes cross the network once for each content. It never asks for a repository with an upload of the owner. After the owner removes an upload, it asks again.
+- `icon: null` removes the icon on the hub, unless another open runner offers one. A repository that the runner cannot read is not in the frame, and the hub keeps its icon.
+- The hub takes an `icon` only for a repository that the line offered, and checks the size and the type again. It skips a bad value and keeps the line open.
+- An older hub skips `icons` (rule 7) and never asks. An older runner sends none, and the hub keeps each icon that it has.
+- The runner fills an empty `place.repository` from the `origin` remote of the folder, at `thread.create` and once at its start for the threads that it holds. A name that the app sent stays. A folder with no `origin` on GitHub gets no name. The `thread.start` entry of an older thread does not change: its summary has the name.
 
 ## 6. The owner's decisions
 
