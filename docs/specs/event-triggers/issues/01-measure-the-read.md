@@ -1,6 +1,12 @@
 # Measure the read
 
-Status: planned.
+Status: built in PR NNNN. Changed from the plan:
+
+- A label changes `updatedAt`, so the plan of the read holds. The labels do not come from `/issues/events`, and item 4 below was not needed.
+- The read takes `last: 20` label events, not 5. One call can add many labels, and `last: 5` lost two of seven. The cost stays 1 point.
+- The rule "only triage access or more can add a label" has a gap: an issue form adds its labels in the name of the person who opens the issue. Spec sections 5.4 and 5.10 now say that such a label starts nothing. This keeps the owner's pick that a stranger starts no run. The door applies it, and the read gives it the fact.
+- One more point was measured: a check that completes does not change `updatedAt` of its pull request.
+- That an account with read access gets a refusal was read on the GitHub page, not tried: no second account was at hand.
 
 Wave 1. Spec: [event triggers](../spec.md), sections 2.2, 2.5 and 5.3.
 
