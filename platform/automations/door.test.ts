@@ -24,7 +24,7 @@ import {
   type TestPostgres,
 } from "@/platform/testing/postgres"
 
-import type { SettleEvents } from "./settle"
+import type { WakeEvents } from "./door"
 
 let postgres: TestPostgres
 let db: Db
@@ -91,18 +91,17 @@ async function setUp(trigger: EventTrigger) {
     },
     { now: MADE },
   )
-  /** The number of events that each settle found. */
+  /** The number of events that each wake of the settle found. */
   const settled: number[] = []
-  const count: SettleEvents = async (_, automation) => {
+  const count: WakeEvents = async (_, automation) => {
     settled.push((await claims(automation)).length)
-    return null
   }
   return {
     id,
     settled,
-    report: (events: GitHubEvent[], settle = count) =>
+    report: (events: GitHubEvent[], wake = count) =>
       takeEvents(
-        { db, settle },
+        { db, wake },
         { source: "runner", runner, events, now: at("09:01:00") },
       ),
   }

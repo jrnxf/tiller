@@ -2,7 +2,7 @@
 // 5.11): the claim of an event for an automation, and what a runner said of
 // its reads.
 
-import { and, eq, inArray, isNull, lte, sql } from "drizzle-orm"
+import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm"
 
 import { toRecord, type AutomationRecord } from "./automations"
 import { run, type Db, type Orm } from "./pool"
@@ -68,7 +68,8 @@ export async function claimEventsIn(
           automationId,
           key: event.key,
           event,
-          at: new Date(event.at),
+          // The clock of the runner can be ahead.
+          at: new Date(Math.min(event.at, now.getTime())),
           reportedAt: now,
           source,
         })),
@@ -77,6 +78,74 @@ export async function claimEventsIn(
       .returning({ key: automationEvents.key }),
   )
   return claimed.length
+}
+
+/** An event that an automation took. */
+export type TakenEvent = Pick<
+  typeof automationEvents.$inferSelect,
+  "key" | "event" | "at" | "reportedAt"
+>
+
+const taken = {
+  key: automationEvents.key,
+  event: automationEvents.event,
+  at: automationEvents.at,
+  reportedAt: automationEvents.reportedAt,
+}
+
+/** The events of an automation that wait, oldest first. */
+export async function readWaitingEventsIn(
+  tx: Orm,
+  automationId: string,
+): Promise<TakenEvent[]> {
+  return run(
+    tx
+      .select(taken)
+      .from(automationEvents)
+      .where(
+        and(
+          eq(automationEvents.automationId, automationId),
+          eq(automationEvents.state, "waits"),
+        ),
+      )
+      .orderBy(automationEvents.at, automationEvents.key),
+  )
+}
+
+/** The events of a row of the history, oldest first. */
+export async function readRunEventsIn(
+  tx: Orm,
+  runId: string,
+): Promise<TakenEvent[]> {
+  return run(
+    tx
+      .select(taken)
+      .from(automationEvents)
+      .where(eq(automationEvents.run, runId))
+      .orderBy(automationEvents.at, automationEvents.key),
+  )
+}
+
+/** Puts events in a row of the history: they wait no more. */
+export async function setEventsRunIn(
+  tx: Orm,
+  automationId: string,
+  events: readonly TakenEvent[],
+  to: { run: string; state: "sent" | "missed" | "skipped" },
+): Promise<void> {
+  if (events.length === 0) return
+  const keys = events.map(({ key }) => key)
+  await run(
+    tx
+      .update(automationEvents)
+      .set(to)
+      .where(
+        and(
+          eq(automationEvents.automationId, automationId),
+          inArray(automationEvents.key, keys),
+        ),
+      ),
+  )
 }
 
 /** What the reports of a runner say of its reads. */
@@ -156,7 +225,7 @@ export async function storeGitHubStates(
     const tx = ormOf(client)
     const [before] = await run(
       tx
-        .select({ state: runnerGithub.state })
+        .select({ state: runnerGithub.state, readAt: runnerGithub.readAt })
         .from(runnerGithub)
         .where(eq(runnerGithub.runner, runner))
         .for("update"),
@@ -179,17 +248,23 @@ export async function storeGitHubStates(
         .returning({ state: runnerGithub.state }),
     )
     let changed = stored !== undefined && stored.state !== before?.state
+    /** The last report before this one, for each state that this one sets. */
+    const last: LastReports = {
+      signIn: stored === undefined ? undefined : before?.readAt,
+      repositories: new Map(),
+    }
     if (repositories.length > 0) {
       const old = await run(
         tx
           .select({
             repository: runnerGithubRepositories.repository,
             state: runnerGithubRepositories.state,
+            readAt: runnerGithubRepositories.readAt,
           })
           .from(runnerGithubRepositories)
           .where(eq(runnerGithubRepositories.runner, runner)),
       )
-      const oldStates = new Map(old.map((row) => [row.repository, row.state]))
+      const olds = new Map(old.map((row) => [row.repository, row]))
       const rows = await run(
         tx
           .insert(runnerGithubRepositories)
@@ -219,26 +294,44 @@ export async function storeGitHubStates(
           }),
       )
       changed ||= rows.some(
-        ({ repository, state }) => oldStates.get(repository) !== state,
+        ({ repository, state }) => olds.get(repository)?.state !== state,
       )
+      for (const { repository } of rows) {
+        const readBefore = olds.get(repository)?.readAt
+        if (readBefore) last.repositories.set(repository, readBefore)
+      }
     }
-    return { changed, push: await claimPushIn(tx, runner) }
+    return { changed, push: await claimPushIn(tx, runner, last) }
   })
+}
+
+type LastReports = {
+  signIn: Date | undefined
+  repositories: Map<string, Date>
 }
 
 /**
  * Claims the push of the states that hold now and have none yet. The caller
  * holds the lock of the row of the runner. A state that no active automation
- * is about waits: a later report claims it, once an automation needs it.
+ * is about waits: a later report claims it, once an automation needs it. An
+ * automation that is newer than the last report has heard nothing yet, so the
+ * state counts as one with no push.
  */
 async function claimPushIn(
   tx: Orm,
   runner: string,
+  last: LastReports,
 ): Promise<GitHubPushClaim | null> {
   const active = (await listEventAutomations({ orm: tx }, runner)).flatMap(
-    ({ id, trigger }) =>
+    ({ id, trigger, createdAt, eventsSince }) =>
       trigger.kind === "event"
-        ? [{ id, repository: trigger.filter.repository }]
+        ? [
+            {
+              id,
+              repository: trigger.filter.repository,
+              since: eventsSince ?? createdAt,
+            },
+          ]
         : [],
   )
   if (active.length === 0) return null
@@ -250,7 +343,9 @@ async function claimPushIn(
   )
   if (github === undefined) return null
   if (NO_SIGN_IN.includes(github.state)) {
-    if (github.pushed) return null
+    const { signIn } = last
+    const isNew = signIn && active.some(({ since }) => since > signIn)
+    if (github.pushed && !isNew) return null
     await run(
       tx
         .update(runnerGithub)
@@ -260,6 +355,10 @@ async function claimPushIn(
     const automations = active.map(({ id }) => id)
     return { signIn: true, repositories: [], automations }
   }
+  const unheard = active.flatMap(({ repository, since }) => {
+    const readBefore = last.repositories.get(repository)
+    return readBefore && since > readBefore ? [repository] : []
+  })
   const claimed = await run(
     tx
       .update(runnerGithubRepositories)
@@ -268,7 +367,10 @@ async function claimPushIn(
         and(
           eq(runnerGithubRepositories.runner, runner),
           eq(runnerGithubRepositories.state, "no_access"),
-          eq(runnerGithubRepositories.pushed, false),
+          or(
+            eq(runnerGithubRepositories.pushed, false),
+            inArray(runnerGithubRepositories.repository, unheard),
+          ),
           inArray(runnerGithubRepositories.repository, [
             ...new Set(active.map(({ repository }) => repository)),
           ]),

@@ -530,6 +530,41 @@ test("a change that does not fit a reminder answers 500", async () => {
   }
 })
 
+test("a reminder on an event saves with no Mac that reads GitHub", async () => {
+  const trigger = {
+    kind: "event",
+    source: "github",
+    event: "check.failed",
+    filter: { repository: "octo/shop" },
+  }
+  const reminder = {
+    kind: "reminder",
+    name: "Main is red",
+    prompt: "Look at main.",
+    madeBy: { kind: "page" },
+  }
+  const post = (body: object) =>
+    send(device, "POST", "", { ...reminder, ...body })
+  expect(await refusal(await post({ trigger }))).toEqual([400, "invalid"])
+  const made = await read<Automation>(
+    await post({ trigger, runner: "mac-a" }),
+    201,
+  )
+  expect(made).toMatchObject({ runner: "mac-a", thread: null })
+  const patch = (id: string, body: object) =>
+    send(device, "PATCH", `/${id}`, body)
+  expect(await refusal(await patch(made.id, { runner: null }))).toEqual([
+    400,
+    "invalid",
+  ])
+  const timed = await read<Automation>(await post({ trigger: hourly }), 201)
+  expect(await refusal(await patch(timed.id, { trigger }))).toEqual([
+    400,
+    "invalid",
+  ])
+  await read(await patch(timed.id, { trigger, runner: "mac-a" }))
+})
+
 test("a run that waits on the owner hides behind the due times it skips", async () => {
   const { id } = await make(device)
   await db.query(
