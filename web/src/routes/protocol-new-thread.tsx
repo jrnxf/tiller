@@ -7,6 +7,7 @@ import { RadioGroup } from "@base-ui/react/radio-group"
 // `thread.create`, after the trust step for a folder that the owner has not
 // trusted, and opens the new thread with its first message as pending.
 import {
+  NO_FOLDER,
   folderItem,
   newThreadModelPick,
   newThreadModePick,
@@ -18,6 +19,7 @@ import {
   repositoryMode,
   createOrRetry,
   needsTrust,
+  sendStep,
   primeThreadLog,
   approveSetupHash,
   setupOf,
@@ -37,7 +39,7 @@ import {
   type RepositorySetup,
 } from "@jrnxf/tiller/chat/protocol"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Link, useNavigate } from "@tanstack/react-router"
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router"
 import {
   CircleXIcon,
   GitPullRequestIcon,
@@ -592,20 +594,42 @@ export function ProtocolNewThreadPage({
       ),
     [rows, summaries],
   )
+  // ⌥⌘N opens the page with "No project" picked, and ⌘N with the folder
+  // used last. The key of the entry tells a second press from the first.
+  // The phone page has no "No project" yet (no-folder threads spec, open
+  // question 2).
+  const phone = useIsPhone()
+  const opened = {
+    key: useRouterState({ select: (s) => s.location.state.key }),
+    startFocus: useRouterState({
+      select: (s) => s.location.state.startFocus === true,
+    }),
+    noFolder:
+      useRouterState({ select: (s) => s.location.state.noFolder === true }) &&
+      !phone,
+  }
   // The folder of the chip: the folder used last when the page opens, then
   // the pick of the owner. A refetch that reorders the list does not move
   // it. A folder that the dialog gave shows before a thread has it.
-  const [picked, setPicked] = React.useState<RepositoryItem | null>(
-    () => listed[0] ?? null,
+  const [picked, setPicked] = React.useState<RepositoryItem | null>(() =>
+    opened.noFolder ? NO_FOLDER : (listed[0] ?? null),
   )
   if (picked === null && listed[0] !== undefined) setPicked(listed[0])
+  const [openedKey, setOpenedKey] = React.useState(opened.key)
+  if (opened.key !== openedKey) {
+    setOpenedKey(opened.key)
+    if (opened.noFolder) setPicked(NO_FOLDER)
+    else if (picked?.none === true) setPicked(listed[0] ?? null)
+  }
   const items =
-    picked === null || listed.some((i) => i.folder === picked.folder)
+    picked === null ||
+    picked.none === true ||
+    listed.some((i) => i.folder === picked.folder)
       ? listed
       : [picked, ...listed]
   const item =
-    picked === null
-      ? null
+    picked === null || picked.none === true
+      ? picked
       : (listed.find((i) => i.folder === picked.folder) ?? picked)
   const [providerId, setProviderId] = React.useState<string | null>(null)
   const provider = providers.find((p) => p.id === providerId) ?? providers[0]
@@ -663,7 +687,8 @@ export function ProtocolNewThreadPage({
   } | null>(null)
   const [setupError, setSetupError] = React.useState<string | null>(null)
   const [approving, setApproving] = React.useState(false)
-  const setup = item === null ? null : setupOf(rows, item.folder)
+  const setup =
+    item === null || item.none === true ? null : setupOf(rows, item.folder)
   const [sending, setSending] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   // A refusal for a git shell setting with no approval (runner spec 5.11):
@@ -674,6 +699,15 @@ export function ProtocolNewThreadPage({
   } | null>(null)
   const [reviewing, setReviewing] = React.useState(false)
   const field = React.useRef<HTMLDivElement>(null)
+  // A second ⌘N or ⌥⌘N on the page puts the focus back in the field, as the
+  // first one does (`autoFocus`). The first entry keeps the focus where the
+  // field put it.
+  const focusedKey = React.useRef(opened.key)
+  React.useEffect(() => {
+    if (focusedKey.current === opened.key) return
+    focusedKey.current = opened.key
+    if (opened.startFocus) field.current?.focus()
+  }, [opened.key, opened.startFocus])
   // The `thread.create` of a send that failed: it may have reached the
   // runner, so a Send of the same draft sends it again.
   const kept = React.useRef<ThreadCreate | null>(null)
@@ -716,7 +750,10 @@ export function ProtocolNewThreadPage({
           setAsking(true)
           return
         }
-        if (receipt.reason.code === REFUSAL.gitCommandUnapproved) {
+        if (
+          receipt.reason.code === REFUSAL.gitCommandUnapproved &&
+          item.none !== true
+        ) {
           setUnapproved({ folder: item.folder, text: receipt.reason.message })
         }
         setError(receipt.reason.message)
@@ -762,12 +799,13 @@ export function ProtocolNewThreadPage({
 
   function submit() {
     if (item === null || empty || !ready) return
-    if (needsTrust(item.folder, trusted)) {
+    const step = sendStep(item, trusted, setup)
+    if (step === "trust") {
       setTrustError(null)
       setAsking(true)
       return
     }
-    if (setup !== null && !setup.setup.approved) {
+    if (step === "setup" && setup !== null) {
       setSetupError(null)
       setSettingUp(setup)
       return
@@ -866,7 +904,6 @@ export function ProtocolNewThreadPage({
   // The phone (spec 5.12): the repository as chips over the composer, and
   // the mode and the model in the plus sheet. It has no folder dialog and no
   // trust dialog: a new folder and its trust start on the Mac.
-  const phone = useIsPhone()
   const first = listed[0]
   // An empty list saves an empty chip list, so the next skeleton draws no
   // old chips. It draws the three bars of a first visit, while the page
@@ -955,7 +992,8 @@ export function ProtocolNewThreadPage({
   )
 
   if (phone) {
-    const untrusted = item !== null && needsTrust(item.folder, trusted)
+    const untrusted =
+      item !== null && item.none !== true && needsTrust(item.folder, trusted)
     // A thread starts with no setup: the line says where to approve it.
     const unapproved = !untrusted && setup !== null && !setup.setup.approved
     const noRepository = listed.length === 0 && unreachable === null
