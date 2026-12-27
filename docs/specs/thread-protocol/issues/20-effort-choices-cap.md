@@ -1,6 +1,6 @@
 # Clean the effort choices
 
-Status: built in PR NNNN. Changed from the plan: the log key and the model of a resumed turn are in the same pull request.
+Status: built in PR 1105. Changed from the plan: the log key and the model of a resumed turn are in the same pull request.
 
 Follow-up of the model and mode caps (`runner/thread/choices.ts`).
 
