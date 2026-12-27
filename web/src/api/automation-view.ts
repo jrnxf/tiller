@@ -14,6 +14,7 @@ import {
   clockOf,
   dateOf,
   daysBetween,
+  isEvent,
   longDay,
   nextTimes,
   zoneOf,
@@ -76,6 +77,7 @@ export function headLine(automation: Automation, now: number): HeadLine {
   }
   if (automation.state === "paused") return plain("Paused")
   if (automation.state === "ended") return plain("Ended")
+  if (isEvent(automation)) return plain("Active", "On event")
   const next = nextTimes(automation.next, zoneOf(automation), now)
   return next === null
     ? plain("Active")
@@ -116,12 +118,18 @@ export function gapWords({ limits: { minGapMs } }: Limits): string {
     : `At most once every ${formatDuration(minGapMs / 1000)}`
 }
 
-/** "At most once an hour, 24 a day", from the limits of the owner. */
+/**
+ * "At most once an hour, 24 a day", from the limits of the owner. The time
+ * between two runs does not hold for an event (event triggers spec 5.8).
+ */
 export function limitWords(
-  { dailyCap }: Pick<Automation, "dailyCap">,
+  { dailyCap, trigger }: Pick<Automation, "dailyCap" | "trigger">,
   { limits }: AutomationSettings,
 ): string {
-  return `${gapWords({ limits })}, ${capOf({ dailyCap }, { limits })} a day`
+  const cap = capOf({ dailyCap }, { limits })
+  return isEvent({ trigger })
+    ? `One at a time, at most ${cap} a day`
+    : `${gapWords({ limits })}, ${cap} a day`
 }
 
 type Limits = Pick<AutomationSettings, "limits">
@@ -137,7 +145,8 @@ function capOf(
 /**
  * "2 of 24 today", as the fire task counts (platform/triggers/automation.ts):
  * by the day of the due time in the zone, without a run that failed before
- * it started. Null when the loaded history does not hold the whole day.
+ * it started. An event has no zone, so its day is the last 24h. Null when the
+ * loaded history does not hold the whole day.
  */
 export function todayWords(
   automation: Automation,
@@ -146,8 +155,9 @@ export function todayWords(
   now: number,
 ): string | null {
   const zone = zoneOf(automation)
+  const event = isEvent(automation)
   const isToday = ({ dueAt }: AutomationRun) =>
-    daysBetween(dueAt, now, zone) === 0
+    event ? now - dueAt < 24 * HOUR : daysBetween(dueAt, now, zone) === 0
   const oldest = history.runs.at(-1)
   if (!history.whole && oldest !== undefined && isToday(oldest)) return null
   const used = history.runs.filter(
@@ -157,7 +167,7 @@ export function todayWords(
       run.thread !== null &&
       (run.outcome !== "failed" || run.startedAt !== null),
   ).length
-  return `${used} of ${capOf(automation, settings)} today`
+  return `${used} of ${capOf(automation, settings)} ${event ? "in the last 24h" : "today"}`
 }
 
 /** "74 B of 4 KB". The cap of the note counts UTF-8 bytes. */
@@ -204,6 +214,12 @@ export type HistoryRow = {
   /** The outcome in the word of the spec, or what an open run does now. */
   state: string
   tone: "attention" | "failed" | "quiet" | "plain"
+  /** The run got the events of an absence of its Mac. */
+  catchUp: boolean
+  /** The GitHub events that the row holds, in words. Null for a due time. */
+  events: string | null
+  /** The events started no run, and `detail` says why. */
+  passed: boolean
   /** "4 times", for a row that holds more than one due time. */
   times: string | null
   /** What happened, in one line. Null for a push of a reminder. */
@@ -232,6 +248,20 @@ const PASSED = new Map<string, (runner: string) => string>([
   ["hub_away", () => "The hub was away."],
 ])
 
+/** Why events started no run. A row can hold one of them or many. */
+const EVENTS_PASSED = new Map<string, (runner: string) => string>([
+  ["still_working", () => "The run before still worked."],
+  ["waits_on_you", () => "The run before waited on you."],
+  ["daily_cap", () => "The runs of 24h reached the limit."],
+  ["runner_away", (runner) => `${atStart(runner)} was offline.`],
+  ["hub_away", () => "The hub was away."],
+  ["changed", () => "You paused it or changed what starts it."],
+])
+
+/** "Missed, 5 events" */
+const withEvents = (state: string, count: number) =>
+  `${state}, ${count} ${count === 1 ? "event" : "events"}`
+
 const STATES = new Map<string, Pick<HistoryRow, "state" | "tone">>([
   ["ran", { state: "Ran", tone: "plain" }],
   ["quiet", { state: "Quiet", tone: "quiet" }],
@@ -251,9 +281,14 @@ export function historyRow(
   now: number,
 ): HistoryRow {
   const { outcome, startedAt, endedAt, waitsSince, waitedMs, lateMs } = run
+  // An older service does not send these.
+  const events = run.events ?? null
   const base = {
     id: run.id,
-    times: run.count > 1 ? `${run.count} times` : null,
+    catchUp: run.catchUp === true,
+    events: run.eventWords ?? null,
+    passed: false,
+    times: events === null && run.count > 1 ? `${run.count} times` : null,
     todo: null,
     when: dueWords(run, now, names.timeZone),
     took: null,
@@ -310,6 +345,20 @@ export function historyRow(
     }
     case "skipped":
     case "missed":
+      if (events !== null) {
+        return {
+          ...base,
+          ...shown,
+          passed: true,
+          state: withEvents(shown.state, events),
+          // The state has the count, so the words do not say it again.
+          events: base.events?.replace(/^\d+ events: /, "") ?? null,
+          detail:
+            EVENTS_PASSED.get(run.reason ?? "")?.(names.runner) ??
+            run.detail ??
+            "No run started.",
+        }
+      }
       return {
         ...base,
         ...shown,
@@ -328,9 +377,12 @@ export function historyRow(
             took,
             detail:
               run.detail ??
-              (outcome === "quiet"
-                ? "It had nothing to report."
-                : "It ended with no answer."),
+              // The events say enough.
+              (base.events !== null
+                ? null
+                : outcome === "quiet"
+                  ? "It had nothing to report."
+                  : "It ended with no answer."),
           }
   }
 }

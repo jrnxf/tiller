@@ -1,7 +1,14 @@
 // The list of the Automations page as plain data (automations spec 5.15):
 // the order of the rows, and what each one says of its state.
 import { openRun, waitingRun } from "./automation-view"
-import { ageWords, nextTimes, ownZone, whenWords, zoneOf } from "./receipt-view"
+import {
+  ageWords,
+  hasTimes,
+  nextTimes,
+  ownZone,
+  whenWords,
+  zoneOf,
+} from "./receipt-view"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
 
@@ -13,6 +20,8 @@ export type RowState =
   | { kind: "working" }
   /** The next due time: "in 2d". */
   | { kind: "next"; text: string }
+  /** It has no next time: a GitHub event starts it. */
+  | { kind: "event" }
   | { kind: "paused" }
   | { kind: "ended" }
 
@@ -41,6 +50,7 @@ function stateOf(automation: Automation, now: number): RowState {
   // A Mac that is offline can hold a run for hours. A pause must show then.
   if (run !== null && automation.state === "active") return { kind: "starting" }
   if (automation.state !== "active") return { kind: automation.state }
+  if (!hasTimes(automation)) return { kind: "event" }
   const next = nextTimes(automation.next, zoneOf(automation), now)
   return { kind: "next", text: next?.until ?? "Now" }
 }

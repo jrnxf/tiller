@@ -21,6 +21,10 @@ export type DetailHistoryProps = {
   rows: readonly HistoryRow[] | null
   /** What the list says with no row. */
   empty: string
+  /** How the poll of GitHub goes, in the place of the order. */
+  status?: React.ReactNode
+  /** The rows hold events, so the column of the state is wider. */
+  events?: boolean
   /** The zone of the times, when it is not the zone of the device. */
   zone: string | null
   /** More pages wait at the hub. */
@@ -39,6 +43,8 @@ export function DetailHistory({
   title,
   rows,
   empty,
+  status,
+  events = false,
   zone,
   more,
   loadingMore,
@@ -55,6 +61,7 @@ export function DetailHistory({
       aria-busy={(rows === null && error === null) || undefined}
       data-panel="automation-history"
       data-layout={phone ? "flush" : "card"}
+      data-events={events || undefined}
       className={cn(
         "group/history @container/history",
         !phone && "overflow-hidden rounded-xl border bg-card",
@@ -62,7 +69,7 @@ export function DetailHistory({
     >
       <header
         className={cn(
-          "flex items-baseline gap-2",
+          "flex flex-wrap items-baseline gap-x-2 gap-y-1",
           phone ? "px-4 pt-1 pb-1.5" : "border-b px-3.5 py-3",
         )}
       >
@@ -87,9 +94,12 @@ export function DetailHistory({
             {more && "+"}
           </span>
         )}
-        {(!phone || zone !== null) && (
-          <span className="ml-auto text-xs text-muted-foreground">{order}</span>
-        )}
+        {status ??
+          ((!phone || zone !== null) && (
+            <span className="ml-auto text-xs text-muted-foreground">
+              {order}
+            </span>
+          ))}
       </header>
       {rows === null ? (
         error === null ? (
@@ -152,6 +162,9 @@ function Row({
 }) {
   const { state, tone, times, detail, todo, when, took, facts, late, thread } =
     row
+  const { catchUp, events } = row
+  // What started it leads. For events that started nothing, the cause leads.
+  const [lead, tail] = row.passed ? [null, events] : [events, null]
   const failed = tone === "failed"
   const extra = facts.join(" · ")
   return (
@@ -162,7 +175,7 @@ function Row({
         // Narrow: the state and the time, and what happened below them.
         "relative grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 px-4 pt-2.5 pb-3 group-data-[layout=card]/history:px-3.5",
         // Wide: three columns, with the time under what happened.
-        "@md/history:grid-cols-[84px_minmax(0,1fr)_52px] @md/history:py-2.5",
+        WIDE,
         tone === "attention" && "bg-attn-soft/45",
         isNew &&
           "animate-in duration-200 ease-out-strong fade-in-0 slide-in-from-top-1 motion-reduce:slide-in-from-top-0",
@@ -170,6 +183,7 @@ function Row({
     >
       <div className="col-span-2 flex items-center gap-2 text-ui leading-5 @md/history:col-span-1 @md/history:text-xs">
         <span className={cn("shrink-0", STATE_TONES[tone])}>{state}</span>
+        {catchUp && <Mark>catch-up</Mark>}
         <span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground num @md/history:hidden">
           {times !== null && <span>{times}</span>}
           {took !== null && <span>{took}</span>}
@@ -178,9 +192,11 @@ function Row({
         </span>
       </div>
       <div className="min-w-0 @md/history:col-start-2 @md/history:row-start-1">
-        {detail !== null && (
+        {(detail !== null || events !== null) && (
           <p
-            title={detail}
+            title={[lead, detail, tail]
+              .filter((part) => part !== null)
+              .join(". ")}
             className={cn(
               // oxlint-disable-next-line shadcn/no-arbitrary-values -- 15px, the row text of the phone screens, between two steps of the scale
               phone ? "text-[15px]/[21px]" : "text-ui leading-5",
@@ -190,7 +206,11 @@ function Row({
               !failed && "line-clamp-2 @md/history:block @md/history:truncate",
             )}
           >
-            <AgentLine text={detail} />
+            {/* A login or a branch is no markdown, so it stays as it is. */}
+            {lead}
+            {lead !== null && detail !== null && ". "}
+            {detail !== null && <AgentLine text={detail} />}
+            {tail !== null && ` ${tail}`}
           </p>
         )}
         {todo !== null && (
@@ -236,13 +256,26 @@ function Row({
   )
 }
 
-function Late({ text }: { text: string }) {
+/** The columns of a row in a wide list. "Missed, 5 events" needs more room. */
+const WIDE =
+  "@md/history:grid-cols-[84px_minmax(0,1fr)_52px] @md/history:py-2.5 @md/history:group-data-events/history:grid-cols-[112px_minmax(0,1fr)_52px]"
+
+/** The chip of a row. */
+function Mark({ children }: { children: React.ReactNode }) {
   return (
     // oxlint-disable-next-line shadcn/no-arbitrary-values -- 11px, the chip of the thread rows, under the scale
     <span className="inline-flex h-4 shrink-0 items-center gap-1 rounded-xs bg-fg7 px-1 text-[11px] font-medium whitespace-nowrap">
+      {children}
+    </span>
+  )
+}
+
+function Late({ text }: { text: string }) {
+  return (
+    <Mark>
       <Clock3Icon aria-hidden className="size-2.5" />
       {text}
-    </span>
+    </Mark>
   )
 }
 
@@ -253,7 +286,10 @@ function HistorySkeleton() {
       {["w-3/4", "w-1/2", "w-2/3", "w-3/5"].map((width) => (
         <div
           key={width}
-          className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 px-4 pt-2.5 pb-3 group-data-[layout=card]/history:px-3.5 @md/history:grid-cols-[84px_minmax(0,1fr)_52px] @md/history:py-2.5"
+          className={cn(
+            "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 px-4 pt-2.5 pb-3 group-data-[layout=card]/history:px-3.5",
+            WIDE,
+          )}
         >
           <Skeleton className="my-1 h-3 w-12" />
           <Skeleton className="my-1 h-3 w-24 @md/history:hidden" />
