@@ -675,6 +675,29 @@ test("ten events over the daily cap fill the history with ten rows", async () =>
   expect(automation.acts).toEqual([[1], [12]])
 })
 
+// Bug: ten pull requests open during a run that stays open for a night. Each
+// of them gets too old by itself, and the phone rings ten times.
+test("each event behind a run of a night sends a push of its own", async () => {
+  const automation = await setUp(opened, "11T08:00:00")
+  await automation.report("11T10:00:00", pull(1, "11T10:00:00"))
+  await automation.tick("11T10:00:00")
+  await automation.take()
+  // Older than the run, so the run is still open when they get too old.
+  const waiting = ["10", "15", "20"].map((minute) =>
+    pull(Number(minute), `11T09:${minute}:00`),
+  )
+  await automation.report("11T10:01:00", ...waiting)
+  await automation.tick("11T10:01:00")
+  for (const minute of ["10", "15", "20"]) {
+    await automation.tick(`11T21:${minute}:00`)
+  }
+  expect(await automation.held()).toEqual([
+    "missed still_working 3: 10,15,20",
+    "open 1: 1",
+  ])
+  expect(automation.pushes).toHaveLength(1)
+})
+
 test("the events of a command that its Mac never took are lost", async () => {
   const automation = await setUp(opened, "11T08:00:00")
   await automation.report(
