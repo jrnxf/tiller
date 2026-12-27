@@ -155,7 +155,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 1. **Prove the cut list.** Built: `scripts/cut-list.ts`. `bun preflight` runs it with `--check`, which fails on an import from what stays to what goes that `scripts/cut-list/couplings.txt` does not list. Each later task shortens that file with `--write`.
 2. **Move the shared helpers out** of the files of the agents in code (couplings 2, 9 and 10), with no change in behavior. Built for the most part: [issue 01](issues/01-shared-helpers.md), which also says which types stay coupled until their part goes. The config part is issue 03.
 3. **Let the service start with no registry and no executor** (coupling 3). Issues 06 and 07.
-4. **Give the browser and the phone a way to start a thread through the hub** (coupling 1). Issue 02.
+4. **Give the browser and the phone a way to start a thread through the hub** (coupling 1). Built: [issue 02](issues/02-browser-thread-source.md).
 5. **Trim the queue** to the tasks that stay (coupling 4), and park the receive path (couplings 5 and 6). Issues 04 and 05.
 6. **Move usage and repository marks to runner data** (couplings 7 and 8), and the icon lookup. Issues 08, 09 and 10. After them, no code that stays reads the GitHub App (section 2.5).
 7. **Remove the screens and the routes** of the agents in code, then the CLI commands and the package exports. Issues 11, 12, 13 and 14.
@@ -168,7 +168,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 | Wave | Issue | What | Size | Needs | Waits for another build |
 |---|---|---|---|---|---|
 | 1 | [01](issues/01-shared-helpers.md) | The shared helpers move out. Built in PR 1122 | built | | |
-| 1 | 02 | The browser and the phone start a thread through the hub | its own file | | |
+| 1 | [02](issues/02-browser-thread-source.md) | The browser and the phone start a thread through the hub | built | | |
 | 2 | [03](issues/03-config-without-agent-types.md) | The config without the types of the agents | 60 lines | 01 | config folder |
 | 2 | [04](issues/04-queue-takes-the-engine-tasks.md) | The queue takes the tasks of the engine as data | 350 | 01 | |
 | 2 | [05](issues/05-receive-path-ends-in-one-function.md) | The receive path ends in one function | 500 | 01 | |

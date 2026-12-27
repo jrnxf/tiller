@@ -245,3 +245,31 @@ test("a waiting message of an automation shows as a message of the owner", () =>
     name: "Morning triage",
   })
 })
+
+// Bug: after a reload, the page of a new thread that waits for its Mac was
+// empty. The first message waits in the `thread.create`, not in a send
+// (thread protocol 5.28).
+test("the first message of a thread that waits for its Mac shows after a reload", () => {
+  const first = {
+    type: "thread.create" as const,
+    id: sent.command,
+    thread: command.thread,
+    runner: "mac",
+    place: { kind: "mac" as const, folder: "/home/user/webshop" },
+    provider: "claude",
+    model: "opus",
+    message: { id: "draft-1", text: "Fix the login test." },
+  }
+  const row = {
+    command: first,
+    runner: "mac",
+    at: 1,
+    state: "waiting" as const,
+  }
+
+  const own = restoredOutgoing([row], new Set([first.id]), [], [], null)
+  expect(own.map((one) => one.command.draft)).toEqual([first.message])
+  // Another device of the owner shows it too.
+  const other = othersWaiting([row], new Set())
+  expect(other.map((one) => one.draft)).toEqual([first.message])
+})
