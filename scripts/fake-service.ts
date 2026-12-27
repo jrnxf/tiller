@@ -33,8 +33,8 @@
 // closed with no merge, so the Tickets screen and the Dashboard badge have
 // one ticket question to show (seedTicketQuestion).
 //
-// The seeded repository has an icon, as a runner would send it. No runner is
-// connected, so every other repository shows its letters.
+// No runner is connected, so each repository shows its letters: only a runner
+// sends an icon.
 //
 // A browser needs a device credential (sign-in spec 5.9). The service pairs
 // one device at its first start: `session` holds its secret, and
@@ -60,7 +60,6 @@ import { loadConfig } from "../platform/config"
 import { listApprovals } from "../platform/db/approvals"
 import { migrate } from "../platform/db/migrate"
 import { createDb, type Db } from "../platform/db/pool"
-import { storeLookedUpMark } from "../platform/db/repository-marks"
 import { getRun } from "../platform/db/runs"
 import { listenTicketChanges } from "../platform/db/ticket-changes"
 import {
@@ -646,11 +645,6 @@ function onlyBudgetOf(registry: Registry): Registry {
   }
 }
 
-// An invented icon: a rounded square with a ring.
-const fakeIcon = new TextEncoder().encode(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0f766e"/><circle cx="16" cy="16" r="8" fill="none" stroke="#ccfbf1" stroke-width="4"/></svg>',
-)
-
 /** The invented repository of the seeded ticket list. */
 export const seedRepository = "example-org/widgets"
 
@@ -784,16 +778,6 @@ async function startApp(
         )
       },
     }
-    await storeLookedUpMark(
-      db,
-      seedRepository,
-      {
-        path: "public/favicon.svg",
-        mediaType: "image/svg+xml",
-        bytes: fakeIcon,
-      },
-      new Date(),
-    )
     server = startServer({
       config,
       port,
