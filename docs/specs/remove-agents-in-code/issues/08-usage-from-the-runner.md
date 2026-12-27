@@ -1,6 +1,6 @@
 # Usage and the quota bar read the runner
 
-Status: built in PR @@PR. Changed from the plan: the owner changed item 4 on 2026-12-27. See "What changed from the plan".
+Status: built in PR 1138. Changed from the plan: the owner changed item 4 on 2026-12-27. See "What changed from the plan".
 
 Wave 2. Spec: [remove the agents in code](../spec.md), section 3, coupling 7.
 

@@ -174,7 +174,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 | 2 | [05](issues/05-receive-path-ends-in-one-function.md) | The receive path ends in one function | 500 | 01 | |
 | 2 | [06](issues/06-engine-routes-in-one-list.md) | The routes of the engine come as one list | 1,000 | 01 | config folder, hidden names |
 | 2 | [07](issues/07-service-starts-with-no-engine.md) | The service starts with no registry and no executor. Built in PR 1134 | built | 04, 05, 06 | config folder, hidden names |
-| 2 | [08](issues/08-usage-from-the-runner.md) | Usage and the quota bar read the runner. Built in PR @@PR | built | | |
+| 2 | [08](issues/08-usage-from-the-runner.md) | Usage and the quota bar read the runner. Built in PR 1138 | built | | |
 | 2 | [09](issues/09-repository-names-from-thread-copies.md) | Repository marks find their names in the thread copies | 250 | 01 | |
 | 2 | [10](issues/10-icon-lookup-through-the-runner.md) | The runner reads the icon of a repository | 700 | 09 | |
 | 3 | [11](issues/11-the-list-screens-go.md) | The list screens go, and old links get a page | 9,000 deleted | 02, 08 | hidden names |
