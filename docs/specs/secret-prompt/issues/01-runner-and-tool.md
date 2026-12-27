@@ -11,6 +11,7 @@ Status: built in PR 1074. Changed from the plan:
 - The fake driver has a `tool` step (also in the script file of `TILLER_RUNNER_FAKE_SCRIPT`), and its events go through the redact sink, as those of a real driver. `callTool` of the fake tool call takes arguments.
 - Test 9 (chat.show) is a step of the flow test, not a unit test of `chat.ts`: the guard of the data folder has its own tests already. Test 3 is a step of the same flow test, with a password whose `!` and `.` only the new hold keeps back.
 - The eval case `tiller-secret-prompt` is not built: the stub `evals/agent/stubs/tiller-mcp.ts` is not on the base yet (it comes with PR 1056).
+- Fixes from the review: the redact also matches the JSON-escaped form of a value, and a live secret makes every stored text go through the walk of strings. The sweep at start runs after the store lock, so a second start keeps the files of the live runner. An answer checks the host and the card after each wait, so a stop or the end of the turn during it leaves no file.
 - The acceptance check of real agents passed for all three: a Claude thread with a folder, a Claude thread with no folder, and a Codex thread each read the file in one command (`shasum -a 256 < <file>`) and gave the right hash.
 
 Wave 1. Spec: [a secret prompt for an agent](../spec.md), sections 5.2 to 5.7 and 5.10.
