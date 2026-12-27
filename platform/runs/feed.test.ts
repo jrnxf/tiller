@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { createFakeRunner } from "../runtime/fake-runner"
 import { createExecutor, type Executor } from "./executor"
@@ -235,7 +236,7 @@ describe("GET /api/agents/:id/runs feed", () => {
     })
     server = startServer({
       config,
-      deps: { registry, db, executor },
+      deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
       staticDir: "/nonexistent",
       port: 0,
     })

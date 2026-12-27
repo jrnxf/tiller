@@ -27,6 +27,7 @@ import { TOO_LARGE_MESSAGE } from "../model-proxy"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
 import { createFakeSandbox } from "../sandbox/fake"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import { defineAgent, defineTool, manual, type Agent } from "@/platform/define"
@@ -200,7 +201,10 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor, attachments },
+    deps: {
+      db,
+      engine: engineRoutes({ config, registry, db, executor, attachments }),
+    },
     staticDir: "/nonexistent",
     port: 0,
   })

@@ -20,6 +20,7 @@ import {
   type ExecutorNotice,
 } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import { defineAgent, defineTool } from "@/platform/define"
@@ -292,9 +293,19 @@ beforeAll(async () => {
   db = createDb(postgres.url)
   await approveLimits(db, "example/harbor", { commandSec: 300 })
   hub = createHub()
+  const spied = sseDb(db)
   server = startServer({
     config,
-    deps: { registry, db: sseDb(db), executor: hub.executor },
+    deps: {
+      db: spied,
+      engine: engineRoutes({
+        config,
+        registry,
+        db: spied,
+        executor: hub.executor,
+        keepaliveMs: 40,
+      }),
+    },
     staticDir: "/nonexistent",
     port: 0,
     sse: { keepaliveMs: 40 },
@@ -459,7 +470,15 @@ describe("GET /api/runs/:id/events", () => {
     })
     const own = startServer({
       config,
-      deps: { registry, db: removing, executor: hub.executor },
+      deps: {
+        db: removing,
+        engine: engineRoutes({
+          config,
+          registry,
+          db: removing,
+          executor: hub.executor,
+        }),
+      },
       staticDir: "/nonexistent",
       port: 0,
     })
@@ -1089,7 +1108,15 @@ describe("GET /api/events", () => {
     })
     const own = startServer({
       config,
-      deps: { registry, db: slow, executor: hub.executor },
+      deps: {
+        db: slow,
+        engine: engineRoutes({
+          config,
+          registry,
+          db: slow,
+          executor: hub.executor,
+        }),
+      },
       staticDir: "/nonexistent",
       port: 0,
     })
@@ -1132,7 +1159,7 @@ describe("with the real executor", () => {
     })
     own = startServer({
       config,
-      deps: { registry, db, executor },
+      deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
       staticDir: "/nonexistent",
       port: 0,
     })

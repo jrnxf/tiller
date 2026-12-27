@@ -6,6 +6,7 @@ import { createDb, type Db } from "../db/pool"
 import { createRun } from "../db/runs"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import {
@@ -108,7 +109,7 @@ function boot() {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor },
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
     staticDir: "/nonexistent",
     port: 0,
   })
@@ -281,7 +282,10 @@ describe("a service that shuts down", () => {
     })
     const other = startServer({
       config,
-      deps: { registry, db, executor: closing },
+      deps: {
+        db,
+        engine: engineRoutes({ config, registry, db, executor: closing }),
+      },
       staticDir: "/nonexistent",
       port: 0,
     })

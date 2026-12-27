@@ -20,6 +20,7 @@ import {
 import { insertTicketList } from "../db/tickets"
 import { claimDelivery } from "../db/triggers"
 import { insertWorkspace } from "../db/workspaces"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
@@ -236,9 +237,19 @@ beforeAll(async () => {
     log: () => undefined,
     runner: createFakeRunner({ recordings: () => ({ start: "text" }) }),
   })
+  const withSecrets = { ...config, webhookSecrets: secrets }
   server = startServer({
-    config: { ...config, webhookSecrets: secrets },
-    deps: { registry, db, executor, log: () => undefined },
+    config: withSecrets,
+    deps: {
+      db,
+      engine: engineRoutes({
+        config: withSecrets,
+        registry,
+        db,
+        executor,
+        log: () => undefined,
+      }),
+    },
     staticDir: "/nonexistent",
     port: 0,
   })
@@ -918,9 +929,19 @@ describe("POST /hooks/:agent", () => {
       runner: createFakeRunner({ recordings: () => ({ start: "text" }) }),
     })
     await closed.close()
+    const withSecrets = { ...config, webhookSecrets: secrets }
     const stopping = startServer({
-      config: { ...config, webhookSecrets: secrets },
-      deps: { registry, db, executor: closed, log: () => undefined },
+      config: withSecrets,
+      deps: {
+        db,
+        engine: engineRoutes({
+          config: withSecrets,
+          registry,
+          db,
+          executor: closed,
+          log: () => undefined,
+        }),
+      },
       staticDir: "/nonexistent",
       port: 0,
     })

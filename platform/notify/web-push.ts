@@ -9,8 +9,7 @@ import { listPushSubscriptions, removePushSubscription } from "../db/push"
 import type { Agent } from "node:https"
 
 import type { Db } from "../db/pool"
-import type { Notification, NotificationChannel } from "./channel"
-import type { RunWatchers } from "./watchers"
+import type { Notification, NotificationChannel, RunWatchers } from "./channel"
 
 export type VapidDetails = {
   publicKey: string
@@ -129,7 +128,7 @@ export function createWebPushChannel(options: {
   agent?: Agent
   log?: (line: string) => void
   /** The devices that show a run now. A push about that run skips them. */
-  watchers?: RunWatchers
+  watchers?: Pick<RunWatchers, "watched">
 }): NotificationChannel {
   const { db, vapid } = options
   const log = options.log ?? ((line: string) => console.warn(line))

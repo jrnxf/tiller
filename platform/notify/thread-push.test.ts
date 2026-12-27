@@ -18,6 +18,7 @@ import { join } from "node:path"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { setThreadEndPush } from "../db/push"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import {
   connectFakeRunner,
@@ -71,7 +72,11 @@ beforeAll(async () => {
   line = createLineServer({ db, log: () => {} })
   server = startServer({
     config,
-    deps: { registry, db, executor, line },
+    deps: {
+      db,
+      line,
+      engine: engineRoutes({ config, registry, db, executor }),
+    },
     port: 0,
   })
   url = `ws://127.0.0.1:${server.port}${LINE_PATH}`

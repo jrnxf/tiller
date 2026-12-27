@@ -21,6 +21,7 @@ import {
   type RunRecord,
 } from "../db/runs"
 import { getWorkspace, markWorkspaceRemoved } from "../db/workspaces"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createWorkspaces } from "../runs/workspace"
@@ -619,7 +620,7 @@ describe("the retry route", () => {
     executor = setup().executor
     server = startServer({
       config,
-      deps: { registry, db, executor },
+      deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
       staticDir: "/nonexistent",
       port: 0,
     })

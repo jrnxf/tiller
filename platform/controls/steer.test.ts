@@ -11,6 +11,7 @@ import {
   readEventsAfter,
   setRunSession,
 } from "../db/runs"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
@@ -410,7 +411,7 @@ describe("the steer routes", () => {
     events = made.events
     server = startServer({
       config,
-      deps: { registry, db, executor },
+      deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
       staticDir: "/nonexistent",
       port: 0,
     })
@@ -671,7 +672,7 @@ describe("Send now", () => {
     })
     const server = startServer({
       config,
-      deps: { registry, db, executor },
+      deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
       staticDir: "/nonexistent",
       port: 0,
     })

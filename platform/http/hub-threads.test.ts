@@ -23,6 +23,7 @@ import { connectFakeRunner, type FakeLineRunner } from "../hub/fake-runner"
 import { createLineServer, LINE_PATH } from "../hub/line"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { COPY_STREAMS_MAX } from "./routes/threads"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
@@ -61,10 +62,9 @@ beforeAll(async () => {
   server = startServer({
     config,
     deps: {
-      registry,
       db,
-      executor,
       line: createLineServer({ db, log: () => {} }),
+      engine: engineRoutes({ config, registry, db, executor }),
     },
     port: 0,
   })
@@ -888,18 +888,23 @@ test("a quiet stream ends past its age, and the reader goes on from its cursor",
   const log = thread.log.id
   const line = await connect("mac-age", [thread])
   // A second hub on the same copy, whose streams are past their age at once.
+  const config = loadConfig({
+    DATABASE_URL: postgres.url,
+    PUBLIC_ORIGIN: "https://tiller.example.com",
+  })
   const aged = startServer({
-    config: loadConfig({
-      DATABASE_URL: postgres.url,
-      PUBLIC_ORIGIN: "https://tiller.example.com",
-    }),
+    config,
     deps: {
-      registry: await loadRegistry(
-        join(import.meta.dir, "../../tests/fixtures/agents"),
-      ),
       db,
-      executor,
       line: createLineServer({ db, log: () => {} }),
+      engine: engineRoutes({
+        config,
+        registry: await loadRegistry(
+          join(import.meta.dir, "../../tests/fixtures/agents"),
+        ),
+        db,
+        executor,
+      }),
       copyStreams: { keepaliveMs: 20, maxAgeMs: () => 0 },
     },
     port: 0,

@@ -16,6 +16,7 @@ import { join } from "node:path"
 
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { connectFakeRunner } from "../hub/fake-runner"
 import { LINE_PATH } from "../hub/line"
@@ -67,7 +68,11 @@ beforeAll(async () => {
   }
   server = startServer({
     config,
-    deps: { registry, db, executor, channel },
+    deps: {
+      db,
+      channel,
+      engine: engineRoutes({ config, registry, db, executor }),
+    },
     port: 0,
   })
   device = await signIn(db)

@@ -17,13 +17,15 @@ import * as webpush from "web-push"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { addPushSubscription, listPushSubscriptions } from "../db/push"
-import { createRunWatchers, type RunWatchers } from "./watchers"
+import { createRunWatchers } from "./watchers"
 import { buildPayload, createWebPushChannel, maxPayloadBytes } from "./web-push"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
+
+import type { RunWatchers } from "./channel"
 
 // A local HTTPS push service. web-push sends only to https endpoints, so the
 // mock needs a certificate. The test makes a throwaway one in a temp dir and

@@ -341,12 +341,15 @@ const liveText = () => sseText("live", { type: "live" })
 export function threadRoutes(deps: {
   db: Db
   line: LineServer
-  /** The host threads, which the list gives after the copies. */
-  host: HostFeed
+  /**
+   * The host threads, which the list gives after the copies. With none, the
+   * list holds the copies only.
+   */
+  host?: HostFeed
   /** The timing of the copy streams. Tests make it short. */
   copyStreams?: CopyStreamTiming
 }): Route[] {
-  const { db, line, host } = deps
+  const { db, line } = deps
   const { bus } = line
   const keepaliveMs = deps.copyStreams?.keepaliveMs ?? COPY_KEEPALIVE_MS
   const maxAgeMs = deps.copyStreams?.maxAgeMs ?? defaultMaxAgeMs
@@ -439,8 +442,9 @@ export function threadRoutes(deps: {
     // the reader drops each host row that the connect did not send: it left
     // while the reader was away (list-stream.ts of the client). Only a
     // reader that asks gets them, so a shell's stream wakes on no host tick.
-    const hosts = start.host && start.archived !== "only"
-    const offHost = hosts ? host.onChange(() => wake.wake()) : null
+    const hosts =
+      start.host && start.archived !== "only" ? deps.host : undefined
+    const offHost = hosts?.onChange(() => wake.wake())
     /** The host summaries that this stream sent, as their JSON, by id. */
     let hostSent = new Map<string, string>()
     let hostVersion: number | null = null
@@ -449,11 +453,11 @@ export function threadRoutes(deps: {
     /** The stream sent `live`: the reader shows its changes as they come. */
     let live = false
     async function* hostFrames(): AsyncGenerator<string, void> {
-      if (!hosts || hostVersion === host.version) return
-      hostVersion = host.version
+      if (hosts === undefined || hostVersion === hosts.version) return
+      hostVersion = hosts.version
       let read: Awaited<ReturnType<HostFeed["read"]>>
       try {
-        read = await host.read()
+        read = await hosts.read()
       } catch (error) {
         // The copies still come, and so does `live`. The stream sends no
         // host frame, so a reader keeps the host rows it has: it drops a
@@ -903,10 +907,11 @@ export function threadRoutes(deps: {
         // list: they are never archived, and the cursor pages the copies.
         const [copies, hostRead] = await Promise.all([
           summariesOf(page),
+          deps.host !== undefined &&
           wantsHostThreads(url.searchParams) &&
           archived !== "only" &&
           after === null
-            ? host.read().catch((error: unknown) => {
+            ? deps.host.read().catch((error: unknown) => {
                 // The copies still come: a failed read of the host leaves
                 // out the host threads and profile waits, and the list
                 // stream sends them.

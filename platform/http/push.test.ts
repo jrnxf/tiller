@@ -12,6 +12,7 @@ import { createDb, type Db } from "../db/pool"
 import { listPushSubscriptions, readThreadEndSince } from "../db/push"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import {
@@ -60,7 +61,7 @@ let off: HttpServer
 function start(config: typeof withPush) {
   return startServer({
     config,
-    deps: { registry, db, executor },
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
     staticDir: "/nonexistent",
     port: 0,
     hostname: "127.0.0.1",
