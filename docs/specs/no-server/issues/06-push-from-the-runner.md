@@ -29,4 +29,4 @@ The phone learns that a thread needs the owner, with no server and no relay.
 
 ## Dependencies
 
-03, 04.
+03, 04, 05, 10.

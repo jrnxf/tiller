@@ -34,4 +34,4 @@ The door needs a sign-in, and the store of the runner is its one home.
 
 ## Dependencies
 
-None. It is the same work for each kind of front, so it runs beside the gate.
+None. It is the same work for each kind of front, so it runs beside the gate. The setup of `shared/` comes from 10, which merges first.
