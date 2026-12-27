@@ -1,6 +1,6 @@
 # 01: Move the shared helpers out
 
-Status: built in PR <n>. Changed from the plan: see "What changed from the plan".
+Status: built in PR 1122. Changed from the plan: see "What changed from the plan".
 Task 2 of [the spec](../spec.md), section 5. It solves couplings 2 and 10 of section 3, and a part of coupling 9.
 
 ## Goal
