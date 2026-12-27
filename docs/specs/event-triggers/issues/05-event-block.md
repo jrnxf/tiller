@@ -1,6 +1,6 @@
 # The event block
 
-Status: built. The pull request number follows. Changed from the plan:
+Status: built in PR 1098. Changed from the plan:
 
 - A label, a branch and a link are cleaned as a title is. Other people can write them too.
 - The quotes of a title are those of JSON. With plain quotes, a title could end them and name another login on the same line.
