@@ -48,7 +48,7 @@ import {
   handleAutomationExpire,
   type AutomationDeps,
 } from "./automation"
-import { handleReminder, REMINDER_TASK, type ReminderDeps } from "./reminder"
+import { handleReminder, REMINDER_TASK, type Wake } from "./reminder"
 
 import type { NotificationChannel } from "../notify/channel"
 
@@ -71,8 +71,8 @@ export type EngineTasks = {
    * bad line stops the start and leaves the old heartbeat.
    */
   crontab(): string
-  /** Starts the run of a wake reminder. */
-  wake: Pick<ReminderDeps, "registry" | "submit">
+  /** The start of a wake. With no engine, a wake reminder ends as `failed`. */
+  wake: Wake
   /**
    * Stores the slots that no job covers. `now` is the time the cron started,
    * so it runs after that.
@@ -115,12 +115,6 @@ export type Triggers = {
   readonly missed: readonly MissedSlots[]
   /** Stops the queue and the heartbeat and closes the connections. */
   stop(): Promise<void>
-}
-
-// With no agents, a wake reminder finds no agent and ends as failed.
-const noWake: EngineTasks["wake"] = {
-  registry: { getAgent: () => undefined },
-  submit: () => Promise.reject(new Error("The service has no agents.")),
 }
 
 function describeError(error: unknown): string {
@@ -227,7 +221,7 @@ export async function startTriggers(
           await handleReminder(
             {
               db,
-              ...(engine?.wake ?? noWake),
+              wake: engine?.wake,
               channel: options.channel,
               lastAttempt: helpers.job.attempts >= helpers.job.max_attempts,
             },

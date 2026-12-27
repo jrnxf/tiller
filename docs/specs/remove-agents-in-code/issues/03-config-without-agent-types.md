@@ -1,6 +1,6 @@
 # The config without the types of the agents in code
 
-Status: open.
+Status: built in PR 1131. Changed from the plan: see "What changed from the plan".
 
 Wave 2. Spec: [remove the agents in code](../spec.md), section 3, coupling 9, the config part.
 
@@ -38,3 +38,9 @@ About 100 lines.
 - Issue 01.
 - The "config folder" build is merged: it changes `platform/config.ts`.
 - It can run at the same time as issues 04, 05, 08, 09 and 10.
+
+## What changed from the plan
+
+1. The new file is `platform/config-values.ts`. It holds all of `sandboxDefaults`, so `platform/sandbox/defaults.ts` is gone. It imports nothing, because the relay Worker bundles it.
+2. `platform/define/ids.ts` stays with `skillNamePattern`, which only the agents in code use.
+3. The callers in `platform/define/`, `platform/http/routes/agents.ts`, `platform/runs/executor.ts` and `platform/sandbox/podman.ts` changed their import line.

@@ -2,7 +2,7 @@
 // and puts it in a queue. It has no state and no dependency. It knows no event
 // and does not parse a body. It writes no body and no header to a log.
 
-import { agentIdPattern } from "../../platform/define/ids"
+import { agentIdPattern } from "../../platform/config-values"
 
 /** One message of the queue. The service reads it and checks it again. */
 export type RelayMessage = {

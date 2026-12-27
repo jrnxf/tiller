@@ -71,6 +71,7 @@ import {
 } from "../budget/enforce"
 import { budgetHoldSentence } from "../budget/hold"
 import { noLiveSpend, type LiveSpend } from "../budget/rules"
+import { sandboxDefaults } from "../config-values"
 import {
   answerApproval,
   claimResume,
@@ -153,7 +154,6 @@ import {
   type HandoffSource,
   type RunContainer,
 } from "../runtime/sandboxed"
-import { sandboxDefaults } from "../sandbox/defaults"
 import {
   createAdmission,
   type AdmissionAnswer,

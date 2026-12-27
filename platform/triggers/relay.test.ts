@@ -18,7 +18,7 @@ import {
   type RelayDelivery,
   type RelayPuller,
 } from "./relay"
-import { receiveDelivery } from "./webhook"
+import { receiveForAgents } from "./webhook-agents"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -134,7 +134,7 @@ afterAll(async () => {
 
 function realReceive(over: { db?: Db; log?: (line: string) => void } = {}) {
   return (delivery: RelayDelivery) =>
-    receiveDelivery(
+    receiveForAgents(
       {
         registry,
         db: over.db ?? db,
@@ -151,7 +151,7 @@ function startHarness(
   over: {
     queue?: FakeQueue
     clock?: TestClock
-    receive?: (delivery: RelayDelivery) => ReturnType<typeof receiveDelivery>
+    receive?: (delivery: RelayDelivery) => ReturnType<typeof receiveForAgents>
     ready?: () => Promise<unknown>
     maxAttempts?: number
   } = {},

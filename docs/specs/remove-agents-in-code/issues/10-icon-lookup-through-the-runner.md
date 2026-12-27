@@ -1,6 +1,6 @@
 # The runner reads the icon of a repository
 
-Status: open.
+Status: built in PR 1133. Changed from the plan: see "What changed from the plan".
 
 Wave 2. Spec: [remove the agents in code](../spec.md), section 5, task 6, and section 2.5, the last row.
 
