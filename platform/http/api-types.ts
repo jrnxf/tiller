@@ -235,7 +235,8 @@ export type ApiAgentEntry = ApiAgent | ApiPlaceholder
 export type AgentListResponse = {
   agents: ApiAgentEntry[]
   // The agents folder, relative to the working folder of the service when it
-  // is inside it, such as "agents/". Null when the registry has no folder.
+  // is inside it, such as "agents/", else from the home folder, such as
+  // "~/.config/tiller/agents/". Null for any other folder.
   folder: string | null
 }
 export type AgentResponse = ApiAgentEntry

@@ -1,25 +1,29 @@
 #!/usr/bin/env bun
-// The `tiller` command. An installer runs it in their own project, which holds
-// the agent files in ./agents. This repository holds no agents, so `start`
-// and `check` fail here. Run them in a project such as examples/starter.
+// The `tiller` command. The app installs on its own, and the agents live in a
+// folder of the owner: TILLER_AGENTS, or ~/.config/tiller/agents
+// (platform/config.ts, agentsFolder). That folder needs no node_modules: the
+// app gives it `@jrnxf/tiller/*` and `zod` (platform/agent-imports.ts).
 //
-// The agents come from the working folder. Every file of the app itself
-// (the migrations, the built UI, the sandbox image files, the recordings of
-// `dev`) resolves from the place of its module, never from the working folder.
+// Every file of the app itself (the migrations, the built UI, the sandbox
+// image files, the recordings of `dev`) resolves from the place of its
+// module, never from the working folder.
 //
 // Each command imports its module when it runs, so `tiller --help` loads
 // nothing, and `start` does not load the fake service.
 
 import { existsSync } from "node:fs"
-import { resolve } from "node:path"
+import { dirname, join } from "node:path"
 
 import type { Agent } from "./define"
+import type { Registry } from "./registry"
 
 const usage = `Usage: tiller <command>
 
 Commands:
-  start                  Run the service with the agents of ./agents
-  check                  Load the agents of ./agents and print their ids
+  start                  Run the service with your agents
+  check                  Load your agents and print their ids
+  test [flags]           Run the tests of your agents. Flags go to bun test
+  types                  Write a tsconfig.json for the editor in the agents folder
   migrate                Apply the database migrations
   store list|get|set     Read or write the store of an agent
   pair [--runner]        Make a one-time pairing for a new device, or a runner with --runner
@@ -36,12 +40,59 @@ Commands:
   sandbox build [flags]  Build the sandbox image agents-sandbox:2. Flags go to podman build
   dev                    Play recorded runs with the fake service. No key is needed
 
+Your agents are in the folder TILLER_AGENTS. The default is ~/.config/tiller/agents,
+or $XDG_CONFIG_HOME/tiller/agents when XDG_CONFIG_HOME is set.
+
 runs, reminders and tickets call the service over HTTP, so they work on any machine.
 The other commands work only in the service's own install, with its npm packages.`
 
-/** The agents folder of a working folder. */
-function agentsDirOf(cwd: string): string {
-  return resolve(cwd, "agents")
+/** The agents folder of this process. */
+async function agentsDir(): Promise<string> {
+  const { agentsFolder } = await import("./config")
+  return agentsFolder(process.env)
+}
+
+/** The agents folder of a command that does not load it with `loadRegistry`. */
+async function presentAgentsDir(): Promise<string> {
+  const dir = await agentsDir()
+  if (!existsSync(dir)) throw new Error(`Agent folder "${dir}" does not exist.`)
+  return dir
+}
+
+/** Loads the agents of a folder, with the packages of this install. */
+async function loadAgents(dir: string): Promise<Registry> {
+  const { loadRegistry } = await import("./registry")
+  await import("./agent-imports")
+  return loadRegistry(dir)
+}
+
+/**
+ * Starts Bun again in this process with `args`: the process id, the streams
+ * and the environment stay, so systemd and a signal see one process.
+ */
+function becomeBun(args: readonly string[]): never {
+  if (process.execve === undefined) {
+    throw new Error(
+      "This Bun has no process.execve. Install Bun 1.4.5 or later.",
+    )
+  }
+  return process.execve(
+    process.execPath,
+    [process.execPath, ...args],
+    process.env,
+  )
+}
+
+/**
+ * Turns the auto-install of Bun off. With it on, Bun fetches each unknown
+ * import of a file with no node_modules above it from npm, so a typo in an
+ * agent runs a package that nobody chose. Only a flag at the start of Bun
+ * turns it off. The command sets the flag itself, so no unit file, script or
+ * shell can leave it out.
+ */
+function withoutAutoInstall(): void {
+  if (process.execArgv.includes("--no-install")) return
+  becomeBun(["--no-install", ...process.execArgv, ...process.argv.slice(1)])
 }
 
 function message(error: unknown): string {
@@ -50,9 +101,10 @@ function message(error: unknown): string {
 
 async function start(): Promise<void> {
   const { startService, stopOnSignals } = await import("./main")
+  await import("./agent-imports")
   const service = await startService({
     env: process.env,
-    agentsDir: agentsDirOf(process.cwd()),
+    agentsDir: await agentsDir(),
   })
   console.log(`Service at ${service.url}`)
   stopOnSignals(service)
@@ -61,9 +113,8 @@ async function start(): Promise<void> {
 // Loads the agents as `start` does, with no database and no key, so a
 // project can check its agent files in CI.
 async function check(): Promise<number> {
-  const { loadRegistry } = await import("./registry")
-  const dir = agentsDirOf(process.cwd())
-  const entries = (await loadRegistry(dir)).list()
+  const dir = await agentsDir()
+  const entries = (await loadAgents(dir)).list()
   if (entries.length === 0) {
     console.log(`No agents in ${dir}`)
     return 0
@@ -73,6 +124,75 @@ async function check(): Promise<number> {
       entry.kind === "placeholder" ? `${entry.id} (placeholder)` : entry.id,
     )
   }
+  return 0
+}
+
+// Runs `bun test` in the agents folder, with the packages of this install.
+async function test(args: readonly string[]): Promise<never> {
+  process.chdir(await presentAgentsDir())
+  return becomeBun([
+    "--no-install",
+    "test",
+    "--preload",
+    join(import.meta.dir, "agent-imports.ts"),
+    ...args,
+  ])
+}
+
+const typesMark =
+  "// Written by `tiller types`, for this machine. Run it again after an update of tiller."
+
+// Writes the tsconfig.json of the agents folder. Its `paths` name the types
+// of this install, so an editor and `tsc` check an agent with no node_modules.
+// The paths fit one machine, so the file does not belong in git.
+async function types(): Promise<number> {
+  const { agentImports } = await import("./agent-imports")
+  const file = join(await presentAgentsDir(), "tsconfig.json")
+  if (
+    existsSync(file) &&
+    !(await Bun.file(file).text()).startsWith(typesMark)
+  ) {
+    console.error(
+      `${file} exists, and tiller did not write it. Move it away, then run tiller types again.`,
+    )
+    return 1
+  }
+  const paths = Object.fromEntries(
+    [...agentImports].map(([name, { types: declarations }]) => [
+      name,
+      [declarations],
+    ]),
+  )
+  if (
+    !Object.values(paths)
+      .flat()
+      .every((path) => existsSync(path))
+  ) {
+    console.error(
+      "This install has no type declarations. In a clone of the app, run bun run types:build first.",
+    )
+    return 1
+  }
+  const config = {
+    compilerOptions: {
+      target: "ES2023",
+      lib: ["ES2023"],
+      module: "Preserve",
+      moduleResolution: "bundler",
+      types: [
+        dirname(Bun.resolveSync("@types/bun/package.json", import.meta.dir)),
+      ],
+      jsx: "react-jsx",
+      strict: true,
+      verbatimModuleSyntax: true,
+      noUncheckedIndexedAccess: true,
+      skipLibCheck: true,
+      noEmit: true,
+      paths,
+    },
+  }
+  await Bun.write(file, `${typesMark}\n${JSON.stringify(config, null, 2)}\n`)
+  console.log(`Wrote ${file}`)
   return 0
 }
 
@@ -91,11 +211,10 @@ async function migrateCommand(): Promise<number> {
 
 async function store(args: readonly string[]): Promise<number> {
   const { loadConfig } = await import("./config")
-  const { loadRegistry } = await import("./registry")
   const { createDb } = await import("./db/pool")
   const { runStoreCommand } = await import("./db/store-cli")
   const { databaseUrl } = loadConfig(process.env)
-  const registry = await loadRegistry(agentsDirOf(process.cwd()))
+  const registry = await loadAgents(await agentsDir())
   const db = createDb(databaseUrl)
   try {
     const result = await runStoreCommand(args, { db, registry })
@@ -262,18 +381,18 @@ async function sandboxBuild(flags: readonly string[]): Promise<number> {
 async function sandboxEnsure(withProfiles: boolean): Promise<number> {
   const { ensureSandbox, podmanEnsureDeps } =
     await import("./sandbox/podman-ensure")
-  const { loadRegistry } = await import("./registry")
   const { defaultImage } = await import("./define/agent")
   // The custom images of the agents go stale with the sandbox image. A
-  // folder with no agents folder, such as this package, has none.
-  const dir = agentsDirOf(process.cwd())
+  // machine with no agents folder has none. A folder that TILLER_AGENTS names
+  // must load: a typo there would skip the check of those images.
+  const dir = await agentsDir()
   let agents: readonly Agent[] = []
-  if (existsSync(dir)) {
+  if (process.env.TILLER_AGENTS || existsSync(dir)) {
     try {
-      agents = (await loadRegistry(dir)).agents()
+      agents = (await loadAgents(dir)).agents()
     } catch (error) {
       console.error(
-        `The load of the agents failed: ${error instanceof Error ? error.message : String(error)}. Run it by hand: tiller check`,
+        `The load of the agents failed: ${message(error).replace(/\.$/, "")}. Run it by hand: tiller check`,
       )
       return 1
     }
@@ -424,6 +543,8 @@ function hostCommand(
   const none = tail.length === 0
   if (name === "start" && none) return () => start().then(() => null)
   if (name === "check" && none) return check
+  if (name === "test") return () => test(tail)
+  if (name === "types" && none) return types
   if (name === "migrate" && none) return migrateCommand
   if (name === "store") return () => store(tail)
   if (name === "pair") return () => access("pair", tail)
@@ -473,6 +594,7 @@ async function runCommand(args: readonly string[]): Promise<number | null> {
     )
     return 1
   }
+  withoutAutoInstall()
   return host()
 }
 

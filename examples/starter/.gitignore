@@ -8,4 +8,7 @@ data/
 coverage/
 *.tsbuildinfo
 
+# `tiller types` writes it, with the paths of this machine.
+agents/tsconfig.json
+
 .DS_Store

@@ -6,7 +6,7 @@
 //   tiller store get <agent> <key>
 //   tiller store set <agent> <key> <json>
 //
-// platform/cli.ts runs it, with the agents of ./agents.
+// platform/cli.ts runs it, with the agents of the agents folder.
 
 import { createAgentStore, listStore, setOwnerValue } from "./store"
 import {
