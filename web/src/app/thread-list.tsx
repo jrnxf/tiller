@@ -2,6 +2,7 @@ import { hubRefusedDevice, titleOf } from "@jrnxf/tiller/chat/client"
 import * as React from "react"
 
 import { appThreadList } from "@/api/thread-sources"
+import { readsHost } from "@/lib/shell"
 
 // The thread list of the page (desktop shell spec 5.22) for React: the one
 // list of the window, `appThreadList()` of `@/api/thread-sources`, which
@@ -212,13 +213,15 @@ export function useReportShown(ids: readonly string[]) {
  * True when the hub source of the browser build answers: the service of the
  * page, whose host API the screens may read (its marks can have an image).
  * The shell reads no host path, also with a paired hub (desktop shell spec
- * 5.4), so its hub source lists no host threads.
+ * 5.4).
  */
 export function useHasHub(): boolean {
   const snapshot = useThreadListSnapshot()
-  return snapshot.sources.some(
-    (source) =>
-      source.config.hostThreads === true && source.connection === "open",
+  return (
+    readsHost &&
+    snapshot.sources.some(
+      (source) => source.config.kind === "hub" && source.connection === "open",
+    )
   )
 }
 

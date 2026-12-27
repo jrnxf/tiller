@@ -198,16 +198,6 @@
       opacity: 0;
     }
   }
-  @keyframes bar-in {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
 }
 
 /* The chat width setting (Settings > General), as in T3 Code: how wide the
@@ -863,9 +853,6 @@
     background: var(--foreground);
     animation: caret-blink 1s steps(1) infinite;
   }
-  .bar-in {
-    animation: bar-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
-  }
 
   /* The light of a live label (components/ai/shimmer.tsx). It draws the
      sweep of the shadcn shimmer utility, but moves only by transform, so
@@ -1056,16 +1043,6 @@
   [data-slot="main"] header:has([data-slot="hidden-sidebar-bar"]) {
     padding-left: 16px;
   }
-}
-/* The run header has no window bar. With the sidebar hidden, it starts
-   after the window corner, so the corner never covers its text. */
-@media (width >= 48rem) {
-  :root:has([data-slot="sidebar-show"]) [data-slot="run-header"] {
-    padding-left: 112px;
-  }
-}
-:root[data-shell]:has([data-slot="sidebar-show"]) [data-slot="run-header"] {
-  padding-left: 184px;
 }
 /* With the sidebar hidden (⌘B), the top bar of the screen holds the
    traffic lights: the space under the window corner starts at 88px. */

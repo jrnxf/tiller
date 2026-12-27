@@ -2,8 +2,8 @@
 // shell spec 5.4). Value score: 62. A page that reads the host API in the
 // shell asks a hub that is not paired, and a unit test cannot see which
 // routes do (the loaders, the skeletons and the palette each read on their
-// own). Before this check, an id that no runner thread holds read
-// /api/runs/<id> and /api/agents, and /runs/<id> did the same.
+// own). Before this check, an id that no runner thread holds read two paths
+// of the host.
 
 import { expect, test, type Page } from "@playwright/test"
 

@@ -7,17 +7,15 @@
 // and a thread in the state `ended` leave the visible list. The default
 // list of a source leaves out archived threads (protocol 5.21), and the
 // Archived view joins the list of `archived=only` with the same rules.
-import { HOST_RUNNER } from "../../protocol"
-
 import type { ThreadRow } from "./gaps"
 import type { SourceKind } from "./sources"
 
 /**
  * Where a thread runs, for the place name of a row: `mac` for the runner of
- * this Mac ("Mac" in a row, "This Mac" elsewhere), `host` for a host thread,
- * `remote` for a thread of another runner that a hub copies.
+ * this Mac ("Mac" in a row, "This Mac" elsewhere), `remote` for a thread of
+ * another runner that a hub copies.
  */
-export type ThreadPlaceKind = "mac" | "host" | "remote"
+export type ThreadPlaceKind = "mac" | "remote"
 
 /** One thread of the joined list. */
 export type ListThread = {
@@ -32,8 +30,6 @@ export type ListThread = {
 export type SourceList = {
   source: string
   kind: SourceKind
-  /** The source lists the host threads (`SourceConfig.hostThreads`). */
-  hostThreads?: boolean
   summaries: Iterable<ThreadRow>
   /** The source gave its whole list once. */
   loaded: boolean
@@ -42,11 +38,7 @@ export type SourceList = {
 function placeOf(
   summary: ThreadRow,
   ownRunner: string | null,
-  hostThreads: boolean,
 ): ThreadPlaceKind {
-  // The hub of the browser lists the host threads under the runner `host`
-  // (hub copy spec 5.14). Another source has no host thread.
-  if (hostThreads && summary.runner === HOST_RUNNER) return "host"
   if (ownRunner !== null && summary.runner === ownRunner) return "mac"
   return "remote"
 }
@@ -108,7 +100,7 @@ export function joinLists(
       const next: ListThread = {
         source: list.source,
         sourceKind: list.kind,
-        place: placeOf(summary, ownRunner, list.hostThreads === true),
+        place: placeOf(summary, ownRunner),
         summary,
       }
       const held = byId.get(summary.id)

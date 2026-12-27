@@ -97,7 +97,7 @@ test("the phone list shows a thread of a Mac that sleeps", async ({
 // before it, and says that the Mac is off.
 //
 // The bug: "a tap on a hub row opens its thread from the copy" fails: the
-// tap opened the run page, which said that no thread has this id.
+// page said that no thread has this id.
 test("a tap on a hub row opens its thread from the copy", async ({
   page,
   request,

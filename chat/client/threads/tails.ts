@@ -27,9 +27,9 @@ import { sourceUrl, type Fetch } from "./wire"
 export const TAIL_CAP = 5
 
 /**
- * The cap of the hub of a browser page over HTTP/1.1: the hub list stream,
- * the host event stream (`/api/events`) and the stream of a run page share
- * the 6 connections of the origin, so 2 thread streams leave one for reads.
+ * The cap of the hub of a browser page over HTTP/1.1: the list stream of the
+ * hub, the event stream (`/api/events`) and the Archived view share the 6
+ * connections of the origin, so 2 thread streams leave one for reads.
  */
 export const HTTP1_SHARED_TAIL_CAP = 2
 

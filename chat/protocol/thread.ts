@@ -116,16 +116,18 @@ export function parseCursor(text: Cursor): LogCursor | null {
 
 /**
  * The `runner` of a host thread in the list of the hub (hub copy spec
- * 5.14). The host runs its own run chains and is no runner of the protocol
- * yet, so a host thread has no copy, no log and no stream of the hub.
+ * 5.14): a run chain of the agents in code, with no copy, no log and no
+ * stream of the hub. No reader asks for one any longer, and no hub from
+ * 0.1.0-pre.39 on needs to send it. The name stays, because an app can still
+ * read an older hub: it leaves such a row out.
  */
 export const HOST_RUNNER = "host"
 
 /**
  * The query of `GET /v1/threads` and its stream with which a reader asks
  * for the host threads and the host's profile waits (hub copy spec 5.14).
- * Only the browser build shows them, so a reader that does not ask (a
- * paired shell) gets the copies only, and its stream wakes on no host tick.
+ * No app asks any longer. An app of before 0.1.0-pre.39 in an open tab still
+ * does.
  */
 export const HOST_THREADS_QUERY = { name: "host", value: "include" } as const
 

@@ -1,21 +1,14 @@
-// The shape check of a skeleton. A dev web build reads the fake thread
-// source in the page, and the fake service serves it. The check holds the
-// data of the page a few seconds, so the skeleton shows, then lets it load.
-// It opens each page twice: a first visit with an empty browser store, and
-// a repeat visit that reads what the first one saved.
+// The shape check of a skeleton (docs/skeleton-shape.md). A dev web build
+// reads the fake thread source in the page, and the fake service serves it.
+// The check holds the data of the page a few seconds, so the skeleton shows,
+// then lets it load.
+// It opens the page twice: a first visit with an empty browser store, and a
+// repeat visit that reads what the first one saved.
 //
-// Two pages:
-// - `new-thread` (the default): the protocol new thread page, on a phone.
-//   The check holds the fake thread source. With --trusted, the browser
-//   trusts every folder, so the page shows no trust row. With --long, the
-//   fake repositories get long names.
-// - `run`: the run page, at any width, for three kinds of run: one with a
-//   workspace (a composer with the Skills button), one with no workspace (a
-//   composer with no Skills button) and one whose workspace went (no
-//   composer). The check holds the run row. It opens the runs through both
-//   routes, `/runs/<id>` and `/threads/<id>`, each in a new browser store.
-//   It visits each kind once, then each kind again, so a repeat visit
-//   follows a visit of another kind.
+// The page is the new thread page of a thread source, on a phone. The check
+// holds the fake thread source. With --trusted, the browser trusts every
+// folder, so the page shows no trust row. With --long, the fake repositories
+// get long names.
 //
 // It writes:
 //
@@ -25,9 +18,8 @@
 //   <visit>-loaded.png     the page, after it loads
 //   report.md              the top and the height of each part before and after load
 //
-//   bun run shape [--page new-thread|run] [--width 195] [--height 700]
-//                 [--hold 3000] [--out <dir>] [--trusted] [--long]
-//                 [--no-build]
+//   bun run shape [--width 195] [--height 700] [--hold 3000] [--out <dir>]
+//                 [--trusted] [--long] [--no-build]
 //
 // It exits 1 when a part has another top or height after load, or when a
 // part moves between any two frames from the first frame with the screen
@@ -56,19 +48,9 @@ import { parseArgs } from "node:util"
 import { startFakeService } from "../scripts/fake-service"
 import { signedInState } from "./support/session"
 
-import type {
-  ApiRunWorkspace,
-  RunDetailResponse,
-} from "../platform/http/api-types"
-
 const root = join(import.meta.dir, "..")
 // Out of web/dist: the package check fails on a build with the fake source.
 const devDist = join(root, "build/web-dev")
-// The run page needs no fake source, so it gets a production build: a dev
-// build runs each effect twice (StrictMode), and on a read slower than the
-// first paint wait that cancels the read of the run.
-const shapeDist = join(root, "build/web-shape")
-
 // From 768px (48rem, PHONE_QUERY) up, the new thread page draws the desktop
 // layout, which has other parts.
 const PHONE_MAX = 767
@@ -111,12 +93,6 @@ type Part = {
 type Screen = {
   screen: string
   parts: Record<string, Part>
-  /**
-   * True to check each skeleton that showed. The run page shows two: the
-   * one of the route, before the run row, and the one of the page, until
-   * the stream of the run is in. False checks only the last one.
-   */
-  everySkeleton: boolean
 }
 
 const NEW_THREAD: Screen = {
@@ -136,32 +112,6 @@ const NEW_THREAD: Screen = {
     },
     composer: { path: `s.children[2]?.firstElementChild`, saved: true },
   },
-  everySkeleton: false,
-}
-
-const RUN: Screen = {
-  screen: "run",
-  // The header, the chat under it, the composer, when the run has one, and
-  // its Skills button, when the run has a workspace. The skeleton draws all
-  // of them in the face of the last visit, from the store.
-  parts: {
-    header: { path: `s.querySelector("header")`, saved: true },
-    chat: {
-      path: `busy ? s.children[1] : s.querySelector('[data-slot="run-view"]')?.firstElementChild?.children[1]`,
-      saved: true,
-    },
-    composer: {
-      path: `s.querySelector('[data-slot="composer-area"] > .mx-auto')`,
-      optional: true,
-      saved: true,
-    },
-    skills: {
-      path: `s.querySelector('[data-slot="composer-skills"], [data-slot="composer-area"] button[aria-label="Skills"]')`,
-      optional: true,
-      saved: true,
-    },
-  },
-  everySkeleton: true,
 }
 
 // Marks each folder on the fake runner of the page: the root holds every
@@ -363,8 +313,8 @@ type Visit = {
   /** True on a repeat visit: a move of a saved part counts too. */
   repeat: boolean
   frames: Frame[]
-  /** Each skeleton frame that the check compares with the loaded one. */
-  skeletons: Frame[]
+  /** The skeleton frame that the check compares with the loaded one. */
+  skeleton?: Frame
   loaded?: Frame
   /** The page time of the first blank frame of a screen that went and did
    *  not come back. */
@@ -373,7 +323,6 @@ type Visit = {
 
 async function visit(
   page: Page,
-  screen: Screen,
   name: string,
   repeat: boolean,
   out: string,
@@ -408,98 +357,19 @@ async function visit(
   const frames = await page.evaluate(
     () => (window as unknown as { shapeFrames: Frame[] }).shapeFrames,
   )
-  const busy = frames.filter((frame) => frame.busy && !frame.blank)
-  const last = busy.at(-1)
-  const skeletons = screen.everySkeleton
-    ? uniqueFrames(busy)
-    : last === undefined
-      ? []
-      : [last]
+  const skeleton = frames.findLast((frame) => frame.busy && !frame.blank)
   // A screen that goes and does not come back leaves a blank last frame.
   // The loaded frame is the last one with the screen, so the frame moves
   // count the parts that went, and the check exits 1, not 2.
   const loaded = frames.findLast((frame) => !frame.blank)
   const wentAt = frames.at(-1)?.blank ? frames.at(-1)?.t : undefined
-  return { name, repeat, frames, skeletons, loaded, wentAt }
-}
-
-/** The frames with another snapped shape than each one before them. */
-function uniqueFrames(frames: Frame[]): Frame[] {
-  const seen = new Set<string>()
-  return frames.filter((frame) => {
-    const key = JSON.stringify({ ...frame, t: 0 })
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-}
-
-/** The run kinds of the run page, each as a change of its run row. */
-const RUN_KINDS = {
-  // A run that ended and keeps its workspace: a follow-up composer with the
-  // Skills button.
-  workspace: (row: RunDetailResponse) => ({
-    ...row,
-    run: { ...row.run, workspace: workspaceOf("kept") },
-  }),
-  // A run of an agent with no workspace: a composer with no Skills button.
-  composer: (row: RunDetailResponse) => row,
-  // A run whose workspace went: no follow-up, so no composer.
-  "no-composer": (row: RunDetailResponse) => ({
-    ...row,
-    run: { ...row.run, workspace: workspaceOf("removed") },
-  }),
-} satisfies Record<string, (row: RunDetailResponse) => RunDetailResponse>
-type RunKind = keyof typeof RUN_KINDS
-
-function workspaceOf(state: ApiRunWorkspace["state"]): ApiRunWorkspace {
-  return {
-    state,
-    keepUntil: null,
-    removedReason: state === "removed" ? "keep_time" : null,
-    container: null,
-    copy: state === "removed" ? "gone" : "ok",
-    repository: "example/shop",
-    network: null,
-    memory: null,
-  }
-}
-
-/** Starts a run of `echo` and waits for its end. */
-async function endedRun(origin: string, session: string): Promise<string> {
-  const headers = {
-    origin,
-    cookie: `${signedInState(session).cookies[0]?.name}=${session}`,
-    "content-type": "application/json",
-  }
-  const started = await fetch(`${origin}/api/runs`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ agentId: "echo", input: "shape" }),
-  })
-  if (started.status !== 201) {
-    throw new Error(`POST /api/runs: ${started.status}`)
-  }
-  const { run } = (await started.json()) as { run: { id: string } }
-  const deadline = performance.now() + 30_000
-  while (performance.now() < deadline) {
-    const detail = (await (
-      await fetch(`${origin}/api/runs/${run.id}`, { headers })
-    ).json()) as RunDetailResponse
-    if (detail.run.state === "succeeded") return run.id
-    if (detail.run.state === "failed" || detail.run.state === "cancelled") {
-      throw new Error(`run ${run.id} ended ${detail.run.state}`)
-    }
-    await Bun.sleep(200)
-  }
-  throw new Error(`run ${run.id} did not end in 30s`)
+  return { name, repeat, frames, skeleton, loaded, wentAt }
 }
 
 async function main(): Promise<number> {
   const { values } = parseArgs({
     args: process.argv.slice(2),
     options: {
-      page: { type: "string", default: "new-thread" },
       width: { type: "string", default: "195" },
       height: { type: "string", default: "700" },
       hold: { type: "string", default: "3000" },
@@ -509,29 +379,12 @@ async function main(): Promise<number> {
       "no-build": { type: "boolean", default: false },
     },
   })
-  const screen =
-    values.page === "run"
-      ? RUN
-      : values.page === "new-thread"
-        ? NEW_THREAD
-        : undefined
-  if (screen === undefined) {
-    throw new Error(`--page ${values.page}: give new-thread or run`)
-  }
-  if (screen === RUN && (values.trusted || values.long)) {
-    throw new Error("--trusted and --long are for the new thread page")
-  }
+  const screen = NEW_THREAD
   const viewport = {
     width: Number(values.width),
     height: Number(values.height),
   }
-  if (screen === RUN && !(viewport.width > 0)) {
-    throw new Error(`--width ${values.width}: give a width above 0`)
-  }
-  if (
-    screen === NEW_THREAD &&
-    !(viewport.width > 0 && viewport.width <= PHONE_MAX)
-  ) {
+  if (!(viewport.width > 0 && viewport.width <= PHONE_MAX)) {
     throw new Error(
       `--width ${values.width}: give a phone width of ${PHONE_MAX}px or less`,
     )
@@ -546,104 +399,47 @@ async function main(): Promise<number> {
       ),
   )
   await mkdir(out, { recursive: true })
-  const dist = screen === RUN ? shapeDist : devDist
   if (!values["no-build"]) {
     const config = join(root, "web/vite.config.ts")
-    if (screen === RUN) {
-      log("building the web")
-      await $`bunx vite build --config ${config} --outDir ${dist} --emptyOutDir`.quiet()
-    } else {
-      log("building the dev web")
-      await $`bunx vite build --config ${config} --mode development --outDir ${dist} --emptyOutDir`
-        .env({ ...process.env, NODE_ENV: "development" })
-        .quiet()
-    }
+    log("building the dev web")
+    await $`bunx vite build --config ${config} --mode development --outDir ${devDist} --emptyOutDir`
+      .env({ ...process.env, NODE_ENV: "development" })
+      .quiet()
   }
   const service = await startFakeService({
     port: 0,
-    recording: "echo-read",
-    // The runs of the run page end before the check opens them.
-    delayMs: 0,
-    staticDir: dist,
+    agents: false,
+    staticDir: devDist,
   })
   let browser: Browser | undefined
   try {
-    const launched = await chromium.launch()
-    browser = launched
+    browser = await chromium.launch()
     const origin = new URL(service.url).origin
-    // A page in a new browser store, which follows the parts and the
-    // errors.
-    const openPage = async () => {
-      const context = await launched.newContext({
-        viewport,
-        deviceScaleFactor: DEVICE_SCALE,
-        storageState: signedInState(service.session),
-      })
-      await context.addInitScript(watchParts(screen))
-      if (values.trusted) await context.addInitScript(TRUST_ALL)
-      const page = await context.newPage()
-      return { page, ...watchErrors(page) }
-    }
-    const visits: Visit[] = []
-    const errors: string[] = []
-    if (screen === NEW_THREAD) {
-      const { page, until, errors: seen } = await openPage()
-      // The skeleton shows while the fake source loads.
-      await page.route("**/fake-source-*.js", async (route) => {
-        await Bun.sleep(hold)
-        if (!values.long) {
-          await route.fallback()
-          return
-        }
-        const response = await route.fetch()
-        const body = (await response.text()).replaceAll(SHORT_NAME, LONG_NAME)
-        await route.fulfill({ response, body })
-      })
-      await page.goto(`${origin}/threads/new`)
-      visits.push(await visit(page, screen, "first", false, out, until))
-      await page.reload()
-      visits.push(await visit(page, screen, "repeat", true, out, until))
-      errors.push(...seen)
-    } else {
-      const runs = new Map<string, RunKind>()
-      for (const kind of Object.keys(RUN_KINDS) as RunKind[]) {
-        runs.set(await endedRun(origin, service.session), kind)
+    const context = await browser.newContext({
+      viewport,
+      deviceScaleFactor: DEVICE_SCALE,
+      storageState: signedInState(service.session),
+    })
+    await context.addInitScript(watchParts(screen))
+    if (values.trusted) await context.addInitScript(TRUST_ALL)
+    const page = await context.newPage()
+    const { until, errors } = watchErrors(page)
+    // The skeleton shows while the fake source loads.
+    await page.route("**/fake-source-*.js", async (route) => {
+      await Bun.sleep(hold)
+      if (!values.long) {
+        await route.fallback()
+        return
       }
-      // Each run is the first of its thread, so its id is the thread too.
-      for (const route of ["runs", "threads"]) {
-        const { page, until, errors: seen } = await openPage()
-        // The skeleton shows while the run row loads. Each read of a row
-        // gets the change of its kind.
-        await page.route(/\/api\/runs\/[^/?]+(\?.*)?$/, async (request) => {
-          const id = new URL(request.request().url()).pathname.split("/").at(-1)
-          const kind = runs.get(id ?? "")
-          if (kind === undefined || request.request().method() !== "GET") {
-            await request.fallback()
-            return
-          }
-          await Bun.sleep(hold)
-          const response = await request.fetch()
-          const row = (await response.json()) as RunDetailResponse
-          await request.fulfill({ response, json: RUN_KINDS[kind](row) })
-        })
-        for (const pass of ["first", "repeat"]) {
-          for (const [id, kind] of runs) {
-            await page.goto(`${origin}/${route}/${id}`)
-            visits.push(
-              await visit(
-                page,
-                screen,
-                `${route}-${kind}-${pass}`,
-                pass === "repeat",
-                out,
-                until,
-              ),
-            )
-          }
-        }
-        errors.push(...seen)
-      }
-    }
+      const response = await route.fetch()
+      const body = (await response.text()).replaceAll(SHORT_NAME, LONG_NAME)
+      await route.fulfill({ response, body })
+    })
+    await page.goto(`${origin}/threads/new`)
+    const first = await visit(page, "first", false, out, until)
+    await page.reload()
+    const repeat = await visit(page, "repeat", true, out, until)
+    const visits = [first, repeat]
     await writeFile(join(out, "shape.json"), JSON.stringify(visits, null, 2))
     if (errors.length > 0) throw new PageErrors(errors)
 
@@ -655,44 +451,28 @@ async function main(): Promise<number> {
     ]
     let findings = 0
     let gaps = 0
-    for (const { name, repeat, frames, skeletons, loaded, wentAt } of visits) {
-      // A skeleton column for each skeleton shape, with its time.
-      const heads = skeletons.map((frame, index) =>
-        skeletons.length === 1
-          ? "Skeleton"
-          : `Skeleton ${index + 1} (${frame.t}ms)`,
-      )
+    for (const { name, repeat, frames, skeleton, loaded, wentAt } of visits) {
       lines.push(
         `## ${name}`,
         "",
-        `| Part | ${[...heads, "Loaded"].join(" | ")} |`,
-        `| --- | ${[...heads, "Loaded"].map(() => "---").join(" | ")} |`,
+        "| Part | Skeleton | Loaded |",
+        "| --- | --- | --- |",
       )
       for (const [part, { saved }] of Object.entries(screen.parts)) {
         const cell = (box: Box | undefined) =>
           box === undefined ? "none" : `${box.height}px at ${box.top}px`
-        const cells = [...skeletons, loaded].map((frame) => cell(frame?.[part]))
         lines.push(
-          `| ${part}${saved ? " (saved)" : ""} | ${cells.join(" | ")} |`,
+          `| ${part}${saved ? " (saved)" : ""} | ${cell(skeleton?.[part])} | ${cell(loaded?.[part])} |`,
         )
       }
-      // A part missing from several skeleton frames counts once.
-      const lost = [
-        ...new Set(
-          skeletons.length === 0
-            ? missing(screen, undefined, loaded)
-            : skeletons.flatMap((frame) => missing(screen, frame, loaded)),
-        ),
-      ]
-      const moves = new Map(
-        (loaded === undefined
+      const lost = missing(screen, skeleton, loaded)
+      const moves =
+        skeleton === undefined || loaded === undefined
           ? []
-          : skeletons.flatMap((frame) => moved(screen, frame, loaded))
-        ).map((move) => [move.text, move]),
-      )
+          : moved(screen, skeleton, loaded)
       // On a first visit, a part that takes its shape from the store is
       // only reported.
-      const counted = [...moves.values()].filter(
+      const counted = moves.filter(
         (move) => repeat || !screen.parts[move.part]?.saved,
       )
       // On a first visit, a saved part may move from the skeleton to the
@@ -712,7 +492,7 @@ async function main(): Promise<number> {
               `- screen went at ${wentAt}ms, so Loaded is the last frame with the screen, and ${name}-loaded.png shows the page with no screen`,
             ]),
         ...lost.map((text) => `- ${text}`),
-        ...[...moves.values()].map(
+        ...moves.map(
           (move) =>
             `- ${move.text}${counted.includes(move) ? "" : " (reported, not counted)"}`,
         ),

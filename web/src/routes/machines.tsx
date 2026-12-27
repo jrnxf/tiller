@@ -53,7 +53,6 @@ import {
   useReinstallMachine,
   useRemoveMachine,
 } from "@/api/remote-machines"
-import { useLive, useLiveReady } from "@/app/live-runs"
 import { useHasHub, useThreadListSnapshot } from "@/app/thread-list"
 import { machineNotices } from "@/components/machines/ssh-machine-sheet"
 import { PageHeader } from "@/components/page"
@@ -93,7 +92,7 @@ import { cn } from "@/lib/utils"
 import { HostMetrics } from "@/routes/machine"
 
 import type { HubRunner, RunnerAccessRow } from "@jrnxf/tiller/chat/protocol"
-import type { ApiLiveRun, MachineResponse } from "@platform/http/api-types"
+import type { MachineResponse } from "@platform/http/api-types"
 
 import type { RemoteMachine } from "../../../desktop/contract"
 
@@ -105,7 +104,7 @@ export const PAIR_DETAIL = "pair-machine"
 export const ADD_SSH_DETAIL = "add-over-ssh"
 
 /** The parts of a machine card. The skeleton uses them too. */
-export const machineBox = {
+const machineBox = {
   card: "overflow-hidden rounded-xl border bg-card",
   head: "flex items-center gap-3 px-4 py-3",
   // The cells sit on the border color with a 1px gap, so each line between
@@ -242,33 +241,28 @@ function Stats({
   )
 }
 
-/** "· 4m" after a status: the one part of a machine card that ticks. */
-function Elapsed({ since }: { since: number }) {
-  const now = useNow()
-  return <> · {shortAge(Math.max(0, now - since))}</>
-}
-
-/** One live run or thread of a machine: "Working · 4m". */
+/** One thread of a machine: "Working", "Waiting". */
 function RunLine({
-  to,
+  thread,
   title,
   mark,
   status,
-  since = null,
   tone,
 }: {
-  to: { kind: "thread"; id: string } | { kind: "run"; id: string }
+  /** The id of the thread. */
+  thread: string
   title: string
   mark: { label: string; repository: string | undefined } | null
   status: string
-  /** The start of the state, in ms: the status gets its age. */
-  since?: number | null
-  tone: "live" | "attn" | "muted"
+  tone: "live" | "attn"
 }) {
-  const className =
-    "flex h-9 min-w-0 items-center gap-2.5 rounded-md px-2 outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
-  const body = (
-    <>
+  return (
+    <Link
+      to="/threads/$threadId"
+      params={{ threadId: thread }}
+      data-slot="machine-run"
+      className="flex h-9 min-w-0 items-center gap-2.5 rounded-md px-2 outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
       <span
         aria-hidden
         className={cn(
@@ -276,7 +270,6 @@ function RunLine({
           tone === "live" &&
             "animate-spin-slow status-ring text-live motion-reduce:animate-none",
           tone === "attn" && "bg-attn-dot",
-          tone === "muted" && "status-ring text-muted-foreground",
         )}
       />
       {mark !== null && (
@@ -288,47 +281,12 @@ function RunLine({
           "shrink-0 meta-size num",
           tone === "live" && "text-live",
           tone === "attn" && "text-attn",
-          tone === "muted" && "text-muted-foreground",
         )}
       >
         {status}
-        {since !== null && <Elapsed since={since} />}
       </span>
-    </>
-  )
-  return to.kind === "thread" ? (
-    <Link
-      to="/threads/$threadId"
-      params={{ threadId: to.id }}
-      data-slot="machine-run"
-      className={className}
-    >
-      {body}
-    </Link>
-  ) : (
-    <Link
-      to="/runs/$runId"
-      params={{ runId: to.id }}
-      data-slot="machine-run"
-      className={className}
-    >
-      {body}
     </Link>
   )
-}
-
-/** The words of a live state: "Working" (with its age), "Waits for you", "Queued". */
-function hostRunStatus(run: ApiLiveRun) {
-  if (run.state === "running") {
-    return {
-      tone: "live" as const,
-      status: "Working",
-      since: run.startedAt === null ? null : Date.parse(run.startedAt),
-    }
-  }
-  if (run.state === "waiting")
-    return { tone: "attn" as const, status: "Waits for you", since: null }
-  return { tone: "muted" as const, status: "Queued", since: null }
 }
 
 // --- This Mac ---------------------------------------------------------------
@@ -392,7 +350,7 @@ export function ThisMacCard() {
             return (
               <RunLine
                 key={thread.summary.id}
-                to={{ kind: "thread", id: thread.summary.id }}
+                thread={thread.summary.id}
                 title={thread.summary.title ?? "New thread"}
                 mark={
                   label === ""
@@ -826,16 +784,7 @@ function HostState({ updatedAt }: { updatedAt: number }) {
  * 4).
  */
 export function HostCard({ open = false }: { open?: boolean }) {
-  // The card lists the live runs, so it waits for them: a waiting run in
-  // place of "No live runs." pushed the rows under it down after the paint.
-  const ready = useLiveReady()
-  if (!ready) return <HostCardSkeleton />
-  return <HostCardLoaded open={open} />
-}
-
-function HostCardLoaded({ open }: { open: boolean }) {
   const { data, dataUpdatedAt } = useSuspenseMachine()
-  const live = useLive()
   const [details, setDetails] = React.useState(open)
   return (
     <section data-machine="host" className={machineBox.card}>
@@ -851,26 +800,6 @@ function HostCardLoaded({ open }: { open: boolean }) {
         state={<HostState updatedAt={dataUpdatedAt} />}
       />
       <Stats cells={hostCells(data)} />
-      {live.length === 0 ? (
-        <NoRuns />
-      ) : (
-        <div className={machineBox.runs}>
-          {live.map((run) => {
-            const { tone, status, since } = hostRunStatus(run)
-            return (
-              <RunLine
-                key={run.id}
-                to={{ kind: "run", id: run.id }}
-                title={run.threadTitle || run.title}
-                mark={null}
-                status={status}
-                since={since}
-                tone={tone}
-              />
-            )
-          })}
-        </div>
-      )}
       <Collapsible open={details} onOpenChange={setDetails}>
         <CollapsibleTrigger
           data-slot="host-details"
@@ -976,7 +905,7 @@ function WaitingCommands({ runner }: { runner: HubRunner }) {
           {threads.map((each) => (
             <RunLine
               key={each.thread}
-              to={{ kind: "thread", id: each.thread }}
+              thread={each.thread}
               title={
                 each.gone === true
                   ? "Deleted thread"
@@ -1358,7 +1287,7 @@ export function MachinesSkeleton() {
   )
 }
 
-/** The host card while the host or its live runs answer, at its size. */
+/** The host card while the host answers, at its size. */
 function HostCardSkeleton() {
   return (
     <section className={machineBox.card}>
@@ -1384,9 +1313,6 @@ function HostCardSkeleton() {
             </span>
           </div>
         ))}
-      </div>
-      <div className="flex h-9 items-center border-t px-4">
-        <Skeleton className="h-3 w-20" />
       </div>
       <div className="flex h-9 items-center border-t px-4">
         <Skeleton className="h-3 w-24" />

@@ -1,6 +1,10 @@
-import { localDay } from "./view"
-
 import type { ReminderLine } from "@jrnxf/tiller/chat/client"
+
+const pad = (n: number) => String(n).padStart(2, "0")
+
+/** The calendar day of a time, in the zone of the browser. */
+const localDay = (at: Date) =>
+  `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
 
 const clock = (at: Date) =>
   at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })

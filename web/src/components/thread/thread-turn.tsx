@@ -363,7 +363,7 @@ function Fold({
           // "Worked for 13s", as Codex, T3 Code and Claude Code write it.
           <span>
             Worked
-            {/* Whole seconds, as the home list and the panel: no "Worked for 0s". The run page keeps tenths. */}
+            {/* Whole seconds, as the home list and the panel: no "Worked for 0s". */}
             {fold.workMs >= 500 && (
               <>
                 {" for "}

@@ -4,7 +4,9 @@
 const removed = [
   /^\/agents(\/[^/]+)?$/,
   /^\/overview$/,
-  /^\/runs$/,
+  /^\/runs(\/[^/]+)?$/,
+  // The phone approval of a run.
+  /^\/approve\/[^/]+$/,
   /^\/tickets$/,
   /^\/known-issues$/,
   /^\/schedule$/,

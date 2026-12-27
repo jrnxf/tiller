@@ -1,8 +1,6 @@
 // A tape is the event stream of one real run, with the time of each event,
 // as the run page got it. `scripts/tape.ts` takes it from a service, and the
-// tape runner plays it in the fake service at the same pace, so a flaw of
-// the live run page that only a real run shows can be seen and checked on a
-// laptop, with no release.
+// tape runner plays it in the fake service at the same pace.
 //
 // The tape runner plays platform events, not SDK messages: the mapper of
 // the real run already ran on the host. The executor, the event log and the

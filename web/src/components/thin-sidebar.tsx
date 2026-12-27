@@ -227,7 +227,7 @@ function useFolds(storageKey: string, max = Number.POSITIVE_INFINITY) {
 
 /**
  * The provider and the model, whole: "Claude · Opus 5.5". It is the hover
- * title and the name of the agent mark of a row. A host summary can name no
+ * title and the name of the agent mark of a row. A summary can name no
  * model, and then it is the provider alone.
  */
 function engineOf(thread: ListThread): string {

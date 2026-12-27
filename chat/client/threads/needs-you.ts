@@ -2,7 +2,6 @@
 // for which `ownerOf` gives `you`, less a snoozed one. The rule lives in the
 // owner label (thread screens spec 5.8, `countsAsNeedsYou`); this file only
 // gathers its input from the summary, the open card and the local marks.
-import { HOST_RUNNER } from "../../protocol"
 import { countsAsNeedsYou, ownerOf, type OwnerInput } from "../owner-label"
 import { snoozeHolds, type LocalMarks } from "./marks"
 
@@ -29,9 +28,7 @@ export function seenSeqOf(summary: ThreadRow, marks: LocalMarks): number {
 /**
  * The input of `ownerOf` for a row: the summary with its gap fields, the
  * seen mark, and the open card when the row has a tail stream. A row with
- * no stream gives the summary only, and `ownerOf` gives its fallback. The
- * pull requests of a host thread stay out: the host stores no checks, and
- * an empty check list would read "Checks pass" (hub copy spec 5.14).
+ * no stream gives the summary only, and `ownerOf` gives its fallback.
  */
 export function ownerInputOf(
   summary: ThreadRow,
@@ -49,27 +46,20 @@ export function ownerInputOf(
     ...(summary.lastCardAnswer === undefined
       ? {}
       : { lastCardAnswer: summary.lastCardAnswer }),
-    ...(summary.pullRequests === undefined || summary.runner === HOST_RUNNER
+    ...(summary.pullRequests === undefined
       ? {}
       : { pullRequests: summary.pullRequests }),
     ...(more.now === undefined ? {} : { now: more.now }),
   }
 }
 
-/**
- * Whether a thread is snoozed now. A host thread has its snooze from the
- * host API, and a Mac thread from the local marks (spec 5.17).
- */
+/** Whether a thread is snoozed now, from the local marks (spec 5.17). */
 export function isSnoozed(
   thread: ListThread,
   marks: LocalMarks,
   now: number,
 ): boolean {
-  const { summary } = thread
-  if (thread.place === "host") {
-    return summary.snoozedUntil != null && summary.snoozedUntil > now
-  }
-  return snoozeHolds(marks.snoozes[summary.id], now)
+  return snoozeHolds(marks.snoozes[thread.summary.id], now)
 }
 
 /** The ids of the threads that need you, from the visible threads. */

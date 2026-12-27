@@ -29,11 +29,11 @@ Before you add a test, write down the bug it catches. Use one sentence, in the w
 
 A Playwright test is slow, and the browser adds timing. Before you add one, score its value from 1 to 100. Under 60, do not add it.
 
-- 90 or more: the core promise of the app. A run starts, streams, takes a control (cancel, steer, approve or deny, retry), and survives a reload or a restart.
+- 90 or more: the core promise of the app. A thread starts, streams, takes a control (stop, a queued message, approve or deny, retry), and survives a reload or a restart.
 - 60 to 89: a critical flow that a lower level cannot prove, such as the phone approval or a production build that loads with no console error.
 - Under 60: a rule that a unit test can prove, a detail of one screen, a repeat of a desktop flow at another width, or a scan of every screen (axe, keyboard walk, no blue). These cost CI time and fail on runner timing or font rendering.
 
-The suite holds 33 tests (2026-12-15). Each one scored 60 or more.
+The suite holds 16 tests (2026-12-27). Each one scored 60 or more. The tests of the desktop app are apart, in `desktop/e2e/`.
 
 Do not add a browser test for:
 

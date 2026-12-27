@@ -31,7 +31,6 @@ import {
   type Choice,
 } from "@/components/settings-row"
 import { ShortcutSetting } from "@/components/shortcut-setting"
-import { ThreadDefaultsSetting } from "@/components/thread-defaults-setting"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
@@ -370,7 +369,6 @@ export function GeneralSection() {
       )}
       <SettingsGroup label="New threads" data-slot="new-threads">
         <RunsOnSetting />
-        {readsHost && <ThreadDefaultsSetting />}
       </SettingsGroup>
     </>
   )

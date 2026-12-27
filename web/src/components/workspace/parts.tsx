@@ -1,15 +1,14 @@
 // The parts that the Workspace screens and the section sidebar share
-// (desktop shell spec 5.12 and 5.13): the gate of the host API, the quota
-// and the column of a screen.
+// (desktop shell spec 5.12 and 5.13): the line of a host screen with no hub,
+// the quota and the column of a screen.
 import * as React from "react"
 
 import { usePlanUsageRead } from "@/api/limits"
 import { quotaOfLimits, type Quota } from "@/api/limits-view"
 import { useHubRefusedDevice } from "@/app/thread-list"
-import { PageHeader, PaneFrameContext } from "@/components/page"
+import { PaneFrameContext } from "@/components/page"
 import { useSettings } from "@/components/settings/use-settings"
 import { useMinute } from "@/hooks/use-minute"
-import { readsHost } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 /** The words of a screen whose hub refused this device (sign-in spec 5.11). */
@@ -32,32 +31,6 @@ export function PairHubLine({ className }: { className?: string }) {
       {removed ? HUB_REMOVED_LINE : "Pair a hub to see this."}
     </p>
   )
-}
-
-/** A whole screen that reads the host API, in the shell. */
-export function PairHub({ title }: { title: string }) {
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title={title} />
-      <PairHubLine className="px-6 py-5" />
-    </div>
-  )
-}
-
-/**
- * The host screen in the browser build, or `PairHub` in the shell. The
- * screen and its loader read nothing in the shell.
- */
-export function hostScreen<Props extends object>(
-  title: string,
-  Screen: (props: Props) => React.ReactNode,
-): (props: Props) => React.ReactNode {
-  function HostScreen(props: Props) {
-    if (!readsHost) return <PairHub title={title} />
-    return <Screen {...props} />
-  }
-  HostScreen.displayName = `HostScreen(${title})`
-  return HostScreen
 }
 
 /**

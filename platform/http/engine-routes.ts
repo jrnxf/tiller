@@ -11,7 +11,6 @@ import { wakeCheckOf } from "../reminders/check-wake"
 import { createLiveBuffer } from "../runs/live-buffer"
 import { createPullStates, pullReaderOf } from "../runs/pull-states"
 import { createSkillLists, type SkillLists } from "../runs/skills"
-import { enginePageReads } from "./engine-page-reads"
 import { agentRoutes } from "./routes/agents"
 import { controlRoutes } from "./routes/controls"
 import { credentialRoutes } from "./routes/credentials"
@@ -185,7 +184,6 @@ export function engineRoutes(options: EngineRouteOptions): ServerEngine {
         },
       }),
     ],
-    pageReads: enginePageReads({ db, registry }),
     host: hostThreads(deps),
     live: runLiveSource(events),
     checkWake: wakeCheckOf((id) => registry.getAgent(id)),
