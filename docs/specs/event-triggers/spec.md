@@ -435,6 +435,27 @@ Each state shows in the detail view and on the receipt. A state that ends shows 
 | `POST` and `PATCH /v1/automations` | They take an event trigger, and check its shape and the repository name |
 | `GET /v1/automations` and `/:id` | They give the words of the trigger, the states of section 5.11 and the time of the last read |
 
+The list of the frame, in the field `github`:
+
+```ts
+{
+  repository: string      // owner/name in lowercase, each one once
+  events: GitHubEventName[]
+  checks?: {              // only with check.failed
+    defaultBranch: boolean
+    branches: string[]
+    pullRequests: boolean
+  }
+}[]
+```
+
+- Each frame holds the whole list. The hub sends one after each `welcome`, also an empty one, and after a write only when the list of that runner changed.
+- The list says nothing about who can start a run or about a label. The door applies those.
+- The runner checks each entry. It skips one that is not valid and an event that it does not know, and logs that once for each line. The other entries hold. A value that is no list changes nothing. The line stays open in each case.
+- The runner holds the last list while the line is closed. An empty list, a leave of the hub and a pairing with another hub all mean that nothing is wanted. Before the first list, and after a line that stopped for good, the runner has no list: it reads nothing and forgets nothing.
+- A runner names `triggers.github` only when the loop of the reads runs in it. A runner that takes the frame and does not read must not name it.
+- `eventTrouble` on an automation of the API gives the first state of section 5.11 as `runner_too_old`. It is null with no known cause, and for a runner that never opened a line.
+
 A runner with no event trigger reads nothing and sends no report.
 
 ### 5.14 The screens

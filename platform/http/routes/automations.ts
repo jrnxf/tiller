@@ -25,6 +25,7 @@ import {
   gitHubReportSchema,
   type ModeOfProvider,
   REMINDER_TEXT_MAX,
+  RUNNER_FEATURES,
   sessionInfoSchema,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -66,6 +67,7 @@ import {
   type NewAutomation,
 } from "../../db/automations"
 import { readCopyRow } from "../../db/copy-reads"
+import { readRunnerFeatures } from "../../db/hub-line"
 import { HttpError, json, type Route, type RouteContext } from "../router"
 import { positiveInteger, readBody, uuidPattern } from "./runs"
 
@@ -142,9 +144,25 @@ function runAnswer(row: AutomationRunRow): AutomationRun {
   }
 }
 
+/**
+ * Why no GitHub event can start this automation (event triggers spec 5.11).
+ * A runner that never opened a line has told nothing yet, so it gives none.
+ */
+function eventTroubleOf(
+  { trigger, runner }: AutomationRecord,
+  features: ReadonlyMap<string, readonly string[]>,
+): string | null {
+  if (trigger.kind !== "event" || runner === null) return null
+  const known = features.get(runner)
+  return known === undefined || known.includes(RUNNER_FEATURES.triggersGithub)
+    ? null
+    : "runner_too_old"
+}
+
 function answerOf(
   record: AutomationRecord,
   lastRun: AutomationRunRow | undefined,
+  features: ReadonlyMap<string, readonly string[]>,
   now: Date,
 ): Automation {
   const { words, next } = describeTrigger(record.trigger, now)
@@ -157,6 +175,7 @@ function answerOf(
     createdAt: record.createdAt.getTime(),
     updatedAt: record.updatedAt.getTime(),
     deletedAt: record.deletedAt?.getTime() ?? null,
+    eventTrouble: eventTroubleOf(record, features),
     lastRun: lastRun === undefined ? null : runAnswer(lastRun),
   }
 }
@@ -169,8 +188,16 @@ async function answersOf(
     db,
     records.map((record) => record.id),
   )
+  const features = await readRunnerFeatures(
+    db,
+    records.flatMap(({ trigger, runner }) =>
+      trigger.kind === "event" && runner !== null ? [runner] : [],
+    ),
+  )
   const now = new Date()
-  return records.map((record) => answerOf(record, last.get(record.id), now))
+  return records.map((record) =>
+    answerOf(record, last.get(record.id), features, now),
+  )
 }
 
 async function answer(
