@@ -1,10 +1,13 @@
+import { repositoryLabel } from "@jrnxf/tiller/chat/client"
 import { useQuery } from "@tanstack/react-query"
+import { SquareDashedIcon } from "lucide-react"
 import * as React from "react"
 
 import { markHue, markLetters } from "@/api/mark-view"
 import { markPath, repositoryMarksQuery } from "@/api/queries"
 import { cn } from "@/lib/utils"
 
+import type { ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 import type { RepositoryMarksResponse } from "@platform/http/api-types"
 
 /**
@@ -110,5 +113,36 @@ export function RepoMark({
         />
       )}
     </span>
+  )
+}
+
+/**
+ * The mark of a place: the mark of its repository or folder, or a dashed
+ * square for a thread with no folder and no repository (no-folder threads spec
+ * 4.2). It keeps the 16px box of the repository mark.
+ */
+export function PlaceMark({
+  place,
+  className,
+}: {
+  place: ThreadPlace
+  className?: string
+}) {
+  const label = repositoryLabel(place)
+  if (label === null) {
+    return (
+      <SquareDashedIcon
+        aria-hidden
+        data-slot="no-project-mark"
+        className={cn("size-4 shrink-0 text-muted-foreground", className)}
+      />
+    )
+  }
+  return (
+    <RepoMark
+      label={label}
+      repository={place.repository}
+      className={className}
+    />
   )
 }

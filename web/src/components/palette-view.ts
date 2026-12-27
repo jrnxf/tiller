@@ -5,7 +5,7 @@
 // (thread protocol 5.22) gave so far.
 import {
   bandLabelOf,
-  repositoryLabel,
+  placeLabel,
   searchThreads,
   titleOf,
   wordsOf,
@@ -116,8 +116,8 @@ export type PaletteItem =
       value: string
       label: string
       thread: ListThread
-      /** The repository label of the place, or null with none. */
-      place: string | null
+      /** The name of the place (`placeLabel`). */
+      place: string
       hint: string | null
     }
   | {
@@ -128,8 +128,8 @@ export type PaletteItem =
       thread: ListThread
       /** The entry of the hit: the thread opens there. */
       seq: number
-      /** The repository label of the place, or null with none. */
-      place: string | null
+      /** The name of the place (`placeLabel`). */
+      place: string
       /** The title of the thread. */
       hint: string | null
     }
@@ -243,7 +243,7 @@ export function paletteGroups(input: {
   const threads: PaletteItem[] = found
     .slice(0, PALETTE_THREADS)
     .map((thread) => {
-      const place = repositoryLabel(thread.summary.place) ?? null
+      const place = placeLabel(thread.summary.place)
       return {
         kind: "thread",
         value: `thread:${thread.source}:${thread.summary.id}`,
@@ -300,7 +300,7 @@ export function paletteGroups(input: {
               label: hitLabel(hit.snippet, input.query),
               thread,
               seq: hit.seq,
-              place: repositoryLabel(thread.summary.place) ?? null,
+              place: placeLabel(thread.summary.place),
               hint: titleOf(thread.summary),
             } satisfies PaletteItem,
           ]

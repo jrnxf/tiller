@@ -12,7 +12,7 @@ The owner does not always want to work inside a project. A question, a quick scr
 The change is a success when all of these are true:
 
 1. The owner can start a thread with no folder from the new-thread page, and with one key.
-2. Such threads show in the sidebar as one group named "Chats".
+2. Such threads show in the sidebar as one group named "No project".
 3. The owner can open the folder of such a thread, and knows before a delete that its files go with it.
 4. The owner learns that a thread with no folder cannot start on a runner before the owner sends the first message, not after.
 
@@ -65,8 +65,8 @@ The owner picked each part in a mock review on 2026-12-26 (choice A in each of f
 
 ### 4.2 The sidebar (issue 02)
 
-- The group with the key `""` reads "Chats", with a chat mark in place of the letter mark. It keeps the drag order and the fold of today.
-- The palette reads "Chats" in place of "No folder" for such a thread.
+- The group with the key `""` reads "No project", with a dashed square in place of the letter mark, as T3 Code draws it. The owner changed it from "Chats" on 2026-12-26. It keeps the drag order and the fold of today.
+- The palette reads "No project" in place of "No folder" for such a thread.
 
 ### 4.3 The folder of a chat (issues 03 and 04)
 
@@ -95,14 +95,14 @@ Times are agent wall-clock estimates for the code, the checks and CI. They are n
 
 | Wave | Issues | Time |
 |---|---|---|
-| 1 | 01 start with no folder, 02 the "Chats" group (in parallel) | 35m |
+| 1 | 01 start with no folder, 02 the "No project" group (in parallel) | 35m |
 | 2 | 03 show folder, then 04 the file count on delete | 40m |
 | 3 | 05 the sandbox check | 30m |
 
 ## 7. Done when
 
 1. `⌥⌘N`, then a message and Enter, starts a thread whose `thread.start` place has no folder, in the real app on the Mac.
-2. That thread shows in the "Chats" group.
+2. That thread shows in the "No project" group.
 3. "Show folder" opens `homes/<thread>` in Finder, and the delete dialog names its file count.
 4. On a Linux runner with no `bwrap`, "No project" is off with its cause, and no thread starts.
 5. `bun preflight` and `bun run test:desktop` pass.
