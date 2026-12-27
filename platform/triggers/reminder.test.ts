@@ -189,6 +189,14 @@ test("a wake that starts no run ends with no word to the owner, or its note reac
   ])
 })
 
+test("a wake whose run started stays pending, and starts it again", async () => {
+  const row = await setWake(new Date(Date.now() + HOUR))
+  const { deps } = fire({ now: row.fireAt })
+  expect(await handleReminder(deps, { id: row.id })).toBe("fired")
+  expect(await handleReminder(deps, { id: row.id })).toBe("skipped")
+  expect(await runsOf(row.id)).toHaveLength(1)
+})
+
 test("a wake reminder that is due after the removal runs again each few minutes for ever", async () => {
   const row = await setWake(new Date(Date.now() + HOUR))
   const { deps, pushes } = fire({ now: row.fireAt })

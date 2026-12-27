@@ -69,14 +69,19 @@ test("a delivery with a bad signature reaches the receiver", async () => {
   const send = (agentId: string, key: string) =>
     receiveDelivery(
       {
-        webhookSecrets: { shop: "shop-secret", closed: "closed-secret" },
+        webhookSecrets: {
+          shop: "shop-secret",
+          plain: "plain-secret",
+          closed: "closed-secret",
+        },
         receiverOf: (name) =>
           name === "closed"
             ? undefined
             : {
                 signatureHeader: "x-signature-256",
                 deliveryIdHeader: "x-delivery-id",
-                eventHeader: "x-event",
+                // A route can have no header for the name of the event.
+                ...(name === "shop" ? { eventHeader: "x-event" } : {}),
                 receive: async (delivery) => {
                   taken.push(delivery)
                   return { kind: "ignored" }
@@ -107,6 +112,8 @@ test("a delivery with a bad signature reaches the receiver", async () => {
   expect(taken).toEqual([
     { deliveryId: "d-1", event: "pushed", body: { count: 2 }, receivedAt },
   ])
+  expect(await send("plain", "plain-secret")).toEqual({ kind: "ignored" })
+  expect(taken[1]?.event).toBeNull()
 })
 
 test("a delivery that the sender repeats starts a second run", async () => {

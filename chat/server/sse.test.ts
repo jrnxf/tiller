@@ -79,3 +79,17 @@ test("each way a stream closes turns the idle timeout back on", async () => {
   await failed.closed
   expect(failed.calls).toEqual([0, CLOSED_IDLE_SECONDS])
 })
+
+// Bug: a proxy drops a stream that is quiet for a minute.
+test("a quiet stream sends nothing", async () => {
+  const { body } = sseResponse(
+    new Request("http://service.test/events"),
+    { server: null, keepaliveMs: 1, onError: () => {} },
+    quiet,
+  )
+  const reader = body?.getReader()
+  await reader?.read()
+  const next = await reader?.read()
+  expect(new TextDecoder().decode(next?.value)).toBe(": keepalive\n\n")
+  await reader?.cancel()
+})
