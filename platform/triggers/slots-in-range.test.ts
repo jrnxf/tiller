@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { schedule } from "../define"
-import { slotsBetween } from "./schedule"
-import { matchSlot } from "./slots"
+import { matchSlot, slotsInRange } from "./slots"
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -16,19 +14,11 @@ function minuteByMinute(
   before: number,
 ) {
   const slots: { at: number; key: string }[] = []
-  for (
-    let at = Math.floor(from / MINUTE) * MINUTE + MINUTE;
-    at < before;
-    at += MINUTE
-  ) {
+  for (let at = from; at < before; at += MINUTE) {
     const match = matchSlot(cron, timeZone, new Date(at))
     if (match) slots.push({ at, key: match.key })
   }
   return slots
-}
-
-function trigger(cron: string, timeZone: string) {
-  return schedule({ cron, timeZone, catchUp: "1m" })
 }
 
 const crons = [
@@ -53,7 +43,7 @@ const cases: { zone: string; days: string[] }[] = [
   { zone: "UTC", days: ["2026-03-29"] },
 ]
 
-describe("slotsBetween equals the scan of every minute", () => {
+describe("slotsInRange equals the scan of every minute", () => {
   for (const { zone, days } of cases) {
     for (const day of days) {
       test(`${zone} around ${day}`, () => {
@@ -61,7 +51,7 @@ describe("slotsBetween equals the scan of every minute", () => {
         for (const cron of crons) {
           const from = middle - 2 * DAY
           const before = middle + 3 * DAY
-          expect(slotsBetween(trigger(cron, zone), from, before)).toEqual(
+          expect(slotsInRange(cron, zone, from, before)).toEqual(
             minuteByMinute(cron, zone, from, before),
           )
         }
@@ -74,32 +64,28 @@ describe("slotsBetween equals the scan of every minute", () => {
     const from = Date.parse("2026-10-25T00:45:00Z")
     const before = Date.parse("2026-10-25T03:00:00Z")
     for (const cron of ["30 2 * * *", "* 2 * * *"]) {
-      const found = slotsBetween(trigger(cron, "Europe/Berlin"), from, before)
+      const found = slotsInRange(cron, "Europe/Berlin", from, before)
       expect(found).toEqual(minuteByMinute(cron, "Europe/Berlin", from, before))
     }
   })
 
   test("a range that ends at the change minute of a spring change, and an empty range", () => {
     const at = Date.parse("2026-06-10T00:00:00Z")
-    expect(slotsBetween(trigger("* * * * *", "UTC"), at, at)).toEqual([])
+    expect(slotsInRange("* * * * *", "UTC", at, at)).toEqual([])
 
     const change = Date.parse("2026-03-29T01:00:00Z")
     for (const before of [change - MINUTE, change, change + MINUTE]) {
       const from = change - 3 * 60 * MINUTE
-      expect(
-        slotsBetween(trigger("30 2 * * *", "Europe/Berlin"), from, before),
-      ).toEqual(minuteByMinute("30 2 * * *", "Europe/Berlin", from, before))
+      expect(slotsInRange("30 2 * * *", "Europe/Berlin", from, before)).toEqual(
+        minuteByMinute("30 2 * * *", "Europe/Berlin", from, before),
+      )
     }
   })
 
   test("every minute over 30 days gives every slot", () => {
     const before = Date.parse("2026-06-30T00:00:00Z")
     const from = before - 30 * DAY
-    const slots = slotsBetween(
-      trigger("* * * * *", "Europe/Berlin"),
-      from,
-      before,
-    )
-    expect(slots).toHaveLength(30 * 1440 - 1)
+    const slots = slotsInRange("* * * * *", "Europe/Berlin", from, before)
+    expect(slots).toHaveLength(30 * 1440)
   })
 })
