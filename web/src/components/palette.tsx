@@ -28,7 +28,7 @@ import {
   type PaletteItem,
   type PaletteLogSearch,
 } from "@/components/palette-view"
-import { RepoMark } from "@/components/repo-mark"
+import { PlaceMark } from "@/components/repo-mark"
 import { Command, CommandDialog } from "@/components/ui/command"
 import { Skeleton } from "@/components/ui/skeleton"
 import { isPhoneNow } from "@/hooks/use-media-query"
@@ -156,12 +156,7 @@ function ItemBody({ item }: { item: PaletteItem }) {
       hint = keyLabel(keyRow(item.goTo.key).chord)
     }
   } else if (item.kind === "thread" || item.kind === "hit") {
-    lead = (
-      <RepoMark
-        label={item.place ?? "No folder"}
-        repository={item.thread.summary.place.repository}
-      />
-    )
+    lead = <PlaceMark place={item.thread.summary.place} />
   } else {
     lead = <BotIcon aria-hidden />
   }

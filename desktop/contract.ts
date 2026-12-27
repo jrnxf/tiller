@@ -370,6 +370,7 @@ export type ShellApi = {
  */
 export const MENU_COMMANDS = [
   "new-thread",
+  "new-thread-no-folder",
   "settings",
   "sidebar",
   "full-list",

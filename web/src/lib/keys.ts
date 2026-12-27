@@ -68,6 +68,15 @@ export const keyTable = [
     places: ["anywhere"],
     browserOnly: true,
   },
+  // A thread with no folder (no-folder threads spec 4.1). Codex and T3
+  // Code have a chat with no project too, and T3 Code puts it on ⌥⌘N.
+  {
+    id: "new-thread-no-folder",
+    chord: { key: "n", mod: true, alt: true },
+    action: "New thread with no project",
+    places: ["anywhere"],
+    menu: "new-thread-no-folder",
+  },
   {
     id: "settings",
     chord: { key: ",", mod: true },

@@ -987,6 +987,11 @@ declare module "@tanstack/history" {
     /** The new thread page puts the focus in its form (routes/new-thread). */
     startFocus?: boolean
     /**
+     * The new thread page opens with "No project" picked (no-folder threads
+     * spec 4.1).
+     */
+    noFolder?: boolean
+    /**
      * The entry that the thread page opens at: the `seq` of a hit of the
      * log search of the palette (thread protocol 5.22), and a key of the
      * pick, so a second hit of the open thread jumps again.
