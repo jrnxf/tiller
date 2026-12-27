@@ -1,6 +1,23 @@
 # The Automations page
 
-Status: planned.
+Status: built in PR 1092. Changed from the plan:
+
+- The routes came first, on the branch `t3/automations-routes`: `/automations`, `/automations/$id`, `/automations/new` and `/automations/$id/edit`. Issue 14 fills the detail view. The two form routes hold a placeholder until issue 15 fills them. The page hands the form a text and what was read of it in the route state (`web/src/api/automation-form-start.ts`), not in the URL.
+- The phone has the field on top, and the preview and the receipt under it, as item 9 says. The mock had a bar at the bottom and a sheet.
+- A row shows the words of the service ("At 9:00 AM, Monday through Friday"), as the receipt does. The mock had "Every weekday at 9:00 AM". The zone shows only when it is not the zone of the device.
+- The icon of a row says its kind: a clock or a bell. The mock had an icon for each task, and the record holds none.
+- The grid holds three suggestions and "Customize a blank one". "See all" opens the whole list in its place. A suggestion that the owner made already goes to the end. The rows of issue 18 go into `web/src/api/automation-suggestions.ts`, which holds the four of the mock now.
+- An automation from a suggestion gets the name of the suggestion, so the grid knows it again.
+- A row says "Starting" and then "Working" while its run is open, as the history of the detail view does, so the owner sees that "Run now" worked. The mock had no such state. An ended row says "Ended".
+- "Run now" is off while a run is open or waits. A reminder says "Send now". In the receipt of a new automation, Resume is the filled button while it is paused. In a row, Resume stays an outline button, so the list has no filled one.
+- The page and the detail view share the acts (`web/src/api/automation-acts.ts`), and this branch holds the commits of issue 14 for that.
+- A phone row has the menu too, and the state goes over its age. The mock's phone rows had no menu.
+- Delete asks nothing. A toast has Undo for 8s, as a delete can come back for 30 days.
+- A new automation takes the Mac, the provider, the model and the repository that the owner used last (`web/src/api/automation-defaults.ts`). They stay from the first read of a sentence on, so a thread that works does not change what Enter saves. A thread in a worktree gives its main checkout.
+- With a provider that reads no sentence, a "New automation" button takes the place of the field.
+- While the hub does not answer, the list stays, one line says so, and the buttons are off.
+- The page loads with its own chunk, because the field brings the words of the schedules (`cronstrue`). Its skeleton loads with the shell.
+- No migration, and no new browser test. The cold load test and the shell tests got the path.
 
 Wave 4. Spec: [automations](../spec.md), section 5.15.
 
