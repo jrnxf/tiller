@@ -16,8 +16,8 @@ function noteBlock(note: string, at: Date): string {
   // UTC, to the second.
   const written = at.toISOString().replace(/\.\d{3}Z$/, "Z")
   // A note cannot close the block early and write text outside it, in any
-  // case of the tag name.
-  const body = note.replace(/<\/(automation-note)/gi, "<\\/$1")
+  // case of the tag name and with any space in it.
+  const body = note.replace(/<(?=\s*\/\s*automation-note)/gi, "<\\")
   return [
     `<automation-note written-at="${written}">`,
     body,

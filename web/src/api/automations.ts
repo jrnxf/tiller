@@ -25,6 +25,9 @@ import { hubBase } from "./protocol-source"
 const PATH = "/v1/automations"
 
 const NO_HUB = "This Mac has no hub."
+/** What a screen says in a shell with no hub. */
+export const NEEDS_HUB =
+  "Automations need a hub. The hub keeps the clock while this Mac sleeps."
 
 const hub = createClient(async (path, init) => {
   const base = await hubBase()
@@ -72,6 +75,13 @@ export const automationSettingsQuery = queryOptions({
     automationSettingsSchema.parse(await hub.get(`${PATH}/settings`, signal)),
 })
 
+/** The Macs that the hub knows: the name of each, and whether it is online. */
+export const automationRunnersQuery = queryOptions({
+  queryKey: keys.automationRunners,
+  queryFn: async ({ signal }) =>
+    hubRunnerListSchema.parse(await hub.get("/v1/runners", signal)).runners,
+})
+
 const one = (id: string) => `${PATH}/${encodeURIComponent(id)}`
 
 /**
@@ -106,12 +116,11 @@ export const automationRunsQuery = (id: string) =>
       state.status === "error" ? AWAY_POLL_MS : POLL_MS,
   })
 
-/** The Macs that the hub knows, for the name of each. */
-export const automationRunnersQuery = queryOptions({
-  queryKey: keys.automationRunners,
-  queryFn: async ({ signal }) =>
-    hubRunnerListSchema.parse(await hub.get("/v1/runners", signal)).runners,
-})
+export async function makeAutomation(
+  body: AutomationCreate,
+): Promise<Automation> {
+  return automationSchema.parse(await hub.post(PATH, body))
+}
 
 export type AutomationAct =
   | "pause"
@@ -137,12 +146,6 @@ export async function actOnAutomation(
         ? await hub.delete(`${one(id)}/note`)
         : await hub.post(`${one(id)}/${act}`),
   )
-}
-
-export async function createAutomation(
-  body: AutomationCreate,
-): Promise<Automation> {
-  return automationSchema.parse(await hub.post(PATH, body))
 }
 
 export async function changeAutomation(

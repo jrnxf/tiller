@@ -502,8 +502,8 @@ export async function readCommandMessage(
 }
 
 /**
- * The entries of a turn that say how it ended (`foldTurn`), and what it asked
- * the owner, in order.
+ * The entries of a turn that say how it ended (`foldTurn`), what it asked the
+ * owner, and which notes it left for the next run, in order.
  */
 export async function readTurnFacts(
   tx: Orm,
@@ -521,6 +521,7 @@ export async function readTurnFacts(
           inArray(threadEntries.type, [
             "approval",
             "approval.update",
+            "automation.note",
             "automation.quiet",
             "question",
             "question.update",

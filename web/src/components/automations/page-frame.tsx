@@ -13,6 +13,7 @@ import {
   ROW,
   TILE,
 } from "./page-layout"
+import { ownZone } from "@/api/receipt-view"
 import { PageHeader } from "@/components/page"
 import { PhoneHeader } from "@/components/thread/thread-phone"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -22,7 +23,6 @@ import { cn } from "@/lib/utils"
 
 /** "Fri, Dec 25, 10:18 AM, New York time": the clock that the times follow. */
 function clockWords(now: number): string {
-  const { timeZone } = Intl.DateTimeFormat().resolvedOptions()
   const time = new Date(now).toLocaleString([], {
     weekday: "short",
     month: "short",
@@ -30,7 +30,7 @@ function clockWords(now: number): string {
     hour: "numeric",
     minute: "2-digit",
   })
-  return `${time}, ${zoneWords(timeZone)}`
+  return `${time}, ${zoneWords(ownZone())}`
 }
 
 export function AutomationsFrame({

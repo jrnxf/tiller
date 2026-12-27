@@ -15,6 +15,7 @@ import { AgentLine, ThreadLink } from "./detail-parts"
 import {
   atStart,
   limitWords,
+  lowerFirst,
   nextChips,
   noteSize,
   todayWords,
@@ -131,9 +132,6 @@ export function Sentence({ facts }: { facts: DetailFacts }) {
 
 const SENTENCE =
   "text-ui leading-5 text-pretty wrap-break-word text-muted-foreground"
-
-const lowerFirst = (text: string) =>
-  `${text.slice(0, 1).toLowerCase()}${text.slice(1)}`
 
 /** The next three times, or why there is none. */
 export function NextTimes({

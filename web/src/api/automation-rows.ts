@@ -1,7 +1,7 @@
 // The list of the Automations page as plain data (automations spec 5.15):
 // the order of the rows, and what each one says of its state.
 import { openRun, waitingRun } from "./automation-view"
-import { ageWords, nextTimes, whenWords, zoneOf } from "./receipt-view"
+import { ageWords, nextTimes, ownZone, whenWords, zoneOf } from "./receipt-view"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
 
@@ -48,7 +48,7 @@ function stateOf(automation: Automation, now: number): RowState {
 export function rowOf(
   automation: Automation,
   now: number,
-  deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+  deviceZone = ownZone(),
 ): AutomationRow {
   const run = automation.lastRun
   const state = stateOf(automation, now)

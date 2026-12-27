@@ -64,7 +64,7 @@ export function usePageActs(
     const restore = () =>
       write(id, "restore").catch((error: unknown) => {
         toast.add({
-          title: `Could not bring back ${name}`,
+          title: "It did not come back",
           description: wordsOf(error),
           timeout: UNDO_MS,
         })
@@ -94,8 +94,7 @@ export function usePageActs(
           if (what === "delete") {
             onDeleted(id)
             const shown = toast.add({
-              title: "Deleted",
-              description: name,
+              title: `Deleted “${name}”`,
               timeout: UNDO_MS,
               actionProps: {
                 children: "Undo",

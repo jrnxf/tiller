@@ -8,6 +8,7 @@ import {
   type AutomationList,
   type Command,
   type Draft,
+  isAutomationFrom,
   type MessageFrom,
   PROTOCOL_VERSION,
 } from "@jrnxf/tiller/chat/protocol"
@@ -206,7 +207,11 @@ async function nextTurn(
 ) {
   const before = s.runner.caller(thread)?.turn
   const receipt = await s.runner.command({
-    id: crypto.randomUUID(),
+    // The hub sends a run with its own id.
+    id:
+      from !== undefined && isAutomationFrom(from)
+        ? from.run
+        : crypto.randomUUID(),
     thread,
     type: "message.send",
     draft: draft(timeZone),
@@ -229,8 +234,9 @@ async function call(
   thread: string,
   name: string,
   args: Record<string, unknown> = {},
+  server = "automations",
 ): Promise<Answer> {
-  const response = await fetch(`${s.server.url}/mcp/automations`, {
+  const response = await fetch(`${s.server.url}/mcp/${server}`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -524,4 +530,73 @@ test("a reminder that a stopped turn made has no receipt", async () => {
   await answer
   await waitFor(() => receipts(s, thread).length === 1, "the receipt")
   expect(await s.automations()).toHaveLength(1)
+})
+
+// Bug: the tool cuts a long note and says that it saved it, so the next run
+// reads half a list as the whole one. The limit counts bytes: a note of 2,500
+// characters can have 5,000.
+test("a note of 5,000 bytes is cut with no error", async () => {
+  const s = await setup()
+  const thread = await startThread(s)
+  const from = {
+    kind: "automation" as const,
+    automation: crypto.randomUUID(),
+    name: "Read the new issues",
+    run: crypto.randomUUID(),
+  }
+  const notes = () =>
+    (s.runner.log(thread) ?? []).flatMap(({ turn, event }) =>
+      event.type === "automation.note" ? [{ turn, event }] : [],
+    )
+  await nextTurn(s, thread, { from })
+  const long = await call(s, thread, "note", { text: "é".repeat(2500) }, "run")
+  expect(long.error).toContain("5,000 bytes, and the limit is 4,096 bytes")
+  expect(notes()).toEqual([])
+
+  const text = "é".repeat(2048)
+  expect((await call(s, thread, "note", { text }, "run")).error).toBeNull()
+  expect(notes()).toEqual([
+    {
+      turn: s.runner.caller(thread)?.turn,
+      event: { type: "automation.note", automation: from.automation, text },
+    },
+  ])
+})
+
+// Bug: the hub reads a note only up to the end of the run. The tool saves one
+// in a turn that a background task or a retry of the owner starts later, and
+// tells the agent that the next run gets it.
+test("a note from after the end of its run is lost with no error", async () => {
+  const s = await setup()
+  const thread = await startThread(s)
+  const driver = s.drivers.get(thread)
+  const note = (text: string) => call(s, thread, "note", { text }, "run")
+  const end = async () => {
+    await driver?.held()
+    driver?.release()
+    await waitFor(() => s.runner.caller(thread) === null, "the turn ends")
+  }
+  await nextTurn(s, thread, {
+    from: {
+      kind: "automation",
+      automation: crypto.randomUUID(),
+      name: "Read the new issues",
+      run: crypto.randomUUID(),
+    },
+  })
+  expect((await note("PR 12 waits.")).error).toBeNull()
+  await end()
+
+  expect(await driver?.task()).toBeString()
+  expect((await note("PR 12 is merged.")).error).toContain("The run ended")
+  await end()
+
+  const retry = await s.runner.command({
+    id: crypto.randomUUID(),
+    thread,
+    type: "turn.retry",
+  })
+  expect(retry.state).toBe("accepted")
+  await waitFor(() => s.runner.caller(thread) !== null, "the retry runs")
+  expect((await note("PR 12 is merged.")).error).toContain("The run ended")
 })

@@ -110,6 +110,9 @@ function Body({
   // The automation whose receipt shows, and each one of this visit.
   const [created, setCreated] = React.useState<string | null>(null)
   const [fresh, setFresh] = React.useState<ReadonlySet<string>>(new Set())
+  // A Mac that goes offline can leave one whose agent reads no sentence. The
+  // text of the owner and the receipt stay then.
+  const [holds, setHolds] = React.useState(false)
   const shown = automations.find(({ id }) => id === created)
 
   const openForm = (start?: AutomationFormStart) =>
@@ -132,7 +135,7 @@ function Body({
   return (
     <div ref={scroll} className={PAGE_SCROLL}>
       <div className={PAGE_COLUMN}>
-        {made.reads ? (
+        {made.reads || holds || shown !== undefined ? (
           <SentenceField
             ref={field}
             made={made}
@@ -152,6 +155,7 @@ function Body({
                 />
               )
             }
+            onHolds={setHolds}
             onText={() => setCreated(null)}
             onCreated={({ id }, next) => {
               setCreated(next ? null : id)

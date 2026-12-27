@@ -200,6 +200,20 @@ async function readsOf(
   second: string | undefined,
   extra: number,
 ): Promise<string[]> {
+  // The form that makes or changes an automation (automations spec 5.15):
+  // the limits and the defaults, the run places, and the one that it changes.
+  if (first === "automations" && (second === "new" || extra === 1)) {
+    if (second === "new" ? extra > 0 : !uuidPattern.test(second ?? "")) {
+      return []
+    }
+    return [
+      "/v1/automations/settings",
+      "/v1/runners",
+      ...(second === "new"
+        ? []
+        : [`/v1/automations/${encodeURIComponent(second ?? "")}`]),
+    ]
+  }
   if (extra > 0) return []
   // The new thread page, at / and at /threads/new (the phone): the schedule
   // and the newest runs of each agent of a chip (chipAgents of

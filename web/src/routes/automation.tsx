@@ -34,6 +34,7 @@ import {
   waitingRun,
   type HistoryRow,
 } from "@/api/automation-view"
+import { NEEDS_HUB } from "@/api/automations"
 import {
   ageWords,
   dateOf,
@@ -121,8 +122,7 @@ export function AutomationScreen({ id }: { id: string }) {
 }
 
 const NO_DETAIL = {
-  no_hub:
-    "Automations need a hub. The hub keeps the clock while this Mac sleeps.",
+  no_hub: NEEDS_HUB,
   missing:
     "No automation has this id, or it was deleted more than 30 days ago.",
   error: "The hub does not answer. This page tries again.",

@@ -15,7 +15,7 @@ import {
 import { useQuery, type QueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
-import { hubRunnersQuery } from "./access"
+import { automationRunnersQuery } from "./automations"
 import { useAppSettings } from "./new-thread-ports"
 import {
   hasProtocolSource,
@@ -60,20 +60,41 @@ function lastPlace(newest: readonly ThreadSummary[]): ThreadPlace | undefined {
 const lastFirst = (threads: readonly ThreadSummary[]) =>
   threads.toSorted((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
 
-/** In a window with a runner of its own: the desktop app. */
-export function defaultsOfRunner({
-  runner,
-  providers,
-  threads,
-  settings,
-}: {
-  runner: string | null
-  providers: readonly ProviderInfo[]
-  threads: readonly ThreadSummary[]
-  settings: AppSettings
-}): NewAutomationDefaults {
+/**
+ * The Mac of a new automation: this one, and in a browser the one of the last
+ * thread. A Mac that is away reads no sentence, so one that is online goes
+ * first.
+ */
+function pickRunner(
+  own: string | null,
+  runners: readonly HubRunner[] | undefined,
+  newest: readonly ThreadSummary[],
+): string | null {
+  const paired = runners?.filter(({ removed }) => !removed)
+  // Until the hub names its Macs, this one is good.
+  if (own !== null && (paired?.some(({ id }) => id === own) ?? true)) return own
+  if (paired === undefined) return null
+  const online = paired.filter(({ open }) => open)
+  const from = online.length > 0 ? online : paired
+  const used = newest.find((one) => from.some(({ id }) => id === one.runner))
+  return (
+    used?.runner ??
+    from.toSorted((a, b) => b.heardAt - a.heardAt)[0]?.id ??
+    null
+  )
+}
+
+type ModelPick = Pick<DraftDefaults, "provider" | "model" | "effort"> & {
+  reads: boolean
+}
+
+/** The model on this Mac, whose runner names its providers. */
+function pickOfProviders(
+  providers: readonly ProviderInfo[],
+  own: readonly ThreadSummary[],
+  settings: AppSettings,
+): ModelPick | null {
   const ready = providers.filter((one) => one.ready)
-  const own = lastFirst(threads).filter((one) => one.runner === runner)
   const readers = ready.filter(readsSentences)
   // The one that the owner used last, of those that read a sentence.
   const used = own.find((one) => readers.some(({ id }) => id === one.provider))
@@ -82,11 +103,7 @@ export function defaultsOfRunner({
     readers[0] ??
     ready[0] ??
     providers[0]
-  const place = lastPlace(own)
-  const reads = provider === undefined || readsSentences(provider)
-  if (runner === null || provider === undefined) {
-    return { defaults: null, source: "runner", noMac: false, reads }
-  }
+  if (provider === undefined) return null
   const model = lastModel(settings, provider)
   const effort = newThreadModelPick(
     provider,
@@ -94,62 +111,73 @@ export function defaultsOfRunner({
     model === null ? undefined : settings.lastEfforts[provider.id],
   ).effort?.value
   return {
+    provider: provider.id,
+    model: model ?? provider.defaultModel,
+    ...(Boolean(effort) && { effort }),
+    reads: readsSentences(provider),
+  }
+}
+
+/** The model on another Mac, of which only its threads are known. */
+function pickOfThreads(own: readonly ThreadSummary[]): ModelPick {
+  const last = own.find((one) => isReader(one.provider)) ?? own[0]
+  const provider = last?.provider ?? "claude"
+  // "" is the default model of the provider.
+  return { provider, model: last?.model ?? "", reads: isReader(provider) }
+}
+
+/** The page and the form both take their defaults from here. */
+export function newAutomationDefaults({
+  own,
+  runners,
+  providers,
+  threads,
+  settings,
+}: {
+  /** The runner of this Mac, or null in a browser. */
+  own: string | null
+  /** The Macs of the hub. Undefined until it names them. */
+  runners: readonly HubRunner[] | undefined
+  /** What the runner of this Mac named, or null when it did not. */
+  providers: readonly ProviderInfo[] | null
+  threads: readonly ThreadSummary[]
+  settings: AppSettings
+}): NewAutomationDefaults {
+  const newest = lastFirst(threads)
+  const runner = pickRunner(own, runners, newest)
+  const source = runner !== null && runner === own ? "runner" : "hub"
+  if (runner === null) {
+    return {
+      defaults: null,
+      source,
+      noMac: runners !== undefined,
+      reads: true,
+    }
+  }
+  const used = newest.filter((one) => one.runner === runner)
+  const { reads, ...model } =
+    (runner === own && providers !== null
+      ? pickOfProviders(providers, used, settings)
+      : null) ?? pickOfThreads(used)
+  const place = lastPlace(used)
+  return {
     defaults: {
       runner,
-      runnerName: "This Mac",
-      provider: provider.id,
-      model: model ?? provider.defaultModel,
-      ...(Boolean(effort) && { effort }),
+      runnerName:
+        runner === own
+          ? "This Mac"
+          : (runners?.find(({ id }) => id === runner)?.name ?? "Another Mac"),
+      ...model,
       ...(place !== undefined && { place }),
     },
-    source: "runner",
+    source,
     noMac: false,
     reads,
   }
 }
 
-/** In a browser: a Mac that is paired with the hub. */
-export function defaultsOfHub(
-  /** Undefined until the hub names them. */
-  runners: readonly HubRunner[] | undefined,
-  threads: readonly ThreadSummary[],
-): NewAutomationDefaults {
-  const paired = (runners ?? []).filter(({ removed }) => !removed)
-  const newest = lastFirst(threads)
-  const used = newest.find((one) =>
-    paired.some(({ id }) => id === one.runner),
-  )?.runner
-  const runner =
-    paired.find(({ id }) => id === used) ??
-    paired.toSorted(
-      (a, b) => Number(b.open) - Number(a.open) || b.heardAt - a.heardAt,
-    )[0]
-  if (runner === undefined) {
-    return {
-      defaults: null,
-      source: "hub",
-      noMac: runners !== undefined,
-      reads: true,
-    }
-  }
-  const own = newest.filter((one) => one.runner === runner.id)
-  const last = own.find((one) => isReader(one.provider)) ?? own[0]
-  const provider = last?.provider ?? "claude"
-  const place = lastPlace(own)
-  return {
-    defaults: {
-      runner: runner.id,
-      runnerName: runner.name,
-      provider,
-      // "" is the default model of the provider.
-      model: last?.model ?? "",
-      ...(place !== undefined && { place }),
-    },
-    source: "hub",
-    noMac: false,
-    reads: isReader(provider),
-  }
-}
+/** The page and the form follow which Mac is online. */
+export const RUNNERS_POLL_MS = 15_000
 
 const SLOW_MS = 3000
 
@@ -160,12 +188,13 @@ const SLOW_MS = 3000
 export async function loadNewAutomationDefaults(
   client: QueryClient,
 ): Promise<void> {
+  // This Mac goes first, so its own window does not wait for the hub.
   const reads = hasProtocolSource()
     ? [
         client.ensureQueryData(protocolInfoQuery),
         client.ensureQueryData(protocolProvidersQuery),
       ]
-    : [client.ensureQueryData(hubRunnersQuery)]
+    : [client.ensureQueryData(automationRunnersQuery)]
   await Promise.race([
     Promise.allSettled(reads),
     new Promise((resolve) => setTimeout(resolve, SLOW_MS)),
@@ -178,33 +207,35 @@ export function useNewAutomationDefaults(): NewAutomationDefaults & {
   /** The name of a Mac, for the owner: "This Mac". */
   runnerName: (id: string | null) => string
 } {
-  const own = hasProtocolSource()
-  const { data: info } = useQuery({ ...protocolInfoQuery, enabled: own })
-  const { data: providers } = useQuery({
-    ...protocolProvidersQuery,
-    enabled: own,
-  })
-  const { data: hub } = useQuery({
-    ...hubRunnersQuery,
-    enabled: !own,
-    refetchInterval: false,
+  const here = hasProtocolSource()
+  const info = useQuery({ ...protocolInfoQuery, enabled: here })
+  const providers = useQuery({ ...protocolProvidersQuery, enabled: here })
+  const { data: runners } = useQuery({
+    ...automationRunnersQuery,
+    refetchInterval: RUNNERS_POLL_MS,
   })
   const settings = useAppSettings()
-  const { all, loaded: settled } = useThreadListSnapshot()
-  const made = React.useMemo(() => {
-    const threads = all.map(({ summary }) => summary)
-    return own
-      ? defaultsOfRunner({
-          runner: info?.id ?? null,
-          providers: providers ?? [],
-          threads,
-          settings,
-        })
-      : defaultsOfHub(hub?.runners, threads)
-  }, [own, info, providers, hub, all, settings])
+  const { all, loaded } = useThreadListSnapshot()
+  const own = info.data?.id ?? null
+  const known = providers.data ?? null
+  // The runner of this Mac can be down. Then what the hub knows is enough.
+  const waits =
+    here && (info.isPending || (own !== null && providers.isPending))
+  const made = React.useMemo((): NewAutomationDefaults => {
+    if (waits) {
+      return { defaults: null, source: "runner", noMac: false, reads: true }
+    }
+    return newAutomationDefaults({
+      own,
+      runners,
+      providers: known,
+      threads: all.map(({ summary }) => summary),
+      settings,
+    })
+  }, [waits, own, runners, known, all, settings])
   const runnerName = (id: string | null) =>
-    own && id !== null && id === info?.id
+    id !== null && id === own
       ? "This Mac"
-      : (hub?.runners.find((one) => one.id === id)?.name ?? "Another Mac")
-  return { ...made, settled, runnerName }
+      : (runners?.find((one) => one.id === id)?.name ?? "Another Mac")
+  return { ...made, settled: loaded, runnerName }
 }

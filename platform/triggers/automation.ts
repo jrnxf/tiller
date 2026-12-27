@@ -365,7 +365,9 @@ function fire(
     const acted = await act(
       tx,
       {
-        automation,
+        // The check of the last run can end it, and store its note for this
+        // one.
+        automation: (await lockAutomationIn(tx, automation.id)) ?? automation,
         run: due.run,
         dueAt: newest.at,
         by: due.by,

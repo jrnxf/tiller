@@ -105,17 +105,23 @@ export function nextChips(
 
 // --- The limits and the note --------------------------------------------------
 
+/** "The rule" to "the rule", for words inside a sentence. */
+export const lowerFirst = (text: string) =>
+  `${text.slice(0, 1).toLowerCase()}${text.slice(1)}`
+
+/** "At most once an hour", from the shortest time between two runs. */
+export function gapWords({ limits: { minGapMs } }: Limits): string {
+  return minGapMs === HOUR
+    ? "At most once an hour"
+    : `At most once every ${formatDuration(minGapMs / 1000)}`
+}
+
 /** "At most once an hour, 24 a day", from the limits of the owner. */
 export function limitWords(
   { dailyCap }: Pick<Automation, "dailyCap">,
   { limits }: AutomationSettings,
 ): string {
-  const { minGapMs } = limits
-  const gap =
-    minGapMs === HOUR
-      ? "once an hour"
-      : `once every ${formatDuration(minGapMs / 1000)}`
-  return `At most ${gap}, ${capOf({ dailyCap }, { limits })} a day`
+  return `${gapWords({ limits })}, ${capOf({ dailyCap }, { limits })} a day`
 }
 
 type Limits = Pick<AutomationSettings, "limits">

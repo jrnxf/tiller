@@ -8,7 +8,7 @@ import {
   actOnAutomation,
   actProblem,
   changeAutomation,
-  createAutomation,
+  makeAutomation,
   putAutomation,
   type AutomationAct,
 } from "./automations"
@@ -27,7 +27,7 @@ export type AutomationActs = {
   create: (body: AutomationCreate) => Promise<Automation>
   /** Does an act. It rejects with the words for the owner. */
   act: (id: string, act: AutomationAct) => Promise<void>
-  change: (id: string, patch: AutomationPatch) => Promise<void>
+  change: (id: string, patch: AutomationPatch) => Promise<Automation>
 }
 
 export function useAutomationActs(): AutomationActs {
@@ -50,16 +50,14 @@ export function useAutomationActs(): AutomationActs {
       }
     }
     return {
-      create: (body) => write(() => createAutomation(body)),
+      create: (body) => write(() => makeAutomation(body)),
       act: async (id, act) => {
         await write(
           () => actOnAutomation(id, act),
           act === "restore" ? restoreProblem : actProblem,
         )
       },
-      change: async (id, patch) => {
-        await write(() => changeAutomation(id, patch))
-      },
+      change: (id, patch) => write(() => changeAutomation(id, patch)),
     }
   }, [client])
 }

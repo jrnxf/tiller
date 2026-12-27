@@ -54,6 +54,7 @@ export function SentenceField({
   made,
   limits,
   receipt,
+  onHolds,
   onText,
   onCreated,
   openForm,
@@ -63,6 +64,8 @@ export function SentenceField({
   limits: AutomationLimits | null
   /** The receipt of the automation that was just made, or null. */
   receipt: React.ReactNode
+  /** Whether the field holds a text now. The page keeps it while it does. */
+  onHolds: (holds: boolean) => void
   /** The owner starts the next sentence. */
   onText: () => void
   /** `next`: the owner typed the next sentence during the save. */
@@ -74,6 +77,8 @@ export function SentenceField({
   // of a text stays from its read on, so Enter saves what the preview shows.
   const [held, setHeld] = React.useState<NewAutomationDefaults | null>(null)
   const { defaults, source, noMac } = held ?? made
+  // Before the threads came, the form picks better ones.
+  const shown = held !== null || made.settled ? defaults : null
   const id = React.useId()
   const box = React.useRef<HTMLTextAreaElement>(null)
   const [text, setText] = React.useState("")
@@ -132,10 +137,12 @@ export function SentenceField({
         throw error
       }
     },
-    openForm: (said, draft) => openForm({ text: said, draft, field: null }),
+    openForm: (said, draft) =>
+      openForm({ text: said, draft, field: null, defaults: shown }),
     created: (automation, clear) => {
       if (clear) {
         setText("")
+        onHolds(false)
         setSuggested(null)
         setHeld(null)
         box.current?.focus()
@@ -149,6 +156,7 @@ export function SentenceField({
 
   const change = (next: string, from = suggested) => {
     setText(next)
+    onHolds(next !== "")
     // The hook reads no text again that differs only in its spaces.
     if (next.trim() !== text.trim()) setHeld(null)
     setSuggested(from !== null && isFromSuggestion(next, from) ? from : null)
@@ -255,7 +263,12 @@ export function SentenceField({
         className="mt-0.5"
         field={field}
         onChange={(at) =>
-          openForm({ text: text.trim(), draft: field.draft, field: at })
+          openForm({
+            text: text.trim(),
+            draft: field.draft,
+            field: at,
+            defaults: shown,
+          })
         }
       />
       {receipt !== null && <div className="mt-0.5">{receipt}</div>}
