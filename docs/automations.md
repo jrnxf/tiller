@@ -45,7 +45,7 @@ Each automation reads one repository. What was there before you made the automat
 - **It is late by up to one read:** 60s, or more above 20 repositories. Near the GitHub limit, tiller reads every 5m.
 - **It shares one limit.** GitHub gives your sign-in 5,000 points an hour, for tiller and for each other use of `gh`. One page of a read costs 1 point. tiller sets its pace so that one page for each repository costs at most 1,250 an hour, a quarter of the limit.
 - **It reads only what your `gh` sign-in can read.** You get one push when `gh` is signed out or cannot read a repository.
-- **The time of the last read can be 5m old.** The runner reads more often than it reports, when nothing is new.
+- **The time of the last read can be 5m old.** The page of an automation shows it above the runs, as "GitHub read 1m ago". The runner reads more often than it reports, when nothing is new.
 
 ## Update each machine
 
