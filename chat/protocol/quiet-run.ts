@@ -68,6 +68,7 @@ function step(run: QuietRun, event: Entry["event"]): QuietRun {
     // An ask with an answer counts too: the owner was in the run.
     case "approval":
     case "question":
+    case "secret.request":
     case "run.cancel":
     // A message into the turn that runs.
     case "steer":

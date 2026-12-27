@@ -42,6 +42,11 @@ test("a failed run that called quiet shows as quiet", () => {
       ],
       false,
     ],
+    [
+      "asked for a secret",
+      [start, ["t1", { type: "secret.request", id: "s1" }], quiet, done],
+      false,
+    ],
     ["stopped", [start, quiet, ["t1", { type: "run.cancel" }], done], false],
     [
       "the owner wrote in it",
