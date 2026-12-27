@@ -38,7 +38,7 @@ import type {
   EventTrigger,
 } from "@jrnxf/tiller/chat/protocol"
 
-import type { AutomationLimits } from "../automations/limits"
+import type { AutomationLimits } from "../../shared/automations/limits"
 
 let postgres: TestPostgres
 let db: Db

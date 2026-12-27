@@ -5,7 +5,7 @@
 // each answer of the service.
 import { modeName, repositoryLabel } from "@jrnxf/tiller/chat/client"
 import { zoneWords, type AutomationTrigger } from "@jrnxf/tiller/chat/protocol"
-import { describeTrigger, ruleWords } from "@platform/automations/trigger"
+import { describeTrigger, ruleWords } from "@shared/automations/trigger"
 
 import { lowerFirst } from "./automation-view"
 import { eventWords } from "./event-parts"

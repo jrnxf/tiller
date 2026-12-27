@@ -167,7 +167,7 @@ test("a line of an agent keeps its words around a code span", () => {
 })
 
 // The bug: the limit of the day looks free after midnight, but the service
-// counts the 24h before the next event (platform/triggers/automation.ts).
+// counts the 24h before the next event (shared/automations/limits.ts).
 test("the runs of an event automation before midnight still count", () => {
   const automation = {
     dailyCap: 24,

@@ -3,12 +3,7 @@
 import { zoneWords } from "@jrnxf/tiller/chat/protocol"
 import cronstrue from "cronstrue"
 
-import {
-  distinctSlots,
-  nextSlots,
-  slotsInRange,
-  type LocalSlot,
-} from "../triggers/slots"
+import { distinctSlots, nextSlots, slotsInRange, type LocalSlot } from "./slots"
 
 import type {
   AutomationTrigger,

@@ -28,25 +28,21 @@ import {
   sessionInfoSchema,
 } from "@jrnxf/tiller/chat/protocol"
 
-import { publishAutomationChange } from "../../automations/changes"
-import { takeEvents } from "../../automations/door"
 import {
   eventTroubleOf,
   gitHubPush,
   type RunnerFacts,
-} from "../../automations/github-states"
-import { AutomationError } from "../../automations/limits"
+} from "../../../shared/automations/github-states"
+import { AutomationError } from "../../../shared/automations/limits"
 import {
   checkAutomationMode,
   checkKnownMode,
   ownerModeOf,
-} from "../../automations/modes"
-import { describeTrigger } from "../../automations/trigger"
-import {
-  type GitHubPushClaim,
-  readGitHubStates,
-  storeGitHubStates,
-} from "../../db/automation-events"
+} from "../../../shared/automations/modes"
+import { describeTrigger } from "../../../shared/automations/trigger"
+import { publishAutomationChange } from "../../automations/changes"
+import { takeEvents } from "../../automations/door"
+import { readGitHubStates, storeGitHubStates } from "../../db/automation-events"
 import {
   lastAutomationRuns,
   pageAutomationRuns,
@@ -71,7 +67,6 @@ import {
   pauseAutomation,
   restoreAutomation,
   resumeAutomation,
-  type AutomationRecord,
   type AutomationWriteOptions,
   type NewAutomation,
 } from "../../db/automations"
@@ -82,6 +77,8 @@ import { HttpError, json, type Route, type RouteContext } from "../router"
 
 import type { z } from "zod"
 
+import type { GitHubPushClaim } from "../../../shared/automations/github-states"
+import type { AutomationRecord } from "../../../shared/automations/record"
 import type { Db } from "../../db/pool"
 import type { LineServer } from "../../hub/line"
 import type { NotificationChannel } from "../../notify/channel"

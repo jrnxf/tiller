@@ -10,6 +10,15 @@
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 
+import { CATCH_UP_MS } from "../../shared/automations/late"
+import { missedPush } from "../../shared/automations/push"
+import {
+  isCatchUp,
+  isOver,
+  isTooOld,
+  MISSED_WORDS,
+  missedReason,
+} from "../../shared/automations/waiting-events"
 import {
   readWaitingEventsIn,
   setEventsRunIn,
@@ -20,13 +29,10 @@ import {
   addPassedEventsIn,
   eventWordsOf,
   readOpenRunIn,
-  type AutomationPassReason,
 } from "../db/automation-runs"
 import {
-  CATCH_UP_MS,
   inWork,
   isCapped,
-  missedPush,
   settleCommand,
   startRun,
   withLastTry,
@@ -35,13 +41,11 @@ import {
   type Work,
 } from "../triggers/automation"
 
-import type { AutomationRecord } from "../db/automations"
-import type { AutomationLimits } from "./limits"
-import type { Tracked } from "./track"
-
-// A runner reads each repository at least every 5m. An event that it reports
-// later than this happened while it was away.
-const AWAY_AFTER_MS = 10 * 60_000
+import type { AutomationLimits } from "../../shared/automations/limits"
+import type {
+  AutomationPassReason,
+  RunState,
+} from "../../shared/automations/run"
 
 const eventsPayload = z.object({ id: z.uuid() })
 
@@ -54,19 +58,6 @@ export async function handleAutomationEvents(
   await withLastTry(deps, id, (limits, act) =>
     inWork(deps, id, (work) => settle(work, limits, act, deps.log)),
   )
-}
-
-/** How long after an event the runner told of it. */
-const toldAfter = ({ at, reportedAt }: TakenEvent) =>
-  reportedAt.getTime() - at.getTime()
-
-/** True when the owner paused or changed the automation since the claim. */
-function isOver(
-  { trigger, state, eventsSince }: AutomationRecord,
-  { reportedAt }: TakenEvent,
-): boolean {
-  if (trigger.kind !== "event" || state !== "active") return true
-  return eventsSince !== null && reportedAt < eventsSince
 }
 
 /** Settles the events that wait. True when the history changed. */
@@ -95,13 +86,11 @@ async function settle(
 
   const open = await readOpenRunIn(tx, id)
   const state = open === null ? "ended" : await settleCommand(work, open)
-  const isOld = ({ at }: TakenEvent) =>
-    now.getTime() - at.getTime() >= CATCH_UP_MS
-  const old = kept.filter(isOld)
+  const old = kept.filter((event) => isTooOld(event, now))
   // They waited behind a run that this settle found to be over.
   const isOverNow = open !== null && state === "ended"
   await miss(work, old, isOverNow ? "works" : state, skip)
-  const fresh = kept.filter((event) => !isOld(event))
+  const fresh = kept.filter((event) => !isTooOld(event, now))
 
   const [first] = fresh
   if (first === undefined) {
@@ -136,9 +125,7 @@ async function settle(
         readAt: new Date(Math.max(...reported)),
         words: eventWordsOf(fresh) ?? "",
       },
-      catchUp:
-        fresh.length > 1 &&
-        fresh.some((event) => toldAfter(event) >= AWAY_AFTER_MS),
+      catchUp: isCatchUp(fresh),
     },
     act,
     log,
@@ -149,26 +136,6 @@ async function settle(
   return true
 }
 
-/** Why events waited for more than 12h, in a sentence for the owner. */
-const MISSED_WORDS = {
-  runner_away: "The Mac was away.",
-  waits_on_you: "The last run waits on you.",
-  still_working: "The last run still works.",
-  hub_away: "The hub was away.",
-} satisfies Partial<Record<AutomationPassReason, string>>
-
-function missedReason(
-  event: TakenEvent,
-  state: Tracked["state"],
-  upSince: Date | undefined,
-): keyof typeof MISSED_WORDS | "changed" {
-  if (toldAfter(event) >= CATCH_UP_MS || state === "held") return "runner_away"
-  if (state === "waits") return "waits_on_you"
-  if (state === "works") return "still_working"
-  // With no run and a hub that was up, a deleted automation held the event.
-  return upSince !== undefined && upSince > event.at ? "hub_away" : "changed"
-}
-
 /**
  * Moves events that are too old to missed rows, with one push for them all.
  * Events that get too old one after the other, behind one long run, join one
@@ -177,7 +144,7 @@ function missedReason(
 async function miss(
   { tx, automation, effects, upSince }: Work,
   old: readonly TakenEvent[],
-  state: Tracked["state"],
+  state: RunState,
   skip: (reason: AutomationPassReason, events: TakenEvent[]) => unknown,
 ): Promise<void> {
   const reasonOf = (event: TakenEvent) => missedReason(event, state, upSince)

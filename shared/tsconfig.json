@@ -1,0 +1,10 @@
+{
+  // No DOM: the runner and the service read this code too.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["bun"]
+  },
+  "files": [],
+  "include": ["./**/*"]
+}

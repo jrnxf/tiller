@@ -26,8 +26,8 @@ import {
   checkRunRule,
   dueAfter,
   type AutomationLimits,
-} from "@platform/automations/limits"
-import { describeTrigger, ruleWords } from "@platform/automations/trigger"
+} from "@shared/automations/limits"
+import { describeTrigger, ruleWords } from "@shared/automations/trigger"
 
 /** What an automation takes where the sentence names nothing. */
 export type DraftDefaults = {
