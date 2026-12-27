@@ -1,5 +1,5 @@
 // The due times and the words of an automation trigger (automations spec
-// 5.2 and 5.3). The time math is that of `slots.ts`.
+// 5.2 and 5.3, event triggers spec 5.1). An event trigger has no due time. The time math is that of `slots.ts`.
 import { zoneWords } from "@jrnxf/tiller/chat/protocol"
 import cronstrue from "cronstrue"
 
@@ -10,7 +10,11 @@ import {
   type LocalSlot,
 } from "../triggers/slots"
 
-import type { AutomationTrigger, OnceRule } from "@jrnxf/tiller/chat/protocol"
+import type {
+  AutomationTrigger,
+  EventTrigger,
+  OnceRule,
+} from "@jrnxf/tiller/chat/protocol"
 
 const DAY = 86_400_000
 
@@ -40,6 +44,7 @@ export function nextDueTimes(
   after: Date,
   count: number,
 ): LocalSlot[] {
+  if (trigger.kind === "event") return []
   const { rule } = trigger
   if (rule.type === "cron") {
     return nextSlots(rule.cron, rule.timeZone, after.getTime(), count)
@@ -57,6 +62,7 @@ export function dueTimesUntil(
   from: Date,
   to: Date,
 ): LocalSlot[] {
+  if (trigger.kind === "event") return []
   const { rule } = trigger
   if (rule.type === "cron") {
     const { cron, timeZone } = rule
@@ -73,8 +79,30 @@ const onceFormat = new Intl.DateTimeFormat("en-US", {
   timeStyle: "short",
 })
 
-/** The rule in words, with no zone: "At 9:00 AM, Monday through Friday". */
-export function ruleWords({ rule }: AutomationTrigger): string {
+/** "When a pull request opens in owner/name". */
+function eventWords({ event, filter }: EventTrigger): string {
+  const { repository } = filter
+  switch (event) {
+    case "pull_request.opened":
+      return `When a pull request opens in ${repository}`
+    case "issue.opened":
+      return `When an issue opens in ${repository}`
+    case "label.added":
+      return `When the label ${filter.label} is added in ${repository}`
+    case "check.failed":
+      return filter.pullRequests
+        ? `When a check fails on a pull request of ${repository}`
+        : `When a check fails on ${filter.branch ?? "the default branch"} of ${repository}`
+  }
+}
+
+/**
+ * The trigger in words, with no zone: "At 9:00 AM, Monday through Friday",
+ * or "When a pull request opens in owner/name".
+ */
+export function ruleWords(trigger: AutomationTrigger): string {
+  if (trigger.kind === "event") return eventWords(trigger)
+  const { rule } = trigger
   if (rule.type === "cron") {
     return cronstrue.toString(rule.cron, { trimHoursLeadingZero: true })
   }
@@ -87,14 +115,17 @@ export function ruleWords({ rule }: AutomationTrigger): string {
 
 /**
  * What the owner reads about a trigger: the rule in words with its zone, and
- * the next three due times after `now`.
+ * the next three due times after `now`. An event has no zone and no times.
  */
 export function describeTrigger(
   trigger: AutomationTrigger,
   now: Date,
 ): { words: string; next: LocalSlot[] } {
   return {
-    words: `${ruleWords(trigger)}, ${zoneWords(trigger.rule.timeZone)}`,
+    words:
+      trigger.kind === "event"
+        ? ruleWords(trigger)
+        : `${ruleWords(trigger)}, ${zoneWords(trigger.rule.timeZone)}`,
     next: nextDueTimes(trigger, now, 3),
   }
 }

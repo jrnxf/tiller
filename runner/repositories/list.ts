@@ -8,10 +8,10 @@
 // command path that sets one. Each path is compared at its real path, so a
 // `..`, a link or a case change of the name cannot reach a folder outside a
 // mark.
+import { formatRepository } from "@jrnxf/tiller/chat/protocol"
 import { existsSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 
-import { formatRepository } from "../github/client"
 import { originOf } from "../github/git"
 import { readSetup, type SetupFile } from "../worktrees/setup"
 import {

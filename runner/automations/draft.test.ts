@@ -1,3 +1,7 @@
+import {
+  NO_SUCH_EVENT_LINE,
+  withEventRepository,
+} from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
 import { makeAutomationReader } from "./draft"
@@ -174,4 +178,94 @@ test("the text beside a cron rule keeps its meaning", async () => {
     state: "none",
     reason: "no_reader",
   })
+})
+
+/** The answer of a model that read only an event, and more fields over it. */
+const eventAnswer = (fields: Record<string, unknown>) => ({
+  kind: "run",
+  name: "Review it",
+  prompt: "Review it",
+  guesses: [],
+  unread: [],
+  ...fields,
+})
+
+const readEvent = (text: string, fields: Record<string, unknown>) =>
+  makeAutomationReader({
+    ask: () => async () => eventAnswer(fields),
+    repositories: () => [web],
+  }).read({ ...request, text })
+
+// The bug: tiller has no trigger for a merge, and the automation starts on
+// each opened pull request in its place.
+test("a sentence about a merged pull request makes a trigger for an opened one", async () => {
+  for (const event of ["other", "pull_request.merged"]) {
+    expect(
+      await readEvent("when a pull request merges in example/web, review it", {
+        event,
+        eventRepository: "example/web",
+      }),
+    ).toMatchObject({ state: "none", message: NO_SUCH_EVENT_LINE })
+  }
+})
+
+// The bug, from a real read: a model takes "someone" for anyone, and a person
+// with no write access starts an agent on the Mac.
+test("a sentence that names no stranger lets one start a run", async () => {
+  const read = (text: string) =>
+    readEvent(text, { event: "issue.opened", anyone: true })
+  const some = await read("when someone opens an issue, answer it")
+  expect(some).toMatchObject({
+    draft: { fields: { event: { event: "issue.opened" } } },
+  })
+  expect(some).not.toHaveProperty("draft.fields.event.filter.from")
+  expect(await read("when anyone opens an issue, answer it")).toHaveProperty(
+    "draft.fields.event.filter.from",
+    "anyone",
+  )
+})
+
+// The bug: the automation waits for a repository, a label or a branch that
+// the owner did not name, so it never starts and no line says why.
+test("an event watches a name that the model made up", async () => {
+  // The owner named no repository: the place of the screen fills it.
+  const open = await readEvent("tell me when main goes red", {
+    kind: "reminder",
+    event: "check.failed",
+  })
+  expect(open).not.toHaveProperty("draft.fields.trigger")
+  expect(withEventRepository(open, "Example/Web")).toMatchObject({
+    draft: {
+      fields: {
+        trigger: {
+          event: "check.failed",
+          filter: { repository: "example/web" },
+        },
+      },
+    },
+  })
+
+  // One that is not on this Mac counts only in the words of the owner.
+  const text = "when an issue gets the label help wanted in octo/shop, fix it"
+  const label = { event: "label.added", eventRepository: "octo/shop" }
+  expect(
+    await readEvent(text, { ...label, label: "help wanted" }),
+  ).toMatchObject({
+    draft: {
+      fields: {
+        trigger: { filter: { repository: "octo/shop", label: "help wanted" } },
+      },
+      unread: [],
+    },
+  })
+  for (const made of [
+    { ...label, label: "bug" },
+    { ...label, label: "help wanted", eventRepository: "octo/store" },
+    { ...label, label: null },
+  ]) {
+    const answer = await readEvent(text, made)
+    expect(answer).toMatchObject({ draft: { unread: [{ field: "trigger" }] } })
+    expect(answer).not.toHaveProperty("draft.fields.trigger")
+    expect(answer).not.toHaveProperty("draft.fields.event")
+  }
 })

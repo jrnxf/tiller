@@ -3,6 +3,7 @@
 // lock of the automation row, so the claim of a due time, the next job and
 // the command of the run are written together or not at all.
 
+import { gitHubEventsWords, type Refusal } from "@jrnxf/tiller/chat/protocol"
 import {
   and,
   desc,
@@ -17,7 +18,17 @@ import {
 } from "drizzle-orm"
 import { randomUUID } from "node:crypto"
 
-import { addJob, removeJob, syncAskJobsIn } from "./automation-jobs"
+import {
+  readRunEventsIn,
+  setEventsRunIn,
+  type TakenEvent,
+} from "./automation-events"
+import {
+  addJob,
+  removeJob,
+  syncAskJobsIn,
+  syncEventsJobIn,
+} from "./automation-jobs"
 import {
   AUTOMATION_TASK,
   syncJob,
@@ -35,8 +46,6 @@ import {
   mailboxCommands,
 } from "./schema"
 
-import type { Refusal } from "@jrnxf/tiller/chat/protocol"
-
 /** Why a due time started no run. The words of each one are in the UI. */
 export type AutomationPassReason =
   /** Skipped: the last run of this automation still works. */
@@ -47,7 +56,12 @@ export type AutomationPassReason =
   | "waits_for_runner"
   /** Skipped: the runs of the day reached the limit. */
   | "daily_cap"
-  /** Missed: the runner was offline. */
+  /** Skipped: the owner paused or changed it while the events waited. */
+  | "changed"
+  /**
+   * Missed: the runner was offline. Events that waited too long for a run
+   * are missed with the reason of that run.
+   */
   | "runner_away"
   /** Missed: the service did not run, or its fire failed on each try. */
   | "hub_away"
@@ -276,6 +290,38 @@ export async function repairAutomationJobs(db: Db): Promise<void> {
       await syncAskJobsIn(tx, id, { deleted, now: new Date() })
     })
   }
+  await repairEventJobs(db)
+}
+
+/** Makes a job for each automation whose events wait with none that can run. */
+async function repairEventJobs(db: Db): Promise<void> {
+  const stuck = await run(
+    db.orm
+      .select({ id: automations.id })
+      .from(automations)
+      .where(
+        and(
+          isNull(automations.deletedAt),
+          sql`EXISTS (
+            SELECT 1 FROM automation_events AS waiting
+            WHERE waiting.automation_id = ${automations.id}
+              AND waiting.state = 'waits'
+          )`,
+          sql`NOT EXISTS (
+            SELECT 1 FROM graphile_worker.jobs AS job
+            WHERE job.key = 'automation-events:' || ${automations.id}
+              AND job.attempts < job.max_attempts
+          )`,
+        ),
+      ),
+  )
+  for (const { id } of stuck) {
+    await inTransaction(db, async (client) => {
+      const tx = ormOf(client)
+      await lockAutomationIn(tx, id)
+      await syncEventsJobIn(tx, id, new Date())
+    })
+  }
 }
 
 /** The due times after `since` of the runs that count for the daily cap. */
@@ -346,6 +392,10 @@ export async function claimRunIn(
     by: AutomationRunBy
     dueAt: Date
     slotKey: string | null
+    /** Only for a run of events. */
+    events?: number
+    eventWords?: string | null
+    catchUp?: boolean
   },
 ): Promise<boolean> {
   const rows = await run(
@@ -541,11 +591,91 @@ export type Passed = {
   detail?: string
 }
 
-function shares(row: AutomationRunRow, passed: Passed): boolean {
+/** `events`: the row counts events, not due times. */
+function shares(
+  row: AutomationRunRow,
+  passed: Pick<Passed, "by" | "outcome" | "reason">,
+  events = false,
+): boolean {
   return (
     row.by === passed.by &&
     row.outcome === passed.outcome &&
-    row.reason === passed.reason
+    row.reason === passed.reason &&
+    (row.events !== null) === events
+  )
+}
+
+/** The events of a row in words, as its column holds them. */
+export function eventWordsOf(events: readonly TakenEvent[]): string | null {
+  return detailOf(gitHubEventsWords(events.map(({ event }) => event)))
+}
+
+/**
+ * Adds events that started no run, as one row with the time of the first and
+ * the last one. They join the row beside them that has the same outcome and
+ * reason. Gives the time of the last event of that row before they joined, or
+ * null for a new row.
+ */
+export async function addPassedEventsIn(
+  tx: Orm,
+  passed: Pick<Passed, "automationId" | "outcome" | "reason" | "detail">,
+  events: readonly TakenEvent[],
+): Promise<Date | null> {
+  const [first] = events
+  const last = events.at(-1)
+  if (first === undefined || last === undefined) return null
+  const { automationId, outcome, reason, detail } = passed
+  const by: AutomationRunBy = "trigger"
+  const beside = await readBesideIn(tx, { automationId, dueAt: last.at })
+  const joined = beside.find((row) =>
+    shares(row, { by, outcome, reason }, true),
+  )
+  const to = { run: joined?.id ?? randomUUID(), state: outcome }
+  if (joined === undefined) {
+    await run(
+      tx.insert(automationRuns).values({
+        id: to.run,
+        automationId,
+        by,
+        slotKey: first.key,
+        dueAt: first.at,
+        dueTo: events.length > 1 ? last.at : null,
+        count: events.length,
+        outcome,
+        reason,
+        detail: detailOf(detail),
+        events: events.length,
+        eventWords: eventWordsOf(events),
+      }),
+    )
+  }
+  await setEventsRunIn(tx, automationId, events, to)
+  if (joined === undefined) return null
+  await countEventsIn(tx, joined, detail)
+  return joined.dueTo ?? joined.dueAt
+}
+
+/** Counts the events of a row again after more of them joined it. */
+async function countEventsIn(
+  tx: Orm,
+  row: AutomationRunRow,
+  detail: string | undefined,
+): Promise<void> {
+  const events = await readRunEventsIn(tx, row.id)
+  const first = events[0]?.at ?? row.dueAt
+  const last = events.at(-1)?.at ?? row.dueAt
+  await run(
+    tx
+      .update(automationRuns)
+      .set({
+        dueAt: first,
+        dueTo: events.length > 1 ? last : null,
+        count: events.length,
+        detail: detailOf(detail),
+        events: events.length,
+        eventWords: eventWordsOf(events),
+      })
+      .where(eq(automationRuns.id, row.id)),
   )
 }
 
@@ -605,8 +735,8 @@ export async function addPassedIn(
 
 /**
  * Takes back the command of a run that waits for its runner, and makes the
- * run a missed due time. It joins the missed row beside it. False when the
- * hub has sent the command, so it cannot come back.
+ * run a missed due time, or missed events. It joins the missed row beside it.
+ * False when the hub has sent the command, so it cannot come back.
  */
 export async function takeBackRunIn(
   tx: Orm,
@@ -620,6 +750,21 @@ export async function takeBackRunIn(
   })
   if (move.kind === "refused") return false
   await removeCommandsIn(tx, row.id)
+  if (row.events !== null) {
+    const events = await readRunEventsIn(tx, row.id)
+    await run(tx.delete(automationRuns).where(eq(automationRuns.id, row.id)))
+    await addPassedEventsIn(
+      tx,
+      {
+        automationId: row.automationId,
+        outcome: "missed",
+        reason: "runner_away",
+        detail,
+      },
+      events,
+    )
+    return true
+  }
   const missed: Passed = {
     automationId: row.automationId,
     by: row.by as AutomationRunBy,
@@ -666,10 +811,10 @@ export async function takeBackRunIn(
   return true
 }
 
-/** The rows just before and just after a row, by due time. */
+/** The rows just before and just after a row or a time, by due time. */
 async function readBesideIn(
   tx: Orm,
-  row: AutomationRunRow,
+  row: { automationId: string; dueAt: Date; id?: string },
 ): Promise<AutomationRunRow[]> {
   const side = (before: boolean) =>
     run(
@@ -679,7 +824,7 @@ async function readBesideIn(
         .where(
           and(
             eq(automationRuns.automationId, row.automationId),
-            ne(automationRuns.id, row.id),
+            row.id === undefined ? undefined : ne(automationRuns.id, row.id),
             before
               ? lte(automationRuns.dueAt, row.dueAt)
               : gt(automationRuns.dueAt, row.dueAt),

@@ -58,6 +58,8 @@ import {
   makeCodexDriver,
 } from "./drivers/codex/driver"
 import { makeFakeDriver, type FakeTurn } from "./drivers/fake"
+import { startEventLoop } from "./events/loop"
+import { makeTriggerList } from "./events/triggers"
 import { makeGithubClient } from "./github/client"
 import { makeAutomationApi } from "./hub/automations"
 import { openRunnerHubLine, type HubLine } from "./hub/line"
@@ -510,6 +512,10 @@ async function main() {
   )
   const name = await runnerName()
   let line: HubLine | null = null
+  const github = makeGithubClient()
+  // The line opens after the core. A tool call needs a turn, so it comes
+  // later still.
+  const automations = makeAutomationApi({ hub: () => line?.target() ?? null })
   const core: Runner = startRunner({
     folder,
     secrets,
@@ -521,10 +527,8 @@ async function main() {
     },
     onDeleted: (thread) => registry.revoke(thread),
     // The watch runs `gh` with the PATH of the login shell, read above.
-    github: makeGithubClient(),
-    // The line opens after the core. A tool call needs a turn, so it comes
-    // later still.
-    automations: makeAutomationApi({ hub: () => line?.target() ?? null }),
+    github,
+    automations,
     // The owner's drafts run Claude Code with the owner's sign-in, as a
     // thread does. A fake runner of a test drafts nothing.
     ...(script === null
@@ -542,7 +546,8 @@ async function main() {
   })
   tools.bind(core)
   // The line to the hub (hub copy issue 04). The socket serves its pairing.
-  const hub = openRunnerHubLine({ folder, core, name })
+  const triggers = makeTriggerList()
+  const hub = openRunnerHubLine({ folder, core, name, triggers })
   line = hub
   let server: RunnerServer
   try {
@@ -552,9 +557,20 @@ async function main() {
     await core.stop()
     throw error
   }
+  // Before the line: its first list starts the reads.
+  const events = startEventLoop({
+    triggers,
+    github,
+    signIn: () => core.github(),
+    checkSignIn: () => core.checkGithub(),
+    store: core.events,
+    report: automations.report,
+  })
   hub.start()
   const served = server
   const stop = async () => {
+    // First, as the loop writes to the store of the core.
+    events.stop()
     await hub.stop()
     await served.stop()
   }

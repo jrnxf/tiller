@@ -8,6 +8,7 @@ import {
   automationDraftAnswerSchema,
   isWiderMode,
   noDraft,
+  NO_EVENT_REPOSITORY_LINE,
   rankedModesOf,
   readsSentences,
   zoneWords,
@@ -23,11 +24,7 @@ import {
   dueAfter,
 } from "@platform/automations/limits"
 import { ownerModeOf } from "@platform/automations/modes"
-import {
-  describeTrigger,
-  dueTimesUntil,
-  ruleWords,
-} from "@platform/automations/trigger"
+import { describeTrigger, dueTimesUntil } from "@platform/automations/trigger"
 import { useQuery } from "@tanstack/react-query"
 import { CalendarClockIcon, PencilIcon } from "lucide-react"
 import * as React from "react"
@@ -41,7 +38,7 @@ import {
   ReceiptButton,
 } from "./receipt-parts"
 import { automationSettingsQuery } from "@/api/automations"
-import { nextTimes } from "@/api/receipt-view"
+import { nextTimes, ownZone } from "@/api/receipt-view"
 import {
   DAY_PICKS,
   daysLabel,
@@ -90,11 +87,10 @@ function dateIn(at: number, timeZone: string): string {
 }
 
 const scheduleOf = (trigger: AutomationTrigger) => ({
-  parts: partsOf(trigger),
+  // No control shows an event yet: the card shows its words.
+  parts: trigger.kind === "time" ? partsOf(trigger) : null,
   trigger,
 })
-
-const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
 const hourLabel = (hour: number) =>
   new Date(2026, 0, 5, hour).toLocaleTimeString([], {
@@ -130,7 +126,7 @@ export function ReceiptEditor({
   // The trigger stays as it is until a control or a sentence gives another
   // one: the controls can write the same days in another form.
   const [{ parts, trigger }, setSchedule] = React.useState<{
-    parts: ScheduleParts
+    parts: ScheduleParts | null
     trigger: AutomationTrigger | null
   }>(() => scheduleOf(base.trigger))
   const [result, setResult] = React.useState(base.result)
@@ -202,7 +198,16 @@ export function ReceiptEditor({
         await readSentence(
           runner === ownRunner ? "runner" : "hub",
           // A time with no zone keeps the zone of the automation.
-          { runner, provider, timeZone: parts.timeZone },
+          // An event with no repository keeps the one of the trigger.
+          {
+            runner,
+            provider,
+            timeZone: parts?.timeZone ?? ownZone(),
+            place:
+              base.trigger.kind === "event"
+                ? { repository: base.trigger.filter.repository }
+                : (base.place ?? undefined),
+          },
           said,
           signal,
         ),
@@ -252,7 +257,7 @@ export function ReceiptEditor({
   }, [])
   const ids = React.useId()
   const most =
-    trigger === null || !run || trigger.rule.type === "once"
+    trigger?.kind !== "time" || !run || trigger.rule.type === "once"
       ? 0
       : runsADay(trigger, now)
   const cap = base.dailyCap
@@ -374,13 +379,15 @@ export function ReceiptEditor({
                 </p>
               ))}
             </div>
-            <Controls
-              parts={parts}
-              base={base.trigger}
-              now={now}
-              hidden={reading}
-              onChange={pickParts}
-            />
+            {parts !== null && (
+              <Controls
+                parts={parts}
+                base={base.trigger}
+                now={now}
+                hidden={reading}
+                onChange={pickParts}
+              />
+            )}
             {reading && <ReadingSkeleton text={text} />}
           </div>
           {run && (
@@ -467,7 +474,7 @@ function overBase(
 ): AutomationDraftAnswer {
   if (answer.state !== "read") return answer
   const { guesses, unread } = answer.draft
-  const { trigger } = answer.draft.fields
+  const { trigger, event } = answer.draft.fields
   // A reminder has no result to put in a place.
   const result = base.kind === "run" ? answer.draft.fields.result : undefined
   const counts = (field: string | undefined) =>
@@ -477,7 +484,11 @@ function overBase(
   if (trigger === undefined && result === undefined) {
     // Such as the mistake in a pasted cron rule.
     const problem = unread.find((part) => part.problem !== undefined)?.problem
-    return noDraft("failed", problem ?? "No time was read. Use the controls.")
+    const none =
+      event === undefined
+        ? "No time was read. Use the controls."
+        : NO_EVENT_REPOSITORY_LINE
+    return noDraft("failed", problem ?? none)
   }
   return automationDraftAnswerSchema.parse({
     state: "read",
@@ -521,13 +532,12 @@ function Summary({
   trigger: AutomationTrigger
   now: number
 }) {
-  const { timeZone } = trigger.rule
-  const times = describeTrigger(trigger, new Date(now)).next.map(({ at }) => at)
+  const { words, next: slots } = describeTrigger(trigger, new Date(now))
+  const times = slots.map(({ at }) => at)
+  const timeZone = trigger.kind === "time" ? trigger.rule.timeZone : ownZone()
   return (
     <>
-      <p className="text-sm leading-5 font-medium text-pretty">
-        {ruleWords(trigger)}, {zoneWords(timeZone)}
-      </p>
+      <p className="text-sm leading-5 font-medium text-pretty">{words}</p>
       {times.length > 0 && (
         <ol
           aria-label={times.length === 1 ? "Next time" : "Next times"}
@@ -604,8 +614,9 @@ function Controls({
   hidden: boolean
   onChange: (parts: ScheduleParts) => void
 }) {
-  const device = deviceZone()
-  const zones = [...new Set([parts.timeZone, base.rule.timeZone, device])]
+  const device = ownZone()
+  const old = base.kind === "time" ? [base.rule.timeZone] : []
+  const zones = [...new Set([parts.timeZone, ...old, device])]
   const repeats =
     parts.repeat === "custom"
       ? [...REPEATS, { value: "custom" as const, label: "A cron rule" }]

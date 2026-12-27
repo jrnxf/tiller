@@ -1,5 +1,7 @@
 import {
   commitShaSchema,
+  formatRepository,
+  parseRepository,
   type Command,
   type PullRequestCheck,
   type Receipt,
@@ -7,9 +9,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 
 import {
-  formatRepository,
   GithubError,
-  parseRepository,
   type FoundPullRequest,
   type GithubClient,
   type PullRequestRead,
@@ -19,7 +19,8 @@ import { promptName } from "../tools/references"
 // The watch of pull requests (tools for threads spec 5.9). One loop in the
 // runner, for every thread:
 //
-// - It checks the GitHub sign-in of `gh` at start and every 10m.
+// - It checks the GitHub sign-in of `gh` at start and every 10m. A sign-in
+//   that held is gone only after a second check, 30s later.
 // - It reads each linked pull request that is open, one `gh api graphql`
 //   query each: every 30s while a check runs or a window shows the thread,
 //   else every 5m. The read that finds a merge or a close is the last one.
@@ -69,7 +70,7 @@ export type WatchPace = {
   slow: number
   /** The sign-in check. */
   signIn: number
-  /** The next sign-in check after one that `gh` did not answer in time. */
+  /** The next sign-in check after one that gave no answer, or a doubt. */
   signInRetry: number
   /** How often the loop looks for work that is due. */
   tick: number
@@ -137,6 +138,8 @@ export type Watch = {
   github(): GithubSignIn | undefined
   /** Resolves when the first sign-in check ends. */
   checked: Promise<void>
+  /** Checks the sign-in now: a call outside the watch found it gone. */
+  checkSignIn(): void
   /**
    * The pull requests of a thread, in the shape of the summary, or
    * undefined while `gh` is not signed in (spec 5.9).
@@ -377,16 +380,18 @@ export function startWatch(options: WatchOptions): Watch {
   }
 
   let signIn: GithubSignIn | undefined
-  /** When the next sign-in check is due. */
-  let signInDue = Number.NEGATIVE_INFINITY
+  /** The last sign-in check, and how long the next one waits after it. */
+  let lastCheck: { at: number; wait: number } | null = null
   let checking = false
+  /** The last check says that a sign-in that held is gone. */
+  let doubted = false
   /** The last sign-in check got no answer in time. */
   let slowSignIn = false
   let stopped = false
   /** Ends the `gh` calls that run when the watch stops. */
   const calls = new AbortController()
-  /** No read until then: the rate limit is used up. */
-  let pausedUntil = 0
+  /** When GitHub said that the rate limit is used up. No read for a while. */
+  let refusedAt: number | null = null
   let running = 0
   /** The keys of the reads and the looks that run. */
   const busy = new Set<string>()
@@ -413,22 +418,34 @@ export function startWatch(options: WatchOptions): Watch {
   const { promise: checked, resolve: firstChecked } =
     Promise.withResolvers<void>()
 
+  /** The time since `at`. A clock that was set back counts as long ago. */
+  function since(at: number): number {
+    const passed = now() - at
+    return passed < 0 ? Number.POSITIVE_INFINITY : passed
+  }
+
+  const signInDue = () =>
+    lastCheck === null || since(lastCheck.at) >= lastCheck.wait
+
   function checkSignIn() {
     if (checking || stopped) return
+    // A failed read asks for a check too, and must not cut the doubt short.
+    if (doubted && !signInDue()) return
     checking = true
-    signInDue = now() + pace.signIn
+    const check = { at: now(), wait: pace.signIn }
+    lastCheck = check
     void github
       .signIn(calls.signal)
       .then((found) => {
         if (stopped) return
         if (found === "timeout") {
-          // A slow machine is not a sign-out: the watch keeps what it knew,
+          // A slow machine or no network is not a sign-out: the watch keeps what it knew,
           // and checks again soon, not at the next sign-in pace.
-          signInDue = now() + pace.signInRetry
+          check.wait = pace.signInRetry
           // One line for each slow spell, not one for each try.
           if (!slowSignIn) {
             console.log(
-              `The watch could not check the gh sign-in: it took too long. It tries again every ${pace.signInRetry / 1000}s.`,
+              `The watch could not check the gh sign-in: GitHub gave no answer. It tries again every ${pace.signInRetry / 1000}s.`,
             )
           }
           slowSignIn = true
@@ -438,6 +455,14 @@ export function startWatch(options: WatchOptions): Watch {
           slowSignIn = false
           console.log("The watch checked the gh sign-in again.")
         }
+        if (found === "signed_out" && signIn === "signed_in" && !doubted) {
+          // A Mac that wakes can look signed out for a moment, so one check
+          // is no proof. A push would ask the owner to sign in for nothing.
+          doubted = true
+          check.wait = pace.signInRetry
+          return
+        }
+        doubted = false
         const before = signIn
         signIn = found
         if (found !== before) {
@@ -466,7 +491,7 @@ export function startWatch(options: WatchOptions): Watch {
       checkSignIn()
       return
     }
-    if (error.kind === "rate_limit") pausedUntil = now() + pace.slow
+    if (error.kind === "rate_limit") refusedAt = now()
     // The sentence of the client only: the output of `gh` stays out of
     // the log.
     console.log(`The watch could not read ${what}: ${error.message}`)
@@ -725,8 +750,9 @@ export function startWatch(options: WatchOptions): Watch {
     for (const [key, shared] of finds) {
       if (shared.round < round) finds.delete(key)
     }
-    if (at >= signInDue) checkSignIn()
-    if (signIn !== "signed_in" || at < pausedUntil) return
+    if (signInDue()) checkSignIn()
+    if (signIn !== "signed_in") return
+    if (refusedAt !== null && since(refusedAt) < pace.slow) return
     const threads = new Map(options.threads().map((t) => [t.id, t]))
     const toRead = new Set(readSoon)
     readSoon.clear()
@@ -814,6 +840,7 @@ export function startWatch(options: WatchOptions): Watch {
     command,
     github: () => signIn,
     checked,
+    checkSignIn,
     pullRequests(thread) {
       if (signIn !== "signed_in") return undefined
       return store.pullRequests(thread).flatMap((row) => viewOf(row) ?? [])

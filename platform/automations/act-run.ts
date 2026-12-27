@@ -42,12 +42,16 @@ function targetOf(automation: AutomationRecord): RunTarget {
   return { runner, provider, model, mode }
 }
 
-/** "Check the deploy, Dec 26": the day of the due time, in its own zone. */
+/**
+ * "Check the deploy, Dec 26": the day of the due time, in its own zone. An
+ * event has no zone, and the service knows none of the owner, so it is UTC.
+ */
 function titleOf({ automation, dueAt }: AutomationFire): string {
+  const { trigger } = automation
   const day = new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
-    timeZone: automation.trigger.rule.timeZone,
+    timeZone: trigger.kind === "time" ? trigger.rule.timeZone : "UTC",
   }).format(dueAt)
   return `${automation.name}, ${day}`
 }
@@ -75,7 +79,7 @@ async function goesOnIn(
 }
 
 export const actRun: AutomationAct = async (tx, fire) => {
-  const { automation, run, now } = fire
+  const { automation, run, now, events } = fire
   const target = targetOf(automation)
   const { runner, provider, model, mode } = target
   // The default mode of the owner can be narrower than at the save.
@@ -101,7 +105,10 @@ export const actRun: AutomationAct = async (tx, fire) => {
   }
   const send = (command: Command) =>
     storeFromServiceIn(tx, { command, runner, from, at: now.getTime() })
-  const message = { id: randomUUID(), text: firstMessageOf(automation, quiet) }
+  const message = {
+    id: randomUUID(),
+    text: firstMessageOf(automation, { events, quiet }),
+  }
   const options: TurnOptions = {
     model,
     ...(automation.effort === null ? {} : { effort: automation.effort }),

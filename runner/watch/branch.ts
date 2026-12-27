@@ -6,9 +6,10 @@
 import {
   isBranchName,
   parseRepository,
-  repositoryOfRemote,
-  type Repository,
-} from "../github/client"
+  type RepositoryName,
+} from "@jrnxf/tiller/chat/protocol"
+
+import { repositoryOfRemote } from "../github/client"
 import { NO_TRACE, safeGit } from "../github/git"
 import { runLimited } from "../github/limited"
 import { trustedPath } from "../system/tools"
@@ -18,7 +19,7 @@ import type { ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 /** The time limit of one git call, in ms. */
 const GIT_LIMIT_MS = 5_000
 
-export type PlaceBranch = { repository: Repository; branch: string }
+export type PlaceBranch = { repository: RepositoryName; branch: string }
 
 /**
  * Runs git in a folder, with no hook, file system monitor or lazy fetch of
