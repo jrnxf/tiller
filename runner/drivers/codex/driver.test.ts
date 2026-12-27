@@ -549,6 +549,7 @@ test("other tools end a Codex command that outlives its turn", async () => {
     status,
   })
   const [begun, ...rest] = answer("t1", "It runs.")
+  const [second, ...restOfSecond] = answer("t2", "Two.")
   const { driver, dir } = make(
     [
       ...boot(),
@@ -558,8 +559,9 @@ test("other tools end a Codex command that outlives its turn", async () => {
         ...rest,
       ]),
       startTurn("t2", [
-        ...answer("t2", "Two."),
+        second,
         item("completed", "t1", command("completed")),
+        ...restOfSecond,
       ]),
       ...boot("resume"),
       startTurn("t3", answer("t3", "Three.")),
