@@ -550,6 +550,8 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
       return ownerGit(store, thread, command, { accepted, refused })
     case "turn.retry":
     case "thread.delete":
+    // The secret card of the fake comes with issue 02 of the secret prompt.
+    case "secret.answer":
       return notYet(command)
   }
 }
