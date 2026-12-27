@@ -5,6 +5,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   redirect,
   useRouter,
   useRouterState,
@@ -12,6 +13,8 @@ import {
 } from "@tanstack/react-router"
 import * as React from "react"
 
+import { loadNewAutomationDefaults } from "@/api/automation-defaults"
+import { automationSettingsQuery, automationsQuery } from "@/api/automations"
 import { ApiRequestError, signinGate } from "@/api/client"
 import { feedQueryOf } from "@/api/feed-view"
 import { filterOfSearch, parseFindingSearch } from "@/api/findings-view"
@@ -24,6 +27,7 @@ import {
 } from "@/api/new-thread-view"
 import {
   hasProtocolSource,
+  hubBase,
   threadSourceOf,
   protocolClient,
   protocolInfoQuery,
@@ -57,6 +61,7 @@ import {
   ScheduleSkeleton,
   TicketsScreenSkeleton,
 } from "@/app/skeletons"
+import { AutomationsSkeleton } from "@/components/automations/page-frame"
 import { useOpenHandoffOnce } from "@/components/handoff-dialog"
 import { PageHeader, ScreenError } from "@/components/page"
 import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
@@ -76,6 +81,8 @@ import {
 } from "@/routes/agent"
 import { AgentsScreen, AgentsSkeleton } from "@/routes/agents"
 import { ApprovalPage } from "@/routes/approval"
+import { AutomationScreen } from "@/routes/automation"
+import { AutomationFormScreen } from "@/routes/automation-form"
 import { BoardScreen } from "@/routes/board"
 import { KnownIssuesScreen } from "@/routes/known-issues"
 import { NewThreadScreen } from "@/routes/new-thread"
@@ -90,6 +97,8 @@ import { RunsScreen } from "@/routes/runs"
 import { ScheduleScreen } from "@/routes/schedule"
 import { PAIR_PATH, SignInPage } from "@/routes/sign-in"
 import { TicketsScreen } from "@/routes/tickets"
+
+import type { AutomationFormStart } from "@/api/automation-form-start"
 
 // A page of the hub with no valid cookie shows the sign-in page in place of
 // its screen, at its own URL (sign-in spec 5.5). The shell reads no host, so
@@ -849,6 +858,74 @@ const repositorySettingsRoute = createRoute({
 const settingsScreenRoutes = [repositorySettingsRoute] as const
 // --- End of the settings screens block --------------------------------------
 
+// --- The Automations screens (automations spec 5.15) ------------------------
+// They read `/v1/automations`, not the host API, so the shell shows them too.
+// A shell with no hub has no settings to read.
+const readAutomationSettings = async () =>
+  (await hubBase()) === null
+    ? null
+    : queryClient.ensureQueryData(automationSettingsQuery)
+
+const automationsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/automations",
+  // The page says a failed read by itself, so the loader never throws.
+  loader: async () => {
+    await Promise.allSettled([
+      queryClient.ensureQueryData(automationsQuery()),
+      readAutomationSettings(),
+      loadNewAutomationDefaults(queryClient),
+    ])
+  },
+  pendingComponent: AutomationsSkeleton,
+  // The router preloads the chunk with the loader, under the skeleton.
+  component: lazyRouteComponent(
+    () => import("@/routes/automations"),
+    "AutomationsScreen",
+  ),
+})
+
+const automationRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/automations/$id",
+  component: function AutomationRoute() {
+    const { id } = automationRoute.useParams()
+    return <AutomationScreen key={id} id={id} />
+  },
+})
+
+/** What the screen before the form handed over (HistoryState). */
+const useFormStart = () =>
+  useRouterState({
+    select: ({ location }) => location.state.automationForm ?? null,
+  })
+
+// The fixed path wins over `$id`, so `new` is no id.
+const newAutomationRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/automations/new",
+  component: function NewAutomationRoute() {
+    return <AutomationFormScreen id={null} start={useFormStart()} />
+  },
+})
+
+const editAutomationRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/automations/$id/edit",
+  component: function EditAutomationRoute() {
+    const { id } = editAutomationRoute.useParams()
+    return <AutomationFormScreen key={id} id={id} start={useFormStart()} />
+  },
+})
+
+const automationRoutes = [
+  automationsRoute,
+  automationRoute,
+  newAutomationRoute,
+  editAutomationRoute,
+] as const
+// --- End of the Automations block -------------------------------------------
+
 const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     newThreadRoute,
@@ -871,6 +948,7 @@ const routeTree = rootRoute.addChildren([
     phoneNewThreadRoute,
     // The settings screens of desktop shell issue 10.
     ...settingsScreenRoutes,
+    ...automationRoutes,
   ]),
   approveRoute,
   signInRoute,
@@ -919,6 +997,8 @@ declare module "@tanstack/history" {
      * pick, so a second hit of the open thread jumps again.
      */
     openAt?: { seq: number; key: string }
+    /** What the form of an automation starts with (routes/automation-form). */
+    automationForm?: AutomationFormStart
     /**
      * The entries that the settings dialog pushed, up to this one
      * (components/settings/use-settings): its close goes back that many.

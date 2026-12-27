@@ -1941,6 +1941,8 @@ function noPullRequestWhy(
       return "Waits for your approval to open one."
     case "question":
       return "Waits for your answer in the thread."
+    case "waiting":
+      return "Waits for you in the thread."
     case "working":
       return "It opens one when the work is done."
     default:

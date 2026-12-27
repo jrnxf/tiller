@@ -167,6 +167,17 @@
       opacity: 0;
     }
   }
+  /* The tiller leaf of a running turn: opacity only, so it never moves. */
+  --animate-leaf-pulse: leaf-pulse 1.6s ease-in-out infinite;
+  @keyframes leaf-pulse {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
   /* The quiet live dot of Home: no ring and no scale, only a slow fade. */
   @keyframes live-pulse {
     0%,
