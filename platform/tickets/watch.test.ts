@@ -27,7 +27,8 @@ import {
 } from "../testing/postgres"
 import { engineTasks } from "../triggers/engine-tasks"
 import { startTriggers } from "../triggers/queue"
-import { receiveDelivery, signBody } from "../triggers/webhook"
+import { signBody } from "../triggers/webhook"
+import { receiveForAgents } from "../triggers/webhook-agents"
 import { dispatchTickets, type DispatchDeps } from "./dispatch"
 import { fakeGraphQL, mergedCloser, type FakeIssue } from "./fake-github"
 import { createGitHubTicketReader } from "./github"
@@ -307,7 +308,7 @@ function registryOf(agents: Agent[]): Registry {
 // ends a queued run as the executor does.
 function send(agents: Agent[], event: string, payload: unknown, id: string) {
   const body = new TextEncoder().encode(JSON.stringify(payload))
-  return receiveDelivery(
+  return receiveForAgents(
     {
       registry: { agents: () => agents },
       db,

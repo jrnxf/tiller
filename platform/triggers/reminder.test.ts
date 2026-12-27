@@ -14,6 +14,7 @@ import { createRun, createRunIn } from "../db/runs"
 import { inTransaction } from "../db/transaction"
 import { reminderNoteOf, reminderNoteWarning } from "../reminders/note"
 import { handleReminder, type ReminderDeps } from "./reminder"
+import { createWake } from "./reminder-wake"
 import {
   defineAgent,
   manual,
@@ -28,7 +29,7 @@ import {
 } from "@/platform/testing/postgres"
 
 import type { Notification } from "../notify/channel"
-import type { SubmitInput, SubmitLock } from "../runs/executor"
+import type { Executor, SubmitInput, SubmitLock } from "../runs/executor"
 
 let postgres: TestPostgres
 let db: Db
@@ -89,23 +90,28 @@ function storeRun(input: SubmitInput, lock?: SubmitLock) {
 
 /** The deps of a fire, with a channel and a submit that record. */
 function fire(options: {
-  agent?: Agent
+  /** Null for an agent that the registry does not have. */
+  agent?: Agent | null
   now: Date
-  submit?: ReminderDeps["submit"]
+  submit?: Executor["submit"]
   lastAttempt?: boolean
 }) {
   const pushes: Notification[] = []
   const submits: SubmitInput[] = []
-  const agent = options.agent ?? atSet
+  const agent = options.agent === undefined ? atSet : options.agent
   const deps: ReminderDeps = {
     db,
-    registry: {
-      getAgent: (id) => (id === agent.id ? agent : undefined),
-    },
-    submit: async (input, lock) => {
-      submits.push(input)
-      return (options.submit ?? storeRun)(input, lock)
-    },
+    wake: createWake({
+      registry: {
+        getAgent: (id) => (id === agent?.id ? agent : undefined),
+      },
+      executor: {
+        submit: async (input, lock) => {
+          submits.push(input)
+          return (options.submit ?? storeRun)(input, lock)
+        },
+      },
+    }),
     channel: {
       name: "test",
       send: async (notification) => {
@@ -276,6 +282,21 @@ test("a wake starts a run days late after a long outage", async () => {
   expect(late.late).toBeGreaterThanOrEqual(2 * HOUR)
 })
 
+test("a wake reminder that is due after the removal runs again each few minutes for ever", async () => {
+  const row = await setWake(new Date(Date.now() + HOUR))
+  const { deps, pushes } = fire({ now: row.fireAt })
+  delete deps.wake
+
+  // The first try ends the row and does not throw, so the queue drops the job.
+  expect(await handleReminder(deps, { id: row.id })).toBe("failed")
+  expect(await getReminder(db, row.id)).toMatchObject({
+    status: "failed",
+    failure: "The agents in code are removed.",
+    firedRunId: null,
+  })
+  expect(pushes.map((push) => push.title)).toEqual(["Reminder failed"])
+})
+
 test("a wake with an input that no longer fits starts a broken run", async () => {
   const fireAt = new Date(Date.now() + HOUR)
   const row = await setWake(fireAt)
@@ -308,11 +329,7 @@ test("the note of a reminder reaches the phone", async () => {
   await handleReminder(brokenFire.deps, { id: broken.id })
   pushes.push(...brokenFire.pushes)
   // The agent is gone from the registry at the fire time.
-  const goneFire = fire({
-    agent: prAgent(z.object({ pr: z.number() })),
-    now: gone.fireAt,
-  })
-  goneFire.deps.registry = { getAgent: () => undefined }
+  const goneFire = fire({ agent: null, now: gone.fireAt })
   await handleReminder(goneFire.deps, { id: gone.id })
   pushes.push(...goneFire.pushes)
 

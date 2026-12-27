@@ -11,7 +11,7 @@ import { readCopyRow } from "../db/copy-reads"
 import { inSavepoint } from "../db/transaction"
 import { storeFromServiceIn } from "../hub/mailbox"
 import { automationUrl, threadUrl } from "../notify/urls"
-import { lateWords } from "../triggers/reminder"
+import { lateWords } from "./late"
 import { LATE_AFTER_MS } from "./track"
 
 import type { AutomationRecord } from "../db/automations"

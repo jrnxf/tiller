@@ -24,6 +24,7 @@ import {
   reminderIdOf,
   reminderLimits,
 } from "./check"
+import { wakeCheckOf } from "./check-wake"
 
 import type { Db } from "../db/pool"
 
@@ -153,7 +154,12 @@ export function createRunReminders(
             // send the new run to another one.
             ...(repository === null ? {} : { repository }),
           },
-          { now, getAgent: (id) => (id === agent.id ? agent : undefined) },
+          {
+            now,
+            checkWake: wakeCheckOf((id) =>
+              id === agent.id ? agent : undefined,
+            ),
+          },
         )
         const { reminder } = await setReminder(db, {
           ...checked,
