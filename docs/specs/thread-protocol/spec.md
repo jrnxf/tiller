@@ -233,7 +233,7 @@ A later view, such as the changes of the last turn, is one more optional field b
 
 #### The commands of the agent
 
-The `session` frame can carry `commands`: the commands and skills that the agent takes as `/name` at the start of a message, for the slash menu of the composer. Each row has `name`, `description`, an optional `hint` for the arguments, and `source`: `agent` (built in), `repository` (a file in `.claude/` of the folder), `user`, `plugin` or `skill`. The schema is `slashCommandSchema` in `chat/protocol/schema.ts`. A reader of a runner stream that sends the header `Session-Commands: changes` (`COMMANDS_HEADER`) gets the list in its first `session` frame and then only when it changes. Each other frame of that stream has `commandsKept: true` and no `commands`, and keeps the list that the reader has. An empty list clears it. After a `reset`, the next `session` frame holds the list again. A frame with neither field has no list. Each other reader, and the hub, get the list in each frame.
+The `session` frame can carry `commands`: the commands and skills that the agent takes as `/name` at the start of a message, for the slash menu of the composer. Each row has `name`, `description`, an optional `hint` for the arguments, and `source`: `agent` (built in), `repository` (a file in `.claude/` of the folder), `user`, `plugin` or `skill`. The schema is `slashCommandSchema` in `chat/protocol/schema.ts`. The owner's decision (2026-12-27): a source sends the list only when it changes, and only to a reader that says it knows this rule ([issue 18](issues/18-commands-only-on-change.md)). A reader of the thread stream of a runner or a hub that sends the header `Session-Commands: changes` (`COMMANDS_HEADER`) gets the list in its first `session` frame and then only when it changes. Each other frame of that stream has `commandsKept: true` and no `commands`, and keeps the list that the reader has. An empty list clears it. After a `reset`, the next `session` frame holds the list again. A frame with neither field has no list. That mark lets a reader tell "no change" from the frame of an older source with no list. A new stream always starts with the list, also one that resumes from a cursor. Each other reader gets the list in each frame. The line of a runner to its hub has the same rule (section 5.7). One function makes these frames: `commandsOnChange` in `chat/protocol/session-commands.ts`.
 
 - The driver gives the list (runner spec section 5.3). A new list replaces the one before. The runner keeps it in memory only, never in the log.
 - The field is left out until the driver gives a list. A new thread starts with the last list of its provider and folder, until its own driver gives one.
@@ -322,7 +322,7 @@ The runner opens one line to the hub and keeps it open (question 7.1). The frame
 | Direction | Frame | Meaning |
 |---|---|---|
 | Runner to hub | `hello` | The version, and the id and the name of the runner. Optional: `versions: { min, max }`, each version that the runner speaks (section 5.10), and `features`, a list of names of what the runner knows beyond the first form of its version (hub copy spec 5.4) |
-| Hub to runner | `welcome` | The version, and `hub`: the id of the hub, as `GET /v1/info` gives it |
+| Hub to runner | `welcome` | The version, and `hub`: the id of the hub, as `GET /v1/info` gives it. Optional: `features`, a list of names of what the hub knows beyond the first form of its version (`HUB_FEATURES`) |
 | Runner to hub | `index` | For each thread: its log id, its last `seq` and its summary |
 | Hub to runner | `want` | A thread, and the `seq` that the copy holds |
 | Runner to hub | `entries` | The entries of one thread after that `seq`, in order. At most 500, and at most 1 MB |
@@ -342,6 +342,8 @@ The runner opens one line to the hub and keeps it open (question 7.1). The frame
 The `hub` of `welcome` is required. The runner checks it against the id in its `hub.json`, and closes a line to another hub with `hub_mismatch` (sign-in spec 5.8).
 
 A required field breaks rule 7, and this one is a deliberate exception. It came with no new protocol version, for two reasons. An older reader is safe: the schema is a loose object, so a reader that does not know `hub` skips it, and no line client read the old `welcome` then (hub copy issue 04 was not built). The case that remains is a new runner and an older hub that was not deployed again: that hub sends a `welcome` with no `hub`. So a runner that gets a `welcome` with no `hub` closes the line, stops its tries and says "Update the hub", the same as for a `welcome` with a version that it does not speak (hub copy spec 5.4).
+
+**The slash commands on the line** (the owner's decision, 2026-12-27, issue 18). A hub that names the feature `commands.changes` in `welcome` gets the list of a thread in the first `state` of each line, and then only when it changes. Each other `state` has `commandsKept: true` and no `commands`. The hub takes the list from the state that it holds, so it never stores a state without its list. A hub that holds no list for such a frame (it dropped the copy) stores nothing and answers `want` from 0: the runner then sends the state with its list. A hub that does not name the feature gets the list in each `state`.
 
 The rules of the copy:
 

@@ -13,6 +13,7 @@
 import {
   type Entry,
   type GitHubTriggers,
+  HUB_FEATURES,
   type Log,
   PROTOCOL_VERSION,
   REFUSAL,
@@ -1208,21 +1209,22 @@ test("a hub that closes each line at once after welcome logs once, and the line 
   await line.stop()
 })
 
-// Bug risk: the line reads the state of only the threads that the core
-// names, so a state that changes with no call of the watch (a thread of the
-// same folder got a new list of slash commands) must still reach the hub,
-// or the phone shows the old list until the thread itself changes.
-test("a state that changes with no call of the core watch reaches the hub after the next change of another thread", async () => {
+const HELLO = {
+  type: "welcome",
+  version: PROTOCOL_VERSION,
+  hub: PAIRED.hub.id,
+}
+
+/**
+ * A line of a core with the threads of `commands`, each with a list of one
+ * slash command. `change` calls the core watch for a thread.
+ */
+async function startStates(commands: Map<string, string>) {
   const clock = fakeClock()
   const sent: { type: string; thread?: string; state?: unknown }[] = []
   const sockets: FakeSocket[] = []
-  const busy = crypto.randomUUID()
-  const quiet = crypto.randomUUID()
-  const commands = new Map<string, string>([
-    [busy, "one"],
-    [quiet, "one"],
-  ])
   const watchers: ((thread: string) => void)[] = []
+  const names = new Map<string, string>()
   const summaryOf = (thread: string): ThreadSummary => ({
     id: thread,
     runner: core.id,
@@ -1239,13 +1241,12 @@ test("a state that changes with no call of the core watch reaches the hub after 
   const line = openHubLine({
     core: {
       ...core,
-      threads: () => [busy, quiet].map(summaryOf),
-      thread: (thread) =>
-        thread === busy || thread === quiet ? summaryOf(thread) : null,
+      threads: () => [...commands.keys()].map(summaryOf),
+      thread: (thread) => (commands.has(thread) ? summaryOf(thread) : null),
       logAfter: (thread) => ({ id: `log-${thread}`, entries: [] }),
       state: (thread) =>
         ({
-          state: "idle",
+          state: names.get(thread) ?? "idle",
           commands: [{ name: commands.get(thread) }],
         }) as unknown as ThreadState,
       watch: (listener) => {
@@ -1270,39 +1271,105 @@ test("a state that changes with no call of the core watch reaches the hub after 
   })
   line.start()
   await settle()
-  const socket = last(sockets)
-  await answer(socket, {
-    type: "welcome",
-    version: PROTOCOL_VERSION,
-    hub: PAIRED.hub.id,
-  })
-  for (const thread of [busy, quiet]) {
-    socket.on.message(JSON.stringify({ type: "want", thread, seq: 0 }))
+  return {
+    line,
+    clock,
+    sockets,
+    states: (thread: string) =>
+      sent
+        .filter((frame) => frame.type === "state" && frame.thread === thread)
+        .map((frame) => frame.state),
+    async want(thread: string) {
+      last(sockets).on.message(JSON.stringify({ type: "want", thread, seq: 0 }))
+      await settle()
+    },
+    async change(thread: string, state?: string) {
+      if (state !== undefined) names.set(thread, state)
+      for (const listener of watchers) listener(thread)
+      await settle()
+    },
   }
-  await settle()
-  const states = (thread: string) =>
-    sent
-      .filter((frame) => frame.type === "state" && frame.thread === thread)
-      .map((frame) => frame.state)
+}
+
+// Bug risk: the line reads the state of only the threads that the core
+// names, so a state that changes with no call of the watch (a thread of the
+// same folder got a new list of slash commands) must still reach the hub,
+// or the phone shows the old list until the thread itself changes.
+test("a state that changes with no call of the core watch reaches the hub after the next change of another thread", async () => {
+  const busy = crypto.randomUUID()
+  const quiet = crypto.randomUUID()
+  const commands = new Map([
+    [busy, "one"],
+    [quiet, "one"],
+  ])
+  const h = await startStates(commands)
+  await answer(last(h.sockets), HELLO)
+  for (const thread of [busy, quiet]) await h.want(thread)
 
   // Both threads get a new list, and the core names only the busy one.
   commands.set(busy, "two")
   commands.set(quiet, "two")
-  for (const listener of watchers) listener(busy)
-  await settle()
-  await clock.advance(1_000)
+  await h.change(busy)
+  await h.clock.advance(1_000)
 
   const two = { state: "idle", commands: [{ name: "two" }] }
-  expect(states(busy).at(-1)).toEqual(two)
-  expect(states(quiet).at(-1)).toEqual(two)
-  await line.stop()
+  expect(h.states(busy).at(-1)).toEqual(two)
+  expect(h.states(quiet).at(-1)).toEqual(two)
+  await h.line.stop()
 })
 
-const HELLO = {
-  type: "welcome",
-  version: PROTOCOL_VERSION,
-  hub: PAIRED.hub.id,
-}
+// Bugs: the runner sends up to 64 KiB of slash commands to the hub with each
+// state. A hub from before the rule stores a state with no list, and a hub
+// that dropped its copy, or that is on a new line, never gets the list: the
+// slash menu of the phone is then empty.
+test("the hub gets the slash commands on a change only, and an older hub in each state", async () => {
+  const thread = crypto.randomUUID()
+  const commands = new Map([[thread, "one"]])
+  const h = await startStates(commands)
+  const newHub = { ...HELLO, features: Object.values(HUB_FEATURES) }
+  const full = (state: string, name = "one") => ({
+    state,
+    commands: [{ name }],
+  })
+  const kept = (state: string) => ({ state, commandsKept: true })
+
+  await answer(last(h.sockets), newHub)
+  await h.want(thread)
+  await h.change(thread, "running")
+  commands.set(thread, "two")
+  await h.change(thread)
+  await h.change(thread, "idle")
+  // The hub dropped its copy.
+  await h.want(thread)
+  expect(h.states(thread)).toEqual([
+    full("idle"),
+    kept("running"),
+    full("running", "two"),
+    kept("idle"),
+    full("idle", "two"),
+  ])
+
+  // A new line, to the same hub and then to an older one.
+  for (const [hub, second] of [
+    [newHub, kept("idle")],
+    [HELLO, full("idle", "two")],
+  ] as const) {
+    const before = h.states(thread).length
+    last(h.sockets).on.close(1000, true)
+    await settle()
+    await h.clock.advance(5_000)
+    await answer(last(h.sockets), hub)
+    await h.want(thread)
+    await h.change(thread, "running")
+    await h.change(thread, "idle")
+    expect(h.states(thread).slice(before)).toEqual([
+      full("idle", "two"),
+      { ...second, state: "running" },
+      second,
+    ])
+  }
+  await h.line.stop()
+})
 
 // Bug: a runner with no loop of the reads says that it can read events, so
 // the owner waits for a run that no event starts.

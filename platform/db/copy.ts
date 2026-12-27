@@ -22,6 +22,7 @@ import {
   type Log,
   namedFiles,
   type Refusal,
+  type SessionInfo,
 } from "@jrnxf/tiller/chat/protocol"
 import {
   and,
@@ -82,10 +83,13 @@ export type CopyResult =
 
 /**
  * What a `state` or a `gone` frame did to a copy. A `state` with a lower
- * `seq` than the one held is old, and the hub drops it.
+ * `seq` than the one held is old, and the hub drops it. `no_list`: a `state`
+ * kept a slash command list that the copy does not hold, so the copy stays as
+ * it was, and the runner must send the state again with its list.
  */
 export type CopyWrite =
   | { kind: "stored" }
+  | { kind: "no_list" }
   | { kind: "old" }
   | { kind: "refused"; reason: Refusal }
 
@@ -356,7 +360,10 @@ export async function copyEntries(
   frame: LineEntries,
 ): Promise<CopyResult> {
   const [result] = await copyFrames(db, runner, [frame])
-  if (result === undefined || result.kind === "stored" || result.kind === "old")
+  if (
+    result === undefined ||
+    (result.kind !== "followed" && result.kind !== "refused")
+  )
     throw new Error("copyFrames gave no result for an entries frame.")
   return result
 }
@@ -542,6 +549,16 @@ function refuseState(frame: LineState): Refusal | null {
   return null
 }
 
+// The state to store: a frame with `commandsKept` takes the slash command
+// list of the state held (protocol spec 5.3), so the hub stores no state
+// without its list. Null when the copy holds no list to keep.
+function wholeState(row: CopyRow, state: SessionInfo): SessionInfo | null {
+  const { commandsKept, ...rest } = state
+  if (commandsKept !== true || rest.commands !== undefined) return rest
+  const commands = (row.state as SessionInfo | null)?.commands
+  return commands === undefined ? null : { ...rest, commands }
+}
+
 // What a `state` frame does to the locked row of its copy: the result, and
 // the row after it, or null when the row stays as it was.
 function followState(
@@ -554,16 +571,18 @@ function followState(
   }
   if (frame.seq < row.stateSeq) return { result: { kind: "old" }, row: null }
   const since = frame.since ?? null
+  const state = wholeState(row, frame.state)
+  if (state === null) return { result: { kind: "no_list" }, row: null }
   if (
     frame.seq === row.stateSeq &&
     since === row.stateSince &&
-    Bun.deepEquals(row.state, frame.state)
+    Bun.deepEquals(row.state, state)
   ) {
     return { result: { kind: "stored" }, row: null }
   }
   return {
     result: { kind: "stored" },
-    row: { ...row, state: frame.state, stateSeq: frame.seq, stateSince: since },
+    row: { ...row, state, stateSeq: frame.seq, stateSince: since },
   }
 }
 

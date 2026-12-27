@@ -47,6 +47,15 @@ export const RUNNER_FEATURES = {
 } as const
 
 /**
+ * The features that a hub can name in its `welcome`. `commands.changes`: the
+ * hub keeps the slash command list of a thread over a `state` frame with
+ * `commandsKept`, so the runner sends the list only when it changes.
+ */
+export const HUB_FEATURES = {
+  commandsOnChange: "commands.changes",
+} as const
+
+/**
  * The command types that the hub must hold back from a runner with these
  * features. A runner closes its line on a command that it does not know, and
  * the hub sends the command again on each new line, so one such command would
@@ -310,6 +319,11 @@ export const lineWelcomeSchema = z.looseObject({
    * against the id in `hub.json` (sign-in spec 5.8), so it is required.
    */
   hub: z.string().min(1),
+  /**
+   * What this hub knows beyond the first form of its protocol version
+   * (`HUB_FEATURES`). With no field, it knows none.
+   */
+  features: z.array(z.string()).optional(),
 })
 export type LineWelcome = z.infer<typeof lineWelcomeSchema>
 
