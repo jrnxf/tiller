@@ -324,6 +324,30 @@ test("a command for a Mac that stays away waits for ever", async () => {
   expect(automation.pushes).toHaveLength(2)
 })
 
+test("an event automation gets its runs of a day two times around midnight", async () => {
+  const trigger: AutomationTrigger = {
+    kind: "event",
+    source: "github",
+    event: "issue.opened",
+    filter: { repository: "octo/shop" },
+  }
+  const automation = await setUp(trigger, "11T20:00:00", { dailyCap: 2 })
+  for (const time of ["11T23:00:00", "11T23:30:00", "12T00:10:00"]) {
+    await runAutomationNow(db, automation.id, { now: at(time) })
+    await automation.tick(time)
+    await automation.take()
+    await automation.end()
+  }
+  await runAutomationNow(db, automation.id, { now: at("12T23:10:00") })
+  await automation.tick("12T23:10:00")
+  expect(await automation.history()).toEqual([
+    "owner ran  1 11T23:00 11T23:00",
+    "owner ran  1 11T23:30 11T23:30",
+    "owner skipped daily_cap 1 12T00:10 12T00:10",
+    "owner open  1 12T23:10 12T23:10",
+  ])
+})
+
 test("run now does not count for the daily cap", async () => {
   const automation = await setUp(cron(HOURLY), "11T08:10:00", { dailyCap: 2 })
   for (const minute of ["20", "30"]) {

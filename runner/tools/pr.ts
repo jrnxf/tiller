@@ -10,17 +10,19 @@
 // through a shell. A failure comes back as one sentence of the runner,
 // never the output of `gh` or git: it can hold a URL with a token.
 
-import { commitShaSchema } from "@jrnxf/tiller/chat/protocol"
+import {
+  commitShaSchema,
+  formatRepository,
+  parseRepository,
+  type RepositoryName,
+} from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
 import {
-  formatRepository,
   GithubError,
-  parseRepository,
   pullRequestOfUrl,
   sameRepository,
   type PullRequestRead,
-  type Repository,
 } from "../github/client"
 import { currentBranch, GitError, originOf, pushBranch } from "../github/git"
 import { refusedReason } from "../system/tools"
@@ -85,7 +87,7 @@ function placeOf(context: ToolContext): ThreadPlace {
  * The repository of the place: the one that the place names, else the
  * GitHub repository of the `origin` remote of its folder.
  */
-async function repositoryOf(place: ThreadPlace): Promise<Repository> {
+async function repositoryOf(place: ThreadPlace): Promise<RepositoryName> {
   if (place.repository !== undefined) {
     const named = parseRepository(place.repository)
     if (named !== null) return named
@@ -105,7 +107,7 @@ async function repositoryOf(place: ThreadPlace): Promise<Repository> {
 function numberOf(
   pulls: PullRequestAccess,
   thread: string,
-  repository: Repository,
+  repository: RepositoryName,
   number: number | undefined,
 ): number {
   if (number !== undefined) return number
@@ -125,7 +127,11 @@ function numberOf(
 }
 
 /** What `read` gives the agent. */
-function viewOf(repository: Repository, number: number, read: PullRequestRead) {
+function viewOf(
+  repository: RepositoryName,
+  number: number,
+  read: PullRequestRead,
+) {
   return {
     repository: formatRepository(repository),
     number,
@@ -162,7 +168,7 @@ async function guarded(work: () => Promise<ToolResult>): Promise<ToolResult> {
 async function link(
   thread: string,
   pulls: PullRequestAccess,
-  repository: Repository,
+  repository: RepositoryName,
   number: number,
   read: PullRequestRead,
   by: PrLinkEvent["by"],

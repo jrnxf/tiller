@@ -1,6 +1,6 @@
 # Spec: GitHub event triggers for automations
 
-Status: a plan. Nothing is built. The owner made the six picks of section 11 on 2026-12-27.
+Status: in progress. The status line of each issue file says what is built. The owner made the six picks of section 11 on 2026-12-27.
 Date: 2026-12-27.
 
 This is a delta spec on [the automations spec](../automations/spec.md), section 5.17, and on [the tools for threads spec](../thread-tools/spec.md), section 5.9. It changes only what it names. Where it is silent, those specs hold.
@@ -168,14 +168,19 @@ type Trigger =
         label?: string
         /** `check.failed`: a branch name. With none, the default branch. */
         branch?: string
-        /** `check.failed`: the heads of open pull requests, not a branch. */
+        /**
+         * `check.failed`: the heads of open pull requests, not a branch. It
+         * takes `from` too: `anyone` also counts those from a fork.
+         */
         pullRequests?: boolean
       }
     }
 ```
 
-- The record of an automation does not change. `next_at` is empty for an event trigger, and no job sits in the queue.
-- The words of a trigger: "When a pull request opens in owner/name", "When an issue opens in owner/name", "When the label bug is added in owner/name", "When a check fails on main of owner/name", "When a check fails on a pull request of owner/name".
+- The record of an automation gets no new column. `next_at` is empty for an event trigger, and no job sits in the queue. A check of the table refuses an active automation with no `next_at`. Migration 0095 makes it hold for a time trigger only.
+- A filter takes only the fields of its event. Another field is refused.
+- GitHub ignores the case of a repository name and of a label. The schemas of the trigger and of the event write both in lowercase, in the service and in the runner (`chat/protocol/automation-events.ts`). So the door compares the two texts as they are, and a key cannot differ by case. A branch name keeps its case, because git does.
+- The words of a trigger: "When a pull request opens in owner/name", "When an issue opens in owner/name", "When the label bug is added in owner/name", "When a check fails on main of owner/name", "When a check fails on a pull request of owner/name". With no branch: "When a check fails on the default branch of owner/name".
 - `from` is `writers` when it is not set. `mine` is false when it is not set, so an automation that opens a pull request does not start itself.
 - The repository must be one that the runner of the automation can read. The service cannot check that. The runner reports it (section 5.11).
 
@@ -257,7 +262,7 @@ Rules:
 - A draft pull request is an event like each other one. The event says that it is a draft.
 - The label name in a key is in lower case.
 
-Each event carries what the service needs for the filter and for the run: the event name, the repository, the number or the branch, the head commit, the title cut to 200 characters, the login of the author or the actor, the link, whether the repository is private, whether the author has write access (`authorAssociation` is OWNER, MEMBER or COLLABORATOR), and whether the author is the signed-in account.
+Each event carries what the service needs for the filter and for the run: the event name, the repository, the number or the branch, the head commit, the title cut to 200 characters, the login of the author or the actor, the link, whether the repository is private, whether the author has write access (`authorAssociation` is OWNER, MEMBER or COLLABORATOR), and whether the author is the signed-in account. It also says whether a pull request is a draft or comes from a fork, and whether the branch of a failed check is the default one: a trigger that names no branch needs it. A field that an event does not have is absent. The schema refuses an event with no fact that its filter reads.
 
 ### 5.5 The pace and the cost
 
@@ -303,7 +308,7 @@ Rules:
 
 ```ts
 {
-  readAt: string
+  readAt: number          // ms, as each time of the API
   github: "ok" | "signed_out" | "missing" | "limited"
   repositories: Record<string, "ok" | "no_access" | "partial">
   events: GitHubEvent[]   // section 5.4, at most 100 in one report
@@ -336,7 +341,7 @@ So:
 - After a sleep of the machine, the first read reports each event since. One run gets them all. This is the one catch-up run of decision 0021, item 9.
 - An event during a run is not lost. The next run gets it, with each other one that came.
 - An automation never has two runs at one time.
-- The limit of 1h between two due times does not hold for events (section 11, pick 6). The limit of 24 runs a day for each automation and the limit of 20 active automations hold.
+- The limit of 1h between two due times does not hold for events (section 11, pick 6). The limit of 24 runs a day for each automation and the limit of 20 active automations hold. An event has no time zone, so its day is the 24h before the run.
 - "Run now" starts a run with no event.
 - A reminder with an event trigger sends one push for each settle, and adds one line. No model runs. Its text gets one line for the events: "#421 opened by octocat", or "3 events" with the first one.
 

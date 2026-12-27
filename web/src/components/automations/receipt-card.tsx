@@ -38,6 +38,7 @@ import { useThreadAutomations } from "./thread-automations"
 import {
   factsOf,
   foldedWords,
+  hasTimes,
   isCurrent,
   nextTimes,
   oldTimes,
@@ -555,65 +556,67 @@ function Times({ card, waits }: { card: CardProps; waits: boolean }) {
         <Text>{whenWords(shown)}</Text>
         <Was value={old.when} />
       </Row>
-      <Row
-        label="Next"
-        part="next"
-        className={
-          next !== null
-            ? "font-medium"
-            : shown.kind === "reminder"
-              ? "text-muted-foreground"
-              : undefined
-        }
-      >
-        {next !== null ? (
-          <>
-            <Text>
-              <time
-                className="mr-0.5"
-                dateTime={new Date(next.at).toISOString()}
-              >
-                {next.time}, {next.zone}
-              </time>
-            </Text>
-            <Was value={old.zone} />{" "}
-            <span className="font-normal whitespace-nowrap text-muted-foreground">
+      {hasTimes(shown) && (
+        <Row
+          label="Next"
+          part="next"
+          className={
+            next !== null
+              ? "font-medium"
+              : shown.kind === "reminder"
+                ? "text-muted-foreground"
+                : undefined
+          }
+        >
+          {next !== null ? (
+            <>
               <Text>
-                {waits ? "skipped if this run still waits" : next.until}
-              </Text>
-            </span>
-            {next.later !== null && (
-              <span className="mt-0.5 block text-xs font-normal text-muted-foreground num">
-                <Text>{next.later}</Text>
-              </span>
-            )}
-          </>
-        ) : paused ? (
-          <>
-            <Text>None while paused</Text>
-            {shown.kind !== "reminder" && !loading && (
-              <span className="block text-muted-foreground">
-                <React.Suspense
-                  fallback={
-                    <Skeleton
-                      render={<span />}
-                      className="inline-block h-3 w-3/4 align-middle"
-                    />
-                  }
+                <time
+                  className="mr-0.5"
+                  dateTime={new Date(next.at).toISOString()}
                 >
-                  <ResumeNext shown={shown} now={now} />
-                </React.Suspense>
+                  {next.time}, {next.zone}
+                </time>
+              </Text>
+              <Was value={old.zone} />{" "}
+              <span className="font-normal whitespace-nowrap text-muted-foreground">
+                <Text>
+                  {waits ? "skipped if this run still waits" : next.until}
+                </Text>
               </span>
-            )}
-          </>
-        ) : shown.state === "ended" ? (
-          <Text>None. It was set for one time.</Text>
-        ) : automations.problem === null ? (
-          <Text>Now</Text>
-        ) : (
-          <Text>Not known while the hub does not answer</Text>
-        )}
-      </Row>
+              {next.later !== null && (
+                <span className="mt-0.5 block text-xs font-normal text-muted-foreground num">
+                  <Text>{next.later}</Text>
+                </span>
+              )}
+            </>
+          ) : paused ? (
+            <>
+              <Text>None while paused</Text>
+              {shown.kind !== "reminder" && !loading && (
+                <span className="block text-muted-foreground">
+                  <React.Suspense
+                    fallback={
+                      <Skeleton
+                        render={<span />}
+                        className="inline-block h-3 w-3/4 align-middle"
+                      />
+                    }
+                  >
+                    <ResumeNext shown={shown} now={now} />
+                  </React.Suspense>
+                </span>
+              )}
+            </>
+          ) : shown.state === "ended" ? (
+            <Text>None. It was set for one time.</Text>
+          ) : automations.problem === null ? (
+            <Text>Now</Text>
+          ) : (
+            <Text>Not known while the hub does not answer</Text>
+          )}
+        </Row>
+      )}
     </>
   )
 }

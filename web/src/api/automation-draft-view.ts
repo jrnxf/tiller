@@ -16,6 +16,7 @@ import {
   type AutomationResult,
   type AutomationTrigger,
   type ThreadPlace,
+  type TimeTrigger,
 } from "@jrnxf/tiller/chat/protocol"
 import {
   AutomationError,
@@ -128,7 +129,7 @@ function reading(
 }
 
 /** "Mon, Dec 28, 9:00 AM", in the zone of the trigger. */
-function timeText(at: number, { rule }: AutomationTrigger): string {
+function timeText(at: number, { rule }: TimeTrigger): string {
   return new Date(at).toLocaleString([], {
     timeZone: rule.timeZone,
     weekday: "short",
@@ -284,7 +285,7 @@ export function previewOf(
     prompt: fields.prompt ?? null,
     summary: told === null ? null : `${told.words}${where}`,
     next:
-      trigger === undefined || told === null
+      trigger?.kind !== "time" || told === null
         ? []
         : told.next.map(({ at }) => ({ at, text: timeText(at, trigger) })),
     notes: notesOf(draft, kind, defaults),

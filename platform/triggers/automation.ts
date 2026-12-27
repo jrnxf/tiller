@@ -506,14 +506,16 @@ async function stopOf(
   }
 
   // A run counts on the local day of its due time. No local day is longer
-  // than two days.
-  const { timeZone } = automation.trigger.rule
-  const day = localDay(timeZone, newest.at.getTime())
+  // than two days. An event has no zone, so its day is the 24h before now.
+  const { trigger } = automation
+  const sameDay = (at: Date) =>
+    trigger.kind === "event"
+      ? newest.at.getTime() - at.getTime() < DAY
+      : localDay(trigger.rule.timeZone, at.getTime()) ===
+        localDay(trigger.rule.timeZone, newest.at.getTime())
   const since = new Date(newest.at.getTime() - 2 * DAY)
   const times = await readRunTimesIn(tx, automation.id, since)
-  const today = times.filter(
-    (at) => localDay(timeZone, at.getTime()) === day,
-  ).length
+  const today = times.filter(sameDay).length
   const cap = Math.min(
     automation.dailyCap ?? limits.runsPerDay,
     limits.runsPerDay,

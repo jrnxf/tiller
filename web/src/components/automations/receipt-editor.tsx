@@ -23,11 +23,7 @@ import {
   dueAfter,
 } from "@platform/automations/limits"
 import { ownerModeOf } from "@platform/automations/modes"
-import {
-  describeTrigger,
-  dueTimesUntil,
-  ruleWords,
-} from "@platform/automations/trigger"
+import { describeTrigger, dueTimesUntil } from "@platform/automations/trigger"
 import { useQuery } from "@tanstack/react-query"
 import { CalendarClockIcon, PencilIcon } from "lucide-react"
 import * as React from "react"
@@ -90,7 +86,8 @@ function dateIn(at: number, timeZone: string): string {
 }
 
 const scheduleOf = (trigger: AutomationTrigger) => ({
-  parts: partsOf(trigger),
+  // No control shows an event yet: the card shows its words.
+  parts: trigger.kind === "time" ? partsOf(trigger) : null,
   trigger,
 })
 
@@ -130,7 +127,7 @@ export function ReceiptEditor({
   // The trigger stays as it is until a control or a sentence gives another
   // one: the controls can write the same days in another form.
   const [{ parts, trigger }, setSchedule] = React.useState<{
-    parts: ScheduleParts
+    parts: ScheduleParts | null
     trigger: AutomationTrigger | null
   }>(() => scheduleOf(base.trigger))
   const [result, setResult] = React.useState(base.result)
@@ -202,7 +199,7 @@ export function ReceiptEditor({
         await readSentence(
           runner === ownRunner ? "runner" : "hub",
           // A time with no zone keeps the zone of the automation.
-          { runner, provider, timeZone: parts.timeZone },
+          { runner, provider, timeZone: parts?.timeZone ?? deviceZone() },
           said,
           signal,
         ),
@@ -252,7 +249,7 @@ export function ReceiptEditor({
   }, [])
   const ids = React.useId()
   const most =
-    trigger === null || !run || trigger.rule.type === "once"
+    trigger?.kind !== "time" || !run || trigger.rule.type === "once"
       ? 0
       : runsADay(trigger, now)
   const cap = base.dailyCap
@@ -374,13 +371,15 @@ export function ReceiptEditor({
                 </p>
               ))}
             </div>
-            <Controls
-              parts={parts}
-              base={base.trigger}
-              now={now}
-              hidden={reading}
-              onChange={pickParts}
-            />
+            {parts !== null && (
+              <Controls
+                parts={parts}
+                base={base.trigger}
+                now={now}
+                hidden={reading}
+                onChange={pickParts}
+              />
+            )}
             {reading && <ReadingSkeleton text={text} />}
           </div>
           {run && (
@@ -521,13 +520,13 @@ function Summary({
   trigger: AutomationTrigger
   now: number
 }) {
-  const { timeZone } = trigger.rule
-  const times = describeTrigger(trigger, new Date(now)).next.map(({ at }) => at)
+  const { words, next: slots } = describeTrigger(trigger, new Date(now))
+  const times = slots.map(({ at }) => at)
+  const timeZone =
+    trigger.kind === "time" ? trigger.rule.timeZone : deviceZone()
   return (
     <>
-      <p className="text-sm leading-5 font-medium text-pretty">
-        {ruleWords(trigger)}, {zoneWords(timeZone)}
-      </p>
+      <p className="text-sm leading-5 font-medium text-pretty">{words}</p>
       {times.length > 0 && (
         <ol
           aria-label={times.length === 1 ? "Next time" : "Next times"}
@@ -605,7 +604,8 @@ function Controls({
   onChange: (parts: ScheduleParts) => void
 }) {
   const device = deviceZone()
-  const zones = [...new Set([parts.timeZone, base.rule.timeZone, device])]
+  const old = base.kind === "time" ? [base.rule.timeZone] : []
+  const zones = [...new Set([parts.timeZone, ...old, device])]
   const repeats =
     parts.repeat === "custom"
       ? [...REPEATS, { value: "custom" as const, label: "A cron rule" }]

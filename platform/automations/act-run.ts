@@ -42,12 +42,16 @@ function targetOf(automation: AutomationRecord): RunTarget {
   return { runner, provider, model, mode }
 }
 
-/** "Check the deploy, Dec 26": the day of the due time, in its own zone. */
+/**
+ * "Check the deploy, Dec 26": the day of the due time, in its own zone. An
+ * event has no zone, and the service knows none of the owner, so it is UTC.
+ */
 function titleOf({ automation, dueAt }: AutomationFire): string {
+  const { trigger } = automation
   const day = new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
-    timeZone: automation.trigger.rule.timeZone,
+    timeZone: trigger.kind === "time" ? trigger.rule.timeZone : "UTC",
   }).format(dueAt)
   return `${automation.name}, ${day}`
 }

@@ -3,8 +3,8 @@
 // window, and once a day. Each other cron rule is "custom": it shows as it
 // is, and only the sentence field changes it.
 import {
-  automationTriggerSchema,
-  type AutomationTrigger,
+  timeTriggerSchema,
+  type TimeTrigger,
 } from "@jrnxf/tiller/chat/protocol"
 
 /** The steps of an hourly rule that divide a day. */
@@ -86,7 +86,7 @@ export function daysLabel(days: string): string {
 const two = (value: number) => String(value).padStart(2, "0")
 const whole = (field: string) => (/^\d+$/.test(field) ? Number(field) : null)
 
-export function partsOf({ rule }: AutomationTrigger): ScheduleParts {
+export function partsOf({ rule }: TimeTrigger): ScheduleParts {
   const { timeZone } = rule
   if (rule.type === "once") {
     const [date = "", time = ""] = rule.at.split("T")
@@ -124,12 +124,12 @@ export function partsOf({ rule }: AutomationTrigger): ScheduleParts {
  * The trigger of the controls, or null while a date or a time is empty or
  * not valid. A date input takes a year of 6 digits.
  */
-export function triggerOfParts(parts: ScheduleParts): AutomationTrigger | null {
+export function triggerOfParts(parts: ScheduleParts): TimeTrigger | null {
   const { timeZone } = parts
   if (parts.repeat === "once") {
     if (parts.date === "" || parts.time === "") return null
     const at = `${parts.date}T${parts.time}`
-    const parsed = automationTriggerSchema.safeParse({
+    const parsed = timeTriggerSchema.safeParse({
       kind: "time",
       rule: { type: "once", at, timeZone },
     })

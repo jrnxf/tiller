@@ -24,6 +24,7 @@ import {
   type AutomationLinkEvent,
   type AutomationPatch,
   type AutomationTrigger,
+  type TimeTrigger,
   AUTOMATION_LINK_PROMPT_MAX,
   automationTriggerSchema,
   defaultModeOf,
@@ -162,7 +163,13 @@ function triggerOf(
     return refuse(noSuchZone(named))
   }
   const device = deviceZone(caller)
-  const kept = before?.rule.timeZone ?? null
+  const old = before?.kind === "time" ? before.rule : null
+  if (before?.kind === "event" && cron === undefined && at === undefined) {
+    return refuse(
+      "This one starts on a GitHub event, so it has no time zone. Give cron or at to start it at a time instead.",
+    )
+  }
+  const kept = old?.timeZone ?? null
   // A new time for a zone that the owner may have named, such as Paris: only
   // the agent can know which of the two zones the sentence means.
   if (
@@ -182,9 +189,9 @@ function triggerOf(
       ? { type: "cron", cron, timeZone }
       : at !== undefined
         ? { type: "once", at, timeZone }
-        : before === undefined
+        : old === null
           ? refuse("Give cron for a time that repeats or at for one time.")
-          : { ...before.rule, timeZone }
+          : { ...old, timeZone }
   const parsed = automationTriggerSchema.safeParse({ kind: "time", rule })
   if (parsed.success) return parsed.data
   return refuse(
@@ -302,19 +309,26 @@ function repositoryPlace(name: string, context: ToolContext): ThreadPlace {
 
 // --- The answer and the receipt ----------------------------------------------
 
+function timesOf({ rule }: TimeTrigger, next: readonly number[]) {
+  return {
+    ...(rule.type === "cron" ? { cron: rule.cron } : { at: rule.at }),
+    timeZone: rule.timeZone,
+    next: next.map((at) => timeText(at, rule.timeZone)),
+  }
+}
+
 /** An automation as the agent reads it. */
 function viewOf(automation: Automation) {
   const { trigger, next } = automation
-  const { rule } = trigger
   const shared = {
     id: automation.id,
     kind: automation.kind === "run" ? "automation" : "reminder",
     name: automation.name,
     state: automation.state,
     when: automation.words,
-    ...(rule.type === "cron" ? { cron: rule.cron } : { at: rule.at }),
-    timeZone: rule.timeZone,
-    next: next.map((at) => timeText(at, rule.timeZone)),
+    ...(trigger.kind === "event"
+      ? { event: trigger.event, filter: trigger.filter }
+      : timesOf(trigger, next)),
   }
   if (automation.kind === "reminder") {
     return { ...shared, text: automation.prompt }

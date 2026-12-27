@@ -36,11 +36,15 @@ export function triggerOf(fields: AutomationFields): AutomationTrigger | null {
 
 /** The zone of the trigger. With none, the zone of the device. */
 export function zoneOf(fields: AutomationFields): string {
-  return (
-    triggerOf(fields)?.rule.timeZone ??
-    Intl.DateTimeFormat().resolvedOptions().timeZone
-  )
+  const trigger = triggerOf(fields)
+  return trigger?.kind === "time"
+    ? trigger.rule.timeZone
+    : Intl.DateTimeFormat().resolvedOptions().timeZone
 }
+
+/** False for an event, and for a kind that this app does not know. */
+export const hasTimes = ({ trigger }: AutomationFields): boolean =>
+  trigger.kind === "time"
 
 /** The rule in words with no zone: the Next line names the zone. */
 export function whenWords(fields: AutomationFields): string {
@@ -361,7 +365,9 @@ export function oldTimes(
         ? null
         : oldWhen(whenWords(before), whenWords(shown)),
     zone:
-      zone === zoneWords(zoneOf(after)) || zone === zoneWords(zoneOf(shown))
+      !hasTimes(before) ||
+      zone === zoneWords(zoneOf(after)) ||
+      zone === zoneWords(zoneOf(shown))
         ? null
         : zone,
   }

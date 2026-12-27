@@ -9,6 +9,7 @@ import {
   messageFits,
   needsYouOf,
   REFUSAL,
+  repositoryKey,
   type HistoryPage,
 } from "@jrnxf/tiller/chat/protocol"
 import { homedir } from "node:os"
@@ -24,7 +25,6 @@ import {
 import { makeKeepAwake, type KeepAwake } from "../awake/keep-awake"
 import { sweepShellRecords } from "../drivers/claude/process"
 import { removeThreadHome } from "../drivers/claude/thread-home"
-import { repositoryKey, type GithubClient } from "../github/client"
 import { draftGit } from "../github/draft"
 import { EXIT_TIMEOUT_S } from "../launchd/plist"
 import { providerModes } from "../providers"
@@ -73,6 +73,7 @@ import type {
 } from "@jrnxf/tiller/chat/protocol"
 
 import type { Ask } from "../drivers/ask"
+import type { GithubClient } from "../github/client"
 import type { AutomationApi } from "../hub/automations"
 import type {
   ApprovalAsk,

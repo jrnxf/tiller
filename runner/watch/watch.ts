@@ -1,5 +1,7 @@
 import {
   commitShaSchema,
+  formatRepository,
+  parseRepository,
   type Command,
   type PullRequestCheck,
   type Receipt,
@@ -7,9 +9,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 
 import {
-  formatRepository,
   GithubError,
-  parseRepository,
   type FoundPullRequest,
   type GithubClient,
   type PullRequestRead,

@@ -1,5 +1,6 @@
 // The queries of automations (automations spec 5.1 and 5.3). An active
-// automation has one job in the queue, for its next due time. Each write
+// automation has one job in the queue, for its next due time. One with an
+// event trigger has no due time, so it has no job. Each write
 // that changes the trigger or the state writes the row and its job in one
 // transaction, so the two agree after any crash.
 
@@ -45,7 +46,10 @@ export type AutomationRecord = {
   prompt: string
   trigger: AutomationTrigger
   state: AutomationState
-  /** The next due time. Null while paused, ended or deleted. */
+  /**
+   * The next due time. Null while paused, ended or deleted, and always null
+   * for an event trigger.
+   */
   nextAt: Date | null
   runner: string | null
   place: ThreadPlace | null
@@ -459,10 +463,12 @@ export async function restoreAutomation(
       if (row.deletedAt === null) return null
       await syncAskJobsIn(tx, id, { deleted: false, now })
       if (row.state !== "active") return { deletedAt: null }
-      const [due] = nextDueTimes(row.trigger as AutomationTrigger, now, 1)
-      if (due === undefined) return { deletedAt: null, state: "paused" }
+      const trigger = row.trigger as AutomationTrigger
+      const [due] = nextDueTimes(trigger, now, 1)
+      const passed = trigger.kind === "time" && due === undefined
+      if (passed) return { deletedAt: null, state: "paused" }
       if (row.kind === "run") await checkActiveCount(tx, limits)
-      return { deletedAt: null, nextAt: new Date(due.at) }
+      return { deletedAt: null, nextAt: due ? new Date(due.at) : null }
     },
     or(isNull(automations.deletedAt), gte(automations.deletedAt, since)),
   )
@@ -521,7 +527,7 @@ export async function findTwin(
 
 /**
  * Each automation that is not deleted: the next one to fire first, then the
- * ones that do not fire, newest first.
+ * ones with no next time, newest first.
  */
 export async function listAutomations(db: Db): Promise<AutomationRecord[]> {
   const rows = await run(
