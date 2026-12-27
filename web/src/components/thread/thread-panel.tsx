@@ -105,6 +105,7 @@ import { OpenPathContext } from "@/lib/editor"
 import {
   CHAT_MIN,
   clampWidth,
+  closesAt,
   cssWidth,
   PANEL,
   PANEL_ROOM_CSS,
@@ -2040,15 +2041,25 @@ const panelCss = (width: number) => cssWidth(PANEL, width, PANEL_ROOM_CSS)
  * The side of the window that holds the panel, or its skeleton. The owner
  * drags its edge, and each thread takes the same width. The chat keeps its
  * room (`CHAT_MIN`), so a wide sidebar narrows the panel, down to its first
- * width.
+ * width. A drag to the side of the window closes the panel, as it does the
+ * sidebar, and the panel keeps the width it had before the drag.
  */
-export function ThreadPanelSide({ children }: { children: React.ReactNode }) {
+export function ThreadPanelSide({
+  onClose,
+  children,
+}: {
+  onClose: () => void
+  children: React.ReactNode
+}) {
   const [width, setWidth] = React.useState(() => readWidth(PANEL))
   const box = React.useRef<HTMLDivElement>(null)
   // What the drag shows now. A move draws nothing again, only the box.
-  const live = React.useRef(width)
+  const live = React.useRef({ width, closed: false })
+  // The panel closes for the thread only at the end of the drag: until then
+  // the edge stays in the page, so a drag back opens the panel again.
+  const [closed, setClosed] = React.useState(false)
   const show = (next: number) => {
-    live.current = next
+    live.current.width = next
     box.current?.style.setProperty("--panel-width", panelCss(next))
   }
   const keep = (next: number) => {
@@ -2060,10 +2071,11 @@ export function ThreadPanelSide({ children }: { children: React.ReactNode }) {
     <div
       ref={box}
       data-slot="thread-panel-side"
-      className="relative flex min-h-0 w-(--panel-width) shrink-0"
+      className="relative flex min-h-0 w-(--panel-width) shrink-0 data-closed:w-0"
+      data-closed={closed ? "" : undefined}
       style={{ "--panel-width": panelCss(width) } as React.CSSProperties}
     >
-      {children}
+      <div className={closed ? "hidden" : "contents"}>{children}</div>
       <WidthEdge
         slot="thread-panel-edge"
         label="Width of the panel"
@@ -2073,13 +2085,18 @@ export function ThreadPanelSide({ children }: { children: React.ReactNode }) {
         measure={() => box.current?.offsetWidth ?? width}
         onDrag={(next) => {
           const row = box.current?.parentElement?.clientWidth ?? 0
-          show(clampWidth(PANEL, next, row - CHAT_MIN))
+          const close = closesAt(PANEL, next)
+          show(close ? width : clampWidth(PANEL, next, row - CHAT_MIN))
+          live.current.closed = close
+          setClosed(close)
         }}
         onDone={() => {
-          if (live.current !== width) keep(live.current)
+          if (live.current.closed) onClose()
+          else if (live.current.width !== width) keep(live.current.width)
         }}
         onReset={() => keep(PANEL.initial)}
-        className="-left-1 z-20"
+        // A closed panel has no width, so its edge stays inside the window.
+        className={closed ? "-left-2 z-20" : "-left-1 z-20"}
       />
     </div>
   )
