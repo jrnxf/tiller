@@ -108,6 +108,7 @@ import { makeSecretKey, secretAad, type SecretKey } from "../secrets/seal"
 import { LinkHeld } from "../store/store"
 import { MAX_SECRET_REQUESTS_PER_TURN } from "../tools/limits"
 import { copyIncluded, INCLUDE_FILE } from "../worktrees/include"
+import { lockWorktree, readLock, unlockWorktree } from "../worktrees/lock"
 import {
   defaultWorktreeRoot,
   makeWorktree,
@@ -120,7 +121,7 @@ import {
   crashSnapshot,
   deleteSnapshot,
   onBranch,
-  pruneWorktrees,
+  forgetWorktree,
   putBack,
   removeWorktree,
   restoreSnapshot,
@@ -1411,6 +1412,12 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   let worktreeMade = ownWorktree !== null && existsSync(ownWorktree.folder)
   /** An archive or an unarchive runs its git steps. */
   let worktreeBusy = false
+  /**
+   * The lock steps that run beside the lane. A step that removes or makes
+   * the worktree waits for them, so a late one cannot lock a folder that
+   * goes, or unlock one that came again.
+   */
+  let lockSteps: Promise<void> = Promise.resolve()
   /** Each wait of an archive for the end of the turn that runs. */
   let turnWaits: (() => void)[] = []
   /** The changes of the worktree of the place, from the last read. */
@@ -1608,6 +1615,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   if (log !== null) {
     // A folder that the owner removed while the runner was off.
     findGone()
+    keepLocked()
     readWorktreeChanges()
   }
 
@@ -1726,8 +1734,32 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     const removedAt = Date.now()
     store.changeWorktree(thread, { removedAt })
     ownWorktree = { ...row, removedAt }
-    void pruneWorktrees(row.main).catch(() => undefined)
+    lockSteps = lockSteps.then(() =>
+      forgetWorktree(row.main, row.folder, thread).catch(() => undefined),
+    )
     options.onChange?.()
+  }
+
+  /**
+   * Locks the worktree at the start of the runner: one from before the lock,
+   * and one whose lock did not come. A lock that is there stays, with its
+   * reason. A failure is only logged, as the lock guards the folder and the
+   * thread works with none.
+   */
+  function keepLocked() {
+    const row = ownWorktree
+    if (row === null || row.removedAt !== null) return
+    if (!existsSync(row.folder)) return
+    lockSteps = lockWorktree(row.main, row.folder, thread)
+      .catch((error: unknown) =>
+        error instanceof Error ? error.message : String(error),
+      )
+      .then((failure) => {
+        if (failure === null || closed || ownWorktree?.removedAt != null) return
+        console.log(
+          `The worktree ${row.folder} of the thread ${thread} has no lock: ${failure}`,
+        )
+      })
   }
 
   /**
@@ -1941,6 +1973,16 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       )
       return writeEntry(command, event, { archived: true })
     }
+    await lockSteps
+    // The owner locked the folder for a reason of their own: it stays, as at
+    // the size limit.
+    const lock = await readLock(row.main, row.folder, thread).catch(() => null)
+    if (lock?.kind === "other") {
+      console.log(
+        `The worktree ${row.folder} of the thread ${thread} stays: another lock holds it (${lock.reason || "no reason"}).`,
+      )
+      return writeEntry(command, event, { archived: true })
+    }
     const snapshot = await takeSnapshot(row.folder, thread).catch(
       (error: unknown) => ({
         error: error instanceof Error ? error.message : String(error),
@@ -1954,7 +1996,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       keepReceipt(command, receipt)
       return receipt
     }
-    const removal = await removeWorktree(row.main, row.folder).catch(
+    const removal = await removeWorktree(row.main, row.folder, thread).catch(
       (error: unknown) =>
         error instanceof Error ? error.message : String(error),
     )
@@ -1979,7 +2021,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
    * some files, so the snapshot goes back over the whole folder, and the
    * thread is archived with its folder, as at the size limit. A folder that
    * git can no longer read counts as removed: the ref stays, and an
-   * unarchive makes the folder again from it.
+   * unarchive makes the folder again from it. Its lock goes, so nothing but
+   * the files stays.
    */
   async function keepFolder(
     command: Command,
@@ -2000,6 +2043,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     console.log(
       `The snapshot ${commit} of the thread ${thread} did not go back over its folder, and its ref stays: ${back}`,
     )
+    await unlockWorktree(row.main, row.folder, thread).catch(() => undefined)
     const change = { snapshot: commit, removedAt: Date.now() }
     const receipt = writeEntry(command, event, {
       archived: true,
@@ -2040,8 +2084,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       keepReceipt(command, receipt)
       return receipt
     }
+    await lockSteps
     // A folder that the owner removed is still listed until a prune.
-    await pruneWorktrees(row.main).catch(() => undefined)
+    await forgetWorktree(row.main, row.folder, thread).catch(() => undefined)
     // A crash after the removal and before the row write leaves only the
     // ref, on the HEAD of the archive. A ref on another commit is one that
     // an earlier unarchive kept, whose files the owner saw already.
@@ -2123,14 +2168,17 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
    * Removes the folder and the ref of the worktree of a deleted thread
    * (spec 5.12). The branch stays: a pull request may need it. The owner
    * asked for the delete, so a step that fails is logged, and the delete
-   * goes on.
+   * goes on. A folder that stays has no thread any more, so the lock of the
+   * thread goes: the owner can remove it by hand.
    */
   async function dropWorktree(row: StoredWorktree) {
+    await lockSteps
     const removal = existsSync(row.folder)
-      ? await removeWorktree(row.main, row.folder)
-      : (await pruneWorktrees(row.main), null)
+      ? await removeWorktree(row.main, row.folder, thread)
+      : (await forgetWorktree(row.main, row.folder, thread), null)
     if (removal !== null) {
       console.log(`The worktree ${row.folder} stays: ${removal}`)
+      await unlockWorktree(row.main, row.folder, thread)
     }
     const left = await deleteSnapshot(row.main, thread)
     if (left !== null) console.log(`The ref of ${thread} stays: ${left}`)

@@ -11,6 +11,7 @@ import { basename, dirname, join, relative } from "node:path"
 
 import { realFolder, realHome } from "../repositories/path"
 import { countLines, FETCH_LIMIT_MS, lastLine, read, run } from "./git"
+import { lockReason, lockWorktree } from "./lock"
 
 import type { StoredWorktree } from "../store/store"
 
@@ -298,42 +299,42 @@ async function baseOf(
  * Makes the worktree of a row from its main checkout, when its folder does
  * not exist yet (spec 5.12, step 4). A branch that exists is checked out as
  * it is. A new branch starts from the base, with no upstream: its commits
- * are not ahead of the default branch until a push sets one. Null when the
- * worktree is there, else the last line of git.
+ * are not ahead of the default branch until a push sets one. git makes the
+ * worktree with the lock of the thread, so it never stands with none. Null
+ * when the worktree is there, else the last line of git.
  */
 export async function makeWorktree(
-  row: Pick<StoredWorktree, "main" | "folder" | "branch" | "base">,
+  row: Pick<StoredWorktree, "thread" | "main" | "folder" | "branch" | "base">,
   place: string,
 ): Promise<string | null> {
   if (realFolder(row.folder) === null) {
     mkdirSync(dirname(row.folder), { recursive: true, mode: 0o700 })
     const existing = await existingBranch(row.main, row.branch)
+    const add = [
+      "worktree",
+      "add",
+      "--quiet",
+      "--lock",
+      "--reason",
+      lockReason(row.thread),
+    ]
     const args =
       existing === null
-        ? [
-            "worktree",
-            "add",
-            "--quiet",
-            "--no-track",
-            "-b",
-            row.branch,
-            row.folder,
-            row.base,
-          ]
+        ? [...add, "--no-track", "-b", row.branch, row.folder, row.base]
         : existing.ref.startsWith("refs/heads/")
-          ? ["worktree", "add", "--quiet", row.folder, row.branch]
-          : [
-              "worktree",
-              "add",
-              "--quiet",
-              "--track",
-              "-b",
-              row.branch,
-              row.folder,
-              existing.ref,
-            ]
+          ? [...add, row.folder, row.branch]
+          : [...add, "--track", "-b", row.branch, row.folder, existing.ref]
     const done = await run(row.main, args)
     if (done.code !== 0) return lastLine(done)
+  } else {
+    // The folder of a make that a crash cut, or of an archive that failed
+    // half way: it can stand with no lock. A failure stops no thread.
+    const open = await lockWorktree(row.main, row.folder, row.thread)
+    if (open !== null) {
+      console.log(
+        `The worktree ${row.folder} of the thread ${row.thread} has no lock: ${open}`,
+      )
+    }
   }
   // A folder inside the repository that the branch does not hold.
   if (realFolder(place) === null) mkdirSync(place, { recursive: true })

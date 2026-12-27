@@ -18,6 +18,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { lastLine, pathBytes, read, readNul, run } from "./git"
+import { readLock, unlockWorktree } from "./lock"
 
 /** The prefix of the ref of a snapshot: `refs/agents/snapshots/<thread>`. */
 export const SNAPSHOT_REFS = "refs/agents/snapshots/"
@@ -257,22 +258,37 @@ export async function deleteSnapshot(
 /**
  * Removes the worktree `folder` of the main checkout `main`. The branch
  * stays. Null when done, else the last line of git.
+ *
+ * The second `--force` takes the lock of the thread and the folder in one
+ * git call. So no crash can leave the folder with no lock, and no failed
+ * unlock can stop the removal. A lock of the owner gets one `--force`, which
+ * git refuses.
  */
 export async function removeWorktree(
   main: string,
   folder: string,
+  thread: string,
 ): Promise<string | null> {
-  const done = await run(main, ["worktree", "remove", "--force", folder], {
+  const own = (await readLock(main, folder, thread))?.kind === "own"
+  const force = own ? ["--force", "--force"] : ["--force"]
+  const done = await run(main, ["worktree", "remove", ...force, folder], {
     limitMs: TREE_LIMIT_MS,
   })
   return done.code === 0 ? null : lastLine(done)
 }
 
 /**
- * Forgets each worktree of the main checkout whose folder is gone, so a new
- * `worktree add` can take its folder and its branch.
+ * Forgets the worktree of a thread whose folder is gone, so a new
+ * `worktree add` can take its folder and its branch. A prune skips a locked
+ * worktree, so the lock of the thread goes first. The prune also forgets
+ * each other worktree of the main checkout that is gone and has no lock.
  */
-export async function pruneWorktrees(main: string): Promise<void> {
+export async function forgetWorktree(
+  main: string,
+  folder: string,
+  thread: string,
+): Promise<void> {
+  await unlockWorktree(main, folder, thread)
   await run(main, ["worktree", "prune"])
 }
 

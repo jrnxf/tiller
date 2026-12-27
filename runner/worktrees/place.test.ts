@@ -128,10 +128,12 @@ function harness(
     ) => Driver
     onTurn?: (folder: string | undefined, text: string) => void
     hold?: boolean
+    /** The runner before, for a start on its data after a stop. */
+    after?: Harness
   } = {},
 ): Harness {
-  const folder = tempFolder("worktree-store-")
-  const root = tempFolder("worktree-root-")
+  const folder = options.after?.folder ?? tempFolder("worktree-store-")
+  const root = options.after?.root ?? tempFolder("worktree-root-")
   const registry = makeTokenRegistry()
   const server = startToolServer({ registry, tools: threadTools, log() {} })
   const drivers = new Map<string, FakeDriver>()
@@ -579,6 +581,89 @@ test("a message to a thread whose worktree the owner removed starts in a missing
   )
   await until(() => results(h, thread).length === 2, "the turn ends")
   expect(results(h, thread)[1]?.subtype).toBe("success")
+})
+
+/** The reason of the lock of a worktree, or null for one with no lock. */
+function lockOf(main: string, folder: string): string | null {
+  const block = sh(main, "worktree", "list", "--porcelain")
+    .split("\n\n")
+    .find((one) => one.startsWith(`worktree ${folder}\n`))
+  if (block === undefined) throw new Error(`git does not list ${folder}.`)
+  const line = block.split("\n").find((one) => one.startsWith("locked"))
+  return line === undefined ? null : line.slice("locked ".length)
+}
+
+// Bug: a cleanup agent read an empty thread list as "no threads" and removed
+// the worktree of a thread.
+test("a removal by hand takes the worktree of a thread", async () => {
+  const { main } = repository()
+  const h = harness()
+  await h.core.repositories.add(main, true)
+  const { thread, folder } = await worktreeThread(h, main)
+  const remove = () => sh(main, "worktree", "remove", "--force", folder)
+  expect(remove).toThrow("Archive the thread in tiller")
+
+  // A worktree from before the lock gets it at the start of the runner.
+  sh(main, "worktree", "unlock", folder)
+  await h.core.stop()
+  const next = harness({ after: h })
+  await until(() => lockOf(main, folder) !== null, "the start locks it")
+  expect(remove).toThrow("Archive the thread in tiller")
+
+  // An unarchive makes the worktree again, with its lock.
+  expect((await next.core.command(archive(thread))).state).toBe("accepted")
+  expect((await next.core.command(archive(thread, false))).state).toBe(
+    "accepted",
+  )
+  expect(remove).toThrow("Archive the thread in tiller")
+})
+
+test("an archive or a delete leaves a locked worktree behind", async () => {
+  const { main } = repository()
+  const h = harness()
+  await h.core.repositories.add(main, true)
+  const listed = () => sh(main, "worktree", "list", "--porcelain")
+
+  const archived = await worktreeThread(h, main)
+  expect((await h.core.command(archive(archived.thread))).state).toBe(
+    "accepted",
+  )
+  expect(existsSync(archived.folder)).toBe(false)
+  expect(listed()).not.toContain(archived.folder)
+
+  const deleted = await worktreeThread(h, main)
+  await h.core.command({
+    id: crypto.randomUUID(),
+    thread: deleted.thread,
+    type: "thread.delete",
+  })
+  expect(existsSync(deleted.folder)).toBe(false)
+  expect(listed()).not.toContain(deleted.folder)
+
+  // A prune skips a locked worktree, so git would list this one for good.
+  const gone = await worktreeThread(h, main)
+  rmSync(gone.folder, { recursive: true, force: true })
+  expect((await h.core.command(archive(gone.thread))).state).toBe("accepted")
+  await until(() => !listed().includes(gone.folder), "git forgets it")
+})
+
+test("tiller drops a lock that the owner put on the worktree of a thread", async () => {
+  const { main } = repository()
+  const h = harness()
+  await h.core.repositories.add(main, true)
+  const { thread, folder } = await worktreeThread(h, main)
+  sh(main, "worktree", "unlock", folder)
+  sh(main, "worktree", "lock", "--reason", "my build runs here", folder)
+
+  expect((await h.core.command(archive(thread))).state).toBe("accepted")
+  expect(summary(h, thread)?.worktree?.removed).toBe(false)
+  expect(existsSync(folder)).toBe(true)
+  await h.core.command({
+    id: crypto.randomUUID(),
+    thread,
+    type: "thread.delete",
+  })
+  expect(lockOf(main, folder)).toBe("my build runs here")
 })
 
 test("an unarchive undoes a commit that landed on the branch", async () => {
