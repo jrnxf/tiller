@@ -55,7 +55,7 @@ import {
   PlaceLine,
 } from "./thread-phone"
 import { ThreadTurnView } from "./thread-turn"
-import { ownerOfState } from "@/api/hub-owner"
+import { ownerOfState, waitsForItsMac } from "@/api/hub-owner"
 import {
   hubArchivedThreadsQuery,
   hubThreadsQuery,
@@ -1758,7 +1758,12 @@ export function ThreadView({
   // the turns stay, with a notice in place of the state pill.
   const reconnecting = connection === "connecting"
   const label = repositoryLabel(threadPlace)
-  const status = log.state === null ? null : threadStatus(shownLog, turns)
+  // A thread that waits for its Mac to make it (protocol 5.28) has no copy on
+  // the hub, so it did no work that can be "Done".
+  const status =
+    log.state === null || waitsForItsMac(log.state)
+      ? null
+      : threadStatus(shownLog, turns)
 
   return (
     <ViewContexts view={context} entries={log.entries} openPath={openPath}>

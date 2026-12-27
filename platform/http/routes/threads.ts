@@ -45,8 +45,13 @@ import {
   readRangeBytes,
   readTurnStarts,
 } from "../../db/copy-reads"
-import { readLineChangedRunners } from "../../db/hub-line"
-import { countWaiting, readThreadMailbox } from "../../db/mailbox"
+import { readLineChangedRunners, readRunnerName } from "../../db/hub-line"
+import {
+  countWaiting,
+  type HeldCreate,
+  readHeldCreate,
+  readThreadMailbox,
+} from "../../db/mailbox"
 import {
   createLiveQueue,
   createWake,
@@ -204,6 +209,24 @@ function ownerOf(row: CopyListRow, open: boolean): ThreadOwner {
     heardAt: row.heardAt?.getTime() ?? null,
     ...(row.removed === true ? { removed: true } : {}),
   }
+}
+
+/**
+ * How long the stream of a thread that waits for its Mac waits for the copy,
+ * after the runner took the `thread.create`. The copy comes right after the
+ * receipt, on the same line.
+ */
+const NEW_COPY_WAIT_MS = 10_000
+
+/**
+ * What a thread can do before its runner made it: its messages wait with the
+ * first one. The runner alone knows the rest.
+ */
+const HELD_CAN: ThreadState["can"] = {
+  send: { whileBusy: "queue", interrupt: false },
+  cancel: false,
+  approvals: false,
+  attachments: false,
 }
 
 /** The gap fields as a copy row holds them: a fold from before the spend has none. */
@@ -777,6 +800,109 @@ export function threadRoutes(deps: {
     }
   }
 
+  /** The owner of a thread that waits for its Mac. */
+  async function heldOwner({ runner }: HeldCreate): Promise<ThreadOwner> {
+    const name = await readRunnerName(db, runner)
+    return {
+      runner,
+      ...(name === null ? {} : { name }),
+      open: line.isOpen(runner),
+      heardAt: null,
+    }
+  }
+
+  /**
+   * The summary of a thread that waits for its Mac (protocol 5.28): what
+   * its `thread.create` says. It has no log yet.
+   */
+  async function heldSummary(create: HeldCreate): Promise<ThreadSummary> {
+    const { command, runner, at } = create
+    const waiting = await countWaiting(db, [{ thread: command.thread, runner }])
+    return {
+      id: command.thread,
+      runner,
+      ...(command.title === undefined ? {} : { title: command.title }),
+      state: "idle",
+      needsYou: false,
+      place: command.place,
+      provider: command.provider,
+      model: command.model,
+      ...(command.parent === undefined ? {} : { parent: command.parent }),
+      firstAt: null,
+      lastAt: at,
+      seq: 0,
+      archived: false,
+      owner: await heldOwner(create),
+      mailboxWaiting: waiting.get(command.thread) ?? 0,
+    }
+  }
+
+  /**
+   * The frames of a thread whose `thread.create` waits in the mailbox
+   * (protocol 5.28): the state with the mailbox, then `live`. Once the copy
+   * is there, the stream goes on as the one of a copy. It ends when the
+   * owner takes the command back.
+   */
+  async function* heldFrames(
+    signal: AbortSignal,
+    close: () => void,
+    start: Parameters<typeof threadFrames>[2],
+  ): AsyncGenerator<string, void> {
+    const { thread } = start
+    const endsAt = Date.now() + maxAgeMs()
+    const wake = createWake()
+    const offBus = bus.onThread(thread, () => wake.wake())
+    // The line writes no copy, and no thread wakes when it opens.
+    const offLine = bus.onLine(() => wake.wake())
+    let session: string | null = null
+    let copyBy: number | null = null
+    try {
+      yield sseText("clock", { type: "clock", now: Date.now() })
+      for (;;) {
+        if (signal.aborted) return
+        // The mailbox first: the copy of a command that left it since is
+        // then in the second read.
+        const create = await readHeldCreate(db, thread)
+        const row = await readCopyRow(db, thread)
+        if (row !== null) break
+        if (create === null) {
+          copyBy ??= Date.now() + NEW_COPY_WAIT_MS
+          if (Date.now() >= copyBy) return
+        } else {
+          copyBy = null
+          const state: ThreadState = {
+            state: "idle",
+            can: HELD_CAN,
+            options: [],
+            queued: [],
+            owner: await heldOwner(create),
+            copy: null,
+            mailbox: [...(await readThreadMailbox(db, create.runner, thread))],
+          }
+          const text = JSON.stringify(state)
+          if (text !== session) {
+            const first = session === null
+            session = text
+            yield sseText("session", { ...state, type: "session" })
+            if (first) yield liveText()
+          }
+        }
+        const wait = copyBy === null ? keepaliveMs : copyBy - Date.now()
+        if (!(await wake.wait(Math.min(wait, keepaliveMs), signal))) {
+          if (signal.aborted) return
+          if (Date.now() >= endsAt) return
+          yield KEEPALIVE_TEXT
+        }
+      }
+    } finally {
+      offBus()
+      offLine()
+    }
+    // The reader holds a state and `live` of a thread with no log.
+    yield resetText()
+    yield* threadFrames(signal, close, start)
+  }
+
   /**
    * A history page (protocol 5.14): whole turns back from `before`, at
    * most `turns` of them, that stop at a turn start once they pass
@@ -995,9 +1121,13 @@ export function threadRoutes(deps: {
           )
         }
         const row = await readCopyRow(db, thread)
-        if (row === null || row.copy.goneAt !== null) return threadUnknown()
+        if (row !== null && row.copy.goneAt !== null) return threadUnknown()
+        if (row === null && (await readHeldCreate(db, thread)) === null) {
+          return threadUnknown()
+        }
+        const frames = row === null ? heldFrames : threadFrames
         return open(context, held, "copy thread stream", (signal, close) =>
-          threadFrames(signal, close, {
+          frames(signal, close, {
             thread,
             cursor,
             tail,
@@ -1005,6 +1135,30 @@ export function threadRoutes(deps: {
               context.request.headers.get(COMMANDS_HEADER) ===
               COMMANDS_ON_CHANGE,
           }),
+        )
+      },
+    },
+    {
+      // One summary (protocol 5.28): a page that opens a thread by its id
+      // finds it past the first page of the list, and before its Mac made it.
+      method: "GET",
+      path: "/v1/threads/:thread",
+      handler: async (context) => {
+        const refused = versionRefusal(context)
+        if (refused !== null) return refused
+        const thread = context.params.thread ?? ""
+        if (!uuidPattern.test(thread)) return threadUnknown()
+        const create = await readHeldCreate(db, thread)
+        const row = await readCopyRow(db, thread)
+        if (row !== null) {
+          if (row.copy.goneAt !== null) return threadUnknown()
+          const [summary] = await summariesOf([row])
+          return json({ thread: summary }, { headers: noStoreHeaders })
+        }
+        if (create === null) return threadUnknown()
+        return json(
+          { thread: await heldSummary(create) },
+          { headers: noStoreHeaders },
         )
       },
     },

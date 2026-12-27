@@ -6,7 +6,12 @@
 
 import { chainTip, listChain } from "../db/chains"
 import { getRun } from "../db/runs"
-import { marksRead, type PageReader } from "./page-reads"
+import {
+  agentOf,
+  isNewThreadPage,
+  marksRead,
+  type PageReader,
+} from "./page-reads"
 import { uuidPattern } from "./request"
 
 import type { Db } from "../db/pool"
@@ -51,12 +56,12 @@ const runPath = (id: string) => `/api/runs/${encodeURIComponent(id)}`
 
 /** The reads that the agents in code add to a page. */
 export function enginePageReads(deps: EnginePageReadDeps): PageReader {
-  return async (segments) => {
-    const [first, second, ...rest] = segments
+  return async (segments, search) => {
+    const [first] = segments
     // The phone approval page has no shell and loads its own data.
     if (first === "approve") return null
     return [
-      ...(await readsOf(deps, first, second, rest)),
+      ...(await readsOf(deps, segments, search)),
       ...shellReads,
       ...(first !== undefined && workspaceScreens.has(first)
         ? [marksRead]
@@ -67,10 +72,10 @@ export function enginePageReads(deps: EnginePageReadDeps): PageReader {
 
 async function readsOf(
   deps: EnginePageReadDeps,
-  first: string | undefined,
-  second: string | undefined,
-  rest: readonly string[],
+  segments: readonly string[],
+  search: string,
 ): Promise<string[]> {
+  const [first, second, ...rest] = segments
   // The run profile page of a repository: profileQuery of
   // web/src/api/queries.ts.
   if (first === "repositories" && second !== undefined && rest.length === 1) {
@@ -79,14 +84,16 @@ async function readsOf(
     ]
   }
   if (rest.length > 0) return []
-  // The new thread page, at / and at /threads/new (the phone): the schedule
-  // and the newest runs of each agent of a chip (chipAgents of
+  // The new thread page with an agent in its URL is the form of the agents in
+  // code. With none, it starts a thread on a Mac (./page-reads.ts). The form
+  // reads the schedule and the newest runs of each agent of a chip (chipAgents of
   // web/src/api/new-thread-view.ts), an agent that can start by hand with no
   // text. An agent that picks its repository at each start adds its newest
   // runs, which name the repository of its last start, and the repository
   // list (newThreadLoader of web/src/router.tsx). "new" is no run id: as
   // one, it got a preload that returns 404.
-  if (first === undefined || (first === "threads" && second === "new")) {
+  if (first === undefined || isNewThreadPage(segments)) {
+    if (agentOf(search) === null) return []
     const starts = deps.registry.list().flatMap((entry) => {
       if (entry.kind !== "agent") return []
       if ((deps.registry.missingEnv?.(entry.id) ?? []).length > 0) return []

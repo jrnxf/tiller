@@ -34,7 +34,8 @@ const seq = z.number().int().nonnegative()
  * spec 5.3). `triggers.github`: the frame `triggers`, and the reads that
  * follow it. A runner that only takes the frame must not name it, or the owner
  * hears nothing about an automation that no event starts. `thread.home`: the
- * frame `home.ask` (no-folder threads spec 4.3).
+ * frame `home.ask` (no-folder threads spec 4.3). `thread.new`: the frame
+ * `new.ask` (protocol spec 5.28).
  */
 export const RUNNER_FEATURES = {
   turnSetup: "turn.setup",
@@ -44,6 +45,7 @@ export const RUNNER_FEATURES = {
   automationQuiet: "automation.quiet",
   triggersGithub: "triggers.github",
   threadHome: "thread.home",
+  threadNew: "thread.new",
 } as const
 
 /**
@@ -251,6 +253,18 @@ export const lineHomeAnswerSchema = z.looseObject({
 export type LineHomeAnswer = z.infer<typeof lineHomeAnswerSchema>
 
 /**
+ * The answer to a `new.ask`: a `newThreadAnswerSchema`, which the hub checks
+ * apart, as it does a draft.
+ */
+export const lineNewAnswerSchema = z.looseObject({
+  type: z.literal("new.answer"),
+  /** The id of the `new.ask`. */
+  id: z.string(),
+  answer: z.unknown(),
+})
+export type LineNewAnswer = z.infer<typeof lineNewAnswerSchema>
+
+/**
  * The icon of each repository that the runner read since the last frame, as
  * an offer (spec 5.29): the hub asks for the bytes that it lacks. A long list
  * comes in more than one frame. The hub checks each value apart: a frame that
@@ -452,6 +466,16 @@ export const lineHomeAskSchema = z.looseObject({
 export type LineHomeAsk = z.infer<typeof lineHomeAskSchema>
 
 /**
+ * An app opens the new thread page for this runner (protocol spec 5.28).
+ * Only for a runner that names the feature `thread.new`.
+ */
+export const lineNewAskSchema = z.looseObject({
+  type: z.literal("new.ask"),
+  id: z.string(),
+})
+export type LineNewAsk = z.infer<typeof lineNewAskSchema>
+
+/**
  * The hub lacks the icon that the runner offered for this repository (spec
  * 5.29). Only a runner that sent an `icons` frame gets it, so it needs no
  * feature name.
@@ -504,6 +528,7 @@ export const runnerFrameSchema = z.discriminatedUnion("type", [
   lineSeenSchema,
   lineDraftAnswerSchema,
   lineHomeAnswerSchema,
+  lineNewAnswerSchema,
   lineIconsSchema,
   lineIconSchema,
 ])
@@ -524,6 +549,7 @@ export const hubFrameSchema = z.discriminatedUnion("type", [
   lineDraftCancelSchema,
   lineTriggersSchema,
   lineHomeAskSchema,
+  lineNewAskSchema,
   lineIconWantSchema,
 ])
 export type HubFrame = z.infer<typeof hubFrameSchema>

@@ -72,7 +72,7 @@ import { admitStart } from "./launchd/starts"
 import { redactedSink } from "./mcp/redact"
 import { makeTokenRegistry } from "./mcp/registry"
 import { startToolServer, type ToolServer } from "./mcp/server"
-import { claudeProvider } from "./providers"
+import { claudeProvider, providers } from "./providers"
 import {
   codexModels,
   codexPath,
@@ -547,7 +547,13 @@ async function main() {
   tools.bind(core)
   // The line to the hub (hub copy issue 04). The socket serves its pairing.
   const triggers = makeTriggerList()
-  const hub = openRunnerHubLine({ folder, core, name, triggers })
+  const hub = openRunnerHubLine({
+    folder,
+    core,
+    name,
+    triggers,
+    providers: () => providers(core.acpAgents, sandbox?.reason() ?? null),
+  })
   line = hub
   let server: RunnerServer
   try {

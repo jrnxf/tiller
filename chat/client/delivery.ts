@@ -5,6 +5,7 @@
 // Only the device that sent the command knows its id, so only that device
 // shows the line (spec 5.14). Pure, so `bun test` covers it.
 import {
+  type Command,
   mailboxCommandSchema,
   type Draft,
   type MailboxCommand,
@@ -349,6 +350,24 @@ export type WaitingMessage = {
 }
 
 /**
+ * The message that a command of the mailbox carries, or null. The first
+ * message of a thread waits in its `thread.create`, and shows as any other.
+ */
+export function heldMessageOf(command: Command): Outgoing["command"] | null {
+  if (command.type === "message.send") return command
+  if (command.type !== "thread.create") return null
+  const { id, thread, message, from } = command
+  return {
+    type: "message.send",
+    id,
+    thread,
+    draft: message,
+    how: "auto",
+    ...(from === undefined ? {} : { from }),
+  }
+}
+
+/**
  * The waiting messages of the mailbox that no command of this device sent,
  * in the order of the mailbox. `own` holds the command ids of this device:
  * the kept ones, and the ones on their way. The hub lists a command before
@@ -363,9 +382,9 @@ export function othersWaiting(
   name: string | null = null,
 ): WaitingMessage[] {
   return mailbox.flatMap((held) => {
-    const { command } = held
-    if (held.state !== "waiting" || own.has(command.id)) return []
-    if (command.type !== "message.send") return []
+    const command = heldMessageOf(held.command)
+    if (held.state !== "waiting" || command === null) return []
+    if (own.has(command.id)) return []
     const device = deviceOf(command)
     return [
       {
@@ -398,10 +417,8 @@ export function restoredOutgoing(
   state: SessionInfo | null,
 ): Outgoing[] {
   return mailbox.flatMap((m) => {
-    const { command } = m
-    if (command.type !== "message.send" || !ownCommands.has(command.id)) {
-      return []
-    }
+    const command = heldMessageOf(m.command)
+    if (command === null || !ownCommands.has(command.id)) return []
     if (
       outgoing.some(
         (o) =>

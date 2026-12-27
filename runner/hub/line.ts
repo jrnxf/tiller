@@ -24,13 +24,16 @@ import {
   LINE_CLOSE,
   type LineDraftAsk,
   type LineHomeAsk,
+  type LineNewAsk,
   type LineEntries,
   type LineMachine,
   type Log,
+  type NewThreadAnswer,
   MAX_BATCH_ENTRIES,
   nextBatch,
   noDraft,
   PROTOCOL_VERSION,
+  type ProviderInfo,
   RUNNER_FEATURES,
   readFrame,
   readGitHubTriggerList,
@@ -71,6 +74,7 @@ import {
   watchLine,
   watchWake,
 } from "./liveness"
+import { newThreadAnswer } from "./new-thread"
 import {
   HUB_FILE,
   openHubPairing,
@@ -151,7 +155,8 @@ export type LineCore = Pick<
 > &
   // The store of the files that a command of the hub names. With none, the
   // line gets no files. `drafts`: with none, no sentence of a phone is read.
-  Partial<Pick<Runner, "attachments" | "drafts">>
+  // `repositories`: with none, a hub reads no facts of a new thread.
+  Partial<Pick<Runner, "attachments" | "drafts" | "repositories">>
 
 /** One WebSocket of the line. */
 export type LineSocket = {
@@ -198,6 +203,11 @@ export type HubLineOptions = {
    * none, no loop runs, and `hello` does not name `triggers.github`.
    */
   triggers?: TriggerList
+  /**
+   * The providers of `GET /v1/providers`, for the new thread page of a phone.
+   * With none, `hello` does not name `thread.new`.
+   */
+  providers?: () => Promise<ProviderInfo[]>
   connect?: Connect
   probe?: Probe
   timers?: Timers
@@ -376,12 +386,14 @@ const URGENT: ReadonlySet<RunnerFrame["type"]> = new Set([
   "receipt",
   "draft.answer",
   "home.answer",
+  "new.answer",
   "ping",
   "pong",
 ])
 
 export function openHubLine(options: HubLineOptions): HubLine {
-  const { core, pairing, name, folder, triggers } = options
+  const { core, pairing, name, folder, triggers, providers } = options
+  const { repositories } = core
   const connect = options.connect ?? bunConnect
   const probe = options.probe ?? fetchProbe
   const timers = options.timers ?? systemTimers
@@ -739,8 +751,10 @@ export function openHubLine(options: HubLineOptions): HubLine {
             name,
             features: Object.values(RUNNER_FEATURES).filter(
               (one) =>
-                one !== RUNNER_FEATURES.triggersGithub ||
-                triggers !== undefined,
+                (one !== RUNNER_FEATURES.triggersGithub ||
+                  triggers !== undefined) &&
+                (one !== RUNNER_FEATURES.threadNew ||
+                  (providers !== undefined && repositories !== undefined)),
             ),
           })
         },
@@ -1056,6 +1070,10 @@ export function openHubLine(options: HubLineOptions): HubLine {
         // Not awaited: the frames after it do not wait for the disk.
         void readHome(line, each)
         return
+      case "new.ask":
+        // Not awaited: the frames after it do not wait for a provider.
+        void readNewThread(line, each)
+        return
       case "draft.cancel":
         line.drafts.get(each.id)?.abort()
         return
@@ -1124,6 +1142,22 @@ export function openHubLine(options: HubLineOptions): HubLine {
       return { home: null }
     })
     send(line, { type: "home.answer", id: ask.id, answer })
+  }
+
+  /** Reads what a new thread can take (protocol spec 5.28). */
+  async function readNewThread(
+    line: Connection,
+    ask: LineNewAsk,
+  ): Promise<void> {
+    let answer: NewThreadAnswer = { facts: null }
+    if (providers !== undefined && repositories !== undefined) {
+      try {
+        answer = newThreadAnswer(await providers(), repositories.list())
+      } catch (error) {
+        console.error("The facts of a new thread could not be read.", error)
+      }
+    }
+    send(line, { type: "new.answer", id: ask.id, answer })
   }
 
   function runCommand(line: Connection, command: Command): void {
@@ -1709,13 +1743,15 @@ export function openRunnerHubLine(input: {
   core: LineCore
   name: string
   triggers?: TriggerList
+  providers?: HubLineOptions["providers"]
 }): HubLine {
-  const { folder, core, name, triggers } = input
+  const { folder, core, name, triggers, providers } = input
   return openHubLine({
     core,
     name,
     folder,
     ...(triggers === undefined ? {} : { triggers }),
+    ...(providers === undefined ? {} : { providers }),
     pairing: openHubPairing({
       file: join(folder, HUB_FILE),
       runner: { id: core.id, name },
