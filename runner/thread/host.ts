@@ -810,6 +810,16 @@ function keepAsked(
   }
 }
 
+/**
+ * The sender of a retry. The owner asks for it, so the owner hears how it
+ * ends: the run may not be quiet any more (automations spec 5.7).
+ */
+function retriedFrom(from: MessageFrom): MessageFrom {
+  if (!isAutomationFrom(from)) return from
+  const { quiet: _quiet, ...rest } = from
+  return rest
+}
+
 /** The automation of a message, or null for each other sender. */
 function automationOf(from: MessageFrom | undefined): AutomationFrom | null {
   return from !== undefined && isAutomationFrom(from) ? from : null
@@ -3591,7 +3601,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           draft: { ...message, id: crypto.randomUUID() },
           how: "auto",
           ...facts.lastSetup,
-          ...(facts.lastFrom === undefined ? {} : { from: facts.lastFrom }),
+          ...(facts.lastFrom === undefined
+            ? {}
+            : { from: retriedFrom(facts.lastFrom) }),
         })
       }
       case "approval.answer": {

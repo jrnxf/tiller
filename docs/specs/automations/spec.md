@@ -232,7 +232,7 @@ When the agent calls it, the runner writes an `automation.quiet` entry. At the e
 - The thread list shows the word "Quiet" where the age sits, in the muted color.
 - The history says `Quiet`, with the reason.
 
-A turn that failed, or that asks the owner, is never quiet, whatever the agent called. An ask that has an answer counts too. A turn that the owner stopped, or wrote in, is not quiet either.
+A turn that failed, or that asks the owner, is never quiet, whatever the agent called. An ask that has an answer counts too. A turn that the owner stopped, or wrote in, is not quiet either. A retry comes from the owner, so the runner starts it with no `quiet` in its `from`, and it is never quiet.
 
 A turn that a restart cut and the next turn that goes on with it are one run, so a call in the first one counts. A turn that a background task starts after the run needs a call of its own.
 

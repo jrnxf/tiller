@@ -74,6 +74,12 @@ function setUp() {
   const thread = crypto.randomUUID()
   let made = false
 
+  async function turnOf(command: Command) {
+    expect((await runner.command(command)).state).toBe("accepted")
+    await waitFor(() => runner.caller(thread) !== null, "the turn runs")
+    await driver?.held()
+  }
+
   return {
     /** Starts a turn of the automation, or of the owner with null. */
     async start(from: AutomationFrom | null) {
@@ -96,10 +102,11 @@ function setUp() {
             message,
           }
       made = true
-      expect((await runner.command(command)).state).toBe("accepted")
-      await waitFor(() => runner.caller(thread) !== null, "the turn runs")
-      await driver?.held()
+      await turnOf(command)
     },
+    /** The owner starts the last message again. */
+    retry: () =>
+      turnOf({ id: crypto.randomUUID(), thread, type: "turn.retry" }),
     /** The URL of the server of the automation tools, when the turn has it. */
     tools: () => access?.urls.run,
     /** The agent says that it has nothing to report. */
@@ -170,4 +177,18 @@ test("a thread of the owner gets the quiet tool", async () => {
   await s.finish()
   await s.start(null)
   expect(s.tools()).toBeUndefined()
+})
+
+// Bug: the owner retries a quiet run and never hears that it is done.
+test("a retry of the owner stays quiet", async () => {
+  const s = setUp()
+  await s.start(automation)
+  await s.quiet("No deploy since the last run.")
+  await s.finish()
+  await s.retry()
+  // The turn has no tool that ends it with no word to the owner.
+  expect(s.tools()).toEndWith("?tools=note")
+  const summary = await s.finish()
+  expect(unread(summary)).toBe(true)
+  expect(summary.lastResult?.quiet).toBeUndefined()
 })
