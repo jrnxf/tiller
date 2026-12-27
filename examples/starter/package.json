@@ -10,7 +10,7 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@jrnxf/tiller": "https://github.com/jrnxf/tiller/releases/download/v0.1.0-pre.36/jrnxf-tiller-0.1.0-pre.36.tgz",
+    "@jrnxf/tiller": "https://github.com/jrnxf/tiller/releases/download/v0.1.0-pre.37/jrnxf-tiller-0.1.0-pre.37.tgz",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "4.6.7"
