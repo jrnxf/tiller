@@ -1673,14 +1673,18 @@ describe("claude in the Podman sandbox (M4 6.3)", () => {
       expect(code).toBe(0)
       const [reply, env] = text.trim().split(" set /work/.home ")
       expect(reply).toBe("model proxy: /v1/messages")
-      // The image adds PATH and its cache folders, Podman adds `container`,
+      // The image adds PATH, its cache folders and the browser settings, Podman adds `container`,
       // and the sandbox adds the marker of the kill. Nothing of the env of the service passes.
       expect(env?.split(",")).toEqual([
-        "TILLER_ATTACHED",
+        "AGENT_BROWSER_ARGS",
+        "AGENT_BROWSER_EXECUTABLE_PATH",
+        "AGENT_BROWSER_NO_VERSION_CHECK",
         "BUN_INSTALL_CACHE_DIR",
         "HOME",
         "MARK",
         "PATH",
+        "TILLER_ATTACHED",
+        "UV_CACHE_DIR",
         "container",
         "npm_config_cache",
       ])
