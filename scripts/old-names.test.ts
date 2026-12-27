@@ -50,6 +50,7 @@ test("the check finds each old name and leaves the names that stay", () => {
     'export const SNAPSHOT_REFS = "refs/agents/snapshots/"',
     'export const BRANCH_PREFIX = "agents/"',
     "The branch: `agents/<slug>-<4 hex>`",
+    "the branch with no `agents/` prefix",
     "window.agentsShell",
     "globalThis.agentsMenuBar()",
   ]
@@ -60,6 +61,7 @@ test("the check finds each old name and leaves the names that stay", () => {
     "~/.claude/agents/reviewer.md",
     ".agents/skills/tiller-runs",
     "AGENTS.md",
+    "docs/agents/<slug>.md",
     "the loader reads the agents start file",
     "const rest = agents.slice(shown)",
     'mkdtempSync(join(tmpdir(), "acp-agents-"))',

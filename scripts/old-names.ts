@@ -57,7 +57,7 @@ export const OLD_NAME = new RegExp(
     // The last names: the branch and the snapshot ref of a worktree, and the
     // objects that the desktop app puts on the global scope.
     String.raw`refs/agents/snapshots`,
-    String.raw`BRANCH_PREFIX\s*=\s*"agents/"|\bagents/<slug>`,
+    String.raw`BRANCH_PREFIX\s*=\s*"agents/"|(?<![\w./-])agents/<slug>|\x60agents/\x60 prefix`,
     String.raw`\bagents(Shell|MenuBar)\b`,
   ].join("|"),
 )

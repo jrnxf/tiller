@@ -131,7 +131,6 @@ import {
   removeWorktree,
   restoreSnapshot,
   snapshotParent,
-  snapshotRef,
   takeSnapshot,
 } from "../worktrees/snapshot"
 import { makeChangesWatch, type ChangesTiming } from "./changes"
@@ -2136,14 +2135,14 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       } else if (restored.kept.length > 0) {
         kept = snapshot
         console.log(
-          `The thread ${thread} keeps the file of its branch for ${restored.kept.join(", ")}: a commit after the archive changed them too. The ref ${snapshotRef(thread)} keeps the archived files.`,
+          `The thread ${thread} keeps the file of its branch for ${restored.kept.join(", ")}: a commit after the archive changed them too. The commit ${snapshot} keeps the archived files.`,
         )
       } else if (!(await onBranch(row.folder, snapshot))) {
         // The branch no longer holds the commit the snapshot started from:
         // the ref is the last one that reaches the commits of the thread.
         kept = snapshot
         console.log(
-          `The branch of the thread ${thread} no longer holds the parent of its snapshot, so the ref ${snapshotRef(thread)} stays.`,
+          `The branch of the thread ${thread} no longer holds the parent of its snapshot, so the ref of the commit ${snapshot} stays.`,
         )
       } else {
         const left = await deleteSnapshot(row.main, thread)
