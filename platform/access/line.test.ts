@@ -9,7 +9,6 @@
 
 import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, test } from "bun:test"
-import { join } from "node:path"
 
 import { removeRunnerCredential } from "../db/access"
 import { migrate } from "../db/migrate"
@@ -17,11 +16,8 @@ import { createDb, type Db } from "../db/pool"
 import { startServer, type HttpServer } from "../http/server"
 import { connectFakeRunner } from "../hub/fake-runner"
 import { LINE_PATH } from "../hub/line"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import { watchCredentialRemovals } from "./connections"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -31,7 +27,6 @@ import { signIn, type SignedIn } from "@/tests/support/sign-in"
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let server: HttpServer
 let base: string
 let url: string
@@ -44,22 +39,9 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  const registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   server = startServer({
     config,
-    deps: {
-      registry,
-      db,
-      executor,
-    },
+    deps: { db },
     port: 0,
   })
   base = `http://127.0.0.1:${server.port}`
@@ -68,7 +50,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })

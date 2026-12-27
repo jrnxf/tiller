@@ -19,6 +19,7 @@ import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { createRun, getRun, readEventsAfter, type RunRecord } from "../db/runs"
 import { getWorkspace, markWorkspaceRemoved } from "../db/workspaces"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer } from "../http/server"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
@@ -737,7 +738,16 @@ describe("the follow-up route", () => {
     const chat = chatSetup()
     const server = startServer({
       config,
-      deps: { registry, db, executor: chat.executor, sandbox: chat.sandbox },
+      deps: {
+        db,
+        engine: engineRoutes({
+          config,
+          registry,
+          db,
+          executor: chat.executor,
+          sandbox: chat.sandbox,
+        }),
+      },
       staticDir: "/nonexistent",
       port: 0,
     })

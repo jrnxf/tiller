@@ -9,7 +9,6 @@
 import { ICON_MAX_BYTES } from "@jrnxf/tiller/chat/protocol"
 import { imageTypeOf, sniff } from "@jrnxf/tiller/chat/server"
 
-import { listCurrentProfiles } from "../../db/profile-images"
 import {
   deleteUploadedMark,
   getRepositoryMark,
@@ -21,7 +20,6 @@ import { repositoryParam } from "../request"
 import { HttpError, json, type Route } from "../router"
 
 import type { Db } from "../../db/pool"
-import type { ProfileImages } from "../../profile/image"
 import type { MarkLookup } from "../../repo/marks"
 import type {
   RepositoryImagesResponse,
@@ -45,9 +43,18 @@ export const markHeaders = {
     "default-src 'none'; style-src 'unsafe-inline'; sandbox",
 } as const
 
+/** The approved run profiles of the repositories. */
+export type RepositoryProfiles = {
+  /** The repositories that have one. */
+  repositories(): Promise<string[]>
+  /** The state of the image of each. */
+  images(): Promise<RepositoryImagesResponse["images"]>
+}
+
 export function repositoryMarkRoutes(deps: {
   db: Db
-  profileImages?: Pick<ProfileImages, "states">
+  /** With none, no repository has a run profile. */
+  profiles?: RepositoryProfiles
   /** With none, a removal asks no runner for the file of the repository. */
   lookup?: Pick<MarkLookup, "check">
 }): Route[] {
@@ -59,12 +66,10 @@ export function repositoryMarkRoutes(deps: {
       async handler({ url }) {
         // Only Repositories needs Podman. Keep it off the sidebar read.
         if (url.searchParams.get("images") === "1") {
-          const images =
-            (await deps.profileImages?.states(await listCurrentProfiles(db))) ??
-            {}
+          const images = (await deps.profiles?.images()) ?? {}
           return json({ images } satisfies RepositoryImagesResponse)
         }
-        return json(await markBody(db))
+        return json(await markBody(deps))
       },
     },
     {
@@ -115,7 +120,7 @@ export function repositoryMarkRoutes(deps: {
           bytes,
         })
         publishMarkChange()
-        return json(await markBody(db))
+        return json(await markBody(deps))
       },
     },
     {
@@ -134,18 +139,21 @@ export function repositoryMarkRoutes(deps: {
         // The file of the repository shows again once a runner sent it. The
         // answer does not wait for it: the lookup sends its own frame.
         lookup?.check(repository)
-        return json(await markBody(db))
+        return json(await markBody(deps))
       },
     },
   ]
 }
 
-async function markBody(db: Db): Promise<RepositoryMarksResponse> {
-  const [marks, profiles] = await Promise.all([
-    listRepositoryMarks(db),
-    listCurrentProfiles(db),
+async function markBody(deps: {
+  db: Db
+  profiles?: RepositoryProfiles
+}): Promise<RepositoryMarksResponse> {
+  const [marks, profiled] = await Promise.all([
+    listRepositoryMarks(deps.db),
+    deps.profiles?.repositories() ?? [],
   ])
-  return { marks, profiled: profiles.map((profile) => profile.repository) }
+  return { marks, profiled }
 }
 
 // The body of an upload, up to ICON_MAX_BYTES. The Content-Length decides

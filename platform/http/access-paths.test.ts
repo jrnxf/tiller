@@ -18,6 +18,7 @@ import { createDb, type Db } from "../db/pool"
 import { listPushSubscriptions } from "../db/push"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import { loadRegistry } from "@/platform/registry"
@@ -76,7 +77,11 @@ beforeAll(async () => {
   }
   server = startServer({
     config,
-    deps: { registry, db, executor, channel },
+    deps: {
+      db,
+      channel,
+      engine: engineRoutes({ config, registry, db, executor }),
+    },
     staticDir: root,
     port: 0,
   })

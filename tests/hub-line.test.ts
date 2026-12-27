@@ -46,9 +46,6 @@ import { createDb, type Db } from "@/platform/db/pool"
 import { startServer, type HttpServer } from "@/platform/http/server"
 import { connectFakeRunner } from "@/platform/hub/fake-runner"
 import { createLineServer, type LineServer } from "@/platform/hub/line"
-import { loadRegistry, type Registry } from "@/platform/registry"
-import { createExecutor, type Executor } from "@/platform/runs/executor"
-import { createFakeRunner } from "@/platform/runtime/fake-runner"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -75,8 +72,6 @@ import type { HubPairing, PairedFile } from "@/runner/hub/pairing"
 let postgres: TestPostgres
 let db: Db
 let config: Config
-let registry: Registry
-let executor: Executor
 let hubId: string
 
 beforeAll(async () => {
@@ -87,18 +82,10 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  registry = await loadRegistry(join(import.meta.dir, "fixtures/agents"))
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   hubId = await hubIdReader(db)()
 }, POSTGRES_START_TIMEOUT_MS)
 
 afterAll(async () => {
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })
@@ -113,7 +100,10 @@ function startHub(port = 0): { server: HttpServer; line: LineServer } {
   const line = createLineServer({ db, log: () => {} })
   const server = startServer({
     config,
-    deps: { registry, db, executor, line },
+    deps: {
+      db,
+      line,
+    },
     port,
   })
   return { server, line }
