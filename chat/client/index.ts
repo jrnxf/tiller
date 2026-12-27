@@ -19,6 +19,7 @@ export * from "./owner-label"
 // its turns, and the work time that the run page shares.
 export * from "./thread-log"
 export * from "./thread-turns"
+export * from "./automation-receipts"
 export * from "./work-time"
 
 // The shared thread list (desktop shell issue 04): the sources, the joined

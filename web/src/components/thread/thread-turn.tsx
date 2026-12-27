@@ -32,6 +32,7 @@ import {
   CircleSlashIcon,
   CircleStopIcon,
   CircleHelpIcon,
+  ClockIcon,
   FilePenIcon,
   FileTextIcon,
   FolderIcon,
@@ -74,6 +75,7 @@ import { ThreadMessage } from "./thread-reference"
 import { ThreadCallDetail, useWholeText } from "./whole-text"
 import { MarkdownText } from "@/components/ai/markdown"
 import { Shimmer } from "@/components/ai/shimmer"
+import { Receipts } from "@/components/automations/receipt-card"
 import { CodeSpans } from "@/components/chat/code-spans"
 import { NoteTarget } from "@/components/notes/add-note-button"
 import { NoteList } from "@/components/notes/note-list"
@@ -269,6 +271,7 @@ function Fold({
   /** The live row holds its label: the line says "Working" until it goes. */
   holding: boolean
 }) {
+  const empty = steps.length === 0
   // While a label holds (up to 600ms after a card shows), the live row
   // still shimmers under the line, so the line shimmers too.
   const waiting = fold.live && turn.waiting && !holding
@@ -282,7 +285,7 @@ function Fold({
       ? "Working"
       : ""
   return (
-    <Collapsible className="flex flex-col" disabled={steps.length === 0}>
+    <Collapsible className="flex flex-col" disabled={empty}>
       <CollapsibleTrigger
         data-slot="thread-fold"
         render={
@@ -290,14 +293,19 @@ function Fold({
           <button
             type="button"
             // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-            className="group/fold -mx-2.5 flex h-[30px] items-center gap-2 rounded-lg px-2.5 text-left text-[12.5px] text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="group/fold -mx-2.5 flex h-[30px] items-center gap-2 rounded-lg px-2.5 text-left text-[12.5px] text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-disabled:hover:bg-transparent data-disabled:hover:text-muted-foreground"
           />
         }
       >
-        <ChevronRightIcon
-          aria-hidden
-          className="size-3.5 transition-transform duration-120 ease-out group-data-[panel-open]/fold:rotate-90 motion-reduce:transition-none"
-        />
+        {empty && !fold.live ? (
+          // A receipt took the place of the only step, so nothing opens.
+          <ClockIcon aria-hidden className="size-3.5" />
+        ) : (
+          <ChevronRightIcon
+            aria-hidden
+            className="size-3.5 transition-transform duration-120 ease-out group-data-[panel-open]/fold:rotate-90 motion-reduce:transition-none"
+          />
+        )}
         {waiting ? (
           // A card waits for the owner: the turn is stopped, so the line is
           // still, and its time holds (the model leaves the wait out of
@@ -1109,6 +1117,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           streaming={turn.answer.streaming}
         />
       )}
+      <Receipts receipts={turn.receipts} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}
       <LiveStep draw={live} close={!ended} />
       {!holding &&
