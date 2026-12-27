@@ -229,8 +229,11 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
   )
 }
 
-/** A list of rows, as the phone groups draw them: 48px, a hairline between. */
-const GROUP = "flex flex-col overflow-hidden rounded-lg border bg-card"
+/**
+ * A list of rows, as the phone groups draw them: 48px, a hairline between. It
+ * never shrinks: a tall sheet scrolls, and does not crush a group of one row.
+ */
+const GROUP = "flex shrink-0 flex-col overflow-hidden rounded-lg border bg-card"
 
 const ROW =
   "flex h-12 w-full items-center gap-3 px-3.5 text-left text-base outline-none not-first:border-t focus-visible:bg-muted active:bg-muted disabled:opacity-50"
