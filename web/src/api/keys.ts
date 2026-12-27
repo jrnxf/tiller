@@ -67,6 +67,11 @@ export const keys = {
   automationList: (after: string | null) =>
     ["automations", "list", after] as const,
   automationSettings: ["automations", "settings"] as const,
+  // The Macs of the hub, for their names.
+  automationRunners: ["automations", "runners"] as const,
+  // One automation, also a deleted one that can come back, and its history.
+  automation: (id: string) => ["automations", "detail", id] as const,
+  automationRuns: (id: string) => ["automations", "runs", id] as const,
   // The open handoff offers for "Waiting for you" on Home (findings 5.9).
   handoffs: ["handoffs"] as const,
   // The findings of the Known issues screen (findings spec 5.8). All lists

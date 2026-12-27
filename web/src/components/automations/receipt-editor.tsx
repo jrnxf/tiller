@@ -37,7 +37,7 @@ import {
   ReceiptButton,
 } from "./receipt-parts"
 import { automationSettingsQuery } from "@/api/automations"
-import { nextTimes } from "@/api/receipt-view"
+import { nextTimes, ownZone } from "@/api/receipt-view"
 import {
   DAY_PICKS,
   daysLabel,
@@ -90,8 +90,6 @@ const scheduleOf = (trigger: AutomationTrigger) => ({
   parts: trigger.kind === "time" ? partsOf(trigger) : null,
   trigger,
 })
-
-const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
 const hourLabel = (hour: number) =>
   new Date(2026, 0, 5, hour).toLocaleTimeString([], {
@@ -199,7 +197,7 @@ export function ReceiptEditor({
         await readSentence(
           runner === ownRunner ? "runner" : "hub",
           // A time with no zone keeps the zone of the automation.
-          { runner, provider, timeZone: parts?.timeZone ?? deviceZone() },
+          { runner, provider, timeZone: parts?.timeZone ?? ownZone() },
           said,
           signal,
         ),
@@ -522,8 +520,7 @@ function Summary({
 }) {
   const { words, next: slots } = describeTrigger(trigger, new Date(now))
   const times = slots.map(({ at }) => at)
-  const timeZone =
-    trigger.kind === "time" ? trigger.rule.timeZone : deviceZone()
+  const timeZone = trigger.kind === "time" ? trigger.rule.timeZone : ownZone()
   return (
     <>
       <p className="text-sm leading-5 font-medium text-pretty">{words}</p>
@@ -603,7 +600,7 @@ function Controls({
   hidden: boolean
   onChange: (parts: ScheduleParts) => void
 }) {
-  const device = deviceZone()
+  const device = ownZone()
   const old = base.kind === "time" ? [base.rule.timeZone] : []
   const zones = [...new Set([parts.timeZone, ...old, device])]
   const repeats =
