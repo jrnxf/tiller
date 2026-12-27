@@ -12,6 +12,7 @@ import {
 import { createLineServer, type Line, type LineServer } from "../hub/line"
 import { createRunMemory } from "../profile/run"
 import { remember } from "../remember"
+import { wakeCheckOf } from "../reminders/check-wake"
 import { createLiveBuffer, type LiveBuffer } from "../runs/live-buffer"
 import { createPullStates, pullReaderOf } from "../runs/pull-states"
 import { createSkillLists, type SkillLists } from "../runs/skills"
@@ -249,7 +250,10 @@ export function defaultRoutes(
     }),
     ...eventRoutes({ ...deps, ...streams }),
     ...scheduleRoutes(deps),
-    ...reminderRoutes(deps),
+    ...reminderRoutes({
+      ...deps,
+      checkWake: wakeCheckOf((id) => deps.registry.getAgent(id)),
+    }),
     ...automationRoutes({
       db: deps.db,
       line: deps.line,

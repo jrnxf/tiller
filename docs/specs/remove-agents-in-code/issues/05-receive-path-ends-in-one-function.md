@@ -1,6 +1,15 @@
 # The receive path ends in one function, and the reminder task loses its imports
 
-Status: open.
+Status: built in PR NNNN.
+
+Changed from the plan:
+
+- The receiver runs after the signature, the delivery id and the JSON check, but before the claim. Each agent claims a delivery under its own name, and only after its `select` keeps the event. A claim before the receiver would store each ignored event, and a retry would not reach an agent that failed. `webhook.ts` holds the claim as `startOnce`, and a receiver calls it.
+- `receiveDelivery` finds the receiver by the name of the route (`receiverOf`), because the receiver also names the headers of the signature, the id and the event. The route and the puller both call `receiveForAgents` of `webhook-agents.ts`, which calls `receiveDelivery`.
+- `webhookTrigger` had no user, so it is gone.
+- `checkWakeInput` and `checkWakeRepository` are in `platform/reminders/check-wake.ts`, not in `reminder-wake.ts`: the executor imports them through the `remind` tool, and `reminder-wake.ts` imports the executor. `checkReminder` takes the check of a wake as an option, and refuses a wake with none.
+- `platform/http/routes/reminders.ts` takes that check in place of the registry (a part of issue 06, item 2).
+- `webhook.test.ts` has one new test with no agent, because each old test needs an agent and moved. Issue 15 deletes `webhook-agents.test.ts` and must first keep the tests of `startOnce` (a repeat, a failed start, a failed write of the run id) with a receiver that is no agent. `relay.test.ts` uses agents too.
 
 Wave 2. Spec: [remove the agents in code](../spec.md), section 3, couplings 5 and 6, and section 4, item 5.
 

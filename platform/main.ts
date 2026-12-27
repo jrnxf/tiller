@@ -88,7 +88,8 @@ import {
   type RelayPuller,
   type RelayState,
 } from "./triggers/relay"
-import { receiveDelivery } from "./triggers/webhook"
+import { createWake } from "./triggers/reminder-wake"
+import { receiveForAgents } from "./triggers/webhook-agents"
 
 import type { query } from "@anthropic-ai/claude-agent-sdk"
 
@@ -411,6 +412,7 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       ...(ticketReader === undefined
         ? {}
         : { pullReader: pullReaderOf(ticketReader) }),
+      wake: createWake({ registry, executor }),
       channel,
       automations: {
         limits: () => readAutomationLimits(db),
@@ -478,7 +480,7 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       }
       relay = startRelayPuller({
         relay: config.relay,
-        receive: (delivery) => receiveDelivery(deps, delivery),
+        receive: (delivery) => receiveForAgents(deps, delivery),
         ready: () => ping(db),
         channel,
         log,

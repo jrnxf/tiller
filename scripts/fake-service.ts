@@ -92,6 +92,7 @@ import { createTapeRunner, type Tape } from "../platform/runtime/tape-runner"
 import { startPostgres } from "../platform/testing/postgres"
 import { publishTicketChange } from "../platform/tickets/changes"
 import { startTriggers, type Triggers } from "../platform/triggers/queue"
+import { createWake } from "../platform/triggers/reminder-wake"
 
 import type { AgentEntry, Pool } from "../platform/define"
 import type { GitHubClient } from "../platform/github/app"
@@ -834,6 +835,7 @@ async function startApp(
       db,
       registry,
       executor,
+      wake: createWake({ registry, executor }),
     })
     ticketChanges = listenTicketChanges(config.databaseUrl, publishTicketChange)
   } catch (error) {

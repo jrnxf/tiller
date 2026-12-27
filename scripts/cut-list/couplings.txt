@@ -35,7 +35,6 @@ platform/http/routes/events.ts -> platform/runs/live-buffer.ts
 platform/http/routes/events.ts -> platform/threads/changes.ts
 platform/http/routes/events.ts -> platform/tickets/changes.ts
 platform/http/routes/push.ts -> platform/notify/watchers.ts
-platform/http/routes/reminders.ts -> platform/registry.ts
 platform/http/routes/repository-marks.ts -> platform/db/profile-images.ts
 platform/http/routes/repository-marks.ts -> platform/profile/image.ts
 platform/http/server.ts -> platform/attachments/service.ts
@@ -64,6 +63,7 @@ platform/http/server.ts -> platform/profile/image.ts
 platform/http/server.ts -> platform/profile/run.ts
 platform/http/server.ts -> platform/registry.ts
 platform/http/server.ts -> platform/remember.ts
+platform/http/server.ts -> platform/reminders/check-wake.ts
 platform/http/server.ts -> platform/runs/credential-health.ts
 platform/http/server.ts -> platform/runs/executor.ts
 platform/http/server.ts -> platform/runs/live-buffer.ts
@@ -106,9 +106,9 @@ platform/main.ts -> platform/sandbox/sweeper.ts
 platform/main.ts -> platform/threads/titles.ts
 platform/main.ts -> platform/tickets/changes.ts
 platform/main.ts -> platform/tickets/github.ts
+platform/main.ts -> platform/triggers/reminder-wake.ts
+platform/main.ts -> platform/triggers/webhook-agents.ts
 platform/notify/web-push.ts -> platform/notify/watchers.ts
-platform/reminders/check.ts -> platform/define/agent.ts
-platform/reminders/check.ts -> platform/define/triggers.ts
 platform/repo/marks.ts -> platform/github/app.ts
 platform/triggers/queue.ts -> platform/db/ticket-watches.ts
 platform/triggers/queue.ts -> platform/registry.ts
@@ -118,18 +118,6 @@ platform/triggers/queue.ts -> platform/tickets/dispatch.ts
 platform/triggers/queue.ts -> platform/tickets/watch.ts
 platform/triggers/queue.ts -> platform/triggers/finding.ts
 platform/triggers/queue.ts -> platform/triggers/schedule.ts
-platform/triggers/reminder.ts -> platform/registry.ts
-platform/triggers/reminder.ts -> platform/runs/executor.ts
-platform/triggers/webhook.ts -> platform/db/runs.ts
-platform/triggers/webhook.ts -> platform/db/ticket-watches.ts
-platform/triggers/webhook.ts -> platform/db/tickets.ts
-platform/triggers/webhook.ts -> platform/define/agent.ts
-platform/triggers/webhook.ts -> platform/define/triggers.ts
-platform/triggers/webhook.ts -> platform/registry.ts
-platform/triggers/webhook.ts -> platform/runs/executor.ts
-platform/triggers/webhook.ts -> platform/tickets/ready.ts
-platform/triggers/webhook.ts -> platform/tickets/sub-issues.ts
-platform/triggers/webhook.ts -> platform/triggers/ci-red.ts
 relay/src/index.ts -> platform/define/ids.ts
 web/src/api/keys.ts -> web/src/api/feed-view.ts
 web/src/api/queries.ts -> web/src/api/feed-view.ts

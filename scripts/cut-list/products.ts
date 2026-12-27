@@ -55,6 +55,7 @@ export const GOES: readonly string[] = [
   "platform/notify/credential-push.ts",
   "platform/notify/notifier.ts",
   "platform/notify/watchers.ts",
+  "platform/reminders/check-wake.ts",
   "platform/repo/intake.ts",
   "platform/repo/mirror.ts",
   "platform/repo/pull-request.ts",
@@ -63,7 +64,9 @@ export const GOES: readonly string[] = [
   "platform/triggers/controls.ts",
   "platform/triggers/finding.ts",
   "platform/triggers/manual.ts",
+  "platform/triggers/reminder-wake.ts",
   "platform/triggers/schedule.ts",
+  "platform/triggers/webhook-agents.ts",
   // The queries of the tables that go (spec section 2.2).
   "platform/db/approvals.ts",
   "platform/db/attachments.ts",

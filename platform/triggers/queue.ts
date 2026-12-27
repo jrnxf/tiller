@@ -62,7 +62,7 @@ import {
   type AutomationDeps,
 } from "./automation"
 import { FINDING_TASK, handleFindingJob } from "./finding"
-import { handleReminder, REMINDER_TASK } from "./reminder"
+import { handleReminder, REMINDER_TASK, type Wake } from "./reminder"
 import {
   crontabFor,
   handleSlot,
@@ -118,6 +118,8 @@ export type TriggerOptions = {
     AutomationDeps,
     "act" | "limits" | "onMailboxChange" | "isWatched"
   >
+  /** The start of a wake. With none, a wake reminder ends as `failed`. */
+  wake?: Wake
   /** The push channel of reminders. Undefined when push is not set up. */
   channel?: NotificationChannel
   log?: (message: string) => void
@@ -263,8 +265,7 @@ export async function startTriggers(
           await handleReminder(
             {
               db,
-              registry,
-              submit: (input, lock) => executor.submit(input, lock),
+              wake: options.wake,
               channel: options.channel,
               lastAttempt: helpers.job.attempts >= helpers.job.max_attempts,
             },
