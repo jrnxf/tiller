@@ -1,6 +1,6 @@
 # Load agents from a config folder
 
-Status: items 1 to 7 are in review in [PR 1123](https://github.com/jrnxf/tiller/pull/1123). Item 8 is not started: it needs a release with items 1 to 7. The owner picked the config folder on 2026-12-23 (spec section 4.2).
+Status: items 1 to 7 merged on 2026-12-27 in [PR 1123](https://github.com/jrnxf/tiller/pull/1123). Item 8 waits for the release `v0.1.0-pre.38`, the first with items 1 to 7. The owner picked the config folder on 2026-12-23 (spec section 4.2).
 
 Spec: [the tiller identifiers](../spec.md), section 4.3.
 
