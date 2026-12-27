@@ -16,6 +16,7 @@ import {
 import { homedir } from "node:os"
 import { join } from "node:path"
 
+import { openAccess, type Access } from "../access/access"
 import { makeAttachmentCopies } from "../attachments/copies"
 import { attachmentLimits } from "../attachments/limits"
 import { makeAttachmentStore, type AttachmentStore } from "../attachments/store"
@@ -287,6 +288,11 @@ export type Runner = {
    * events. It throws after `stop`: the store is closed then.
    */
   readonly events: EventRows
+  /**
+   * The paired devices of the owner: the sign-in of the door (no server spec
+   * 5.2). It throws after `stop`, as `events` does.
+   */
+  readonly access: Access
   /** The settings of the runner (`GET /v1/settings`). */
   settings(): StoredSettings
   /** Changes the settings that the patch names (`PATCH /v1/settings`). */
@@ -523,6 +529,7 @@ export function startRunner(options: RunnerOptions): Runner {
     folder: options.folder,
     store: attachments,
   })
+  const access = openAccess({ rows: store.access, now: clock })
   // More drivers issue 11: each agent gets its check at the start.
   const acpAgents = makeAcpAgents({
     rows: store.acpAgents,
@@ -1490,6 +1497,7 @@ export function startRunner(options: RunnerOptions): Runner {
     githubChecked: () => watch?.checked ?? Promise.resolve(),
     checkGithub: () => watch?.checkSignIn(),
     events: store.events,
+    access,
     settings: () => store.settings(),
     changeSettings(patch) {
       const was = store.settings().paused

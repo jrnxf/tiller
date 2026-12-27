@@ -15,10 +15,13 @@
   ],
   "files": [
     "platform/",
+    "shared/",
     "chat/",
     "!chat/**/*.test.ts",
     "!chat/**/*.fixtures.ts",
     "!chat/tsconfig.json",
+    "!shared/**/*.test.ts",
+    "!shared/tsconfig.json",
     "!platform/**/*.test.ts",
     "!platform/tsconfig.json",
     "dist/types/",
