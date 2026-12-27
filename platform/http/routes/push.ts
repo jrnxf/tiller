@@ -7,8 +7,8 @@ import {
   removePushSubscription,
   setThreadEndPush,
 } from "../../db/push"
+import { parseBody, readBody } from "../request"
 import { HttpError, json, type Route } from "../router"
-import { parseBody, readBody } from "./runs"
 
 import type { Db } from "../../db/pool"
 import type { RunWatchers } from "../../notify/watchers"

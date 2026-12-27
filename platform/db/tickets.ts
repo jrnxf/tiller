@@ -26,15 +26,7 @@ import { isPullChecks, type PullChecks } from "../tickets/pull-checks"
 import { ticketRevision } from "../tickets/revision"
 import { holdWorkspaceIn, lockWorkspaceIn } from "./chains"
 import { run, type Db, type Orm } from "./pool"
-import {
-  createRunIn,
-  inSnapshot,
-  inTransaction,
-  ormOf,
-  type NewRun,
-  type RunFork,
-  type RunRecord,
-} from "./runs"
+import { createRunIn, type NewRun, type RunFork, type RunRecord } from "./runs"
 import {
   modelPicks,
   runs,
@@ -44,6 +36,7 @@ import {
   ticketLists,
 } from "./schema"
 import { notifyTicketChangeIn } from "./ticket-changes"
+import { inSnapshot, inTransaction, ormOf } from "./transaction"
 
 import type { Json } from "@jrnxf/tiller/chat/protocol"
 import type { PoolClient } from "pg"

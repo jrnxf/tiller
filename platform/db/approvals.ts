@@ -23,16 +23,15 @@ import {
 import { run, type Db } from "./pool"
 import {
   appendServiceEventsIn,
-  inTransaction,
   lockRunIn,
   moveRunIn,
-  ormOf,
   readPendingNotesIn,
   stopOpenStepsIn,
   type RunRecord,
 } from "./runs"
 import { approvalChanges, approvals, runs, runSteps, toolCalls } from "./schema"
 import { settleTicketClaimIn, type TicketClaim } from "./tickets"
+import { inTransaction, ormOf } from "./transaction"
 
 import type {
   ApprovalField,

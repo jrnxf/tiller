@@ -12,8 +12,8 @@ import {
 } from "../profile/load"
 import { run, type Db } from "./pool"
 import { repositoryKey } from "./repository-key"
-import { inTransaction, ormOf } from "./runs"
 import { profiles, repositoryProfiles } from "./schema"
+import { inTransaction, ormOf } from "./transaction"
 
 /** An approved content of the profile files of a repository. */
 export type ApprovedProfile = ProfileFiles & {

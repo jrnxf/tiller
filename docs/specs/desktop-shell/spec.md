@@ -163,7 +163,7 @@ The state of the runner reaches the window as a reason of the bridge, not as a p
 
 ### 5.2 The window
 
-- One window. Its first size is 1512 × 945 points, the size of the mocks. Its least size is 960 × 600. The shell keeps the last size and place of the window in its own file.
+- One window. Its first size is 1512 × 945 points, the size of the mocks. Its least size is 960 × 600. The shell keeps the last size and place of the window in its own file, and whether the window was maximized.
 - The title bar is hidden (`titleBarStyle: 'hidden'`). The Electron docs pair `trafficLightPosition` with `'hidden'`. The traffic lights sit in the top row of the sidebar, as in the owner's mocks. That row is the drag area. `trafficLightPosition` puts the buttons on the center line of that row. Issue 01 picks the point from a screenshot.
 - A second window does not exist in the first build. ⌘N makes a new thread, not a window (section 5.16).
 - When the owner closes the window, the shell hides it, and the web UI keeps running. So the alerts, the Dock badge and the menu bar count go on (section 5.18). A click on the Dock icon, or "Show the window" in the menu of the menu bar item, shows the window again. A click on the menu bar item opens its menu only: on macOS, a `Tray` with a menu opens the menu on a click, so a show on `click` would fire under the open menu (section 5.18). The app staying open with no window is the default of a Mac app.

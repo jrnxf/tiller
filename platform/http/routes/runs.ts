@@ -11,7 +11,6 @@ import {
   createRunIn,
   getRun,
   getRunWithSteps,
-  inTransaction,
   listAllRuns,
   listRetries,
   listRuns,
@@ -20,6 +19,7 @@ import {
   type TriggerKind,
   type StepRecord,
 } from "../../db/runs"
+import { inTransaction } from "../../db/transaction"
 import {
   listAllMissedSlots,
   listMissedSlots,
@@ -43,9 +43,10 @@ import { buildFeed, emptyCounts, parseFeedFilter } from "../../runs/feed"
 import { HANDOFF_OFFER_MS } from "../../runs/handoff-offer"
 import { safeResultUrl } from "../../runs/result-url"
 import { ManualStartError, manualInput } from "../../triggers/manual"
+import { parseBody, positiveInteger, readBody, uuidPattern } from "../request"
 import { HttpError, json, type Route } from "../router"
 import { toolOutputFormat } from "../tool-output"
-import { attachmentHttpError, toApiAttachment } from "./attachments"
+import { attachmentHttpError, toApiAttachment } from "./run-attachments"
 import { handoffOf, type RunExtras } from "./run-extras"
 
 import type { AttachmentRecord } from "../../db/attachments"
@@ -126,9 +127,6 @@ const startBody = z.strictObject({
   // and the effort of the body win over it.
   modelPickId: z.uuid().optional(),
 })
-
-export const uuidPattern =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** A cause with its status class, which the service computes. */
 export function toApiCause(
@@ -237,86 +235,6 @@ function toApiStep(step: StepRecord, agent: Agent | undefined): ApiStep {
     tokens: step.tokens && { ...step.tokens },
     costUsd: step.costUsd,
   }
-}
-
-// The input is 10 000 characters at most. At 4 bytes for a character, and with
-// JSON escapes, that is about 60 KB, so 64 KiB leaves room and no more.
-export const maxBodyBytes = 64 * 1024
-
-function tooLarge(limit: number): HttpError {
-  return new HttpError(
-    413,
-    "payload_too_large",
-    `The body is larger than ${limit} bytes.`,
-  )
-}
-
-// Refuses early on the declared length, and counts the bytes of a body that
-// has no length, so a large body is never held in memory.
-export async function readRawBody(
-  request: Request,
-  limit = maxBodyBytes,
-): Promise<Uint8Array> {
-  const declared = request.headers.get("content-length")
-  if (declared !== null && Number(declared) > limit) throw tooLarge(limit)
-  const chunks: Uint8Array[] = []
-  let size = 0
-  if (request.body !== null) {
-    const reader = request.body.getReader()
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > limit) {
-        await reader.cancel()
-        throw tooLarge(limit)
-      }
-      chunks.push(value)
-    }
-  }
-  return Buffer.concat(chunks)
-}
-
-export async function readBody(
-  request: Request,
-  limit = maxBodyBytes,
-): Promise<unknown> {
-  const text = new TextDecoder().decode(await readRawBody(request, limit))
-  if (text.trim() === "") return {}
-  try {
-    return JSON.parse(text)
-  } catch {
-    throw new HttpError(400, "bad_request", "The body is not valid JSON.")
-  }
-}
-
-export function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
-  const parsed = schema.safeParse(body)
-  if (parsed.success) return parsed.data
-  const issue = parsed.error.issues[0]
-  const where = issue?.path.length ? ` (${issue.path.join(".")})` : ""
-  throw new HttpError(
-    400,
-    "bad_request",
-    `The body is not valid${where}: ${issue?.message ?? "check the fields"}.`,
-  )
-}
-
-export function positiveInteger(
-  name: string,
-  value: string | null,
-  max: number,
-) {
-  if (value === null) return undefined
-  const number = Number(value)
-  if (!/^\d+$/.test(value) || number < 1 || number > max) {
-    throw new HttpError(
-      400,
-      "bad_request",
-      `The query "${name}" must be a whole number from 1 to ${max}.`,
-    )
-  }
-  return number
 }
 
 export const triggerKinds: readonly TriggerKind[] = [

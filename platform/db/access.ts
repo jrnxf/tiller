@@ -19,13 +19,13 @@ import {
 import { removeRunnerIn } from "./copy"
 import { listenChannel, type ChannelListener } from "./listen"
 import { run, type Db } from "./pool"
-import { inTransaction, ormOf } from "./runs"
 import {
   accessCredentials,
   accessPairings,
   hubIdentity,
   pushSubscriptions,
 } from "./schema"
+import { inTransaction, ormOf } from "./transaction"
 
 import type { PoolClient } from "pg"
 

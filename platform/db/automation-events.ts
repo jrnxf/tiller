@@ -6,13 +6,13 @@ import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm"
 
 import { toRecord, type AutomationRecord } from "./automations"
 import { run, type Db, type Orm } from "./pool"
-import { inTransaction, ormOf } from "./runs"
 import {
   automationEvents,
   automations,
   runnerGithub,
   runnerGithubRepositories,
 } from "./schema"
+import { inTransaction, ormOf } from "./transaction"
 
 import type {
   GitHubEvent,

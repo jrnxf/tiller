@@ -12,8 +12,8 @@ import type {
 } from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationErrorCode } from "../automations/limits"
-import type { Effort } from "../define/run-model"
 import type { DiagramModel } from "../diagram/types"
+import type { Effort } from "../effort"
 import type { ProfileImageState } from "../profile/image"
 
 // The effort of a run (interactive session spec 5.6). None: `claude` picks

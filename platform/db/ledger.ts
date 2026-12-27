@@ -5,8 +5,9 @@ import { and, eq, inArray, sql, type SQL } from "drizzle-orm"
 
 import { openApprovalsIn, type NewApproval } from "./approvals"
 import { run, type Db, type Orm } from "./pool"
-import { inTransaction, ormOf, type RunRecord } from "./runs"
+import { type RunRecord } from "./runs"
 import { approvals as approvalRows, toolCalls } from "./schema"
+import { inTransaction, ormOf } from "./transaction"
 
 import type { JsonObject, StoredEvent } from "@jrnxf/tiller/chat/protocol"
 import type { PoolClient } from "pg"

@@ -6,9 +6,10 @@
 import { and, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm"
 
 import { run, type Db, type Orm } from "./pool"
-import { ormOf, type TriggerKind } from "./runs"
+import { type TriggerKind } from "./runs"
 import { runEvents, runs, threads, workspaces } from "./schema"
 import { threadTitleOf } from "./thread-titles"
+import { ormOf } from "./transaction"
 import { toWorkspace, type RunWorkspace } from "./workspaces"
 
 import type { PoolClient } from "pg"

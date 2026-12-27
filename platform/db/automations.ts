@@ -33,8 +33,8 @@ import {
   wakeEventsIn,
 } from "./automation-jobs"
 import { run, type Db, type Orm } from "./pool"
-import { inTransaction, ormOf } from "./runs"
 import { automations } from "./schema"
+import { inTransaction, ormOf } from "./transaction"
 
 import type {
   AutomationMaker,

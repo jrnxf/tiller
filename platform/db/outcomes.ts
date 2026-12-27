@@ -23,8 +23,8 @@ import {
 import { alias } from "drizzle-orm/pg-core"
 
 import { run, type Db, type Orm } from "./pool"
-import { inSnapshot } from "./runs"
 import { approvals, pullRequestStates, runs, workspaces } from "./schema"
+import { inSnapshot } from "./transaction"
 
 export type OutcomeWindow = {
   from: Date
