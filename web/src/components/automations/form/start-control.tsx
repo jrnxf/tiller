@@ -86,7 +86,7 @@ function Row({
   return (
     <div
       data-field-row={id}
-      className="flex min-h-13 items-start gap-4 px-3.5 py-2 not-first:border-t max-md:flex-col max-md:gap-1.5 max-md:py-3"
+      className="flex min-h-13 items-start gap-4 px-3.5 py-2.5 not-first:border-t max-md:flex-col max-md:gap-1.5 max-md:py-3"
     >
       <p className="flex-1 pt-1.5 text-ui leading-5 font-medium max-md:pt-0">
         {title}
