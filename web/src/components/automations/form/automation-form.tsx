@@ -4,6 +4,7 @@
 import { placeOf, providerLabelOf } from "@jrnxf/tiller/chat/client"
 import {
   readsSentences,
+  withEventRepository,
   type Automation,
   type AutomationDraft,
   type ThreadPlace,
@@ -105,6 +106,8 @@ export type FormData = Pick<
   live: Automation | null
   /** The runner of this Mac, or null in a browser. */
   ownRunner: string | null
+  /** The runner that reads the sentence of a reminder. */
+  reader: string | null
   /** The folders and the providers of a runner. */
   placesOf: (runner: string | null) => PlaceOption[]
   providersOf: (runner: string | null) => FormView["providers"]
@@ -152,7 +155,7 @@ const LABELS: Record<FormField, string> = {
   kind: "kind",
   name: "name",
   prompt: "prompt",
-  schedule: "schedule",
+  schedule: "start",
   timeZone: "time zone",
   place: "repository",
   runner: "run place",
@@ -274,11 +277,13 @@ export function AutomationForm({
     requestAnimationFrame(() => {
       const row = rows.current.get(field)
       row?.scrollIntoView({ block: "center", behavior: scrollMotion() })
-      row
-        ?.querySelector<HTMLElement>(
-          "input:not([type=hidden]):not([aria-hidden]), textarea, button:not(:disabled)",
-        )
-        ?.focus({ preventScroll: true })
+      // The input that has to change comes before the first control.
+      const wrong = row?.querySelector<HTMLElement>("[aria-invalid=true]")
+      const first = row?.querySelector<HTMLElement>(
+        "input:not([type=hidden]):not([aria-hidden]), textarea, button:not(:disabled)",
+      )
+      const next = wrong ?? first
+      next?.focus({ preventScroll: true })
     })
   }
   const goTo = (field: FormField) => {
@@ -331,10 +336,10 @@ export function AutomationForm({
     },
     applyRule: (trigger) =>
       change({
-        schedule: formOfTrigger(
-          trigger,
-          dateIn(now + DAY, trigger.rule.timeZone),
-        ),
+        schedule: {
+          ...formOfTrigger(trigger, dateIn(now + DAY, trigger.rule.timeZone)),
+          event: values.schedule.event,
+        },
         timeZone: trigger.rule.timeZone,
       }),
     goTo,
@@ -345,13 +350,15 @@ export function AutomationForm({
 
   // The runner and the provider that read. A change of the run place or of
   // the model reads nothing again: the owner changed only that field.
+  // A reminder runs no agent, so its runner says nothing about who reads.
+  const noAgent = edit && base.kind === "reminder"
   const readerOf = () => ({
-    runner: values.runner ?? "",
+    runner: (noAgent ? data.reader : values.runner) ?? "",
     provider: base.model.provider,
   })
   const [reader, setReader] = React.useState(readerOf)
   const kind = data
-    .providersOf(base.runner)
+    .providersOf(noAgent ? data.reader : base.runner)
     .find((one) => one.id === reader.provider)?.kind
   // A runner that is not on this Mac lists only what its threads used.
   const { provider } = reader
@@ -583,14 +590,22 @@ export function AutomationForm({
   const notes =
     draft === null
       ? []
-      : previewOf(draft, defaults, {
+      : previewOf(withHome(draft, values.home), defaults, {
           now: new Date(now),
           limits: settings.limits,
         }).notes.flatMap((note) => {
           const at: FormField | null =
             note.field === "trigger" ? "schedule" : note.field
           if (edit && at === "kind") return []
-          if (note.kind !== "guess" && note.kind !== "unread") return []
+          // An event with no repository says so. Each other gap shows in the
+          // summary.
+          const asks =
+            note.kind === "missing" &&
+            at === "schedule" &&
+            draft.fields.event !== undefined
+          if (note.kind !== "guess" && note.kind !== "unread" && !asks) {
+            return []
+          }
           // The owner changed it by hand, so the note is done.
           if (at !== null && form.hand[at] !== undefined) return []
           return [{ ...note, at }]
@@ -931,6 +946,18 @@ export function AutomationForm({
   )
 }
 
+/**
+ * The draft with its event in the repository of the form. The place can change
+ * after the read, so the draft keeps the gap and each render fills it.
+ */
+function withHome(draft: AutomationDraft, home: string | null) {
+  const answer = withEventRepository(
+    { state: "read", draft },
+    home ?? undefined,
+  )
+  return answer.state === "read" ? answer.draft : draft
+}
+
 /** The words of an act that did not work. */
 const wordsOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
@@ -1102,7 +1129,8 @@ function Customize({
                   <WideRow key={def.field} def={def} rows={rows} />
                 ),
               )}
-              {id === "limits" && (
+              {/* No limit holds the time between two events. */}
+              {id === "limits" && values.schedule.start === "time" && (
                 <LimitRow>
                   {({ title, hint, control }) => (
                     <div className="flex min-h-13 items-center gap-4 border-t py-2 max-md:min-h-14 max-md:px-3.5">

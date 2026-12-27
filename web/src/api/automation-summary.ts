@@ -8,6 +8,7 @@ import { zoneWords, type AutomationTrigger } from "@jrnxf/tiller/chat/protocol"
 import { describeTrigger, ruleWords } from "@platform/automations/trigger"
 
 import { lowerFirst } from "./automation-view"
+import { eventWords } from "./event-parts"
 import { clockOf, nextTimes } from "./receipt-view"
 
 import type { FormField, FormValues, Mark } from "./automation-form"
@@ -23,6 +24,30 @@ export type SummaryNames = {
    * in words: "the thread “Standup”".
    */
   thread: string | null
+}
+
+/** When it starts, in words, also while a part of it is not there yet. */
+export function startWords({
+  trigger,
+  schedule,
+  home,
+}: Pick<FormValues, "trigger" | "schedule" | "home">): string | null {
+  if (trigger !== null) return ruleWords(trigger)
+  return schedule.start === "event" ? eventWords(schedule.event, home) : null
+}
+
+/** The name of a Mac inside a sentence. */
+export const macInSentence = (name: string) =>
+  name === "This Mac" ? "this Mac" : name
+
+/** The limit of a trigger on an event (event triggers spec 5.14). */
+export function pollWords(
+  kind: FormValues["kind"],
+  /** The name of the runner that reads GitHub, or null. */
+  name: string | null,
+): string {
+  const catchUp = kind === "run" ? "run" : "push"
+  return `${name ?? "The Mac that you choose"} checks GitHub every 60s. While ${name === null ? "it" : macInSentence(name)} sleeps, nothing starts. One catch-up ${catchUp} follows when it wakes.`
 }
 
 export function resultPart(
@@ -48,18 +73,18 @@ export function summaryOf(
 ): SummaryPart[] {
   const { kind, trigger, timeZone, place, runner, model, mode } = values
   const name = values.name.trim()
-  const when: SummaryPart[] =
-    trigger === null
-      ? [{ text: "At a time that you choose", field: "schedule" }]
-      : [
-          { text: ruleWords(trigger), field: "schedule" },
-          ...(trigger.kind === "event"
-            ? []
-            : [
-                { text: ", " },
-                { text: zoneWords(timeZone), field: "timeZone" as const },
-              ]),
+  const when: SummaryPart[] = [
+    {
+      text: startWords(values) ?? "At a time that you choose",
+      field: "schedule",
+    },
+    ...(trigger?.kind === "time"
+      ? [
+          { text: ", " },
+          { text: zoneWords(timeZone), field: "timeZone" as const },
         ]
+      : []),
+  ]
   if (kind === "reminder") {
     const text = values.prompt.trim()
     return [
@@ -74,6 +99,18 @@ export function summaryOf(
             ? " as a push. "
             : ` as a push, and adds a line to ${names.thread}. `,
       },
+      ...(values.schedule.start === "event"
+        ? [
+            {
+              text:
+                runner === null
+                  ? "A Mac that you choose"
+                  : names.runner(runner),
+              field: "runner" as const,
+            },
+            { text: " checks GitHub. " },
+          ]
+        : []),
       { text: "No model runs.", field: "kind" },
     ]
   }

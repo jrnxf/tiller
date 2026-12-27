@@ -205,7 +205,8 @@ function createOf(
   const base = { name, prompt, trigger, madeBy }
   const body = automationCreateSchema.safeParse(
     kind === "reminder"
-      ? { kind, ...base }
+      ? // On a GitHub event it needs the runner that reads GitHub.
+        { kind, ...base, ...(trigger?.kind === "event" && { runner }) }
       : {
           kind,
           ...base,

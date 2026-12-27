@@ -5,7 +5,6 @@ import {
   zoneWords,
   type AutomationResult,
 } from "@jrnxf/tiller/chat/protocol"
-import { ruleWords } from "@platform/automations/trigger"
 // The fields of the automation form, by group (automations spec 5.15). One
 // table serves both layouts: a wide form shows each control in its row, and a
 // phone shows the value in the row and the control in a sheet.
@@ -14,13 +13,14 @@ import * as React from "react"
 
 import { FormButton, FormInput, OptionCards } from "./form-parts"
 import { useForm, type FormFacts, type FormView } from "./form-view"
-import { ScheduleControl } from "./schedule-control"
+import { StartControl } from "./start-control"
 import { isTooWide } from "@/api/automation-form"
 import {
   modelWords,
   type LostPlace,
   type RunnerOption,
 } from "@/api/automation-options"
+import { startWords } from "@/api/automation-summary"
 import { gapWords } from "@/api/automation-view"
 import { RepoMark } from "@/components/repo-mark"
 import { ChoiceControl } from "@/components/settings-row"
@@ -65,6 +65,7 @@ export type FieldDef = {
 }
 
 const isRun = ({ values }: FormView) => values.kind === "run"
+const onEvent = ({ values }: FormView) => values.schedule.start === "event"
 
 function KindControl() {
   const { values, change } = useForm()
@@ -267,13 +268,16 @@ function RunnerControl() {
   const { values, runners, pickRunner } = useForm()
   return (
     <OptionCards
-      label="Runs on"
+      label={values.kind === "run" ? "Runs on" : "Checks GitHub on"}
       row
       value={values.runner}
       options={runners.map(({ id, name, own, state }) => ({
         value: id,
         title: name,
-        line: RUNNER_LINES[state],
+        line:
+          state === "offline" && values.kind === "reminder"
+            ? "Offline. Nothing starts until it is back."
+            : RUNNER_LINES[state],
         icon: own ? <LaptopIcon /> : <ServerIcon />,
         disabled: state === "unpaired" || state === "removed",
       }))}
@@ -583,14 +587,13 @@ export const GROUPS: readonly GroupDef[] = [
   },
   {
     id: "schedule",
-    label: "Schedule",
+    label: "When",
     fields: [
       {
         field: "schedule",
-        title: () => "Repeats",
-        value: ({ values }) =>
-          values.trigger === null ? "Not set" : ruleWords(values.trigger),
-        Control: ScheduleControl,
+        title: () => "Starts",
+        value: ({ values }) => startWords(values) ?? "Not set",
+        Control: StartControl,
         wide: true,
       },
       {
@@ -602,6 +605,8 @@ export const GROUPS: readonly GroupDef[] = [
             : `${values.timeZone}. This device is on ${zoneWords(device)}.`,
         value: ({ values }) => zoneWords(values.timeZone),
         Control: ZoneControl,
+        // An event has no zone.
+        shows: (view) => !onEvent(view),
       },
     ],
   },
@@ -625,13 +630,17 @@ export const GROUPS: readonly GroupDef[] = [
       },
       {
         field: "runner",
-        title: () => "Runs on",
-        hint: () => "A run waits while its Mac sleeps, and starts late.",
+        title: (view) => (isRun(view) ? "Runs on" : "Checks GitHub on"),
+        hint: (view) =>
+          isRun(view)
+            ? "A run waits while its Mac sleeps, and starts late."
+            : "It reads GitHub with its own gh sign-in. No model runs.",
         value: ({ values, names }) =>
           values.runner === null ? "Not set" : names.runner(values.runner),
         Control: RunnerControl,
         wide: true,
-        shows: isRun,
+        // A reminder of a thread has the runner of that thread.
+        shows: (view) => isRun(view) || (onEvent(view) && !view.base.line),
       },
       {
         field: "model",
@@ -715,15 +724,21 @@ export function LimitRow({
   })
 }
 
+/** The groups that a reminder names in its own words. */
+const REMINDER_LABELS: Readonly<Record<string, string>> = {
+  what: "Reminder",
+  place: "Where GitHub is checked",
+}
+
 /** The groups that have a field for the kind of now. */
 export function groupsOf(view: FormView): GroupDef[] {
   return GROUPS.flatMap((group) => {
     const fields = group.fields.filter(({ shows }) => shows?.(view) ?? true)
     if (fields.length === 0) return []
     const label =
-      group.id === "what" && view.values.kind === "reminder"
-        ? "Reminder"
-        : group.label
+      view.values.kind === "run"
+        ? group.label
+        : (REMINDER_LABELS[group.id] ?? group.label)
     return [{ ...group, label, fields }]
   })
 }

@@ -21,6 +21,7 @@ import {
   type AutomationCreate,
   type AutomationDraft,
   type AutomationDraftField,
+  type AutomationDraftFields,
   type AutomationPatch,
   type AutomationSettings,
   type AutomationTrigger,
@@ -35,6 +36,12 @@ import {
 import { ownerModeOf } from "@platform/automations/modes"
 import { z } from "zod"
 
+import {
+  eventGap,
+  formOfEvent,
+  triggerOfEvent,
+  type EventInput,
+} from "./event-parts"
 import {
   formOfTrigger,
   sameTrigger,
@@ -69,6 +76,11 @@ const baseSchema = z.object({
   quiet: z.boolean(),
   mode: z.string(),
   cap: z.number(),
+  /**
+   * A reminder that writes in a thread. It has the runner of that thread, so
+   * the form does not choose one.
+   */
+  line: z.boolean().default(false),
 })
 /** The lowest layer: the defaults, or the live automation. */
 export type FormBase = z.infer<typeof baseSchema>
@@ -144,6 +156,8 @@ export const holdsWork = ({ text, draft, hand }: FormState) =>
 /** The values of the form, from its three layers. */
 export type FormValues = Omit<FormBase, "cap"> & {
   schedule: ScheduleForm
+  /** The repository of an event that names none, or null. */
+  home: string | null
   /** Null while the field holds no whole number. */
   cap: number | null
 }
@@ -172,6 +186,53 @@ const inZone = (
     ? trigger
     : { ...trigger, rule: { ...trigger.rule, timeZone } }
 
+/** What the sentence says about when it starts, or undefined. */
+const readStart = ({ trigger, event }: AutomationDraftFields) =>
+  trigger ?? event
+
+/**
+ * The controls of "When" with no change by hand. The part that does not count
+ * keeps what the automation has, for a look at it.
+ */
+function scheduleOf(
+  saved: AutomationTrigger | null,
+  { trigger, event }: AutomationDraftFields,
+  tomorrow: string,
+): ScheduleForm {
+  const under = formOfTrigger(saved, tomorrow)
+  if (trigger?.kind === "time") {
+    return { ...formOfTrigger(trigger, tomorrow), event: under.event }
+  }
+  const named = trigger ?? event
+  return named === undefined
+    ? under
+    : { ...under, start: "event", event: formOfEvent(named) }
+}
+
+/** The trigger of the controls, or null while they do not make one. */
+const triggerOf = (
+  schedule: ScheduleForm,
+  timeZone: string,
+  home: string | null,
+): AutomationTrigger | null =>
+  schedule.start === "event"
+    ? triggerOfEvent(schedule.event, home)
+    : triggerOfForm(schedule, timeZone)
+
+/**
+ * The repository of an event that names none: the one of the event that the
+ * automation has, or the one of the place.
+ */
+function homeOf(
+  { trigger, place }: Pick<FormBase, "trigger" | "place">,
+  { draft, hand }: Pick<FormState, "draft" | "hand">,
+): string | null {
+  if (trigger?.kind === "event") return trigger.filter.repository
+  const now =
+    hand.place === undefined ? (draft?.fields.place ?? place) : hand.place
+  return now?.repository ?? null
+}
+
 export function valuesOf(
   base: FormBase,
   { draft, hand }: Pick<FormState, "draft" | "hand">,
@@ -181,26 +242,30 @@ export function valuesOf(
   fixedKind: boolean,
 ): FormValues {
   const read = draft?.fields ?? {}
-  const under = read.trigger ?? base.trigger
+  const under = readStart(read) === undefined ? base.trigger : read.trigger
   const timeZone = hand.timeZone ?? zoneOf(under) ?? base.timeZone
   const model = hand.model ?? base.model
+  const home = homeOf(base, { draft, hand })
+  const schedule =
+    hand.schedule ?? scheduleOf(base.trigger, read, dateIn(now + DAY, timeZone))
   return {
     kind: fixedKind ? base.kind : (hand.kind ?? read.kind ?? base.kind),
     name: hand.name ?? read.name ?? base.name,
     prompt: hand.prompt ?? read.prompt ?? base.prompt,
-    schedule:
-      hand.schedule ?? formOfTrigger(under, dateIn(now + DAY, timeZone)),
+    schedule,
+    home,
     timeZone,
     // A rule that no control changed stays as its writer wrote it.
     trigger:
-      hand.schedule === undefined
-        ? under && inZone(under, timeZone)
-        : triggerOfForm(hand.schedule, timeZone),
+      hand.schedule === undefined && under != null
+        ? inZone(under, timeZone)
+        : triggerOf(schedule, timeZone, home),
     place: hand.place === undefined ? (read.place ?? base.place) : hand.place,
     runner: hand.runner ?? base.runner,
     model,
     result: hand.result ?? read.result ?? base.result,
     quiet: hand.quiet ?? read.quiet ?? base.quiet,
+    line: base.line,
     // The modes of two providers do not fit each other.
     mode:
       hand.mode ??
@@ -222,8 +287,15 @@ export function baseOfLive(live: Automation, defaults: FormBase): FormBase {
   const timeZone = zoneOf(trigger) ?? defaults.timeZone
   const own = { kind, name, prompt, trigger, timeZone }
   if (kind === "reminder") {
-    // The runner of the defaults reads a sentence. A reminder has none.
-    return { ...defaults, ...own, place: null }
+    // At a time and with no thread, it has no runner. The one of the defaults
+    // is what the form offers for a GitHub event.
+    return {
+      ...defaults,
+      ...own,
+      place: null,
+      runner: live.runner ?? defaults.runner,
+      line: live.thread !== null,
+    }
   }
   return {
     ...own,
@@ -238,6 +310,7 @@ export function baseOfLive(live: Automation, defaults: FormBase): FormBase {
     quiet: live.quiet ?? defaults.quiet,
     mode: live.permissionMode ?? defaults.mode,
     cap: live.dailyCap ?? defaults.cap,
+    line: false,
   }
 }
 
@@ -275,11 +348,17 @@ export function markOf(
     return zone === undefined || zone === base.timeZone ? under : "sentence"
   }
   const read = READ_FIELD[field]
-  if (read === undefined || draft?.fields[read] === undefined) return under
+  if (read === undefined || draft == null || !says(draft.fields, read)) {
+    return under
+  }
   return draft.guesses.some((guess) => guess.field === read)
     ? "guess"
     : "sentence"
 }
+
+/** Whether the sentence says something about a field. */
+const says = (fields: AutomationDraftFields, field: AutomationDraftField) =>
+  (field === "trigger" ? readStart(fields) : fields[field]) !== undefined
 
 const samePlace = (a: ThreadPlace | null, b: ThreadPlace | null) =>
   a?.folder === b?.folder && a?.repository === b?.repository
@@ -356,6 +435,7 @@ export function withBase(form: FormState, field: FormField): FormState {
   if (next.draft === null || read === undefined) return next
   const fields = { ...next.draft.fields }
   delete fields[read]
+  if (read === "trigger") delete fields.event
   return { ...next, draft: { ...next.draft, fields } }
 }
 
@@ -373,17 +453,18 @@ export function withDraft(
   const { fields } = draft
   const { hand } = form
   const zone = zoneOf(fields.trigger)
+  const home = homeOf(base, { draft, hand })
+  const said =
+    fields.trigger ??
+    (fields.event && triggerOfEvent(formOfEvent(fields.event), home))
   const other: Partial<Record<FormField, boolean>> = {
     kind: hand.kind !== fields.kind,
     name: hand.name !== fields.name,
     prompt: hand.prompt !== fields.prompt,
     schedule:
       hand.schedule !== undefined &&
-      fields.trigger !== undefined &&
-      !sameTrigger(
-        triggerOfForm(hand.schedule, zone ?? base.timeZone),
-        fields.trigger,
-      ),
+      said != null &&
+      !sameTrigger(triggerOf(hand.schedule, zone ?? base.timeZone, home), said),
     place: !samePlace(hand.place ?? null, fields.place ?? null),
     result: hand.result !== fields.result,
     quiet: hand.quiet !== fields.quiet,
@@ -393,7 +474,7 @@ export function withDraft(
     return (
       hand[field] !== undefined &&
       read !== undefined &&
-      fields[read] !== undefined &&
+      says(fields, read) &&
       other[field] === true
     )
   })
@@ -450,17 +531,27 @@ export function changedElsewhere(
  * the form says it only after the owner tried to save. Each other problem
  * shows at once.
  */
-export type Problem = { text: string; gap?: true; tooOften?: true }
+export type Problem = {
+  text: string
+  gap?: true
+  tooOften?: true
+  /** The input of an event that it is about. */
+  at?: EventInput
+}
 export type Problems = Partial<Record<FormField, Problem>>
 
 const gap = (text: string): Problem => ({ text, gap: true })
 
 function scheduleProblem(
-  { kind, trigger, schedule }: FormValues,
+  { kind, trigger, schedule, home }: FormValues,
   settings: Pick<AutomationSettings, "limits">,
   live: AutomationTrigger | null,
   now: number,
 ): Problem | null {
+  if (schedule.start === "event") {
+    const missing = eventGap(schedule.event, home)
+    return missing === null ? null : { ...missing, gap: true }
+  }
   if (trigger === null) return gap(scheduleGap(schedule) ?? "Choose a time.")
   // The rule of now is good, also when a limit changed since.
   if (live !== null && sameTrigger(trigger, live)) return null
@@ -531,8 +622,12 @@ export function problemsOf(
             }
           : null,
     schedule: scheduleProblem(values, settings, live?.trigger ?? null, now),
+    // A runner reads GitHub, so a reminder on an event needs one too.
+    runner:
+      runner === null && (run || values.schedule.start === "event")
+        ? gap(run ? "Choose where it runs." : "Choose what checks GitHub.")
+        : null,
     ...(run && {
-      runner: runner === null ? gap("Choose where it runs.") : null,
       mode: modeProblem(values, settings),
       cap:
         cap === null || cap < 1
@@ -598,7 +693,7 @@ export function createOf(values: FormValues): AutomationCreate | null {
   }
   const body = automationCreateSchema.safeParse(
     kind === "reminder"
-      ? own
+      ? { ...own, ...(trigger?.kind === "event" && { runner }) }
       : {
           ...own,
           runner,
@@ -616,6 +711,16 @@ export function createOf(values: FormValues): AutomationCreate | null {
 }
 
 /**
+ * The runner of a reminder with no thread: the one that reads GitHub for its
+ * event. At a time it has none, and the service refuses one.
+ */
+const readerOf = ({
+  trigger,
+  runner,
+}: Pick<FormBase, "trigger" | "runner">): string | null =>
+  trigger?.kind === "event" ? runner : null
+
+/**
  * The body of `PATCH /v1/automations/:id`: only what differs from the live
  * automation, so a change of another device stays. It never names `thread`:
  * the service drops the thread of a run that moves, and a reminder keeps its
@@ -631,6 +736,9 @@ export function patchOf(values: FormValues, live: FormBase): AutomationPatch {
       !sameTrigger(values.trigger, live.trigger) && {
         trigger: values.trigger,
       }),
+    ...(live.kind === "reminder" &&
+      !live.line &&
+      readerOf(values) !== readerOf(live) && { runner: readerOf(values) }),
     ...(live.kind === "run" && {
       ...(values.runner !== live.runner && { runner: values.runner }),
       ...(!samePlace(values.place, live.place) && { place: values.place }),
