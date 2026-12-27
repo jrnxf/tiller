@@ -60,7 +60,7 @@ The sandbox image holds its own `claude`, its own Bun and its own browser. Do th
 
 Criterion 27: on the host, the digest runs for 7 days in a row with no manual action. A first release waits for this check. The host runs the owner's project, which holds the digest agent of [examples/daily-digest](../examples/daily-digest).
 
-1. Set the feed list. In the web UI, open `daily-digest`, then the Store tab, then Add key. Name it `feeds`, add one URL per item and save. The row shows the list and its new time. Or, on the host in the folder of the project, run `./node_modules/.bin/tiller store set daily-digest feeds '["https://example.com/feed.xml"]'` as the account, with the service environment from `--env-file`, as in step 7 of the install in `docs/host.md`. Check it with `./node_modules/.bin/tiller store get daily-digest feeds` in the same way.
+1. Set the feed list. In the web UI, open `daily-digest`, then the Store tab, then Add key. Name it `feeds`, add one URL per item and save. The row shows the list and its new time. Or, on the host in the folder of the app, run `./node_modules/.bin/tiller store set daily-digest feeds '["https://example.com/feed.xml"]'` as the account, with the service environment from `--env-file`, as in step 7 of the install in `docs/host.md`. Check it with `./node_modules/.bin/tiller store get daily-digest feeds` in the same way.
 2. Set the mail variables (`SMTP_*`, `MAIL_FROM`, `MAIL_TO`) and `ANTHROPIC_API_KEY`.
 3. Note the start day. The schedule is 07:00 UTC each day.
 4. Each day for 7 days, check the run feed of `daily-digest`. Do not start or retry a run by hand.
@@ -107,11 +107,11 @@ Run the GitHub credential check of the event watcher spec (section 2.1), a one-t
 
 ## Version and tag
 
-A release is a version tag on `main` and a GitHub release that carries the packed app as a `.tgz` file with the runner binaries and their `SHA256SUMS`. The release file is the release: nothing goes to npm, and `"private": true` in `package.json` makes `npm publish` refuse. A project installs the app from the URL of that file, `https://github.com/jrnxf/tiller/releases/download/v<version>/jrnxf-tiller-<version>.tgz`. The Release workflow (`.github/workflows/release.yml`) makes the release when a version tag is pushed.
+A release is a version tag on `main` and a GitHub release that carries the packed app as a `.tgz` file with the runner binaries and their `SHA256SUMS`. The release file is the release: nothing goes to npm, and `"private": true` in `package.json` makes `npm publish` refuse. An installer installs the app from the URL of that file, `https://github.com/jrnxf/tiller/releases/download/v<version>/jrnxf-tiller-<version>.tgz`. The Release workflow (`.github/workflows/release.yml`) makes the release when a version tag is pushed.
 
 `bun pm pack` names the file after the package: `@jrnxf/tiller` at `0.1.0-pre.36` gives `jrnxf-tiller-0.1.0-pre.36.tgz`. The releases up to `0.1.0-pre.35` carry `jrnxf-agents-<version>.tgz`, from the old package name.
 
-1. Bump `version` in `package.json` in its own pull request. In the same pull request, change the release URL of `@jrnxf/tiller` to the new version in `examples/*/package.json` and in the three items of `registry.json` that list it. Before 0.1.0, the version is `0.1.0-pre.<n>`, one more than the last release. The new URL answers 404 until the tag of step 3 makes the release. The pack check does not read it.
+1. Bump `version` in `package.json` in its own pull request. In the same pull request, change the release URL of `@jrnxf/tiller` to the new version in the three items of `registry.json` that list it. Before 0.1.0, the version is `0.1.0-pre.<n>`, one more than the last release. The new URL answers 404 until the tag of step 3 makes the release. The pack check does not read it.
 2. Merge it. The tag waits for the owner. Wait for the Check workflow on the merge commit. It must pass.
 3. Tag the merge commit and push the tag:
 

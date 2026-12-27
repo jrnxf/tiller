@@ -86,9 +86,9 @@ Read the README of that repository first, then follow its "Install" section step
 Rules:
 - Use Bun 1.4.5 or later and PostgreSQL 17. Check what I have first.
 - Ask me before you install a system package (Bun, PostgreSQL) or run `sudo`.
-- Install the app from the `.tgz` file of the latest GitHub release of that repository, as the README shows. The app is not on npm.
+- Install the app with `bun add --global` from the `.tgz` file of the latest GitHub release of that repository, as the README shows. The app is not on npm.
 - Start my project from `examples/starter`. Ask me where to put it.
-- Run the app only as `./node_modules/.bin/tiller`. Never run `bunx tiller`, which is a different package.
+- Run the app only as `tiller`. Never run `bunx tiller`, which is a different package.
 - Never print, log or commit a secret. Never ask me for one in chat.
 - Copy `.env.example` to `.env` and set the values that are not secret. Then stop and ask me to add the database password and my Claude credential (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`) to `.env` myself. Do not read `.env` after that.
 - Let me run the commands that ask for the database password.
@@ -97,9 +97,9 @@ Rules:
 - If I want it to run all the time on a server, follow `docs/host.md`. Do not write your own systemd setup.
 
 You are done when all four are true:
-1. `tiller check` prints `hello`.
+1. `bun run check` prints `hello`.
 2. `tiller migrate` succeeds.
-3. `tiller start` runs.
+3. `bun run start` runs.
 4. `GET /v1/info` answers on `PUBLIC_ORIGIN`. It needs no credential. Every `/api/` route needs one since the sign-in.
 
 Then tell me to open `PUBLIC_ORIGIN` in a browser, open `hello`, give a name and start a run.
@@ -119,23 +119,26 @@ Then tell me to open `PUBLIC_ORIGIN` in a browser, open `hello`, give a name and
 
 Your agents live in a project of your own. Start it from [examples/starter](examples/starter), which has one agent, its test and a CI workflow. [examples/daily-digest](examples/daily-digest) is a fuller project with its own tools, a mail and tests.
 
-Copy the starter, then install the app from the `.tgz` file of a [GitHub release](https://github.com/jrnxf/tiller/releases). The app is not on npm. Put the version of the latest release in both places of the URL. The first release with this file name is `0.1.0-pre.36`.
+Install the app from the `.tgz` file of a [GitHub release](https://github.com/jrnxf/tiller/releases), then copy the starter. The app is not on npm. Put the version of the latest release in both places of the URL. The command `tiller` is then in `~/.bun/bin`, which must be on your `PATH`.
 
 ```sh
+bun add --global https://github.com/jrnxf/tiller/releases/download/v<version>/jrnxf-tiller-<version>.tgz
 git clone https://github.com/jrnxf/tiller
 cp -r tiller/examples/starter my-agents
 cd my-agents
-bun add @jrnxf/tiller@https://github.com/jrnxf/tiller/releases/download/v<version>/jrnxf-tiller-<version>.tgz
+bun install
 ```
 
-`bun.lock` keeps the hash of the file, so CI installs the same copy. To update, run `bun add` again with the URL of the new release. Issue 05 of the tiller identifiers spec replaces this pin with a config folder.
+Your project does not name the app or its version: the app gives `@jrnxf/tiller/*` and `zod` to your agents when it loads them. To update, run `bun add --global` again with the URL of the new release.
+
+The scripts of the starter set `TILLER_AGENTS=./agents`. With no `TILLER_AGENTS`, the app reads `~/.config/tiller/agents`, or `$XDG_CONFIG_HOME/tiller/agents` when that variable is set. That path can be a link to the `agents/` folder of your project. [The agents folder](docs/agents.md#the-agents-folder) has the rules.
 
 Check the project. The last command prints `hello`, the id of each agent it found.
 
 ```sh
 bun run typecheck
-bun test
-./node_modules/.bin/tiller check
+bun run test
+bun run check
 ```
 
 ### 2. Make the database
@@ -168,35 +171,37 @@ A run fails at its start if its pool has no credential. The starter agent uses t
 ### 4. Migrate, check and start
 
 ```sh
-./node_modules/.bin/tiller migrate   # applies the database migrations
-./node_modules/.bin/tiller check     # loads each agent and prints its id
-./node_modules/.bin/tiller start     # also applies new migrations, then serves the console
+bun run migrate   # applies the database migrations
+bun run check     # loads each agent and prints its id
+bun run start     # also applies new migrations, then serves the console
 ```
 
 Open `PUBLIC_ORIGIN` in a browser. The sidebar lists `hello`. Open it, give a name and start a run.
 
 The console has a sign-in: each device pairs once, and the first pairing comes from `tiller pair` on the host. The sign-in is a second wall, so keep `LISTEN_HOST` at `127.0.0.1`, or put an authenticating proxy in front of it. [Access to the console](docs/host.md#access-to-the-console) explains both.
 
-To try the console with no key, run `./node_modules/.bin/tiller dev`. It plays recorded runs of sample agents on a throwaway database. Open the sign-in link that it prints (`/dev/sign-in`): it signs the browser in to that service. It needs the PostgreSQL 17 programs (`initdb`, `pg_ctl`) on `PATH`. To use `tiller runs` against it, set `RUNS_API_TOKEN` in the environment of `tiller dev` too.
+To try the console with no key, run `tiller dev`. It plays recorded runs of sample agents on a throwaway database. Open the sign-in link that it prints (`/dev/sign-in`): it signs the browser in to that service. It needs the PostgreSQL 17 programs (`initdb`, `pg_ctl`) on `PATH`. To use `tiller runs` against it, set `RUNS_API_TOKEN` in the environment of `tiller dev` too.
 
 To run it all the time on a Linux server, with systemd, updates and backups, follow [Run it on your own server](docs/host.md).
 
 ## Commands
 
-Run each command in the folder of your project. It loads the agents of `./agents`. Run the `tiller` command that your project installed, at `./node_modules/.bin/tiller`. Do not run `bunx tiller`: with no local install, it fetches the npm package `tiller`, a MongoDB library that is not this app, and runs it with your secrets.
+Run each command in the folder of your project, so Bun reads its `.env`. `start`, `check`, `test`, `types`, `store` and `sandbox ensure` read the agents folder: `TILLER_AGENTS`, else `~/.config/tiller/agents`. Do not run `bunx tiller`: it fetches the npm package `tiller`, a MongoDB library that is not this app, and runs it with your secrets.
 
 | Command | What it does |
 |---|---|
-| `./node_modules/.bin/tiller start` | Applies the migrations, then runs the service and serves the console |
-| `./node_modules/.bin/tiller check` | Loads each agent and prints its id. Use it in CI |
-| `./node_modules/.bin/tiller migrate` | Applies the database migrations |
-| `./node_modules/.bin/tiller store list\|get\|set` | Reads or writes the store of an agent |
-| `./node_modules/.bin/tiller runs start\|list\|show\|watch\|cancel\|steer\|retry\|follow-up` | Starts, reads and controls the runs of the service that runs now. See [Runs from the command line](#runs-from-the-command-line) |
-| `./node_modules/.bin/tiller reminders add\|list\|move\|cancel` | Sets, lists, moves and cancels reminders on the service that runs now. See [Reminders from the command line](#reminders-from-the-command-line) |
-| `./node_modules/.bin/tiller reset [--all] [--yes]` | Deletes the run history, or every table with `--all` |
-| `./node_modules/.bin/tiller sandbox ensure` | Builds the Podman image for agents with a workspace and pulls the egress proxy image, only when they are stale. Run it after each install |
-| `./node_modules/.bin/tiller sandbox build` | Builds the Podman image for agents with a workspace, always |
-| `./node_modules/.bin/tiller dev` | Plays recorded runs with the fake service. It needs no key. For `tiller runs`, set `RUNS_API_TOKEN` in its environment too |
+| `tiller start` | Applies the migrations, then runs the service and serves the console |
+| `tiller check` | Loads each agent and prints its id. Use it in CI |
+| `tiller test [flags]` | Runs the tests of your agents with `bun test`. Flags go to `bun test` |
+| `tiller types` | Writes a `tsconfig.json` in the agents folder, so an editor and `tsc` find the types of the app. Run it again after an update |
+| `tiller migrate` | Applies the database migrations |
+| `tiller store list\|get\|set` | Reads or writes the store of an agent |
+| `tiller runs start\|list\|show\|watch\|cancel\|steer\|retry\|follow-up` | Starts, reads and controls the runs of the service that runs now. See [Runs from the command line](#runs-from-the-command-line) |
+| `tiller reminders add\|list\|move\|cancel` | Sets, lists, moves and cancels reminders on the service that runs now. See [Reminders from the command line](#reminders-from-the-command-line) |
+| `tiller reset [--all] [--yes]` | Deletes the run history, or every table with `--all` |
+| `tiller sandbox ensure` | Builds the Podman image for agents with a workspace and pulls the egress proxy image, only when they are stale. Run it after each install |
+| `tiller sandbox build` | Builds the Podman image for agents with a workspace, always |
+| `tiller dev` | Plays recorded runs with the fake service. It needs no key. For `tiller runs`, set `RUNS_API_TOKEN` in its environment too |
 
 [Run it on your own server](docs/host.md) lists each environment variable and the full install on a Linux machine with systemd.
 
@@ -205,11 +210,11 @@ Run each command in the folder of your project. It loads the agents of `./agents
 The `runs` commands call the HTTP API of the service, so the service must run. They need no database access and no agents folder. A script or a coding agent can use them to hand work to an agent and read the answer.
 
 ```sh
-./node_modules/.bin/tiller runs start hello Ada --wait
-./node_modules/.bin/tiller runs list --state failed
-./node_modules/.bin/tiller runs show <run id>
-./node_modules/.bin/tiller runs steer <run id> "Use the short form."
-./node_modules/.bin/tiller runs retry <run id> --from start
+tiller runs start hello Ada --wait
+tiller runs list --state failed
+tiller runs show <run id>
+tiller runs steer <run id> "Use the short form."
+tiller runs retry <run id> --from start
 ```
 
 - `start`, `retry` and `follow-up` print the new run. With `--wait` they follow it to its end, as `watch` does.
@@ -218,8 +223,8 @@ The `runs` commands call the HTTP API of the service, so the service must run. T
 - Each command takes `--json`, which prints one JSON value per line, and `--url <origin>`. With no `--url`, the command calls the origin in `TILLER_URL`. With neither, it calls the service at `LISTEN_HOST` and `LISTEN_PORT`, by default `http://127.0.0.1:3000`.
 - On another machine, give `--url` or `TILLER_URL` the address of the console, such as `https://tiller.example.com`. The service takes a state-changing request only from its own origin, and the command sends that origin, so the address must be the `PUBLIC_ORIGIN` of the service.
 - The `runs` commands import no npm package. Another machine can run them from a copy of `package.json`, `tsconfig.json`, `platform/` and `chat/` with `bun --no-install platform/cli.ts runs ...`, with no `bun install`. A test keeps it so.
-- Each command sends the runs token as a bearer token, from the host too. Since the sign-in, loopback no longer proves the owner. On the host, set `RUNS_API_TOKEN` in the env file of the service and run the command with that file: `bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller runs list`. On another machine, put the token in a file and name it in `TILLER_RUNS_TOKEN_FILE`. The file comes before `RUNS_API_TOKEN`. With no token, the command calls nothing. It prints `Set RUNS_API_TOKEN in the env file of the host. The hub needs it since the sign-in.` and exits with 1. `tiller reminders` and `tiller tickets propose` send the same token. `tiller tickets list` sends `TICKETS_API_TOKEN`. [The runs token and trusted peers](docs/host.md#the-runs-token-and-trusted-peers) has the full rules.
-- `tiller dev` needs `RUNS_API_TOKEN` in its own environment too, for example `export RUNS_API_TOKEN=$(openssl rand -hex 32)` before `./node_modules/.bin/tiller dev`. The commands that you run in that shell send the same value. With no token in `tiller dev`, `tiller runs list` against it answers only `Not found.`
+- Each command sends the runs token as a bearer token, from the host too. Since the sign-in, loopback no longer proves the owner. On the host, set `RUNS_API_TOKEN` in the env file of the service and run the command with that file: `bun --env-file=/srv/tiller/tiller.env /srv/tiller/tiller/node_modules/.bin/tiller runs list`. On another machine, put the token in a file and name it in `TILLER_RUNS_TOKEN_FILE`. The file comes before `RUNS_API_TOKEN`. With no token, the command calls nothing. It prints `Set RUNS_API_TOKEN in the env file of the host. The hub needs it since the sign-in.` and exits with 1. `tiller reminders` and `tiller tickets propose` send the same token. `tiller tickets list` sends `TICKETS_API_TOKEN`. [The runs token and trusted peers](docs/host.md#the-runs-token-and-trusted-peers) has the full rules.
+- `tiller dev` needs `RUNS_API_TOKEN` in its own environment too, for example `export RUNS_API_TOKEN=$(openssl rand -hex 32)` before `tiller dev`. The commands that you run in that shell send the same value. With no token in `tiller dev`, `tiller runs list` against it answers only `Not found.`
 - [`skills/tiller-runs`](skills/tiller-runs/SKILL.md) is a skill that tells a coding agent how to hand work to an agent with these commands.
 
 ### Reminders from the command line
@@ -227,11 +232,11 @@ The `runs` commands call the HTTP API of the service, so the service must run. T
 The `reminders` commands call the service as the `runs` commands do, with the same `--url`, `--json`, `TILLER_URL` and runs token. A push sends a line to your phone at a time. A wake starts a run of an agent at a time, so that agent needs a `reminder()` trigger ([Triggers](docs/agents.md#triggers)).
 
 ```sh
-./node_modules/.bin/tiller reminders add --at 2h --text "Check the deploy" --link https://example.com/deploys
-./node_modules/.bin/tiller reminders add --at 2026-12-20T09:00 --text "Check PR #12" --agent pr-agent --input '{"pr":12}' --note "The deploy check of PR #12."
-./node_modules/.bin/tiller reminders list
-./node_modules/.bin/tiller reminders move <reminder id> --at 1d
-./node_modules/.bin/tiller reminders cancel <reminder id>
+tiller reminders add --at 2h --text "Check the deploy" --link https://example.com/deploys
+tiller reminders add --at 2026-12-20T09:00 --text "Check PR #12" --agent pr-agent --input '{"pr":12}' --note "The deploy check of PR #12."
+tiller reminders list
+tiller reminders move <reminder id> --at 1d
+tiller reminders cancel <reminder id>
 ```
 
 - `--at` takes a duration from now (`20m`, `2d`, `1d6h`) or a date and a time. A time with no offset is in the time zone of the machine that runs the command, and the command sends the time in UTC. A duration counts from the clock of the service.

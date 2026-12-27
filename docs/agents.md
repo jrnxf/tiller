@@ -1,17 +1,27 @@
 # Agents
 
-This page explains how to write an agent for `@jrnxf/tiller`. An agent is one folder in the `agents/` folder of your project, such as `agents/weekly-notes/`. The folder name is the agent id. The default export of its `agent.ts` is the result of `defineAgent`. The `tiller` command loads each `agent.ts` at start. A new agent needs no change to the app or the console.
+This page explains how to write an agent for `@jrnxf/tiller`. An agent is one folder in the [agents folder](#the-agents-folder), such as `agents/weekly-notes/`. The folder name is the agent id. The default export of its `agent.ts` is the result of `defineAgent`. The `tiller` command loads each `agent.ts` at start. A new agent needs no change to the app or the console.
 
 [examples/starter](../examples/starter) is the smallest project. [examples/daily-digest](../examples/daily-digest) is a full one, with its own tools, a mail template, a result and tests.
 
-## The project
+## The agents folder
 
-Your project needs these parts:
+The app reads the agents from one folder. The first of these that is set names it:
 
-- `package.json` with `@jrnxf/tiller` as a dependency. The app has `zod`, `react` and `react-dom` as peer dependencies, so your project installs them too. One copy of each is then shared by the app and your agents. Install it from the `.tgz` file of a GitHub release, with the version of the latest release in both places of the URL: `bun add @jrnxf/tiller@https://github.com/jrnxf/tiller/releases/download/v<version>/jrnxf-tiller-<version>.tgz`. The app is not on npm. The first release with this file name is `0.1.0-pre.36`. Issue 05 of the tiller identifiers spec replaces this pin with a config folder.
-- `tsconfig.json` with a module resolution that reads the `exports` map of the package: `bundler`, `node16` or `nodenext`. The package exports TypeScript source. The starter uses `"moduleResolution": "bundler"`, so copy the `tsconfig.json` of the starter.
-- `agents/`: one folder for each agent.
-- `skills/` (optional): the skills that agents with a workspace can load, one folder for each, as `skills/<name>/SKILL.md` and its support files. See the `skills` field of [Workspace](#workspace).
+1. `TILLER_AGENTS`. A relative path starts at the working folder. The examples set `TILLER_AGENTS=./agents` in their scripts.
+2. `$XDG_CONFIG_HOME/tiller/agents`.
+3. `~/.config/tiller/agents`, on macOS and Linux.
+
+The folder can be a link, for example to a folder in your dotfiles or to the `agents/` folder of a project. `tiller start` and `tiller check` fail when it does not exist.
+
+The skills that agents with a workspace can load are in `skills/` next to the agents folder: `~/.config/tiller/skills/<name>/SKILL.md` and its support files. For a linked agents folder, that is next to the link, not next to its target, so link `skills/` too. See the `skills` field of [Workspace](#workspace).
+
+The app installs on its own ([README](../README.md#1-make-your-project)), and your agents name no version of it:
+
+- An agent imports `@jrnxf/tiller/define` and the other modules of the app, and `zod`, with no install. The app gives its own copy, also when a `node_modules` near the agent holds another one. This holds for the whole process, so a package of yours that needs `zod` 3 must import `zod/v3`. The app gives its `react` and `react-dom` in the same way, because it renders your mail.
+- For another package, put a `package.json` in the agents folder or in a folder above it, and run `bun install` there. With a linked folder, that is the real folder. An import that is not installed fails the load: the app never installs a package by itself.
+- `tiller types` writes a `tsconfig.json` in the agents folder. It tells your editor and `tsc -p <folder>` where the types of the app are. Its paths fit one machine, so keep it out of git. Run it again after an update of the app.
+- An update of the app can change `defineAgent`. Run `tiller check` and `tiller test` before you restart the service on a new version.
 
 Each folder at the top of `agents/` is one agent, and it must hold an `agent.ts`. The command imports only that file. Put the other parts of the agent next to it, for example:
 
@@ -26,7 +36,7 @@ agents/weekly-notes/
 
 The id of the agent must be the folder name. A `.ts` file at the top of `agents/` fails the load. Put code that two agents share outside `agents/`, for example in `lib/`. The Source tab of the console shows each file of the folder, except dot files and `node_modules`.
 
-`./node_modules/.bin/tiller check` loads all agents and prints their ids. It fails on the first one that is not valid, and it names the file and the field.
+`tiller check` loads all agents and prints their ids. It fails on the first one that is not valid, and it names the file and the field.
 
 ## defineAgent
 
@@ -101,7 +111,7 @@ With a `workspace`, each run gets its own rootless Podman sandbox with a clone o
 | Field | Required | What it does |
 |---|---|---|
 | `repository` | no | One fixed repository for each run, as `"owner/name"`. With none, each run gets its repository from where it starts: the picker of the start form, the issue of an `issueLabel` trigger, a ticket or a handoff. A schedule or a plain webhook gives no repository, so `defineAgent` rejects it on an agent with no fixed repository. A retry, a resume and a follow-up keep the repository of their run. The GitHub App must be installed on the repository. If it is not, a run does not start, and the start says why. |
-| `image` | no | The sandbox image. The default is `tiller-sandbox:2`, which `./node_modules/.bin/tiller sandbox ensure` makes. Build a custom image from that image. |
+| `image` | no | The sandbox image. The default is `tiller-sandbox:2`, which `tiller sandbox ensure` makes. Build a custom image from that image. |
 | `maxNetwork` | no | The highest [network level](#the-network-level) of a run: `"none"`, `"limited"` or `"full"`. The default is `"limited"`. |
 | `egress` | no | More host names that a run at the level `limited` can reach, on port 443, beside the platform list. Each entry is a plain host name, with no IP address, pattern or port. The default is an empty list. The model API host, `api.anthropic.com`, is refused: an agent file that lists it fails to load, because model requests pass the model proxy, which holds the spend cap of the run. |
 | `models` | no | More models that the model proxy allows beside `model`, for the subagents of the repository. Ids or aliases. |
@@ -337,9 +347,9 @@ Each agent has a key-value store in Postgres. It keeps its keys from one run to 
 A tool can reach only the store of its own agent. The model reaches the store through `kv.get` and `kv.set`. You reach it in the console (the Store tab of the agent) or with the command:
 
 ```sh
-./node_modules/.bin/tiller store list weekly-notes
-./node_modules/.bin/tiller store get weekly-notes notes
-./node_modules/.bin/tiller store set weekly-notes notes '["Call the bank"]'
+tiller store list weekly-notes
+tiller store get weekly-notes notes
+tiller store set weekly-notes notes '["Call the bank"]'
 ```
 
 ## Mail
@@ -407,4 +417,4 @@ await platform.close()
 
 `agents/hello/agent.test.ts` of the starter tests one tool. `agents/daily-digest/agent.test.ts` of the daily digest runs the whole agent from a schedule slot, with a local feed server and a local SMTP server.
 
-Run the tests with `bun test`. Run `./node_modules/.bin/tiller check` in CI too, so a broken agent file fails before a deploy. The workflow of the starter does both.
+Run the tests with `tiller test`. It runs `bun test` in the agents folder and gives your tests the modules of the app. Flags go to `bun test`, such as `tiller test hello --timeout 20000`. It finds no test outside the agents folder: for the tests of `lib/` next to it, also run `tiller test ../lib`. Run `tiller check` in CI too, so a broken agent file fails before a deploy. The workflow of the starter does both.

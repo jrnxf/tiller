@@ -31,9 +31,16 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y --no-install-recommends postgresql-17
 
-      # @jrnxf/tiller installs from the URL of its GitHub release file, and
-      # bun.lock keeps the hash of that file. Commit bun.lock, or
-      # --frozen-lockfile fails here.
+      # The app installs on its own, from the file of its newest GitHub
+      # release. No file of this project names a version of it.
+      - name: Install tiller
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh release list --repo jrnxf/tiller --limit 1 --json tagName --jq '.[0].tagName')"
+          bun add --global "https://github.com/jrnxf/tiller/releases/download/$tag/jrnxf-tiller-${tag#v}.tgz"
+
+      # Commit bun.lock, or --frozen-lockfile fails here.
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run test

@@ -2,7 +2,7 @@
 
 This page lists what a Linux server must provide to run agents all the time. The page calls that server the host. It also covers the install, the start, the update, the backups, the logs and the setup for [GitHub events](#github-events).
 
-The host runs your project, not this repository. Your project is a folder with a `package.json` that depends on `@jrnxf/tiller` by the URL of a GitHub release file (see "Update by hand"), a `bun.lock`, and your agent files in `agents/`. Start it from [examples/starter](../examples/starter). The `tiller` command of the package runs in the folder of your project and loads `./agents`. This page names no machine.
+The host holds two folders. `/srv/tiller/tiller` holds the app, installed from the file of a GitHub release. `/srv/tiller/app` holds your project: your agent files in `agents/`, and `skills/` next to it if you use skills. Start it from [examples/starter](../examples/starter). `TILLER_AGENTS` in the env file names the agents folder, and [Agents](agents.md#the-agents-folder) has the rules of that folder. Your project does not name a version of the app. This page names no machine.
 
 Contents:
 
@@ -31,14 +31,14 @@ Contents:
 | Git | `git` on the `PATH` of the service. The service keeps one mirror for each agent with a workspace in the data folder. The tests run on 2.54 |
 | Memory | 16 GiB. Plan for 1 GiB for each live agent process, plus the service and Postgres |
 | Processors | 1 for each live agent process. The default limit is 4 live runs |
-| Disk | Room for your project, `node_modules`, the data folder, the database and the sandbox image with its build cache (about 1.7 GB, with the browser not measured). Run history grows with each run |
+| Disk | Room for the app with its `node_modules`, your project, the data folder, the database and the sandbox image with its build cache (about 1.7 GB, with the browser not measured). Run history grows with each run |
 | Time | A clock kept in sync, for example with `systemd-timesyncd`. Schedules and signed webhooks depend on it |
 | Network in | The private network only. The browser and the phone reach the service there. No public path. A relay takes the GitHub events, and the service pulls them. The console has a sign-in, and it is a second wall inside the network gate, see [Access to the console](#access-to-the-console) |
 | HTTPS | A certificate that the phone trusts, on the origin of `PUBLIC_ORIGIN`. A reverse proxy on the host can end TLS. Only a loopback origin may use plain `http://`. Serve it over HTTP/2 if you can: over HTTP/1.1 a browser opens at most 6 connections to one origin, so the thread list of a browser tab follows at most 2 waiting threads of the hub live, and 5 over HTTP/2. The limit of 6 covers every tab of the browser, and each tab counts only its own streams, so two tabs over HTTP/1.1 can fill it |
 | Network out | HTTPS to the Anthropic API. HTTPS to the push services of the browser vendors. SMTP to the mail server, if mail is on. For a run with a workspace, HTTPS to the hosts of its network level: the platform list and the egress list of the agent at `limited`, and any public host at `full`. HTTPS to `github.com`, if an agent has a workspace. For GitHub events: HTTPS to the Cloudflare API, to the GitHub API and to the address that GitHub gives for a job log. For the build of the sandbox image, see [The sandbox](#the-sandbox) |
 | Sandbox | Rootless Podman for the account, with cgroup v2. See [The sandbox](#the-sandbox) |
 | Backup | A copy of the database, the env file and the data folder on another machine. See [Backups](#backups) |
-| User account | One account with no login shell and no sudo. It owns the project, the data folder and the process |
+| User account | One account with no login shell and no sudo. It owns the app, the project, the data folder and the process |
 | Data folder | A folder that the account owns, for example `/srv/tiller/data`. It is the value of `DATA_DIR` |
 | Secrets | In the environment of the service, from a file that only the account can read |
 
@@ -55,7 +55,7 @@ The console has a sign-in. Each browser, phone and Mac app pairs with the servic
 The first pairing comes from the command line of the host. Run `tiller pair` as the account, with the env file of the service, as in step 7 of the install. Open the link that it prints on the device:
 
 ```
-cd /srv/tiller/app
+cd /srv/tiller/tiller
 sudo -u tiller /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller pair
 ```
 
@@ -112,25 +112,26 @@ An agent with a workspace also needs the [GitHub App keys](#the-keys), `GITHUB_A
    ```
 
 4. Put your project into `/srv/tiller/app`, for example with a clone of its repository. The account must own it.
-5. Install the dependencies. The package holds the built console, so there is no build step.
+5. Install the app in its own folder, with the version of the newest [GitHub release](https://github.com/jrnxf/tiller/releases) in both places of the URL. The app is not on npm. The package holds the built console, so there is no build step. If your agents need packages of their own, also run `bun install --frozen-lockfile` in `/srv/tiller/app`.
 
    ```
-   cd /srv/tiller/app
-   sudo -u tiller -H /usr/local/bin/bun install --frozen-lockfile
+   sudo install -d -o tiller -g tiller -m 0750 /srv/tiller/tiller
+   cd /srv/tiller/tiller
+   sudo -u tiller -H /usr/local/bin/bun add https://github.com/jrnxf/tiller/releases/download/v<version>/jrnxf-tiller-<version>.tgz
    ```
 
-6. Copy the `.env.example` of your project to `/srv/tiller/tiller.env`. Fill each value. An empty value counts as not set. Set the mode to 0600 and the owner to the account. Skip this step if deploy tooling writes the file. Such tooling can put the file at another path: then use that path in each `--env-file` and `EnvironmentFile` of this guide.
+6. Copy the `.env.example` of your project to `/srv/tiller/tiller.env`. Fill each value. Add `TILLER_AGENTS=/srv/tiller/app/agents`: with none, the service reads `~/.config/tiller/agents` of the account, and it does not start when that folder does not exist. An empty value counts as not set. Set the mode to 0600 and the owner to the account. Skip this step if deploy tooling writes the file. Such tooling can put the file at another path: then use that path in each `--env-file` and `EnvironmentFile` of this guide.
 
    For phone notifications, make one VAPID key pair with the `web-push` package, which the app installs. Put the two keys in `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, and a `mailto:` address in `VAPID_SUBJECT`. Make the pair once. A new pair ends every browser subscription.
 
    ```
-   cd /srv/tiller/app
+   cd /srv/tiller/tiller
    sudo -u tiller -H /usr/local/bin/bun x web-push generate-vapid-keys
    ```
 7. Apply the migrations as the account. The service also applies them at each start. Bun reads the environment file with `--env-file`. Do not `source` the file in a shell: the shell runs any command in it, and the secrets stay in the shell after the step.
 
    ```
-   cd /srv/tiller/app
+   cd /srv/tiller/tiller
    sudo -u tiller /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller migrate
    ```
 
@@ -144,7 +145,7 @@ An agent with a workspace also needs the [GitHub App keys](#the-keys), `GITHUB_A
 
    [Service]
    User=tiller
-   WorkingDirectory=/srv/tiller/app
+   WorkingDirectory=/srv/tiller/tiller
    EnvironmentFile=/srv/tiller/tiller.env
    ExecStart=/usr/local/bin/bun ./node_modules/.bin/tiller start
    Restart=on-failure
@@ -156,7 +157,7 @@ An agent with a workspace also needs the [GitHub App keys](#the-keys), `GITHUB_A
    WantedBy=multi-user.target
    ```
 
-   Set `ExecStart` to the real path of `bun` on the host. It runs the `tiller` command of the package that your project installed. Do not use `bun x tiller start`: if the install is missing, it fetches the npm package `tiller`, a MongoDB library that is not this app, and runs it with the secrets of the service. Put the id of the account (`id -u tiller`) in place of `<uid>`.
+   Set `ExecStart` to the real path of `bun` on the host. It runs the `tiller` command of the installed app. The command starts Bun again in the same process with `--no-install`, so the service never installs a package by itself, and the unit needs no flag for it. Do not use `bun x tiller start`: if the install is missing, it fetches the npm package `tiller`, a MongoDB library that is not this app, and runs it with the secrets of the service. Put the id of the account (`id -u tiller`) in place of `<uid>`.
 
    Keep `OOMScoreAdjust=0`. Each `podman exec` gets the OOM score of the service, so each `claude` gets it too. The service sets each command in a sandbox to 1000, the maximum. `claude` must score under 1000, or the kernel can kill `claude` in place of the command when a sandbox runs out of memory. 0 is the default of a system unit, and the line keeps it there.
 
@@ -219,7 +220,7 @@ An agent with a workspace runs its commands in a rootless Podman container, as t
 
    ```
    sudo -u tiller -H env XDG_RUNTIME_DIR=/run/user/$(id -u tiller) \
-     sh -c 'cd /srv/tiller/app && ./node_modules/.bin/tiller sandbox ensure'
+     sh -c 'cd /srv/tiller/tiller && TILLER_AGENTS=/srv/tiller/app/agents ./node_modules/.bin/tiller sandbox ensure'
    ```
 
    The command builds the sandbox image `tiller-sandbox:2` when it is absent or does not fit the installed package, and pulls the image of the egress proxy (`ENVOY_IMAGE` of the package) when it is absent. It uses the same check as the service at the start of a run. When both images fit, it does no work, prints one line and exits 0. It also checks the custom `workspace.image` of each agent in the agents folder. A custom image keeps the labels of the sandbox image that it is built from, so it goes stale with that image. The command cannot build a custom image. When one does not fit, it prints a warning that names the image and still exits 0: build that image again from `tiller-sandbox:2`. Until then, each run of an agent with it fails at its start. The command pulls the proxy image before it builds, so a failed pull leaves the old sandbox image in place. It builds to a tag of its own (`localhost/tiller-sandbox-ensure:<process>-<random>`, where the process part is its id and its start time) and checks the new image. Only an image that fits gets the tag `tiller-sandbox:2`, so a failed build or check leaves the old image in place. A run that is killed can leave its own tag, as `podman build` goes on after the kill. Each run first removes the tags of runs that no longer run, and keeps the tag of a run that still goes on. A failure exits non-zero and names the failed step. When the build, the check or the tag of the new image fails, fix the cause and run the command again: a plain `tiller sandbox build` moves the tag with no check. Two runs at one time are safe, and so is a run while the service runs sandboxes on the old image.
@@ -231,7 +232,7 @@ An agent with a workspace runs its commands in a rootless Podman container, as t
      sh -c 'cd /tmp && podman image inspect --format "{{json .Labels}}" tiller-sandbox:2'
    ```
 
-7. If the pull failed, pull the image of the egress proxy by hand as the account. The service runs Envoy from it for each run at the network level `limited` or `full`. The digest must match `ENVOY_IMAGE` in `node_modules/@jrnxf/tiller/platform/sandbox/egress.ts` of your project.
+7. If the pull failed, pull the image of the egress proxy by hand as the account. The service runs Envoy from it for each run at the network level `limited` or `full`. The digest must match `ENVOY_IMAGE` in `/srv/tiller/tiller/node_modules/@jrnxf/tiller/platform/sandbox/egress.ts`.
 
    ```
    sudo -u tiller -H env XDG_RUNTIME_DIR=/run/user/$(id -u tiller) \
@@ -272,7 +273,7 @@ On 2026-12-02, `bun run test:sandbox` ran on the host from a system unit, as the
 
 The suite is in this repository, not in the package. To run it on a host in that context:
 
-1. Clone this repository to a folder that the account owns. Check out the commit of the `@jrnxf/tiller` version that your project installs, so that the suite tests the code and the images that the service runs.
+1. Clone this repository to a folder that the account owns. Check out the commit of the `@jrnxf/tiller` version that the host installs, so that the suite tests the code and the images that the service runs.
 2. Run `bun install` in that folder as the account.
 3. Check that the sandbox image and the proxy image are in place, as in setup steps 5 to 7. The suite refuses a sandbox image that does not fit the files and the Agent SDK of the checkout. At the commit of step 1, the image of the service fits.
 4. Run the suite from a system unit:
@@ -323,53 +324,59 @@ SIGTERM stops the queue, then stops the live runs. A live run stays in `running`
 
 ## Update
 
-An update is a new commit of your project: a change of an agent, or the URL of a new release file of `@jrnxf/tiller` in its `package.json` and `bun.lock`. The deploy lives in your project, not in this repository. Never deploy a branch that is not merged.
+An update is a new commit of your project, or a new release of the app. Each one ships without the other. The deploy lives in your project, not in this repository. Never deploy a branch that is not merged.
+
+An install that kept its agents in `./agents` of the working folder must set `TILLER_AGENTS` before it takes the first release that reads the agents folder. Without it, the service does not start.
 
 A safe shape for the deploy:
 
 1. CI of your project runs its type check, its tests and `tiller check` on the merged commit. [examples/starter](../examples/starter) has such a workflow.
 2. The host gets the commit, for example on a timer with a read-only deploy key. It installs the commit only if it descends from the commit that runs now, so a force push cannot install an older commit.
-3. The host installs the commit in a new folder with `bun install --frozen-lockfile`, then runs `tiller sandbox ensure` there as the account of the service (see [The sandbox](#the-sandbox), step 5). A failed install or a failed `tiller sandbox ensure` leaves the running version up.
-4. The host switches to the new folder and restarts the service. The service applies new migrations at start.
+3. The host puts the commit in a new folder. A new version of the app goes in a new folder too, with `bun add`. If your project has a `package.json`, the host runs `bun install --frozen-lockfile` in its new folder. Then the host runs `tiller check` and `tiller sandbox ensure` with the new folders as the account of the service (see [The sandbox](#the-sandbox), step 5). A failed install or a failed `tiller sandbox ensure` leaves the running version up.
+4. The host switches to the new folders and restarts the service. The service applies new migrations at start.
 5. The host checks that `GET /v1/info` answers. If it does not, the host goes back to the previous folder, or it logs the command that goes back. That route needs no credential, so the check needs none. Each step writes its result to the journal of the host.
 
 ### Update by hand
 
 A host with no automation can update by hand. Take a [backup](#backups) before each update: a migration does not go back.
 
-In your project, on your own machine, move to the new version and check it. The app is not on npm: install the `.tgz` file of the new [GitHub release](https://github.com/jrnxf/tiller/releases), with its version twice in the URL.
+On your own machine, install the new version and check your project with it. The app is not on npm: install the `.tgz` file of the new [GitHub release](https://github.com/jrnxf/tiller/releases), with its version twice in the URL.
 
 ```
-bun add @jrnxf/tiller@https://github.com/jrnxf/tiller/releases/download/v<new version>/jrnxf-tiller-<new version>.tgz
+bun add --global https://github.com/jrnxf/tiller/releases/download/v<new version>/jrnxf-tiller-<new version>.tgz
 bun run typecheck
-bun test
-./node_modules/.bin/tiller check
+bun run test
+bun run check
 ```
 
-Commit `package.json` and `bun.lock`, and merge the change. Then on the host:
+If an agent needs a change, merge it first. Then on the host, take the new version of the app and of your project:
 
 ```
-cd /srv/tiller/app
-before=$(sudo -u tiller git rev-parse HEAD)
-sudo -u tiller -H git pull --ff-only
-sudo -u tiller -H /usr/local/bin/bun install --frozen-lockfile
-sudo -u tiller -H /usr/local/bin/bun ./node_modules/.bin/tiller check
+cd /srv/tiller/tiller
+sudo -u tiller cp package.json bun.lock /srv/tiller/data/
+sudo -u tiller -H /usr/local/bin/bun add https://github.com/jrnxf/tiller/releases/download/v<new version>/jrnxf-tiller-<new version>.tgz
+before=$(sudo -u tiller git -C /srv/tiller/app rev-parse HEAD)
+sudo -u tiller -H git -C /srv/tiller/app pull --ff-only
+sudo -u tiller -H /usr/local/bin/bun install --cwd /srv/tiller/app --frozen-lockfile
+sudo -u tiller -H /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller check
 sudo -u tiller -H env XDG_RUNTIME_DIR=/run/user/$(id -u tiller) \
-  /usr/local/bin/bun ./node_modules/.bin/tiller sandbox ensure
+  /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller sandbox ensure
 sudo systemctl restart tiller
 curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/v1/info
 ```
 
 The service stays up until the restart. At its start, the new version applies its migrations, then serves. The last command must print the id, name and protocol versions of the hub. It reads `GET /v1/info`, because that route needs no credential. Every `/api/` route needs one since the sign-in. Use the `LISTEN_HOST` and `LISTEN_PORT` of your env file. Then open the console, and check that live runs resumed.
 
-If `bun install`, `tiller check` or `tiller sandbox ensure` fails, go back to the commit that runs. The service did not change.
+If `bun add`, `bun install`, `tiller check` or `tiller sandbox ensure` fails, go back to the versions that run. Do it before a restart of the service: a restart loads the files on the disk.
 
 ```
-sudo -u tiller -H git reset --hard "$before"
+sudo -u tiller -H git -C /srv/tiller/app reset --hard "$before"
+sudo -u tiller -H /usr/local/bin/bun install --cwd /srv/tiller/app --frozen-lockfile
+sudo -u tiller cp /srv/tiller/data/package.json /srv/tiller/data/bun.lock .
 sudo -u tiller -H /usr/local/bin/bun install --frozen-lockfile
 ```
 
-The `tiller sandbox ensure` line keeps the sandbox image and the proxy image up to date. On a host with no sandboxes, leave it out.
+The `tiller sandbox ensure` line keeps the sandbox image and the proxy image up to date. On a host with no sandboxes, leave it out. If your project has no `package.json`, leave out the `bun install --cwd /srv/tiller/app` lines.
 
 ### Remove the containers, volumes and images with the old names
 
@@ -424,10 +431,10 @@ After the restart, a retry from the failed step or a follow-up of a run from bef
 
 ## Reset the database
 
-Use this during development, for example after test runs that you do not want to keep. Run each command on the host as the account, in the folder of your project, with the service environment from `--env-file`, as in step 7 of the install. For example:
+Use this during development, for example after test runs that you do not want to keep. Run each command on the host as the account, in the folder of the app, with the service environment from `--env-file`, as in step 7 of the install. For example:
 
 ```
-cd /srv/tiller/app
+cd /srv/tiller/tiller
 sudo -u tiller /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller reset
 ```
 
@@ -568,7 +575,7 @@ The Host and Origin checks stop a browser page. They do not stop a machine that 
 The runs token is required for the command line, on the host too. Since the sign-in, loopback no longer proves the owner. So `tiller runs`, `tiller reminders` and `tiller tickets propose` send `RUNS_API_TOKEN` with each request from any machine. The command reads the token from its environment. On the host, run it as the account with the env file of the service, as in step 7 of the install. Then the command and the service read the same value:
 
 ```
-cd /srv/tiller/app
+cd /srv/tiller/tiller
 sudo -u tiller /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller runs list
 ```
 
