@@ -37,9 +37,7 @@ export function triggerOf(fields: AutomationFields): AutomationTrigger | null {
 /** The zone of the trigger. With none, the zone of the device. */
 export function zoneOf(fields: AutomationFields): string {
   const trigger = triggerOf(fields)
-  return trigger?.kind === "time"
-    ? trigger.rule.timeZone
-    : ownZone()
+  return trigger?.kind === "time" ? trigger.rule.timeZone : ownZone()
 }
 
 /** False for an event, and for a kind that this app does not know. */
