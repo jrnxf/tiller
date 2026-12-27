@@ -1,6 +1,18 @@
 # The protocol, the runner and the tool
 
-Status: planned.
+Status: built in PR 1074. Changed from the plan:
+
+- `@hpke/core` 1.10.1 runs in Bun 1.4.5 (a key pair, a seal and an open take about 8ms), so no WebCrypto fallback was written. The seal of the app side (`sealSecret`) is in `runner/secrets/seal.ts` for the tests. Issue 02 moves it to `chat/client/`.
+- A label, the reason or a placeholder with a hidden character is refused, not split into chips as the text of an approval is. The card is new, so a refusal keeps each deceptive character away from the owner with no chip drawing.
+- The two events are thread events (`knownEventSchemas`), not stored events of a driver: the thread host writes them, not a driver. The last release (0.1.0-pre.35) has no runner and no hub copy, so no released reader can meet them. The current readers keep an unknown type by rule 7. So the events need no feature gate. `secret.answer` has the feature `secret.answer`.
+- A new refusal `secret_unknown` for a card that the thread does not have. A value with a line break or a NUL, and a failed write of a file, are refused with `secret_invalid`, and the card stays open.
+- The sweep runs in the start of the core (`startRunner`), which `runner/main.ts` calls, so the tests prove the same path. The files of a turn go before its `result` is written, so a reader that sees the end never sees a file. A stop of the host (a delete, a failed step, the stop of the runner) removes the files of its thread too. The folder of a thread goes when its last card goes.
+- The limit of 5 cards in a turn and the one open card are checked in the thread host. The constants are in `runner/tools/limits.ts`.
+- The fake driver has a `tool` step (also in the script file of `TILLER_RUNNER_FAKE_SCRIPT`), and its events go through the redact sink, as those of a real driver. `callTool` of the fake tool call takes arguments.
+- Test 9 (chat.show) is a step of the flow test, not a unit test of `chat.ts`: the guard of the data folder has its own tests already. Test 3 is a step of the same flow test, with a password whose `!` and `.` only the new hold keeps back.
+- The eval case `tiller-secret-prompt` is not built: the stub `evals/agent/stubs/tiller-mcp.ts` is not on the base yet (it comes with PR 1056).
+- Fixes from the review: the redact also matches the JSON-escaped form of a value, and a live secret makes every stored text go through the walk of strings. The sweep at start runs after the store lock, so a second start keeps the files of the live runner. An answer checks the host and the card after each wait, so a stop or the end of the turn during it leaves no file.
+- The acceptance check of real agents passed for all three: a Claude thread with a folder, a Claude thread with no folder, and a Codex thread each read the file in one command (`shasum -a 256 < <file>`) and gave the right hash.
 
 Wave 1. Spec: [a secret prompt for an agent](../spec.md), sections 5.2 to 5.7 and 5.10.
 

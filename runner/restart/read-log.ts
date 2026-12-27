@@ -13,6 +13,8 @@ type TurnSeen = {
   unreadApproval: boolean
   /** The ids of its questions, in the order of the log. */
   questions: string[]
+  /** The ids of its secret cards, in the order of the log. */
+  secrets: string[]
 }
 
 /**
@@ -28,7 +30,8 @@ function idOf(event: object): string | null {
  * turn has no `result` when the log holds an entry with its turn id and no
  * `result` for it, so a turn cut before its `run.start` counts too. An
  * approval is pending when no `approval.update` names its id, wherever that
- * update is in the log. So is a question with no `question.update`.
+ * update is in the log. So is a question with no `question.update`, and a
+ * secret card with no `secret.update`.
  */
 export function readLog(entries: readonly Entry[]): LogFacts {
   const turns = new Map<string, TurnSeen>()
@@ -43,7 +46,7 @@ export function readLog(entries: readonly Entry[]): LogFacts {
       const id = idOf(event)
       if (id !== null) answered.add(id)
     }
-    if (event.type === "question.update") {
+    if (event.type === "question.update" || event.type === "secret.update") {
       const id = idOf(event)
       if (id !== null) closed.add(id)
     }
@@ -57,6 +60,7 @@ export function readLog(entries: readonly Entry[]): LogFacts {
         approvals: [],
         unreadApproval: false,
         questions: [],
+        secrets: [],
       }
       turns.set(entry.turn, seen)
     }
@@ -74,6 +78,10 @@ export function readLog(entries: readonly Entry[]): LogFacts {
       const id = idOf(event)
       if (id !== null) seen.questions.push(id)
     }
+    if (event.type === "secret.request") {
+      const id = idOf(event)
+      if (id !== null) seen.secrets.push(id)
+    }
   }
 
   const cut: CutTurn[] = []
@@ -85,6 +93,7 @@ export function readLog(entries: readonly Entry[]): LogFacts {
       pendingApprovals: seen.approvals.filter((id) => !answered.has(id)),
       unreadApproval: seen.unreadApproval,
       pendingQuestions: seen.questions.filter((id) => !closed.has(id)),
+      pendingSecrets: seen.secrets.filter((id) => !closed.has(id)),
     })
   }
   return { cut, hasRunStart }

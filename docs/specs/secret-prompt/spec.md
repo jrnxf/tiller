@@ -1,6 +1,6 @@
 # Spec: a secret prompt for an agent
 
-Status: proposed. The owner's picks of section 7 are open. The issue files are in `issues/`.
+Status: decided. The owner made the picks of section 7 on 2026-12-26 (section 7.4). Issue 01 is built. The issue files are in `issues/`.
 Date: 2026-12-26.
 
 This spec builds on [tools for threads](../thread-tools/spec.md) (the tool server, the thread token, the redact sink), [the thread protocol](../thread-protocol/spec.md) and [the hub copy](../hub-copy/spec.md). The layout is in [the issue tracker note](../../agents/issue-tracker.md).
@@ -413,6 +413,16 @@ Two more points:
 ### 7.3 The look of the card
 
 The card needs a real mock in the styles of the app before issue 02 starts. Recommended: the layout of section 5.8, in the place of the composer, as the question card. A dialog over the thread is the other option: it hides the reason in the turn above it.
+
+### 7.4 The owner's decisions
+
+Made on 2026-12-26.
+
+1. **The seal.** The app seals the values in transit, with a key pair for each request (section 7.2, the recommended option). The private key stays in the memory of the runner process.
+2. **The card.** The card takes the place of the composer, as the question card does (option A of the mock, section 7.3). Issue 02 builds it.
+3. **The cleanup.** The runner deletes the secret files when the turn ends, when the thread is deleted, and in a sweep at the start of the runner (section 5.6).
+
+The value reaches the command of the agent as a 0600 file (section 7.1, the recommended option).
 
 ## 8. Waves
 
