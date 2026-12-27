@@ -157,7 +157,13 @@ export type QueueDriver = Omit<
   "endTasks" | "stopTask" | "optionsChanged" | "start"
 > & {
   /** The host applies the options of the setup, and the driver its session. */
-  start(turn: string, message: Draft, setup: TurnSetup): Promise<void>
+  start(
+    turn: string,
+    message: Draft,
+    setup: TurnSetup,
+    /** Who sent the message, when that is not the owner. */
+    from: MessageFrom | undefined,
+  ): Promise<void>
 }
 
 export function makeQueue(options: {
@@ -269,7 +275,9 @@ export function makeQueue(options: {
   async function start(doing: Doing, next: Waiting, queued: boolean) {
     const id = crypto.randomUUID()
     const sent = forDriver(next.draft, next.from)
-    await request(doing, () => options.driver.start(id, sent, next.setup))
+    await request(doing, () =>
+      options.driver.start(id, sent, next.setup, next.from),
+    )
     turn = id
     waiting = waiting.filter((w) => w !== next)
     const { draft, command, setup, from } = next

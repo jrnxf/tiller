@@ -12,6 +12,12 @@ import {
   type TurnFold,
 } from "./failed-turn"
 import {
+  EMPTY_QUIET_FOLD,
+  foldQuiet,
+  quietReason,
+  type QuietFold,
+} from "./quiet-run"
+import {
   LATEST_TEXT_MAX,
   type CardAnswer,
   type Entry,
@@ -104,6 +110,8 @@ export type SummaryFold = {
    */
   reply: { turn: string | undefined; event: LatestEvent } | null
   spent: SpentFold
+  /** The run of a quiet automation (automations spec 5.7). */
+  quiet: QuietFold
 }
 
 export function emptySummaryFold(): SummaryFold {
@@ -116,6 +124,7 @@ export function emptySummaryFold(): SummaryFold {
     segment: { fold: EMPTY_TURN_FOLD, more: { resultAt: null } },
     looseEnd: null,
     reply: null,
+    quiet: EMPTY_QUIET_FOLD,
   }
 }
 
@@ -485,6 +494,8 @@ function endFacts(
     return { lastResult: null, lastCardAnswer: null, limit: null }
   }
   const { cancelled, limit, answer } = end.fold
+  const quiet =
+    fold.quiet.run?.turn === turn && quietReason(fold.quiet) !== null
   return {
     lastResult: {
       turn,
@@ -495,6 +506,7 @@ function endFacts(
       ...(cancelled && end.more.cause !== undefined
         ? { cause: end.more.cause }
         : {}),
+      ...(quiet ? { quiet } : {}),
     },
     lastCardAnswer:
       answer === null
@@ -523,6 +535,7 @@ function endFacts(
  */
 export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
   const { event } = entry
+  fold.quiet = foldQuiet(fold.quiet, entry)
   if (event.type === "approval") {
     const { id, toolName } = event as ApprovalEvent
     fold.tools.set(id, toolName)

@@ -1,0 +1,133 @@
+// The one rule of a quiet run (automations spec 5.7): the agent of an
+// automation said that it had nothing to report. The runner raises the seen
+// mark with it, the summary names the quiet turn with it, and the run tracker
+// of the hub writes the history with it, so the three never disagree.
+
+import { isAutomationFrom } from "./session"
+
+import type { ResultEvent, RunStartEvent } from "./events"
+import type { AutomationQuietEvent } from "./schema"
+import type { UserMessageEvent } from "./session"
+import type { Entry } from "./thread"
+
+/** The subtype of a cut turn that the next turn goes on with. */
+export const RESUMED_SUBTYPE = "runner_restart_resume"
+
+/** The entries that tell the owner nothing new of the work. */
+const NO_NEWS: ReadonlySet<string> = new Set([
+  "thread.start",
+  "thread.update",
+  "task.stopped",
+  "tasks.ended",
+])
+
+type QuietRun = {
+  /** The turn that does the work of the run now. */
+  turn: string
+  /** The reason of the last call of `quiet`, or null. */
+  reason: string | null
+  /** It asked the owner, the owner wrote in it, or it did not end well. */
+  loud: boolean
+  ended: boolean
+}
+
+/** What the rule keeps of a log. `foldQuiet` gives a new one. */
+export type QuietFold = {
+  /** The run of a quiet automation that the last turn belongs to, or null. */
+  run: QuietRun | null
+  /** The `seq` of the last news of that run, or 0. */
+  own: number
+  /** The `seq` of the last news of anything else, or 0. */
+  other: number
+}
+
+export const EMPTY_QUIET_FOLD: QuietFold = Object.freeze({
+  run: null,
+  own: 0,
+  other: 0,
+})
+
+/** The run that starts with the first entry of another turn, or null. */
+function startOf(before: QuietRun | null, turn: string, event: Entry["event"]) {
+  const fresh: QuietRun = { turn, reason: null, loud: false, ended: false }
+  if (event.type !== "user.message") {
+    // The answer to a background task that ended has no message, and is new
+    // work of the same automation: it needs a `quiet` of its own.
+    return before === null ? null : fresh
+  }
+  const { from } = event as UserMessageEvent
+  return from !== undefined && isAutomationFrom(from) && from.quiet === true
+    ? fresh
+    : null
+}
+
+function step(run: QuietRun, event: Entry["event"]): QuietRun {
+  switch (event.type) {
+    case "automation.quiet":
+      return { ...run, reason: (event as AutomationQuietEvent).reason }
+    // An ask with an answer counts too: the owner was in the run.
+    case "approval":
+    case "question":
+    case "run.cancel":
+    // A message into the turn that runs.
+    case "steer":
+      return { ...run, loud: true }
+    case "result": {
+      const { status, subtype } = event as ResultEvent
+      if (status === "success") return { ...run, ended: true }
+      return status === "deferred" || subtype === RESUMED_SUBTYPE
+        ? run
+        : { ...run, loud: true }
+    }
+    default:
+      return run
+  }
+}
+
+/** The fold after one more entry of the log, in `seq` order. */
+export function foldQuiet(fold: QuietFold, entry: Entry): QuietFold {
+  const { event, turn, seq } = entry
+  let { run, own, other } = fold
+  if (
+    turn !== undefined &&
+    turn !== run?.turn &&
+    (event.type === "user.message" || event.type === "run.start")
+  ) {
+    // The rest of a turn that a restart cut is the same run.
+    const goesOn =
+      event.type === "run.start" && (event as RunStartEvent).resumed === true
+    if (goesOn) {
+      run = run === null ? null : { ...run, turn }
+    } else {
+      run = startOf(run, turn, event)
+      other = Math.max(other, own)
+      own = 0
+    }
+  }
+  const isOwn = run !== null && turn === run.turn
+  if (run !== null && isOwn) run = step(run, event)
+  if (!NO_NEWS.has(event.type)) {
+    if (isOwn) own = seq
+    else other = seq
+  }
+  return run === fold.run && own === fold.own && other === fold.other
+    ? fold
+    : { run, own, other }
+}
+
+/** Why the last turn had nothing to report, or null when it was not quiet. */
+export function quietReason({ run }: QuietFold): string | null {
+  return run !== null && run.ended && !run.loud ? run.reason : null
+}
+
+/**
+ * The seen mark after an entry, with the fold after it. A quiet run raises
+ * the mark to its end, but only when the owner saw all that came before the
+ * run: a mark covers each entry under it, so it would hide the news of an
+ * earlier run.
+ */
+export function seenOfQuiet(fold: QuietFold, seen: number, seq: number) {
+  return quietReason(fold) !== null && seen >= fold.other
+    ? Math.max(seen, seq)
+    : seen
+}

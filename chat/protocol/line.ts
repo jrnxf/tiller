@@ -36,6 +36,7 @@ export const RUNNER_FEATURES = {
   turnSetup: "turn.setup",
   reminderPost: "reminder.post",
   automationDraft: "automation.draft",
+  automationQuiet: "automation.quiet",
 } as const
 
 /**

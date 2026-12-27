@@ -35,6 +35,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { driverContract, recordingSink, type DriverScenario } from "../contract"
+import { turnTools } from "../fake-tool-server"
 import { claudeModels, claudeModes } from "./choices"
 import {
   ASK_TOOL,
@@ -1702,6 +1703,99 @@ describe("the Claude driver", () => {
     expect(aborted()).toBe(true)
     expect(fake.calls[0]?.changes).toEqual([])
     expect(record.calls.some((c) => c.kind === "begin")).toBe(false)
+  })
+
+  // Bug: Claude Code lists its tools at the start of its process, and a
+  // background task keeps that process. A run of an automation then finds no
+  // tool that its message names, the turn of the owner after it keeps that
+  // tool, or a new process ends the server that the owner runs.
+  test("a turn in the live query keeps the tools of the turn before it", async () => {
+    const record = recordingSink()
+    const tools = turnTools()
+    const fake = fakeQuery([{ messages: liveQuery }])
+    const driver = makeClaudeDriver({
+      sink: record.sink,
+      cwd: join(FAKE_HOME, "project"),
+      projectSettings: () => true,
+      dataFolder: join(FAKE_HOME, "data"),
+      options: () => ({}),
+      query: fake.query,
+      now: () => 0,
+      exitGraceMs: 20,
+      readBackGraceMs: 50,
+      threadTools: tools.access,
+    })
+    tools.set("quiet")
+    await driver.start("turn-1", { id: "d1", text: "Start the server." })
+    await record.ended("turn-1")
+    const [live] = fake.calls
+    expect(live?.options.mcpServers).toHaveProperty("run")
+    tools.set(null)
+    await driver.start("turn-2", { id: "d2", text: "Fetch its page." })
+    // A steer goes in after the message that waits for the tools.
+    await driver.steer("turn-2", { id: "d3", text: "Now." })
+    await record.ended("turn-2")
+
+    expect(fake.calls).toHaveLength(1)
+    expect(record.calls.some(({ kind }) => kind === "tasksEnded")).toBe(false)
+    expect(live?.prompts.map(({ message }) => message.content)).toEqual([
+      "Start the server.",
+      "Fetch its page.",
+      "Now.",
+    ])
+    // Claude Code drops only a server that a call named.
+    expect(live?.changes).toEqual([
+      { servers: ["run"], prompts: 1 },
+      { servers: [], prompts: 1 },
+    ])
+  })
+
+  test("a turn that the owner stopped while its tools change still runs", async () => {
+    const record = recordingSink()
+    const tools = turnTools()
+    const asked = Promise.withResolvers<void>()
+    const change = Promise.withResolvers<void>()
+    const fake = fakeQuery([
+      {
+        messages: liveQuery,
+        onChange: () => {
+          asked.resolve()
+          return change.promise
+        },
+      },
+    ])
+    const driver = makeClaudeDriver({
+      sink: record.sink,
+      cwd: join(FAKE_HOME, "project"),
+      projectSettings: () => true,
+      dataFolder: join(FAKE_HOME, "data"),
+      options: () => ({}),
+      query: (input) => {
+        const query = fake.query(input)
+        const { interrupt } = query
+        // Claude Code answers the change of its tools first.
+        query.interrupt = async () => {
+          await change.promise
+          await Bun.sleep(0)
+          return interrupt()
+        }
+        return query
+      },
+      now: () => 0,
+      exitGraceMs: 20,
+      threadTools: tools.access,
+    })
+    await driver.start("turn-1", { id: "d1", text: "Start the server." })
+    await record.ended("turn-1")
+    tools.set("quiet")
+    await driver.start("turn-2", { id: "d2", text: "Watch it." })
+    await asked.promise
+    const stopped = driver.stop("turn-2")
+    change.resolve()
+    await stopped
+    expect(
+      fake.calls[0]?.prompts.map(({ message }) => message.content),
+    ).toEqual(["Start the server."])
   })
 
   // Bug: an option change that needs a new process ended the live query

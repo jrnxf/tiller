@@ -687,6 +687,24 @@ test("the push texts of a runner thread", () => {
       base([result("success")], {}, { threadEnd: true }),
       { key: "entry:log-1:2", title: "Fix the login", body: "Done" },
     ],
+    // Bug: a watch that runs each hour and finds nothing buzzes the phone.
+    [
+      "a quiet run sends a Done push",
+      base(
+        [result("success")],
+        {
+          lastResult: {
+            turn: "t1",
+            status: "success",
+            subtype: "success",
+            at: now,
+            quiet: true,
+          },
+        },
+        { threadEnd: true },
+      ),
+      null,
+    ],
     [
       "a copy behind its summary",
       base([approval("a1", "Bash")], { ...waiting, seq: 3 }),

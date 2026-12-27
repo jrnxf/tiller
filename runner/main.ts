@@ -255,6 +255,7 @@ async function makeDriver(
     trusted,
     agents,
     insideOtherThread,
+    automation,
   }) => {
     if (script !== null && (provider === "fake" || provider === "claude")) {
       // The fake of a script starts no task turn: a task plays the start.
@@ -280,7 +281,7 @@ async function makeDriver(
         models: codexModels,
         // A new driver of the thread gets a new token (tools for threads
         // spec, section 5.3).
-        threadTools: tools.access(thread),
+        threadTools: tools.access(thread, automation),
         // A thread with no folder, or in the folder of another thread, gets
         // no Codex trust for its folder (runner issue 33).
         inside: () => place.folder === undefined || insideOtherThread(),
@@ -298,8 +299,9 @@ async function makeDriver(
       settings,
       records,
       trusted,
+      automation,
       agents,
-      threadTools: () => tools.access(thread),
+      threadTools: () => tools.access(thread, automation),
       bridge: bridgeCommand(),
       // A thread with no folder runs in a folder of its own, as a Claude
       // thread does, not in the home folder above the data folder (issue 24).
@@ -344,7 +346,7 @@ async function makeDriver(
       realDataFolder: folder,
       // A new driver of the thread gets a new token, and the old one stops
       // (tools for threads spec, section 5.3).
-      threadTools: tools.access(thread),
+      threadTools: tools.access(thread, automation),
       ...(cli === null ? {} : { pathToClaudeCodeExecutable: cli.path }),
       beforeQuery: async () => {
         makeHome()
