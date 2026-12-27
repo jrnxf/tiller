@@ -1,4 +1,5 @@
-// What the agents in code add to the queue (./queue.ts): the slots of the
+// What the agents in code added to the queue. The queue (./queue.ts) takes it
+// no longer, so nothing runs these tasks: the slots of the
 // schedules, the runs of findings, the ticket loop, the sweep of the pull
 // requests, and the wake of the old reminders.
 import { proposeTask, type ProposeJob } from "../db/ticket-watches"
@@ -24,10 +25,32 @@ import {
   SCHEDULE_TASK,
 } from "./schedule"
 
+import type { TaskList } from "graphile-worker"
+
 import type { Db } from "../db/pool"
+import type { MissedSlots } from "../db/triggers"
 import type { Registry } from "../registry"
 import type { Executor } from "../runs/executor"
-import type { EngineTasks } from "./queue"
+import type { Wake } from "./reminder"
+
+/** The tasks of the agents in code, for one start of a queue. */
+export type EngineTasks = {
+  /** The handler of each task, by the name of the task. */
+  tasks: TaskList
+  /** The cron lines, one per line. */
+  crontab(): string
+  /** The start of a wake. */
+  wake: Wake
+  /**
+   * Stores the slots that no job covers. `now` is the time the cron started,
+   * so it runs after that.
+   */
+  recordMissed(range: { lastBeat: Date; now: Date }): Promise<MissedSlots[]>
+  /** The stop began: a task starts no more work beside the worker. */
+  close(): void
+  /** Resolves when the work beside the worker has ended. */
+  settled(): Promise<void>
+}
 
 export type EngineTaskOptions = {
   db: Db

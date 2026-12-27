@@ -84,30 +84,30 @@ beforeAll(async () => {
     config,
     deps: {
       db,
-      engine: engineRoutes({
-        config,
-        registry,
+    },
+    routes: engineRoutes({
+      config,
+      registry,
+      db,
+      executor,
+      ticketReader: reader,
+      // The router picks Sonnet for ticket 3 and Haiku for the others.
+      pickModel: createModelPicker({
         db,
-        executor,
-        ticketReader: reader,
-        // The router picks Sonnet for ticket 3 and Haiku for the others.
-        pickModel: createModelPicker({
-          db,
-          call: async ({ prompt }) => ({
-            output: prompt.includes("Ticket 3")
-              ? {
-                  model: "claude-sonnet-5-5",
-                  effort: "medium",
-                  reason: "Hard.",
-                }
-              : { model: "claude-haiku-5-5", effort: "low", reason: "Small." },
-            usd: 0.001,
-            inputTokens: 900,
-            outputTokens: 40,
-          }),
+        call: async ({ prompt }) => ({
+          output: prompt.includes("Ticket 3")
+            ? {
+                model: "claude-sonnet-5-5",
+                effort: "medium",
+                reason: "Hard.",
+              }
+            : { model: "claude-haiku-5-5", effort: "low", reason: "Small." },
+          usd: 0.001,
+          inputTokens: 900,
+          outputTokens: 40,
         }),
       }),
-    },
+    }),
     staticDir: "/nonexistent",
     port: 0,
     hostname: "127.0.0.1",

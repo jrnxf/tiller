@@ -30,7 +30,7 @@ import { HttpError, type Route, type RouteContext } from "../router"
 import { runSession } from "../run-session"
 import { toolLimitSec, toolOutputFormat } from "../tool-output"
 import { openCredentialPauses } from "./credentials"
-import { logError, openStream, type LiveSource, type SendLive } from "./events"
+import { logError, openStream } from "./events"
 
 import type { StoredEvent } from "@jrnxf/tiller/chat/protocol"
 
@@ -45,6 +45,19 @@ import type {
   ApiStepStart,
   ApiToolInput,
 } from "../api-types"
+
+/** Sends one frame of the live stream. The frames go out in this order. */
+type SendLive = (frame: ApiLiveFrame | Promise<ApiLiveFrame>) => void
+
+/**
+ * The frames of the runs in the live stream. It is called once for each
+ * stream, and it listens to its changes at once. The function that it returns
+ * sends the snapshot, and then the changes that came before it.
+ */
+export type LiveSource = (
+  send: SendLive,
+  onClose: (callback: () => void) => void,
+) => () => Promise<void>
 
 type RunEventDeps = {
   db: Db

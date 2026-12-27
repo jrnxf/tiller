@@ -11,14 +11,12 @@ import { parseBody, readBody } from "../request"
 import { HttpError, json, type Route } from "../router"
 
 import type { Db } from "../../db/pool"
-import type { RunWatchers } from "../../notify/channel"
 import type {
   PushDevicesResponse,
   PushKeyResponse,
   PushSettingsResponse,
   PushSubscribeResponse,
   PushUnsubscribeResponse,
-  PushWatchingResponse,
 } from "../api-types"
 
 // The JSON of `PushSubscription.toJSON()`: an https endpoint and two keys.
@@ -35,12 +33,6 @@ const subscribeBody = z.object({
 })
 const unsubscribeBody = z.object({ endpoint: z.string().min(1).max(2048) })
 const settingsBody = z.object({ threadEnd: z.boolean() })
-const watchingBody = z.object({
-  endpoint: z.string().min(1).max(2048),
-  runId: z.string().min(1).max(64).nullable(),
-  seq: z.number().int().nonnegative(),
-  page: z.string().min(1).max(64),
-})
 
 // The Web Push routes (spec 5.12, 5.14). Without VAPID keys push is off: the
 // key route gives null so the UI hides its button, and the subscribe route
@@ -49,8 +41,6 @@ const watchingBody = z.object({
 export function pushRoutes(deps: {
   db: Db
   push: { publicKey: string } | undefined
-  /** With none, the report of a page in view keeps nothing. */
-  watchers?: Pick<RunWatchers, "report">
 }): Route[] {
   return [
     {
@@ -127,18 +117,6 @@ export function pushRoutes(deps: {
         const body: PushUnsubscribeResponse = {
           removed: await removePushSubscription(deps.db, endpoint),
         }
-        return json(body)
-      },
-    },
-    {
-      // The run that a page has in view, with the push endpoint of its
-      // device, so no push covers the page there. It works with push off
-      // too: then nothing reads the report.
-      method: "POST",
-      path: "/api/push/watching",
-      handler: async ({ request }) => {
-        deps.watchers?.report(parseBody(watchingBody, await readBody(request)))
-        const body: PushWatchingResponse = { ok: true }
         return json(body)
       },
     },

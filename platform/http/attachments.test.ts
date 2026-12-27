@@ -203,8 +203,8 @@ beforeAll(async () => {
     config,
     deps: {
       db,
-      engine: engineRoutes({ config, registry, db, executor, attachments }),
     },
+    routes: engineRoutes({ config, registry, db, executor, attachments }),
     staticDir: "/nonexistent",
     port: 0,
   })

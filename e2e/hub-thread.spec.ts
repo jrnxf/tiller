@@ -61,7 +61,6 @@ const plan = Array.from(
 
 test.beforeAll(async () => {
   service = await startFakeService({
-    agents: false,
     staticDir: join(import.meta.dirname, "../web/dist"),
   })
   // By name, so its Bun types stay out of the DOM types of this folder.

@@ -82,7 +82,8 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
+    deps: { db },
+    routes: engineRoutes({ config, registry, db, executor }),
     staticDir: "/nonexistent",
     port: 0,
   })

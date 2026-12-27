@@ -25,8 +25,6 @@ import {
   startPostgres,
   type TestPostgres,
 } from "../testing/postgres"
-import { engineTasks } from "../triggers/engine-tasks"
-import { startTriggers } from "../triggers/queue"
 import { signBody } from "../triggers/webhook"
 import { receiveForAgents } from "../triggers/webhook-agents"
 import { dispatchTickets, type DispatchDeps } from "./dispatch"
@@ -36,7 +34,6 @@ import { ticketListUrl } from "./notices"
 
 import type { Agent } from "../define"
 import type { Notification } from "../notify/channel"
-import type { Registry } from "../registry"
 import type { Executor } from "../runs/executor"
 
 let postgres: TestPostgres
@@ -294,16 +291,6 @@ test("a refused spec is proposed at the tick after its outside blocker closes, w
   ])
 })
 
-function registryOf(agents: Agent[]): Registry {
-  return {
-    list: () => agents,
-    agents: () => agents,
-    get: (id) => agents.find((agent) => agent.id === id),
-    getAgent: (id) => agents.find((agent) => agent.id === id),
-    source: () => undefined,
-  }
-}
-
 // A signed delivery of the GitHub App to the `github` source. The cancel
 // ends a queued run as the executor does.
 function send(agents: Agent[], event: string, payload: unknown, id: string) {
@@ -384,132 +371,11 @@ async function addSubIssue(
   )
 }
 
-// The real queue, with the ticket deps of the service, runs the scheduled
-// propose.
-async function withQueue(
-  agents: Agent[],
-  github: Record<number, FakeIssue>,
-  pushes: Notification[],
-  body: () => Promise<void>,
-) {
-  const triggers = await startTriggers({
-    databaseUrl: postgres.url,
-    db,
-    engine: engineTasks({
-      db,
-      registry: registryOf(agents),
-      executor: labelExecutor,
-      tickets: {
-        reader: createGitHubTicketReader(fakeGraphQL(github)),
-        executor,
-        ownerLogin: "owner",
-        channel: {
-          name: "test",
-          send: async (notification) => {
-            pushes.push(notification)
-          },
-        },
-      },
-      log: () => {},
-    }),
-    pollIntervalMs: 100,
-    log: () => {},
-  })
-  try {
-    await body()
-  } finally {
-    await triggers.stop()
-  }
-}
-
-async function waitForList() {
-  const deadline = Date.now() + 15_000
-  for (;;) {
-    const lists = await listTicketLists(db)
-    if (lists.length > 0) return lists
-    if (Date.now() > deadline) throw new Error("No list came.")
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
-}
-
 async function proposeJobs() {
   return db.query<{ key: string }>(
     "SELECT key FROM graphile_worker.jobs WHERE task_identifier = 'tickets:propose'",
   )
 }
-
-test("3 sub-issues, each as a pair of deliveries, become one list after the debounce, with one push", async () => {
-  const github: Record<number, FakeIssue> = {
-    1: spec([2, 3, 4]),
-    2: {},
-    3: {},
-    4: {},
-  }
-  const agents = [ticketAgent, builder]
-  const pushes: Notification[] = []
-  await withQueue(agents, github, pushes, async () => {
-    for (const child of [2, 3, 4]) {
-      await addSubIssue(
-        agents,
-        { number: 1, labels: ["ready-for-ticket"] },
-        child,
-      )
-    }
-    // 6 deliveries leave one job: each one moved its time.
-    expect(await proposeJobs()).toEqual([
-      { key: "tickets:propose:acme/shop#1" },
-    ])
-    const lists = await waitForList()
-    expect(lists).toHaveLength(1)
-    expect(lists[0]).toMatchObject({ specIssue: 1, proposedBy: "service" })
-    expect(lists[0]?.items.map((item) => item.issueNumber)).toEqual([2, 3, 4])
-  })
-  expect(await listTicketLists(db)).toHaveLength(1)
-  expect(pushes.map((push) => push.title)).toEqual([
-    "Approve 3 tickets for acme/shop?",
-  ])
-}, 30_000)
-
-test("a lone labeled issue starts its run at once; its first sub-issue cancels the run and proposes the spec", async () => {
-  // /to-spec labels #7, and /to-tickets adds #8 to it later.
-  const label = {
-    action: "labeled",
-    label: { name: "ready-for-builder" },
-    issue: {
-      number: 7,
-      title: "Issue 7",
-      body: "Do the thing.",
-      state: "open",
-      parent_issue_url: null,
-      sub_issues_summary: { total: 0, completed: 0, percent_completed: 0 },
-    },
-    repository: { full_name: "acme/shop" },
-    sender: { login: "owner" },
-  }
-  const started = await send([builder], "issues", label, "label-7")
-  expect(started.kind).toBe("started")
-
-  const github: Record<number, FakeIssue> = {
-    7: { labels: ["ready-for-builder"], subIssueNumbers: [8] },
-    8: {},
-  }
-  const pushes: Notification[] = []
-  await withQueue([builder], github, pushes, async () => {
-    await addSubIssue(
-      [builder],
-      { number: 7, labels: ["ready-for-builder"] },
-      8,
-    )
-    const lists = await waitForList()
-    expect(lists.map((list) => [list.specIssue, list.proposedBy])).toEqual([
-      [7, "service"],
-    ])
-  })
-  const runs = await db.query<{ issue: number; state: string }>(
-    "SELECT issue_number AS issue, state FROM runs WHERE agent_id = 'builder'",
-  )
-  expect(runs).toEqual([{ issue: 7, state: "cancelled" }])
-}, 30_000)
 
 test("a sub-issue of a parent with no ready label schedules nothing and cancels nothing", async () => {
   const run = await labelExecutor.submit({
@@ -527,74 +393,6 @@ test("a sub-issue of a parent with no ready label schedules nothing and cancels 
   )
   expect(row?.state).toBe("queued")
 })
-
-// The bug: /to-tickets writes a ticket more than 15s after the one before
-// it, so the list came without it, and the owner had to deny the list and
-// propose it again by hand.
-test("a sub-issue added long after the proposal shows in the same pending list, with no second push; an approved list stays as it is", async () => {
-  const github: Record<number, FakeIssue> = {
-    1: spec([2, 3]),
-    2: {},
-    3: {},
-  }
-  const agents = [ticketAgent, builder]
-  const parent = { number: 1, labels: ["ready-for-ticket"] }
-  const pushes: Notification[] = []
-  await withQueue(agents, github, pushes, async () => {
-    for (const child of [2, 3]) await addSubIssue(agents, parent, child)
-    const [proposed] = await waitForList()
-    expect(proposed?.items.map((item) => item.issueNumber)).toEqual([2, 3])
-    if (proposed === undefined) return
-
-    // The debounce of the first propose is over, so this change comes after
-    // the list, as a change 60s later does.
-    github[1] = spec([2, 3, 4])
-    github[4] = {}
-    await addSubIssue(agents, parent, 4)
-    const changed = await waitFor(async () => {
-      const [list] = await listTicketLists(db)
-      return list?.items.length === 3 ? list : undefined
-    })
-    expect(await listTicketLists(db)).toHaveLength(1)
-    expect(changed.id).toBe(proposed.id)
-    expect(changed.state).toBe("pending")
-    expect(changed.items.map((item) => item.issueNumber)).toEqual([2, 3, 4])
-    // An answer to the list as first proposed gets "changed".
-    expect(changed.version).toBe(proposed.version + 1)
-
-    const approved = await answerTicketList(db, {
-      listId: changed.id,
-      answer: "approve",
-      version: changed.version,
-    })
-    expect(approved.answered).toBe(true)
-    github[1] = spec([2, 3, 4, 5])
-    github[5] = {}
-    await addSubIssue(agents, parent, 5)
-    await waitFor(async () =>
-      (await proposeJobs()).length === 0 ? true : undefined,
-    )
-    // The queue drops the job when it takes it, so give the work time to end.
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  })
-  const lists = await listTicketLists(db)
-  expect(lists).toHaveLength(1)
-  expect(lists[0]?.state).toBe("approved")
-  expect(lists[0]?.items.map((item) => item.issueNumber)).toEqual([2, 3, 4])
-  expect(pushes.map((push) => push.title)).toEqual([
-    "Approve 2 tickets for acme/shop?",
-  ])
-}, 60_000)
-
-async function waitFor<T>(check: () => Promise<T | undefined>): Promise<T> {
-  const deadline = Date.now() + 15_000
-  for (;;) {
-    const found = await check()
-    if (found !== undefined) return found
-    if (Date.now() > deadline) throw new Error("The wait ran out.")
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
-}
 
 // Bug: the owner labels a second spec while the list of the first one is
 // open. The service waits for the first list to end, with no word to the

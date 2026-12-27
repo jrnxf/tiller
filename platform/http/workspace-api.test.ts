@@ -34,7 +34,6 @@ import type { Registry } from "../registry"
 import type {
   ApiAgent,
   HandoffsResponse,
-  MachineResponse,
   RunDetailResponse,
   RunListResponse,
   WorkspaceToolsResponse,
@@ -146,8 +145,8 @@ beforeAll(async () => {
     config,
     deps: {
       db,
-      engine: engineRoutes({ config, registry, db, executor, sandbox }),
     },
+    routes: engineRoutes({ config, registry, db, executor, sandbox }),
     staticDir: "/nonexistent",
     port: 0,
   })
@@ -254,24 +253,6 @@ test("GET /api/agents/:id returns the workspace, and the tools of the image load
   expect((await get<ApiAgent>("/api/agents/echo")).workspace).toBeNull()
   const none = await api(`${base}/api/agents/echo/workspace-tools`)
   expect(none.status).toBe(404)
-})
-
-// The bug: the Sandboxes card says that more sandboxes fit than the memory
-// total lets start.
-test("GET /api/machine returns the sandboxes against the memory total", async () => {
-  const { sandboxes } = await get<MachineResponse>("/api/machine")
-  expect(sandboxes).toMatchObject({
-    live: [],
-    memoryTotalMb: 10240,
-    // 10240 MB hold two sandboxes of 4096 MB, not two and a half.
-    fits: 2,
-    memoryMb: { min: 4096, max: 4096 },
-  })
-  expect(sandboxes?.disk).toEqual({
-    usedBytes: expect.any(Number),
-    totalBytes: expect.any(Number),
-    freeBytes: expect.any(Number),
-  })
 })
 
 // The bug: a link that the model wrote runs a script in the page of the

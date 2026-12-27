@@ -1,6 +1,5 @@
-// The server with no `engine` field (docs/specs/remove-agents-in-code, issue
-// 06): the hub, the automations and the machine screen need no agent and no
-// executor.
+// The server after the removal of the agents in code
+// (docs/specs/remove-agents-in-code, issue 13).
 
 import {
   PROTOCOL_VERSION,
@@ -8,10 +7,12 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, test } from "bun:test"
 
+import { publishAutomationChange } from "../automations/changes"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { connectFakeRunner } from "../hub/fake-runner"
 import { createLineServer, LINE_PATH } from "../hub/line"
+import { publishMarkChange } from "../repo/marks"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import {
@@ -58,29 +59,77 @@ function read(path: string, signal?: AbortSignal): Promise<Response> {
   })
 }
 
-test("the hub does not start without the agents", async () => {
+// An app of an older version in an open tab still reads these. Without the
+// JSON answer it would take a hung read or the page of the app for its data.
+test("a route of the agents in code still answers", async () => {
+  const id = crypto.randomUUID()
   const statuses: Record<string, number> = {}
   for (const path of [
     "/v1/info",
     "/v1/threads",
     "/v1/automations",
     "/api/machine",
+    "/api/repository-marks",
+    "/api/agents",
     "/api/runs",
+    `/api/runs/${id}/events`,
+    "/api/threads",
+    `/api/approvals/${id}`,
+    `/api/attachments/${id}`,
+    "/api/credentials",
+    "/api/findings",
+    "/api/handoffs",
+    "/api/outcomes",
+    "/api/repositories",
+    "/api/schedule",
+    "/api/ticket-lists",
+    "/api/ticket-cards",
+    "/api/usage",
+    "/hooks/daily",
   ]) {
     const response = await read(path)
     statuses[path] = response.status
     await response.body?.cancel()
   }
-  expect(statuses).toEqual({
-    "/v1/info": 200,
-    "/v1/threads": 200,
-    "/v1/automations": 200,
-    "/api/machine": 200,
-    "/api/runs": 404,
-  })
+  const { true: kept, false: gone } = Object.groupBy(
+    Object.entries(statuses),
+    ([, status]) => `${status === 200}`,
+  )
+  expect(kept?.map(([path]) => path)).toEqual([
+    "/v1/info",
+    "/v1/threads",
+    "/v1/automations",
+    "/api/machine",
+    "/api/repository-marks",
+  ])
+  expect([...new Set(gone?.map(([, status]) => status))]).toEqual([404])
 })
 
-test("the thread list of the phone fails when the host has no agents", async () => {
+test("a change of an automation or a mark on one device shows on another only after a reload", async () => {
+  const abort = new AbortController()
+  const stream = await read("/api/events", abort.signal)
+  let text = ""
+  for await (const chunk of stream.body ?? []) {
+    text += new TextDecoder().decode(chunk)
+    // The changes come after the first frame, so the stream listens.
+    if (
+      text.includes("event: snapshot\n") &&
+      !text.includes("event: marks\n")
+    ) {
+      publishMarkChange()
+      publishAutomationChange()
+    }
+    if (text.includes("event: automations\n")) break
+  }
+  abort.abort()
+  expect(
+    [...text.matchAll(/^event: (\w+)$/gm)].map(([, name]) => name),
+  ).toEqual(["snapshot", "marks", "automations"])
+})
+
+// The query and the `profiles` frame are those of an app of before
+// 0.1.0-pre.39 in an open tab.
+test("the thread list of an app that still asks for the host threads fails", async () => {
   const runner = "mac-1"
   const thread = crypto.randomUUID()
   const line = await connectFakeRunner(

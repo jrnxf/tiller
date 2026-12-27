@@ -1,7 +1,7 @@
 // The global setup of the browser tests. It serves web/dist from the fake
-// service on a free port. The service uses a throwaway Postgres cluster and
-// starts no agent in code, so no model runs. Playwright calls the returned function
-// at the end of the run, also after a failed test.
+// service on a free port. The service uses a throwaway Postgres cluster.
+// Playwright calls the returned function at the end of the run, also after a
+// failed test.
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -48,7 +48,7 @@ async function ensureBuild(): Promise<void> {
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   await ensureBuild()
-  const service = await startFakeService({ agents: false })
+  const service = await startFakeService()
   process.env.E2E_BASE_URL = service.url
   process.env.E2E_SESSION = service.session
   process.env.E2E_DATABASE_URL = service.databaseUrl

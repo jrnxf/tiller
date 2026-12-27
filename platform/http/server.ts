@@ -28,7 +28,7 @@ import {
 import { accessRoutes } from "./routes/access"
 import { hubAttachmentRoutes } from "./routes/attachments"
 import { automationRoutes } from "./routes/automations"
-import { eventRoutes, KEEPALIVE_MS, type LiveSource } from "./routes/events"
+import { eventRoutes, KEEPALIVE_MS } from "./routes/events"
 import { hubFileRoutes } from "./routes/hub-files"
 import { hubRunnerRoutes } from "./routes/hub-runners"
 import { infoRoutes } from "./routes/info"
@@ -36,48 +36,16 @@ import { machineRoutes } from "./routes/machine"
 import { mailboxRoutes } from "./routes/mailbox"
 import { pushRoutes } from "./routes/push"
 import { reminderRoutes } from "./routes/reminders"
-import {
-  repositoryMarkRoutes,
-  type RepositoryProfiles,
-} from "./routes/repository-marks"
+import { repositoryMarkRoutes } from "./routes/repository-marks"
 import { threadRoutes } from "./routes/threads"
 
 import type { Config } from "../config"
 import type { Db } from "../db/pool"
-import type { HostFeed } from "../hub/host-threads"
-import type { MachineDeps } from "../machine/health"
-import type { NotificationChannel, RunWatchers } from "../notify/channel"
-import type { CheckWake } from "../reminders/check"
+import type { NotificationChannel } from "../notify/channel"
 import type { ApiRelay } from "./api-types"
-
-/**
- * What the agents in code add to the server: `engineRoutes` of
- * ./engine-routes.ts makes it. The server itself reads no agent and no run.
- */
-export type ServerEngine = {
-  /** The routes that only the agents in code serve. */
-  routes: readonly Route[]
-  /** The host threads in the thread list of the hub. */
-  host: HostFeed
-  /** The frames of the runs in the live stream. */
-  live: LiveSource
-  /** The check of a reminder that wakes an agent. */
-  checkWake: CheckWake
-  /** The run profiles of the repositories. */
-  profiles: RepositoryProfiles
-  /** The run pages in view, which the push channel skips. */
-  watchers?: Pick<RunWatchers, "report">
-  /** The counts of the runs and the sandboxes, for the machine screen. */
-  machine: Pick<MachineDeps, "runCounts" | "sandboxes">
-  /** The server calls it when it stops. */
-  close(): void
-}
 
 export type ServerDeps = {
   db: Db
-  // The agents in code. With none, the server serves the hub, the
-  // automations, the push, the old reminders and the machine screen.
-  engine?: ServerEngine
   // The version of the service, for the machine screen. Null if unknown.
   version?: string | null
   // The state of the puller of the relay, for the machine screen. With none,
@@ -125,30 +93,23 @@ export type HttpServer = {
   stop(): Promise<void>
 }
 
-// One line for each route module that stays. The routes of the agents in code
-// are in ./engine-routes.ts.
+// One line for each route module.
 export function defaultRoutes(
   deps: ServerDeps,
-  config: Pick<Config, "dataDir" | "liveRunLimit" | "push" | "publicOrigin">,
+  config: Pick<Config, "dataDir" | "push" | "publicOrigin">,
   { keepaliveMs }: { keepaliveMs: number },
 ): Route[] {
-  const { db, engine } = deps
+  const { db } = deps
   return [
-    ...(engine?.routes ?? []),
     ...(deps.line === undefined
       ? []
       : threadRoutes({
           db,
           line: deps.line,
-          host: engine?.host,
           copyStreams: deps.copyStreams,
         })),
-    ...eventRoutes({ keepaliveMs, source: engine?.live }),
-    ...reminderRoutes({
-      db,
-      channel: deps.channel,
-      checkWake: engine?.checkWake,
-    }),
+    ...eventRoutes({ keepaliveMs }),
+    ...reminderRoutes({ db, channel: deps.channel }),
     ...automationRoutes({
       db,
       line: deps.line,
@@ -157,17 +118,14 @@ export function defaultRoutes(
     }),
     ...repositoryMarkRoutes({
       db,
-      profiles: engine?.profiles,
       ...(deps.line === undefined ? {} : { lookup: deps.line.marks }),
     }),
-    ...pushRoutes({ db, push: config.push, watchers: engine?.watchers }),
+    ...pushRoutes({ db, push: config.push }),
     ...machineRoutes({
       db,
       dataDir: config.dataDir,
-      liveRunLimit: config.liveRunLimit,
       version: deps.version ?? null,
       relay: deps.relay,
-      ...engine?.machine,
     }),
     ...infoRoutes(deps, config.publicOrigin),
     ...(deps.line?.routes ?? []),
@@ -506,7 +464,6 @@ export function startServer(options: ServerOptions): HttpServer {
     url: `http://${options.hostname ?? config.listenHost}:${port}`,
     router,
     stop: async () => {
-      deps.engine?.close()
       // A stop closes each line with 1001 first: Bun would end them with
       // 1006, which tells the runner nothing.
       await line.close()

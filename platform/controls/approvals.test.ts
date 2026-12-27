@@ -1271,8 +1271,8 @@ describe("POST /api/approvals/:id", () => {
       config,
       deps: {
         db,
-        engine: engineRoutes({ config, registry, db, executor: s.executor }),
       },
+      routes: engineRoutes({ config, registry, db, executor: s.executor }),
       staticDir: "/nonexistent",
       port: 0,
     })
@@ -1367,13 +1367,13 @@ describe("GET /api/approvals/:id/changes", () => {
       config,
       deps: {
         db,
-        engine: engineRoutes({
-          config,
-          registry,
-          db,
-          executor: setup([]).executor,
-        }),
       },
+      routes: engineRoutes({
+        config,
+        registry,
+        db,
+        executor: setup([]).executor,
+      }),
       staticDir: "/nonexistent",
       port: 0,
     })

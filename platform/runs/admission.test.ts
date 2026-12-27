@@ -249,8 +249,8 @@ describe("the memory total of all sandboxes", () => {
       config,
       deps: {
         db,
-        engine: engineRoutes({ config, registry, db, executor: s.executor }),
       },
+      routes: engineRoutes({ config, registry, db, executor: s.executor }),
       staticDir: "/nonexistent",
       port: 0,
     })

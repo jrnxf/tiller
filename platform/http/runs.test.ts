@@ -109,7 +109,8 @@ function boot() {
   })
   server = startServer({
     config,
-    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
+    deps: { db },
+    routes: engineRoutes({ config, registry, db, executor }),
     staticDir: "/nonexistent",
     port: 0,
   })
@@ -284,8 +285,8 @@ describe("a service that shuts down", () => {
       config,
       deps: {
         db,
-        engine: engineRoutes({ config, registry, db, executor: closing }),
       },
+      routes: engineRoutes({ config, registry, db, executor: closing }),
       staticDir: "/nonexistent",
       port: 0,
     })

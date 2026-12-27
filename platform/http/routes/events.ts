@@ -14,24 +14,8 @@ import type { Route, RouteContext } from "../router"
  */
 export const KEEPALIVE_MS = 15_000
 
-/** Sends one frame of the live stream. The frames go out in this order. */
-export type SendLive = (frame: ApiLiveFrame | Promise<ApiLiveFrame>) => void
-
-/**
- * Frames that another part adds to the live stream. It is called once for
- * each stream, and it listens to its changes at once. The function that it
- * returns sends the snapshot, which is the first frame of the stream, and
- * then the changes that came before it.
- */
-export type LiveSource = (
-  send: SendLive,
-  onClose: (callback: () => void) => void,
-) => () => Promise<void>
-
 export type EventRouteDeps = {
   keepaliveMs: number
-  /** With none, the stream opens with a snapshot of no runs. */
-  source?: LiveSource
 }
 
 export function logError(what: string) {
@@ -65,56 +49,20 @@ export function openStream(
   })
 }
 
-function streamLive(
-  source: LiveSource | undefined,
-  stream: SseStream,
-): Promise<void> {
-  let following = false
-  // A frame can wait for a read, as a run frame waits for the thread of its
-  // run. Each frame waits for the frame before it, so the client gets them in
-  // the order of the calls.
-  let last: Promise<void> = Promise.resolve()
-
-  const send: SendLive = (frame) => {
-    last = last
-      .then(async () => {
-        const ready = await frame
-        stream.send({ event: ready.type, data: ready })
-      })
-      .catch(logError("live"))
-  }
-
-  const open = source?.(send, (callback) => stream.onClose(callback))
-
-  // A mark changed: the app reads the marks again. One frame stands for
-  // any number of changes before the snapshot.
-  let marksBuffered = false
+/**
+ * Sends the live frames. The snapshot is the first one, with no runs: the app
+ * takes a second one as the sign that the stream was down, and reads again.
+ */
+async function streamLive(stream: SseStream): Promise<void> {
+  const send = (frame: ApiLiveFrame) =>
+    stream.send({ event: frame.type, data: frame })
+  send({ type: "snapshot", runs: [] })
+  // A mark changed: the app reads the marks again.
+  stream.onClose(subscribeMarkChanges(() => send({ type: "marks" })))
+  // An automation changed: the app reads the automations again.
   stream.onClose(
-    subscribeMarkChanges(() => {
-      if (following) send({ type: "marks" })
-      else marksBuffered = true
-    }),
+    subscribeAutomationChanges(() => send({ type: "automations" })),
   )
-
-  // An automation changed: the app reads the automations again. One frame
-  // stands for any number of changes before the snapshot.
-  let automationsBuffered = false
-  stream.onClose(
-    subscribeAutomationChanges(() => {
-      if (following) send({ type: "automations" })
-      else automationsBuffered = true
-    }),
-  )
-
-  return (async () => {
-    // The snapshot is the first frame, also with no runs: the app takes a
-    // second one as the sign that the stream was down, and reads again.
-    if (open === undefined) send({ type: "snapshot", runs: [] })
-    else await open()
-    following = true
-    if (marksBuffered) send({ type: "marks" })
-    if (automationsBuffered) send({ type: "automations" })
-  })()
 }
 
 /** The live stream of the app. */
@@ -127,7 +75,7 @@ export function eventRoutes(deps: EventRouteDeps): Route[] {
         openStream(
           context,
           { what: "live", keepaliveMs: deps.keepaliveMs },
-          (stream) => streamLive(deps.source, stream),
+          streamLive,
         ),
     },
   ]

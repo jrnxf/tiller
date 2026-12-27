@@ -6,14 +6,9 @@ import { brotliCompressSync, brotliDecompressSync } from "node:zlib"
 
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
-import { engineRoutes } from "./engine-routes"
 import { json } from "./router"
-import { folderLabel } from "./routes/agents"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry, type Registry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -21,13 +16,7 @@ import {
 } from "@/platform/testing/postgres"
 import { fetchAs, signIn } from "@/tests/support/sign-in"
 
-import type {
-  AgentSourceFileResponse,
-  AgentSourceResponse,
-  ApiAgent,
-  ApiError,
-  ApiPlaceholder,
-} from "./api-types"
+import type { ApiError } from "./api-types"
 
 const origin = "https://tiller.example.com"
 
@@ -35,9 +24,7 @@ let postgres: TestPostgres
 let root: string
 let staticDir: string
 let server: HttpServer
-let registry: Registry
 let db: Db
-let executor: Executor
 let base: string
 // Each request goes as a signed-in browser (sign-in spec 5.9), so these tests
 // reach the routes. platform/http/sign-in.test.ts holds the proof itself.
@@ -64,9 +51,6 @@ beforeAll(async () => {
     brotliCompressSync("console.log(1)"),
   )
   await writeFile(join(root, "secret.txt"), "secret")
-  registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
   // The guard reads the credential of each request from Postgres.
   postgres = await startPostgres()
   await migrate(postgres.url)
@@ -75,15 +59,9 @@ beforeAll(async () => {
     PUBLIC_ORIGIN: origin,
   })
   db = createDb(config.databaseUrl)
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   server = startServer({
     config,
-    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
+    deps: { db },
     staticDir,
     port: 0,
     routes: [
@@ -133,124 +111,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server.stop()
-  await executor.close()
   await db.close()
   await postgres.stop()
   await rm(root, { recursive: true, force: true })
-})
-
-describe("agent routes", () => {
-  // The Home screen of an empty registry names this folder, so the owner
-  // must see where to add a file, never a path that climbs out with "../".
-  // A folder outside it gives null, so no full server path reaches a browser.
-  test("the agents folder shows relative to the working folder only when it is inside it", () => {
-    expect(folderLabel("/home/user/project/agents", "/home/user/project")).toBe(
-      "agents/",
-    )
-    expect(
-      folderLabel("/home/user/project/..agents", "/home/user/project"),
-    ).toBe("..agents/")
-    expect(folderLabel("/home/user/project", "/home/user/project")).toBe("./")
-    expect(folderLabel("/srv/tiller/agents", "/home/user/project")).toBeNull()
-    expect(folderLabel(undefined)).toBeNull()
-  })
-
-  test("GET /api/agents lists agents with a kind, and /api/agents/:id returns the fields the UI reads", async () => {
-    const list = await api(`${base}/api/agents`)
-    expect(list.status).toBe(200)
-    expect(list.headers.get("content-type")).toContain("application/json")
-    const { agents } = (await list.json()) as {
-      agents: (ApiAgent | ApiPlaceholder)[]
-    }
-    const kinds = Object.fromEntries(agents.map((a) => [a.id, a.kind]))
-    expect(kinds["fixture-agent"]).toBe("agent")
-    expect(kinds["fixture-early"]).toBe("placeholder")
-
-    const response = await api(`${base}/api/agents/fixture-agent`)
-    expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({
-      kind: "agent",
-      id: "fixture-agent",
-      file: "agents/fixture-agent/agent.ts",
-      pool: "api",
-      budget: { usdPerMonth: 1, atBudget: "queue" },
-      triggers: [{ kind: "manual" }],
-      tools: [{ name: "fixture.echo", effect: "read" }],
-    })
-
-    // A placeholder shows its place in the build order.
-    const placeholder = await api(`${base}/api/agents/fixture-early`)
-    expect(await placeholder.json()).toMatchObject({
-      kind: "placeholder",
-      id: "fixture-early",
-      order: 1,
-    })
-  })
-
-  test("GET /api/agents/:id/source lists the folder, and /source/file serves only a listed file", async () => {
-    const response = await api(`${base}/api/agents/fixture-agent/source`)
-    expect(response.status).toBe(200)
-    const body = (await response.json()) as AgentSourceResponse
-    expect(body).toMatchObject({
-      folder: "agents/fixture-agent",
-      entry: "agents/fixture-agent/agent.ts",
-      files: [
-        {
-          path: "agents/fixture-agent/agent.ts",
-          language: "typescript",
-          viewable: true,
-        },
-      ],
-    })
-
-    const file = await api(
-      `${base}/api/agents/fixture-agent/source/file?path=${encodeURIComponent(body.entry)}`,
-    )
-    expect(file.status).toBe(200)
-    expect(((await file.json()) as AgentSourceFileResponse).text).toBe(
-      await Bun.file(
-        join(
-          import.meta.dir,
-          "../../tests/fixtures/agents/fixture-agent/agent.ts",
-        ),
-      ).text(),
-    )
-
-    // A path that the list does not hold never reaches the disk, also when
-    // it names a file of another agent or of the service.
-    for (const path of [
-      "agents/echo/agent.ts",
-      "agents/fixture-agent/../echo/agent.ts",
-      "package.json",
-      "",
-    ]) {
-      const other = await api(
-        `${base}/api/agents/fixture-agent/source/file?path=${encodeURIComponent(path)}`,
-      )
-      expect(other.status).toBe(404)
-    }
-  })
-
-  test("a path in the id cannot reach another file", async () => {
-    for (const id of [
-      "..%2Fpackage.json",
-      "..%2F..%2F..%2Fpackage.json",
-      "%2E%2E",
-    ]) {
-      const response = await api(`${base}/api/agents/${id}/source`)
-      expect(response.status).toBe(404)
-    }
-  })
-
-  test("an unknown id gives a JSON 404, also for its source", async () => {
-    for (const path of ["/api/agents/nope", "/api/agents/nope/source"]) {
-      const response = await api(`${base}${path}`)
-      expect(response.status).toBe(404)
-      expect(await errorOf(response)).toEqual({
-        error: { code: "not_found", message: 'No agent with id "nope".' },
-      })
-    }
-  })
 })
 
 describe("routing", () => {

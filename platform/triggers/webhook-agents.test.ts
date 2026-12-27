@@ -242,14 +242,14 @@ beforeAll(async () => {
     config: withSecrets,
     deps: {
       db,
-      engine: engineRoutes({
-        config: withSecrets,
-        registry,
-        db,
-        executor,
-        log: () => undefined,
-      }),
     },
+    routes: engineRoutes({
+      config: withSecrets,
+      registry,
+      db,
+      executor,
+      log: () => undefined,
+    }),
     staticDir: "/nonexistent",
     port: 0,
   })
@@ -934,14 +934,14 @@ describe("POST /hooks/:agent", () => {
       config: withSecrets,
       deps: {
         db,
-        engine: engineRoutes({
-          config: withSecrets,
-          registry,
-          db,
-          executor: closed,
-          log: () => undefined,
-        }),
       },
+      routes: engineRoutes({
+        config: withSecrets,
+        registry,
+        db,
+        executor: closed,
+        log: () => undefined,
+      }),
       staticDir: "/nonexistent",
       port: 0,
     })

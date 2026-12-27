@@ -9,9 +9,8 @@ export type Notification = {
   /** The page that opens on a tap. It can be a path of the UI. */
   url: string
   /**
-   * The run that the push is only about. A device that has this run in view
-   * gets no push (watchers.ts). A push about more than one run, the budget or
-   * a ticket list names none.
+   * The run that the push is only about, from an agent in code. No channel
+   * reads it.
    */
   runId?: string
 }
@@ -24,24 +23,4 @@ export type NotificationChannel = {
    * It rejects only when the channel could not send at all.
    */
   send(notification: Notification): Promise<void>
-}
-
-export type WatchReport = {
-  /** The push endpoint of the device that shows the page. */
-  endpoint: string
-  /** The run in view, or null when the page shows none now. */
-  runId: string | null
-  /**
-   * The order of the reports of one page. Two reports can arrive out of
-   * order, and an older one must not undo a newer one.
-   */
-  seq: number
-  /** The page load that sent it. Each page counts its own `seq`. */
-  page: string
-}
-
-export type RunWatchers = {
-  report(report: WatchReport): void
-  /** True while the device of this endpoint reports this run in view. */
-  watched(endpoint: string, runId: string): boolean
 }

@@ -123,19 +123,6 @@ export function parseCursor(text: Cursor): LogCursor | null {
  */
 export const HOST_RUNNER = "host"
 
-/**
- * The query of `GET /v1/threads` and its stream with which a reader asks
- * for the host threads and the host's profile waits (hub copy spec 5.14).
- * No app asks any longer. An app of before 0.1.0-pre.39 in an open tab still
- * does.
- */
-export const HOST_THREADS_QUERY = { name: "host", value: "include" } as const
-
-/** Whether the query of a list read asks for the host threads. */
-export function wantsHostThreads(params: URLSearchParams): boolean {
-  return params.get(HOST_THREADS_QUERY.name) === HOST_THREADS_QUERY.value
-}
-
 /** The runner of a thread, as the hub sees it. */
 export const threadOwnerSchema = z.looseObject({
   /** The id of the runner. */

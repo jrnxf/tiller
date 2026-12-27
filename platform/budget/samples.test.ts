@@ -704,8 +704,8 @@ describe("GET /api/usage", () => {
       config,
       deps: {
         db: own,
-        engine: engineRoutes({ config, registry, db: own, executor }),
       },
+      routes: engineRoutes({ config, registry, db: own, executor }),
       staticDir: "/nonexistent",
       port: 0,
     })

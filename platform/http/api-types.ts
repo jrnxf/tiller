@@ -12,7 +12,6 @@ import type {
 } from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationErrorCode } from "../automations/limits"
-import type { DiagramModel } from "../diagram/types"
 import type { Effort } from "../effort"
 
 // The effort of a run (interactive session spec 5.6). None: `claude` picks
@@ -179,12 +178,7 @@ type ApiAgentBase = {
   // Set when a tool of the agent requires an env variable that is not set.
   // The agent is then broken, and no run of it starts.
   missingEnv?: string[]
-  // What the Diagram tab draws: the boxes and their rows, from the
-  // definition. platform/diagram lays them out.
-  diagram: DiagramModel
 }
-
-export type { DiagramModel }
 
 // What the sandbox of a run reaches (M4 6.15). `none`: nothing. `limited`:
 // the package registries and GitHub downloads. `full`: any public host.
@@ -307,18 +301,9 @@ export type ApiProfileImage =
   | { state: "building" }
   | { state: "ready"; createdAt: string }
 
-// GET /api/repository-marks?images=1. Keys are lowercase repository names.
-// A repository without an approved profile has no entry.
-export type RepositoryImagesResponse = {
-  images: Record<string, ApiProfileImage>
-}
-
-// GET /api/repository-marks. `profiled` names each repository with an
-// approved run profile (lowercase, as the host stores it), so the
-// Repositories row counts it with no Podman read (desktop shell issue 22).
+// GET /api/repository-marks.
 export type RepositoryMarksResponse = {
   marks: ApiRepositoryMark[]
-  profiled: string[]
 }
 // GET /api/repositories/:owner/:name/workflows: the workflow warning of the
 // start form (M4 6.15, S12). `secretWorkflows` names the files of
@@ -1456,23 +1441,6 @@ export type ApiMachineSample = {
   freeMemoryBytes: number
   diskFreeBytes: number | null
   dbBytes: number | null
-  liveRuns: number
-  queuedRuns: number
-}
-
-export type ApiSandboxes = {
-  // The sandboxes that run now, each with the memory that it holds.
-  live: { runId: string; memoryMb: number }[]
-  // `SANDBOX_MEMORY_TOTAL_MB`.
-  memoryTotalMb: number
-  // How many sandboxes fit under the memory total: the live ones, and as
-  // many more of the largest agent memory as fit beside them.
-  fits: number
-  // The memory of one sandbox: the smallest and the largest of the agents.
-  memoryMb: { min: number; max: number }
-  // The disk of the container storage: what the storage holds, and the disk
-  // that it sits on. Null when Podman does not answer.
-  disk: { usedBytes: number; totalBytes: number; freeBytes: number } | null
 }
 
 // The outcome of one message of the relay: the outcomes of the receive steps
@@ -1536,11 +1504,6 @@ export type MachineResponse = {
         connections: null
         maxConnections: null
       }
-  // Runs in `running` against `LIVE_RUN_LIMIT`.
-  runs: { live: number; limit: number }
-  // The sandboxes of the runs (M4 8, E5). Null when no agent has a workspace.
-  sandboxes: ApiSandboxes | null
-  queue: { queued: number; oldestWaitSeconds: number | null }
   uptime: { startedAt: string; seconds: number }
   // Null when the service does not know its version.
   version: string | null
@@ -1689,19 +1652,6 @@ export type PushDevicesResponse = { count: number }
 // `threadEnd` is "Push when a thread ends", off by default.
 export type PushSettingsRequest = { threadEnd: boolean }
 export type PushSettingsResponse = { threadEnd: boolean }
-
-// POST /api/push/watching: the run that a page has visible and focused, or
-// null when it has none, with the push endpoint of its device. A page reports
-// again while it keeps the run in view. That device gets no push about the
-// run. `seq` counts the reports of one page load (`page`), so an older report
-// that arrives late is ignored.
-export type PushWatchingRequest = {
-  endpoint: string
-  runId: string | null
-  seq: number
-  page: string
-}
-export type PushWatchingResponse = { ok: true }
 
 // The ticket loop (ticket loop spec 8). A list holds no body text: the card
 // shows the title and the blockers of each ticket.

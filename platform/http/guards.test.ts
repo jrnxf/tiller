@@ -1,7 +1,6 @@
 import { ACCESS_REFUSAL } from "@jrnxf/tiller/chat/protocol"
 import { describe, expect, test } from "bun:test"
 
-import { engineRoutes } from "./engine-routes"
 import {
   checkRequest,
   guardPolicy,
@@ -164,20 +163,8 @@ describe("the caller rule and the runs token", () => {
     TRUSTED_PEERS: proxy,
   })
   const policy = guardPolicy(config, 3000)
-  const routes = defaultRoutes(
-    {
-      db: {} as never,
-      // No handler runs here.
-      engine: engineRoutes({
-        config,
-        registry: {} as never,
-        db: {} as never,
-        executor: { subscribeAll: () => () => undefined } as never,
-      }),
-    },
-    config,
-    { keepaliveMs: 1 },
-  )
+  // No handler runs here.
+  const routes = defaultRoutes({ db: {} as never }, config, { keepaliveMs: 1 })
   const id = "00000000-0000-4000-8000-000000000000"
 
   // A request as a walled machine would send it: the listen address of the
@@ -219,7 +206,7 @@ describe("the caller rule and the runs token", () => {
       .replaceAll(":chain", id)
       .replaceAll(":agent", "coder")
 
-  test("a peer that is not trusted reaches the run, reminder, outcome, finding, proposal and host reading routes alone, and only with the token", async () => {
+  test("a peer that is not trusted reaches the reminder and host reading routes alone, and only with the token", async () => {
     const taken: string[] = []
     for (const route of routes) {
       const answered = await status(
@@ -235,25 +222,11 @@ describe("the caller rule and the runs token", () => {
     }
     expect(taken.toSorted()).toEqual([
       "DELETE /api/reminders/:id",
-      "GET /api/agents/:id/outcomes",
-      "GET /api/findings",
-      "GET /api/findings/:id",
       "GET /api/machine",
-      "GET /api/outcomes",
       "GET /api/push/devices",
       "GET /api/reminders",
-      "GET /api/runs",
-      "GET /api/runs/:id",
-      "GET /api/runs/:id/events",
-      "PATCH /api/findings/:id",
       "PATCH /api/reminders/:id",
       "POST /api/reminders",
-      "POST /api/runs",
-      "POST /api/runs/:id/cancel",
-      "POST /api/runs/:id/follow-up",
-      "POST /api/runs/:id/retry",
-      "POST /api/runs/:id/steer",
-      "POST /api/ticket-lists",
     ])
     for (const route of routes) {
       const path = pathOf(route.path)
@@ -272,8 +245,8 @@ describe("the caller rule and the runs token", () => {
     // check of a credential marks its last use, so it must not run: a valid
     // secret and a wrong one get the same answer, and the runs token still
     // works.
-    const runs = routes.find(
-      (route) => route.method === "GET" && route.path === "/api/runs",
+    const reminders = routes.find(
+      (route) => route.method === "GET" && route.path === "/api/reminders",
     )
     const untouched: CredentialCheck = () => {
       throw new Error("A peer that is not trusted reached the credential check")
@@ -286,8 +259,8 @@ describe("the caller rule and the runs token", () => {
     ]) {
       answers.push(
         await status(
-          runs ?? null,
-          "/api/runs",
+          reminders ?? null,
+          "/api/reminders",
           "GET",
           stranger,
           headers,
@@ -298,8 +271,8 @@ describe("the caller rule and the runs token", () => {
     expect(answers).toEqual([401, 401, 401])
     expect(
       await status(
-        runs ?? null,
-        "/api/runs",
+        reminders ?? null,
+        "/api/reminders",
         "GET",
         stranger,
         { authorization: `Bearer ${runsToken}` },
@@ -317,17 +290,18 @@ describe("the caller rule and the runs token", () => {
   })
 
   test("the proxy, loopback and the service itself keep every route", async () => {
-    const answer = routes.find(
-      (route) => route.path === "/api/approvals/:id" && route.method === "POST",
+    const subscribe = routes.find(
+      (route) =>
+        route.path === "/api/push/subscriptions" && route.method === "POST",
     )
-    expect(answer).toBeDefined()
-    const path = `/api/approvals/${id}`
+    expect(subscribe).toBeDefined()
+    const path = "/api/push/subscriptions"
     for (const peer of [proxy, `::ffff:${proxy}`, "127.0.0.1", "::1", listen]) {
       expect(
-        await status(answer ?? null, path, "POST", peer, deviceCookie),
+        await status(subscribe ?? null, path, "POST", peer, deviceCookie),
       ).toBeUndefined()
       // A peer address never replaces a credential (sign-in rule 1).
-      expect(await status(answer ?? null, path, "POST", peer)).toBe(401)
+      expect(await status(subscribe ?? null, path, "POST", peer)).toBe(401)
     }
     // With no list, every peer is trusted, as before.
     const open = guardPolicy({ ...config, trustedPeers: undefined }, 3000)
