@@ -180,6 +180,12 @@ export const automationSchema = z.looseObject({
   updatedAt: z.number(),
   deletedAt: z.number().nullable(),
   /**
+   * Why no GitHub event can start it now, or null with no known cause. Only
+   * for an event trigger. `runner_too_old`: the tiller of its runner cannot
+   * read events. Absent from an older service.
+   */
+  eventTrouble: z.string().nullable().optional(),
+  /**
    * The newest run that started or is to start. A due time that was skipped
    * or missed is no run, so a run that waits on the owner stays here while
    * later due times are skipped.

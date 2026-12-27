@@ -12,6 +12,7 @@ import {
   desc,
   eq,
   gte,
+  isNotNull,
   isNull,
   lt,
   or,
@@ -35,6 +36,7 @@ import type {
   AutomationMaker,
   AutomationResult,
   AutomationTrigger,
+  EventTrigger,
   ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -603,4 +605,30 @@ export async function listAutomations(db: Db): Promise<AutomationRecord[]> {
       ),
   )
   return rows.map(toRecord)
+}
+
+/** The event triggers of the active automations, by their runner. */
+export async function readEventTriggers(
+  db: Db,
+): Promise<Map<string, EventTrigger[]>> {
+  const rows = await run(
+    db.orm
+      .select({ runner: automations.runner, trigger: automations.trigger })
+      .from(automations)
+      .where(
+        and(
+          eq(automations.state, "active"),
+          isNull(automations.deletedAt),
+          isNotNull(automations.runner),
+          eq(sql`${automations.trigger}->>'kind'`, "event"),
+        ),
+      ),
+  )
+  const triggers = new Map<string, EventTrigger[]>()
+  for (const { runner, trigger } of rows) {
+    if (runner === null) continue
+    const held = triggers.get(runner) ?? []
+    triggers.set(runner, [...held, trigger as EventTrigger])
+  }
+  return triggers
 }
