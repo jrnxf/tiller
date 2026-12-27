@@ -56,7 +56,7 @@ import {
   readSentRunners,
   type MailboxResult,
 } from "../db/mailbox"
-import { inTransaction, ormOf } from "../db/runs"
+import { inTransaction, ormOf } from "../db/transaction"
 
 import type { Db, Orm } from "../db/pool"
 import type { CopyBus } from "./bus"

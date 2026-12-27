@@ -12,15 +12,10 @@ import { createRetrier, RetryError } from "../../controls/retry"
 import { createSteerer, SteerError } from "../../controls/steer"
 import { readApprovalChanges, type ApprovalRecord } from "../../db/approvals"
 import { RunRejectedError, type Executor } from "../../runs/executor"
+import { parseBody, readBody, uuidPattern } from "../request"
 import { HttpError, json, type Route } from "../router"
-import { attachmentHttpError } from "./attachments"
-import {
-  parseBody,
-  readBody,
-  runModelFields,
-  toApiRun,
-  uuidPattern,
-} from "./runs"
+import { attachmentHttpError } from "./run-attachments"
+import { runModelFields, toApiRun } from "./runs"
 
 import type { Db } from "../../db/pool"
 import type { Registry } from "../../registry"

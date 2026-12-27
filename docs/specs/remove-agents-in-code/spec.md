@@ -1,7 +1,12 @@
 # Spec: remove the agents in code
 
+<<<<<<< HEAD
 Status: planned, and the build runs. Task 1 of section 5 is built: `bun scripts/cut-list.ts` proves the cut list from the import graph, and section 2 holds its result. Each later pull request has an issue file in [issues/](issues/), and section 5 holds the waves. The drop of the tables (issue 17) waits for the owner's word.
 Date: 2026-12-26. The plan: 2026-12-27, on `main` at `607ed723c`.
+=======
+Status: a draft. It holds the decision, the survey and the order of the work. Task 1 of section 5 is built: `bun scripts/cut-list.ts` proves the cut list from the import graph, and section 2 holds its result. Task 2 is built too ([issue 01](issues/01-shared-helpers.md)), so the files and the counts of section 2 are those from before it.
+Date: 2026-12-26.
+>>>>>>> origin/main
 
 The decision is in decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md), item 2. The layout of a build is in [the issue tracker note](../../agents/issue-tracker.md).
 
@@ -150,6 +155,7 @@ A plain delete breaks each of these. They are in the order of their risk.
 
 Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.2 is one pull request. Each one ships alone, and the service works after each.
 
+<<<<<<< HEAD
 ### 5.1 The tasks
 
 1. **Prove the cut list.** Built: `scripts/cut-list.ts`. `bun preflight` runs it with `--check`, which fails on an import from what stays to what goes that `scripts/cut-list/couplings.txt` does not list. Each later task shortens that file with `--write`.
@@ -201,6 +207,18 @@ The "config folder" build changes `platform/cli.ts`, `platform/registry.ts`, `pl
 4. **A rollback of one version works until issue 17.** The tables are as the older version left them. After issue 13, a rollback starts the engine again: it recovers each run in `running`, counts the schedule slots of the gap, and runs each job that waited. After issue 17, the way back is the backup.
 5. **The cut list falls.** Each issue runs `bun scripts/cut-list.ts --write` and updates `scripts/cut-list/products.ts` for a file that it moved or made. After issue 13, `couplings.txt` is empty. Issue 16 removes the script.
 6. **The GitHub App at GitHub is never deleted.** Its webhook feeds a subscriber outside tiller.
+=======
+1. **Prove the cut list.** A script that lists, for each file, which product imports it. It replaces the survey of section 2 with a result that a test can check. Built: `scripts/cut-list.ts`. `bun preflight` runs it with `--check`, which fails on an import from what stays to what goes that `scripts/cut-list/couplings.txt` does not list. Each later task shortens that file with `--write`.
+2. **Move the shared helpers out** of the files of the agents in code (coupling 2, 9 and 10), with no change in behavior. Built: [issue 01](issues/01-shared-helpers.md), which also says which types stay coupled until their part goes. Coupling 9 is open for `platform/config.ts`.
+3. **Let the service start with no registry and no executor** (coupling 3), behind the same entry point.
+4. **Give the browser and the phone a source for the thread protocol through the hub** (coupling 1). This may belong to the thread screens build: check its plan first.
+5. **Trim the queue** to the tasks that stay (coupling 4), and park the receive path (coupling 5).
+6. **Move usage and repository marks to runner data** (couplings 7 and 8). The icon lookup moves too: the runner reads the icon file from the folder of a thread and sends it to the hub. After this task, no code that stays reads the GitHub App (section 2.5).
+7. **Remove the screens and the routes** of the agents in code, then the CLI commands and the package exports.
+8. **Remove the engine**: `runs`, `runtime`, `sandbox`, `tickets`, `tools`, `define`, and the rest of section 2.1.
+9. **Drop the tables**, after a backup and the owner's word.
+10. **Remove the folders** of section 2.4, the environment keys that only the agents used (`.env.example`, `platform/config.ts`, `docs/host.md`), and the docs of the agents in code. The keys include the five of the GitHub App: `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_OWNER_LOGIN`, `GITHUB_OWNER_NAME` and `GITHUB_OWNER_EMAIL`. `platform/github/` goes with them.
+>>>>>>> origin/main
 
 ## 6. Steps for the owner
 

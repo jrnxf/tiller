@@ -8,8 +8,8 @@
 import { and, desc, eq, gte, sql } from "drizzle-orm"
 
 import { run, type Orm } from "./pool"
-import { ormOf } from "./runs"
 import { findings, findingSightings, findingTriggerRuns } from "./schema"
+import { ormOf } from "./transaction"
 
 import type { PoolClient } from "pg"
 

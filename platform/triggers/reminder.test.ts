@@ -10,7 +10,8 @@ import {
   setReminder,
   type ReminderRecord,
 } from "../db/reminders"
-import { createRun, createRunIn, inTransaction } from "../db/runs"
+import { createRun, createRunIn } from "../db/runs"
+import { inTransaction } from "../db/transaction"
 import { reminderNoteOf, reminderNoteWarning } from "../reminders/note"
 import { handleReminder, type ReminderDeps } from "./reminder"
 import {

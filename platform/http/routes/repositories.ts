@@ -10,13 +10,12 @@ import {
   getRepositoryNetworks,
   setRepositoryNetwork,
 } from "../../db/repository-networks"
-import { repositoryPattern } from "../../define"
 import { createWorkflowScanner } from "../../github/workflows"
 import { ProfileApprovalError, type ProfileHeads } from "../../profile/heads"
 import { remember } from "../../remember"
 import { networkLevels, type NetworkLevel } from "../../sandbox/network"
+import { parseBody, readBody, repositoryParam } from "../request"
 import { HttpError, json, type Route } from "../router"
-import { parseBody, readBody } from "./runs"
 
 import type { Db } from "../../db/pool"
 import type { GitHubClient, GitHubRepository } from "../../github/app"
@@ -199,20 +198,6 @@ export function repositoryRoutes(deps: {
       },
     },
   ]
-}
-
-export function repositoryParam(
-  params: Record<string, string | undefined>,
-): string {
-  const repository = `${params.owner ?? ""}/${params.name ?? ""}`
-  if (!repositoryPattern.test(repository)) {
-    throw new HttpError(
-      400,
-      "bad_request",
-      `"${repository}" is not a repository name (owner/name).`,
-    )
-  }
-  return repository
 }
 
 // A failed read of the default branch: GitHub, the token or git. The page

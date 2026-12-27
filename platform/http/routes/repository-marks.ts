@@ -16,8 +16,8 @@ import {
   setUploadedMark,
 } from "../../db/repository-marks"
 import { MARK_MAX_BYTES, publishMarkChange } from "../../repo/marks"
+import { repositoryParam } from "../request"
 import { HttpError, json, type Route } from "../router"
-import { repositoryParam } from "./repositories"
 
 import type { Db } from "../../db/pool"
 import type { ProfileImages } from "../../profile/image"

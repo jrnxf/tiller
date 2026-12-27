@@ -20,7 +20,7 @@ import {
   unreadNoteRefs,
   type AttachmentRecord,
 } from "../db/attachments"
-import { inTransaction } from "../db/runs"
+import { inTransaction } from "../db/transaction"
 import { ToolError, type ShownFile } from "../define"
 import { SandboxError, type Sandbox } from "../sandbox"
 import { attachmentLimits, formatBytes } from "./limits"
