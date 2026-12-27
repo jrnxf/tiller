@@ -8,11 +8,8 @@ import {
 import * as React from "react"
 
 import { type MenuCommand } from "../../../desktop/contract"
+import { useLiveChanges } from "@/api/live-changes"
 import { hasProtocolSource } from "@/api/protocol-source"
-import { useRun } from "@/api/queries"
-import { HandoffDialogProvider } from "@/app/handoff-dialog-state"
-import { LiveRunsProvider } from "@/app/live-runs"
-import { StartDialogProvider, useStartDialog } from "@/app/start-dialog-state"
 import {
   ThreadListProvider,
   useHasHub,
@@ -20,9 +17,7 @@ import {
   useThreadListSnapshot,
 } from "@/app/thread-list"
 import { ArchivedView } from "@/components/archived-view"
-import { CredentialBanner } from "@/components/credential-banner"
 import { bandsOpenMs, useFullList } from "@/components/full-list"
-import { HandoffDialog } from "@/components/handoff-dialog"
 import { KeyList } from "@/components/key-list"
 import { newThreadTo, screens } from "@/components/nav"
 import { usePushState } from "@/components/notifications-setting"
@@ -34,7 +29,6 @@ import { RowMenu, useRowActions } from "@/components/row-menu"
 import { useRunnerSlots } from "@/components/runner-state"
 import { SettingsDialog } from "@/components/settings/settings-dialog"
 import { useSettings } from "@/components/settings/use-settings"
-import { StartDialog } from "@/components/start-dialog"
 import { ThinSidebar } from "@/components/thin-sidebar"
 import {
   Sheet,
@@ -60,7 +54,7 @@ import {
   menuKeys,
   type KeyRow,
 } from "@/lib/keys"
-import { readsHost, shell } from "@/lib/shell"
+import { shell } from "@/lib/shell"
 import { openLayer, shortcutKey } from "@/lib/shortcut"
 import {
   clampWidth,
@@ -76,23 +70,9 @@ import { toggleTerminal } from "@/lib/terminal"
 import { useThreadAtEnd } from "@/lib/thread-at-end"
 import { cn } from "@/lib/utils"
 
-/**
- * The agent and the thread of the open page: the agent page, the thread page,
- * or the page of a run.
- */
-function useOpenPage(pathname: string) {
-  // The run page reads the same query, so this adds no request. The shell
-  // reads no run of a host (desktop shell spec 5.4).
-  const openRun = useRun(
-    readsHost ? /^\/runs\/([^/]+)/.exec(pathname)?.[1] : undefined,
-  )
-  return {
-    agent:
-      /^\/agents\/([^/]+)/.exec(pathname)?.[1] ?? openRun.data?.run.agentId,
-    thread:
-      /^\/threads\/([^/]+)/.exec(pathname)?.[1] ?? openRun.data?.run.chain,
-  }
-}
+/** The thread of the open page. */
+const openThreadId = (pathname: string): string | undefined =>
+  /^\/threads\/([^/]+)/.exec(pathname)?.[1]
 
 /** A value of this device, read before the first paint, so nothing moves. */
 function readKept(key: string): string | null {
@@ -111,7 +91,7 @@ function writeKept(key: string, value: string) {
   }
 }
 
-const HIDDEN_KEY = "agents:sidebar-hidden"
+const HIDDEN_KEY = "tiller:sidebar-hidden"
 
 /** The sidebar that ⌘B hides on a wide window, kept on this device. */
 function useSidebarHidden() {
@@ -219,8 +199,7 @@ function useWindowFocused(): boolean {
  * The owner saw the open thread of this Mac up to its last entry: the view
  * is open, the window has the focus and the last entry is in view
  * (protocol 5.16). A window in the background writes no mark. The store
- * writes to the source at most once each 2s for each thread. A host thread
- * keeps the seen mark of its run page.
+ * writes to the source at most once each 2s for each thread.
  */
 function useMarkSeen(thread: string | undefined) {
   const list = useThreadList()
@@ -232,14 +211,13 @@ function useMarkSeen(thread: string | undefined) {
       ? undefined
       : snapshot.threads.find((row) => row.summary.id === thread)
   const seq = open?.summary.seq
-  const local = open !== undefined && open.place !== "host"
   React.useEffect(() => {
-    if (thread === undefined || !local || seq === undefined) return
+    if (thread === undefined || seq === undefined) return
     if (!focused || !atEnd) return
     list.markSeen(thread).catch(() => {
       // The local mark is kept. Only a source write can fail.
     })
-  }, [list, local, seq, thread, focused, atEnd])
+  }, [list, seq, thread, focused, atEnd])
 }
 
 /**
@@ -312,13 +290,13 @@ function ShellBody() {
   // This browser posts its push subscription again on each page load, so
   // the row of the service stays the one of this browser.
   usePushState()
+  useLiveChanges()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
-  const open = useOpenPage(pathname)
+  const openId = openThreadId(pathname)
   const sidebar = useSidebarHidden()
   const box = React.useRef<HTMLDivElement>(null)
   const sidebarWidth = useSidebarWidth(sidebar, box)
   const hub = useHasHub()
-  const { state: startDialog } = useStartDialog()
   const navigate = useNavigate()
   const router = useRouter()
   const settingsDialog = useSettings()
@@ -332,8 +310,8 @@ function ShellBody() {
   // The key list (⌘/).
   const [keysOpen, setKeysOpen] = React.useState(false)
   const openSheet = React.useCallback(() => setSheetOpen(true), [])
-  useMarkSeen(open.thread)
-  useOpenThread(open.thread)
+  useMarkSeen(openId)
+  useOpenThread(openId)
   const fullList = useFullList()
   const { shrink: shrinkFullList } = fullList
   const closeSheet = React.useCallback(() => setSheetOpen(false), [])
@@ -354,10 +332,10 @@ function ShellBody() {
   const rowActions = useRowActions()
   const snapshot = useThreadListSnapshot()
   const openThread =
-    open.thread === undefined
+    openId === undefined
       ? undefined
-      : (snapshot.all.find((row) => row.summary.id === open.thread) ??
-        snapshot.archived.find((row) => row.summary.id === open.thread))
+      : (snapshot.all.find((row) => row.summary.id === openId) ??
+        snapshot.archived.find((row) => row.summary.id === openId))
 
   /** Shows the "Needs you" filter in the sidebar, or in the sheet. */
   const showNeedsYou = React.useCallback(() => {
@@ -378,7 +356,6 @@ function ShellBody() {
           // The phone opens it above its home list (issue 09).
           void navigate({
             to: newThreadTo(isPhoneNow()),
-            search: open.agent === undefined ? {} : { agent: open.agent },
             state: { startFocus: true },
           })
           return
@@ -420,10 +397,7 @@ function ShellBody() {
           return
         case "next-thread":
         case "previous-thread": {
-          const id = threadAfter(
-            open.thread,
-            command === "next-thread" ? 1 : -1,
-          )
+          const id = threadAfter(openId, command === "next-thread" ? 1 : -1)
           if (id !== null) {
             void navigate({
               to: "/threads/$threadId",
@@ -443,7 +417,7 @@ function ShellBody() {
           return
         case "terminal":
           // Only a thread of this Mac has a drawer: elsewhere it does nothing.
-          if (open.thread !== undefined) toggleTerminal(open.thread)
+          if (openId !== undefined) toggleTerminal(openId)
           return
       }
     },
@@ -451,8 +425,7 @@ function ShellBody() {
       navigate,
       router,
       settingsDialog,
-      open.agent,
-      open.thread,
+      openId,
       fullList,
       sidebar,
       needsOnly,
@@ -475,7 +448,6 @@ function ShellBody() {
       }
       // The keys with ⌘ work from a field too.
       if (matchesKey(event, "palette")) {
-        if (startDialog.open) return
         event.preventDefault()
         // Another layer keeps the keys: the palette does not open over it.
         if (!menuOpen && layerOpen()) return
@@ -522,7 +494,6 @@ function ShellBody() {
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [
-    startDialog.open,
     menuOpen,
     runCommand,
     archivedOpen,
@@ -634,8 +605,7 @@ function ShellBody() {
   const sidebarProps = {
     needsOnly,
     onNeedsOnly: setNeedsOnly,
-    selectedThread: open.thread,
-    agent: open.agent,
+    selectedThread: openId,
     onSearch: openMenu,
     // The runner states (spec 5.5) and the update row of the app (spec
     // 5.21).
@@ -686,7 +656,7 @@ function ShellBody() {
               >
                 {archivedOpen ? (
                   <ArchivedView
-                    selectedThread={open.thread}
+                    selectedThread={openId}
                     onBack={() => setArchivedOpen(false)}
                     className="w-full"
                   />
@@ -705,7 +675,6 @@ function ShellBody() {
                 inert={fullList.full}
                 className="flex min-w-0 flex-1 flex-col"
               >
-                <CredentialBanner />
                 <main data-slot="main" className="min-h-0 min-w-0 flex-1">
                   <PhoneHomeContext.Provider value={phoneHome}>
                     <Outlet />
@@ -729,7 +698,7 @@ function ShellBody() {
                 </SheetDescription>
                 {archivedOpen ? (
                   <ArchivedView
-                    selectedThread={open.thread}
+                    selectedThread={openId}
                     onBack={() => setArchivedOpen(false)}
                     onNavigate={closeSheet}
                     className="h-full"
@@ -757,8 +726,6 @@ function ShellBody() {
               actions={paletteActions}
             />
             <KeyList open={keysOpen} onOpenChange={setKeysOpen} />
-            <StartDialog />
-            <HandoffDialog />
             <SettingsDialog />
           </SidebarHiddenContext.Provider>
         </SidebarSheetContext.Provider>
@@ -767,20 +734,14 @@ function ShellBody() {
   )
 }
 
-/** The sidebar and the page. The phone approval route has no shell. */
+/** The sidebar and the page. */
 export function Shell() {
   return (
     <div className="h-dvh text-sm">
       <Toaster>
-        <StartDialogProvider>
-          <HandoffDialogProvider>
-            <ThreadListProvider>
-              <LiveRunsProvider>
-                <ShellBody />
-              </LiveRunsProvider>
-            </ThreadListProvider>
-          </HandoffDialogProvider>
-        </StartDialogProvider>
+        <ThreadListProvider>
+          <ShellBody />
+        </ThreadListProvider>
       </Toaster>
     </div>
   )

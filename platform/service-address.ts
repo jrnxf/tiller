@@ -1,7 +1,7 @@
-// The address of the service that the client commands (`tiller runs`,
-// `tiller tickets`) call. It imports no npm package: a machine that is not the
-// service host runs these commands from a copy of the source with no
-// node_modules (platform/runs/no-packages.test.ts).
+// The address of the service that the client command (`tiller reminders`)
+// calls. It imports no npm package: a machine that is not the service host
+// runs the command from a copy of the source with no node_modules
+// (platform/reminders/no-packages.test.ts).
 
 /**
  * The origin of the service, from the environment: TILLER_URL, else the
@@ -29,12 +29,8 @@ export function serviceUrl(
 export const missingRunsToken =
   "Set RUNS_API_TOKEN in the env file of the host. The hub needs it since the sign-in."
 
-/** The line when the host has no ticket token, for a route that takes only it. */
-export const missingTicketsToken =
-  "Set TICKETS_API_TOKEN in the env file of the host. The hub needs it since the sign-in."
-
 /**
- * A token of the service, from the environment. On the host, the command runs
+ * The runs token of the service, from the environment. On the host, the command runs
  * with the env file of the service, which bun reads with --env-file as
  * systemd reads it for the service (docs/host.md). So the command and the
  * service read the same value. An empty value counts as not set, as in the
@@ -42,8 +38,7 @@ export const missingTicketsToken =
  */
 export function hostToken(
   env: Record<string, string | undefined>,
-  name: "RUNS_API_TOKEN" | "TICKETS_API_TOKEN",
 ): string | undefined {
-  const value = env[name] ?? ""
+  const value = env.RUNS_API_TOKEN ?? ""
   return value === "" ? undefined : value
 }

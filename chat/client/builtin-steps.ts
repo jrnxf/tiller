@@ -1,9 +1,7 @@
-// The blocks of a call of a built-in tool of `claude` in the sandbox (M4 8,
-// E1). The platform picks the block from the name of the tool
-// (platform/http/tool-output.ts). This file reads the input and the result
-// as `claude` 2.1.332 writes them: the terminal block of Bash, the diff
-// block of Edit and Write, and the argument of the tool line. No React and
-// no DOM, so `bun test` covers it.
+// The blocks of a call of a built-in tool of `claude` (M4 8, E1). This file
+// reads the input and the result as `claude` 2.1.332 writes them: the
+// terminal block of Bash, the diff block of Edit and Write, and the argument
+// of the tool line. No React and no DOM, so `bun test` covers it.
 import { createTwoFilesPatch } from "diff"
 
 import { STEP_ARGUMENT_KEYS, type Json } from "../protocol"

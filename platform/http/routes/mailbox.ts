@@ -32,6 +32,7 @@ import { readDevice } from "../../db/access"
 import { readCopyRow } from "../../db/copy-reads"
 import { readRunnerRemoval, RUNNER_REMOVED } from "../../db/hub-line"
 import { MAILBOX_FULL, readHeldCreate } from "../../db/mailbox"
+import { createWake } from "../../hub/bus"
 import {
   COMMAND_BODY_MAX_BYTES,
   RECEIPT_WAIT_MS,
@@ -55,6 +56,12 @@ import type { LineServer } from "../../hub/line"
  * streams stop at 32 for each credential (spec 5.7).
  */
 export const RECEIPT_WAITS_MAX = 32
+
+/**
+ * The longest wait for the copy of a new thread after its receipt. The
+ * runner sends the copy right after the receipt, on the same line.
+ */
+const COPY_WAIT_MS = 5_000
 
 /** The longest device name that the hub writes in `from`. */
 const DEVICE_NAME_MAX = 100
@@ -93,15 +100,35 @@ export function mailboxRoutes(deps: { db: Db; line: LineServer }): Route[] {
     if (copy !== null) {
       return copy.copy.goneAt === null ? copy.copy.runnerId : null
     }
-    return readHeldCreate(db, command.thread)
+    return (await readHeldCreate(db, command.thread))?.runner ?? null
+  }
+
+  /**
+   * Waits for the copy of a thread that its runner just made. The app opens
+   * the thread at the receipt, and a read before the copy finds no thread.
+   */
+  async function copyOf(thread: string, signal: AbortSignal): Promise<void> {
+    const wake = createWake()
+    const off = line.bus.onThread(thread, () => wake.wake())
+    const endsAt = Date.now() + COPY_WAIT_MS
+    try {
+      while (!signal.aborted && (await readCopyRow(db, thread)) === null) {
+        const left = endsAt - Date.now()
+        if (left <= 0 || !(await wake.wait(left, signal))) return
+      }
+    } finally {
+      off()
+    }
   }
 
   /** Waits for the receipt, within the wait limit of the credential. */
   async function receiptOf(
     device: string,
     runner: string,
-    id: string,
+    command: Command,
+    signal: AbortSignal,
   ): Promise<Response> {
+    const { id } = command
     // A closed line sends nothing now: the command waits for the next line.
     if (!line.isReady(runner)) return held(id)
     const count = waiting.get(device) ?? 0
@@ -115,7 +142,11 @@ export function mailboxRoutes(deps: { db: Db; line: LineServer }): Route[] {
       const receipt = mailbox.wait(id, RECEIPT_WAIT_MS)
       mailbox.kick(runner)
       const got = await receipt
-      return got === null ? held(id) : answer(got)
+      if (got === null) return held(id)
+      if (command.type === "thread.create" && got.state === "accepted") {
+        await copyOf(command.thread, signal)
+      }
+      return answer(got)
     } finally {
       const left = (waiting.get(device) ?? 1) - 1
       if (left > 0) waiting.set(device, left)
@@ -128,7 +159,11 @@ export function mailboxRoutes(deps: { db: Db; line: LineServer }): Route[] {
    * as after a drop: it waits as the first one does, or gets the refusal
    * that the runner gave. Another body gets `id_reused`.
    */
-  async function repeat(device: string, command: Command): Promise<Response> {
+  async function repeat(
+    device: string,
+    command: Command,
+    signal: AbortSignal,
+  ): Promise<Response> {
     const again = await mailbox.repeat(command)
     // The runner took it between the store and this read.
     if (again.kind === "gone") return held(command.id)
@@ -140,7 +175,7 @@ export function mailboxRoutes(deps: { db: Db; line: LineServer }): Route[] {
       }
       return answer(refused)
     }
-    return receiptOf(device, again.runner, command.id)
+    return receiptOf(device, again.runner, command, signal)
   }
 
   async function post(context: RouteContext): Promise<Response> {
@@ -238,14 +273,14 @@ export function mailboxRoutes(deps: { db: Db; line: LineServer }): Route[] {
     if (stored.kind === "refused") {
       switch (stored.reason.code) {
         case MAILBOX_REFUSAL.stored:
-          return repeat(device, command)
+          return repeat(device, command, context.request.signal)
         case MAILBOX_FULL:
           return problem(429, MAILBOX_FULL, stored.reason.message)
         default:
           return problem(409, stored.reason.code, stored.reason.message)
       }
     }
-    return receiptOf(device, runner, command.id)
+    return receiptOf(device, runner, command, context.request.signal)
   }
 
   async function takeBack(context: RouteContext): Promise<Response> {

@@ -24,13 +24,17 @@ import {
   LINE_CLOSE,
   type LineDraftAsk,
   type LineHomeAsk,
+  type LineNewAsk,
   type LineEntries,
   type LineMachine,
   type Log,
+  type NewThreadAnswer,
   MAX_BATCH_ENTRIES,
   nextBatch,
   noDraft,
+  type PlanLimits,
   PROTOCOL_VERSION,
+  type ProviderInfo,
   RUNNER_FEATURES,
   readFrame,
   readGitHubTriggerList,
@@ -60,6 +64,7 @@ import {
   HubFilesUnavailable,
   type HubTarget,
 } from "./files"
+import { createIconSender, type ReadIcon } from "./icons"
 import {
   BACKOFF_RESET_MS,
   type LineWatch,
@@ -70,6 +75,7 @@ import {
   watchLine,
   watchWake,
 } from "./liveness"
+import { newThreadAnswer } from "./new-thread"
 import {
   HUB_FILE,
   openHubPairing,
@@ -150,7 +156,8 @@ export type LineCore = Pick<
 > &
   // The store of the files that a command of the hub names. With none, the
   // line gets no files. `drafts`: with none, no sentence of a phone is read.
-  Partial<Pick<Runner, "attachments" | "drafts">>
+  // `repositories`: with none, a hub reads no facts of a new thread.
+  Partial<Pick<Runner, "attachments" | "drafts" | "repositories">>
 
 /** One WebSocket of the line. */
 export type LineSocket = {
@@ -197,9 +204,18 @@ export type HubLineOptions = {
    * none, no loop runs, and `hello` does not name `triggers.github`.
    */
   triggers?: TriggerList
+  /**
+   * The providers of `GET /v1/providers`, for the new thread page of a phone.
+   * With none, `hello` does not name `thread.new`.
+   */
+  providers?: () => Promise<ProviderInfo[]>
+  /** The plan limits of `GET /v1/limits`, for the `machine` frame. */
+  limits?: () => Promise<PlanLimits[]>
   connect?: Connect
   probe?: Probe
   timers?: Timers
+  /** Reads the icon of the repository of a folder. A test gives a fake one. */
+  readIcon?: ReadIcon
   log?: (message: string) => void
 }
 
@@ -373,12 +389,14 @@ const URGENT: ReadonlySet<RunnerFrame["type"]> = new Set([
   "receipt",
   "draft.answer",
   "home.answer",
+  "new.answer",
   "ping",
   "pong",
 ])
 
 export function openHubLine(options: HubLineOptions): HubLine {
-  const { core, pairing, name, folder, triggers } = options
+  const { core, pairing, name, folder, triggers, providers } = options
+  const { repositories } = core
   const connect = options.connect ?? bunConnect
   const probe = options.probe ?? fetchProbe
   const timers = options.timers ?? systemTimers
@@ -442,6 +460,13 @@ export function openHubLine(options: HubLineOptions): HubLine {
     core.attachments === undefined
       ? null
       : createFileSender({ store: core.attachments, hub: openHub, log })
+
+  /** The icons of the repositories of the threads (protocol 5.29). */
+  const icons = createIconSender({
+    threads: () => core.threads(),
+    now: () => timers.now(),
+    ...(options.readIcon === undefined ? {} : { read: options.readIcon }),
+  })
 
   /**
    * Where a request goes: the hub of the line that got `welcome`.
@@ -528,7 +553,10 @@ export function openHubLine(options: HubLineOptions): HubLine {
 
   /** Lets go of a connection: its timers, its streams and its core watch. */
   function drop(line: Connection): void {
-    if (current === line) current = null
+    if (current === line) {
+      current = null
+      icons.close()
+    }
     line.closing.abort()
     line.watch?.stop()
     if (line.steady !== null) timers.clearTimeout(line.steady)
@@ -726,8 +754,10 @@ export function openHubLine(options: HubLineOptions): HubLine {
             name,
             features: Object.values(RUNNER_FEATURES).filter(
               (one) =>
-                one !== RUNNER_FEATURES.triggersGithub ||
-                triggers !== undefined,
+                (one !== RUNNER_FEATURES.triggersGithub ||
+                  triggers !== undefined) &&
+                (one !== RUNNER_FEATURES.threadNew ||
+                  (providers !== undefined && repositories !== undefined)),
             ),
           })
         },
@@ -1043,11 +1073,18 @@ export function openHubLine(options: HubLineOptions): HubLine {
         // Not awaited: the frames after it do not wait for the disk.
         void readHome(line, each)
         return
+      case "new.ask":
+        // Not awaited: the frames after it do not wait for a provider.
+        void readNewThread(line, each)
+        return
       case "draft.cancel":
         line.drafts.get(each.id)?.abort()
         return
       case "triggers":
         takeTriggers(line, each.github)
+        return
+      case "icon.want":
+        icons.want(each.repository)
         return
       case "ping":
         send(line, { type: "pong" })
@@ -1108,6 +1145,22 @@ export function openHubLine(options: HubLineOptions): HubLine {
       return { home: null }
     })
     send(line, { type: "home.answer", id: ask.id, answer })
+  }
+
+  /** Reads what a new thread can take (protocol spec 5.28). */
+  async function readNewThread(
+    line: Connection,
+    ask: LineNewAsk,
+  ): Promise<void> {
+    let answer: NewThreadAnswer = { facts: null }
+    if (providers !== undefined && repositories !== undefined) {
+      try {
+        answer = newThreadAnswer(await providers(), repositories.list())
+      } catch (error) {
+        console.error("The facts of a new thread could not be read.", error)
+      }
+    }
+    send(line, { type: "new.answer", id: ask.id, answer })
   }
 
   function runCommand(line: Connection, command: Command): void {
@@ -1362,10 +1415,11 @@ export function openHubLine(options: HubLineOptions): HubLine {
       })
     })
     void sendMachine(line)
-    line.machine = timers.setInterval(
-      () => void sendMachine(line),
-      MACHINE_EVERY_MS,
-    )
+    line.machine = timers.setInterval(() => {
+      void sendMachine(line)
+      icons.refresh()
+    }, MACHINE_EVERY_MS)
+    icons.open((frame) => send(line, frame))
   }
 
   /**
@@ -1378,6 +1432,7 @@ export function openHubLine(options: HubLineOptions): HubLine {
   ): IndexThread | null {
     const head = core.logAfter(summary.id, summary.seq, 1)
     if (head === null) return null
+    icons.saw(summary)
     const known = line.copies.get(summary.id)
     const json = JSON.stringify(summary)
     if (known === undefined) {
@@ -1586,6 +1641,16 @@ export function openHubLine(options: HubLineOptions): HubLine {
         `The runner could not read its free disk: ${textOf(error)}`,
       )
     }
+    let limits: PlanLimits[] | undefined
+    try {
+      limits = await options.limits?.()
+    } catch (error) {
+      logOnce(
+        line,
+        "limits",
+        `The runner could not read its plan limits: ${textOf(error)}`,
+      )
+    }
     const all = totalmem()
     const frame: LineMachine = {
       type: "machine",
@@ -1593,6 +1658,7 @@ export function openHubLine(options: HubLineOptions): HubLine {
       cpu: Math.min(1, Math.max(0, share)),
       memory: { used: Math.max(0, all - freemem()), total: all },
       disk: { free },
+      ...(limits === undefined ? {} : { limits }),
     }
     send(line, frame)
   }
@@ -1691,13 +1757,17 @@ export function openRunnerHubLine(input: {
   core: LineCore
   name: string
   triggers?: TriggerList
+  providers?: HubLineOptions["providers"]
+  limits?: HubLineOptions["limits"]
 }): HubLine {
-  const { folder, core, name, triggers } = input
+  const { folder, core, name, triggers, providers, limits } = input
   return openHubLine({
     core,
     name,
     folder,
     ...(triggers === undefined ? {} : { triggers }),
+    ...(providers === undefined ? {} : { providers }),
+    ...(limits === undefined ? {} : { limits }),
     pairing: openHubPairing({
       file: join(folder, HUB_FILE),
       runner: { id: core.id, name },

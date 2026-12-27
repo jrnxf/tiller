@@ -53,7 +53,6 @@ import {
   useReinstallMachine,
   useRemoveMachine,
 } from "@/api/remote-machines"
-import { useLive, useLiveReady } from "@/app/live-runs"
 import { useHasHub, useThreadListSnapshot } from "@/app/thread-list"
 import { machineNotices } from "@/components/machines/ssh-machine-sheet"
 import { PageHeader } from "@/components/page"
@@ -93,7 +92,7 @@ import { cn } from "@/lib/utils"
 import { HostMetrics } from "@/routes/machine"
 
 import type { HubRunner, RunnerAccessRow } from "@jrnxf/tiller/chat/protocol"
-import type { ApiLiveRun, MachineResponse } from "@platform/http/api-types"
+import type { MachineResponse } from "@platform/http/api-types"
 
 import type { RemoteMachine } from "../../../desktop/contract"
 
@@ -105,12 +104,14 @@ export const PAIR_DETAIL = "pair-machine"
 export const ADD_SSH_DETAIL = "add-over-ssh"
 
 /** The parts of a machine card. The skeleton uses them too. */
-export const machineBox = {
+const machineBox = {
   card: "overflow-hidden rounded-xl border bg-card",
   head: "flex items-center gap-3 px-4 py-3",
   // The cells sit on the border color with a 1px gap, so each line between
   // them is 1px on a wide and a narrow card.
   stats: "grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4",
+  // The host has three cells.
+  hostStats: "grid grid-cols-3 gap-px border-t bg-border",
   stat: "flex flex-col gap-1 bg-card px-4 py-2.5",
   statLabel: "text-xs leading-4 text-muted-foreground",
   statValue: "text-ui leading-5 font-medium num",
@@ -214,11 +215,13 @@ function CardHead({
 
 function Stats({
   cells,
+  className = machineBox.stats,
 }: {
   cells: { label: string; value: string; title?: string; low?: boolean }[]
+  className?: string
 }) {
   return (
-    <div className={machineBox.stats}>
+    <div className={className}>
       {cells.map((cell) => (
         <div
           key={cell.label}
@@ -242,33 +245,28 @@ function Stats({
   )
 }
 
-/** "· 4m" after a status: the one part of a machine card that ticks. */
-function Elapsed({ since }: { since: number }) {
-  const now = useNow()
-  return <> · {shortAge(Math.max(0, now - since))}</>
-}
-
-/** One live run or thread of a machine: "Working · 4m". */
+/** One thread of a machine: "Working", "Waiting". */
 function RunLine({
-  to,
+  thread,
   title,
   mark,
   status,
-  since = null,
   tone,
 }: {
-  to: { kind: "thread"; id: string } | { kind: "run"; id: string }
+  /** The id of the thread. */
+  thread: string
   title: string
   mark: { label: string; repository: string | undefined } | null
   status: string
-  /** The start of the state, in ms: the status gets its age. */
-  since?: number | null
-  tone: "live" | "attn" | "muted"
+  tone: "live" | "attn"
 }) {
-  const className =
-    "flex h-9 min-w-0 items-center gap-2.5 rounded-md px-2 outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
-  const body = (
-    <>
+  return (
+    <Link
+      to="/threads/$threadId"
+      params={{ threadId: thread }}
+      data-slot="machine-run"
+      className="flex h-9 min-w-0 items-center gap-2.5 rounded-md px-2 outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
       <span
         aria-hidden
         className={cn(
@@ -276,7 +274,6 @@ function RunLine({
           tone === "live" &&
             "animate-spin-slow status-ring text-live motion-reduce:animate-none",
           tone === "attn" && "bg-attn-dot",
-          tone === "muted" && "status-ring text-muted-foreground",
         )}
       />
       {mark !== null && (
@@ -288,47 +285,12 @@ function RunLine({
           "shrink-0 meta-size num",
           tone === "live" && "text-live",
           tone === "attn" && "text-attn",
-          tone === "muted" && "text-muted-foreground",
         )}
       >
         {status}
-        {since !== null && <Elapsed since={since} />}
       </span>
-    </>
-  )
-  return to.kind === "thread" ? (
-    <Link
-      to="/threads/$threadId"
-      params={{ threadId: to.id }}
-      data-slot="machine-run"
-      className={className}
-    >
-      {body}
-    </Link>
-  ) : (
-    <Link
-      to="/runs/$runId"
-      params={{ runId: to.id }}
-      data-slot="machine-run"
-      className={className}
-    >
-      {body}
     </Link>
   )
-}
-
-/** The words of a live state: "Working" (with its age), "Waits for you", "Queued". */
-function hostRunStatus(run: ApiLiveRun) {
-  if (run.state === "running") {
-    return {
-      tone: "live" as const,
-      status: "Working",
-      since: run.startedAt === null ? null : Date.parse(run.startedAt),
-    }
-  }
-  if (run.state === "waiting")
-    return { tone: "attn" as const, status: "Waits for you", since: null }
-  return { tone: "muted" as const, status: "Queued", since: null }
 }
 
 // --- This Mac ---------------------------------------------------------------
@@ -392,7 +354,7 @@ export function ThisMacCard() {
             return (
               <RunLine
                 key={thread.summary.id}
-                to={{ kind: "thread", id: thread.summary.id }}
+                thread={thread.summary.id}
                 title={thread.summary.title ?? "New thread"}
                 mark={
                   label === ""
@@ -749,12 +711,7 @@ function AddSshMachine() {
 function hostCells(data: MachineResponse) {
   const usedMemory = data.memory.totalBytes - data.memory.freeBytes
   const disk = data.disk === null ? null : diskState(data.disk)
-  const sandboxDisk = data.sandboxes?.disk ?? null
   return [
-    {
-      label: "Live runs",
-      value: `${data.runs.live} of ${data.runs.limit}`,
-    },
     {
       label: "Load",
       // The 1m load against the CPUs, as a share of the machine. It is no
@@ -767,39 +724,17 @@ function hostCells(data: MachineResponse) {
       value: `${Math.round((usedMemory / data.memory.totalBytes) * 100)}%`,
       title: `${formatBytes(data.memory.freeBytes)} free of ${formatBytes(data.memory.totalBytes)}`,
     },
-    diskCell(data, disk?.low ?? false, sandboxDisk),
-  ]
-}
-
-/**
- * The Disk cell. The low state belongs to the host disk only: a low disk
- * shows its free space in the warning color, else the sandboxes show.
- */
-function diskCell(
-  data: MachineResponse,
-  low: boolean,
-  sandboxDisk: { usedBytes: number } | null,
-) {
-  const title =
-    data.disk === null
-      ? undefined
-      : `${formatBytes(data.disk.freeBytes)} free of ${formatBytes(data.disk.totalBytes)}`
-  if (data.disk !== null && (low || sandboxDisk === null)) {
-    return {
+    {
       label: "Disk",
-      value: `${formatBytes(data.disk.freeBytes)} free`,
-      title,
-      low,
-    }
-  }
-  return {
-    label: "Disk",
-    value:
-      sandboxDisk === null
-        ? "—"
-        : `${data.sandboxes?.live.length ?? 0} sandboxes · ${formatBytes(sandboxDisk.usedBytes)}`,
-    title,
-  }
+      value:
+        data.disk === null ? "—" : `${formatBytes(data.disk.freeBytes)} free`,
+      title:
+        data.disk === null
+          ? undefined
+          : `${formatBytes(data.disk.freeBytes)} free of ${formatBytes(data.disk.totalBytes)}`,
+      low: disk?.low ?? false,
+    },
+  ]
 }
 
 /** The host reads again each 15s. Three missed reads make the data old. */
@@ -826,16 +761,7 @@ function HostState({ updatedAt }: { updatedAt: number }) {
  * 4).
  */
 export function HostCard({ open = false }: { open?: boolean }) {
-  // The card lists the live runs, so it waits for them: a waiting run in
-  // place of "No live runs." pushed the rows under it down after the paint.
-  const ready = useLiveReady()
-  if (!ready) return <HostCardSkeleton />
-  return <HostCardLoaded open={open} />
-}
-
-function HostCardLoaded({ open }: { open: boolean }) {
   const { data, dataUpdatedAt } = useSuspenseMachine()
-  const live = useLive()
   const [details, setDetails] = React.useState(open)
   return (
     <section data-machine="host" className={machineBox.card}>
@@ -843,34 +769,10 @@ function HostCardLoaded({ open }: { open: boolean }) {
         icon={ServerIcon}
         name="Host"
         detail={HOST_DETAIL}
-        sub={
-          data.version === null
-            ? "Hub and runner · Podman sandboxes"
-            : `Hub and runner · Podman sandboxes · v${data.version}`
-        }
+        sub={data.version === null ? "Hub" : `Hub · v${data.version}`}
         state={<HostState updatedAt={dataUpdatedAt} />}
       />
-      <Stats cells={hostCells(data)} />
-      {live.length === 0 ? (
-        <NoRuns />
-      ) : (
-        <div className={machineBox.runs}>
-          {live.map((run) => {
-            const { tone, status, since } = hostRunStatus(run)
-            return (
-              <RunLine
-                key={run.id}
-                to={{ kind: "run", id: run.id }}
-                title={run.threadTitle || run.title}
-                mark={null}
-                status={status}
-                since={since}
-                tone={tone}
-              />
-            )
-          })}
-        </div>
-      )}
+      <Stats cells={hostCells(data)} className={machineBox.hostStats} />
       <Collapsible open={details} onOpenChange={setDetails}>
         <CollapsibleTrigger
           data-slot="host-details"
@@ -908,7 +810,7 @@ function HostPairCard() {
       <CardHead
         icon={ServerIcon}
         name="Host"
-        sub="Hub and runner · Podman sandboxes"
+        sub="Hub"
         state={<StatePill on={false} label="No hub" />}
       />
       <PairHubLine className="border-t px-4 py-3" />
@@ -976,7 +878,7 @@ function WaitingCommands({ runner }: { runner: HubRunner }) {
           {threads.map((each) => (
             <RunLine
               key={each.thread}
-              to={{ kind: "thread", id: each.thread }}
+              thread={each.thread}
               title={
                 each.gone === true
                   ? "Deleted thread"
@@ -1358,7 +1260,7 @@ export function MachinesSkeleton() {
   )
 }
 
-/** The host card while the host or its live runs answer, at its size. */
+/** The host card while the host answers, at its size. */
 function HostCardSkeleton() {
   return (
     <section className={machineBox.card}>
@@ -1370,13 +1272,13 @@ function HostCardSkeleton() {
         <div className="flex flex-col">
           <h4 className="text-ui leading-5 font-medium">Host</h4>
           <span className="flex h-4 items-center">
-            <Skeleton className="h-3 w-48" />
+            <Skeleton className="h-3 w-28" />
           </span>
         </div>
         <Skeleton className="ml-auto h-5 w-16" />
       </div>
-      <div className={machineBox.stats}>
-        {["Live runs", "Load", "Memory", "Disk"].map((label) => (
+      <div className={machineBox.hostStats}>
+        {["Load", "Memory", "Disk"].map((label) => (
           <div key={label} className={machineBox.stat}>
             <span className={machineBox.statLabel}>{label}</span>
             <span className="flex h-5 items-center">
@@ -1384,9 +1286,6 @@ function HostCardSkeleton() {
             </span>
           </div>
         ))}
-      </div>
-      <div className="flex h-9 items-center border-t px-4">
-        <Skeleton className="h-3 w-20" />
       </div>
       <div className="flex h-9 items-center border-t px-4">
         <Skeleton className="h-3 w-24" />

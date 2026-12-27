@@ -338,9 +338,14 @@ The runner opens one line to the hub and keeps it open (question 7.1). The frame
 | Runner to hub | `draft.answer` | The answer to the `draft.ask` of the same `id` |
 | Hub to runner | `home.ask` | Asks for the own folder of a thread, with an `id`. The hub sends it only to a runner that names the feature `thread.home` (section 5.26) |
 | Runner to hub | `home.answer` | The answer to the `home.ask` of the same `id` |
+| Hub to runner | `new.ask` | Asks what a new thread on this runner can take, with an `id`. The hub sends it only to a runner that names the feature `thread.new` (section 5.28) |
+| Runner to hub | `new.answer` | The answer to the `new.ask` of the same `id` |
+| Runner to hub | `icons` | The icon of each repository that the threads of the runner name, as an offer: `{ repository, icon: { path, hash } }`, with `icon: null` for a repository with none (section 5.29) |
+| Hub to runner | `icon.want` | The hub lacks the icon that the runner offered for this `repository` |
+| Runner to hub | `icon` | The bytes of that icon: `{ repository, path, data }`, with `data` in base64 |
 | Runner to hub | `receipt` | The receipt of a command |
 | Runner to hub | `gone` | The owner deleted this thread |
-| Runner to hub | `machine` | The numbers of the Mac, each 60s: `{ turns, cpu, memory: { used, total }, disk: { free } }` (hub copy spec 5.12). The hub keeps the last one |
+| Runner to hub | `machine` | The numbers of the Mac, each 60s: `{ turns, cpu, memory: { used, total }, disk: { free }, limits }` (hub copy spec 5.12). The hub keeps the last one. `limits` is section 5.30 |
 | Both | `seen` | The seen mark of a thread grew on this side (section 5.16) |
 | Both | `ping`, `pong` | The line is alive |
 
@@ -425,10 +430,12 @@ Each source serves the same paths. An app has one client code and a base URL for
 | `GET /v1/info` | The kind, the id and the versions | Yes | Yes |
 | `GET /v1/threads` | A page of summaries | Yes | Yes |
 | `GET /v1/threads/events` | The summaries that change | Yes | Yes |
+| `GET /v1/threads/:thread` | The summary of one thread, also of one that waits for its Mac (section 5.28) | No | Yes |
 | `GET /v1/threads/:thread/events` | The stream of a thread | Yes | Yes, from the copy |
 | `GET /v1/threads/:thread/history` | A page of older entries | Yes | Yes, from the copy |
 | `GET /v1/threads/:thread/files?q=` | The files of the thread's folder for the @ list (section 5.25) | Yes | No (phone PR) |
 | `GET /v1/folder-files?folder=&q=`, `GET /v1/folder-commands?provider=&folder=` | The @ list and the slash commands of a folder with no thread yet (section 5.27) | Yes, on the socket only | No |
+| `GET /v1/runners/:id/new-thread` | What a new thread on a runner can take (section 5.28) | No | Yes, asks the runner |
 | `GET /v1/threads/:thread/home` | The own folder of a thread with no folder (section 5.26) | Yes | Yes, asks the runner |
 | `POST /v1/threads/:thread/commands` | A command | Answers with the receipt | Answers with `waiting` |
 | `DELETE /v1/threads/:thread/mailbox/:command` | Takes a waiting command back | No | Yes |
@@ -768,6 +775,44 @@ Reversible: two new paths and one optional field. The new thread page has no `se
 - `GET /v1/folder-commands?provider=&folder=` answers `{ commands }`: the last slash commands of the provider in the folder, from the memory of the runner. The list is empty until a thread of the provider ran there after the start of the runner. With no `folder`, it is the list of a thread with no folder.
 - A folder that the owner does not trust gives an empty list on both paths.
 - A source that does not know a path answers 404. The app then shows no file rows and no slash menu.
+
+### 5.28 A new thread through the hub
+
+Reversible: two new paths, two new frames and one feature name. A phone or a browser on the hub starts a thread on a Mac with the same `thread.create` as the app on that Mac.
+
+- `GET /v1/runners/:id/new-thread` answers `{ facts: { providers, repositories } }`: the lists of `GET /v1/providers` and `GET /v1/repositories` of the runner, with the trust marks. An ACP agent comes without its command, and a setup script without its steps.
+- The hub stores none of it. It sends `new.ask` down the line, only to a runner that names the feature `thread.new` in its `hello`, and waits 10s at most. With no line, an unknown or older runner, or an answer over 1 MB, `facts` is null.
+- With `facts` null, the app offers the folders and the providers of the threads that the hub holds for the runner, as the form of an automation does. The runner checks the folder again when the command comes.
+- No path of the hub sets a trust mark (runner rule 9). A folder that the owner does not trust shows "Trust it on the Mac first", and send is off.
+- A `thread.create` that waits in the mailbox has no copy yet. The hub serves the thread from the command: `GET /v1/threads/:thread` gives its summary, and `GET /v1/threads/:thread/events` gives its state, with the command in `mailbox` and no entry. When the copy comes, the same stream goes on with `reset` and the entries. When the owner takes the command back, the stream ends after 10s.
+- Such a thread is not in `GET /v1/threads` until the runner makes it.
+- The answer to a `thread.create` that the runner accepts comes after the first write of the copy, or after 5s. So the app that opens the thread at once finds it.
+
+### 5.29 The icon of a repository
+
+Reversible: three new frames, with no new version and no feature name. The hub reads no GitHub for an icon ([remove the agents in code](../remove-agents-in-code/issues/10-icon-lookup-through-the-runner.md)).
+
+- The runner reads the icon in the folder of a thread whose place has a `repository`. For a worktree of the runner, it reads the main checkout. With more than one folder, the folder of the newest thread that can be read counts.
+- git lists the tracked files of the whole checkout. The best name wins (`favicon.svg`, then `icon.svg` or `app-icon.svg`, then `logo.svg`), then the fewest folders. Test, fixture and vendor folders do not count. The file must be an SVG of at most 256 KiB.
+- A path that leads out of the checkout through a link is never read. A link to another file of the checkout counts only when git tracks that file.
+- The runner sends `icons` after the `index` of each line, and again when the SHA-256 of a file changes. It reads each repository again once an hour, and at the first thread in a new folder.
+- The hub answers `icon.want` when its copy has another hash or path. So the bytes cross the network once for each content. It never asks for a repository with an upload of the owner. After the owner removes an upload, it asks again.
+- `icon: null` removes the icon on the hub, unless another open runner offers one. A repository that the runner cannot read is not in the frame, and the hub keeps its icon.
+- The hub takes an `icon` only for a repository that the line offered, and checks the size and the type again. It skips a bad value and keeps the line open.
+- An older hub skips `icons` (rule 7) and never asks. An older runner sends none, and the hub keeps each icon that it has.
+- The runner fills an empty `place.repository` from the `origin` remote of the folder, at `thread.create` and once at its start for the threads that it holds. A name that the app sent stays. A folder with no `origin` on GitHub gets no name. The `thread.start` entry of an older thread does not change: its summary has the name.
+
+### 5.30 The plan limits of a Mac
+
+Reversible: one optional field, with no new version, frame, path or feature name. The owner decided on 2026-12-27 that a browser and a phone show the plan usage of the Mac ([remove the agents in code](../remove-agents-in-code/issues/08-usage-from-the-runner.md)).
+
+- The `machine` frame carries `limits`: the list of `GET /v1/limits` of the runner (more drivers spec 5.8). It holds a provider, its windows and the time of the reading, and no account name, email or token.
+- The hub keeps it with the last `machine` frame, and `GET /v1/runners` gives it to a signed-in device. So the last numbers stay when the Mac is off.
+- The frame schema takes any value. A reader checks each provider and each window apart (`readPlanLimits` in `chat/protocol/limits.ts`), so a value that it cannot read hides only itself and closes no line.
+- The plan is of an account and not of a Mac. With more than one Mac, the newest reading of each provider counts. A removed runner does not count.
+- A number is live while the line of its Mac is open and its reading is younger than 15m. Else the app shows its age ("3h ago"). The runner asks Codex again after 10m, so a younger reading is current. A window past its reset time does not show.
+- After a restart of the runner, the frame has no Claude windows until the next Claude turn, as on the Mac itself.
+- An older runner sends no `limits`, and an older hub gives none. The app then shows no bar and no usage line.
 
 ## 6. The owner's decisions
 

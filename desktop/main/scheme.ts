@@ -17,10 +17,8 @@ const APP_HOST = "app"
 // (sign-in spec 5.7), so no hub origin joins `connect-src` or `img-src`.
 //
 // `style-src` allows inline styles, as the service policy does
-// (platform/http/server.ts): react-zoom-pan-pinch, of the agent diagram, adds
-// its CSS as a <style> element when the main bundle loads. A hash of that CSS
-// goes stale at the next update of the package, and then the CSP screen test
-// of the hidden check fails. Scripts stay locked to 'self'.
+// (platform/http/server.ts), for the style attributes that Base UI and the
+// positioning code set at run time. Scripts stay locked to 'self'.
 //
 // `frame-src 'none'` holds part of the page frame boundary (notes spec 5.5):
 // the sandbox lets an agent page navigate its own frame, and this policy

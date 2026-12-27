@@ -11,9 +11,9 @@ import { run, type Db, type Orm } from "./pool"
 import { reminders, runs } from "./schema"
 import { inTransaction, ormOf } from "./transaction"
 
+import type { Json } from "@jrnxf/tiller/chat/protocol"
 import type { PoolClient } from "pg"
 
-import type { Json } from "../define"
 import type { CheckedReminder, ReminderKind } from "../reminders/check"
 
 /** The task of the queue that fires a reminder. */

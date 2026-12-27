@@ -1,5 +1,7 @@
 # Spec: sandbox memory
 
+Removed with the agents in code (decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built in part. Each issue file names its pull request (PRs 225 to 251). Issue 05, the host sizes, changes the host setup outside this repository.
 Date: 2026-12-10.
 

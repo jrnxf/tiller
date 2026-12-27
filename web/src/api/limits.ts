@@ -1,7 +1,8 @@
-// The plan limits of this Mac (more drivers spec 5.8): `GET /v1/limits` of
-// the runner, through the protocol source of the page. The shell reads its
-// runner, and a dev build in the browser reads the fake source. The browser
-// app has no runner, so it reads nothing, and each place stays empty.
+// The plan limits (more drivers spec 5.8). The shell reads `GET /v1/limits`
+// of its runner through the protocol source of the page, and a dev build in
+// the browser reads the fake source. The browser app has no runner: the
+// sidebar foot, the phone and Usage read the last limits that each Mac sent
+// to the hub (`usePlanUsageRead`).
 import {
   focusManager,
   queryOptions,
@@ -11,15 +12,23 @@ import {
 } from "@tanstack/react-query"
 import * as React from "react"
 
-import { planLimitsReadOf, type PlanLimitsRead } from "./limits-view"
+import { hubRunnersQuery } from "./access"
+import {
+  limitsOfRunners,
+  planLimitsReadOf,
+  type PlanLimitsRead,
+} from "./limits-view"
 import { protocolClient, protocolProvidersQuery } from "./protocol-source"
 import { readsMacRunner } from "./runner-settings"
 
 import type { RunnerView } from "@jrnxf/tiller/chat/client"
-import type { PlanLimits, ProviderInfo } from "@jrnxf/tiller/chat/protocol"
+import type {
+  HubRunnerList,
+  PlanLimits,
+  ProviderInfo,
+} from "@jrnxf/tiller/chat/protocol"
 
 const NO_LIMITS: readonly PlanLimits[] = []
-const NO_PROVIDERS: readonly ProviderInfo[] = []
 
 export const planLimitsQuery = queryOptions({
   queryKey: ["protocol", "limits"],
@@ -113,14 +122,32 @@ export function usePlanLimits(): readonly PlanLimits[] | undefined {
   return usePlanLimitsRead().limits
 }
 
+const limitsOfHub = ({ runners }: HubRunnerList) => limitsOfRunners(runners)
+
+/**
+ * The plan limits for the sidebar foot, the phone and Usage: those of this
+ * Mac, or in the browser those that the Macs sent to the hub. A Mac sends
+ * them each minute.
+ */
+export function usePlanUsageRead(): PlanLimitsRead {
+  const mac = usePlanLimitsRead()
+  const hub = useQuery({
+    ...hubRunnersQuery,
+    refetchInterval: 30_000,
+    enabled: !readsMacRunner,
+    select: limitsOfHub,
+  })
+  return readsMacRunner ? mac : planLimitsReadOf(hub)
+}
+
 /**
  * The providers of this Mac: which are ready, and why not. Undefined before
- * the first read. Empty with no runner.
+ * the first read, and with no runner.
  */
 export function useMacProviders(): readonly ProviderInfo[] | undefined {
   const { data } = useQuery({
     ...protocolProvidersQuery,
     enabled: readsMacRunner,
   })
-  return readsMacRunner ? data : NO_PROVIDERS
+  return data
 }

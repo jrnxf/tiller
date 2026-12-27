@@ -8,7 +8,7 @@ import { shortAge, type SourceState } from "@jrnxf/tiller/chat/client"
 import { WifiOffIcon } from "lucide-react"
 import * as React from "react"
 
-import { ownerOfState } from "@/api/hub-owner"
+import { ownerOfState, waitsForItsMac } from "@/api/hub-owner"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { useThreadView } from "@/components/thread/thread-view"
 
@@ -76,9 +76,16 @@ export function HubLine({ threadId }: { threadId: string }) {
         ) : (
           <span>
             <span className="font-medium text-foreground">{name} is off.</span>{" "}
-            This is its copy on the hub
-            {heard === null ? "" : `, last heard ${heard} ago`}. A message waits
-            until it is back.
+            {waitsForItsMac(log.state) ? (
+              // The Mac did not make this thread yet, so the hub has no copy.
+              "The message waits until it is back."
+            ) : (
+              <>
+                This is its copy on the hub
+                {heard === null ? "" : `, last heard ${heard} ago`}. A message
+                waits until it is back.
+              </>
+            )}
           </span>
         )}
       </p>

@@ -5,6 +5,7 @@
 import {
   CLAUDE_PROVIDER,
   modelLabelOf,
+  modeName,
   needsTrust,
   providerLabelOf,
   repositoryItems,
@@ -12,6 +13,7 @@ import {
   trustedFolders,
   type RepositoryItem,
 } from "@jrnxf/tiller/chat/client"
+import { defaultModeOf, rankedModesOf } from "@jrnxf/tiller/chat/protocol"
 
 import type {
   HubRunner,
@@ -84,7 +86,7 @@ export type PlaceOption = RepositoryItem & {
 }
 
 /** The threads of a runner, each at the checkout that outlives its worktree. */
-const atHome = (threads: readonly ThreadSummary[]): ThreadSummary[] =>
+export const atHome = (threads: readonly ThreadSummary[]): ThreadSummary[] =>
   threads.map((thread) => {
     const main = thread.place.worktree?.main
     return main === undefined
@@ -130,8 +132,12 @@ export function providerOptions(
       efforts: [],
     })),
     defaultModel: "",
-    modes: [],
-    defaultMode: "",
+    // An ACP agent alone knows its modes, and starts in its own.
+    modes: (rankedModesOf(id) ?? []).map((value) => ({
+      value,
+      label: modeName(value),
+    })),
+    defaultMode: defaultModeOf(id),
   }))
 }
 

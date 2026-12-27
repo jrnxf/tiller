@@ -1,6 +1,6 @@
 # The runner reads the icon of a repository
 
-Status: open.
+Status: built in PR 1133. Changed from the plan: see "What changed from the plan".
 
 Wave 2. Spec: [remove the agents in code](../spec.md), section 5, task 6, and section 2.5, the last row.
 
@@ -13,10 +13,19 @@ Wave 2. Spec: [remove the agents in code](../spec.md), section 5, task 6, and se
 5. A runner that is older than this issue sends no icon. The hub then keeps the mark that it has, and a new repository shows the letter mark.
 6. `createMarkLookup` no longer takes a GitHub client, and `platform/main.ts` starts it with no check for the App. The daily check through the App goes.
 7. The protocol gets the new frame or field with a version rule: an older hub ignores it.
+8. The runner fills an empty `place.repository` from the `origin` remote of the folder (`originOf` of `runner/github/git.ts`). It does so at `thread.create`, and for the threads that it already holds, so that their copies get the name too. A name that the client sent stays. A folder with no `origin` on GitHub gets no name.
 
 ## Why
 
 The owner picked that the service drops the GitHub App with the agents in code (spec section 2.5). The runner already has the files of each repository, with the owner's sign-in, so the icon needs no App. This also gives an icon to a private repository that the App cannot read.
+
+Item 8: the hub and the web app find an icon only by `place.repository`, and not each thread has it. `create` in `runner/thread/host.ts` keeps the place that the client sent, and `folderItem` in `chat/client/new-thread.ts` sends no name. Measured for issue 09 with a real runner core, a real hub and two clones with the origin `example/app`:
+
+| Thread | `summary.place.repository` of its copy |
+|---|---|
+| In a clone from the repository list of the runner | `example/app` |
+| In a clone from "Choose a folder" | none |
+| The next thread in that same folder | none |
 
 ## Files
 
@@ -35,6 +44,7 @@ The owner picked that the service drops the GitHub App with the agents in code (
 1. "a repository shows no icon after the GitHub App is gone": the runner side picks `favicon.svg` before `logo.svg` in a temp git folder, and the hub side stores what the runner sent.
 2. "an icon file that links to a file outside the repository leaves the Mac": the lookup refuses a symlink that leaves the folder.
 3. "an older runner removes the icon of each repository": a hub with a mark keeps it when the runner sends none.
+4. "a thread in a folder from the dialog never gets its icon": a `thread.create` with only a folder, in a clone with a GitHub `origin`, gives a summary with the repository name, and so does a thread that the runner held before with no name.
 
 To delete: the tests of `marks.test.ts` that fake the GitHub tree read. The ranking keeps its test, moved to the runner.
 
@@ -50,3 +60,12 @@ About 700 lines.
 ## Rollback
 
 It changes no table. A service that goes back one version reads GitHub again, while the App keys are set.
+
+## What changed from the plan
+
+1. Three line frames, not the file path of the hub: `PUT /v1/runner/files/:sha256` refuses a file that no entry names, so an icon would need a new rule for the runner credential. The runner offers a hash, the hub asks for the bytes, and the runner sends them ([thread protocol](../../thread-protocol/spec.md) 5.29).
+2. `createMarkLookup` belongs to the line server, not to `platform/main.ts`: it needs the open lines, and it has no timer to start or stop.
+3. `repositoriesToCheck`, `touchLookedUpMark` and `markLookupFailed` are gone with the daily check. The columns `checked_at` and `failed_at` stay, so a rollback of one version works.
+4. A repository that only an automation names, with no thread yet, shows its letters until its first run makes a thread.
+5. The name of a thread that the runner already held goes in the `place` of its row in the runner store. The log does not change, and no migration is needed.
+6. The test of issue 09 that asserted `repositoriesToCheck` asserts the list of the marks now. The test of twenty unreachable repositories is gone with the sweep that it guarded.

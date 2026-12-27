@@ -352,9 +352,9 @@ function canMark(): boolean {
 }
 
 /** The highlight of the notes in the tray. */
-export const NOTE_MARK = "agents-note"
+export const NOTE_MARK = "tiller-note"
 /** The highlight of the selection while its popover is open. */
-export const PENDING_MARK = "agents-note-pending"
+export const PENDING_MARK = "tiller-note-pending"
 
 /** Sets the marked ranges of one target. An empty list removes them. */
 export function markNotes(owner: Element, ranges: readonly Range[]): void {

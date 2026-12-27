@@ -36,6 +36,8 @@ import {
   RUNNER_FEATURES,
   readFrame,
   frameBytes,
+  type NewThreadAnswer,
+  newThreadAnswerSchema,
   type RunnerFrame,
   runnerFrameSchema,
   type ThreadHomeAnswer,
@@ -69,6 +71,7 @@ import {
 import { missingRunnerFiles } from "../db/hub-files"
 import { heardRunner, readSeenMarks, storeMachine } from "../db/hub-line"
 import { HttpError, type Route } from "../http/router"
+import { createMarkLookup, type MarkLookup } from "../repo/marks"
 import { type CopyBus, createCopyBus } from "./bus"
 import { createHubMailbox, type HubMailbox } from "./mailbox"
 
@@ -266,6 +269,8 @@ export type Line = {
   heardAt: number
   // The causes that the hub logged once for this line.
   logged: Set<string>
+  // Asks the runner of the line for the icon of a repository.
+  want(repository: string): void
   leave: () => void
 }
 
@@ -315,6 +320,14 @@ export type LineServer = {
    * old to say, and after `HOME_ASK_MS`.
    */
   askHome(thread: string): Promise<ThreadHomeAnswer>
+  /**
+   * Asks a runner what a new thread can take (protocol spec 5.28). Null facts
+   * with no welcomed line, for a runner that is too old to say, and after
+   * `NEW_ASK_MS`.
+   */
+  askNewThread(runner: string): Promise<NewThreadAnswer>
+  /** The icons that the runners read in their repositories (protocol 5.29). */
+  readonly marks: Pick<MarkLookup, "check">
   /** The versions that the hub speaks on a line (spec 5.4). */
   readonly versions: VersionRange
   /** Wakes the copy streams after each write of the copy that a frame made. */
@@ -342,6 +355,12 @@ const DRAFT_LINE_SLACK_MS = 3_000
 
 // How long the hub waits for the own folder of a thread.
 const HOME_ASK_MS = 5_000
+
+// How long the hub waits for the facts of a new thread. A runner that just
+// started still reads the models of Codex.
+const NEW_ASK_MS = 10_000
+
+const newAsk = (id: string): HubFrame => ({ type: "new.ask", id })
 
 // How long a stop waits for the close of each line.
 const CLOSE_WAIT_MS = 1_000
@@ -386,6 +405,12 @@ export function createLineServer(options: LineServerOptions): LineServer {
     string,
     { line: Line; end: (answer: ThreadHomeAnswer) => void }
   >()
+  // The questions of `askNewThread` that wait for their answer, by their id.
+  const news = new Map<
+    string,
+    { line: Line; end: (answer: NewThreadAnswer) => void }
+  >()
+  const marks = createMarkLookup({ db })
   let closedAll: (() => void) | null = null
   // True from the start of `close()`: an upgrade then gets a 503.
   let stopping = false
@@ -451,30 +476,60 @@ export function createLineServer(options: LineServerOptions): LineServer {
     })
   }
 
-  function askHome(thread: string): Promise<ThreadHomeAnswer> {
-    const line = lineOfThread(thread)
-    if (line === null || !line.features.includes(RUNNER_FEATURES.threadHome)) {
-      return Promise.resolve({ home: null })
-    }
+  /**
+   * Sends one question down a line, and waits for its answer in `waiting`.
+   * `none` is the answer of a line that is gone or silent for `limit` ms.
+   */
+  function ask<Answer>(
+    line: Line,
+    waiting: Map<string, { line: Line; end: (answer: Answer) => void }>,
+    frame: (id: string) => HubFrame,
+    none: Answer,
+    limit: number,
+  ): Promise<Answer> {
     const id = crypto.randomUUID()
     return new Promise((resolve) => {
-      const end = (answer: ThreadHomeAnswer) => {
-        if (!homes.delete(id)) return
+      const end = (answer: Answer) => {
+        if (!waiting.delete(id)) return
         clearTimeout(timer)
         resolve(answer)
       }
-      const timer = setTimeout(() => end({ home: null }), HOME_ASK_MS)
-      homes.set(id, { line, end })
-      if (send(line, { type: "home.ask", id, thread }) === 0) {
-        end({ home: null })
-      }
+      const timer = setTimeout(() => end(none), limit)
+      waiting.set(id, { line, end })
+      if (send(line, frame(id)) === 0) end(none)
     })
+  }
+
+  async function askHome(thread: string): Promise<ThreadHomeAnswer> {
+    const line = lineOfThread(thread)
+    const none = { home: null }
+    if (line === null || !line.features.includes(RUNNER_FEATURES.threadHome)) {
+      return none
+    }
+    const frame = (id: string) => ({ type: "home.ask" as const, id, thread })
+    return ask(line, homes, frame, none, HOME_ASK_MS)
+  }
+
+  async function askNewThread(runner: string): Promise<NewThreadAnswer> {
+    const line = lines.get(runner)
+    const none = { facts: null }
+    if (
+      line === undefined ||
+      line.closed ||
+      !line.features.includes(RUNNER_FEATURES.threadNew)
+    ) {
+      return none
+    }
+    return ask(line, news, newAsk, none, NEW_ASK_MS)
   }
 
   /** The line is gone, and its answers with it. */
   function endAsks(line: Line): void {
     for (const home of homes.values()) {
       if (home.line === line) home.end({ home: null })
+    }
+    for (const one of news.values()) {
+      if (one.line === line) one.end({ facts: null })
     }
     for (const draft of drafts.values()) {
       if (draft.line === line) draft.end(noDraft("away"))
@@ -879,6 +934,25 @@ export function createLineServer(options: LineServerOptions): LineServer {
         home.end(answer.success ? answer.data : { home: null })
         return
       }
+      case "new.answer": {
+        const one = news.get(each.id)
+        if (one?.line !== line) return
+        const answer = newThreadAnswerSchema.safeParse(each.answer)
+        one.end(answer.success ? answer.data : { facts: null })
+        return
+      }
+      case "icons":
+        await marks.offered(line, each)
+        return
+      case "icon":
+        if (!(await marks.received(line, each))) {
+          logOnce(
+            line,
+            "icon",
+            "sent an icon that it did not offer or that is no small SVG.",
+          )
+        }
+        return
       default:
         // Only a second `hello` is left: one `hello` for each line.
         closeLine(line, LINE_CLOSE.frameInvalid)
@@ -1085,6 +1159,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
       const line = socket.data
       line.closed = true
       endAsks(line)
+      marks.left(line)
       stopHelloTimer(line)
       sockets.delete(line)
       line.leave()
@@ -1146,6 +1221,9 @@ export function createLineServer(options: LineServerOptions): LineServer {
         held: false,
         heardAt: 0,
         logged: new Set(),
+        want(repository) {
+          send(line, { type: "icon.want", repository })
+        },
         leave: () => {},
       }
       if (!server.upgrade(request, { data: line })) {
@@ -1189,6 +1267,8 @@ export function createLineServer(options: LineServerOptions): LineServer {
     sendCommand,
     askDraft,
     askHome,
+    askNewThread,
+    marks,
     onReady(listener) {
       readyListeners.add(listener)
       return () => readyListeners.delete(listener)

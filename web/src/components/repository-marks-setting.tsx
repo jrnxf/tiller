@@ -1,9 +1,7 @@
 // The Repositories section of Settings (needs-you sidebar, decision 7): one
-// row for each repository that a thread names, with its mark, the upload
-// of the owner and a link to its run profile. An upload wins over an icon
-// file of the repository.
+// row for each repository that a thread names, with its mark and the upload
+// of the owner. An upload wins over an icon file of the repository.
 import { useQuery } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
 import * as React from "react"
 
 import {
@@ -36,8 +34,6 @@ function RepositoryRow({ mark }: { mark: ApiRepositoryMark }) {
   const upload = useUploadRepositoryMark()
   const remove = useDeleteRepositoryMark()
   const [problem, setProblem] = React.useState<string | null>(null)
-  const name = mark.repository.split("/").at(-1) ?? mark.repository
-  const owner = mark.repository.split("/")[0] ?? ""
   const busy = upload.isPending || remove.isPending
 
   function pick(file: File | undefined) {
@@ -71,16 +67,6 @@ function RepositoryRow({ mark }: { mark: ApiRepositoryMark }) {
       }
     >
       <div className="flex items-center gap-1.5">
-        <Button
-          variant="ghost"
-          size="sm"
-          nativeButton={false}
-          render={
-            <Link to="/repositories/$owner/$name" params={{ owner, name }} />
-          }
-        >
-          Run profile
-        </Button>
         {mark.source === "upload" && (
           <Button
             variant="ghost"

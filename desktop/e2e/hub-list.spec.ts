@@ -41,7 +41,7 @@ let hidden: HiddenApp
 let page: Page
 
 test.beforeAll(async () => {
-  folder = mkdtempSync(join(tmpdir(), "agents-fake-hub-"))
+  folder = mkdtempSync(join(tmpdir(), "tiller-fake-hub-"))
   hub = await startFakeHub(folder, {
     threads: [
       { ...shared, owner: { runner: FAKE_RUNNER_ID, open: true, heardAt: 0 } },

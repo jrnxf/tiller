@@ -132,7 +132,7 @@ export type HubFileStoreDeps = {
   db: Db
   /** The data folder of the service. The store uses `hub-files/` in it. */
   dataDir: string
-  /** `config.sandbox.minFreeDiskGb`: the free disk that a put keeps. */
+  /** `config.minFreeDiskGb`: the free disk that a put keeps. */
   minFreeDiskGb: number
   /** For tests. The default reads the disk of the folder. */
   readDisk?: typeof readDisk

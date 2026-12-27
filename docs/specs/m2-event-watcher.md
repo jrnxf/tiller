@@ -1,5 +1,7 @@
 # Spec: the event watcher milestone
 
+Removed with the agents in code (decision [0022](../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)). The receive path stays, parked: the relay, the queue reader and the signature check.
+
 Status: the owner made the seven picks of section 13.1 on 2026-11-30. The build follows its task list, kept outside this repository.
 Date: 2026-11-30
 

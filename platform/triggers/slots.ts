@@ -1,9 +1,7 @@
-// Slot matching for schedule triggers (spec 5.9).
+// Slot matching for the times of automations (spec 5.9).
 //
-// graphile-worker fires cron lines in UTC only. The platform registers one UTC
-// line per schedule (`utcCandidateLine`), and the task that the line starts
-// asks `matchSlot` whether this UTC minute is a real slot of the schedule in
-// its own time zone. The key of a match is the unique key of the run.
+// `matchSlot` says whether a UTC minute is a real slot of a cron line in its
+// own time zone. The key of a match is the unique key of the run.
 //
 // DST rules (spec 5.9 is silent, so these follow cronie/Vixie cron):
 // - Spring change, a local time that does not exist: the slot runs once, at
@@ -22,19 +20,9 @@ import { Cron } from "croner"
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 
-// Offsets and changes for UTC candidate lines come from this window. A rule
-// change of a zone after it is not seen: build the line again at start-up.
+// Offsets and changes of a zone come from this window.
 const OFFSET_WINDOW_START = Date.UTC(2026, 0, 1)
 export const OFFSET_WINDOW_END = Date.UTC(2037, 0, 1)
-
-// The years that the period samples. Four years hold a leap year, so a
-// yearly schedule and a schedule of 29 February show their gaps. A schedule
-// with fewer than two slots in them is sampled to the end of the offset
-// window, and one that still has fewer has no period. Fixed years, so that a
-// definition does not change its verdict with the date.
-const PERIOD_FIRST_YEAR = 2026
-const PERIOD_YEARS = 4
-const PERIOD_LAST_YEAR = new Date(OFFSET_WINDOW_END).getUTCFullYear() - 1
 
 const formatters = new Map<string, Intl.DateTimeFormat>()
 
@@ -176,26 +164,6 @@ function segmentsOf(timeZone: string): Segment[] {
   return segments
 }
 
-// The instant of a wall time. A repeated time gives its first pass. A skipped
-// time gives the instant of the change.
-function instantOfWall(segments: Segment[], wall: number): number {
-  for (const [index, segment] of segments.entries()) {
-    const next = segments[index + 1]
-    const instant = wall - segment.offset
-    if (instant >= segment.from && (!next || instant < next.from)) {
-      return instant
-    }
-    if (
-      next &&
-      wall >= next.from + segment.offset &&
-      wall < next.from + next.offset
-    ) {
-      return next.from
-    }
-  }
-  return wall - (segments[0]?.offset ?? 0)
-}
-
 export type LocalSlot = { at: number; key: string }
 
 /**
@@ -333,67 +301,4 @@ function hourList(field: string): number[] {
 
 function fieldsOf(expression: string): string[] {
   return expression.trim().split(/\s+/)
-}
-
-// The UTC cron line for graphile-worker. It covers every UTC minute at which
-// a slot can match: the minutes of the local expression, moved by each offset
-// of the zone, and the minute of each change (a skipped slot runs there). Hour,
-// day and month stay `*`, because the match decides them. The task name goes
-// after the line.
-export function utcCandidateLine(expression: string, timeZone: string): string {
-  const [minuteField = "*"] = fieldsOf(expression)
-  const localMinutes = minuteList(minuteField)
-  const segments = segmentsOf(timeZone)
-  const shifts = new Set(
-    segments.map((segment) => (((segment.offset / MINUTE) % 60) + 60) % 60),
-  )
-  const minutes = new Set<number>()
-  for (const local of localMinutes) {
-    for (const shift of shifts) minutes.add((local - shift + 60) % 60)
-  }
-  for (const segment of segments.slice(1)) {
-    minutes.add((segment.from / MINUTE) % 60)
-  }
-  if (minutes.size === 60) return "* * * * *"
-  return `${[...minutes].toSorted((a, b) => a - b).join(",")} * * * *`
-}
-
-// The period of a schedule: the shortest time between two consecutive slots
-// over the sample years, counted in real time. The short day of a spring
-// change counts, and slots that run together at a change count once. A
-// schedule with fewer than two slots in the years has no period (Infinity).
-export function schedulePeriodMs(expression: string, timeZone: string): number {
-  const fields = fieldsOf(expression)
-  const [minuteField = "*", hourField = "*"] = fields
-  const dayCron = wallCron(`0 0 ${fields.slice(2).join(" ")}`)
-  const minutes = minuteList(minuteField)
-  const hours = hourList(hourField)
-  const segments = segmentsOf(timeZone)
-  let previous: number | null = null
-  let slots = 0
-  let shortest = Infinity
-  for (let year = PERIOD_FIRST_YEAR; year <= PERIOD_LAST_YEAR; year++) {
-    if (year >= PERIOD_FIRST_YEAR + PERIOD_YEARS && slots >= 2) break
-    const yearStart = Date.UTC(year, 0, 1)
-    const yearEnd = Date.UTC(year + 1, 0, 1)
-    for (let day = yearStart; day < yearEnd; day += DAY) {
-      if (!dayCron.match(new Date(day))) continue
-      for (const hour of hours) {
-        for (const minute of minutes) {
-          const instant = instantOfWall(
-            segments,
-            day + hour * 60 * MINUTE + minute * MINUTE,
-          )
-          if (previous === null || instant !== previous) slots++
-          if (previous !== null && instant !== previous) {
-            shortest = Math.min(shortest, instant - previous)
-          }
-          previous = instant
-        }
-      }
-      // No gap is shorter than a minute.
-      if (shortest <= MINUTE) return shortest
-    }
-  }
-  return shortest
 }

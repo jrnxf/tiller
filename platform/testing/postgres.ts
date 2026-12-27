@@ -95,14 +95,6 @@ function binary(name: string): string {
   return dir ? join(dir, name) : name
 }
 
-/**
- * Whether this machine has the Postgres programs that `startPostgres` runs.
- * A host that uses a Postgres on another machine has none of them.
- */
-export function hasPostgresPrograms(): boolean {
-  return Bun.which(binary("initdb")) !== null
-}
-
 // Homebrew builds stop at start-up on macOS unless the locale is valid.
 const env = { ...process.env, LC_ALL: "C.UTF-8" }
 
@@ -251,7 +243,7 @@ type Shared = {
 // The folder of the cluster of this process. The pid in the name lets a test
 // file that `bun test --isolate` loads with fresh modules find the cluster.
 // Each worker of `bun test --parallel` is a process, so each has its own.
-const FOLDER_PREFIX = `agents-pg-${process.pid}-`
+const FOLDER_PREFIX = `tiller-pg-${process.pid}-`
 // Holds the port, once the server runs.
 const PORT_FILE = "port"
 

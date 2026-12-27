@@ -1,10 +1,10 @@
 // The queries of the machine screen (spec 7): the samples of the host, and
-// the readings of the database and the runs.
+// the readings of the database.
 
-import { gte, inArray, lt, sql } from "drizzle-orm"
+import { gte, lt, sql } from "drizzle-orm"
 
 import { run, type Db } from "./pool"
-import { machineSamples, runs } from "./schema"
+import { machineSamples } from "./schema"
 
 export type MachineSampleRow = {
   at: Date
@@ -12,8 +12,6 @@ export type MachineSampleRow = {
   freeMemoryBytes: number
   diskFreeBytes: number | null
   dbBytes: number | null
-  liveRuns: number
-  queuedRuns: number
 }
 
 export async function insertMachineSample(
@@ -32,8 +30,10 @@ export async function insertMachineSample(
             ? null
             : Math.round(sample.diskFreeBytes),
         dbBytes: sample.dbBytes === null ? null : Math.round(sample.dbBytes),
-        liveRuns: sample.liveRuns,
-        queuedRuns: sample.queuedRuns,
+        // The counts of the runs of the agents in code: none runs. The
+        // columns stay until the tables of those agents go.
+        liveRuns: 0,
+        queuedRuns: 0,
       })
       .onConflictDoNothing({ target: machineSamples.at }),
   )
@@ -66,8 +66,6 @@ export async function listMachineSamples(
         freeMemoryBytes: machineSamples.freeMemoryBytes,
         diskFreeBytes: machineSamples.diskFreeBytes,
         dbBytes: machineSamples.dbBytes,
-        liveRuns: machineSamples.liveRuns,
-        queuedRuns: machineSamples.queuedRuns,
       })
       .from(machineSamples)
       .where(gte(machineSamples.at, since))
@@ -105,33 +103,5 @@ export async function readDatabase(db: Db): Promise<DatabaseReading> {
     sizeBytes: Number(row.size),
     connections: Number(row.connections),
     maxConnections: Number(row.max_connections),
-  }
-}
-
-export type RunCounts = {
-  running: number
-  queued: number
-  /** The age of the oldest queued run, in milliseconds. Null with none. */
-  oldestQueuedMs: number | null
-}
-
-export async function readRunCounts(db: Db): Promise<RunCounts> {
-  const [row] = await run(
-    db.orm
-      .select({
-        running: sql<string>`count(*) FILTER (WHERE ${runs.state} = 'running')`,
-        queued: sql<string>`count(*) FILTER (WHERE ${runs.state} = 'queued')`,
-        oldestMs: sql<
-          string | null
-        >`(extract(epoch FROM now() - min(${runs.createdAt})
-          FILTER (WHERE ${runs.state} = 'queued')) * 1000)`,
-      })
-      .from(runs)
-      .where(inArray(runs.state, ["running", "queued"])),
-  )
-  return {
-    running: Number(row?.running ?? 0),
-    queued: Number(row?.queued ?? 0),
-    oldestQueuedMs: row?.oldestMs == null ? null : Number(row.oldestMs),
   }
 }

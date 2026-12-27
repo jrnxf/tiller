@@ -11,13 +11,10 @@ import { join } from "node:path"
 
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import { SESSION_COOKIE } from "./guards"
 import { json } from "./router"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -28,11 +25,9 @@ import { signIn, type SignedIn } from "@/tests/support/sign-in"
 import type { ApiError } from "./api-types"
 
 const runsToken = "fedcba9876543210".repeat(4)
-const ticketsToken = "0123456789abcdef".repeat(4)
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let server: HttpServer
 let root: string
 let base: string
@@ -52,22 +47,12 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
     RUNS_API_TOKEN: runsToken,
-    TICKETS_API_TOKEN: ticketsToken,
-  })
-  const registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
   })
   const whoami = ({ credentialId }: { credentialId: string | null }) =>
     json({ credentialId })
   server = startServer({
     config,
-    deps: { registry, db, executor },
+    deps: { db },
     staticDir: root,
     port: 0,
     routes: [
@@ -90,7 +75,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
   await rm(root, { recursive: true, force: true })
@@ -146,8 +130,6 @@ test("a route with no public mark answers a request with no credential", async (
     if (route.acceptsRunner === true) sharedRoutes.push(name)
     if (route.public === true) {
       publicRoutes.push(name)
-      // The webhook route answers 401 itself, to a delivery with no
-      // signature.
       expect([name, code]).not.toEqual([name, "signin_required"])
     } else if (response.status !== 401 || code !== "signin_required") {
       answered.push(`${name}: ${response.status} ${code}`)
@@ -158,7 +140,6 @@ test("a route with no public mark answers a request with no credential", async (
   // fails here until the spec names it.
   expect(publicRoutes.toSorted()).toEqual([
     "GET /v1/info",
-    "POST /hooks/:agent",
     "POST /v1/pair/redeem",
   ])
   // The runner paths of sign-in spec 5.9, and no others: a runner credential
@@ -185,7 +166,7 @@ test("a route with no public mark answers a request with no credential", async (
   for (const [method, path] of [
     ["GET", "/api/nope"],
     ["GET", "/v1/nope"],
-    ["DELETE", "/api/agents"],
+    ["DELETE", "/api/machine"],
     ["POST", "/runs"],
   ] as const) {
     const response = await send(method, path)
@@ -207,7 +188,7 @@ test("a route with no public mark answers a request with no credential", async (
   // A health monitor that sends HEAD gets the public read, and only it.
   const head = await send("HEAD", "/v1/info")
   expect([head.status, await head.text()]).toEqual([200, ""])
-  expect((await send("HEAD", "/api/agents")).status).toBe(401)
+  expect((await send("HEAD", "/api/machine")).status).toBe(401)
 })
 
 test("a request from loopback needs no credential", async () => {
@@ -247,20 +228,13 @@ test("a request from loopback needs no credential", async () => {
     expect(await response.json()).toEqual({ credentialId: device.id })
   }
 
-  // The tokens of today work on their marked routes only, and a handler gets
-  // no credential id for them.
-  const runs = await send("GET", "/api/runs", {
+  // The runs token works on its marked routes only.
+  const runs = await send("GET", "/api/reminders", {
     authorization: `Bearer ${runsToken}`,
   })
   expect(runs.status).toBe(200)
-  const lists = await send("GET", "/api/ticket-lists", {
-    authorization: `Bearer ${ticketsToken}`,
-  })
-  expect(lists.status).toBe(200)
-  for (const token of [runsToken, ticketsToken]) {
-    const response = await read({ authorization: `Bearer ${token}` })
-    expect(response.status).toBe(403)
-  }
+  const response = await read({ authorization: `Bearer ${runsToken}` })
+  expect(response.status).toBe(403)
 })
 
 test("a runner credential reads the thread list", async () => {
@@ -345,7 +319,7 @@ test("a cookie request from another origin changes state", async () => {
 
 test("a page with no cookie starts preloads that fail", async () => {
   const linkOf = async (headers: Record<string, string>) =>
-    (await send("GET", "/runs", headers)).headers.get("link")
+    (await send("GET", "/", headers)).headers.get("link")
   expect(await linkOf({})).toBeNull()
   expect(await linkOf({ cookie: `${SESSION_COOKIE}=agd_short` })).toBeNull()
   expect(await linkOf({ cookie: runner.cookie })).toBeNull()
@@ -354,5 +328,5 @@ test("a page with no cookie starts preloads that fail", async () => {
   expect(await linkOf({ authorization: device.authorization })).toBeNull()
 
   const link = await linkOf({ cookie: device.cookie })
-  expect(link).toContain("</api/agents>; rel=preload")
+  expect(link).toContain("</v1/info>; rel=preload")
 })

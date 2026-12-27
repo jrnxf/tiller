@@ -1,5 +1,7 @@
 # Spec: the ticket loop
 
+Removed with the agents in code (decision [0022](../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built, on `main` since release 0.1.0-pre.11. The owner accepted the design on 2026-12-03, after six review rounds, and answered the picks (section 12.1). The pick of section 5.6 is closed: `claude` runs in the sandbox (coding agent spec, decision D1, 2026-12-04). The module review of 2026-12-07 checked the code against criteria 69 to 89. Lines that start with "Built:" say where the build differs from the design. The pilot (criteria 87 and 88) has not run.
 Date: 2026-12-03. Updated 2026-12-07.
 
@@ -573,7 +575,7 @@ The CI fix dry run (2026-12-17) collects the rate data for CI fix runs. It start
 - Trigger: a `check_suite` delivery of the GitHub App with action `completed` and a conclusion of `failure` or `timed_out`. Other conclusions and actions log nothing.
 - Match: a workspace row with a `pull_request`, whose `branch_head` is the `head_sha` of the suite, on the repository of the delivery. One line for each chat: the tip of the chat when its row has the head, else the newest run that has it.
 - The line: `CI fix dry run: run <id>, chat <id>, <owner/name>#<n>, head <sha>, conclusion <c>, follow-up allowed yes|no (<code>), delivery <id>.` The answer comes from the checks of the follow-up route (`followUpRefusalNow` in `platform/controls/follow-up.ts`): an ended chat run with a session, the tip of its chat, a workspace that is not removed. A ticket run gets `no (ticket_run)`.
-- Count: `journalctl -u agents --since "14 days ago" | grep "CI fix dry run:"`. One red commit can send several suites (one for each app), so count distinct heads.
+- Count: `journalctl -u tiller --since "14 days ago" | grep "CI fix dry run:"`. One red commit can send several suites (one for each app), so count distinct heads.
 - It needs the GitHub App to deliver `check_suite` events, and an agent with a `github` source webhook trigger, because the receive steps check the signature against that source.
 
 Not planned: a ticket groomer, a flake fixer, a dependency fixer, a spec checker before filing, a retro agent, and the local markdown tracker.

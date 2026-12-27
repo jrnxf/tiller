@@ -7,12 +7,14 @@ import {
   type Log,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
+  hubRunnerListSchema,
+  type PlanLimitWindow,
+  readPlanLimits,
   summaryFactsOf,
   type ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { createConnection, type Socket } from "node:net"
-import { join } from "node:path"
 
 import { copyEntries, copyGone, GONE_KEEP_MS } from "../db/copy"
 import { readLastChange } from "../db/copy-reads"
@@ -21,12 +23,9 @@ import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { connectFakeRunner, type FakeLineRunner } from "../hub/fake-runner"
 import { createLineServer, LINE_PATH } from "../hub/line"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import { COPY_STREAMS_MAX } from "./routes/threads"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -36,7 +35,6 @@ import { signIn, type SignedIn } from "@/tests/support/sign-in"
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let server: HttpServer
 let base: string
 let lineUrl: string
@@ -49,21 +47,10 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  const registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   server = startServer({
     config,
     deps: {
-      registry,
       db,
-      executor,
       line: createLineServer({ db, log: () => {} }),
     },
     port: 0,
@@ -74,7 +61,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })
@@ -888,17 +874,14 @@ test("a quiet stream ends past its age, and the reader goes on from its cursor",
   const log = thread.log.id
   const line = await connect("mac-age", [thread])
   // A second hub on the same copy, whose streams are past their age at once.
+  const config = loadConfig({
+    DATABASE_URL: postgres.url,
+    PUBLIC_ORIGIN: "https://tiller.example.com",
+  })
   const aged = startServer({
-    config: loadConfig({
-      DATABASE_URL: postgres.url,
-      PUBLIC_ORIGIN: "https://tiller.example.com",
-    }),
+    config,
     deps: {
-      registry: await loadRegistry(
-        join(import.meta.dir, "../../tests/fixtures/agents"),
-      ),
       db,
-      executor,
       line: createLineServer({ db, log: () => {} }),
       copyStreams: { keepaliveMs: 20, maxAgeMs: () => 0 },
     },
@@ -1211,6 +1194,51 @@ test("the waiting count of a runner card counts only the waiting commands of tha
   })
   expect(card("mac-b")?.waiting).toBe(1)
   expect(card("mac-b")?.waitingThreads).toHaveLength(1)
+})
+
+// Bug: one plan window that this hub cannot read, as from a newer runner,
+// closes the line of the Mac and stops the copy of each of its threads, or
+// hides the other windows from the phone (thread protocol spec 5.30).
+test("a phone reads the plan limits of a Mac past one window that nobody can read", async () => {
+  const device = await signIn(db)
+  const thread = logOf("mac-limits", 1, 1)
+  const line = await connect("mac-limits", [thread])
+  const week: PlanLimitWindow = {
+    window: "seven_day",
+    label: "Week",
+    utilization: 0.41,
+    resetsAt: 1_900_000_000,
+    status: "allowed",
+  }
+  line.send({
+    type: "machine",
+    turns: 0,
+    cpu: 0.1,
+    memory: { used: 1, total: 2 },
+    disk: { free: 1 },
+    limits: [
+      {
+        provider: "claude",
+        at: 1_899_990_000,
+        windows: [week, { ...week, window: "month", status: "throttled" }],
+      },
+      { provider: "codex" },
+    ],
+  })
+  const read = async () => {
+    const response = await send("GET", "/v1/runners", device)
+    const { runners } = hubRunnerListSchema.parse(await response.json())
+    return runners.find((each) => each.id === "mac-limits")
+  }
+  for (let i = 0; i < 400 && !(await read())?.machine; i++) await Bun.sleep(5)
+  const runner = await read()
+  expect(runner?.open).toBe(true)
+  expect(readPlanLimits(runner?.machine?.limits)).toEqual([
+    { provider: "claude", at: 1_899_990_000, windows: [week] },
+  ])
+  // An older runner sends none.
+  expect(readPlanLimits(undefined)).toEqual([])
+  line.close()
 })
 
 // Bug: the phone shows a Mac as awake after the Mac slept, until the next

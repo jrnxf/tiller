@@ -12,12 +12,9 @@ import { join } from "node:path"
 import { createPairing } from "../access/pairing"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import { SESSION_COOKIE } from "./guards"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -28,7 +25,6 @@ import type { ApiError } from "./api-types"
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let server: HttpServer
 let root: string
 let base: string
@@ -44,19 +40,10 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  const registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   startAnother = () =>
     startServer({
       config,
-      deps: { registry, db, executor },
+      deps: { db },
       staticDir: root,
       port: 0,
     })
@@ -66,7 +53,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
   await rm(root, { recursive: true, force: true })
@@ -159,7 +145,7 @@ test("the session cookie is set without HttpOnly or with a Domain", async () => 
   expect(JSON.stringify(logged)).not.toContain(code)
 
   // The cookie works, and the same code fails the second time.
-  const read = await send("GET", "/api/agents", {
+  const read = await send("GET", "/api/machine", {
     headers: { cookie: `${cookie.name}=${cookie.value}` },
   })
   expect(read.status).toBe(200)
@@ -234,7 +220,7 @@ test("a sign out from another origin removes the device", async () => {
   const evil = await signOut("https://evil.example.net")
   expect([evil.status, await codeOf(evil)]).toEqual([403, "forbidden"])
   expect(
-    (await send("GET", "/api/agents", { headers: { cookie } })).status,
+    (await send("GET", "/api/machine", { headers: { cookie } })).status,
   ).toBe(200)
 
   const out = await signOut(base)
@@ -250,7 +236,7 @@ test("a sign out from another origin removes the device", async () => {
       "Secure",
     ],
   })
-  const after = await send("GET", "/api/agents", { headers: { cookie } })
+  const after = await send("GET", "/api/machine", { headers: { cookie } })
   expect([after.status, await codeOf(after)]).toEqual([401, "signin_required"])
 })
 

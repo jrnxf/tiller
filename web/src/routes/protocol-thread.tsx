@@ -1,8 +1,6 @@
 // The page of a thread of the protocol source. One route,
-// `/threads/$threadId`, serves each thread: the thread source decides if an
-// id opens the thread view or the run page (thread screens spec 6.3, item
-// 8). The thread route opens this page when the source holds the id.
-import { HOST_RUNNER, type ThreadRow } from "@jrnxf/tiller/chat/client"
+// `/threads/$threadId`, serves each thread. The route opens this page when a
+// thread source holds the id.
 import { useQuery } from "@tanstack/react-query"
 import { useRouterState } from "@tanstack/react-router"
 import * as React from "react"
@@ -14,10 +12,8 @@ import {
   protocolInfoQuery,
   protocolThreadsQuery,
 } from "@/api/protocol-source"
-import { RunSkeleton } from "@/app/skeletons"
 import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
-import { SendArrival, THREAD_STAGE } from "@/components/new-thread/send-motion"
-import { threadFaceKey } from "@/components/run/kept-face"
+import { SendArrival } from "@/components/new-thread/send-motion"
 import {
   blocksThread,
   RunnerDownNotice,
@@ -36,11 +32,14 @@ import { ThreadPanel } from "@/components/thread/thread-panel"
 import { ThreadPlanLine } from "@/components/thread/thread-plan-line"
 import { ThreadView, ThreadViewSkeleton } from "@/components/thread/thread-view"
 
+import type { ThreadRow } from "@jrnxf/tiller/chat/client"
+
 import type { ProtocolClient } from "@/api/protocol-client"
 
 export function ProtocolThreadPage({
   client,
   kind,
+  found,
   threadId,
 }: {
   /** The client that the loader of the route loaded. */
@@ -51,6 +50,8 @@ export function ProtocolThreadPage({
    * issue 15).
    */
   kind: "runner" | "hub"
+  /** The summary that the route found, for a thread that no list names. */
+  found?: ThreadRow | undefined
   threadId: string
 }) {
   // The info and the summaries come from the thread list of the window,
@@ -104,6 +105,7 @@ export function ProtocolThreadPage({
       : [...(archivedAtLoad ?? []), ...(threadsAtLoad ?? [])]
     const byId = new Map(
       [
+        ...(found === undefined ? [] : [found]),
         ...atLoad,
         ...[...snapshot.archived, ...snapshot.all]
           .filter((thread) => thread.sourceKind === kind)
@@ -113,6 +115,7 @@ export function ProtocolThreadPage({
     return [...byId.values()]
   }, [
     kind,
+    found,
     listLoaded,
     archivedAtLoad,
     threadsAtLoad,
@@ -196,18 +199,18 @@ export function ProtocolThreadPage({
           slots={withDown}
           openAt={openAt}
         />
-        <SendArrival threadId={threadId} stage={THREAD_STAGE} />
+        <SendArrival threadId={threadId} />
       </div>
     </ThreadActionsProvider>
   )
 }
 
 /**
- * The pending page of the thread route, in the shape of the page that will
- * open: the thread view for a thread of the runner or of the copy of the
- * hub, else the run page. A tap on a row knows the source of its thread at
- * once. Until the lists of the sources are known, the page stays blank, so
- * the owner never sees one skeleton swap for another.
+ * The pending page of the thread route, in the shape of the thread view. A
+ * tap on a row knows its thread at once. An id that no list holds can still
+ * be a thread (one that waits for its Mac) or no thread at all: the page
+ * stays blank until the source answers, so the owner never sees a thread
+ * take shape and go.
  */
 export function ThreadPending({ threadId }: { threadId: string }) {
   const snapshot = useThreadListSnapshot()
@@ -229,31 +232,16 @@ export function ThreadPending({ threadId }: { threadId: string }) {
     ...hubArchivedThreadsQuery,
     enabled: false,
   })
-  const row = [...snapshot.all, ...snapshot.archived].find(
-    (thread) => thread.summary.id === threadId,
-  )
-  if (row !== undefined) {
-    return row.place === "host" ? (
-      <RunSkeleton faceKey={threadFaceKey(threadId)} />
-    ) : (
-      <ThreadViewSkeleton threadId={threadId} />
+  const held =
+    [...snapshot.all, ...snapshot.archived].some(
+      (thread) => thread.summary.id === threadId,
+    ) ||
+    [threads, archived, hubThreads, hubArchived].some((list) =>
+      list?.some((thread) => thread.id === threadId),
     )
-  }
-  // A host thread rides in the hub list, but it opens in the run page.
-  const holds = (list: readonly { id: string; runner: string }[] | undefined) =>
-    list?.some(
-      (thread) => thread.runner !== HOST_RUNNER && thread.id === threadId,
-    ) ?? false
-  if ([threads, archived, hubThreads, hubArchived].some(holds)) {
-    return <ThreadViewSkeleton threadId={threadId} />
-  }
-  if (
-    threads === undefined ||
-    archived === undefined ||
-    hubThreads === undefined ||
-    hubArchived === undefined
-  ) {
-    return <div aria-busy className="h-full" />
-  }
-  return <RunSkeleton faceKey={threadFaceKey(threadId)} />
+  return held ? (
+    <ThreadViewSkeleton threadId={threadId} />
+  ) : (
+    <div aria-busy className="h-full" />
+  )
 }

@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { listMachineSamples } from "../db/machine"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
-import { createRun } from "../db/runs"
 import {
   readMachine,
   startMachineSampler,
@@ -70,7 +69,6 @@ function deps(db: Db, at: string, extra: Partial<MachineDeps> = {}) {
   return {
     db,
     dataDir: "./data",
-    liveRunLimit: 4,
     version: "1.2.3",
     readings: readings(),
     now: () => new Date(at),
@@ -79,16 +77,8 @@ function deps(db: Db, at: string, extra: Partial<MachineDeps> = {}) {
 }
 
 describe("readMachine", () => {
-  test("reads Postgres, the runs, the queue and the uptime", async () => {
+  test("reads Postgres and the uptime", async () => {
     const db = await fresh()
-    const run = await createRun(db, {
-      agentId: "a",
-      trigger: { kind: "manual" },
-      title: "T",
-      pool: "api",
-    })
-    expect(run.state).toBe("queued")
-
     const body = await readMachine(deps(db, "2026-06-10T12:00:00.000Z"))
     expect(body.postgres.up).toBe(true)
     if (body.postgres.up) {
@@ -97,9 +87,6 @@ describe("readMachine", () => {
       expect(body.postgres.maxConnections).toBeGreaterThan(0)
       expect(body.postgres.version).toMatch(/^\d+/)
     }
-    expect(body.runs.live).toBe(0)
-    expect(body.queue.queued).toBe(1)
-    expect(body.queue.oldestWaitSeconds).toBeGreaterThanOrEqual(0)
     expect(body.uptime).toEqual({
       startedAt: "2026-06-10T11:00:00.000Z",
       seconds: 3600,
@@ -193,8 +180,6 @@ describe("samples", () => {
       load1: 1.5,
       freeMemoryBytes: 5 * GIB,
       diskFreeBytes: 46 * GIB,
-      liveRuns: 0,
-      queuedRuns: 0,
     })
     expect(rows[0]?.dbBytes).toBeGreaterThan(0)
     expect(rows[1]).toMatchObject({ load1: 2.5, diskFreeBytes: null })
@@ -218,7 +203,7 @@ describe("samples", () => {
       "2026-06-10T10:00:00.000Z",
       "2026-06-10T10:05:00.000Z",
     ])
-    expect(body.samples[0]).toMatchObject({ load1: 1.5, liveRuns: 0 })
+    expect(body.samples[0]).toMatchObject({ load1: 1.5 })
   })
 
   test("a failed sample goes to the log and the sampler goes on", async () => {

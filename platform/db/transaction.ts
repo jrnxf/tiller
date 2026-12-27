@@ -38,36 +38,6 @@ export async function inTransaction<T>(
 }
 
 /**
- * Runs the reads of `work` on one snapshot of the database, so a write that
- * commits between two of them shows in all or in none. The transaction is
- * read-only.
- */
-export async function inSnapshot<T>(
-  db: Db,
-  work: (tx: Orm) => Promise<T>,
-): Promise<T> {
-  const client = await db.pool.connect()
-  let broken: Error | true | undefined
-  try {
-    // oxlint-disable-next-line tiller/no-raw-sql -- transaction control
-    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-    const result = await work(ormOf(client))
-    // oxlint-disable-next-line tiller/no-raw-sql -- transaction control
-    await client.query("COMMIT")
-    return result
-  } catch (error) {
-    // oxlint-disable-next-line tiller/no-raw-sql -- transaction control
-    await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-      broken = rollbackError instanceof Error ? rollbackError : true
-    })
-    throw error
-  } finally {
-    // A client whose ROLLBACK failed is broken: the pool drops it.
-    client.release(broken)
-  }
-}
-
-/**
  * The Drizzle query builder on a client of a transaction. Name it `tx`, so
  * the lint rule asks for run().
  */

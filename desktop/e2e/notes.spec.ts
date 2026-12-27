@@ -316,7 +316,7 @@ test("a click on a note of a sent message marks its target for 2s", async () => 
   /** The marked text, and whether it shows in the window. */
   const mark = () =>
     page.evaluate(() => {
-      const range = [...(CSS.highlights.get("agents-note-pending") ?? [])][0]
+      const range = [...(CSS.highlights.get("tiller-note-pending") ?? [])][0]
       if (!(range instanceof Range)) return null
       const box = range.getBoundingClientRect()
       return {

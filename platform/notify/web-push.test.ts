@@ -17,7 +17,6 @@ import * as webpush from "web-push"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { addPushSubscription, listPushSubscriptions } from "../db/push"
-import { createRunWatchers, type RunWatchers } from "./watchers"
 import { buildPayload, createWebPushChannel, maxPayloadBytes } from "./web-push"
 import {
   POSTGRES_START_TIMEOUT_MS,
@@ -68,10 +67,7 @@ async function subscribe(status: number, name = "a") {
   return subscription
 }
 
-function channel(
-  log: (line: string) => void = () => undefined,
-  watchers?: RunWatchers,
-) {
+function channel(log: (line: string) => void = () => undefined) {
   return createWebPushChannel({
     db,
     vapid,
@@ -79,7 +75,6 @@ function channel(
     // The mock has a self-signed certificate.
     agent: new Agent({ ca: tls.cert }),
     log,
-    ...(watchers === undefined ? {} : { watchers }),
   })
 }
 
@@ -182,40 +177,6 @@ describe("the Web Push channel", () => {
       expect(request.body.length).toBeLessThanOrEqual(4096)
     }
     expect(maxPayloadBytes).toBeLessThanOrEqual(4096)
-  })
-
-  // The phone recording (2026-12-07): an "Approval needed" banner covered
-  // the run header while the run page was open on the phone.
-  test("skips the device that shows the run, and only for a push about that run", async () => {
-    const phone = await subscribe(201, "phone")
-    await subscribe(201, "mac")
-    const watchers = createRunWatchers()
-    watchers.report({ endpoint: phone.endpoint, runId: "r", seq: 1, page: "p" })
-    const pushes = channel(undefined, watchers)
-    const paths = () => seen.map((request) => request.path).toSorted()
-
-    await pushes.send({ title: "t", body: "b", url: "/approve/r", runId: "r" })
-    expect(paths()).toEqual(["/push/mac/201"])
-
-    seen = []
-    await pushes.send({ title: "t", body: "b", url: "/approve/s", runId: "s" })
-    await pushes.send({ title: "t", body: "b", url: "/runs/r" })
-    expect(paths()).toEqual([
-      "/push/mac/201",
-      "/push/mac/201",
-      "/push/phone/201",
-      "/push/phone/201",
-    ])
-
-    seen = []
-    watchers.report({
-      endpoint: phone.endpoint,
-      runId: null,
-      seq: 2,
-      page: "p",
-    })
-    await pushes.send({ title: "t", body: "b", url: "/approve/r", runId: "r" })
-    expect(paths()).toEqual(["/push/mac/201", "/push/phone/201"])
   })
 
   // The host test (2026-12-04): a removed subscription and a send to no

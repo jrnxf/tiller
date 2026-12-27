@@ -10,10 +10,13 @@ test.use({ baseURL, storageState: sharedState() })
 // route where each one lands. The screens that moved into the settings
 // dialog land on the new thread page, under the dialog.
 const moved: Record<string, string> = {
-  "/overview": "/agents",
   "/machine": "/",
   "/repositories/acme/web/settings": "/",
 }
+
+/** The routes of the agents in code. No page reads one. */
+const ENGINE =
+  /^\/api\/(agents|approvals|credentials|handoffs|runs|schedule|threads)\b/
 
 // The bug: a loader or a screen gets a new API read, and the list of
 // platform/http/page-reads.ts does not. The page then waits for that read
@@ -22,34 +25,19 @@ const moved: Record<string, string> = {
 // second time.
 test("a cold load of each page reads only what its Link header names", async ({
   browser,
-  request,
 }) => {
   test.setTimeout(60_000)
-  const origin = new URL(baseURL ?? "").origin
-  // failing-tool ends in a second, so its run page makes no live reads.
-  const started = await request.post("/api/runs", {
-    data: { agentId: "failing-tool", input: "page reads" },
-    headers: { origin },
-  })
-  expect(started.status()).toBe(201)
-  const { run } = (await started.json()) as { run: { id: string } }
-  await expect
-    .poll(async () => {
-      const response = await request.get(`/api/runs/${run.id}`)
-      return ((await response.json()) as { run: { state: string } }).run.state
-    })
-    .toBe("failed")
-
   const paths = [
     "/",
     "/threads/new",
+    // An old link to the form of the agents in code.
+    "/?agent=echo",
+    // No thread has this id. The page makes the same reads for a thread.
+    "/threads/00000000-0000-4000-8000-000000000000",
+    // The page of the removed screens (web/src/lib/removed-path.ts).
     "/agents",
-    "/runs",
-    `/runs/${run.id}`,
-    `/threads/${run.id}`,
-    "/agents/echo",
-    "/tickets",
-    "/schedule",
+    "/runs/00000000-0000-4000-8000-000000000000",
+    "/approve/00000000-0000-4000-8000-000000000000",
     "/automations",
     "/automations/new",
     // No automation has this id, and the page makes the same reads for it.
@@ -57,7 +45,6 @@ test("a cold load of each page reads only what its Link header names", async ({
     "/usage",
     "/machines",
     "/repositories",
-    "/known-issues",
     "/settings",
     "/?settings=general",
     "/?settings=devices",
@@ -67,10 +54,11 @@ test("a cold load of each page reads only what its Link header names", async ({
     "/?settings=repositories/acme/web",
     "/?settings=usage",
     "/?settings=automations",
-    "/agents?settings=notifications",
+    "/automations?settings=notifications",
     ...Object.keys(moved),
   ]
   const unnamed: Record<string, string[]> = {}
+  const engine: string[] = []
   const landed: Record<string, string> = {}
   for (const path of paths) {
     // A new context has an empty cache, as a first load has.
@@ -79,25 +67,31 @@ test("a cold load of each page reads only what its Link header names", async ({
     const { reads, named } = await coldLoad(page, path)
     const extra = [...new Set(reads)].filter((url) => !named.includes(url))
     if (extra.length > 0) unnamed[path] = extra
+    engine.push(...[...reads, ...named].filter((url) => ENGINE.test(url)))
     if (path in moved) landed[path] = new URL(page.url()).pathname
     await context.close()
   }
   // Each page with a read that its header does not name.
   expect(unnamed).toEqual({})
+  // Bug: a page still asks for the agents in code, and an error line shows
+  // once the service stops them.
+  expect(engine).toEqual([])
   // Bug: an old link to a moved route breaks (desktop shell spec 5.15).
   expect(landed).toEqual(moved)
 })
 
 // An API read: the host API, or a path of the hub such as the devices.
 // The event streams stay open and are no data of the first paint. The list
-// of the hub is no read here: it needs `Protocol-Version`, which a preload
-// cannot send (platform/http/page-reads.ts).
+// of the hub and one thread of it are no reads here: they need
+// `Protocol-Version`, which a preload cannot send. What a new thread on a Mac
+// can take is none too: the page picks the Mac (platform/http/page-reads.ts).
 function isRead(url: URL, method: string): boolean {
   return (
     method === "GET" &&
     (url.pathname.startsWith("/api/") || url.pathname.startsWith("/v1/")) &&
     !url.pathname.endsWith("/events") &&
-    url.pathname !== "/v1/threads"
+    !/^\/v1\/threads(\/[^/]+)?$/.test(url.pathname) &&
+    !url.pathname.endsWith("/new-thread")
   )
 }
 

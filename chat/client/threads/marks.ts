@@ -27,7 +27,7 @@ export function memoryStorage(): StoragePort {
 }
 
 /** The key of the marks in the storage port. */
-export const MARKS_KEY = "agents.threads.marks.v1"
+export const MARKS_KEY = "tiller.threads.marks.v1"
 
 /**
  * A snooze: until when, and the last `seq` of the thread when the owner

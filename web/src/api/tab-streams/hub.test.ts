@@ -8,8 +8,7 @@ import {
 } from "@jrnxf/tiller/chat/client"
 import { afterEach, expect, jest, test } from "bun:test"
 
-import { reduceCredentials } from "../credential-view"
-import { initialLiveRuns, parseLiveFrame, reduceLiveRuns } from "../live-frames"
+import { liveChanges } from "../live-changes"
 import { followLive } from "../live-stream"
 import {
   CLOSE_AFTER_MS,
@@ -17,8 +16,6 @@ import {
   createStreamHub,
   encodeMessage,
 } from "./hub"
-
-import type { ApiCredentialPause, ApiLiveRun } from "@platform/http/api-types"
 
 const ORIGIN = "https://app.example.com"
 
@@ -218,82 +215,51 @@ test("three tabs share one list request, and a late tab sees no deleted thread",
   for (const tab of [...tabs, late]) tab.leave()
 })
 
-const liveRun = (id: string, state: ApiLiveRun["state"]): ApiLiveRun => ({
-  id,
-  agentId: "echo",
-  number: 1,
-  title: `Echo ${id}`,
-  state,
-  chain: id,
-  threadTitle: `Echo ${id}`,
-  threadRuns: 1,
-  continues: null,
-  step: null,
-  startedAt: null,
-  createdAt: "2026-12-20T09:00:00.000Z",
-})
-
-const planPause: ApiCredentialPause = {
-  pool: "plan",
-  variable: "CLAUDE_CODE_OAUTH_TOKEN",
-  pausedAt: "2026-12-20T08:00:00.000Z",
-  status: 401,
-  runId: null,
-  waiting: { runs: 2, agents: ["inbox"] },
-  checkedAt: null,
-  checkResult: null,
-}
-
-/** A tab's live runs and pauses, as `useLiveRuns` reduces them. */
+/** A tab's reads that went old, as `useLiveChanges` finds them. */
 function liveTab(fetch: Fetch) {
-  const tab = {
-    runs: initialLiveRuns,
-    pauses: [] as ApiCredentialPause[],
-    leave: () => {},
-  }
-  tab.leave = followLive({
+  const old: string[] = []
+  const oldAfter = liveChanges()
+  const leave = followLive({
     fetch,
     url: "/api/events",
-    onFrame: (name, event) => {
-      const frame = parseLiveFrame(name, event.data)
-      if (frame === null) return "continue"
-      tab.runs = reduceLiveRuns(tab.runs, frame)
-      if (frame.type === "credentials") {
-        tab.pauses = reduceCredentials(tab.pauses, frame)
-      }
-      return "continue"
+    onFrame: (frame) => {
+      for (const key of oldAfter(frame)) old.push(String(key[0]))
     },
-    onConnection: () => {},
   })
-  return tab
+  return { old, leave }
 }
 
-// The bug: a second tab shows no live run and no paused pool until the next
-// change, because the shared stream sent the snapshot before it joined.
-test("a late tab gets the live runs of now and the open credential pauses", async () => {
+// The bug: a second tab that joins the shared stream late never learns that
+// the stream was down, so its Automations page keeps the old rows.
+test("a late tab reads again after the shared stream was down", async () => {
+  jest.useFakeTimers()
   const service = fakeService()
   const hub = createStreamHub({ fetch: service.fetch, origin: ORIGIN })
   const first = liveTab(hub.fetch)
   await until(() => service.requests.length === 1, "the live request")
-  const [upstream] = service.requests
-  expect(upstream?.url.href).toBe(`${ORIGIN}/api/events`)
-  upstream?.send("snapshot", {
-    type: "snapshot",
-    runs: [liveRun("r1", "running")],
-  })
-  upstream?.send("credentials", { type: "credentials", pools: [planPause] })
-  upstream?.send("run", { type: "run", run: liveRun("r2", "running") })
-  upstream?.send("run", { type: "run", run: liveRun("r1", "succeeded") })
-  await until(() => first.runs.length === 1 && first.runs[0]?.id === "r2", "r2")
+  expect(service.requests[0]?.url.href).toBe(`${ORIGIN}/api/events`)
+  service.requests[0]?.send("snapshot", { type: "snapshot", runs: [] })
+  service.requests[0]?.send("automations", { type: "automations" })
+  await until(() => first.old.length === 1, "the change")
 
+  // The late tab loads its reads now, so nothing of it is old yet.
   const late = liveTab(hub.fetch)
-  await until(
-    () => late.runs.length > 0 && late.pauses.length > 0,
-    "the catch-up",
-  )
-  expect(late.runs.map((run) => run.id)).toEqual(["r2"])
-  expect(late.pauses.map((pause) => pause.pool)).toEqual(["plan"])
+  service.requests[0]?.send("marks", { type: "marks" })
+  await until(() => late.old.length === 1, "the next change")
+  expect(late.old).toEqual(["repository-marks"])
   expect(service.requests).toHaveLength(1)
+
+  service.requests[0]?.end()
+  await until(() => jest.getTimerCount() > 1, "the waits of both tabs")
+  jest.advanceTimersByTime(1000)
+  await until(() => service.requests.length === 2, "the second request")
+  service.requests[1]?.send("snapshot", { type: "snapshot", runs: [] })
+  await until(() => late.old.length === 3, "the reads of the late tab")
+  expect(late.old).toEqual([
+    "repository-marks",
+    "automations",
+    "repository-marks",
+  ])
   first.leave()
   late.leave()
 })

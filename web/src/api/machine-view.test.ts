@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test"
 import {
   diskState,
   formatBytes,
-  sparkBars,
   sparkline,
   uptimeLine,
   uptimeWords,
@@ -51,8 +50,6 @@ function sample(minute: number, over: Partial<ApiMachineSample> = {}) {
     freeMemoryBytes: 8 * GIB,
     diskFreeBytes: null,
     dbBytes: null,
-    liveRuns: 0,
-    queuedRuns: 0,
     ...over,
   } satisfies ApiMachineSample
 }
@@ -170,46 +167,6 @@ describe("sparkline", () => {
       line: "",
       area: "",
     })
-  })
-})
-
-describe("sparkBars", () => {
-  const span = {
-    endMs: Date.UTC(2026, 10, 28, 13, 0),
-    windowMs: 60 * 60_000,
-    buckets: 4,
-  }
-  const samples = [
-    sample(0, { liveRuns: 1 }),
-    sample(5, { liveRuns: 3 }),
-    sample(20, { liveRuns: 0 }),
-    sample(50, { liveRuns: 2 }),
-  ]
-
-  test("a bar is the peak of its part, as a share of the highest", () => {
-    // The third quarter has no sample, so it has no bar.
-    expect(sparkBars(samples, (s) => s.liveRuns, span)).toEqual([
-      1,
-      0,
-      null,
-      2 / 3,
-    ])
-    // A top over the peak is the height of the chart.
-    expect(sparkBars(samples, (s) => s.liveRuns, { ...span, top: 4 })).toEqual([
-      0.75,
-      0,
-      null,
-      0.5,
-    ])
-    // A count of zero is a bar of no height, not a hole.
-    const quiet = [sample(0), sample(20), sample(40), sample(55)]
-    expect(sparkBars(quiet, (s) => s.queuedRuns, span)).toEqual([0, 0, 0, 0])
-    expect(sparkBars([], (s) => s.queuedRuns, span)).toEqual([
-      null,
-      null,
-      null,
-      null,
-    ])
   })
 })
 

@@ -2,8 +2,8 @@
 // shell spec 5.4). Value score: 62. A page that reads the host API in the
 // shell asks a hub that is not paired, and a unit test cannot see which
 // routes do (the loaders, the skeletons and the palette each read on their
-// own). Before this check, an id that no runner thread holds read
-// /api/runs/<id> and /api/agents, and /runs/<id> did the same.
+// own). Before this check, an id that no runner thread holds read two paths
+// of the host.
 
 import { expect, test, type Page } from "@playwright/test"
 
@@ -53,11 +53,9 @@ test("no screen of the shell reads the hub", async () => {
     "/repositories/owner/name",
     "/repositories/owner/name/settings",
     "/approve/no-such-run",
-    "/agents/x",
     "/machines",
     "/agents",
     "/usage",
-    "/schedule",
     "/automations",
     // The sections and details of the settings dialog.
     "/?settings=machines",
@@ -71,7 +69,7 @@ test("no screen of the shell reads the hub", async () => {
     // A loader reads at the navigation, so a short settle shows its reads.
     await page.waitForTimeout(400)
   }
-  // The palette reads the agents in the browser.
+  // The palette reads nothing of the hub either.
   await page.goto("app://app/")
   await page.getByRole("button", { name: "Search" }).first().click()
   await expect(page.locator('[data-slot="palette"]')).toBeVisible()

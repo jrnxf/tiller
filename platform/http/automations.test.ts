@@ -10,17 +10,13 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test"
 import { runMigrations } from "graphile-worker"
-import { join } from "node:path"
 
 import { automationJobKey } from "../db/automations"
 import { copyIndex, copyState } from "../db/copy"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -30,7 +26,6 @@ import { signIn, type SignedIn } from "@/tests/support/sign-in"
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let server: HttpServer
 let device: SignedIn
 let macA: SignedIn
@@ -46,16 +41,11 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  const registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
+  server = startServer({
+    config,
+    deps: { db },
+    port: 0,
   })
-  server = startServer({ config, deps: { registry, db, executor }, port: 0 })
   for (const runner of ["mac-a", "mac-b"]) {
     await db.query(
       "INSERT INTO hub_runners (id, name, version) VALUES ($1, 'Mac', $2)",
@@ -69,7 +59,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })
@@ -617,4 +606,32 @@ test("an open app keeps the old list after a save", async () => {
   } finally {
     stop.abort()
   }
+})
+
+// Bug: a body with no declared length fills the memory of the hub, or a bad
+// request answers 500.
+test("a body that is too large or no JSON, and a limit that is no number, reach the hub", async () => {
+  const post = async (body: ReadableStream | string) =>
+    refusal(
+      await fetch(`http://127.0.0.1:${server.port}/v1/automations`, {
+        method: "POST",
+        headers: {
+          authorization: device.authorization,
+          "content-type": "application/json",
+        },
+        body,
+      }),
+    )
+  const large = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(70 * 1024).fill(32))
+      controller.close()
+    },
+  })
+  expect(await post(large)).toEqual([413, "payload_too_large"])
+  expect(await post("{")).toEqual([400, "bad_request"])
+  const { id } = await make(device)
+  expect(
+    await refusal(await send(device, "GET", `/${id}/runs?limit=ten`)),
+  ).toEqual([400, "bad_request"])
 })

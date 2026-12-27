@@ -9,7 +9,6 @@ import {
   type ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, jest, test } from "bun:test"
-import { join } from "node:path"
 
 import { checkCredential } from "../access/credential"
 import { raiseSeen, readCopy } from "../db/copy"
@@ -17,8 +16,6 @@ import { putHubFileRow } from "../db/hub-files"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { startServer, type HttpServer } from "../http/server"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import { connectFakeRunner, type FakeThread } from "./fake-runner"
 import {
   createLineServer,
@@ -32,7 +29,6 @@ import {
   type LiveFrame,
 } from "./line"
 import { loadConfig, type Config } from "@/platform/config"
-import { loadRegistry, type Registry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -45,8 +41,6 @@ import { signIn, type SignedIn } from "@/tests/support/sign-in"
 let postgres: TestPostgres
 let db: Db
 let config: Config
-let registry: Registry
-let executor: Executor
 let line: LineServer
 let server: HttpServer
 let url: string
@@ -59,20 +53,14 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   // A hub that speaks versions 1 and 2 (hub copy spec 5.4).
   line = createLineServer({ db, versions: { min: 1, max: 2 }, log: () => {} })
   server = startServer({
     config,
-    deps: { registry, db, executor, line },
+    deps: {
+      db,
+      line,
+    },
     port: 0,
   })
   url = `ws://127.0.0.1:${server.port}${LINE_PATH}`
@@ -80,7 +68,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })
@@ -147,9 +134,7 @@ function ownServer(options: Omit<LineServerOptions, "db">, lineDb: Db = db) {
   const own = startServer({
     config,
     deps: {
-      registry,
       db,
-      executor,
       line: createLineServer({ db: lineDb, log: () => {}, ...options }),
     },
     port: 0,
@@ -432,9 +417,7 @@ test("a stop of the hub ends each line with no code", async () => {
   const own = startServer({
     config,
     deps: {
-      registry,
       db,
-      executor,
       line: createLineServer({ db, log: () => {} }),
     },
     port: 0,

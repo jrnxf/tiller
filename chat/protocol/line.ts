@@ -34,7 +34,8 @@ const seq = z.number().int().nonnegative()
  * spec 5.3). `triggers.github`: the frame `triggers`, and the reads that
  * follow it. A runner that only takes the frame must not name it, or the owner
  * hears nothing about an automation that no event starts. `thread.home`: the
- * frame `home.ask` (no-folder threads spec 4.3).
+ * frame `home.ask` (no-folder threads spec 4.3). `thread.new`: the frame
+ * `new.ask` (protocol spec 5.28).
  */
 export const RUNNER_FEATURES = {
   turnSetup: "turn.setup",
@@ -44,6 +45,7 @@ export const RUNNER_FEATURES = {
   automationQuiet: "automation.quiet",
   triggersGithub: "triggers.github",
   threadHome: "thread.home",
+  threadNew: "thread.new",
 } as const
 
 /**
@@ -210,7 +212,8 @@ const bytes = z.number().int().nonnegative()
 
 /**
  * The numbers of the Mac of the runner, each 60s (hub copy spec 5.12 and
- * 5.13). The hub keeps the last one for Machines.
+ * 5.13). The hub keeps the last one for Machines and for the plan usage of
+ * a browser or a phone.
  */
 export const lineMachineSchema = z.looseObject({
   type: z.literal("machine"),
@@ -222,6 +225,13 @@ export const lineMachineSchema = z.looseObject({
   memory: z.looseObject({ used: bytes, total: bytes }),
   /** The free space of the disk of the data folder of the runner, in bytes. */
   disk: z.looseObject({ free: bytes }),
+  /**
+   * The plan limits of the providers, as `GET /v1/limits` of the runner gives
+   * them. A reader checks them apart with `readPlanLimits`: a frame that
+   * fails its schema closes the line, and a bad window must not. An older
+   * runner sends none.
+   */
+  limits: z.unknown().optional(),
 })
 export type LineMachine = z.infer<typeof lineMachineSchema>
 
@@ -249,6 +259,51 @@ export const lineHomeAnswerSchema = z.looseObject({
   answer: z.unknown(),
 })
 export type LineHomeAnswer = z.infer<typeof lineHomeAnswerSchema>
+
+/**
+ * The answer to a `new.ask`: a `newThreadAnswerSchema`, which the hub checks
+ * apart, as it does a draft.
+ */
+export const lineNewAnswerSchema = z.looseObject({
+  type: z.literal("new.answer"),
+  /** The id of the `new.ask`. */
+  id: z.string(),
+  answer: z.unknown(),
+})
+export type LineNewAnswer = z.infer<typeof lineNewAnswerSchema>
+
+/**
+ * The icon of each repository that the runner read since the last frame, as
+ * an offer (spec 5.29): the hub asks for the bytes that it lacks. A long list
+ * comes in more than one frame. The hub checks each value apart: a frame that
+ * fails its schema closes the line, and a bad offer must not. An older hub
+ * skips the frame (rule 7).
+ */
+export const lineIconsSchema = z.looseObject({
+  type: z.literal("icons"),
+  icons: z.array(
+    z.looseObject({
+      /** The repository, as `owner/name`. */
+      repository: z.string(),
+      /**
+       * The path of the file in the repository, and the SHA-256 of its bytes
+       * in hex. Null: the runner read the repository and it has no icon.
+       */
+      icon: z.looseObject({ path: z.string(), hash: z.string() }).nullable(),
+    }),
+  ),
+})
+export type LineIcons = z.infer<typeof lineIconsSchema>
+
+/** The icon that an `icon.want` asked for. */
+export const lineIconSchema = z.looseObject({
+  type: z.literal("icon"),
+  repository: z.string(),
+  path: z.string(),
+  /** The bytes in base64: at most `ICON_MAX_BYTES` before it. */
+  data: z.string(),
+})
+export type LineIcon = z.infer<typeof lineIconSchema>
 
 /**
  * One runner of `GET /v1/runners` on the hub, for Machines (hub copy spec
@@ -418,6 +473,27 @@ export const lineHomeAskSchema = z.looseObject({
 })
 export type LineHomeAsk = z.infer<typeof lineHomeAskSchema>
 
+/**
+ * An app opens the new thread page for this runner (protocol spec 5.28).
+ * Only for a runner that names the feature `thread.new`.
+ */
+export const lineNewAskSchema = z.looseObject({
+  type: z.literal("new.ask"),
+  id: z.string(),
+})
+export type LineNewAsk = z.infer<typeof lineNewAskSchema>
+
+/**
+ * The hub lacks the icon that the runner offered for this repository (spec
+ * 5.29). Only a runner that sent an `icons` frame gets it, so it needs no
+ * feature name.
+ */
+export const lineIconWantSchema = z.looseObject({
+  type: z.literal("icon.want"),
+  repository: z.string(),
+})
+export type LineIconWant = z.infer<typeof lineIconWantSchema>
+
 // --- Both -------------------------------------------------------------------
 
 /** Is the line alive? The other side answers with `pong`. */
@@ -460,6 +536,9 @@ export const runnerFrameSchema = z.discriminatedUnion("type", [
   lineSeenSchema,
   lineDraftAnswerSchema,
   lineHomeAnswerSchema,
+  lineNewAnswerSchema,
+  lineIconsSchema,
+  lineIconSchema,
 ])
 export type RunnerFrame = z.infer<typeof runnerFrameSchema>
 
@@ -478,6 +557,8 @@ export const hubFrameSchema = z.discriminatedUnion("type", [
   lineDraftCancelSchema,
   lineTriggersSchema,
   lineHomeAskSchema,
+  lineNewAskSchema,
+  lineIconWantSchema,
 ])
 export type HubFrame = z.infer<typeof hubFrameSchema>
 

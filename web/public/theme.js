@@ -44,7 +44,7 @@
   try {
     if (
       window.agentsShell !== undefined ||
-      localStorage.getItem("agents:sidebar-hidden") === "true"
+      localStorage.getItem("tiller:sidebar-hidden") === "true"
     ) {
       root.dataset.boot = "off"
     }

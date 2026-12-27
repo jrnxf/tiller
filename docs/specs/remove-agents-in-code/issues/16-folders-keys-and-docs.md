@@ -1,6 +1,6 @@
 # The folders, the environment keys and the docs
 
-Status: open.
+Status: built in PR 1143. Changed from the plan: see "Changed from the plan" at the end.
 
 Wave 5. Spec: [remove the agents in code](../spec.md), section 5, task 10.
 
@@ -39,7 +39,7 @@ The folders of item 1, `package.json`, `scripts/pack-check.ts`, `scripts/preflig
 
 ## Acceptance check
 
-- `rg -n "GITHUB_APP|PLAN_CEILING|SMTP_|RUNS_API_TOKEN" --glob '!docs/specs/**' --glob '!docs/decisions/**'` finds nothing.
+- `rg -n "GITHUB_APP|PLAN_CEILING|SMTP_|TICKETS_API_TOKEN" --glob '!docs/specs/**' --glob '!docs/decisions/**'` finds only the list of old keys in `docs/host.md` and names in tests that are not keys of the service.
 - A throwaway service starts with the `.env.example` of this pull request, filled with test values, and with the env file of before it.
 - `bun scripts/pack-check.ts` passes, and the package holds no file of a removed folder.
 - `rg -n "GitHub App" README.md docs/host.md` finds no line that names the App as a need.
@@ -68,3 +68,15 @@ About 3,000 lines deleted without `examples/`, `sandbox/` and `skills/`, and abo
 ## Rollback
 
 It changes no table. A service that goes back one version reads the keys that the vault still holds. So remove the keys from the vault only when no rollback past this pull request is planned.
+
+## Changed from the plan
+
+- Issue 14 waits for the owner, so `RUNS_API_TOKEN`, its routes, `tiller reminders` and their docs stay. The rest of item 4 for them is now item 6 of issue 14. `TICKETS_API_TOKEN` is gone with its mark in `platform/http/`, because no route took it.
+- Item 6: `loadConfig` ignores a key that it does not know, because its schema drops it. Before this change it checked the value of each old key, so an old key with a bad value stopped the start. Now it does not. One trap was real: `CLOUDFLARE_ACCOUNT_ID` belonged to the relay group and to the build log group. A host can hold it with no relay, so that key alone turns no group on. A test holds it.
+- The free disk key is `config.minFreeDiskGb`. Its name in the env stays `SANDBOX_MIN_FREE_DISK_GB`.
+- `TILLER_AGENTS` left the schema and `.env.example`. `agentsFolder` stays for the one line that `tiller start` logs when that key or the folder is there. A later release can drop the line, `agentsFolder` and their test.
+- `skills/` was also the target of the links `.agents/skills` and `.claude/skills`, and `.tiller/` held the run profile of this repository. They go too. `.github/dependabot.yml` loses its entry for the sandbox image.
+- `.env.example` is in the package now. The install of `docs/host.md` copies it from there, because the starter project that held one is gone.
+- `README.md` had the agents in code as its subject, so it is new, with a picture of a thread. `docs/criteria.md` keeps the rows whose test is still there. `docs/release.md` loses the live, sandbox, digest and event watcher checks. `docs/desktop.md` and `docs/automations.md` had nothing to remove.
+- Three specs are gone in part only, and their status line says what stays: `SPEC.md`, the event watcher and the live run page. The reminders spec waits for issue 14.
+- The install of `docs/host.md` was followed on a throwaway folder and database, with a user unit of systemd in place of the system one. Not run: `useradd`, `apt-get`, the reverse proxy, and the Podman section on real containers.

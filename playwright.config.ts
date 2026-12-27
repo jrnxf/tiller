@@ -16,8 +16,7 @@ const workers = Math.min(4, Math.max(1, Math.floor(free / 2)))
 export default defineConfig({
   testDir: "./e2e",
   globalSetup: "./e2e/support/service.ts",
-  // Each test starts its own run, so the tests are independent. The service
-  // runs up to four runs at one time (LIVE_RUN_LIMIT default).
+  // The tests are independent of each other.
   fullyParallel: true,
   workers,
   retries: 0,

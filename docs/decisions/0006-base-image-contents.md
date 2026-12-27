@@ -1,5 +1,7 @@
 # 0006: What goes in the base image, and what goes in a run profile
 
+The sandbox image left with the agents in code (decision [0022](0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: proposed on 2026-12-17. The owner set the direction. The wording below waits for the owner's approval. Spec: the run profile spec, section 3.1 (`.tiller/Containerfile`).
 
 ## Question

@@ -29,7 +29,6 @@ import {
   type StoredFrame,
 } from "./run-stream"
 import { sleep } from "./sleep"
-import { isGoneStatus } from "./status"
 
 export { isGoneStatus } from "./status"
 
@@ -620,63 +619,6 @@ export function parseSseFrame(
       return data as SessionFrame
     default:
       return null
-  }
-}
-
-/**
- * The frames of one SSE request of a chat server stream. The cursor goes in
- * the `Last-Event-ID` header, as `chat/server/stream.ts` reads it (desktop
- * shell spec 5.3, item 11). The frames end with the body. A
- * status that a new try will not change throws `SessionGoneError`.
- */
-export async function* sseFrames(
-  url: string,
-  options: { from: Cursor | null; signal: AbortSignal },
-): AsyncGenerator<SessionFrame> {
-  const response = await fetch(url, {
-    cache: "no-store",
-    headers: {
-      accept: "text/event-stream",
-      ...(options.from === null ? {} : { "Last-Event-ID": options.from }),
-    },
-    signal: options.signal,
-  })
-  if (!response.ok) {
-    await response.body?.cancel()
-    if (isGoneStatus(response.status)) {
-      throw new SessionGoneError(`The stream answered ${response.status}.`)
-    }
-    throw new Error(`The stream answered ${response.status}.`)
-  }
-  if (response.body === null) return
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-  let buffer = ""
-  try {
-    for (;;) {
-      const chunk = await reader.read()
-      if (chunk.done) return
-      buffer += chunk.value
-      for (;;) {
-        const cut = buffer.indexOf("\n\n")
-        if (cut === -1) break
-        const message = buffer.slice(0, cut)
-        buffer = buffer.slice(cut + 2)
-        let name = "message"
-        let id: string | null = null
-        const data: string[] = []
-        for (const line of message.split("\n")) {
-          if (line.startsWith("event: ")) name = line.slice(7)
-          else if (line.startsWith("id: ")) id = line.slice(4)
-          else if (line.startsWith("data: ")) data.push(line.slice(6))
-        }
-        if (data.length === 0) continue
-        const frame = parseSseFrame(name, id, data.join("\n"))
-        if (frame !== null) yield frame
-      }
-    }
-  } finally {
-    // The reader holds the lock of the body, so the cancel goes through it.
-    await reader.cancel().catch(() => undefined)
   }
 }
 

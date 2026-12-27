@@ -1,15 +1,13 @@
-import {
-  Logger,
-  makeWorkerUtils,
-  parseCrontab,
-  run,
-  type Runner,
-  type WorkerEvents,
-} from "graphile-worker"
+import { Logger, makeWorkerUtils, run, type Runner } from "graphile-worker"
+
 // The queue (graphile-worker) inside the service (spec 5.5, 5.9). It runs
-// in this process through the library API, with one worker. It starts the
-// cron lines of the schedules, backfills the slots of a short stop, and runs
-// the task of each slot.
+// in this process through the library API, with one worker. It runs the tasks
+// of automations and the old reminders, and it has no cron line.
+//
+// The database of an older version can hold jobs and cron lines of the agents
+// in code. The queue asks only for the jobs of the tasks below, so such a job
+// waits with no try and no error, and holds up no other job. Measured in
+// docs/specs/remove-agents-in-code/issues/13-the-engine-no-longer-starts.md.
 //
 // Start order matters:
 // 1. Take the single-process lock. A held lock means that a live service
@@ -17,41 +15,13 @@ import {
 // 2. Release the jobs of dead workers. With the lock held, every job that a
 //    worker holds belongs to a process that is gone (spec 5.5: only one
 //    service process exists). The queue keeps such a job locked for 4 hours.
-// 3. Read the last heartbeat, and run the hook `beforeSlots` (the recovery of
-//    the runs of the last process).
-// 4. Start the queue. Its cron backfills the slots inside the window and
-//    reports the time it started. The slots between the heartbeat and that
-//    time that the window does not cover become the missed entries.
-// 5. Write a new heartbeat, only after the missed entries are stored. A start
-//    that fails before this step leaves the old heartbeat, so the next start
-//    still sees the whole outage. The stop writes one only after this step.
-import { EventEmitter } from "node:events"
-
+// 3. Start the queue, then write the first heartbeat. A start that fails
+//    writes none. `tiller reset` reads it, to see that a service runs.
 import { handleAutomationEvents } from "../automations/settle"
 import { AUTOMATION_EVENTS_TASK } from "../db/automation-jobs"
 import { repairAutomationJobs } from "../db/automation-runs"
 import { createDb, type Db } from "../db/pool"
-import { proposeTask, type ProposeJob } from "../db/ticket-watches"
-import {
-  listJobLockers,
-  readHeartbeat,
-  tryServiceLock,
-  writeHeartbeat,
-  type MissedSlots,
-} from "../db/triggers"
-import {
-  PULL_STATES_TASK,
-  pullStatesCrontab,
-  sweepPullStates,
-  type PullReader,
-} from "../runs/pull-states"
-import {
-  DISPATCH_TASK,
-  dispatchCrontab,
-  dispatchTickets,
-  type DispatchDeps,
-} from "../tickets/dispatch"
-import { proposeSpec } from "../tickets/watch"
+import { listJobLockers, tryServiceLock, writeHeartbeat } from "../db/triggers"
 import {
   AUTOMATION_ASK_TASK,
   AUTOMATION_EXPIRE_TASK,
@@ -61,58 +31,24 @@ import {
   handleAutomationExpire,
   type AutomationDeps,
 } from "./automation"
-import { FINDING_TASK, handleFindingJob } from "./finding"
 import { handleReminder, REMINDER_TASK } from "./reminder"
-import {
-  crontabFor,
-  handleSlot,
-  recordMissedSlots,
-  SCHEDULE_TASK,
-} from "./schedule"
 
 import type { NotificationChannel } from "../notify/channel"
-import type { Registry } from "../registry"
-import type { Executor } from "../runs/executor"
 
 const DEFAULT_HEARTBEAT_MS = 15_000
 const DEFAULT_POLL_MS = 2_000
-// The queue reports that cron started after the backfill. A start that takes
-// longer than this has a problem that the caller must see.
-const CRON_START_TIMEOUT_MS = 30_000
 
 // The names show in pg_stat_activity.
-const QUEUE_APP = "agents-queue"
-const LOCK_APP = "agents-queue-lock"
+const QUEUE_APP = "tiller-queue"
+const LOCK_APP = "tiller-queue-lock"
 
 export type TriggerOptions = {
   databaseUrl: string
   db: Db
-  registry: Registry
-  executor: Pick<Executor, "submit">
   /** Milliseconds between two heartbeats. The default is 15 000. */
   heartbeatMs?: number
   /** Milliseconds between two polls of the queue. The default is 2 000. */
   pollIntervalMs?: number
-  /**
-   * Runs once the lock is held and the dead workers are released, and
-   * before the queue starts. No slot submits a run before it ends, so the
-   * recovery of the executor goes first and the recovered runs keep their
-   * place in the queue for a live slot.
-   */
-  beforeSlots?: () => Promise<void>
-  /**
-   * The ticket dispatcher (ticket loop spec 5.2). With none, the GitHub App
-   * or the owner login is not set, and the queue has no dispatcher line.
-   */
-  tickets?: Pick<
-    DispatchDeps,
-    "reader" | "specs" | "executor" | "ownerLogin" | "channel" | "pickModel"
-  >
-  /**
-   * The pull request read of the sweep (run outcomes spec 5.1). With none,
-   * the GitHub App is not set, and the queue has no sweep line.
-   */
-  pullReader?: PullReader
   /** The act, the limits and the mailbox listener of automations. */
   automations?: Pick<
     AutomationDeps,
@@ -124,8 +60,6 @@ export type TriggerOptions = {
 }
 
 export type Triggers = {
-  /** The missed entries that this start stored. */
-  readonly missed: readonly MissedSlots[]
   /** Stops the queue and the heartbeat and closes the connections. */
   stop(): Promise<void>
 }
@@ -137,7 +71,7 @@ function describeError(error: unknown): string {
 export async function startTriggers(
   options: TriggerOptions,
 ): Promise<Triggers> {
-  const { db, registry, executor, tickets, pullReader } = options
+  const { db } = options
   const log = options.log ?? ((message: string) => console.warn(message))
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS
 
@@ -173,21 +107,6 @@ export async function startTriggers(
   let started = false
   let stopped: Promise<void> | undefined
   const upSince = new Date()
-  // The tick of the ticket dispatcher runs beside the worker, not in it. It
-  // reads GitHub, which can take a minute, and a schedule slot that waited
-  // behind it would count as missed. A fire while a tick runs is skipped.
-  let dispatching: Promise<void> | undefined
-  // The messages of the last tick. A tick logs a message only when the last
-  // one did not, so a lasting state gives one line, not one each minute.
-  let lastSaid = new Set<string>()
-  // A propose that a webhook scheduled runs beside the worker too, as it
-  // reads GitHub and can ask the model router. It waits for the tick in
-  // hand, and a tick waits for it, so two of them never propose one spec
-  // at once.
-  let proposing: Promise<void> = Promise.resolve()
-  // The pull request sweep runs beside the worker too, as it reads GitHub. A
-  // fire while a sweep runs is skipped.
-  let sweeping: Promise<void> | undefined
 
   const stop = (): Promise<void> => {
     stopped ??= (async () => {
@@ -196,13 +115,9 @@ export async function startTriggers(
         await beating
         await runner?.stop()
       } finally {
-        await dispatching
-        await proposing
-        await sweeping
         await queueDb.close()
-        // The last heartbeat is the moment of the stop, so a short stop
-        // shows no gap to the next start. A start that failed has stored no
-        // heartbeat, and the stop keeps the old one, so the outage stays.
+        // The last heartbeat is the moment of the stop. A start that failed
+        // has written none, and the stop writes none for it.
         if (started) await writeHeartbeat(db, new Date()).catch(() => undefined)
         await lock.release()
       }
@@ -223,48 +138,24 @@ export async function startTriggers(
       await utils.release()
     }
 
-    const lastBeat = await readHeartbeat(db)
-    await options.beforeSlots?.()
-
-    const events = new EventEmitter() as WorkerEvents
-    const cronStarted = new Promise<Date>((resolve) => {
-      events.once("cron:started", ({ start }) => resolve(start))
-    })
-
     runner = await run({
       // One worker is enough: a task only starts a run and returns.
       concurrency: 1,
       pgPool: pool,
       noHandleSignals: true,
       pollInterval: options.pollIntervalMs ?? DEFAULT_POLL_MS,
-      events,
       logger: new Logger(() => (level, message) => {
         if (level === "warning" || level === "error") log(message)
       }),
-      parsedCronItems: parseCrontab(
-        [
-          crontabFor(registry),
-          tickets ? dispatchCrontab : "",
-          pullReader ? pullStatesCrontab : "",
-        ]
-          .filter((line) => line !== "")
-          .join("\n"),
-      ),
+      // With no value, the library reads a `crontab` file of the working folder.
+      parsedCronItems: [],
       taskList: {
-        [SCHEDULE_TASK]: async (payload) => {
-          await handleSlot(
-            { db, registry, submit: (input) => executor.submit(input) },
-            payload,
-          )
-        },
         // A throw makes the queue run the job again later, so a fire that a
         // stop cut short still fires (reminders spec 4.5).
         [REMINDER_TASK]: async (payload, helpers) => {
           await handleReminder(
             {
               db,
-              registry,
-              submit: (input, lock) => executor.submit(input, lock),
               channel: options.channel,
               lastAttempt: helpers.job.attempts >= helpers.job.max_attempts,
             },
@@ -317,102 +208,9 @@ export async function startTriggers(
             payload,
           )
         },
-        // A throw makes the queue run the job again later. The job checks
-        // the finding each time, so a retry starts no second run.
-        [FINDING_TASK]: async (payload) => {
-          await handleFindingJob(
-            {
-              db,
-              registry,
-              submit: (input, lock) => executor.submit(input, lock),
-              log,
-            },
-            payload,
-          )
-        },
-        [proposeTask]: (payload) => {
-          if (!tickets || stopped) return
-          const job = payload as ProposeJob
-          const tick = dispatching
-          proposing = proposing
-            .then(() => tick)
-            .then(() =>
-              proposeSpec(
-                { db, registry, log, ...tickets },
-                {
-                  repository: job.repository,
-                  specIssue: job.specIssue,
-                },
-              ),
-            )
-            .then(
-              () => undefined,
-              (error: unknown) =>
-                log(
-                  `The propose of ${job.repository}#${job.specIssue} failed: ${describeError(error)}`,
-                ),
-            )
-        },
-        [DISPATCH_TASK]: () => {
-          if (!tickets || dispatching || stopped) return
-          const said = new Set<string>()
-          const quiet = (message: string) => {
-            said.add(message)
-            if (!lastSaid.has(message)) log(message)
-          }
-          dispatching = proposing
-            .then(() =>
-              dispatchTickets({
-                db,
-                registry,
-                log: quiet,
-                ...tickets,
-              }),
-            )
-            .then(
-              () => undefined,
-              (error: unknown) =>
-                log(`The ticket dispatcher failed: ${describeError(error)}`),
-            )
-            .finally(() => {
-              lastSaid = said
-              dispatching = undefined
-            })
-        },
-        // With no GitHub App, the sweep is not a task at all.
-        ...(pullReader === undefined
-          ? {}
-          : {
-              [PULL_STATES_TASK]: () => {
-                if (sweeping || stopped) return
-                sweeping = sweepPullStates({ db, read: pullReader, log })
-                  .catch((error: unknown) =>
-                    log(
-                      `The pull request sweep failed: ${describeError(error)}`,
-                    ),
-                  )
-                  .finally(() => {
-                    sweeping = undefined
-                  })
-              },
-            }),
       },
     })
 
-    let startTimer: ReturnType<typeof setTimeout> | undefined
-    const start = await Promise.race([
-      cronStarted,
-      new Promise<never>((_, reject) => {
-        startTimer = setTimeout(
-          () => reject(new Error("The queue cron did not start in time.")),
-          CRON_START_TIMEOUT_MS,
-        )
-      }),
-    ]).finally(() => clearTimeout(startTimer))
-
-    const missed = lastBeat
-      ? await recordMissedSlots({ db, registry }, { lastBeat, now: start })
-      : []
     await writeHeartbeat(db, new Date())
     started = true
 
@@ -424,7 +222,7 @@ export async function startTriggers(
       )
     }, heartbeatMs)
 
-    return { missed, stop }
+    return { stop }
   } catch (error) {
     await stop().catch(() => undefined)
     throw error

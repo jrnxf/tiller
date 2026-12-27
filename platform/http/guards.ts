@@ -11,9 +11,6 @@ export type GuardPolicy = {
   hosts: ReadonlySet<string>
   // Origins that a state-changing request may carry.
   origins: ReadonlySet<string>
-  // The bearer token of the external status app. With none, no route takes
-  // it.
-  ticketToken?: string
   // The bearer token of the command line, on the host too. With none, no
   // route takes it.
   runsToken?: string
@@ -59,7 +56,6 @@ export function guardPolicy(config: Config, boundPort: number): GuardPolicy {
       config.publicOrigin,
       ...[...local].map((host) => `http://${host}`),
     ]),
-    ticketToken: config.ticketsApiToken,
     runsToken: config.runsApiToken,
     trustedPeers:
       config.trustedPeers === undefined
@@ -120,7 +116,7 @@ function isJson(contentType: string | null): boolean {
 }
 
 /** The cookie of a browser that holds its device credential (sign-in spec 5.5). */
-export const SESSION_COOKIE = "__Host-agents_session"
+export const SESSION_COOKIE = "__Host-tiller_session"
 
 /** The credential in the session cookie of a request, or null for none. */
 export function sessionOf(request: Request): string | null {
@@ -141,7 +137,6 @@ export type CredentialCheck = (
 /** How a request proved who sent it (sign-in spec 5.9, step 3). */
 export type Proof =
   | { kind: "public" }
-  | { kind: "ticket-token" }
   | { kind: "runs-token" }
   | {
       kind: "credential"
@@ -160,7 +155,6 @@ export type RouteMarks = Pick<
   | "runnerPath"
   | "acceptsRunner"
   | "exemptOrigin"
-  | "acceptsTicketToken"
   | "acceptsRunsToken"
   | "acceptsBytes"
 >
@@ -173,7 +167,7 @@ const signinRequired = (message: string) =>
     "WWW-Authenticate": "Bearer",
   })
 
-// A bearer of this form is a credential, not a token of today.
+// A bearer of this form is a credential, not the runs token.
 const credentialPrefix = /^ag[dr]_/
 
 // The proof of a checked credential on this route. A runner credential holds
@@ -204,7 +198,7 @@ function credentialProof(
   return { kind: "credential", credential: checked, by }
 }
 
-// Step 3 of sign-in spec 5.9: a public path, a token of today on a route that
+// Step 3 of sign-in spec 5.9: a public path, the runs token on a route that
 // takes it, a device credential, or a runner credential on a runner path.
 async function proofOf(
   route: RouteMarks | null,
@@ -214,50 +208,31 @@ async function proofOf(
   credentials: CredentialCheck,
 ): Promise<Proof | HttpError> {
   if (bearer !== null) {
-    const tokens = [
-      {
-        token: policy.ticketToken,
-        name: "the ticket API token",
-        taken: route?.acceptsTicketToken === true,
-        proof: { kind: "ticket-token" } as const,
-      },
-      {
-        token: policy.runsToken,
-        name: "the runs token",
-        taken: route?.acceptsRunsToken === true,
-        proof: { kind: "runs-token" } as const,
-      },
-    ]
+    const { runsToken } = policy
+    const isRunsToken = runsToken !== undefined && sameToken(bearer, runsToken)
+    const takesRunsToken = route?.acceptsRunsToken === true
     // Reads too, and a public path too: a route with no mark must not answer
-    // a request with a token (ticket loop spec 8). A token of another kind
-    // than the route takes is refused by name.
-    for (const { token, name, taken } of tokens) {
-      if (!taken && token !== undefined && sameToken(bearer, token)) {
-        return new HttpError(
-          403,
-          "forbidden",
-          `This route does not take ${name}.`,
-        )
-      }
+    // a request with the token.
+    if (isRunsToken && !takesRunsToken) {
+      return new HttpError(
+        403,
+        "forbidden",
+        "This route does not take the runs token.",
+      )
     }
     if (route?.public === true) return { kind: "public" }
-    const taken = tokens.filter((each) => each.taken)
-    const token = taken.find(
-      (each) => each.token !== undefined && sameToken(bearer, each.token),
-    )
-    if (token !== undefined) return token.proof
+    if (isRunsToken) return { kind: "runs-token" }
     if (credentialPrefix.test(bearer)) {
       return credentialProof(await credentials(bearer), route, "bearer")
     }
-    // A route that takes only a token that is not set hides that it takes
-    // one.
-    if (taken.length > 0 && taken.every((each) => each.token === undefined)) {
+    // A route that takes the token hides that it takes one when none is set.
+    if (takesRunsToken && runsToken === undefined) {
       return new HttpError(404, "not_found", "Not found.")
     }
     return signinRequired(
-      taken.length === 0
-        ? "This route takes a device credential."
-        : "This token is not valid.",
+      takesRunsToken
+        ? "This token is not valid."
+        : "This route takes a device credential.",
     )
   }
   // A public path reads no credential, so a file of the web build costs no

@@ -1,35 +1,9 @@
 // The run-time schemas of the chat protocol (thread protocol spec 5.10 and
-// 9). Each recording maps to events that pass them, and a reader keeps an
-// event of a type that it does not know (spec rule 7).
+// 9): a reader keeps an event of a type that it does not know (spec rule 7).
+// runner/drivers/claude/driver.test.ts checks the events of each recording.
 
-import {
-  checkEvent,
-  deltaEventSchema,
-  isStored,
-} from "@jrnxf/tiller/chat/protocol"
-import { describe, expect, test } from "bun:test"
-
-import { mapRun, runs } from "./support/sdk-runs"
-
-describe("a recorded run has an event that the schema refuses", () => {
-  for (const [run, parts] of runs()) {
-    for (const trusted of [true, false]) {
-      test(`${run}, ${trusted ? "on the host" : "in the sandbox"}`, () => {
-        const events = mapRun(parts, trusted)
-        expect(events.length).toBeGreaterThan(0)
-        const refused = events.flatMap((event): unknown[] => {
-          if (isStored(event)) {
-            const check = checkEvent(event)
-            return check.status === "known" ? [] : [{ event, check }]
-          }
-          const parsed = deltaEventSchema.safeParse(event)
-          return parsed.success ? [] : [{ event, check: parsed.error }]
-        })
-        expect(refused).toEqual([])
-      })
-    }
-  }
-})
+import { checkEvent } from "@jrnxf/tiller/chat/protocol"
+import { expect, test } from "bun:test"
 
 test("a new event type from a newer runner breaks an older reader", () => {
   const event = {

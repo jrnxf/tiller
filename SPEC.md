@@ -1,5 +1,7 @@
 # Spec: tiller platform - V1
 
+Removed with the agents in code (decision [0022](docs/decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)). This is the spec of the first version, kept as a record. The service, the queue, the time rules and the push channel stay. The specs in [docs/specs/](docs/specs/) hold what the app does now.
+
 Status: approved for now by the owner on 2026-11-27. Changes can still come from the owner's read of the summary.
 Date: 2026-11-27
 
@@ -559,7 +561,7 @@ platform/cli.ts      The `tiller` command
 relay/               Cloudflare Worker that takes webhooks from the internet
 web/                 The UI
 web/src/components/ui/   shadcn components
-web/src/components/run/  Transcript, steps, run view
+web/src/components/thread/  The thread view: turns, cards, composer
 tests/               Integration tests and fixture agents
 e2e/                 Playwright tests
 docs/                Decision records and operator notes

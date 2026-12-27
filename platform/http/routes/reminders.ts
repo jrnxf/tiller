@@ -21,14 +21,15 @@ import {
   checkFireAt,
   checkReminder,
   ReminderError,
+  type CheckWake,
 } from "../../reminders/check"
 import { parseBody, readBody, uuidPattern } from "../request"
 import { HttpError, json, type Route } from "../router"
 
+import type { Json } from "@jrnxf/tiller/chat/protocol"
+
 import type { Db } from "../../db/pool"
-import type { Json } from "../../define"
 import type { NotificationChannel } from "../../notify/channel"
-import type { Registry } from "../../registry"
 import type {
   ApiReminder,
   ApiReminderSource,
@@ -73,7 +74,7 @@ async function toApi(
   })
 }
 
-/** Who set a reminder, as the run page says it (platform/reminders/note.ts). */
+/** Who set a reminder. */
 function sourceOf(
   reminder: ReminderRecord,
   numbers: ReadonlyMap<string, number>,
@@ -177,7 +178,8 @@ function changed(
 
 export function reminderRoutes(deps: {
   db: Db
-  registry: Pick<Registry, "getAgent">
+  /** The check of a wake. With none, a wake is refused. */
+  checkWake?: CheckWake
   /** The push channel. Undefined when push is off, so a push is refused. */
   channel?: NotificationChannel
   now?: () => Date
@@ -235,7 +237,7 @@ export function reminderRoutes(deps: {
                 ? {}
                 : { repository: asked.repository }),
             },
-            { now: at, getAgent: (id) => deps.registry.getAgent(id) },
+            { now: at, checkWake: deps.checkWake },
           )
           ;({ reminder: set } = await setReminder(deps.db, {
             ...checked,

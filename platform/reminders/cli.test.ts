@@ -5,8 +5,6 @@ import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { getReminder, reminderJobKey } from "../db/reminders"
 import { startServer, type HttpServer } from "../http/server"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import { runRemindersCommand } from "./cli"
 import { loadConfig } from "@/platform/config"
 import {
@@ -14,24 +12,13 @@ import {
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import echo from "@/tests/fixtures/agents/echo/agent"
 
 import type { ReminderResponse } from "../http/api-types"
-import type { Registry } from "../registry"
-
-const registry: Registry = {
-  list: () => [echo],
-  agents: () => [echo],
-  get: (id) => (id === echo.id ? echo : undefined),
-  getAgent: (id) => (id === echo.id ? echo : undefined),
-  source: () => undefined,
-}
 
 // A made-up token, in the shape that the config takes.
 const runsToken = "0123456789abcdef".repeat(4)
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let server: HttpServer
 const zone = process.env.TZ
 
@@ -41,23 +28,15 @@ beforeAll(async () => {
   // The store adds a queue job with each reminder, so it needs the schema.
   await runMigrations({ connectionString: postgres.url })
   db = createDb(postgres.url)
-  executor = createExecutor({
-    db,
-    registry,
-    liveRunLimit: 1,
-    log: () => undefined,
-    runner: createFakeRunner({ recordings: () => ({ start: "echo-read" }) }),
+  const config = loadConfig({
+    DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
+    PUBLIC_ORIGIN: "https://tiller.example.com",
+    RUNS_API_TOKEN: runsToken,
   })
   server = startServer({
-    config: loadConfig({
-      DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
-      PUBLIC_ORIGIN: "https://tiller.example.com",
-      RUNS_API_TOKEN: runsToken,
-    }),
+    config,
     deps: {
-      registry,
       db,
-      executor,
       channel: { name: "test", send: async () => undefined },
     },
     staticDir: "/nonexistent",
@@ -67,7 +46,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })
@@ -166,3 +144,17 @@ async function setInNewYork() {
     err: expect.stringContaining("is not pending"),
   })
 }
+
+test("a reminder that never fires says that it is set", async () => {
+  const past = await run("add", "--at", "2020-01-01T09:00", "--text", "Late")
+  expect(past).toMatchObject({
+    code: 1,
+    err: expect.stringContaining("at least 1 minute from now"),
+  })
+  // No part starts a wake after the removal of the agents in code.
+  const wake = ["--text", "Check it", "--agent", "daily", "--note", "PR #12"]
+  expect(await run("add", "--at", "1h", ...wake)).toMatchObject({
+    code: 1,
+    err: expect.stringContaining("The agents in code are removed."),
+  })
+})

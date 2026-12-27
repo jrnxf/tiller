@@ -279,32 +279,6 @@ describe("recorded SDK fixtures", () => {
   }
 })
 
-// M2 spec section 11: the fixture events hold invented values only. The bug:
-// a body of a real delivery goes into the repository, and publishes the
-// owner's repository names, ids or address. The leak scan does not know a
-// repository name, so each web address must also be an example.com one.
-describe("GitHub event fixtures", () => {
-  const dir = join(import.meta.dir, "..", "tests", "fixtures", "github")
-  const files = readdirSync(dir).filter((name) => name.endsWith(".json"))
-
-  test("the fixture folder holds events", () => {
-    expect(files.length).toBeGreaterThan(0)
-  })
-
-  for (const name of files) {
-    test(`${name} has no leak and no real web address`, () => {
-      const text = readFileSync(join(dir, name), "utf8")
-      expect(findLeaks(text)).toEqual([])
-      const hosts = [...text.matchAll(/[a-z]+:\/\/([^/"\\\s?#]+)/gi)].map(
-        (match) => match[1] ?? "",
-      )
-      expect(
-        hosts.filter((host) => !/^(?:[a-z0-9-]+\.)*example\.com$/i.test(host)),
-      ).toEqual([])
-    })
-  }
-})
-
 // Bug: a recording of a thread tool call keeps the port of the tool server
 // and the bearer token of the thread, which name a real run.
 describe("the tool server in a recording", () => {

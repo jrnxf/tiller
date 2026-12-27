@@ -4,9 +4,8 @@
 // agent reads from its path. The text block is always last: `claude`
 // 2.1.332 takes a message as a skill call only when its last block is text
 // that starts with `/` after white space. With an image after the `/` text,
-// the skill does not start, and the model gets the text as plain text
-// (tests/live/skills.live.ts). The host and the Claude driver of the runner
-// both build their messages here.
+// the skill does not start, and the model gets the text as plain text.
+// The Claude driver of the runner builds its messages here.
 
 import type { ImageType } from "./sniff"
 

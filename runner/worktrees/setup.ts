@@ -27,10 +27,7 @@ export const SETUP_FILE = `${SETUP_FOLDER}/worktree.jsonc`
 /** The JSON Schema file in the repository, from its root. */
 export const SETUP_SCHEMA_FILE = "schemas/worktree.v1.schema.json"
 
-/**
- * The default and the most of `setupSec`: the platform default and maximum
- * of `commandSec` of the run profile (`platform/profile/limits.ts`).
- */
+/** The default and the most of `setupSec`. */
 export const SETUP_SEC = 600
 
 /** The most bytes of the file. */

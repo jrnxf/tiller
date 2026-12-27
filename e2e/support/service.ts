@@ -1,7 +1,7 @@
 // The global setup of the browser tests. It serves web/dist from the fake
-// service on a free port. The service uses a throwaway Postgres cluster and
-// the fake runner, so no model runs. Playwright calls the returned function
-// at the end of the run, also after a failed test.
+// service on a free port. The service uses a throwaway Postgres cluster.
+// Playwright calls the returned function at the end of the run, also after a
+// failed test.
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -9,13 +9,6 @@ import { startFakeService } from "../../scripts/fake-service"
 
 const root = join(import.meta.dir, "../..")
 const dist = join(root, "web/dist")
-
-// What a run plays. notes-plan has a long final text of 35 deltas. At these
-// delays the final text starts about 8 s after the start and streams for
-// about 7 s, so a reload has a wide window. The run ends after about 15 s.
-export const recording = "notes-plan"
-export const delayMs = 10
-export const deltaDelayMs = 200
 
 async function newestMtime(path: string): Promise<number> {
   const info = await stat(path)
@@ -55,7 +48,7 @@ async function ensureBuild(): Promise<void> {
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   await ensureBuild()
-  const service = await startFakeService({ recording, delayMs, deltaDelayMs })
+  const service = await startFakeService()
   process.env.E2E_BASE_URL = service.url
   process.env.E2E_SESSION = service.session
   process.env.E2E_DATABASE_URL = service.databaseUrl

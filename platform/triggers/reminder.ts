@@ -1,10 +1,11 @@
 // The fire task of reminders (reminders spec 4.5). The queue runs the job of
 // a reminder at its time. A push sends its text through the notification
 // channel, and no model runs. A wake starts a fresh run of its agent, run B,
-// which passes the normal admission. The row decides, not the job: a job
-// whose row is no longer pending does nothing.
+// through the function that the caller gives. The row decides, not the job: a
+// job whose row is no longer pending does nothing.
 import { z } from "zod"
 
+import { lateWords } from "../automations/late"
 import {
   getReminder,
   lockPendingReminderIn,
@@ -14,22 +15,15 @@ import {
   type ReminderRecord,
 } from "../db/reminders"
 import { inTransaction } from "../db/transaction"
-import {
-  checkWakeInput,
-  checkWakeRepository,
-  reminderLimits,
-} from "../reminders/check"
-import { RunRejectedError, type Executor } from "../runs/executor"
+
+import type { PoolClient } from "pg"
 
 import type { Db } from "../db/pool"
 import type { NotificationChannel } from "../notify/channel"
-import type { Registry } from "../registry"
 
 export { REMINDER_TASK }
 
 const MINUTE = 60_000
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
 
 // A push that fires later than this says how late it is. The queue polls
 // every few seconds, so a short delay is normal.
@@ -46,10 +40,30 @@ const REMINDERS_PAGE = "/schedule"
 
 const payloadSchema = z.object({ id: z.uuid() })
 
+/** How a wake ended. The task stores a `missed` or a `failed`, with the reason. */
+export type WakeResult =
+  | { kind: "fired" }
+  | { kind: "missed" | "failed"; failure: string }
+
+/**
+ * Starts run B of a wake that is due, and marks the reminder fired in the
+ * transaction that stores the run. A throw is a try that can pass later.
+ */
+export type Wake = (
+  reminder: ReminderRecord,
+  fire: {
+    /** Milliseconds after the time of the reminder. */
+    late: number
+    now: Date
+    /** Locks the row before the insert. Throws when a cancel or a move won. */
+    lock: (client: PoolClient) => Promise<void>
+  },
+) => Promise<WakeResult>
+
 export type ReminderDeps = {
   db: Db
-  registry: Pick<Registry, "getAgent">
-  submit: Executor["submit"]
+  /** The start of a wake. With none, a wake that is due ends as `failed`. */
+  wake?: Wake
   /** The push channel. Undefined when push is not set up. */
   channel?: NotificationChannel
   /** The clock. A test sets it. */
@@ -69,13 +83,6 @@ export type ReminderOutcome =
   | "fired"
   | "missed"
   | "failed"
-
-/** A delay as the UI writes it: `18m`, `3h`, `2d`. */
-export function lateWords(ms: number): string {
-  if (ms >= DAY) return `${Math.floor(ms / DAY)}d`
-  if (ms >= HOUR) return `${Math.floor(ms / HOUR)}h`
-  return `${Math.max(1, Math.floor(ms / MINUTE))}m`
-}
 
 async function push(
   deps: ReminderDeps,
@@ -167,72 +174,25 @@ async function firePush(
   return "fired"
 }
 
-// A reason of the executor that can pass: the service stops, or GitHub did
-// not answer. The queue tries the job again.
-const passingRejections = new Set(["closed", "unavailable"])
-
 async function fireWake(
   deps: ReminderDeps,
   reminder: ReminderRecord,
   late: number,
   now: Date,
 ): Promise<ReminderOutcome> {
-  const agentId = reminder.agentId ?? ""
-  if (late > reminderLimits.catchUpMs) {
-    return endWake(
-      deps,
-      reminder,
-      "missed",
-      `It was due ${lateWords(late)} ago, past the catch-up window of ${lateWords(reminderLimits.catchUpMs)}.`,
-    )
+  if (deps.wake === undefined) {
+    return endWake(deps, reminder, "failed", "The agents in code are removed.")
   }
-  // A deploy can change the agent between the set and the fire (owner
-  // decision 8): its input, or whether it has a fixed repository.
-  const agent = deps.registry.getAgent(agentId)
-  let input
-  let repository
-  try {
-    input = checkWakeInput(agentId, agent, reminder.input ?? undefined)
-    repository = checkWakeRepository(
-      agentId,
-      agent,
-      reminder.repository ?? undefined,
-    )
-  } catch (error) {
-    return endWake(deps, reminder, "failed", describe(error))
-  }
-  try {
-    // At most once: the run and the mark commit in one transaction, under
-    // the lock of the row. A crash before the commit stores neither, and a
-    // retry after it finds the row fired.
-    await deps.submit(
-      {
-        agentId,
-        trigger: {
-          kind: "reminder",
-          detail: { reminderId: reminder.id, late },
-        },
-        ...(input === null ? {} : { input }),
-        ...(repository === null ? {} : { repository }),
-      },
-      {
-        before: async (client) => {
-          await lockForFire(client, reminder.id, now)
-        },
-        after: (client, run) =>
-          markReminderFiredIn(client, reminder.id, { at: now, runId: run.id }),
-      },
-    )
-  } catch (error) {
-    if (
-      error instanceof RunRejectedError &&
-      !passingRejections.has(error.reason)
-    ) {
-      return endWake(deps, reminder, "failed", error.message)
-    }
-    throw error
-  }
-  return "fired"
+  const result = await deps.wake(reminder, {
+    late,
+    now,
+    lock: async (client) => {
+      await lockForFire(client, reminder.id, now)
+    },
+  })
+  return result.kind === "fired"
+    ? "fired"
+    : endWake(deps, reminder, result.kind, result.failure)
 }
 
 function describe(error: unknown): string {

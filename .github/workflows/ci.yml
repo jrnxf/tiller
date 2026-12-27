@@ -194,8 +194,9 @@ jobs:
           sock="$WORK/home/.local/share/tiller/runner/runner.sock"
           version="$WORK/home/.local/share/tiller/runner/served-version"
           served=no
-          # The runner writes its version just after it opens the socket.
-          for _ in $(seq 120); do [ -S "$sock" ] && [ -s "$version" ] && served=yes && break; sleep 0.5; done
+          # The runner writes served-version after the socket opens, so a stop
+          # at the first sight of the socket can come before the file.
+          for _ in $(seq 120); do [ -S "$sock" ] && [ -f "$version" ] && served=yes && break; sleep 0.5; done
           kill "$pid"; wait "$pid" || true
           [ "$served" = yes ] || { echo "The runner never served $sock, or never wrote $version."; exit 1; }
           [ "$(cat "$version")" = "$(jq -r .version package.json)" ] || { echo "served-version does not hold the version of package.json."; exit 1; }

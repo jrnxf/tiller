@@ -404,7 +404,6 @@ const chipTone: Record<PullRequestChip["state"], string> = {
   failed: "text-fail",
   running: "text-live",
   ready: "text-pass",
-  open: "text-soft-foreground",
 }
 
 const chipFill: Record<PullRequestChip["state"], string> = {
@@ -412,7 +411,6 @@ const chipFill: Record<PullRequestChip["state"], string> = {
   failed: "bg-fail/11 text-fail",
   running: "bg-live/10 text-live",
   ready: "bg-pass/11 text-pass",
-  open: "bg-muted text-soft-foreground",
 }
 
 function ChipIcon({ state }: { state: PullRequestChip["state"] }) {
@@ -561,10 +559,8 @@ function OwnerMark({ who }: { who: OwnerLabel["who"] }) {
 /**
  * The command that an action sends from the list: only a retry, the answer
  * of an approval and the choice of a one-question card, which need nothing
- * more. Every other action opens
- * the thread: one with no command, a message (it needs a draft), a stop (it
- * needs the id of the turn), and each action of a host thread, which has no
- * command path in the app yet.
+ * more. Every other action opens the thread: one with no command, a message
+ * (it needs a draft) and a stop (it needs the id of the turn).
  */
 type ListCommand = Extract<
   OwnerCommand,

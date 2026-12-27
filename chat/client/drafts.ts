@@ -19,10 +19,7 @@ import {
 import type { StoragePort } from "./threads"
 
 /** The key of the drafts in the storage port: `{ text, notes }` by thread. */
-export const DRAFTS_KEY = "agents.thread.drafts.v2"
-
-/** The key of the first store, which kept the text only. */
-export const DRAFTS_V1_KEY = "agents.thread.drafts.v1"
+export const DRAFTS_KEY = "tiller.thread.drafts.v2"
 
 /** The store keeps the newest drafts only, so the store does not grow. */
 const KEEP = 50
@@ -48,7 +45,6 @@ export type DraftStore = {
   subscribe(listener: () => void): () => void
 }
 
-const v1Schema = z.record(z.string(), z.string())
 const v2Schema = z.record(z.string(), z.unknown())
 const v2EntrySchema = z.looseObject({
   text: z.string(),
@@ -93,28 +89,11 @@ function parseV2(raw: string): Record<string, ThreadDraft> {
   }
 }
 
-/** A v1 entry is the text of the draft, with no notes. */
-function parseV1(raw: string): Record<string, ThreadDraft> {
-  try {
-    const parsed = v1Schema.safeParse(JSON.parse(raw))
-    if (!parsed.success) return {}
-    return Object.fromEntries(
-      Object.entries(parsed.data).map(([thread, text]) => [
-        thread,
-        { text, notes: NO_NOTES },
-      ]),
-    )
-  } catch {
-    return {}
-  }
-}
-
 /**
  * The drafts in a storage port. Storage holds the truth, so a second window
  * sees each write, and a write changes the draft of its own thread only. A
  * port that throws (a private window, a full store) keeps the drafts that
- * it refused in the memory of this page. Until the first write, the store
- * reads the v1 drafts.
+ * it refused in the memory of this page.
  */
 export function draftStore(storage: StoragePort): DraftStore {
   // The drafts that storage refused, by thread. A later write that storage
@@ -125,26 +104,20 @@ export function draftStore(storage: StoragePort): DraftStore {
   // gives the same objects.
   let cache: {
     raw: string | null
-    v1: boolean
     drafts: Record<string, ThreadDraft>
   } | null = null
 
   /** The drafts in storage. Null when the port throws (a private window). */
   function load(): Record<string, ThreadDraft> | null {
     let raw: string | null
-    let v1 = false
     try {
       raw = storage.get(DRAFTS_KEY)
-      if (raw === null) {
-        raw = storage.get(DRAFTS_V1_KEY)
-        v1 = raw !== null
-      }
     } catch {
       return null
     }
-    if (cache?.raw === raw && cache.v1 === v1) return cache.drafts
-    const drafts = raw === null ? {} : v1 ? parseV1(raw) : parseV2(raw)
-    cache = { raw, v1, drafts }
+    if (cache?.raw === raw) return cache.drafts
+    const drafts = raw === null ? {} : parseV2(raw)
+    cache = { raw, drafts }
     return drafts
   }
 

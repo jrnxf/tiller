@@ -188,7 +188,7 @@ Protocol section 5.10 gives one whole number as the version. Two sides of differ
 
 - `hello` gets an optional field `versions: { min, max }`. A runner with no field speaks only `version`.
 - The hub picks the highest version that both speak, and names it in `welcome`. With none, it closes with 4426, and the runner says "Update the runner". A runner that gets a `welcome` with a version that it does not speak closes the line and says "Update the hub".
-- `hello` gets an optional list `features`. Its names are the constant `RUNNER_FEATURES` in `chat/protocol/line.ts`. A new optional field of a command needs no new version, but an older runner drops it in silence. So a sender that needs the field reads this list first. `turn.setup` names the fields `session` and `options` of `message.send`, and `reminder.post` names the command of that name. `automation.quiet` says that the runner serves the `quiet` tool to a run whose `from` has `quiet` (automations spec 5.7). The hub keeps the names that it knows in `hub_runners`, and each `hello` writes them again. A runner with no list knows none. A new command type needs a name too: a runner closes its line on a command that it does not know, and the hub sends that command again on each new line. So the hub holds a `reminder.post` or a `secret.answer` back from a runner that does not name it (`unknownCommandsOf` in `chat/protocol/line.ts`). The command stays `waiting`, the later commands go on, and it goes out on the first line after the update of the runner. `automation.draft` names the frames `draft.ask` and `draft.cancel` (section 5.8). The hub sends them only to a runner that names it. `triggers.github` names the frame `triggers` and the reads of GitHub that follow it ([event triggers spec](../event-triggers/spec.md) 5.13). A runner names it only when it runs those reads. `secret.answer` names the command of that name ([secret prompt spec](../secret-prompt/spec.md)). `thread.home` names the frame `home.ask` (protocol section 5.26).
+- `hello` gets an optional list `features`. Its names are the constant `RUNNER_FEATURES` in `chat/protocol/line.ts`. A new optional field of a command needs no new version, but an older runner drops it in silence. So a sender that needs the field reads this list first. `turn.setup` names the fields `session` and `options` of `message.send`, and `reminder.post` names the command of that name. `automation.quiet` says that the runner serves the `quiet` tool to a run whose `from` has `quiet` (automations spec 5.7). The hub keeps the names that it knows in `hub_runners`, and each `hello` writes them again. A runner with no list knows none. A new command type needs a name too: a runner closes its line on a command that it does not know, and the hub sends that command again on each new line. So the hub holds a `reminder.post` or a `secret.answer` back from a runner that does not name it (`unknownCommandsOf` in `chat/protocol/line.ts`). The command stays `waiting`, the later commands go on, and it goes out on the first line after the update of the runner. `automation.draft` names the frames `draft.ask` and `draft.cancel` (section 5.8). The hub sends them only to a runner that names it. `triggers.github` names the frame `triggers` and the reads of GitHub that follow it ([event triggers spec](../event-triggers/spec.md) 5.13). A runner names it only when it runs those reads. `secret.answer` names the command of that name ([secret prompt spec](../secret-prompt/spec.md)). `thread.home` names the frame `home.ask` (protocol section 5.26). `thread.new` names the frame `new.ask` (protocol section 5.28).
 - The hub drops an old version only in a release whose notes say so. The Machines card of a runner shows "Update this Mac" while its runner speaks less than the highest version of the hub.
 - A frame type that a side does not know: it logs it once and skips it (protocol rule 7).
 
@@ -230,6 +230,8 @@ The hub serves the paths of protocol section 5.11 from the copy, with a device c
 - `GET /v1/threads/events`: the changes after a `change` cursor, then `live`. A write wakes the streams through an in-process bus.
 - `GET /v1/threads/:thread/events`: the entries after the cursor from `thread_entries`, then each new entry, `state` and delta as it comes. `tail=<n>` and `GET …/history` read the index of the turn starts.
 - Each stream of the copy has three bounds, as Mercure has. It ends at its first quiet tick after 10 minutes plus up to 2 random minutes, and the reader reads again from its cursor. A credential holds at most 32 streams of the copy (one page opens up to 6, so 32 covers 5 tabs), and one more gets 429 `stream_limit` with `Retry-After`. The socket of a stream that takes no bytes for 60s closes, as nginx `send_timeout` does. A keepalive comment each 15s keeps a good stream open.
+- `GET /v1/threads/:thread`: the summary of one thread. It and the stream also serve a thread whose `thread.create` waits in the mailbox (protocol section 5.28).
+- `GET /v1/runners/:id/new-thread`: what a new thread on the runner can take. The hub asks the runner (protocol section 5.28).
 - `PUT /v1/threads/:thread/seen`: the larger value wins.
 - `GET /v1/runners`: the runners for Machines (section 5.12).
 - `DELETE /v1/runners/:id/copy`: deletes the copy of a removed runner (section 5.9).
@@ -358,7 +360,7 @@ The hub pushes for runner threads with the Web Push of today. The push of host r
 | Machines: each runner, its version, line open, last heard | `GET /v1/runners` |
 | Machines: live turns, CPU, memory, disk of a Mac | The last `machine` frame of the runner (section 5.13) |
 | Machines: "2 messages wait" | The count of `waiting` rows of the runner |
-| The usage line and Usage | The host API, as today |
+| The usage line, the quota bar and Usage | `limits` of the last `machine` frame of each runner (protocol section 5.30) |
 
 `GET /v1/runners` gives each runner: `id`, `name`, `version`, `open`, `heardAt`, `removed`, `threads` (the count of copies), `waiting`, and `machine` or null.
 
@@ -368,7 +370,7 @@ The wire is frozen (decision 0014, item 5). Each item below is an optional field
 
 1. `hello.versions: { min, max }` (section 5.4).
 2. `owner.name` on the state and the summary of the hub (section 5.12).
-3. A `machine` frame, runner to hub, each 60s: `{ turns, cpu, memory: { used, total }, disk: { free } }`. The hub keeps the last one.
+3. A `machine` frame, runner to hub, each 60s: `{ turns, cpu, memory: { used, total }, disk: { free } }`. The hub keeps the last one. `limits` came later (protocol section 5.30).
 4. `from` on a command and on `user.message` (section 6.1.4).
 5. The close codes of section 5.2, and the codes `runner_removed` and `file_pending`.
 6. `hello.features` (section 5.4).

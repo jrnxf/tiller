@@ -54,7 +54,6 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import {
   ArchiveIcon,
   ChevronDownIcon,
-  CircleAlertIcon,
   EllipsisIcon,
   GitForkIcon,
   GripVerticalIcon,
@@ -82,7 +81,6 @@ import {
 } from "@/components/full-list"
 import { screens } from "@/components/nav"
 import { PlaceLabel } from "@/components/place-chip"
-import { profileMark, ProfileWaitRows } from "@/components/profile-wait-rows"
 import { PlaceMark } from "@/components/repo-mark"
 import { useRowActions } from "@/components/row-menu"
 import { useSettings } from "@/components/settings/use-settings"
@@ -106,7 +104,6 @@ import { GROUP_FLASH_MS, useGroupFlasher } from "@/components/workspace/parts"
 import { reducedMotion } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
 import { keyAria, keyLabel, keyRow, type KeyId } from "@/lib/keys"
-import { repositoryParams } from "@/lib/repository-params"
 import { cn } from "@/lib/utils"
 
 export type SidebarSlots = {
@@ -121,13 +118,13 @@ export type SidebarSlots = {
 }
 
 /** The key of the folded groups of this device. */
-const FOLDS_KEY = "agents:sidebar-folds"
+const FOLDS_KEY = "tiller:sidebar-folds"
 
 /**
  * The key of the order of the groups of this device (app shape issue 06),
  * next to their folds. It holds the group keys, first group first.
  */
-const ORDER_KEY = "agents:sidebar-order"
+const ORDER_KEY = "tiller:sidebar-order"
 
 /**
  * The most group keys the order keeps: a key with no group goes first, then
@@ -139,7 +136,7 @@ const ORDER_MAX = 200
  * The key of the folded parents of this device (thread tools spec 5.7). A
  * parent is open by default, so the list holds the folded ones.
  */
-const CHILD_FOLDS_KEY = "agents:sidebar-child-folds"
+const CHILD_FOLDS_KEY = "tiller:sidebar-child-folds"
 
 /** The most folded parents the device keeps: the oldest fold goes first. */
 const CHILD_FOLDS_MAX = 200
@@ -230,7 +227,7 @@ function useFolds(storageKey: string, max = Number.POSITIVE_INFINITY) {
 
 /**
  * The provider and the model, whole: "Claude · Opus 5.5". It is the hover
- * title and the name of the agent mark of a row. A host summary can name no
+ * title and the name of the agent mark of a row. A summary can name no
  * model, and then it is the provider alone.
  */
 function engineOf(thread: ListThread): string {
@@ -971,7 +968,6 @@ export const navRow =
 
 export function ThinSidebar({
   selectedThread,
-  agent,
   needsOnly,
   onNeedsOnly,
   slots = {},
@@ -982,8 +978,6 @@ export function ThinSidebar({
 }: {
   /** The id of the open thread, for the selected row. */
   selectedThread: string | undefined
-  /** The agent of the open page, for the new thread form. */
-  agent: string | undefined
   /** The "Needs you" filter is on. The shell holds it, so the palette sets it. */
   needsOnly: boolean
   onNeedsOnly: (on: boolean) => void
@@ -1035,9 +1029,8 @@ export function ThinSidebar({
   // The words live in a small part of their own, so a word draws only it.
   const sayToRef = React.useRef<(text: string) => void>(() => {})
   const say = React.useCallback((text: string) => sayToRef.current(text), [])
-  // The one count of spec 5.10: threads and waiting run profiles.
+  // The one count of spec 5.10.
   const needsCount = snapshot.counts.needYou
-  const profileWaits = needsOnly ? snapshot.profileWaits : []
   const navigate = useNavigate()
   const banded = fullList?.mounted ?? false
   const full = fullList?.full ?? false
@@ -1149,13 +1142,8 @@ export function ThinSidebar({
   }, [groups, folds, trees, childFolds.folds])
   // A fold that hides the marked row moves the mark to the folded parent, so
   // the keys never act on a row that is not in view.
-  // The keys mark the waiting profiles first, as they show above the list.
-  const markRows = React.useMemo(
-    () => [...profileWaits.map(profileMark), ...rowIds],
-    [profileWaits, rowIds],
-  )
   const markHidden = React.useMemo(() => {
-    if (mark === null || markRows.includes(mark)) return null
+    if (mark === null || rowIds.includes(mark)) return null
     for (const group of groups) {
       if (folds.has(group.key)) continue
       const parent = foldedAncestor(
@@ -1166,7 +1154,7 @@ export function ThinSidebar({
       if (parent !== null) return parent
     }
     return null
-  }, [mark, markRows, groups, folds, trees, childFolds.folds])
+  }, [mark, rowIds, groups, folds, trees, childFolds.folds])
   if (markHidden !== null) setMark(markHidden)
   // The folded parent that holds the open thread gets a quiet mark.
   const holdsSelected = React.useMemo(() => {
@@ -1192,14 +1180,8 @@ export function ThinSidebar({
   const openRow = React.useCallback(
     (id: string) => {
       onNavigate?.()
-      const wait = profileWaits.find((one) => profileMark(one) === id)
       const go = () =>
-        void (wait === undefined
-          ? navigate({ to: "/threads/$threadId", params: { threadId: id } })
-          : navigate({
-              to: "/repositories/$owner/$name",
-              params: repositoryParams(wait.repository),
-            }))
+        void navigate({ to: "/threads/$threadId", params: { threadId: id } })
       if (full && shrink !== undefined && !reducedMotion()) {
         shrink(go)
         return
@@ -1207,7 +1189,7 @@ export function ThinSidebar({
       shrink?.()
       go()
     },
-    [full, navigate, onNavigate, shrink, profileWaits],
+    [full, navigate, onNavigate, shrink],
   )
   const close = React.useCallback(() => shrink?.(), [shrink])
   const rowActions = useRowActions()
@@ -1221,7 +1203,7 @@ export function ThinSidebar({
   useFullListKeys({
     snooze: snoozeRow,
     active: full,
-    rows: markRows,
+    rows: rowIds,
     mark,
     setMark,
     open: openRow,
@@ -1257,18 +1239,12 @@ export function ThinSidebar({
     [indexOfKey],
   )
   // The top of the list in the nav, under the "Needs you" row.
-  // The waiting profile rows above it come and go with the filter, with no
-  // new list, so the top is read again when they change.
   const [listTop, setListTop] = React.useState(0)
   const listNode = React.useRef<HTMLDivElement | null>(null)
   const listRef = React.useCallback((node: HTMLDivElement | null) => {
     listNode.current = node
     if (node !== null) setListTop(node.offsetTop)
   }, [])
-  React.useLayoutEffect(() => {
-    const node = listNode.current
-    if (node !== null) setListTop(node.offsetTop)
-  }, [profileWaits])
   const estimateSize = React.useCallback(
     (index: number) => estimateOf(items[index]),
     [items],
@@ -1290,13 +1266,6 @@ export function ThinSidebar({
   const virtualItems = virtualizer.getVirtualItems()
   React.useLayoutEffect(() => {
     scrollToRow.current = (id) => {
-      const profile = navRef.current?.querySelector(
-        `[data-slot="profile-wait-row"][data-mark="${CSS.escape(id)}"]`,
-      )
-      if (profile !== null && profile !== undefined) {
-        profile.scrollIntoView({ block: "nearest" })
-        return
-      }
       const find = () =>
         navRef.current?.querySelector(
           `[data-slot="thin-row"][data-thread="${CSS.escape(id)}"]`,
@@ -1654,7 +1623,7 @@ export function ThinSidebar({
       )}
     >
       <SidebarTop>{banded && <CountLine snapshot={snapshot} />}</SidebarTop>
-      <SearchRow agent={agent} onSearch={onSearch} onNavigate={onNavigate}>
+      <SearchRow onSearch={onSearch} onNavigate={onNavigate}>
         {banded && <KeyHint />}
       </SearchRow>
       {slots.banner}
@@ -1714,19 +1683,10 @@ export function ThinSidebar({
               {screens.automations.label}
             </span>
           </Link>
-          {snapshot.loaded && (
-            <ProfileWaitRows
-              waits={profileWaits}
-              mark={full ? mark : null}
-              onOpen={full ? openRow : undefined}
-              onNavigate={onRowNavigate}
-            />
-          )}
           {!snapshot.loaded ? (
             <SkeletonRows />
           ) : groups.length === 0 ? (
-            slots.quiet !== true &&
-            profileWaits.length === 0 && (
+            slots.quiet !== true && (
               <p
                 data-slot="sidebar-empty"
                 className="px-2 py-1 text-xs text-muted-foreground"
@@ -1880,20 +1840,6 @@ export function ThinSidebar({
                 className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-live-dot ring-2 ring-sidebar"
               />
             )}
-          </FootButton>
-          <FootButton
-            label="Known issues"
-            render={
-              <Link
-                to="/known-issues"
-                data-slot="known-issues-row"
-                aria-label="Known issues"
-                className={footIcon}
-                onClick={() => onNavigate?.()}
-              />
-            }
-          >
-            <CircleAlertIcon aria-hidden />
           </FootButton>
           {slots.openArchived !== undefined && (
             <FootButton

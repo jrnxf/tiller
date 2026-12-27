@@ -9,9 +9,8 @@ export type Notification = {
   /** The page that opens on a tap. It can be a path of the UI. */
   url: string
   /**
-   * The run that the push is only about. A device that has this run in view
-   * gets no push (watchers.ts). A push about more than one run, the budget or
-   * a ticket list names none.
+   * The run that the push is only about, from an agent in code. No channel
+   * reads it.
    */
   runId?: string
 }

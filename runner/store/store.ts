@@ -397,6 +397,11 @@ export type Store = {
    * retry of the delete gets it, also after a restart (protocol rule 6).
    */
   deleteThread(thread: string, receipt?: KeptCommand): void
+  /**
+   * Fills the repository of the place of a thread that has none. A name that
+   * the place holds stays.
+   */
+  namePlace(thread: string, repository: string): void
   /** The search of log text (thread protocol 5.22). */
   search(query: SearchQuery): SearchAnswer
   /** The rows of the attachment store (runner spec 5.16). */
@@ -1532,6 +1537,27 @@ export function openStore(options: StoreOptions): Store {
           .get(),
       )
       return row?.seenSeq ?? null
+    },
+
+    namePlace(thread, repository) {
+      orm.transaction(
+        (tx) => {
+          const row = run(() =>
+            tx.select().from(threads).where(eq(threads.id, thread)).get(),
+          )
+          if (row === undefined) return
+          const { place } = storedThread(row)
+          if (place.repository) return
+          run(() =>
+            tx
+              .update(threads)
+              .set({ place: JSON.stringify({ ...place, repository }) })
+              .where(eq(threads.id, thread))
+              .run(),
+          )
+        },
+        { behavior: "immediate" },
+      )
     },
 
     raiseSeen(thread, seq) {

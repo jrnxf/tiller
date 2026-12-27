@@ -125,8 +125,7 @@
 
     "tiller/chat-wall": "error",
     "tiller/desktop-wall": "error",
-    "tiller/drizzle-run": "error",
-    "tiller/podman-boundary": "error"
+    "tiller/drizzle-run": "error"
   },
   "overrides": [
     {
@@ -150,15 +149,11 @@
       }
     },
     {
-      "files": ["platform/sandbox/podman*", "platform/sandbox/egress.ts"],
-      "rules": { "tiller/podman-boundary": "off" }
-    },
-    {
       "files": ["platform/**/*.ts", "runner/**/*.ts", "scripts/**/*.ts"],
       "rules": { "tiller/no-raw-sql": "error" }
     },
     {
-      "files": ["**/*.test.ts", "**/*.sandbox.ts", "platform/testing/**"],
+      "files": ["**/*.test.ts", "platform/testing/**"],
       "rules": { "tiller/no-raw-sql": "off" }
     },
     {

@@ -1,6 +1,6 @@
 # The routes of the engine come as one list
 
-Status: open.
+Status: built in PR 1132.
 
 Wave 2. Spec: [remove the agents in code](../spec.md), section 3, coupling 3, the half of `platform/http/server.ts`.
 
@@ -50,3 +50,12 @@ About 1,000 lines, most of them moved.
 - Issue 01.
 - The "hidden names" and "config folder" builds are merged: this issue moves lines that hold their strings.
 - It can run at the same time as issues 04 and 05, which change other files. Each of the three changes a call site in `platform/main.ts`.
+
+## What changed from the plan
+
+1. With no engine, `/api/events` opens with a snapshot of no runs. The app waits for the first snapshot before it shows its lists, and it reads the automations again at each later one.
+2. `couplings.txt` keeps one line for `platform/http/`: `api-types.ts` takes `DiagramModel` for the answer of an agent. It is a type only, and issue 15 removes it with that answer. The type of the image state of a run profile moved into `api-types.ts`, because its route stays.
+3. The reads of the pages of the agents in code have their own file, `platform/http/engine-page-reads.ts`. The engine half of the event streams is `platform/http/routes/run-events.ts`.
+4. The engine passes the read of the run counts (`readRunCounts` of `platform/db/machine.ts`) to `/api/machine`. The sampler of the machine screen takes the same option, and `platform/main.ts` passes it there too. Without it, each sample would store 0 runs.
+5. The stream of one run is a route of the engine, so its keepalive time is an option of `engineRoutes`. Only a test sets it.
+6. A mark change that comes before the first snapshot of a live stream now goes out after a run profile change, not before it. Each of the two only makes the app read again.

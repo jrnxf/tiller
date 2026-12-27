@@ -1,24 +1,16 @@
 // What the Machine screen shows, from GET /api/machine: sizes in words and
 // the shapes of the 24 h sparklines. A measured value (load, memory, disk,
-// database) is a line. A count (live runs, the queue) is a row of bars. The
-// uptime is a line that drops where the service did not run. The numbers
-// of a Mac on the hub come from the last `machine` frame of its runner.
+// database) is a line. The uptime is a line that drops where the service did
+// not run. The numbers of a Mac on the hub come from the last `machine` frame
+// of its runner.
 
 import { formatDuration } from "@jrnxf/tiller/chat/client"
 
 import type { LineMachine } from "@jrnxf/tiller/chat/protocol"
 import type {
   ApiMachineSample,
-  ApiSandboxes,
   MachineResponse,
 } from "@platform/http/api-types"
-
-/** A memory limit in MB, in words: "4 GiB", "1.5 GiB", "512 MiB". */
-export function memoryWords(mb: number): string {
-  if (mb < 1024) return `${mb} MiB`
-  const gib = mb / 1024
-  return `${Number.isInteger(gib) ? gib : gib.toFixed(1)} GiB`
-}
 
 /** A size in words: "3.6 TiB", "5.1 GiB", "184 MiB". */
 export function formatBytes(bytes: number): string {
@@ -172,25 +164,6 @@ export function sparkline(
   return { line, area }
 }
 
-/**
- * A count as bars: the window in `buckets` equal parts, with the highest
- * sample of each part as a share of the top, from 0 to 1. A part with no
- * sample is null, so a stop of the service shows as a hole. The top is the
- * highest sample, or `top` when that is higher, such as the limit of the
- * live runs.
- */
-export function sparkBars(
-  samples: ApiMachineSample[],
-  pick: (sample: ApiMachineSample) => number | null,
-  { top = 1, ...span }: Window & { buckets: number; top?: number },
-): (number | null)[] {
-  const peaks = byPart(samples, pick, span, "max")
-  const highest = Math.max(top, ...peaks.map((peak) => peak ?? 0))
-  return peaks.map((peak) =>
-    peak === null ? null : highest === 0 ? 0 : peak / highest,
-  )
-}
-
 /** The heights of the uptime line in the 40 high box, and its least dip. */
 const UP = 8
 const DOWN = 32
@@ -273,49 +246,6 @@ export function uptimeLine(
     end = Math.max(left, x(to))
   }
   return end === null ? "" : `${path}L${f(end)} ${UP}`
-}
-
-/* ------------------------------------------------------------------
-   The Sandboxes card (M4 8, E5).
------------------------------------------------------------------- */
-
-export type SandboxCard = {
-  /** "4 GiB of memory each", or "2 GiB to 4 GiB of memory each". */
-  meta: string
-  live: number
-  /** "of 2 running" */
-  liveUnit: string
-  /** The live sandboxes as a share of those that fit, 0 to 100. */
-  livePercent: number
-  /** Null when Podman does not answer. */
-  disk: { value: string; unit: string; percent: number } | null
-}
-
-const percentOf = (part: number, whole: number) =>
-  whole > 0 ? Math.min(100, Math.max(0, Math.round((part / whole) * 100))) : 0
-
-export function sandboxCard(sandboxes: ApiSandboxes): SandboxCard {
-  const { min, max } = sandboxes.memoryMb
-  const each =
-    min === max
-      ? memoryWords(max)
-      : `${memoryWords(min)} to ${memoryWords(max)}`
-  const live = sandboxes.live.length
-  const { disk } = sandboxes
-  return {
-    meta: `${each} of memory each`,
-    live,
-    liveUnit: `of ${sandboxes.fits} running`,
-    livePercent: percentOf(live, sandboxes.fits),
-    disk:
-      disk === null
-        ? null
-        : {
-            value: formatBytes(disk.usedBytes),
-            unit: `of ${formatBytes(disk.totalBytes)} disk`,
-            percent: percentOf(disk.usedBytes, disk.totalBytes),
-          },
-  }
 }
 
 /** One cell of the numbers of a machine card. */

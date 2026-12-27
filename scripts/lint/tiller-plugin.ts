@@ -152,25 +152,6 @@ const noRawSql: Rule = {
   },
 }
 
-// Only the Podman sandbox starts Podman (M4 6.2), so no other module can start
-// a container without the boundary of M4 6.1. The one other container is the
-// egress proxy of a run (M4 6.8), with flags of its own. The config turns this
-// rule off for those files.
-const podmanBoundary: Rule = {
-  meta: { type: "problem" },
-  create(context) {
-    const message = "Start Podman only in platform/sandbox/podman*."
-    return {
-      "Literal[value=/^podman(\\s|$)/]"(node) {
-        context.report({ node, message })
-      },
-      "TemplateElement[value.raw=/^podman(\\s|$)/]"(node) {
-        context.report({ node, message })
-      },
-    }
-  },
-}
-
 // The chat code (chat/) ships to other apps through the doors
 // `@jrnxf/tiller/chat/*`, as TypeScript source. The wall has two sides:
 // - A file under chat/ imports only other files under chat/ by a relative
@@ -535,6 +516,5 @@ export default {
     "desktop-wall": desktopWall,
     "drizzle-run": drizzleRun,
     "no-raw-sql": noRawSql,
-    "podman-boundary": podmanBoundary,
   },
 }

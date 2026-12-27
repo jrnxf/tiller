@@ -14,7 +14,6 @@ import {
   insertMachineSample,
   listMachineSamples,
   readDatabase,
-  readRunCounts,
   type MachineSampleRow,
 } from "../db/machine"
 import { readDisk } from "../disk"
@@ -23,10 +22,8 @@ import type { Db } from "../db/pool"
 import type {
   ApiMachineSample,
   ApiRelay,
-  ApiSandboxes,
   MachineResponse,
 } from "../http/api-types"
-import type { SandboxStorage } from "../sandbox"
 
 export const SAMPLE_INTERVAL_MS = 5 * 60_000
 export const SAMPLE_WINDOW_MS = 24 * 60 * 60_000
@@ -80,12 +77,8 @@ export type MachineDeps = {
   db: Db
   /** `config.dataDir`. The disk reading is the disk of this folder. */
   dataDir: string
-  /** `config.liveRunLimit`. */
-  liveRunLimit: number
   /** The version of the service, or null when it is not known. */
   version: string | null
-  /** The sandboxes of the runs. With none, the answer has no sandbox part. */
-  sandboxes?: SandboxDeps
   /**
    * The state of the puller of the relay (M2 spec 5.2). With none, the relay
    * is off. The puller keeps the queue token out of the state.
@@ -95,55 +88,6 @@ export type MachineDeps = {
   now?: () => Date
 }
 
-export type SandboxDeps = {
-  /** `config.sandbox.memoryTotalMb`. */
-  memoryTotalMb: number
-  /**
-   * The memory limit that a new sandbox can have, in MB: of each approved run
-   * profile, and the platform default. None with no agent with a workspace.
-   * A failed read of the profiles gives the default alone. It never throws.
-   */
-  runMemoryMb: () => Promise<number[]>
-  /** The sandboxes that run now. */
-  live: () => { runId: string; memoryMb: number }[]
-  /** The disk of the container storage. It may throw. */
-  storage: () => Promise<SandboxStorage>
-}
-
-/**
- * How many sandboxes fit under the memory total (M4 6.9): the live ones, and
- * as many more as fit beside them. A next one counts with the largest memory
- * of the agents, so the number is never more than what can start.
- */
-export function sandboxesThatFit(
-  liveMb: readonly number[],
-  agentMb: readonly number[],
-  totalMb: number,
-): number {
-  const next = Math.max(...agentMb)
-  const free = totalMb - liveMb.reduce((sum, mb) => sum + mb, 0)
-  if (!(next > 0) || free < next) return liveMb.length
-  return liveMb.length + Math.floor(free / next)
-}
-
-async function readSandboxes(deps: SandboxDeps): Promise<ApiSandboxes | null> {
-  const agentMb = await deps.runMemoryMb()
-  if (agentMb.length === 0) return null
-  const live = deps.live()
-  return {
-    live,
-    memoryTotalMb: deps.memoryTotalMb,
-    fits: sandboxesThatFit(
-      live.map((entry) => entry.memoryMb),
-      agentMb,
-      deps.memoryTotalMb,
-    ),
-    memoryMb: { min: Math.min(...agentMb), max: Math.max(...agentMb) },
-    // A host with no working Podman still shows the rest of the screen.
-    disk: await deps.storage().catch(() => null),
-  }
-}
-
 function toApiSample(sample: MachineSampleRow): ApiMachineSample {
   return {
     at: sample.at.toISOString(),
@@ -151,8 +95,6 @@ function toApiSample(sample: MachineSampleRow): ApiMachineSample {
     freeMemoryBytes: sample.freeMemoryBytes,
     diskFreeBytes: sample.diskFreeBytes,
     dbBytes: sample.dbBytes,
-    liveRuns: sample.liveRuns,
-    queuedRuns: sample.queuedRuns,
   }
 }
 
@@ -165,23 +107,19 @@ export async function readMachine(deps: MachineDeps): Promise<MachineResponse> {
   const readings = deps.readings ?? systemReadings
   const now = (deps.now ?? (() => new Date()))()
   const [load1, load5, load15] = readings.loadAverage()
-  const [disk, freeMemory, sandboxes] = await Promise.all([
+  const [disk, freeMemory] = await Promise.all([
     readings.disk(deps.dataDir),
     readings.freeMemoryBytes(),
-    deps.sandboxes ? readSandboxes(deps.sandboxes) : null,
   ])
 
   let postgres: MachineResponse["postgres"]
-  let runs = { running: 0, queued: 0, oldestQueuedMs: null as number | null }
   let samples: ApiMachineSample[] = []
   try {
-    const [database, counts, rows] = await Promise.all([
+    const [database, rows] = await Promise.all([
       readDatabase(deps.db),
-      readRunCounts(deps.db),
       listMachineSamples(deps.db, new Date(now.getTime() - SAMPLE_WINDOW_MS)),
     ])
     postgres = { up: true, ...database }
-    runs = counts
     samples = rows.map(toApiSample)
   } catch {
     postgres = {
@@ -204,15 +142,6 @@ export async function readMachine(deps: MachineDeps): Promise<MachineResponse> {
     },
     disk,
     postgres,
-    runs: { live: runs.running, limit: deps.liveRunLimit },
-    sandboxes,
-    queue: {
-      queued: runs.queued,
-      oldestWaitSeconds:
-        runs.oldestQueuedMs === null
-          ? null
-          : Math.max(0, Math.floor(runs.oldestQueuedMs / 1000)),
-    },
     uptime: {
       startedAt: new Date(now.getTime() - uptimeSeconds * 1000).toISOString(),
       seconds: uptimeSeconds,
@@ -229,11 +158,10 @@ export async function readMachine(deps: MachineDeps): Promise<MachineResponse> {
 export async function takeSample(deps: MachineDeps): Promise<void> {
   const readings = deps.readings ?? systemReadings
   const now = (deps.now ?? (() => new Date()))()
-  const [disk, freeMemory, database, counts] = await Promise.all([
+  const [disk, freeMemory, database] = await Promise.all([
     readings.disk(deps.dataDir),
     readings.freeMemoryBytes(),
     readDatabase(deps.db).catch(() => null),
-    readRunCounts(deps.db),
   ])
   await insertMachineSample(deps.db, {
     at: now,
@@ -241,8 +169,6 @@ export async function takeSample(deps: MachineDeps): Promise<void> {
     freeMemoryBytes: freeMemory,
     diskFreeBytes: disk?.freeBytes ?? null,
     dbBytes: database?.sizeBytes ?? null,
-    liveRuns: counts.running,
-    queuedRuns: counts.queued,
   })
   await deleteMachineSamplesBefore(
     deps.db,

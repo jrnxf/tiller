@@ -49,7 +49,7 @@ export type SettingsPort = {
 }
 
 /** The key of the settings in the storage port. */
-export const SETTINGS_KEY = "agents.settings.v1"
+export const SETTINGS_KEY = "tiller.settings.v1"
 
 const runsOnSchema = z.enum(["mac", "host"])
 

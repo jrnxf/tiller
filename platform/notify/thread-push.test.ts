@@ -13,7 +13,6 @@ import {
   type ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, test } from "bun:test"
-import { join } from "node:path"
 
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
@@ -25,8 +24,6 @@ import {
   type FakeThread,
 } from "../hub/fake-runner"
 import { createLineServer, LINE_PATH, type LineServer } from "../hub/line"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import {
   startThreadPush,
   threadPushOf,
@@ -34,7 +31,6 @@ import {
   type ThreadPushInput,
 } from "./thread-push"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -46,7 +42,6 @@ import type { Notification } from "./channel"
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let line: LineServer
 let server: HttpServer
 let url: string
@@ -59,19 +54,13 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  const registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   line = createLineServer({ db, log: () => {} })
   server = startServer({
     config,
-    deps: { registry, db, executor, line },
+    deps: {
+      db,
+      line,
+    },
     port: 0,
   })
   url = `ws://127.0.0.1:${server.port}${LINE_PATH}`
@@ -79,7 +68,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })
