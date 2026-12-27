@@ -23,6 +23,7 @@
 //    a file of another folder, and a FIFO or a device is not a file.
 // The bytes come from the open file only, never from the path again.
 
+import { holdsHidden } from "@jrnxf/tiller/chat/protocol"
 import { plainName } from "@jrnxf/tiller/chat/server"
 import { execFile } from "node:child_process"
 import { constants } from "node:fs"
@@ -34,6 +35,9 @@ import { z } from "zod"
 
 import { attachmentLimits, MIB } from "../attachments/limits"
 import { AttachmentRefused } from "../attachments/store"
+import { AskRefused } from "../queue/types"
+import { SECRET_NAME } from "../secrets/files"
+import { SECRET_WAIT_MS } from "./limits"
 import { defineTool, fail, ok, type ThreadTool } from "./tool"
 
 import type { ChatShowEvent, Entry } from "@jrnxf/tiller/chat/protocol"
@@ -453,4 +457,147 @@ export const chatShow = defineTool({
   },
 })
 
-export const chatTools: readonly ThreadTool[] = [chatShow]
+export const SECRET_TIMEOUT =
+  "The owner did not answer the secret card. Say what you need, and end your turn."
+const TURN_ENDED = "The calling turn ended."
+
+export const chatRequestSecret = defineTool({
+  name: "request_secret",
+  description:
+    'Asks the owner for a secret in a private card: a token, a password, an API key or a one-time code that only the owner has. Call this the moment you need such a value. Never ask for it in the chat, and never tell the owner to paste it there: a value in the chat stays in the thread log. Use one field for each value, never two values in one field. The result holds no value. It gives the path of one file for each field, which only the user of this machine can read. Read the file inside the one command that needs the value, as in: gh auth login --with-token < "<file>", or: curl -H "Authorization: Bearer $(cat "<file>")" <url>. Never print the value, never open the file with a file tool, and never copy it into another file or into your answer. The files go away when this turn ends, so run the command in this turn. When the owner declines, go on without the value, or say what you cannot do.',
+  input: z.strictObject({
+    label: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .describe("The title of the card, as: GitHub token for the deploy."),
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(300)
+      .describe(
+        "One or two sentences for the owner: what the value is for, and which command uses it.",
+      ),
+    fields: z
+      .array(
+        z.strictObject({
+          name: z
+            .string()
+            .regex(SECRET_NAME)
+            .describe(
+              "The key of this value in the result, and the name of its file, as: token.",
+            ),
+          label: z
+            .string()
+            .trim()
+            .min(1)
+            .max(80)
+            .describe(
+              "What the owner reads above the input, as: Personal access token.",
+            ),
+          placeholder: z
+            .string()
+            .max(80)
+            .optional()
+            .describe("The form of the value, as: ghp_… Never a real value."),
+          secret: z
+            .boolean()
+            .default(true)
+            .describe(
+              "False shows what the owner types. Use it for a value that is no secret, such as an email or a user name.",
+            ),
+          optional: z
+            .boolean()
+            .default(false)
+            .describe(
+              "True lets the owner leave this field empty. It is then missing from the result.",
+            ),
+        }),
+      )
+      .min(1)
+      .max(8),
+    url: z
+      .string()
+      .max(2000)
+      .optional()
+      .describe(
+        "The https page where the owner gets the value, such as the token page of the service. The card shows it as a button.",
+      ),
+  }),
+  // The tool changes nothing of the owner's work: it writes only to the
+  // folder of the runner, so each mode runs it (secret prompt spec 6.4).
+  changes: false,
+  async handler(input, { caller, runner, signal, toolUseId }) {
+    const names = input.fields.map((field) => field.name)
+    if (new Set(names).size !== names.length) {
+      return fail("Each field needs a name of its own.")
+    }
+    if (input.url !== undefined && !isHttps(input.url)) {
+      return fail("The url must be an https page.")
+    }
+    // The owner reads these on the card, so no character may hide in them
+    // or change how the text around it reads (`chat/protocol/hidden.ts`).
+    const texts = [
+      input.label,
+      input.reason,
+      ...input.fields.flatMap((field) => [
+        field.label,
+        ...(field.placeholder === undefined ? [] : [field.placeholder]),
+      ]),
+    ]
+    if (texts.some((text) => holdsHidden(text))) {
+      return fail(
+        "A label, the reason or a placeholder holds a hidden character, such as a control or a zero-width character. Write them in plain text.",
+      )
+    }
+    if (signal.aborted) return fail(TURN_ENDED)
+    const timeout = AbortSignal.timeout(SECRET_WAIT_MS)
+    try {
+      const reply = await runner.secrets.ask(
+        caller.thread,
+        caller.turn,
+        {
+          step: null,
+          toolUseId: toolUseId ?? `secret_${crypto.randomUUID()}`,
+          label: input.label,
+          reason: input.reason,
+          ...(input.url === undefined ? {} : { url: input.url }),
+          fields: input.fields.map((field) => ({
+            name: field.name,
+            label: field.label,
+            ...(field.placeholder === undefined
+              ? {}
+              : { placeholder: field.placeholder }),
+            secret: field.secret,
+            optional: field.optional,
+          })),
+        },
+        AbortSignal.any([signal, timeout]),
+      )
+      return reply.state === "given"
+        ? ok({
+            state: "given",
+            files: reply.files,
+            until: "the end of this turn",
+          })
+        : ok({ state: "declined" })
+    } catch (error) {
+      if (error instanceof AskRefused) return fail(error.message)
+      return fail(
+        timeout.aborted && !signal.aborted ? SECRET_TIMEOUT : TURN_ENDED,
+      )
+    }
+  },
+})
+
+function isHttps(url: string): boolean {
+  try {
+    return new URL(url).protocol === "https:"
+  } catch {
+    return false
+  }
+}
+
+export const chatTools: readonly ThreadTool[] = [chatShow, chatRequestSecret]

@@ -511,7 +511,7 @@ The other build of the Mac app works on the thread panel, the sidebar, the quest
 - A worktree for a child thread, and the changes of a worktree with the commits to push: the runner, with the isolation gap of thread screens 5.14.
 - The pull requests of host threads, and a watch that runs while the Mac sleeps: the hub copy spec. The GitHub App of the host can serve the copy then.
 - A read of a thread on another runner or on the hub: the hub copy spec.
-- Review comments, a review by the agent, and a reply to a review: later work. T3 Code has `pull_request_review` and `pull_request_respond`.
+- Review comments and a reply to a review: [review comments in the pull request tools](../pr-review-tools/spec.md). A review by the agent: later work. T3 Code has `pull_request_review`.
 - Code hosts other than GitHub (decision 0013, decision 2).
 - The full-screen review of changes: a spec of its own.
 - A new thread from a thread that the owner starts from the panel. `thread.create` takes `parent` from the app (section 5.8), and the screens can add the button later.
