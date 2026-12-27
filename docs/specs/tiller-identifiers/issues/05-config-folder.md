@@ -1,6 +1,6 @@
 # Load agents from a config folder
 
-Status: items 1 to 7 merged on 2026-12-27 in [PR 1123](https://github.com/jrnxf/tiller/pull/1123). Item 8 waits for the release `v0.1.0-pre.38`, the first with items 1 to 7. The owner picked the config folder on 2026-12-23 (spec section 4.2).
+Status: overtaken. Items 1 to 7 merged on 2026-12-27 in [PR 1123](https://github.com/jrnxf/tiller/pull/1123) and are in the release `v0.1.0-pre.38`. The service then stopped running agents in code ([decision 0022](../../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)), so it no longer reads the folder. Item 8 is not needed: the host of the first owner is retired. The owner picked the config folder on 2026-12-23 (spec section 4.2).
 
 Spec: [the tiller identifiers](../spec.md), section 4.3.
 

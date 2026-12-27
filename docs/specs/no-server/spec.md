@@ -1,6 +1,6 @@
 # Spec: tiller with no server
 
-Status: approved by the owner on 2026-12-27, to build in one run with the removal of the hub as the last wave. Nothing is built. The coordinator writes the issue files, in the layout of [the issue tracker note](../../agents/issue-tracker.md).
+Status: approved by the owner on 2026-12-27, to build in one run with the removal of the hub as the last wave. The tasks are in [issues/](issues/), and each one says its own status. The plan has one task more than section 9: the paths and the thread tools of automations are apart from the clock.
 Date: 2026-12-27.
 
 ## 1. Objective

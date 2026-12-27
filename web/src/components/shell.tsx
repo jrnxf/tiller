@@ -112,8 +112,9 @@ const sidebarCss = (width: number) => cssWidth(SIDEBAR, width, SIDEBAR_ROOM_CSS)
 /**
  * The width of the sidebar and its edge. A drag writes the width to the
  * window box and not to the state, so no move draws the rows of the list
- * again. A drag to the edge of the window hides the sidebar, and a drag back
- * shows it. A hidden sidebar keeps the width it had before the drag.
+ * again. A drag to the edge of the window hides the sidebar, and the same drag
+ * back shows it. A hidden sidebar has no edge, and it keeps the width it had
+ * before the drag.
  */
 function useSidebarWidth(
   { hidden, set }: { hidden: boolean; set: (hidden: boolean) => void },
@@ -141,9 +142,7 @@ function useSidebarWidth(
       side="left"
       width={hidden ? 0 : width}
       min={SIDEBAR.min}
-      measure={() =>
-        hidden ? 0 : clampWidth(SIDEBAR, width, sidebarRoom(window.innerWidth))
-      }
+      measure={() => clampWidth(SIDEBAR, width, sidebarRoom(window.innerWidth))}
       onDrag={(next) => {
         const close = closesAt(SIDEBAR, next)
         show(
@@ -158,14 +157,11 @@ function useSidebarWidth(
       onDone={() => {
         if (live.current.width !== width) keep(live.current.width)
       }}
-      onReset={() => {
-        keep(SIDEBAR.initial)
-        if (hidden) set(false)
-      }}
+      onReset={() => keep(SIDEBAR.initial)}
       className={cn(
         "z-30 hidden md:block",
-        // A hidden sidebar leaves the edge at the side of the window, under
-        // the window corner.
+        // While a drag hides the sidebar, the edge waits at the side of the
+        // window, under the window corner.
         hidden
           ? "top-13 left-0 cursor-e-resize after:left-0 after:translate-x-0"
           : "left-[calc(var(--sidebar-width)-0.25rem)]",
