@@ -1,6 +1,6 @@
 # The list screens of the agents in code go
 
-Status: open.
+Status: built in PR 1139. Changed from the plan: see "What changed from the plan".
 
 Wave 3. Spec: [remove the agents in code](../spec.md), section 5, task 7, the first web part. This is the first pull request that removes a thing that a user sees.
 
@@ -14,6 +14,15 @@ Wave 3. Spec: [remove the agents in code](../spec.md), section 5, task 7, the fi
 6. `web/src/app/skeletons.tsx` loses the skeletons of these screens. `web/src/api/queries.ts` and `keys.ts` lose the queries that only they read (`agentQuery`, `storeQuery`, `sourceQuery`, `findingsQuery`, `ticketsQuery`, `scheduleQuery`, `remindersQuery`, `profileQuery`, `threadFeedQuery`, `recentQuery`, the usage query), each only when no file that stays reads it.
 7. `platform/http/page-reads.ts` names no read of a removed page.
 8. Do not delete `automation-preview.tsx`, `agent-html.tsx` and the page notes parts, which the cut list shows as "neither" (spec section 2.3).
+
+## What changed from the plan
+
+1. The old paths have no route of their own. One route for each path with no page of its own asks `removedPath`, and shows the removed page or "No page at this URL". That line now has the sidebar beside it.
+2. On a phone, "New thread" opens `/threads/new`, because `/` is the home list there.
+3. Parts that led only to the run profile screen go too: the waiting run profiles in "Needs you" with their count (`profile-wait-rows.tsx` and `chat/client/threads/profile-waits.ts`, from issue 12), the Image column of Repositories, and the "Run profile" buttons of the settings. The frame `profiles` of the list stream stays as the end of a host read: the host rows need it until issue 12.
+4. The run page loses its links to an agent page and to its store. The card of a failed run still shows the command. The approval page goes back to the threads.
+5. The Go menu of the desktop app loses its Agents item, and `test:desktop` leaves a thread through Automations.
+6. More files had no importer left and went: `offer-actions.tsx` (from issue 12), `agent-view.ts`, `schedule-view.ts`, `reminder-view.ts`, `store-edit.ts`, `ticket-graph.ts`, `ui/empty.tsx`, `use-hash-target.ts`, `use-highlighted-code.ts` and `highlighter.tsx`, with the package `shiki`.
 
 ## Why
 

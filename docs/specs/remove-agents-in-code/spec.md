@@ -177,7 +177,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 | 2 | [08](issues/08-usage-from-the-runner.md) | Usage and the quota bar read the runner. Built in PR 1138 | built | | |
 | 2 | [09](issues/09-repository-names-from-thread-copies.md) | Repository marks find their names in the thread copies | 250 | 01 | |
 | 2 | [10](issues/10-icon-lookup-through-the-runner.md) | The runner reads the icon of a repository | 700 | 09 | |
-| 3 | [11](issues/11-the-list-screens-go.md) | The list screens go, and old links get a page | 9,000 deleted | 02, 08 | hidden names |
+| 3 | [11](issues/11-the-list-screens-go.md) | The list screens go, and old links get a page. Built in PR 1139 | built | | |
 | 3 | [12](issues/12-the-run-page-and-host-threads-go.md) | The run page goes, and host threads leave the list | 22,000 deleted | 02, 11 | hidden names |
 | 4 | [13](issues/13-the-engine-no-longer-starts.md) | The engine no longer starts | 1,200 deleted | 03 to 12 | config folder, hidden names |
 | 4 | [14](issues/14-the-old-reminders-go.md) | The old reminders go | 2,500 deleted | 13, the owner's pick | |
