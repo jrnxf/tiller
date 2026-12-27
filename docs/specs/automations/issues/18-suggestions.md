@@ -1,6 +1,6 @@
 # The suggestions
 
-Status: built. Changed from the plan:
+Status: built (#1112). Changed from the plan:
 
 - The file has twelve suggestions: item 5 of [the event triggers issue 12](../../event-triggers/issues/12-docs-and-version-bump.md) added "Review each new pull request", and "Tell me when main goes red" starts on the event `check.failed`. It is a reminder now, because no agent has to work to tell the owner about an event.
 - The grid at rest shows three suggestions and "Customize a blank one", as the approved mock does. That wins over the "shows the four" of item 2.
