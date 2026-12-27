@@ -1,6 +1,6 @@
 # The run page goes, and host threads leave the thread list
 
-Status: built in PR @PR@. Changed from the plan: see "What changed from the plan".
+Status: built in PR 1140. Changed from the plan: see "What changed from the plan".
 
 Wave 3. Spec: [remove the agents in code](../spec.md), section 5, task 7, the second web part, and section 3, coupling 1.
 
