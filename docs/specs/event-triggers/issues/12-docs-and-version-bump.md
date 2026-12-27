@@ -1,6 +1,6 @@
 # The docs, two suggestions and the version bump
 
-Status: built in PR 0000, but for item 5. Changed from the plan:
+Status: built in PR 1099, but for item 5. Changed from the plan:
 
 - Item 5, the two suggestions, is open. It waits for automations issue 18, which has no suggestion file yet.
 - The decision record is [0023](../../../decisions/0023-github-events-come-from-a-poll-of-the-runner.md).
