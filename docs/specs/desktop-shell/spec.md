@@ -293,9 +293,9 @@ A click opens the thread in the main area. The selected row has the `--sidebar-a
 **The thread popover.** A rest of 450ms on a row opens a popover at its right, as in T3 Code. It shows what the row cuts or leaves out:
 
 - The whole title, the repository, the machine, the branch, the folder of the worktree and the model. A line with no value does not show.
-- Then the pull requests, the newest first, with the state icon, the number and the title. At most 5 show, then "N more".
+- Then the pull requests, the last linked one first, with the state icon, the number and the title. A pull request of another repository has the name of that repository before its number. At most 5 show, then "N more".
 
-It shows facts only, with no button and no link. While it is open, it follows the pointer to another row at once, in 150ms. It closes 150ms after the pointer leaves the list and the popover. A press, a scroll, a right-click, `Esc` and a row that leaves the list close it at once. It does not open on touch, in the narrow sheet, in the full list or while a menu of the list is open. With reduced motion, it moves with no transition.
+It shows facts only, with no button and no link. While it is open, it follows the pointer to another row at once, in 150ms. It closes 150ms after the pointer leaves the list and the popover. A press or a key in the list, a scroll, a right-click, `Esc`, and a row that leaves the list or hides with the sidebar close it at once. It does not open on touch, in the narrow sheet, in the full list or while a menu of the list is open. With reduced motion, it moves with no transition.
 
 ### 5.8 The full list
 

@@ -3,9 +3,9 @@
 // branch, the worktree, the model and the pull requests. It shows facts only,
 // with no button and no link.
 //
-// One popover serves the whole list. It listens on the list, not on each
-// row, and holds its own state, so a pointer that moves down the list draws
-// no row again.
+// One popover serves the whole list. Each row tells it about the pointer
+// through one handle, and it holds its own state, so a pointer that moves
+// down the list draws no row again.
 import { PreviewCard } from "@base-ui/react/preview-card"
 import {
   modelLabelOf,
@@ -67,13 +67,19 @@ function folderName(path: string): string {
   return path.split(/[\\/]/).findLast((part) => part !== "") ?? path
 }
 
+/** The short name of a repository that is not the one of the thread. */
+function otherRepository(pr: PullRequestView, own: string | undefined): string {
+  if (pr.repository === undefined || own === undefined) return ""
+  if (pr.repository.toLowerCase() === own.toLowerCase()) return ""
+  return pr.repository.split("/").at(-1) ?? ""
+}
+
 function Facts({ thread }: { thread: ListThread }) {
   const { summary } = thread
   const { place } = summary
   const repository = repositoryLabel(place)
-  const pullRequests = (summary.pullRequests ?? []).toSorted(
-    (a, b) => b.number - a.number,
-  )
+  // The runner sends them in the order of their link to the thread.
+  const pullRequests = (summary.pullRequests ?? []).toReversed()
   const more = pullRequests.length - PULL_REQUESTS_MAX
   return (
     <div className="p-3">
@@ -114,7 +120,7 @@ function Facts({ thread }: { thread: ListThread }) {
               <div key={`${pr.repository}#${pr.number}`} className={line}>
                 <PullRequestIcon pr={pr} />
                 <span className="shrink-0 font-mono text-xs text-muted-foreground num">
-                  #{pr.number}
+                  {otherRepository(pr, place.repository)}#{pr.number}
                 </span>
                 <span className="truncate">{pr.title}</span>
               </div>
@@ -134,31 +140,63 @@ function Facts({ thread }: { thread: ListThread }) {
 type Shown = {
   open: boolean
   /** The row and its thread. They stay while the popover closes. */
-  row: HTMLElement | null
+  anchor: Anchor | null
   id: string | null
   /** The popover moves from one row to the next. */
   glide: boolean
 }
 
+type Anchor = { contextElement: HTMLElement; getBoundingClientRect(): DOMRect }
+
+/**
+ * A row as the anchor. A row that left the page measures 0 by 0 at the
+ * corner of the window, so the anchor keeps the last place of the row.
+ */
+function anchorOf(row: HTMLElement): Anchor {
+  let rect = row.getBoundingClientRect()
+  return {
+    contextElement: row,
+    getBoundingClientRect() {
+      if (row.checkVisibility()) rect = row.getBoundingClientRect()
+      return rect
+    },
+  }
+}
+
+/** What a row tells the popover. */
+export type ThreadPopoverHandle = {
+  /** The pointer moves on the row of the thread `id`. */
+  over(event: React.PointerEvent<HTMLElement>, id: string): void
+  /** The pointer leaves its row. */
+  leave(): void
+}
+
 export function ThreadPopover({
+  ref,
   listRef,
   enabled,
 }: {
+  ref: React.Ref<ThreadPopoverHandle>
   listRef: React.RefObject<HTMLElement | null>
   /** False in the narrow sheet and in the full list. */
   enabled: boolean
 }) {
   const [shown, setShown] = React.useState<Shown>({
     open: false,
-    row: null,
+    anchor: null,
     id: null,
     glide: false,
   })
   const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
+  /** The row under the pointer. It keeps a press or Esc from a new popover. */
+  const overRow = React.useRef<HTMLElement | null>(null)
   const openRow = React.useRef<HTMLElement | null>(null)
+  /** Sees the open row leave the page, or the sidebar hide. */
+  const watch = React.useRef<ResizeObserver | null>(null)
 
   const hide = React.useCallback(() => {
     clearTimeout(timer.current)
+    watch.current?.disconnect()
     openRow.current = null
     setShown((last) =>
       last.open ? { ...last, open: false, glide: false } : last,
@@ -169,92 +207,93 @@ export function ThreadPopover({
     timer.current = setTimeout(hide, CLOSE_MS)
   }, [hide])
 
+  React.useImperativeHandle(ref, () => {
+    const show = (row: HTMLElement, id: string, glide: boolean) => {
+      if (!row.checkVisibility()) return
+      openRow.current = row
+      watch.current?.disconnect()
+      watch.current = new ResizeObserver(() => {
+        if (!row.checkVisibility()) hide()
+      })
+      watch.current.observe(row)
+      setShown({ open: true, anchor: anchorOf(row), id, glide })
+    }
+    return {
+      over(event, id) {
+        if (!enabled || event.pointerType === "touch" || event.buttons !== 0) {
+          return
+        }
+        const row = event.currentTarget
+        // The menu and the dialogs of a row are its children in React, and
+        // not in the page.
+        if (!(event.target instanceof Node) || !row.contains(event.target)) {
+          return
+        }
+        if (row === overRow.current) return
+        overRow.current = row
+        clearTimeout(timer.current)
+        if (openRow.current !== null) show(row, id, openRow.current !== row)
+        else timer.current = setTimeout(() => show(row, id, false), OPEN_MS)
+      },
+      leave() {
+        overRow.current = null
+        hideSoon()
+      },
+    }
+  }, [enabled, hide, hideSoon])
+
   React.useEffect(() => {
     const list = listRef.current
     if (list === null || !enabled) return
-    // The row under the pointer, or the row that the owner pressed: a press
-    // opens the thread, so its popover waits for another row.
-    let over: HTMLElement | null = null
-    const show = (row: HTMLElement, glide: boolean) => {
-      const id = row.querySelector<HTMLElement>("[data-thread]")?.dataset.thread
-      if (id === undefined || !row.isConnected) return
-      openRow.current = row
-      setShown({ open: true, row, id, glide })
-    }
-    const onOver = (event: PointerEvent) => {
-      if (event.pointerType === "touch" || event.buttons !== 0) return
-      if (!(event.target instanceof Element)) return
-      const row = event.target.closest<HTMLElement>('[data-slot="thread-row"]')
-      if (row === over && row !== null) {
-        if (openRow.current === row) clearTimeout(timer.current)
-        return
-      }
-      over = row
-      clearTimeout(timer.current)
-      if (row === null) {
-        if (openRow.current !== null) hideSoon()
-        return
-      }
-      // A menu of the list is open: it has the place of the popover.
-      if (list.querySelector('[aria-haspopup="menu"][aria-expanded="true"]')) {
-        return
-      }
-      if (openRow.current !== null) show(row, true)
-      else timer.current = setTimeout(() => show(row, false), OPEN_MS)
-    }
-    const onLeave = () => {
-      over = null
-      hideSoon()
+    // The list moves under a still pointer: the next move finds its row.
+    const onScroll = () => {
+      overRow.current = null
+      hide()
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") hide()
     }
-    list.addEventListener("pointerover", onOver)
-    list.addEventListener("pointerleave", onLeave)
+    // A press or a key in the list opens a thread or a menu.
     list.addEventListener("pointerdown", hide)
     list.addEventListener("contextmenu", hide)
-    list.addEventListener("scroll", hide, { passive: true })
+    list.addEventListener("keydown", hide)
+    list.addEventListener("scroll", onScroll, { passive: true })
     document.addEventListener("keydown", onKey)
     return () => {
       hide()
-      list.removeEventListener("pointerover", onOver)
-      list.removeEventListener("pointerleave", onLeave)
       list.removeEventListener("pointerdown", hide)
       list.removeEventListener("contextmenu", hide)
-      list.removeEventListener("scroll", hide)
+      list.removeEventListener("keydown", hide)
+      list.removeEventListener("scroll", onScroll)
       document.removeEventListener("keydown", onKey)
     }
-  }, [listRef, enabled, hide, hideSoon])
-
-  // A row can leave the list while its popover is open: the thread is
-  // archived, or its state moves it. The popover then has no place.
-  React.useLayoutEffect(() => {
-    if (openRow.current?.isConnected === false) hide()
-  })
+  }, [listRef, enabled, hide])
 
   const { all } = useThreadListSnapshot()
-  const thread =
+  const live =
     shown.id === null
       ? undefined
       : all.find((row) => row.summary.id === shown.id)
+  // The facts of a deleted thread stay while the popover closes.
+  const [last, setLast] = React.useState(live)
+  if (live !== undefined && live !== last) setLast(live)
+  const thread = live ?? last
   return (
-    <PreviewCard.Root open={shown.open && thread !== undefined}>
+    <PreviewCard.Root open={shown.open && live !== undefined}>
       <PreviewCard.Portal>
         <PreviewCard.Positioner
-          anchor={shown.row}
+          anchor={shown.anchor}
           side="right"
           align="start"
           sideOffset={12}
           collisionPadding={8}
           collisionAvoidance={{ side: "none", align: "shift" }}
           data-glide={shown.glide || undefined}
-          className="isolate z-50 data-glide:transition-all data-glide:duration-150 data-glide:ease-out-strong motion-reduce:transition-none"
+          className="isolate z-50 motion-safe:data-glide:transition-all motion-safe:data-glide:duration-150 motion-safe:data-glide:ease-out-strong"
         >
           <PreviewCard.Popup
             data-slot="thread-popover"
-            // Over, not enter: React gives its enter before the list gets its
-            // native leave, whose timer would then close the popover.
-            onPointerOver={() => clearTimeout(timer.current)}
+            onPointerEnter={() => clearTimeout(timer.current)}
             onPointerLeave={hideSoon}
             className="w-80 origin-top-left rounded-lg bg-popover text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-hidden transition duration-150 ease-out-strong data-ending-style:scale-97 data-ending-style:opacity-0 data-starting-style:scale-97 data-starting-style:opacity-0 motion-reduce:transition-none"
           >
