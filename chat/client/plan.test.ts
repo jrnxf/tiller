@@ -135,6 +135,7 @@ function turn(
     lineEnds: false,
     pullRequests: [],
     reminders: [],
+    receipts: [],
     answers: [],
     cut: null,
     failed: null,

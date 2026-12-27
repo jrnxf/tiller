@@ -32,14 +32,20 @@ const AWAY_STATUS = new Set([404, 502, 503, 504])
  */
 export async function readSentence(
   source: "runner" | "hub",
-  { runner, provider }: Pick<DraftDefaults, "runner" | "provider">,
+  {
+    runner,
+    provider,
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }: Pick<DraftDefaults, "runner" | "provider"> & {
+    /** The zone of a time with no zone in the text. With none, the device's. */
+    timeZone?: string
+  },
   text: string,
   signal: AbortSignal,
 ): Promise<AutomationDraftAnswer> {
   try {
     const client = await sourceClient(source)
     if (client === null) return noDraft("away")
-    const { timeZone } = Intl.DateTimeFormat().resolvedOptions()
     return await client.automationDraft(
       { text, timeZone, provider, runner },
       signal,

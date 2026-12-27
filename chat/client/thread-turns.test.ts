@@ -1758,4 +1758,54 @@ describe("the task turns", () => {
       }),
     )
   })
+
+  test("the card of an automation hides the step of a call that failed", () => {
+    const fields = {
+      kind: "reminder",
+      name: "Check the deploy",
+      prompt: "Check the deploy",
+      trigger: { kind: "time" },
+      words: "Every hour, UTC",
+      state: "active",
+      next: [],
+      ...Object.fromEntries(
+        [
+          "runner",
+          "place",
+          "result",
+          "thread",
+          "provider",
+          "model",
+          "effort",
+          "permissionMode",
+          "quiet",
+          "dailyCap",
+        ].map((key) => [key, null]),
+      ),
+    }
+    const log = play([
+      { turn: "a", at: 0, body: message("Remind me each hour") },
+      { turn: "a", at: 0, body: runStart() },
+      // The first call failed, so the runner wrote no entry for it.
+      ...bash("a", 1, "first", s, 2 * s),
+      ...bash("a", 2, "second", 2 * s, 3 * s),
+      { turn: "a", at: 6 * s, body: result("success") },
+      // The entry can come after the end of its turn.
+      {
+        turn: "a",
+        at: 60 * s,
+        body: {
+          type: "automation.link",
+          automation: "one",
+          act: "made",
+          after: fields,
+          toolUseId: "tool-2",
+        },
+      },
+    ])
+    const [turn] = threadTurns({ log, now: 90 * s, clock })
+    expect(turn?.steps.map((step) => step.argument)).toEqual(["first"])
+    expect(turn?.receipts).toMatchObject([{ automation: "one", act: "made" }])
+    expect(turn?.fold?.workMs).toBe(6 * s)
+  })
 })

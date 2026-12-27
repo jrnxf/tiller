@@ -61,6 +61,12 @@ export const keys = {
   // The prefix of each read of `/v1/automations`. An `automations` frame of
   // the live stream reads them again.
   automations: ["automations"] as const,
+  // The prefix of each read of the list. `after` names the newest receipt of
+  // the open thread: a new receipt reads a list that holds its automation.
+  automationLists: ["automations", "list"] as const,
+  automationList: (after: string | null) =>
+    ["automations", "list", after] as const,
+  automationSettings: ["automations", "settings"] as const,
   // The open handoff offers for "Waiting for you" on Home (findings 5.9).
   handoffs: ["handoffs"] as const,
   // The findings of the Known issues screen (findings spec 5.8). All lists

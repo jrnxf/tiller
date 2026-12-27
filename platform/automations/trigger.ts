@@ -1,5 +1,6 @@
 // The due times and the words of an automation trigger (automations spec
 // 5.2 and 5.3). The time math is that of `slots.ts`.
+import { zoneWords } from "@jrnxf/tiller/chat/protocol"
 import cronstrue from "cronstrue"
 
 import {
@@ -63,12 +64,6 @@ export function dueTimesUntil(
   }
   const slot = onceSlot(rule)
   return slot !== undefined && slot.at <= to.getTime() ? [slot] : []
-}
-
-/** "New York time" for America/New_York, and "UTC" for UTC. */
-function zoneWords(timeZone: string): string {
-  const place = (timeZone.split("/").at(-1) ?? timeZone).replaceAll("_", " ")
-  return place === "UTC" ? place : `${place} time`
 }
 
 const onceFormat = new Intl.DateTimeFormat("en-US", {

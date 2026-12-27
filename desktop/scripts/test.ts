@@ -4,7 +4,7 @@
 
 import { join } from "node:path"
 
-import { electronBinary } from "./electron-binary"
+import { hiddenElectronBinary } from "./electron-binary"
 
 const desktop = join(import.meta.dir, "..")
 const root = join(desktop, "..")
@@ -20,7 +20,7 @@ async function run(cmd: string[]): Promise<void> {
 
 await run(["bun", "run", "build"])
 await run(["bun", join(desktop, "build.ts")])
-await electronBinary()
+await hiddenElectronBinary()
 await run([
   "bunx",
   "--bun",
