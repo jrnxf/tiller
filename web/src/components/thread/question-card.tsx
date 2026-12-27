@@ -40,6 +40,58 @@ function tabLabel(header: string, index: number): string {
   return text.length > 14 ? `${text.slice(0, 13)}…` : text
 }
 
+/**
+ * The place of a tab that takes focus when the owner's control leaves with
+ * the old tab. One Enter or Space there must not answer a question or
+ * replace an answer. On a question, the picked option of a single choice
+ * (Enter picks it again), or else the field when it holds the owner's own
+ * words, or else the card, where Enter goes to the next tab (spec 5.4). A
+ * checkbox is never the target: Space would clear it. On the review, Send,
+ * or the first question with no answer while Send is off. A control that is
+ * off while an answer is on its way cannot take focus, so the card does.
+ */
+function tabTarget(card: HTMLElement): HTMLElement {
+  const find = (selector: string) => card.querySelector<HTMLElement>(selector)
+  const own = find("[data-slot=question-own] input:enabled")
+  const typed =
+    own instanceof HTMLInputElement && own.value.trim() !== "" ? own : null
+  return (
+    find("[data-slot=question-option][data-on]:not([role=checkbox]):enabled") ??
+    typed ??
+    find("[data-question-send]:enabled") ??
+    find("[data-question-review]:not([data-done]):enabled") ??
+    card
+  )
+}
+
+/**
+ * Bring a focused control of the card into the card's own scroll when it
+ * sits under the buttons or above the top. A control taller than the room
+ * shows its top. A control in view leaves the scroll as it is, so the card
+ * stays at its top. The buttons row is sticky and always in view: a scroll
+ * cannot move it, so a control there never scrolls the card.
+ */
+function revealInCard(target: HTMLElement, card: HTMLElement) {
+  const viewport = card.querySelector<HTMLElement>(
+    "[data-slot=scroll-area-viewport]",
+  )
+  if (
+    viewport === null ||
+    target === card ||
+    target.closest("[data-slot=question-actions]") !== null
+  )
+    return
+  const room = viewport.getBoundingClientRect()
+  const box = target.getBoundingClientRect()
+  const style = getComputedStyle(viewport)
+  const top = room.top + (Number.parseFloat(style.scrollPaddingTop) || 0)
+  const bottom =
+    room.bottom - (Number.parseFloat(style.scrollPaddingBottom) || 0)
+  if (box.top < top) viewport.scrollTop -= top - box.top
+  else if (box.bottom > bottom)
+    viewport.scrollTop += Math.min(box.bottom - bottom, box.top - top)
+}
+
 /** A key of the card, as round 12 draws one: a raised hairline cap. */
 function Key({ children }: { children: React.ReactNode }) {
   return (
@@ -247,6 +299,7 @@ export function QuestionCardView({
   )
   // The tab: a question, or `questions.length` for the review.
   const [tab, setTab] = React.useState(0)
+  const titleId = React.useId()
   const busy = pending !== null
   const inputRef = React.useRef<HTMLInputElement>(null)
   const cardRef = React.useRef<HTMLElement>(null)
@@ -275,6 +328,43 @@ export function QuestionCardView({
       target?.focus({ preventScroll: true })
     }
   }, [textTab])
+
+  // Back on the second tab, a picked option and an arrow key from an
+  // option each take the focused control away with the old tab, and Next
+  // on the last question turns into a Send that may be off. Focus would
+  // then fall to the page, and Enter would do nothing. So the target of
+  // the new tab takes it (`tabTarget`). A control that stays (Next, Back
+  // past the second tab, a tab) keeps focus, and focus outside the card
+  // stays.
+  const shownTab = React.useRef(tab)
+  React.useEffect(() => {
+    if (shownTab.current === tab) return
+    shownTab.current = tab
+    const card = cardRef.current
+    const active = document.activeElement
+    if (card === null) return
+    const lost =
+      active === null ||
+      active === document.body ||
+      (card.contains(active) &&
+        (active.matches(":disabled") ||
+          (active instanceof HTMLElement && !active.checkVisibility())))
+    if (!lost) return
+    // The browser scroll could move the whole page, so the card scrolls by
+    // itself. The scroll gutter comes some frames after a tab that
+    // overflows, and the text wraps again, so the card looks again each
+    // time the target changes size while it keeps focus.
+    const target = tabTarget(card)
+    target.focus({ preventScroll: true })
+    revealInCard(target, card)
+    if (target === card) return
+    const observer = new ResizeObserver(() => {
+      if (document.activeElement === target) revealInCard(target, card)
+      else observer.disconnect()
+    })
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [tab])
 
   // The buttons cover the end of the scroll, so a focused option stops
   // above them and their 1rem fade: the scroll padding takes their height,
@@ -421,13 +511,22 @@ export function QuestionCardView({
         data-slot="question-card"
         data-question-id={card.id}
         aria-busy={busy}
-        aria-label="Question"
+        // A screen reader reads the place and the question when the card
+        // takes focus after a tab change.
+        aria-label={
+          !many
+            ? "Question"
+            : review
+              ? "Review your answers"
+              : `Question ${tab + 1} of ${questions.length}`
+        }
+        aria-describedby={review ? undefined : titleId}
         // The card takes at most half of a tall window, and not less than
         // 29rem. The clip holds the scroll thumb, which is a frame late to
         // size when the text starts to overflow. The clip also hides the
         // ring of the scroller, a Tab stop when the text overflows, so the
         // card draws that ring.
-        className="flex max-h-[max(50dvh,29rem)] min-h-0 flex-col overflow-hidden rounded-xl border bg-card shadow-xs outline-none has-[[data-slot=scroll-area-viewport]:focus-visible]:ring-3 has-[[data-slot=scroll-area-viewport]:focus-visible]:ring-ring/50"
+        className="flex max-h-[max(50dvh,29rem)] min-h-0 flex-col overflow-hidden rounded-xl border bg-card shadow-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50 has-[[data-slot=scroll-area-viewport]:focus-visible]:ring-3 has-[[data-slot=scroll-area-viewport]:focus-visible]:ring-ring/50"
       >
         {/* One scroller for the head, the tabs and the body. The gutter
             keeps the bar off the buttons. */}
@@ -455,7 +554,10 @@ export function QuestionCardView({
               <span className="block text-xs text-muted-foreground">
                 {many ? `${questions.length} questions` : "Question"}
               </span>
-              <h2 className="text-sm font-semibold wrap-break-word text-foreground">
+              <h2
+                id={titleId}
+                className="text-sm font-semibold wrap-break-word text-foreground"
+              >
                 {title}
                 {item?.multiSelect === true && (
                   <span className="font-normal text-muted-foreground">
@@ -535,6 +637,11 @@ export function QuestionCardView({
                   <li key={q.question}>
                     <button
                       type="button"
+                      data-question-review
+                      data-done={
+                        draftText(drafts[index] ?? EMPTY_DRAFT) !== null ||
+                        undefined
+                      }
                       onClick={() => go(index)}
                       disabled={busy}
                       className="flex w-full flex-col rounded-lg border px-3 py-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
@@ -590,6 +697,7 @@ export function QuestionCardView({
                 </Button>
               ) : (
                 <Button
+                  data-question-send
                   disabled={busy || answer === null}
                   onClick={() => send(drafts)}
                 >
