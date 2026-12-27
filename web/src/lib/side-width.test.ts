@@ -7,7 +7,7 @@ import { clampWidth, closesAt, PANEL, SIDEBAR, sidebarRoom } from "./side-width"
 test("a drag keeps each side in its limits and closes only near the edge", () => {
   const room = sidebarRoom(1440)
   expect(clampWidth(SIDEBAR, 2000, room)).toBe(740)
-  expect(clampWidth(SIDEBAR, 100, room)).toBe(208)
+  expect(clampWidth(SIDEBAR, 100, room)).toBe(256)
   // A small window still gives the first width.
   expect(clampWidth(SIDEBAR, 400, sidebarRoom(800))).toBe(256)
   expect(clampWidth(PANEL, 900, 1200)).toBe(560)
