@@ -4,6 +4,7 @@
 import { titleOf } from "@jrnxf/tiller/chat/client"
 import { ownerModeOf } from "@platform/automations/modes"
 import { useQuery } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
 import * as React from "react"
 
 import { baseOfLive, type FormBase } from "@/api/automation-form"
@@ -19,6 +20,7 @@ import {
   automationQuery,
   automationRunnersQuery,
   automationSettingsQuery,
+  NEEDS_HUB,
 } from "@/api/automations"
 import { ApiRequestError } from "@/api/client"
 import { appSettings } from "@/api/new-thread-ports"
@@ -29,6 +31,7 @@ import {
   protocolProvidersQuery,
   protocolRepositoriesQuery,
 } from "@/api/protocol-source"
+import { ownZone } from "@/api/receipt-view"
 import { remoteMachinesQuery } from "@/api/remote-machines"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import {
@@ -45,8 +48,8 @@ import type { AutomationFormStart } from "@/api/automation-form-start"
 const isGone = (error: unknown) =>
   error instanceof ApiRequestError && error.status === 404
 
-const NO_HUB =
-  "Automations need a hub. The hub keeps the clock while this Mac sleeps."
+/** "Runs on" says which Mac is online. */
+const RUNNERS_POLL_MS = 15_000
 
 export function AutomationFormScreen({
   id,
@@ -67,7 +70,11 @@ export function AutomationFormScreen({
     enabled: on,
     retry: 1,
   })
-  const runners = useQuery({ ...automationRunnersQuery, enabled: on })
+  const runners = useQuery({
+    ...automationRunnersQuery,
+    enabled: on,
+    refetchInterval: RUNNERS_POLL_MS,
+  })
   const live = useQuery({
     ...automationQuery(id ?? ""),
     enabled: on && id !== null,
@@ -91,7 +98,8 @@ export function AutomationFormScreen({
   })
   const threads = useThreadListSnapshot()
 
-  if (hub.data === false) return <Message id={id}>{NO_HUB}</Message>
+  if (hub.data === false || live.data === null)
+    return <Message id={id}>{NEEDS_HUB}</Message>
   const reads = [settings, runners, ...(id === null ? [] : [live])]
   const failed = reads.find(
     ({ isError, data }) => isError && data === undefined,
@@ -102,6 +110,7 @@ export function AutomationFormScreen({
     return (
       <Message
         id={id}
+        gone={gone}
         onRetry={
           gone
             ? undefined
@@ -113,7 +122,7 @@ export function AutomationFormScreen({
         }
       >
         {gone
-          ? "No automation has this id. Maybe it was deleted."
+          ? "No automation has this id, or it was deleted more than 30 days ago."
           : "The hub did not answer."}
       </Message>
     )
@@ -132,18 +141,11 @@ export function AutomationFormScreen({
   ) {
     return <FormSkeleton edit={id !== null} />
   }
-  // Another device deleted it while the form was open: the read answers 404,
-  // and the query keeps the last answer.
-  const held = id === null ? undefined : live.data
-  const shown =
-    held !== undefined && held.deletedAt === null && isGone(live.error)
-      ? { ...held, deletedAt: live.errorUpdatedAt }
-      : (held ?? null)
   return (
     <Loaded
       id={id}
       start={start}
-      live={shown}
+      live={live.data ?? null}
       settings={settings.data}
       runners={runners.data}
       machines={machines.data ?? []}
@@ -176,9 +178,7 @@ function Loaded({
   repositories: Parameters<typeof placeOptions>[1]
 }) {
   const { all } = useThreadListSnapshot()
-  const [device] = React.useState(
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone,
-  )
+  const [device] = React.useState(ownZone)
   // Another sentence for the same page, or a form that came back after a
   // cancel, starts the form again. The settings dialog hands over nothing.
   const round = React.useSyncExternalStore(formRound.subscribe, formRound.get)
@@ -205,15 +205,15 @@ function Loaded({
       current: null,
       nameOf,
     })
+    // A Mac that is away reads no sentence, so one that is online goes first.
+    const online = options.filter(({ state }) => state === "online")
+    const from = online.length > 0 ? online : options
     const last = all
       .map(({ summary }) => summary)
-      .filter(({ runner }) => options.some((one) => one.id === runner))
+      .filter(({ runner }) => from.some((one) => one.id === runner))
       .toSorted((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))[0]
     const runner =
-      options.find(({ own }) => own)?.id ??
-      last?.runner ??
-      options[0]?.id ??
-      null
+      options.find(({ own }) => own)?.id ?? last?.runner ?? from[0]?.id ?? null
     return {
       runner,
       model: defaultModel(
@@ -289,10 +289,12 @@ function Loaded({
 function Message({
   id,
   children,
+  gone = false,
   onRetry,
 }: {
   id: string | null
   children: React.ReactNode
+  gone?: boolean
   onRetry?: (() => void) | undefined
 }) {
   return (
@@ -303,6 +305,17 @@ function Message({
       <PageHeader title={id === null ? "New automation" : "Edit automation"} />
       <div className="flex flex-col items-start gap-3 px-6 py-5 text-ui leading-5 text-muted-foreground">
         <p role="status">{children}</p>
+        {gone && (
+          <Button
+            size="sm"
+            variant="outline"
+            nativeButton={false}
+            data-command="open-automations"
+            render={<Link to="/automations" />}
+          >
+            See the automations
+          </Button>
+        )}
         {onRetry !== undefined && (
           <Button
             size="sm"

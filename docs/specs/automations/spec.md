@@ -1,6 +1,6 @@
 # Spec: automations
 
-Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs and the form are built.
+Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view and the form are built.
 Date: 2026-12-26.
 
 This is a delta spec on [the thread protocol spec](../thread-protocol/spec.md), [the hub copy spec](../hub-copy/spec.md), [the runner spec](../runner/spec.md), [the tools for threads spec](../thread-tools/spec.md) and [the desktop shell spec](../desktop-shell/spec.md). It changes only what it names. Where it is silent, those specs hold.
@@ -116,6 +116,7 @@ One table in the service, `automations`.
 | `quiet` | boolean | A run only. The default is true (section 5.7) |
 | `daily_cap` | integer | A run only. At most the owner's limit (section 5.10) |
 | `note`, `note_at` | text, timestamptz, optional | Section 5.8 |
+| `note_cleared_at` | timestamptz, optional | When the note was last cleared. The API does not give it (section 5.8) |
 | `made_by` | json | `thread` with its id, or `page`, `palette` or `suggestion` |
 | `created_at`, `updated_at` | timestamptz | |
 | `deleted_at` | timestamptz, optional | A delete is soft for 30 days, so the receipt can offer Undo |
@@ -240,9 +241,15 @@ One pure function gives the rule to the runner, the summary and the run tracker:
 
 ### 5.8 The note
 
-A turn that an automation started gets a second tool, `note`, with one argument: a text of at most 4,096 bytes. A larger text fails with an error that names the size and the cap, so the agent can shorten it.
+Each turn that an automation started gets the tool `note`, with one argument: a text of at most 4,096 bytes. A larger text fails with an error that names the size and the cap, so the agent can shorten it.
 
-The runner writes an `automation.note` entry. The run tracker stores the text and its time on the automation. The next run gets it in its first message, in the shape of the reminder note of today:
+The runner writes an `automation.note` entry, with the id of the automation, while the turn runs. A turn can call the tool more than once, and the last note counts. A turn that comes after the run cannot leave a note, because the hub no longer reads it. Such a turn starts from a background task, or from a retry of the owner.
+
+The run tracker stores the text and its time on the automation when the run ends, also when the run failed: the note says how far the work came. A run ends once, and before its automation starts the next one. So a second copy of its entries changes nothing, and an older run never replaces the note of a newer one. A run that leaves no note keeps the note before it. That also holds for a run in a process with the old tools, which can lack `note` (section 5.7). A run that leaves a note can still be quiet.
+
+**A cleared note stays away.** The time of the clear stays on the automation. A Mac that was away can hold a note that a run wrote before that time, and the hub drops it. The run that works during the clear can leave a new note after it. A command that waits for its Mac already holds the note of its due time, and a clear does not change it.
+
+The next run gets it in its first message, in the shape of the reminder note of today:
 
 ```text
 <automation-note written-at="2026-12-25T15:00:00Z">
@@ -362,12 +369,12 @@ A runner is held to its own work, as sign-in spec rule 4 asks. It reads and chan
 | `GET /v1/automations` | Each automation that is not deleted, with its state, its schedule in words, its next three times and its last run. A due time that was skipped or missed is no run, so a run that waits on the owner stays the last one |
 | `POST /v1/automations` | Make one. It checks the trigger, the limits, the mode and the twin rule. 201 with the row |
 | `POST /v1/automations/draft` | Pass a sentence to a runner and give its draft (section 5.13). It writes nothing. Only a device credential opens it. It answers 200 with `read` and the draft, or `none` with a reason and a sentence for the owner |
-| `GET /v1/automations/:id` | One automation |
+| `GET /v1/automations/:id` | One automation. A device credential also reads a deleted one, with its history, for the 30 days of the restore, so the link of a push leads to Undo. A runner gets 404 for it |
 | `PATCH /v1/automations/:id` | Change fields. It arms the job again when the trigger changed |
 | `POST /v1/automations/:id/pause`, `/resume`, `/run` | Pause, resume, run now. `/run` answers before the fire, and the history row comes with it |
 | `DELETE /v1/automations/:id` | A soft delete. `POST /v1/automations/:id/restore` undoes it for 30 days |
-| `DELETE /v1/automations/:id/note` | Clear the note |
-| `GET /v1/automations/:id/runs` | The history, newest first, in pages: `limit` (50 by default, at most 200) and `before`, the `next` of the page before |
+| `DELETE /v1/automations/:id/note` | Clear the note, and answer with the automation. A runner can clear the note of its own automation only: it writes those notes itself, so this gives it nothing new |
+| `GET /v1/automations/:id/runs` | The history, newest first, in pages: `limit` (50 by default, at most 200) and `before`, the `next` of the page before. `threadOpens` says whether a link to the thread of a run opens it |
 | `GET` and `PATCH /v1/automations/settings` | `limits` (section 5.10), `defaults` (the result place and the quiet runs of a new automation) and `modes` (section 5.9) |
 
 A thread to continue, or the thread of a reminder, must be on the runner of the automation, because the mailbox sends a command to the runner of its thread. A run that moves to another runner loses its thread, and its next run starts a new one.

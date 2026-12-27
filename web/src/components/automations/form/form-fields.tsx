@@ -17,6 +17,7 @@ import { useForm, type FormFacts, type FormView } from "./form-view"
 import { ScheduleControl } from "./schedule-control"
 import { isTooWide } from "@/api/automation-form"
 import { modelWords, type RunnerOption } from "@/api/automation-options"
+import { gapWords } from "@/api/automation-view"
 import { RepoMark } from "@/components/repo-mark"
 import { ChoiceControl } from "@/components/settings-row"
 import { clashHints } from "@/components/thread/new-thread-chips"
@@ -516,17 +517,6 @@ function CapControl() {
   )
 }
 
-const HOUR = 3_600_000
-
-/** "At most once an hour", from the shortest time between two runs. */
-function gapWords({ settings }: FormView): string {
-  const { minGapMs } = settings.limits
-  if (minGapMs === HOUR) return "At most once an hour"
-  return minGapMs < HOUR
-    ? `At most once every ${minGapMs / 60_000} minutes`
-    : `At most once every ${minGapMs / HOUR} hours`
-}
-
 function LimitControl() {
   const { openSettings } = useForm()
   return (
@@ -708,7 +698,7 @@ export function LimitRow({
 }) {
   const view = useForm()
   return children({
-    title: gapWords(view),
+    title: gapWords(view.settings),
     hint: "Your limit for each automation, so that runs do not use up your subscription.",
     control: <LimitControl />,
   })

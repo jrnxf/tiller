@@ -7,7 +7,8 @@ import { modeName, repositoryLabel } from "@jrnxf/tiller/chat/client"
 import { zoneWords, type AutomationTrigger } from "@jrnxf/tiller/chat/protocol"
 import { describeTrigger, ruleWords } from "@platform/automations/trigger"
 
-import { nextTimes } from "./receipt-view"
+import { lowerFirst } from "./automation-view"
+import { clockOf, nextTimes } from "./receipt-view"
 
 import type { FormField, FormValues, Mark } from "./automation-form"
 
@@ -23,9 +24,6 @@ export type SummaryNames = {
    */
   thread: string | null
 }
-
-/** "On " in the middle of a text: "runs once, on March 1". */
-const lower = (text: string) => text.slice(0, 1).toLowerCase() + text.slice(1)
 
 export function resultPart(
   { result }: Pick<FormValues, "result">,
@@ -98,7 +96,7 @@ export function summaryOf(
       ? []
       : [
           { text: " in " },
-          { text: lower(modeName(mode)), field: "mode" as const },
+          { text: lowerFirst(modeName(mode)), field: "mode" as const },
           { text: " mode" },
         ]),
     { text: `, and ${result.lead} ` },
@@ -140,12 +138,7 @@ function wallOf(at: number, timeZone: string): string {
 }
 
 /** "2:30 AM", from the digits of a local time. */
-const clockWords = (wall: string) =>
-  new Date(`${wall}Z`).toLocaleTimeString([], {
-    timeZone: "UTC",
-    hour: "numeric",
-    minute: "2-digit",
-  })
+const clockWords = (wall: string) => clockOf(Date.parse(`${wall}Z`), "UTC")
 
 /**
  * The next three times. A time on another clock than the one of the device

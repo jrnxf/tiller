@@ -3,15 +3,19 @@
 // hub through the main process, and a shell with no hub has none to call.
 import {
   automationListSchema,
+  automationRunPageSchema,
   automationSchema,
   automationSettingsSchema,
   hubRunnerListSchema,
   type Automation,
   type AutomationCreate,
   type AutomationPatch,
-  type HubRunner,
 } from "@jrnxf/tiller/chat/protocol"
-import { queryOptions, type QueryClient } from "@tanstack/react-query"
+import {
+  infiniteQueryOptions,
+  queryOptions,
+  type QueryClient,
+} from "@tanstack/react-query"
 
 import { shell } from "../lib/shell"
 import { ApiRequestError, createClient } from "./client"
@@ -21,6 +25,9 @@ import { hubBase } from "./protocol-source"
 const PATH = "/v1/automations"
 
 const NO_HUB = "This Mac has no hub."
+/** What a screen says in a shell with no hub. */
+export const NEEDS_HUB =
+  "Automations need a hub. The hub keeps the clock while this Mac sleeps."
 
 const hub = createClient(async (path, init) => {
   const base = await hubBase()
@@ -68,26 +75,45 @@ export const automationSettingsQuery = queryOptions({
     automationSettingsSchema.parse(await hub.get(`${PATH}/settings`, signal)),
 })
 
-/** The runners that ever opened a line to the hub, for "Runs on". */
+/** The Macs that the hub knows: the name of each, and whether it is online. */
 export const automationRunnersQuery = queryOptions({
   queryKey: keys.automationRunners,
-  queryFn: async ({ signal }): Promise<HubRunner[]> =>
+  queryFn: async ({ signal }) =>
     hubRunnerListSchema.parse(await hub.get("/v1/runners", signal)).runners,
-  refetchInterval: 15_000,
-  retry: 1,
 })
 
 const one = (id: string) => `${PATH}/${encodeURIComponent(id)}`
 
-/** One automation. A deleted one answers 404. */
+/**
+ * One automation, or null in a shell with no hub. The hub also gives a
+ * deleted one while a restore can take it back.
+ */
 export const automationQuery = (id: string) =>
   queryOptions({
     queryKey: keys.automation(id),
-    queryFn: async ({ signal }) =>
-      automationSchema.parse(await hub.get(one(id), signal)),
-    retry: (count, error) =>
-      count < 1 && !(error instanceof ApiRequestError && error.status === 404),
-    refetchInterval: POLL_MS,
+    queryFn: async ({ signal }): Promise<Automation | null> =>
+      (await hubBase()) === null
+        ? null
+        : automationSchema.parse(await hub.get(one(id), signal)),
+    refetchInterval: ({ state }) =>
+      state.status === "error" ? AWAY_POLL_MS : POLL_MS,
+  })
+
+/** The history of an automation, newest first, in the pages of the hub. */
+export const automationRunsQuery = (id: string) =>
+  infiniteQueryOptions({
+    queryKey: keys.automationRuns(id),
+    queryFn: async ({ pageParam, signal }) =>
+      automationRunPageSchema.parse(
+        await hub.get(
+          `${one(id)}/runs${pageParam === null ? "" : `?before=${encodeURIComponent(pageParam)}`}`,
+          signal,
+        ),
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: ({ next }) => next,
+    refetchInterval: ({ state }) =>
+      state.status === "error" ? AWAY_POLL_MS : POLL_MS,
   })
 
 export async function makeAutomation(
@@ -96,7 +122,14 @@ export async function makeAutomation(
   return automationSchema.parse(await hub.post(PATH, body))
 }
 
-export type AutomationAct = "pause" | "resume" | "restore" | "delete"
+export type AutomationAct =
+  | "pause"
+  | "resume"
+  | "restore"
+  | "delete"
+  // "Run now". It answers before the history has its row.
+  | "run"
+  | "clear-note"
 
 /** Does one act of the owner, and gives the automation after it. */
 export async function actOnAutomation(
@@ -106,7 +139,9 @@ export async function actOnAutomation(
   return automationSchema.parse(
     act === "delete"
       ? await hub.delete(one(id))
-      : await hub.post(`${one(id)}/${act}`),
+      : act === "clear-note"
+        ? await hub.delete(`${one(id)}/note`)
+        : await hub.post(`${one(id)}/${act}`),
   )
 }
 

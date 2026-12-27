@@ -33,6 +33,7 @@ import {
 } from "./form-view"
 import { SentenceField } from "./sentence-field"
 import { NoteRow, UnderstoodCard, UnderstoodSkeleton } from "./understood-card"
+import { useAutomationActs } from "@/api/automation-acts"
 import { previewOf } from "@/api/automation-draft-view"
 import {
   changedElsewhere,
@@ -68,7 +69,6 @@ import {
 } from "@/api/automation-form-drafts"
 import { samePlaceOn } from "@/api/automation-options"
 import {
-  actOnAutomation,
   actProblem,
   changeAutomation,
   makeAutomation,
@@ -202,6 +202,7 @@ export function AutomationForm({
   const router = useRouter()
   const canGoBack = useCanGoBack()
   const { open } = useSettings()
+  const { act } = useAutomationActs()
   const now = useClockValue((at) => Math.floor(at / MINUTE)) * MINUTE
 
   const [first] = React.useState(() => ({ ...startOf(id, start), base }))
@@ -467,15 +468,14 @@ export function AutomationForm({
     setBusy("delete")
     setRefused(null)
     try {
-      putAutomation(client, await actOnAutomation(id, "delete"))
+      await act(id, "delete")
     } catch (error) {
-      setRefused({ field: null, text: actProblem(error) })
+      setRefused({ field: null, text: wordsOf(error) })
       setBusy(null)
       return
     }
     done.current = true
     keepForm(id, null)
-    void refresh(client, keys.automations)
     void navigate({ to: "/automations", replace: true })
     toast.add({
       id: `automation-deleted-${id}`,
@@ -493,14 +493,12 @@ export function AutomationForm({
 
   const restore = async (gone: string) => {
     try {
-      putAutomation(client, await actOnAutomation(gone, "restore"))
+      await act(gone, "restore")
     } catch (error) {
       toast.add({
         title: "It did not come back",
-        description: actProblem(error),
+        description: wordsOf(error),
       })
-    } finally {
-      void refresh(client, keys.automations)
     }
   }
 
@@ -612,7 +610,7 @@ export function AutomationForm({
   // A field that the owner did not touch follows the live automation.
   const over = moved.filter((one) => markOf(one, form, base, edit) !== "own")
   const under = moved.filter((one) => markOf(one, form, base, edit) === "own")
-  const wordsOf = (one: FormField, from: Partial<FormState>) =>
+  const valueOf = (one: FormField, from: Partial<FormState>) =>
     fieldDef(one)?.value({
       ...facts,
       values: valuesOf(
@@ -660,7 +658,7 @@ export function AutomationForm({
             onClick: () => void restore(id),
           }}
         >
-          This {word} was deleted on another device.
+          This {word} is deleted. Restore it to change it.
         </NoteRow>
       )}
       {back && (
@@ -770,7 +768,7 @@ export function AutomationForm({
             }}
           >
             Your change of the {LABELS[one]} stays. The sentence says:{" "}
-            {short(wordsOf(one, { draft }))}
+            {short(valueOf(one, { draft }))}
           </NoteRow>
         ))}
       {over.map((one) => (
@@ -783,7 +781,7 @@ export function AutomationForm({
           }}
         >
           Another device changed the {LABELS[one]} too:{" "}
-          {short(wordsOf(one, {}))}. A save puts yours in its place.
+          {short(valueOf(one, {}))}. A save puts yours in its place.
         </NoteRow>
       ))}
       {under.length > 0 && (
@@ -935,6 +933,10 @@ export function AutomationForm({
     </FormProvider>
   )
 }
+
+/** The words of an act that did not work. */
+const wordsOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
 
 const short = (text: string) =>
   text.length > 120 ? `${text.slice(0, 120)}…` : text
