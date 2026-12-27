@@ -10,7 +10,7 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@jrnxf/tiller": "https://github.com/jrnxf/tiller/releases/download/v0.1.0-pre.36/jrnxf-tiller-0.1.0-pre.36.tgz",
+    "@jrnxf/tiller": "https://github.com/jrnxf/tiller/releases/download/v0.1.0-pre.37/jrnxf-tiller-0.1.0-pre.37.tgz",
     "@react-email/components": "1.0.12",
     "feedsmith": "3.1.0",
     "nodemailer": "10.6.1",
