@@ -1,6 +1,14 @@
 # The door
 
-Status: planned.
+Status: built in PR 0000. Changed from the plan:
+
+- The settle runs once for the claims of one report, not after each claim. With one settle for each claim, the first event of a night starts a run and the others wait for the next one.
+- The settle is `settleEventsIn` in `platform/automations/settle.ts`. It gets the transaction, the id of the automation and the time, and gives back the work for after the commit (a push, a wake of the hub). Today it does nothing, so each event stays `waits`.
+- An event that is older than the automation starts nothing. The first read of the runner does not cover an automation that joins a repository that the runner reads already. A resume has no such guard: the service does not store its time.
+- With `mine`, what the owner opened counts also where the owner has no write access.
+- `writer` is now a required field of a `label.added` event, and the door drops one with `writer` false (an issue form adds its labels in the name of a stranger).
+- The states are in two tables, `runner_github` and `runner_github_repositories`. A report that comes late changes no newer state. No route shows the states yet.
+- A push-only reminder has no runner, so no runner reads GitHub for it, and its event trigger starts nothing. This is open.
 
 Wave 2. Spec: [event triggers](../spec.md), sections 5.4, 5.7 and 5.10.
 

@@ -201,7 +201,7 @@ type Trigger =
 - A filter takes only the fields of its event. Another field is refused.
 - GitHub ignores the case of a repository name and of a label. The schemas of the trigger and of the event write both in lowercase, in the service and in the runner (`chat/protocol/automation-events.ts`). So the door compares the two texts as they are, and a key cannot differ by case. A branch name keeps its case, because git does.
 - The words of a trigger: "When a pull request opens in owner/name", "When an issue opens in owner/name", "When the label bug is added in owner/name", "When a check fails on main of owner/name", "When a check fails on a pull request of owner/name". With no branch: "When a check fails on the default branch of owner/name".
-- `from` is `writers` when it is not set. `mine` is false when it is not set, so an automation that opens a pull request does not start itself.
+- `from` is `writers` when it is not set. `mine` is false when it is not set, so an automation that opens a pull request does not start itself. With `mine`, what the owner opened counts also where the owner has no write access.
 - The repository must be one that the runner of the automation can read. The service cannot check that. The runner reports it (section 5.11).
 
 ### 5.2 Who fires
@@ -287,7 +287,7 @@ Rules:
 - A draft pull request is an event like each other one. The event says that it is a draft.
 - The label name in a key is in lower case.
 
-Each event carries what the service needs for the filter and for the run: the event name, the repository, the number or the branch, the head commit, the title cut to 200 characters, the login of the author or the actor, the link, whether the repository is private, whether the author has write access (`authorAssociation` is OWNER, MEMBER or COLLABORATOR), and whether the author is the signed-in account. For `label.added`, "has write access" is about the person who added the label: it is false only when the actor is the author of the issue or pull request and that author has no write access (section 5.10). It also says whether a pull request is a draft or comes from a fork, and whether the branch of a failed check is the default one: a trigger that names no branch needs it. A field that an event does not have is absent. The schema refuses an event with no fact that its filter reads.
+Each event carries what the service needs for the filter and for the run: the event name, the repository, the number or the branch, the head commit, the title cut to 200 characters, the login of the author or the actor, the link, whether the repository is private, whether the author has write access (`authorAssociation` is OWNER, MEMBER or COLLABORATOR), and whether the author is the signed-in account. For `label.added`, "has write access" is about the person who added the label: it is false only when the actor is the author of the issue or pull request and that author has no write access (section 5.10). An event also says whether a pull request is a draft or comes from a fork, and whether the branch of a failed check is the default one: a trigger that names no branch needs it. A field that an event does not have is absent. The schema refuses an event with no fact that its filter reads.
 
 ### 5.5 The pace and the cost
 
@@ -346,15 +346,19 @@ The door is one function of the service. It takes events and their source, and d
 1. Find each active automation of that runner whose trigger names the event and the repository.
 2. Apply the filter: `from`, `mine`, `label`, `branch` and `pullRequests`.
 3. Claim the pair of the automation and the key in a new table, `automation_events`. A pair that exists is a repeat and changes nothing.
-4. Settle the automation (section 5.8).
+4. Settle the automation (section 5.8), once for all the events that this report claimed.
 
-The answer names each key that the door read, also one that no automation wanted. A report with no event still carries the states of section 5.11. The runner sends one at each change of a state, and at least every 5m.
+An event that is older than the automation starts nothing: a Mac that slept can report it for another automation of the same repository. `check.failed` has the time of its read, so this rule does not hold for it.
+
+An error of one automation takes back its own claim and no other. The answer is then an error, so the runner reports the events again.
+
+The answer names each key that the door read, also one that no automation wanted. A report with no event still carries the states of section 5.11. A repository that a report does not name keeps its last state and the time of its last read. The runner sends one at each change of a state, and at least every 5m.
 
 So an event has two guards against a second run: the memory of the runner, and the claim of the service. The claim alone is enough. It holds when the runner loses its store, and when a second source reports the same event later.
 
 ### 5.8 Fold, catch-up and the limits
 
-The service settles an automation after each claim, and after each run of it ends. In this order, the first that holds decides:
+The service settles an automation after the claims of a report, and after each run of it ends. In this order, the first that holds decides:
 
 1. **Too old.** Each event whose time is more than 12h before now joins one `missed` row, with the reason `runner_away` and a count. The owner gets one push. 12h is the catch-up window of a time trigger.
 2. **A run works or waits on the owner, or its command waits in the mailbox.** The events stay. Nothing starts.
