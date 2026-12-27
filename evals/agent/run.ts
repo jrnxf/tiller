@@ -23,6 +23,7 @@ import { homedir } from "node:os"
 import { join, relative, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
+import { TOOL_SERVERS } from "../../runner/tools/tool"
 import { check, cleanEnv, judge } from "./lib/checks"
 import { archiveTop, host } from "./lib/host"
 import { parseTranscript } from "./lib/transcript"
@@ -216,18 +217,33 @@ async function runTrial(c: EvalCase, trial: number): Promise<Result> {
     writeFileSync(f, content)
   }
   const mcp = join(ws, "mcp.json")
-  writeFileSync(
-    mcp,
-    JSON.stringify({
-      mcpServers: {
-        "t3-code": {
-          command: Bun.which("bun") ?? "bun",
-          args: [join(root, "stubs/t3-mcp.ts")],
-          env: { EVAL_CALLS: calls },
+  const bunPath = Bun.which("bun") ?? "bun"
+  // A tiller case gets the three paths of the runner's tool server, under the
+  // server names that the Claude driver gives them, and no T3 tools.
+  let servers: Record<string, unknown>
+  if (c.tiller) {
+    const answers = join(ws, "tiller-answers.json")
+    writeFileSync(answers, JSON.stringify(c.tiller.answers ?? {}))
+    servers = Object.fromEntries(
+      TOOL_SERVERS.map((name) => [
+        name,
+        {
+          command: bunPath,
+          args: [join(root, "stubs/tiller-mcp.ts"), name],
+          env: { EVAL_CALLS: calls, EVAL_TILLER_ANSWERS: answers },
         },
+      ]),
+    )
+  } else {
+    servers = {
+      "t3-code": {
+        command: bunPath,
+        args: [join(root, "stubs/t3-mcp.ts")],
+        env: { EVAL_CALLS: calls },
       },
-    }),
-  )
+    }
+  }
+  writeFileSync(mcp, JSON.stringify({ mcpServers: servers }))
 
   // The sandbox: the real system read-only, the workspace writable, the Claude
   // login writable (token refresh), and no GitHub or ssh credentials.
@@ -347,8 +363,10 @@ async function runTrial(c: EvalCase, trial: number): Promise<Result> {
     "--max-turns",
     String(c.maxTurns ?? 60),
   ]
+  // The addition is T3 Code's. The Claude driver of tiller adds none.
   const append = join(envDir, "system/append.md")
-  if (existsSync(append)) claude.push("--append-system-prompt-file", append)
+  if (existsSync(append) && !c.tiller)
+    claude.push("--append-system-prompt-file", append)
   if (opts.effort) claude.push("--effort", opts.effort)
   const plugins = join(envDir, "plugins.txt")
   if (existsSync(plugins)) {
