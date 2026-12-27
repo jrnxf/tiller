@@ -50,6 +50,8 @@ import {
   terminalCreatedSchema,
   terminalFrameSchema,
   terminalListSchema,
+  threadHomeAnswerSchema,
+  type ThreadHome,
   type TerminalFrame,
   type TerminalRow,
   type TerminalSize,
@@ -153,6 +155,12 @@ export type ProtocolClient = {
    * no such path gives no files.
    */
   files(thread: string, q: string, signal?: AbortSignal): Promise<FileAnswer>
+  /**
+   * The own folder of a thread with no folder, with its count of files
+   * (`GET /v1/threads/:thread/home`, no-folder threads spec 4.3). Null for a
+   * thread that has none, and for a source that is too old to say.
+   */
+  threadHome(thread: string, signal?: AbortSignal): Promise<ThreadHome | null>
   /**
    * Sends the bytes of a file (`POST /v1/attachments`), and gives back the
    * reference that a draft holds.
@@ -366,6 +374,15 @@ export function makeProtocolClient(
       if (response.status === 404) return { files: [], truncated: false }
       if (!response.ok) throw await failure(response)
       return fileAnswerSchema.parse(await response.json())
+    },
+    async threadHome(thread, signal) {
+      const response = await request(
+        `/v1/threads/${encodeURIComponent(thread)}/home`,
+        signal === undefined ? {} : { signal },
+      )
+      if (response.status === 404) return null
+      if (!response.ok) throw await failure(response)
+      return threadHomeAnswerSchema.parse(await response.json()).home
     },
     async attachmentText(id, signal) {
       const response = await request(

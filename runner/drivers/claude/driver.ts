@@ -97,6 +97,11 @@ import {
   type SpawnedGroup,
 } from "./process"
 import { globAbove, rulePath } from "./rule-path"
+import {
+  FOLDERLESS_SANDBOX,
+  sandboxCause,
+  sandboxUnavailable,
+} from "./sandbox-check"
 import { quietExpectedShadow, toolRule } from "./shadow-warning"
 
 import type {
@@ -175,6 +180,8 @@ export type ClaudeDriverOptions = {
    * issue 29, case 2). Where the sandbox cannot start, the turn fails.
    */
   folderless?: boolean
+  /** The sandbox of a thread with no folder could not start. */
+  onNoSandbox?: () => void
   /** Read at the start of each query, so a changed option reaches the next turn. */
   options: () => ClaudeThreadOptions
   /**
@@ -443,15 +450,6 @@ const proxyTail = '" cannot be parsed as a URL.'
 // bounds keep a long line linear: the open `\S*@` took 8s on 200k characters.
 const bareUser = /(^|[\s"'(=,;<[])([^\s:/@"'=]{1,1024}):(?!\/\/)\S{0,1024}@/g
 
-// The error result of Claude Code when a sandbox that the settings require
-// cannot start (claude 2.1.332, `startup_failure_reason`
-// `sandbox_required_unavailable`): `Sandbox required but unavailable:
-// <cause>. Set sandbox.failIfUnavailable=false to allow unsandboxed
-// execution.` The SDK throws it with the reason as `startupFailureReason`.
-const sandboxHead = "Sandbox required but unavailable"
-const sandboxTail =
-  ". Set sandbox.failIfUnavailable=false to allow unsandboxed execution."
-
 /**
  * The first line of a failure of Claude Code or the SDK, with no secret:
  * the owner reads it in the thread and can share it. For a thread with no
@@ -469,25 +467,6 @@ function causeOf(error: unknown, folderless = false): string {
   )
   if (!folderless || !sandboxUnavailable(error)) return safe
   return `This thread has no folder, so it runs in a sandbox, and the sandbox cannot start here: ${sandboxCause(safe)}. Start the thread in a folder.`
-}
-
-function sandboxUnavailable(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "startupFailureReason" in error &&
-    error.startupFailureReason === "sandbox_required_unavailable"
-  )
-}
-
-/** The cause that Claude Code gives, with no head and no advice to turn it off. */
-function sandboxCause(line: string): string {
-  const at = line.indexOf(sandboxHead)
-  let cause = at < 0 ? line : line.slice(at + sandboxHead.length)
-  const end = cause.lastIndexOf(sandboxTail)
-  if (end >= 0) cause = cause.slice(0, end)
-  cause = cause.replace(/^:\s*/, "").replace(/\.$/, "").trim()
-  return cause === "" ? "Claude Code gave no cause" : cause
 }
 
 /**
@@ -1357,6 +1336,14 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     }
   }
 
+  /** The cause of a failure. One of the sandbox makes the runner check again. */
+  function startFailure(failure: unknown): string {
+    if (config.folderless && sandboxUnavailable(failure)) {
+      config.onNoSandbox?.()
+    }
+    return causeOf(failure, config.folderless)
+  }
+
   // The turn fails and names each message that Claude Code never read.
   // A failure of Claude Code comes first: the thread shows the first error,
   // and Claude Code, the Agent SDK and Codex CLI each lead with the cause.
@@ -1369,11 +1356,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       turn,
       failure === null || turn.live.abort.signal.aborted
         ? endResult("driver_failed", unread)
-        : endResult(
-            "driver_failed",
-            causeOf(failure, config.folderless),
-            unread,
-          ),
+        : endResult("driver_failed", startFailure(failure), unread),
     )
     // A Claude Code that did not read a message is stuck: the next message
     // starts a new one.
@@ -1404,7 +1387,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           "driver_failed",
           failure === null
             ? "The Claude Code process ended with no result."
-            : causeOf(failure, config.folderless),
+            : startFailure(failure),
         ),
       )
     }
@@ -1538,11 +1521,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
             // there too, in every mode. Where the sandbox cannot start,
             // Claude Code refuses to start (`failIfUnavailable`).
             permissions: { deny, blockWritesOutsideWorkingDirectories: true },
-            sandbox: {
-              enabled: true,
-              failIfUnavailable: true,
-              allowUnsandboxedCommands: false,
-            },
+            sandbox: FOLDERLESS_SANDBOX,
           }
         : { permissions: { deny } },
       // The settings of the owner, as Claude Code in the same folder loads

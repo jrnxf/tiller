@@ -33,7 +33,8 @@ const seq = z.number().int().nonnegative()
  * `draft.cancel`. `secret.answer`: the command of that name (secret prompt
  * spec 5.3). `triggers.github`: the frame `triggers`, and the reads that
  * follow it. A runner that only takes the frame must not name it, or the owner
- * hears nothing about an automation that no event starts.
+ * hears nothing about an automation that no event starts. `thread.home`: the
+ * frame `home.ask` (no-folder threads spec 4.3).
  */
 export const RUNNER_FEATURES = {
   turnSetup: "turn.setup",
@@ -42,6 +43,7 @@ export const RUNNER_FEATURES = {
   secretAnswer: "secret.answer",
   automationQuiet: "automation.quiet",
   triggersGithub: "triggers.github",
+  threadHome: "thread.home",
 } as const
 
 /**
@@ -228,6 +230,18 @@ export const lineDraftAnswerSchema = z.looseObject({
 export type LineDraftAnswer = z.infer<typeof lineDraftAnswerSchema>
 
 /**
+ * The answer to a `home.ask`: a `threadHomeAnswerSchema`, which the hub
+ * checks apart, as it does a draft.
+ */
+export const lineHomeAnswerSchema = z.looseObject({
+  type: z.literal("home.answer"),
+  /** The id of the `home.ask`. */
+  id: z.string(),
+  answer: z.unknown(),
+})
+export type LineHomeAnswer = z.infer<typeof lineHomeAnswerSchema>
+
+/**
  * One runner of `GET /v1/runners` on the hub, for Machines (hub copy spec
  * 5.12): each runner that ever opened a line. `removed`: the owner removed
  * it, and it has not paired again. Its copy stays readable until the owner
@@ -379,6 +393,17 @@ export const lineTriggersSchema = z.looseObject({
 })
 export type LineTriggers = z.infer<typeof lineTriggersSchema>
 
+/**
+ * An app asks for the own folder of a thread with no folder (no-folder
+ * threads spec 4.3). Only for a runner that names the feature `thread.home`.
+ */
+export const lineHomeAskSchema = z.looseObject({
+  type: z.literal("home.ask"),
+  id: z.string(),
+  thread,
+})
+export type LineHomeAsk = z.infer<typeof lineHomeAskSchema>
+
 // --- Both -------------------------------------------------------------------
 
 /** Is the line alive? The other side answers with `pong`. */
@@ -420,6 +445,7 @@ export const runnerFrameSchema = z.discriminatedUnion("type", [
   lineMachineSchema,
   lineSeenSchema,
   lineDraftAnswerSchema,
+  lineHomeAnswerSchema,
 ])
 export type RunnerFrame = z.infer<typeof runnerFrameSchema>
 
@@ -437,6 +463,7 @@ export const hubFrameSchema = z.discriminatedUnion("type", [
   lineDraftAskSchema,
   lineDraftCancelSchema,
   lineTriggersSchema,
+  lineHomeAskSchema,
 ])
 export type HubFrame = z.infer<typeof hubFrameSchema>
 

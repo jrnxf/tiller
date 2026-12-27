@@ -1,3 +1,10 @@
+import {
+  HOME_FILES_MAX,
+  type ThreadHome,
+  type ThreadHomeAnswer,
+  type ThreadPlace,
+  type ThreadSummary,
+} from "@jrnxf/tiller/chat/protocol"
 // The own folder of a Claude thread with no folder (runner issue 29, case
 // 2). Such a thread runs in an empty folder of its own, inside the sandbox
 // of Claude Code, and its agent writes only in that folder. The folder is
@@ -9,10 +16,8 @@
 // link or a file in place of a folder stops the start, and a remove takes
 // such an entry away, never what a link names.
 import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
-import { lstat, realpath, rm } from "node:fs/promises"
+import { lstat, opendir, realpath, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
-
-import type { ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
 /** The folder of the own folders of the threads, beside the data folder. */
 export const HOMES_FOLDER = "homes"
@@ -101,6 +106,63 @@ export function makeThreadHome(dataFolder: string, thread: string): string {
     throw new ThreadHomeRefused(home, `has the real path ${realpathSync(home)}`)
   }
   return home
+}
+
+/**
+ * The own folder of a thread and its count of files (no-folder threads spec
+ * 4.3), or null when the thread has none. It changes nothing and goes into
+ * no link: a link in place of the folder, or of `homes` above it, gives null,
+ * and a link inside the folder is no file. A folder below that the runner
+ * cannot read counts as empty.
+ */
+export async function readThreadHome(
+  dataFolder: string,
+  thread: string,
+  max = HOME_FILES_MAX,
+): Promise<ThreadHome | null> {
+  if (!THREAD.test(thread)) return null
+  const path = threadHomeOf(dataFolder, thread)
+  try {
+    for (const one of [dirname(path), path]) {
+      if (!(await lstat(one)).isDirectory()) return null
+    }
+    const parent = await realpath(dirname(dataFolder))
+    if ((await realpath(path)) !== join(parent, HOMES_FOLDER, thread)) {
+      return null
+    }
+  } catch (error) {
+    const code = codeOf(error)
+    if (code === "ENOENT" || code === "ENOTDIR") return null
+    throw error
+  }
+  let files = 0
+  const folders = [path]
+  for (let next = folders.pop(); next !== undefined; next = folders.pop()) {
+    try {
+      // The type of an entry is its own, never the type of a link's target.
+      for await (const entry of await opendir(next)) {
+        if (entry.isDirectory()) folders.push(join(next, entry.name))
+        else if (entry.isFile()) {
+          if (files === max) return { path, files, more: true }
+          files += 1
+        }
+      }
+    } catch {
+      // The agent removed it since, or took the read right away.
+    }
+  }
+  return { path, files }
+}
+
+/** The answer of `GET /v1/threads/:thread/home`. */
+export async function threadHomeAnswer(
+  dataFolder: string,
+  summary: Pick<ThreadSummary, "id" | "place"> | null,
+): Promise<ThreadHomeAnswer> {
+  if (summary === null || summary.place.folder !== undefined) {
+    return { home: null }
+  }
+  return { home: await readThreadHome(dataFolder, summary.id) }
 }
 
 /**

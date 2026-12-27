@@ -862,7 +862,8 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       if (event.by !== "agent") ownerPicks(facts, event)
       return
     case "run.start":
-      facts.lastRunStart = event
+      // A resume copies the model to its own `run.start`.
+      facts.lastRunStart = { ...event, model: savedValue(event.model, thread) }
       facts.ownerWaitSeq = null
       facts.freshWaits = false
       // A resume goes on with the cut turn, in the options of that turn.
@@ -1593,9 +1594,21 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     readWorktreeChanges()
   }
 
+  /** The agent in a log line of `cleanChoices`: the driver logs its name. */
+  function agentLabel(): string {
+    return driver?.agent ?? facts.provider
+  }
+
   function effortFor(model: string, effort = facts.settings.effort) {
+    const found = driver?.models.find((m) => m.value === model)
+    if (found?.efforts === undefined) return undefined
+    // The levels go into each state, as the models and the modes do.
+    const levels = cleanChoices(
+      found.efforts.map((value) => ({ value, label: value })),
+      { agent: agentLabel(), list: "effort" },
+    )
     return effortOption(
-      driver?.models.find((m) => m.value === model),
+      { ...found, efforts: levels.map((level) => level.value) },
       effort,
     )
   }
@@ -2375,7 +2388,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           label: "Mode",
           value: now.permissionMode,
           choices: withValue(driver?.modes.modes ?? [], now.permissionMode, {
-            agent: facts.provider,
+            agent: agentLabel(),
             list: "mode",
           }),
         },
@@ -2384,7 +2397,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           label: "Model",
           value: now.model,
           choices: withValue(driver?.models ?? [], now.model, {
-            agent: facts.provider,
+            agent: agentLabel(),
             list: "model",
           }),
         },

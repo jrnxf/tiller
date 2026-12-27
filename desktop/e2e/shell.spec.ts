@@ -155,6 +155,7 @@ test("the renderer can reach Node", async () => {
       "setShowIn",
       "setTheme",
       "showRunnerLog",
+      "showThreadHome",
       "startRunner",
       "stopRunner",
       "trustRemoteHost",

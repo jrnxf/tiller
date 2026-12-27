@@ -421,6 +421,7 @@ Each source serves the same paths. An app has one client code and a base URL for
 | `GET /v1/threads/:thread/events` | The stream of a thread | Yes | Yes, from the copy |
 | `GET /v1/threads/:thread/history` | A page of older entries | Yes | Yes, from the copy |
 | `GET /v1/threads/:thread/files?q=` | The files of the thread's folder for the @ list (section 5.25) | Yes | No (phone PR) |
+| `GET /v1/threads/:thread/home` | The own folder of a thread with no folder (section 5.26) | Yes | Yes, asks the runner |
 | `POST /v1/threads/:thread/commands` | A command | Answers with the receipt | Answers with `waiting` |
 | `DELETE /v1/threads/:thread/mailbox/:command` | Takes a waiting command back | No | Yes |
 | `PUT /v1/threads/:thread/seen` | The seen mark | Yes | Yes |
@@ -561,6 +562,7 @@ The owner picked 64 KiB, cut with a mark, and the whole value kept in a file of 
 - A screen shows the cut text with "Show the whole output", which reads the file. A reader that does not know `cut` shows the text with the cut line in it.
 - In practice three strings get long. They are the `output` of `tool.result`, the `input` of `tool.input` (a call that writes a whole file) and the text of `step.end`.
 - A command over the limit is refused, not cut. A `message.send` or a `thread.create` whose `user.message` would be over 64 KiB gets `message_too_large`. The text, the notes and the attachment references all count, plus a margin of 1 KiB for the fields that the runner adds (`messageFits`). The app checks the size before it sends, and offers to send the text as a file. The words of the owner are never cut.
+- The messages that wait in one thread have a limit together, 2 MiB of JSON, because each state carries the whole queue in one frame of the line. A `message.send` that would wait over it gets `queue_full` ([issue 19](issues/19-queue-total-cap.md)). A message that waits is never dropped or cut.
 - A delta has no limit. The entry at its end is cut.
 - The schema does not refuse a larger entry. A runner of today can hold one, and a copy holds the log as it is (rule 4). A batch of the line holds one such entry alone.
 - With the limit, a batch of 1,000,000 bytes holds at least 15 entries. The data of section 5.12: with no image, about 0.02% of the items of a real store are over 64 KiB. An image never enters an entry: a `tool.result` keeps text only, and other blocks show as a type name (`ToolResultEvent`).
@@ -736,6 +738,15 @@ Reversible: a new path. A reader that does not know it never calls it, and the r
 - The runner ranks the rows with fuzzysort 4.0.2 by the path. The web bundle does not grow, and each app gets the same rows.
 - A pick puts the path in the message as text, so no message of the protocol changes. The hub path is the phone PR. Until then, the hub has no such path. The app takes a 404 as an empty list, and shows only threads.
 - Claude Code, Codex, T3 Code, Zed and Cursor all leave out git-ignored files by default. Only T3 Code states a rule for links, and this is that rule (decision 0019).
+
+### 5.26 The own folder of a thread
+
+Reversible: a new path ([threads with no folder](../no-folder-threads/spec.md), section 4.3).
+
+- `GET /v1/threads/:thread/home` answers `{ home: { path, files, more? } }`, or `{ home: null }` for a thread that has none. An unknown thread answers 404 `thread_unknown`.
+- `files` counts the files in the folder and below it. The runner follows no link, and a link is no file. It stops at 10,000 files and says `more: true`.
+- A hub sends `home.ask` down the line of the runner, only to a runner that names the feature `thread.home` in its `hello`, and waits 5s at most. With no line, or an older runner, `home` is null.
+- A source that does not know the path answers 404. The app then shows no folder and no error.
 
 ## 6. The owner's decisions
 

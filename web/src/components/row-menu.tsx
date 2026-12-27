@@ -1,6 +1,6 @@
 // The row menu (desktop shell spec 5.17, issue 11): on ⋯ and on a right-click
-// of a thin row or a band. Open, Rename, Copy link, Snooze, Dismiss, Archive
-// and Delete. The menu is the same on both kinds of thread: what the host
+// of a thin row or a band. Open, Rename, Copy link, Show folder (a thread with
+// no folder), Snooze, Dismiss, Archive and Delete. The menu is the same on both kinds of thread: what the host
 // API cannot do shows, off. The Archived view gives Unarchive in place of
 // Archive. The thin sidebar shows it in its `rowActions` slot.
 import {
@@ -19,6 +19,7 @@ import {
   ArchiveRestoreIcon,
   CheckCheckIcon,
   EllipsisIcon,
+  FolderOpenIcon,
   LinkIcon,
   PencilIcon,
   SquareArrowOutUpRightIcon,
@@ -28,7 +29,14 @@ import * as React from "react"
 import { flushSync } from "react-dom"
 
 import { LINK_SCHEME } from "../../../desktop/contract"
+import { sourceClient } from "@/api/protocol-source"
 import { useThreadList, useThreadListValue } from "@/app/thread-list"
+import {
+  filesText,
+  SHOW_FOLDER,
+  useShowFolder,
+  useThreadHome,
+} from "@/components/thread-home"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -164,6 +172,9 @@ function pointAnchor(x: number, y: number) {
   }
 }
 
+/** The longest wait of the menu for the folder of a thread, in ms. */
+const HOME_WAIT_MS = 150
+
 type PointAnchor = ReturnType<typeof pointAnchor>
 
 /**
@@ -276,21 +287,47 @@ function ArmedRowMenu({
   const actions = useRowActions()
   const [renaming, setRenaming] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
+  // The dialog opened before the count of files: its line keeps its height,
+  // so the buttons do not move when the count comes, or comes as none.
+  const [countRoom, setCountRoom] = React.useState(false)
   const { summary } = thread
   const host = thread.place === "host"
   const snoozed = useThreadListValue((snapshot) =>
     isSnoozed(thread, snapshot.marks, snapshot.now),
   )
   const archived = summary.archived
+  const { home, settled, refresh } = useThreadHome({
+    thread: host ? undefined : summary.id,
+    place: summary.place,
+    client: () => sourceClient(thread.sourceKind),
+    part: "menu",
+  })
+  const folder = useShowFolder({
+    thread: summary.id,
+    home,
+    thisMac: thread.sourceKind === "runner",
+  })
+  // An item that comes into an open menu moves Delete under the pointer. So
+  // the menu waits a moment for the folder, and past that opens without it.
+  const [late, setLate] = React.useState(false)
+  React.useEffect(() => {
+    if (!open || settled) return
+    const timer = setTimeout(() => setLate(true), HOME_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [open, settled])
 
   const snoozeKey = keyLabel(keyRow("snooze").chord)
   return (
     <>
       <DropdownMenu
-        open={open}
+        open={open && (settled || late)}
         onOpenChange={(next) => {
           setOpen(next)
-          if (!next) setPoint(null)
+          if (next) refresh()
+          else {
+            setPoint(null)
+            setLate(false)
+          }
         }}
       >
         <DropdownMenuTrigger
@@ -338,6 +375,15 @@ function ArmedRowMenu({
             <LinkIcon aria-hidden />
             Copy link
           </DropdownMenuItem>
+          {home !== null && !late && (
+            <DropdownMenuItem data-slot={SHOW_FOLDER} onClick={folder.show}>
+              <FolderOpenIcon aria-hidden />
+              Show folder
+              <span className="ml-auto pl-4 text-xs text-muted-foreground num">
+                {filesText(home)}
+              </span>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           {snoozed ? (
             <DropdownMenuItem onClick={() => void actions.wake(thread)}>
@@ -373,13 +419,18 @@ function ArmedRowMenu({
           <DropdownMenuItem
             variant="destructive"
             disabled={host}
-            onClick={() => setDeleting(true)}
+            onClick={() => {
+              setCountRoom(!settled)
+              refresh()
+              setDeleting(true)
+            }}
           >
             <Trash2Icon aria-hidden />
             Delete…
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {folder.dialog}
       <RenameDialog
         open={renaming}
         onOpenChange={setRenaming}
@@ -393,6 +444,19 @@ function ArmedRowMenu({
             <AlertDialogDescription>
               “{titleOf(summary)}” and its log leave this Mac. You cannot undo
               this.
+              {/* The runner deletes the folder with the thread. */}
+              {home !== null && home.files > 0 ? (
+                <span data-slot="delete-files" className="mt-2 block">
+                  This also deletes {filesText(home)} in the folder of this
+                  chat.
+                </span>
+              ) : (
+                countRoom && (
+                  <span aria-hidden className="mt-2 block">
+                    &nbsp;
+                  </span>
+                )
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

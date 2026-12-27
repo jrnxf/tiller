@@ -43,6 +43,11 @@ const allParallel: Check[] = [
     cmd: ["bun", "run", "scripts/old-names.ts"],
     group: "checks",
   },
+  {
+    label: "cut list",
+    cmd: ["bun", "run", "scripts/cut-list.ts", "--check"],
+    group: "checks",
+  },
 ]
 
 const allSerial: Check[] = [

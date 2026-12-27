@@ -135,12 +135,15 @@ export function RepositoryChip({
   value,
   onPick,
   onChoose,
+  noFolderOff,
 }: {
   items: readonly RepositoryItem[]
   value: RepositoryItem | null
   onPick: (item: RepositoryItem) => void
   /** Opens the folder dialog. Null: the window has no dialog. */
   onChoose: (() => void) | null
+  /** Why "No project" is off, or null: it is on. */
+  noFolderOff: string | null
 }) {
   // "No project", the folders, then "Choose a folder", each in a group of
   // its own: a listbox holds options and groups only, so no separator.
@@ -216,6 +219,7 @@ export function RepositoryChip({
                       key="none"
                       value={item}
                       data-slot="new-thread-no-folder"
+                      disabled={noFolderOff !== null}
                       className="items-start"
                     >
                       <span className="flex h-5 items-center text-muted-foreground">
@@ -224,7 +228,7 @@ export function RepositoryChip({
                       <span className="flex min-w-0 flex-col">
                         <span>No project</span>
                         <span className="text-xs text-muted-foreground">
-                          An empty sandboxed folder
+                          {noFolderOff ?? "An empty sandboxed folder"}
                         </span>
                       </span>
                     </ComboboxItem>

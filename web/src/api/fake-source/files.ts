@@ -1,4 +1,5 @@
-// The file list of the fake runner (thread protocol 5.25): `GET
+// The own folder of a thread with no folder (no-folder threads spec 4.3), and
+// the file list of the fake runner (thread protocol 5.25): `GET
 // /v1/threads/:thread/files`, with the query rule and the answer of the
 // protocol. A fixed list of paths stands in for the folder, and a plain
 // match of the letters in order, with no case, stands in for fuzzysort, so
@@ -40,6 +41,27 @@ function matches(path: string, q: string): boolean {
     at += 1
   }
   return true
+}
+
+const HOME_PATH = /^\/v1\/threads\/([^/]+)\/home$/
+
+/** Three files, for a thread whose place has no folder. */
+export const threadHomeModule: FakeModule = {
+  name: "thread-home",
+  handle(request, url, store) {
+    const thread = HOME_PATH.exec(url.pathname)?.[1]
+    if (thread === undefined || request.method !== "GET") return null
+    const summary = store.summaries().find((one) => one.id === thread)
+    if (summary === undefined) {
+      return problem(404, "thread_unknown", "This runner holds no such thread.")
+    }
+    return Response.json({
+      home:
+        summary.place.folder === undefined
+          ? { path: `/home/user/tiller/homes/${thread}`, files: 3 }
+          : null,
+    })
+  },
 }
 
 export const filesModule: FakeModule = {
