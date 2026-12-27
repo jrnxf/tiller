@@ -38,7 +38,7 @@ import {
   type OpenCard,
   type OwnerLabel,
   seenSeqOf,
-  repositoryLabel,
+  placeLabel,
   thinStatusOf,
   threadTree,
   titleOf,
@@ -80,7 +80,7 @@ import {
 } from "@/components/full-list"
 import { PlaceLabel } from "@/components/place-chip"
 import { profileMark, ProfileWaitRows } from "@/components/profile-wait-rows"
-import { RepoMark } from "@/components/repo-mark"
+import { PlaceMark } from "@/components/repo-mark"
 import { useRowActions } from "@/components/row-menu"
 import { useSettings } from "@/components/settings/use-settings"
 import { ShownText } from "@/components/shown-text"
@@ -679,11 +679,11 @@ function GroupFace({
   folded: boolean
   count: number
 }) {
-  const label = repositoryLabel(group.place) ?? "No folder"
+  const label = placeLabel(group.place)
   return (
     <>
       {/* With no hub, the mark sends no request (MarkHubContext). */}
-      <RepoMark label={label} repository={group.place.repository} />
+      <PlaceMark place={group.place} />
       <span className="truncate">{label}</span>
       <span
         data-slot="group-meta"
@@ -754,7 +754,7 @@ function GroupHeader({
   /** Moves the group by one place: -1 up, 1 down. */
   onMove: (by: -1 | 1) => void
 }) {
-  const label = repositoryLabel(group.place) ?? "No folder"
+  const label = placeLabel(group.place)
   const { setNodeRef, listeners, isDragging, active } = useDraggable({
     id: group.key,
   })
@@ -1022,9 +1022,7 @@ export function ThinSidebar({
   const labelOf = React.useCallback(
     (key: string) => {
       const group = snapshot.groups.find((other) => other.key === key)
-      return group === undefined
-        ? key
-        : (repositoryLabel(group.place) ?? "No folder")
+      return group === undefined ? key : placeLabel(group.place)
     },
     [snapshot.groups],
   )

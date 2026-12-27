@@ -14,11 +14,15 @@ export type FakeMcpServer =
   | { url: string; headers: Record<string, string> }
   | { command: string; args: string[]; env: Record<string, string> }
 
-/** Lists the tools of the server, calls one, and writes what came back. */
+/**
+ * Lists the tools of the server, calls one with `args`, and writes what came
+ * back.
+ */
 export async function callTool(
   folder: string,
   server: FakeMcpServer,
   tool: string,
+  args: Record<string, unknown> = {},
 ) {
   const transport: Transport =
     "url" in server
@@ -31,7 +35,7 @@ export async function callTool(
   try {
     await client.connect(transport)
     const { tools } = await client.listTools()
-    const result = await client.callTool({ name: tool, arguments: {} })
+    const result = await client.callTool({ name: tool, arguments: args })
     line = { tools: tools.map((one) => one.name), result: result.content }
   } catch (error) {
     line = { error: error instanceof Error ? error.message : String(error) }

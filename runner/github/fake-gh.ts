@@ -6,7 +6,10 @@
 // It answers `gh auth status` by `auth`, and `gh api graphql` by the
 // variables of the query: `number` reads a pull request of `pulls`,
 // `branch` finds one in `heads`. A read in `hang` never answers. It
-// answers `gh run view --job=<id> --log-failed` from `logs`.
+// answers `gh run view --job=<id> --log-failed` from `logs`. A query or a
+// body through stdin is in the call too. A GraphQL call through stdin
+// answers the review thread reads and writes from `threads`, `gh run view
+// <id> --json=...` answers from `runs`, and the jobs route from `runJobs`.
 import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -26,9 +29,41 @@ export type FakeGhState = {
   hang?: string[]
   /** The job id: the failed log, as one line written `count` times. */
   logs?: Record<string, { line: string; count: number }>
+  /** The review threads by id: the node that the id check reads. */
+  threads?: Record<
+    string,
+    {
+      repository: string
+      number: number
+      path?: string
+      line?: number | null
+      resolved?: boolean
+      viewerCanResolve?: boolean
+      viewerCanUnresolve?: boolean
+    }
+  >
+  /** The workflow runs by id. */
+  runs?: Record<string, { attempt: number; status: string }>
+  /** The jobs of each workflow run by id. */
+  runJobs?: Record<
+    string,
+    { id: number; name: string; conclusion: string | null; labels: string[] }[]
+  >
+  /**
+   * The writes that fail: `reply:<thread>`, `resolve:<thread>`, or
+   * `comment`.
+   */
+  failing?: string[]
+  /** `gh pr comment` posts and prints no link. */
+  commentNoLink?: boolean
 }
 
-export type FakeGhCall = { args: string[]; pid: number }
+export type FakeGhCall = {
+  args: string[]
+  pid: number
+  /** What the call got on stdin, when it read it. */
+  input?: string
+}
 
 export type FakeGh = {
   /** The path of the fake `gh`. */
@@ -82,10 +117,109 @@ function fieldsOf(args: readonly string[]): Map<string, string> {
   return fields
 }
 
+/** Writes a GraphQL answer with its data, and gives the exit code. */
+function answer(data: unknown) {
+  process.stdout.write(JSON.stringify({ data }))
+  return 0
+}
+
+/** The answer of a GraphQL call whose query came through stdin. */
+async function graphqlOfInput(
+  state: FakeGhState,
+  request: { query?: string; variables?: Record<string, unknown> },
+): Promise<number> {
+  const query = request.query ?? ""
+  const variables = request.variables ?? {}
+  const thread = String(variables.thread ?? "")
+  const failing = new Set(state.failing ?? [])
+  if (typeof variables.number === "number") {
+    const key = `${String(variables.owner)}/${String(variables.name)}#${variables.number}`
+    const pullRequest = state.pulls?.[key] ?? null
+    // A large answer must reach the pipe before the exit.
+    await Bun.write(
+      Bun.stdout,
+      JSON.stringify({
+        data: { rateLimit: { cost: 1 }, repository: { pullRequest } },
+      }),
+    )
+    return 0
+  }
+  if (query.includes("nodes(ids:")) {
+    const ids = Array.isArray(variables.ids) ? variables.ids.map(String) : []
+    const nodes = ids.map((id) => {
+      const one = state.threads?.[id]
+      if (one === undefined) return null
+      return {
+        __typename: "PullRequestReviewThread",
+        id,
+        isResolved: one.resolved ?? false,
+        path: one.path ?? "src/a.ts",
+        line: one.line ?? 1,
+        // As GitHub does: a resolved thread cannot be resolved again.
+        viewerCanResolve: (one.viewerCanResolve ?? true) && !one.resolved,
+        viewerCanUnresolve: one.viewerCanUnresolve ?? true,
+        pullRequest: {
+          number: one.number,
+          repository: { nameWithOwner: one.repository },
+        },
+      }
+    })
+    if (nodes.includes(null)) {
+      // As GitHub does: the data with a null, and an error, and gh fails.
+      process.stdout.write(
+        JSON.stringify({
+          data: { nodes },
+          errors: [
+            { type: "NOT_FOUND", message: "Could not resolve to a node" },
+          ],
+        }),
+      )
+      process.stderr.write("gh: Could not resolve to a node\n")
+      return 1
+    }
+    return answer({ nodes })
+  }
+  if (query.includes("addPullRequestReviewThreadReply")) {
+    if (failing.has(`reply:${thread}`)) {
+      process.stderr.write("gh: Something went wrong\n")
+      return 1
+    }
+    const of = state.threads?.[thread]
+    return answer({
+      addPullRequestReviewThreadReply: {
+        comment: {
+          url: `https://github.com/${of?.repository}/pull/${of?.number}#discussion_${thread}`,
+        },
+      },
+    })
+  }
+  if (query.includes("resolveReviewThread")) {
+    if (failing.has(`resolve:${thread}`)) {
+      process.stderr.write("gh: Something went wrong\n")
+      return 1
+    }
+    const resolved = !query.includes("unresolveReviewThread")
+    return answer({ thread: { isResolved: resolved } })
+  }
+  return 2
+}
+
+/** Reads stdin when the arguments say that it holds a body or a query. */
+async function inputOf(args: readonly string[]): Promise<string | undefined> {
+  const fromStdin =
+    args.includes("--body-file=-") ||
+    args.some((arg, at) => arg === "--input" && args[at + 1] === "-")
+  return fromStdin ? await Bun.stdin.text() : undefined
+}
+
 async function main(args: string[]): Promise<number> {
   const stateFile = process.env.FAKE_GH_STATE ?? ""
   const callsFile = process.env.FAKE_GH_CALLS ?? ""
-  appendFileSync(callsFile, `${JSON.stringify({ args, pid: process.pid })}\n`)
+  const input = await inputOf(args)
+  appendFileSync(
+    callsFile,
+    `${JSON.stringify({ args, pid: process.pid, ...(input === undefined ? {} : { input }) })}\n`,
+  )
   const state = JSON.parse(readFileSync(stateFile, "utf8")) as FakeGhState
   if (args[0] === "auth" && args[1] === "status") {
     if (state.auth === "signed_in") return 0
@@ -100,6 +234,34 @@ async function main(args: string[]): Promise<number> {
   }
   if (args[0] === "pr" && args[1] === "ready") return 0
   if (args[0] === "pr" && args[1] === "merge") return 0
+  if (args[0] === "pr" && args[1] === "comment") {
+    if (state.failing?.includes("comment")) {
+      process.stderr.write("gh: Something went wrong\n")
+      return 1
+    }
+    if (!state.commentNoLink) {
+      process.stdout.write(
+        `https://github.com/acme/widgets/pull/${args[2]}#issuecomment-1\n`,
+      )
+    }
+    return 0
+  }
+  if (args[0] === "run" && args[1] === "rerun") return 0
+  if (
+    args[0] === "run" &&
+    args[1] === "view" &&
+    args.includes("--json=attempt,status")
+  ) {
+    const run = state.runs?.[args[2] ?? ""]
+    if (run === undefined) return 1
+    process.stdout.write(JSON.stringify(run))
+    return 0
+  }
+  const runId = /\/actions\/runs\/([0-9]+)\/jobs/.exec(args.at(-1) ?? "")?.[1]
+  if (args[0] === "api" && runId !== undefined) {
+    process.stdout.write(JSON.stringify({ jobs: state.runJobs?.[runId] ?? [] }))
+    return 0
+  }
   if (args[0] === "run" && args[1] === "view") {
     const job = args.find((arg) => arg.startsWith("--job="))?.slice(6) ?? ""
     const log = state.logs?.[job]
@@ -116,6 +278,12 @@ async function main(args: string[]): Promise<number> {
     process.stderr.write("gh: To use GitHub CLI, run: gh auth login\n")
     return 4
   }
+  if (input !== undefined) {
+    return await graphqlOfInput(
+      state,
+      JSON.parse(input) as Record<string, never>,
+    )
+  }
   const fields = fieldsOf(args)
   const repository = `${fields.get("owner")}/${fields.get("name")}`
   const number = fields.get("number")
@@ -125,7 +293,9 @@ async function main(args: string[]): Promise<number> {
       await Bun.sleep(3_600_000)
     }
     const pullRequest = state.pulls?.[key] ?? null
-    process.stdout.write(
+    // A large answer must reach the pipe before the exit.
+    await Bun.write(
+      Bun.stdout,
       JSON.stringify({
         data: { rateLimit: { cost: 1 }, repository: { pullRequest } },
       }),
