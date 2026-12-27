@@ -16,7 +16,7 @@ import {
 } from "../db/chains"
 import { getRun, lockRunIn, type RunRecord } from "../db/runs"
 import { getWorkspace, type RunWorkspace } from "../db/workspaces"
-import { pickRunModel, RunModelError, type Effort } from "../define/run-model"
+import { pickRunModel, RunModelError } from "../define/run-model"
 import { TOO_LARGE_MESSAGE } from "../model-proxy"
 import { followUpFork } from "../runs/chain"
 import {
@@ -39,6 +39,7 @@ import type { PoolClient } from "pg"
 
 import type { Attachments } from "../attachments/service"
 import type { Db } from "../db/pool"
+import type { Effort } from "../effort"
 import type { Registry } from "../registry"
 
 /** Why the route refuses a follow-up or a retry of a run of a chat (409). */

@@ -42,10 +42,10 @@ import { createDb, type Db } from "@/platform/db/pool"
 import {
   createRunIn,
   getRun,
-  inTransaction,
   readEventsAfter,
   type RunRecord,
 } from "@/platform/db/runs"
+import { inTransaction } from "@/platform/db/transaction"
 import { defineAgent, manual } from "@/platform/define"
 import { builtinCommands } from "@/platform/runs/slash"
 import {

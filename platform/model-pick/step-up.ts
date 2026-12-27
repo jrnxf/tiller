@@ -2,7 +2,8 @@
 // the input price of prices.ts: a higher price is a stronger model.
 
 import { priceOf, resolveModel } from "../budget/prices"
-import { efforts, runModels, type Effort } from "../define/run-model"
+import { runModels } from "../define/run-model"
+import { efforts, type Effort } from "../effort"
 
 import type { Agent } from "../define"
 

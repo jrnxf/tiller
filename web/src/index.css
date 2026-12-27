@@ -1087,7 +1087,11 @@
   left: 0;
   z-index: 20;
   /* The aside keeps its 1px border at the right. */
-  width: calc(var(--spacing) * 64 - 1px);
+  width: calc(var(--sidebar-width) - 1px);
+}
+/* Only a grow or a shrink moves the width slowly: a drag of the edge sets it
+   at once. */
+[data-slot="sidebar"][data-grows][data-banded] {
   transition:
     width 280ms cubic-bezier(0.32, 0.72, 0, 1),
     background-color 220ms ease-out;

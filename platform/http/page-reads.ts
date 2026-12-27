@@ -15,7 +15,7 @@
 import { chainTip, listChain } from "../db/chains"
 import { namesARepository } from "../db/repository-marks"
 import { getRun } from "../db/runs"
-import { uuidPattern } from "./routes/runs"
+import { uuidPattern } from "./request"
 
 import type { Db } from "../db/pool"
 import type { Registry } from "../registry"

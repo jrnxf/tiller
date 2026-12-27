@@ -1,8 +1,6 @@
 # The files that stay and import a file of the agents in code, as
 # `bun scripts/cut-list.ts --write` found them. The removal ends with
 # none (docs/specs/remove-agents-in-code/spec.md).
-platform/automations/act-reminder.ts -> platform/db/runs.ts
-platform/automations/track.ts -> platform/db/runs.ts
 platform/cli.ts -> platform/blocked/report.ts
 platform/cli.ts -> platform/db/profile-images.ts
 platform/cli.ts -> platform/db/store-cli.ts
@@ -17,31 +15,14 @@ platform/cli.ts -> platform/sandbox/podman-profile-image.ts
 platform/cli.ts -> platform/tickets/cli.ts
 platform/config.ts -> platform/define/ids.ts
 platform/config.ts -> platform/sandbox/defaults.ts
-platform/db/access.ts -> platform/db/runs.ts
-platform/db/automation-runs.ts -> platform/db/runs.ts
-platform/db/automation-settings.ts -> platform/db/runs.ts
-platform/db/automations.ts -> platform/db/runs.ts
-platform/db/copy.ts -> platform/db/runs.ts
-platform/db/mailbox.ts -> platform/db/runs.ts
-platform/db/reminders.ts -> platform/db/runs.ts
-platform/db/reset.ts -> platform/db/runs.ts
-platform/http/api-types.ts -> platform/define/run-model.ts
 platform/http/api-types.ts -> platform/diagram/types.ts
 platform/http/api-types.ts -> platform/profile/image.ts
 platform/http/page-reads.ts -> platform/db/chains.ts
 platform/http/page-reads.ts -> platform/db/runs.ts
-platform/http/page-reads.ts -> platform/http/routes/runs.ts
 platform/http/page-reads.ts -> platform/registry.ts
-platform/http/routes/access.ts -> platform/http/routes/runs.ts
-platform/http/routes/attachments.ts -> platform/attachments/service.ts
-platform/http/routes/attachments.ts -> platform/attachments/store.ts
-platform/http/routes/attachments.ts -> platform/db/attachments.ts
-platform/http/routes/attachments.ts -> platform/http/routes/runs.ts
-platform/http/routes/automations.ts -> platform/http/routes/runs.ts
 platform/http/routes/events.ts -> platform/db/runs.ts
 platform/http/routes/events.ts -> platform/db/threads.ts
 platform/http/routes/events.ts -> platform/http/routes/credentials.ts
-platform/http/routes/events.ts -> platform/http/routes/runs.ts
 platform/http/routes/events.ts -> platform/http/run-session.ts
 platform/http/routes/events.ts -> platform/http/tool-output.ts
 platform/http/routes/events.ts -> platform/profile/heads.ts
@@ -53,30 +34,10 @@ platform/http/routes/events.ts -> platform/runs/executor.ts
 platform/http/routes/events.ts -> platform/runs/live-buffer.ts
 platform/http/routes/events.ts -> platform/threads/changes.ts
 platform/http/routes/events.ts -> platform/tickets/changes.ts
-platform/http/routes/mailbox.ts -> platform/http/routes/runs.ts
-platform/http/routes/push.ts -> platform/http/routes/runs.ts
 platform/http/routes/push.ts -> platform/notify/watchers.ts
-platform/http/routes/reminders.ts -> platform/http/routes/runs.ts
 platform/http/routes/reminders.ts -> platform/registry.ts
 platform/http/routes/repository-marks.ts -> platform/db/profile-images.ts
-platform/http/routes/repository-marks.ts -> platform/http/routes/repositories.ts
 platform/http/routes/repository-marks.ts -> platform/profile/image.ts
-platform/http/routes/threads.ts -> platform/db/profile-heads.ts
-platform/http/routes/threads.ts -> platform/db/runs.ts
-platform/http/routes/threads.ts -> platform/db/thread-titles.ts
-platform/http/routes/threads.ts -> platform/db/threads.ts
-platform/http/routes/threads.ts -> platform/define/agent.ts
-platform/http/routes/threads.ts -> platform/http/routes/run-extras.ts
-platform/http/routes/threads.ts -> platform/http/routes/runs.ts
-platform/http/routes/threads.ts -> platform/profile/heads.ts
-platform/http/routes/threads.ts -> platform/registry.ts
-platform/http/routes/threads.ts -> platform/runs/executor.ts
-platform/http/routes/threads.ts -> platform/runs/feed.ts
-platform/http/routes/threads.ts -> platform/runs/pull-states.ts
-platform/http/routes/threads.ts -> platform/runs/thread-feed.ts
-platform/http/routes/threads.ts -> platform/threads/changes.ts
-platform/http/routes/threads.ts -> platform/threads/host-summaries.ts
-platform/http/routes/threads.ts -> platform/threads/titles.ts
 platform/http/server.ts -> platform/attachments/service.ts
 platform/http/server.ts -> platform/controls/cancel.ts
 platform/http/server.ts -> platform/github/app.ts
@@ -88,7 +49,9 @@ platform/http/server.ts -> platform/http/routes/hooks.ts
 platform/http/server.ts -> platform/http/routes/model-pick.ts
 platform/http/server.ts -> platform/http/routes/outcomes.ts
 platform/http/server.ts -> platform/http/routes/repositories.ts
+platform/http/server.ts -> platform/http/routes/run-attachments.ts
 platform/http/server.ts -> platform/http/routes/run-extras.ts
+platform/http/server.ts -> platform/http/routes/run-threads.ts
 platform/http/server.ts -> platform/http/routes/runs.ts
 platform/http/server.ts -> platform/http/routes/schedule.ts
 platform/http/server.ts -> platform/http/routes/skills.ts
@@ -109,7 +72,6 @@ platform/http/server.ts -> platform/runs/skills.ts
 platform/http/server.ts -> platform/sandbox/types.ts
 platform/http/server.ts -> platform/threads/titles.ts
 platform/http/server.ts -> platform/tickets/github.ts
-platform/hub/mailbox.ts -> platform/db/runs.ts
 platform/machine/health.ts -> platform/sandbox/types.ts
 platform/main.ts -> platform/attachments/service.ts
 platform/main.ts -> platform/attachments/store.ts
@@ -147,9 +109,7 @@ platform/main.ts -> platform/tickets/github.ts
 platform/notify/web-push.ts -> platform/notify/watchers.ts
 platform/reminders/check.ts -> platform/define/agent.ts
 platform/reminders/check.ts -> platform/define/triggers.ts
-platform/reminders/cli.ts -> platform/runs/service-client.ts
 platform/repo/marks.ts -> platform/github/app.ts
-platform/triggers/automation.ts -> platform/db/runs.ts
 platform/triggers/queue.ts -> platform/db/ticket-watches.ts
 platform/triggers/queue.ts -> platform/registry.ts
 platform/triggers/queue.ts -> platform/runs/executor.ts
@@ -158,7 +118,6 @@ platform/triggers/queue.ts -> platform/tickets/dispatch.ts
 platform/triggers/queue.ts -> platform/tickets/watch.ts
 platform/triggers/queue.ts -> platform/triggers/finding.ts
 platform/triggers/queue.ts -> platform/triggers/schedule.ts
-platform/triggers/reminder.ts -> platform/db/runs.ts
 platform/triggers/reminder.ts -> platform/registry.ts
 platform/triggers/reminder.ts -> platform/runs/executor.ts
 platform/triggers/webhook.ts -> platform/db/runs.ts
@@ -223,7 +182,3 @@ web/src/router.tsx -> web/src/routes/schedule.tsx
 web/src/router.tsx -> web/src/routes/tickets.tsx
 web/src/routes/machines.tsx -> web/src/app/live-runs.tsx
 web/src/routes/protocol-thread.tsx -> web/src/components/run/kept-face.ts
-# Two files of the open event trigger pull requests, which take the
-# transaction helper too. They are here so that those merge with no change.
-platform/automations/door.ts -> platform/db/runs.ts
-platform/db/automation-events.ts -> platform/db/runs.ts

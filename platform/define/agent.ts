@@ -2,6 +2,7 @@ import { assertToolName, type ToolName } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
 import { priceOf, resolveModel } from "../budget/prices"
+import { repositoryPattern } from "../repo/name"
 import { isEgressHost, MODEL_API_HOST } from "../sandbox/hosts"
 import {
   DEFAULT_NETWORK,
@@ -13,7 +14,6 @@ import { agentIdPattern, skillNamePattern } from "./ids"
 import {
   fixIssueLabel,
   issueLabelTriggers,
-  repositoryPattern,
   hasTicketsTrigger,
   ticketRepositories,
   ticketsAnyRepository,

@@ -9,7 +9,7 @@ import { sql } from "drizzle-orm"
 
 import { listenChannel, type ChannelListener } from "./listen"
 import { run } from "./pool"
-import { ormOf } from "./runs"
+import { ormOf } from "./transaction"
 
 import type { PoolClient } from "pg"
 
