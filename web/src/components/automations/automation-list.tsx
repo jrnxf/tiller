@@ -20,6 +20,8 @@ import { LABEL, LIST, ROW } from "./page-layout"
 import {
   activeCount,
   automationRows,
+  runLabel,
+  runOff,
   type AutomationRow,
 } from "@/api/automation-rows"
 import { useThreadTitles } from "@/app/thread-list"
@@ -38,7 +40,7 @@ import { cn } from "@/lib/utils"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
 
-import type { AutomationActs } from "./use-automation-acts"
+import type { PageActs } from "./use-page-acts"
 
 /** "5 of 20 active". With no limits read, "5 active". */
 export const countWords = (
@@ -64,7 +66,7 @@ export function AutomationList({
   limit: number | null
   /** The automations that the owner made on this visit. */
   fresh: ReadonlySet<string>
-  acts: AutomationActs
+  acts: PageActs
   /** The hub does not answer, so no act works. */
   away: boolean
 }) {
@@ -132,7 +134,7 @@ function Row({
 }: {
   row: AutomationRow
   isNew: boolean
-  acts: AutomationActs
+  acts: PageActs
   away: boolean
 }) {
   const { id, name, place, thread } = automation
@@ -243,13 +245,13 @@ function Row({
           <Button
             size="sm"
             variant="outline"
-            data-command="open-waiting-run"
+            data-command="answer-automation"
             nativeButton={false}
             render={
               <Link
                 to="/threads/$threadId"
                 params={{ threadId: state.thread }}
-                aria-label={`Open the run of ${name}`}
+                aria-label={`Open the thread of ${name}`}
               />
             }
           >
@@ -297,8 +299,10 @@ function StateWords({ state }: { state: AutomationRow["state"] }) {
           </span>
         </>
       )
-    case "running":
-      return <span className="text-live">Running</span>
+    case "starting":
+      return <span className="text-live">Starting</span>
+    case "working":
+      return <span className="text-live">Working</span>
     case "next":
       return <span className="text-soft-foreground">{state.text}</span>
     case "paused":
@@ -319,7 +323,7 @@ function RowMenu({
   automation: Automation
   /** The thread of the run that waits on the owner. */
   waits: string | null
-  acts: AutomationActs
+  acts: PageActs
   away: boolean
 }) {
   const { id, name, state } = automation
@@ -346,13 +350,13 @@ function RowMenu({
           <>
             <DropdownMenuItem
               className={item}
-              data-command="open-waiting-run"
+              data-command="answer-automation"
               render={
                 <Link to="/threads/$threadId" params={{ threadId: waits }} />
               }
             >
               <MessageSquareIcon />
-              Open the run
+              Open the thread
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
@@ -360,11 +364,11 @@ function RowMenu({
         <DropdownMenuItem
           className={item}
           data-command="run-automation"
-          disabled={off}
+          disabled={off || runOff(automation) !== null}
           onClick={() => acts.act(automation, "run")}
         >
           <PlayIcon />
-          Run now
+          {runLabel(automation)}
         </DropdownMenuItem>
         {state === "active" && (
           <DropdownMenuItem

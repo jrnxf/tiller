@@ -27,7 +27,7 @@ import {
   type SentenceFieldHandle,
 } from "@/components/automations/sentence-field"
 import { SuggestionGrid } from "@/components/automations/suggestion-grid"
-import { useAutomationActs } from "@/components/automations/use-automation-acts"
+import { usePageActs } from "@/components/automations/use-page-acts"
 import { Button } from "@/components/ui/button"
 import { scrollMotion } from "@/hooks/use-media-query"
 
@@ -93,7 +93,7 @@ function Body({
   const made = useNewAutomationDefaults()
   const list = React.useRef<HTMLHeadingElement>(null)
   const deleted = React.useRef<string | null>(null)
-  const acts = useAutomationActs((id) => {
+  const acts = usePageActs((id) => {
     deleted.current = id
   })
   // The row leaves with the button that had the focus, so the list takes it.

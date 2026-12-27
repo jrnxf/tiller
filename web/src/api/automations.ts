@@ -3,19 +3,24 @@
 // hub through the main process, and a shell with no hub has none to call.
 import {
   automationListSchema,
+  automationRunPageSchema,
   automationSchema,
   automationSettingsSchema,
+  hubRunnerListSchema,
   type Automation,
   type AutomationCreate,
   type AutomationPatch,
 } from "@jrnxf/tiller/chat/protocol"
-import { queryOptions, type QueryClient } from "@tanstack/react-query"
+import {
+  infiniteQueryOptions,
+  queryOptions,
+  type QueryClient,
+} from "@tanstack/react-query"
 
 import { shell } from "../lib/shell"
 import { ApiRequestError, createClient } from "./client"
 import { keys } from "./keys"
 import { hubBase } from "./protocol-source"
-import { refresh } from "./refresh"
 
 const PATH = "/v1/automations"
 
@@ -69,7 +74,53 @@ export const automationSettingsQuery = queryOptions({
 
 const one = (id: string) => `${PATH}/${encodeURIComponent(id)}`
 
-export type AutomationAct = "run" | "pause" | "resume" | "restore" | "delete"
+/**
+ * One automation, or null in a shell with no hub. The hub also gives a
+ * deleted one while a restore can take it back.
+ */
+export const automationQuery = (id: string) =>
+  queryOptions({
+    queryKey: keys.automation(id),
+    queryFn: async ({ signal }): Promise<Automation | null> =>
+      (await hubBase()) === null
+        ? null
+        : automationSchema.parse(await hub.get(one(id), signal)),
+    refetchInterval: ({ state }) =>
+      state.status === "error" ? AWAY_POLL_MS : POLL_MS,
+  })
+
+/** The history of an automation, newest first, in the pages of the hub. */
+export const automationRunsQuery = (id: string) =>
+  infiniteQueryOptions({
+    queryKey: keys.automationRuns(id),
+    queryFn: async ({ pageParam, signal }) =>
+      automationRunPageSchema.parse(
+        await hub.get(
+          `${one(id)}/runs${pageParam === null ? "" : `?before=${encodeURIComponent(pageParam)}`}`,
+          signal,
+        ),
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: ({ next }) => next,
+    refetchInterval: ({ state }) =>
+      state.status === "error" ? AWAY_POLL_MS : POLL_MS,
+  })
+
+/** The Macs that the hub knows, for the name of each. */
+export const automationRunnersQuery = queryOptions({
+  queryKey: keys.automationRunners,
+  queryFn: async ({ signal }) =>
+    hubRunnerListSchema.parse(await hub.get("/v1/runners", signal)).runners,
+})
+
+export type AutomationAct =
+  | "pause"
+  | "resume"
+  | "restore"
+  | "delete"
+  // "Run now". It answers before the history has its row.
+  | "run"
+  | "clear-note"
 
 /**
  * Does one act of the owner, and gives the automation after it. "run" answers
@@ -82,7 +133,9 @@ export async function actOnAutomation(
   return automationSchema.parse(
     act === "delete"
       ? await hub.delete(one(id))
-      : await hub.post(`${one(id)}/${act}`),
+      : act === "clear-note"
+        ? await hub.delete(`${one(id)}/note`)
+        : await hub.post(`${one(id)}/${act}`),
   )
 }
 
@@ -100,10 +153,11 @@ export async function changeAutomation(
 }
 
 /**
- * Puts the answer of a write in each list that the page holds, so the screen
+ * Puts the answer of a write in each read that the page holds, so the screen
  * changes with the answer and not with the next read. A deleted one leaves.
  */
 export function putAutomation(client: QueryClient, automation: Automation) {
+  client.setQueryData(keys.automation(automation.id), automation)
   client.setQueriesData<Automation[] | null>(
     { queryKey: keys.automationLists },
     (list) => {
@@ -115,25 +169,4 @@ export function putAutomation(client: QueryClient, automation: Automation) {
         : list.map((held) => (held.id === automation.id ? automation : held))
     },
   )
-}
-
-/**
- * Does one write and puts its answer in the lists. It rejects with the words
- * for the owner, and `cause` holds the error itself.
- */
-export async function writeAutomation(
-  client: QueryClient,
-  call: () => Promise<Automation>,
-): Promise<Automation> {
-  try {
-    const automation = await call()
-    putAutomation(client, automation)
-    return automation
-  } catch (error) {
-    throw new Error(actProblem(error), { cause: error })
-  } finally {
-    // The shell gets no frame of the change. A refusal can mean that another
-    // device changed it first.
-    void refresh(client, keys.automations)
-  }
 }

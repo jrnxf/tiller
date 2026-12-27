@@ -4,16 +4,14 @@
 import { useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
-import {
-  actOnAutomation,
-  writeAutomation,
-  type AutomationAct,
-} from "@/api/automations"
+import { useAutomationActs } from "@/api/automation-acts"
 import { keys } from "@/api/keys"
 import { refresh } from "@/api/refresh"
 import { toast } from "@/components/ui/toast"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
+
+import type { AutomationAct } from "@/api/automations"
 
 /**
  * The run starts a moment after the answer. The desktop app gets no frame of
@@ -22,9 +20,9 @@ import type { Automation } from "@jrnxf/tiller/chat/protocol"
 const RUN_STARTS_MS = 2000
 const UNDO_MS = 8000
 
-export type PageAct = Exclude<AutomationAct, "restore">
+export type PageAct = Exclude<AutomationAct, "restore" | "clear-note">
 
-export type AutomationActs = {
+export type PageActs = {
   /** The automations whose act has no answer yet. */
   busy: ReadonlySet<string>
   /** Why the last act of an automation did not work, by its id. */
@@ -35,11 +33,12 @@ export type AutomationActs = {
 const wordsOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
-export function useAutomationActs(
+export function usePageActs(
   /** An automation left the list. */
   onDeleted: (id: string) => void,
-): AutomationActs {
+): PageActs {
   const client = useQueryClient()
+  const { act: write } = useAutomationActs()
   const open = React.useRef(new Set<string>())
   const [busy, setBusy] = React.useState<ReadonlySet<string>>(new Set())
   const [errors, setErrors] = React.useState<ReadonlyMap<string, string>>(
@@ -58,23 +57,21 @@ export function useAutomationActs(
       return next
     })
     const restore = () =>
-      writeAutomation(client, () => actOnAutomation(id, "restore")).catch(
-        (error: unknown) => {
-          toast.add({
-            title: `Could not bring back ${name}`,
-            description: wordsOf(error),
-            timeout: UNDO_MS,
-          })
-        },
-      )
-    writeAutomation(client, () => actOnAutomation(id, what))
+      write(id, "restore").catch((error: unknown) => {
+        toast.add({
+          title: `Could not bring back ${name}`,
+          description: wordsOf(error),
+          timeout: UNDO_MS,
+        })
+      })
+    write(id, what)
       .then(
         () => {
           if (what === "run") {
             toast.add({
               title:
                 automation.kind === "reminder"
-                  ? "The reminder goes out now"
+                  ? "The push goes out now"
                   : "The run starts now",
               description: name,
               timeout: 4000,

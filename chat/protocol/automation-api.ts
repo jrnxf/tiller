@@ -29,6 +29,12 @@ const id = choice.min(1)
 
 export const AUTOMATION_PROMPT_MAX = 10_000
 
+/** How long a restore can take back a delete (spec 5.14). */
+export const AUTOMATION_RESTORE_MS = 30 * 24 * 60 * MINUTE
+
+/** The most UTF-8 bytes of the note between runs (spec 5.8). */
+export const AUTOMATION_NOTE_MAX_BYTES = 4096
+
 const name = text("The name", 80).trim()
 const reminderText = text("The text of a reminder", REMINDER_TEXT_MAX)
 const prompt = text("The prompt", AUTOMATION_PROMPT_MAX)
@@ -136,6 +142,12 @@ export const automationRunSchema = z.looseObject({
   /** How long it waited on the owner, without the wait of now. */
   waitedMs: z.number().nullable(),
   thread: z.string().nullable(),
+  /**
+   * True when a link to `thread` opens it. The owner can delete the thread of
+   * a run, and a run whose command was refused never got one. Only the
+   * history gives it.
+   */
+  threadOpens: z.boolean().optional(),
   by: z.enum(["trigger", "owner"]),
 })
 export type AutomationRun = z.infer<typeof automationRunSchema>

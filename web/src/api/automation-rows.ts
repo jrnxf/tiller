@@ -1,18 +1,16 @@
 // The list of the Automations page as plain data (automations spec 5.15):
 // the order of the rows, and what each one says of its state.
-import { shortAge } from "@jrnxf/tiller/chat/client"
-
-import { nextTimes, waitOf, whenWords, zoneOf } from "./receipt-view"
+import { openRun, waitingRun } from "./automation-view"
+import { ageWords, nextTimes, whenWords, zoneOf } from "./receipt-view"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
-
-const MINUTE = 60_000
 
 /** What the right side of a row says. */
 export type RowState =
   /** A run waits on the owner. `thread` holds the question. */
   | { kind: "waits"; age: string; thread: string | null }
-  | { kind: "running" }
+  | { kind: "starting" }
+  | { kind: "working" }
   /** The next due time: "in 2d". */
   | { kind: "next"; text: string }
   | { kind: "paused" }
@@ -29,22 +27,18 @@ export type AutomationRow = {
   failedAge: string | null
 }
 
-/** An age from one minute on: a wait of 12s reads "1m", as in a receipt. */
-const age = (ms: number) => shortAge(Math.max(MINUTE, ms))
-
 function stateOf(automation: Automation, now: number): RowState {
-  const wait = waitOf(automation)
+  const wait = waitingRun(automation)
   if (wait !== null) {
-    return { kind: "waits", age: age(now - wait.since), thread: wait.thread }
+    return {
+      kind: "waits",
+      age: ageWords(now - (wait.waitsSince ?? now)),
+      thread: wait.thread,
+    }
   }
-  const run = automation.lastRun
-  if (
-    run !== null &&
-    run.outcome === null &&
-    run.startedAt !== null &&
-    run.endedAt === null
-  ) {
-    return { kind: "running" }
+  const run = openRun(automation)
+  if (run !== null) {
+    return { kind: run.startedAt === null ? "starting" : "working" }
   }
   if (automation.state !== "active") return { kind: automation.state }
   const next = nextTimes(automation.next, zoneOf(automation), now)
@@ -70,10 +64,22 @@ export function rowOf(
         ? (run?.detail ?? "It has a question for you.")
         : null,
     failedAge:
-      run !== null && run.outcome === "failed" && state.kind !== "running"
-        ? age(now - (run.endedAt ?? run.dueAt))
+      run !== null && run.outcome === "failed"
+        ? ageWords(now - (run.endedAt ?? run.dueAt))
         : null,
   }
+}
+
+/** The label of the act that starts one now. A reminder sends a push. */
+export const runLabel = ({ kind }: Automation): string =>
+  kind === "reminder" ? "Send now" : "Run now"
+
+/** Why that act starts nothing now, or null when it works. */
+export function runOff(automation: Automation): string | null {
+  if (waitingRun(automation) !== null) {
+    return "No new run starts while one waits on you."
+  }
+  return openRun(automation) === null ? null : "A run works now."
 }
 
 /** The place of a row in the list: the smaller one is higher. */

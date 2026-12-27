@@ -38,6 +38,7 @@ import {
 } from "./receipt-parts"
 import { useThreadAutomations } from "./thread-automations"
 import {
+  ageWords,
   factsOf,
   foldedWords,
   isCurrent,
@@ -659,15 +660,7 @@ function Was({ value }: { value: string | null }) {
 
 /** How long the run waits: "18m". */
 function Age({ since }: { since: number }) {
-  const minutes = useClockValue((now) =>
-    Math.max(0, Math.floor((now - since) / MINUTE)),
-  )
-  const age =
-    minutes < 60
-      ? `${Math.max(1, minutes)}m`
-      : minutes < 24 * 60
-        ? `${Math.floor(minutes / 60)}h`
-        : `${Math.floor(minutes / (24 * 60))}d`
+  const age = useClockValue((now) => ageWords(now - since))
   return <span className="whitespace-nowrap num"> · {age}</span>
 }
 

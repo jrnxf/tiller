@@ -5,17 +5,11 @@ import {
   newestReceipts,
   type AutomationReceipt,
 } from "@jrnxf/tiller/chat/client"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import * as React from "react"
 
-import {
-  actOnAutomation,
-  automationsQuery,
-  changeAutomation,
-  writeAutomation,
-  type AutomationAct,
-} from "@/api/automations"
-import { ApiRequestError } from "@/api/client"
+import { useAutomationActs } from "@/api/automation-acts"
+import { automationsQuery, type AutomationAct } from "@/api/automations"
 import { protocolInfoQuery } from "@/api/protocol-source"
 import { appThreadList } from "@/api/thread-sources"
 import { useConversationScroller } from "@/components/ai/conversation"
@@ -90,7 +84,6 @@ export function ThreadAutomationsProvider({
   provider: string | null
   children: React.ReactNode
 }) {
-  const client = useQueryClient()
   const entries = useThreadViewEntries()
   const newest = React.useMemo(() => newestReceipts(entries ?? []), [entries])
   const last = Math.max(0, ...[...newest.values()].map(({ seq }) => seq))
@@ -140,30 +133,10 @@ export function ThreadAutomationsProvider({
     [data, dataUpdatedAt, heldSeq, newest, problem],
   )
 
-  const write = React.useCallback(
-    async (call: () => Promise<Automation>) => {
-      await writeAutomation(client, call)
-    },
-    [client],
-  )
+  const { act: write, change } = useAutomationActs()
   const act = React.useCallback(
     async (id: string, what: AutomationAct) => {
-      try {
-        await write(() => actOnAutomation(id, what))
-      } catch (error) {
-        const cause = error instanceof Error ? error.cause : null
-        if (
-          what === "restore" &&
-          cause instanceof ApiRequestError &&
-          cause.status === 404
-        ) {
-          throw new Error(
-            "It was deleted more than 30 days ago, so it cannot come back.",
-            { cause: error },
-          )
-        }
-        throw error
-      }
+      await write(id, what)
       // After a restore, another one can delete it.
       if (what === "delete" || what === "restore") {
         setDeleted((held) => {
@@ -174,11 +147,6 @@ export function ThreadAutomationsProvider({
         })
       }
     },
-    [write],
-  )
-  const change = React.useCallback(
-    (id: string, patch: AutomationPatch) =>
-      write(() => changeAutomation(id, patch)),
     [write],
   )
   const register = React.useCallback((id: string, card: HTMLElement) => {

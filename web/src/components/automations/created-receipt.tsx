@@ -27,6 +27,7 @@ import {
   ReceiptHead,
   ReceiptRow,
 } from "./receipt-parts"
+import { runLabel, runOff } from "@/api/automation-rows"
 import { factsOf, nextTimes, whenWords, zoneOf } from "@/api/receipt-view"
 import { Button } from "@/components/ui/button"
 import { useMinute } from "@/hooks/use-minute"
@@ -34,7 +35,7 @@ import { cn } from "@/lib/utils"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
 
-import type { AutomationActs, PageAct } from "./use-automation-acts"
+import type { PageAct, PageActs } from "./use-page-acts"
 
 /** The entry that a thread would hold for this create. */
 const entryOf = (automation: Automation): AutomationReceipt => ({
@@ -57,7 +58,7 @@ export function CreatedReceipt({
   automation: Automation
   /** The name of the Mac that runs it. */
   runnerName: string
-  acts: AutomationActs
+  acts: PageActs
   away: boolean
   onDismiss: () => void
 }) {
@@ -71,17 +72,20 @@ export function CreatedReceipt({
     runner: () => runnerName,
   })
   const error = acts.errors.get(id)
+  const off = runOff(automation)
   const note =
     error ??
     (away
       ? "The hub does not answer, so these buttons do not work."
-      : paused
-        ? "No run starts while it is paused."
-        : reminder
-          ? "A push. No model runs."
-          : "You get a push when a run waits on you.")
+      : off !== null
+        ? off
+        : paused
+          ? "No run starts while it is paused."
+          : reminder
+            ? "A push. No model runs."
+            : "You get a push when a run waits on you.")
   const press = (what: PageAct) => ({
-    disabled: away || acts.busy.has(id),
+    disabled: away || acts.busy.has(id) || (what === "run" && off !== null),
     focusableWhenDisabled: true,
     onClick: () => acts.act(automation, what),
   })
@@ -188,18 +192,14 @@ export function CreatedReceipt({
               <Trash2Icon aria-hidden className="@max-md/receipt:hidden" />
               Delete
             </ReceiptButton>
-            {state !== "ended" && (
+            {state === "active" && (
               <ReceiptButton
                 variant="outline"
-                data-command={paused ? "resume-automation" : "pause-automation"}
-                {...press(paused ? "resume" : "pause")}
+                data-command="pause-automation"
+                {...press("pause")}
               >
-                {paused ? (
-                  <PlayIcon aria-hidden className="@max-md/receipt:hidden" />
-                ) : (
-                  <PauseIcon aria-hidden className="@max-md/receipt:hidden" />
-                )}
-                {paused ? "Resume" : "Pause"}
+                <PauseIcon aria-hidden className="@max-md/receipt:hidden" />
+                Pause
               </ReceiptButton>
             )}
             <ReceiptButton
@@ -217,8 +217,17 @@ export function CreatedReceipt({
               {...press("run")}
             >
               <PlayIcon aria-hidden className="@max-md/receipt:hidden" />
-              Run now
+              {runLabel(automation)}
             </ReceiptButton>
+            {paused && (
+              <ReceiptButton
+                data-command="resume-automation"
+                {...press("resume")}
+              >
+                <PlayIcon aria-hidden className="@max-md/receipt:hidden" />
+                Resume
+              </ReceiptButton>
+            )}
           </Acts>
         </div>
       </ReceiptFrame>

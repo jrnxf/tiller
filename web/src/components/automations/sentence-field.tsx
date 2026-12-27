@@ -3,18 +3,17 @@
 // The screen loads with its own chunk, because the reader brings the words
 // of the schedules (cronstrue).
 import { noDraft } from "@jrnxf/tiller/chat/protocol"
-import { useQueryClient } from "@tanstack/react-query"
 import { ArrowUpIcon, XIcon } from "lucide-react"
 import * as React from "react"
 
 import { FIELD_BOX, HELP } from "./page-layout"
+import { useAutomationActs } from "@/api/automation-acts"
 import {
   isFromSuggestion,
   suggestedName,
   suggestionSentence,
   type AutomationSuggestion,
 } from "@/api/automation-suggestions"
-import { createAutomation, writeAutomation } from "@/api/automations"
 import { readSentence, useSentenceDraft } from "@/api/use-sentence-draft"
 import { AutomationPreview } from "@/components/automation-preview"
 import { Button } from "@/components/ui/button"
@@ -70,7 +69,7 @@ export function SentenceField({
   onCreated: (automation: Automation, next: boolean) => void
   openForm: (start: AutomationFormStart) => void
 }) {
-  const client = useQueryClient()
+  const { create } = useAutomationActs()
   // A thread that works can change which place the owner used last. The place
   // of a text stays from its read on, so Enter saves what the preview shows.
   const [held, setHeld] = React.useState<NewAutomationDefaults | null>(null)
@@ -121,7 +120,7 @@ export function SentenceField({
     },
     create: async (body) => {
       try {
-        return await writeAutomation(client, () => createAutomation(body))
+        return await create(body)
       } catch (error) {
         if (!here.current) {
           toast.add({
