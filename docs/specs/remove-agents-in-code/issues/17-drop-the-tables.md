@@ -1,6 +1,6 @@
 # Drop the tables of the agents in code
 
-Status: built in PR PRNUM, a draft that waits for the gate. Gate: the owner's explicit word, after a backup. The word "start now" of 2026-12-27 does not cover this issue. Do not merge the migration into `main` before the word. Changed from the plan: see the end of this file.
+Status: built in PR 1146, a draft that waits for the gate. Gate: the owner's explicit word, after a backup. The word "start now" of 2026-12-27 does not cover this issue. Do not merge the migration into `main` before the word. Changed from the plan: see the end of this file.
 
 Wave 6. Spec: [remove the agents in code](../spec.md), section 2.2 and section 5, task 9. This is the one pull request of the build that deletes data, and the only one-way door.
 

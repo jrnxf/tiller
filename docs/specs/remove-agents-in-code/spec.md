@@ -185,7 +185,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 | 4 | [14](issues/14-the-old-reminders-go.md) | The old reminders go. Built in PR 1145 | built | | |
 | 5 | [15](issues/15-delete-the-engine-files.md) | Delete the files of the engine. Built in PR 1142 | built | | |
 | 5 | [16](issues/16-folders-keys-and-docs.md) | The folders, the keys and the docs. Built in PR 1143 | built | | |
-| 6 | [17](issues/17-drop-the-tables.md) | Drop the tables. Built as a draft in PR PRNUM, which waits for the gate | 600 | 15, 16, one release on the host, the owner's word, a tested backup | |
+| 6 | [17](issues/17-drop-the-tables.md) | Drop the tables. Built as a draft in PR 1146, which waits for the gate | 600 | 15, 16, one release on the host, the owner's word, a tested backup | |
 
 What runs at the same time, with no conflict beyond a call site in `platform/main.ts`:
 
