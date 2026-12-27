@@ -1,6 +1,6 @@
 # Spec: automations
 
-Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view, the form, the Automations page, the Automations section of Settings, the entry points, the automation icon with the quiet row, the suggestions and the lock of thread worktrees are built.
+Status: built. The twenty tasks of section 6 and the lock of thread worktrees are done, and version 0.1.0-pre.36 holds the change of the version. The tag waits for the owner's word. Section 8 says which lines hold.
 Date: 2026-12-26.
 
 This is a delta spec on [the thread protocol spec](../thread-protocol/spec.md), [the hub copy spec](../hub-copy/spec.md), [the runner spec](../runner/spec.md), [the tools for threads spec](../thread-tools/spec.md) and [the desktop shell spec](../desktop-shell/spec.md). It changes only what it names. Where it is silent, those specs hold.
@@ -567,6 +567,12 @@ Each test guards a named bug (`docs/testing.md`). The issue file of each task na
 5. An automation with a quiet run leaves its thread with no unread dot and sends no push.
 6. A runner that was away for a day starts one late run, and the history shows one "Missed" row.
 7. The Automations page, the form, the detail view and the receipt match their mocks at desktop and phone width, light and dark.
+
+Checked against the code and the tests on 2026-12-27. No line was driven on a real Mac and a real phone for this check.
+
+- Lines 1 to 5 hold. For line 5, the "Done" push is off for each thread, so no run that went well sends one yet (hub copy spec 5.11).
+- Line 6 holds for a rule that came due in the last 12h of the absence, such as an hourly one. A daily rule that came due more than 12h before the runner is back starts no run: the history shows one "Missed" row, and the next due time starts a run as usual (section 5.5).
+- Line 7 does not hold as written. The screens differ from their mocks where the issue files of the receipt card, the page, the detail view and the form say so, with the reason.
 
 ## 9. Out of scope
 
