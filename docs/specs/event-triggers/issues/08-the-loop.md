@@ -21,6 +21,20 @@ Measured on 2026-12-27 on a Mac, with a throwaway service and runner, the real `
 | A label while the runner restarted | In the history 6.1s after the start of the runner. One row, and no event of before came again in the next 70s |
 | Three issues while the runner was off | One run with three events, 6.1s after the start |
 
+## Found by the review
+
+A review with a test clock found nine flaws. Each one has its own fix, and the spec holds the new rules (sections 5.3, 5.6, 5.11 and 5.16).
+
+1. A wake with no network read as "signed out", and no read followed for 10m. A sign-in is now gone only after two checks, and only when GitHub refuses it or no token is there. The second part is more than the review asked: with no network for more than 30s, `gh auth status` fails two times too.
+2. An event between a save and a late first read was lost. The first read now reports the last 12h, and the door drops what is older than the save.
+3. An answer with data and `errors` counted as a whole read. It is now a failed read.
+4. An old red pull request that came back into the read started a run. Its commit now gives its age. The creation of the pull request counts too, so a new pull request with an older commit still starts a run.
+5. A label on more than 20 issues in one go lost the rest. The read now gets up to 10 pages.
+6. A clock that was set back in the 5m pause stopped the reads. The watch of pull requests had the same flaw.
+7. A clock that was ahead at the first read hid new events. Now only a clock that is more than 12h ahead does.
+8. A new name of the default branch reported the same red commit again. It is now a first read.
+9. A named branch that does not exist looks healthy. The log names it once. A state for the owner needs a new value in the report of the runner, in the column of the service, in `eventTrouble`, and in the words of the screens.
+
 Wave 3. Spec: [event triggers](../spec.md), sections 5.5, 5.6, 5.7 and 5.11.
 
 ## What

@@ -225,6 +225,8 @@ export type RepositoryEvents = {
   pullRequests: PullRequestTimes
   /** The newest change of it, in ms: the `since` of the next read. */
   newest: number
+  /** The branches that a trigger names and that do not exist. */
+  missing: string[]
   /** More changed than one read gives, so events are lost. */
   cut: boolean
   /** The points that the sign-in has left, when GitHub gave them. */
@@ -260,6 +262,7 @@ export async function readEvents(
         defaultBranch: null,
         pullRequests: new Map(),
         newest: since,
+        missing: [],
         cut: false,
         remaining: null,
       }
@@ -280,6 +283,9 @@ export async function readEvents(
       ]),
     ),
     newest: items.length === 0 ? since : Math.max(...items),
+    missing: (wanted.checks?.branches ?? []).filter(
+      (name) => !read.branches.some(({ branch }) => branch === name),
+    ),
     cut: read.cut,
     remaining: read.remaining,
   }

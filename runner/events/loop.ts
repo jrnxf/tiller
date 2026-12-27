@@ -81,6 +81,8 @@ type Watched = {
   failures: number
   /** Its last good read. Null: no read yet. */
   last: Pick<RepositoryEvents, "pullRequests" | "newest"> | null
+  /** The log names its branches that do not exist. */
+  missing: boolean
   /** What the hub took last. Null: the next read sends a report. */
   told: { state: GitHubRepositoryState; at: number } | null
 }
@@ -239,6 +241,12 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
         `Too much changed in ${repository} since the last read, so some events are lost.`,
       )
     }
+    if (found.missing.length > 0 && !one.missing) {
+      one.missing = true
+      log(
+        `${repository} has no branch ${found.missing.join(", ")}, so no failed check on it starts a run.`,
+      )
+    }
     let events: GitHubEvent[] = []
     if (found.state !== "no_access") {
       const watches = watchesOf(one.wanted, found.defaultBranch)
@@ -355,6 +363,7 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
         readAt: null,
         failures: 0,
         last: null,
+        missing: false,
         told: null,
       })
     }
