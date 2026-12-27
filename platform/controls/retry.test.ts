@@ -67,7 +67,7 @@ import type { Registry } from "../registry"
 
 const origin = "https://tiller.example.com"
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: origin,
 })
 
@@ -86,7 +86,7 @@ const workspaceAgent = defineAgent({
   prompt: ({ input }) => `Make the plan ${String(input ?? "")}.`.trim(),
   workspace: {
     repository: "example/repo",
-    image: "agents-sandbox:2",
+    image: "tiller-sandbox:2",
     egress: ["registry.npmjs.org"],
   },
 })
@@ -816,7 +816,7 @@ describe("retry of a run with a workspace", () => {
     expect(seen.get(queued.id)).toBe(`made by ${failed.id}`)
     // The image of the agent now, not the label of the old volume.
     expect(copies).toEqual([
-      { from: failed.id, to: queued.id, image: "agents-sandbox:2" },
+      { from: failed.id, to: queued.id, image: "tiller-sandbox:2" },
     ])
     expect(proxies.filter((runId) => runId === queued.id)).toHaveLength(1)
     expect(await getWorkspace(db, queued.id)).toMatchObject({

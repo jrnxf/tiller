@@ -6,7 +6,7 @@ import * as React from "react"
 
 import type { SentCommand } from "@jrnxf/tiller/chat/client"
 
-const KEY = "agents.sent-commands.v1"
+const KEY = "tiller.sent-commands.v1"
 
 /** The most commands that a thread keeps: the oldest go first. */
 const PER_THREAD = 100

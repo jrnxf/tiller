@@ -111,7 +111,7 @@ function writeKept(key: string, value: string) {
   }
 }
 
-const HIDDEN_KEY = "agents:sidebar-hidden"
+const HIDDEN_KEY = "tiller:sidebar-hidden"
 
 /** The sidebar that ⌘B hides on a wide window, kept on this device. */
 function useSidebarHidden() {

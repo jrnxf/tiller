@@ -196,10 +196,10 @@ describe("the image file checks refuse", () => {
     ["USER", `${base}USER root\n`],
     ["ENTRYPOINT", `${base}ENTRYPOINT ["sh"]\n`],
     ["CMD", `${base}CMD sh\n`],
-    ["a label of the platform", `${base}LABEL agents.build=x\n`],
+    ["a label of the platform", `${base}LABEL tiller.build=x\n`],
     [
       "a quoted label of the platform",
-      `${base}LABEL other=1 "agents.build"=x\n`,
+      `${base}LABEL other=1 "tiller.build"=x\n`,
     ],
     ["a second stage", `${base}RUN true\nFROM \${TILLER_BASE}\n`],
     ["a parser directive", `# escape=\`\n${base}`],
@@ -209,9 +209,9 @@ describe("the image file checks refuse", () => {
     ["a second stage split over two lines", `${base}FR\\\nOM debian:13\n`],
     [
       "a label of the platform on a continued line",
-      `${base}LABEL other=1 \\\n  agents.build=x\n`,
+      `${base}LABEL other=1 \\\n  tiller.build=x\n`,
     ],
-    ["a label key from an ARG", `${base}ARG K=agents.build\nLABEL $K=x\n`],
+    ["a label key from an ARG", `${base}ARG K=tiller.build\nLABEL $K=x\n`],
     [
       "a RUN flag",
       `${base}RUN --mount=type=bind,from=debian:13,target=/b true\n`,
@@ -229,7 +229,7 @@ describe("the image file checks refuse", () => {
 test("an image file that the builder joins to a RUN argument loads", async () => {
   const read = await load({
     ".tiller/profile.jsonc": '{ "version": 1 }',
-    ".tiller/Containerfile": `${containerfile}RUN echo \\\nCOPY x /x\nLABEL org.example.k="agents.x"\n`,
+    ".tiller/Containerfile": `${containerfile}RUN echo \\\nCOPY x /x\nLABEL org.example.k="tiller.x"\n`,
   })
   expect(read.kind).toBe("valid")
 })

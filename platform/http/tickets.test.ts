@@ -37,7 +37,7 @@ import type { Registry } from "@/platform/registry"
 const token = "0123456789abcdef".repeat(4)
 
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: "https://tiller.example.com",
   TICKETS_API_TOKEN: token,
 })

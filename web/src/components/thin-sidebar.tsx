@@ -121,13 +121,13 @@ export type SidebarSlots = {
 }
 
 /** The key of the folded groups of this device. */
-const FOLDS_KEY = "agents:sidebar-folds"
+const FOLDS_KEY = "tiller:sidebar-folds"
 
 /**
  * The key of the order of the groups of this device (app shape issue 06),
  * next to their folds. It holds the group keys, first group first.
  */
-const ORDER_KEY = "agents:sidebar-order"
+const ORDER_KEY = "tiller:sidebar-order"
 
 /**
  * The most group keys the order keeps: a key with no group goes first, then
@@ -139,7 +139,7 @@ const ORDER_MAX = 200
  * The key of the folded parents of this device (thread tools spec 5.7). A
  * parent is open by default, so the list holds the folded ones.
  */
-const CHILD_FOLDS_KEY = "agents:sidebar-child-folds"
+const CHILD_FOLDS_KEY = "tiller:sidebar-child-folds"
 
 /** The most folded parents the device keeps: the oldest fold goes first. */
 const CHILD_FOLDS_MAX = 200

@@ -15,7 +15,7 @@ const token = "0123456789abcdef".repeat(4)
 let dir: string
 
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), "agents-host-token-"))
+  dir = mkdtempSync(join(tmpdir(), "tiller-host-token-"))
 })
 
 afterAll(() => {

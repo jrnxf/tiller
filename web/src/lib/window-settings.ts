@@ -23,7 +23,7 @@ export const DEFAULT_WINDOW_SETTINGS: WindowSettings = {
   shortcut: null,
 }
 
-const KEY = "agents.window-settings.v1"
+const KEY = "tiller.window-settings.v1"
 
 const schema = z.object({
   alertNeedsYou: z.boolean().catch(true),

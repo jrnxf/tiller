@@ -7,7 +7,7 @@
 // switch of the app on (Shift adds more elements to the pick). It never
 // asks the app to send a message: a pick only adds a note to the tray.
 //
-// Messages to the app, each with `source: "agents-page-layer"` and the
+// Messages to the app, each with `source: "tiller-page-layer"` and the
 // `nonce` of this script, which the app checks (page-document.ts):
 //   { type: "ready" }   once, as the frame loads
 //   { type: "gone" }    the document leaves the frame (pagehide)
@@ -16,7 +16,7 @@
 //   { type: "pick", pick: { kind: "element", selector, tag, label, more,
 //     rect } }
 //   { type: "clear" }   the pick is gone
-// Messages from the app, each with `source: "agents-app"`:
+// Messages from the app, each with `source: "tiller-app"`:
 //   { type: "pick-mode", on }   turns element pick on or off
 //   { type: "reset" }           drops the pick, as a note took it
 //
@@ -63,7 +63,7 @@ const rootOf = getter(Document.prototype, "documentElement")
 const body = () => bodyOf(document)
 const root = () => rootOf(document)
 
-const SOURCE = "agents-page-layer"
+const SOURCE = "tiller-page-layer"
 // The caps of the pick, as in NOTE_LIMITS and page-messages.ts of the app.
 // The app drops a message over a cap, so the layer cuts to the caps first.
 const QUOTE = 500
@@ -415,7 +415,7 @@ addEventListener("message", (event) => {
   if (event.source !== parent) return
   const data = event.data
   if (typeof data !== "object" || data === null) return
-  if (data.source !== "agents-app") return
+  if (data.source !== "tiller-app") return
   if (data.type === "pick-mode") setPicking(data.on === true)
   if (data.type === "reset") clearPick()
 })

@@ -882,7 +882,7 @@ export function createMirrors(options: MirrorOptions): Mirrors {
     checkBundle(bundle)
     const git = inMirrorOf(key.repository, signal)
     // git reads a bundle from a file only. The name is new for each call.
-    const file = resolve(tmpdir(), `agents-bundle-${randomUUID()}.bundle`)
+    const file = resolve(tmpdir(), `tiller-bundle-${randomUUID()}.bundle`)
     await writeFile(file, bundle, { mode: 0o600 })
     try {
       await git([

@@ -15,7 +15,7 @@ describe("the check gate", () => {
   test("a check step whose follow fails leaves its command running", async () => {
     const fake = createFakeSandbox({ script: () => ({ state: "running" }) })
     await fake.create(runId, {
-      image: "agents-sandbox:1",
+      image: "tiller-sandbox:1",
       limits: { memoryMb: 2048, cpus: 2, pids: 512, diskMb: 4096 },
     })
     const sandbox = toolSandbox(fake, runId, 600)

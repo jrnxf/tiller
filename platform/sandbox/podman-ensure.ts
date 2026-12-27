@@ -256,7 +256,7 @@ async function buildAndTag(
 }
 
 /** The repository of the tag that a build of `ensure` goes to first. */
-export const CANDIDATE_REPOSITORY = "localhost/agents-sandbox-ensure"
+export const CANDIDATE_REPOSITORY = "localhost/tiller-sandbox-ensure"
 
 /**
  * Removes each tag of an earlier run that no longer runs: a kill, or a

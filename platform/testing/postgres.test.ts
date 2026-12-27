@@ -12,7 +12,7 @@ import { join } from "node:path"
 let sandbox = ""
 
 beforeAll(async () => {
-  sandbox = await mkdtemp(join(tmpdir(), "agents-pg-test-"))
+  sandbox = await mkdtemp(join(tmpdir(), "tiller-pg-test-"))
 })
 
 afterAll(async () => {
@@ -30,7 +30,7 @@ function alive(pid: number): boolean {
 
 function clusters(): string[] {
   return readdirSync(sandbox)
-    .filter((n) => n.startsWith("agents-pg-"))
+    .filter((n) => n.startsWith("tiller-pg-"))
     .map((n) => join(sandbox, n))
 }
 

@@ -150,7 +150,7 @@ describe("agent routes", () => {
       folderLabel("/home/user/project/..agents", "/home/user/project"),
     ).toBe("..agents/")
     expect(folderLabel("/home/user/project", "/home/user/project")).toBe("./")
-    expect(folderLabel("/srv/agents", "/home/user/project")).toBeNull()
+    expect(folderLabel("/srv/tiller/agents", "/home/user/project")).toBeNull()
     expect(folderLabel(undefined)).toBeNull()
   })
 

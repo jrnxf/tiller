@@ -28,7 +28,7 @@ test.use({
 })
 
 const HARNESS = "/__page-notes"
-const LAYER = "agents-page-layer"
+const LAYER = "tiller-page-layer"
 
 async function buildHarness(): Promise<string> {
   const built = await Bun.build({

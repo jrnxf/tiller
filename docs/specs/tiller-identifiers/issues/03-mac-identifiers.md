@@ -1,6 +1,6 @@
 # The Mac identifiers
 
-Status: not started.
+Status: done, merged in [PR 834](https://github.com/jrnxf/tiller/pull/834).
 
 Spec: [the tiller identifiers](../spec.md), sections 5.3, 5.4, 5.5 and 5.11.
 

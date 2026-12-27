@@ -34,7 +34,7 @@ The parts are three shadcn registry items in `registry.json` at the root. The so
 A host installs the items so:
 
 1. In a checkout of this repository at a release tag, run `bun run registry:build`.
-2. In the host, set the `@agents` registry to the absolute path of `dist/registry/{name}.json`.
+2. In the host, set the `@tiller` registry to the absolute path of `dist/registry/{name}.json`.
 3. Run `bunx shadcn add <path>/chat-transcript.json <path>/chat-composer.json`.
 
 The parts import the chat doors of `@jrnxf/tiller`. The app is not on npm, so the three items that need it list it as `@jrnxf/tiller@<URL of the .tgz file of the GitHub release>`, at the version of the checkout. `shadcn add` passes that entry to the package manager, which installs the release file (measured on 2026-12-25 with shadcn 4.24.1 and Bun 1.4.5). The `@jrnxf/tiller@` prefix keeps the package name in the entry, so the `chat-wall` lint rule still finds it.

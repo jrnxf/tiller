@@ -1,7 +1,7 @@
 // Send now on the real `claude` (interactive session spec 5.3). A sandbox
 // run of the real executor, Podman and model proxy, with the proxy upstream
 // on a fake Messages API (fake-model-api.ts), so the check costs nothing
-// and needs no token. It needs Podman and the image agents-sandbox:2.
+// and needs no token. It needs Podman and the image tiller-sandbox:2.
 //
 // The run calls Bash for 15 s. During the call the owner queues two steers
 // and sends the first now. The check shows that:

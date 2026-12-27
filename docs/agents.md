@@ -111,7 +111,7 @@ With a `workspace`, each run gets its own rootless Podman sandbox with a clone o
 | Field | Required | What it does |
 |---|---|---|
 | `repository` | no | One fixed repository for each run, as `"owner/name"`. With none, each run gets its repository from where it starts: the picker of the start form, the issue of an `issueLabel` trigger, a ticket or a handoff. A schedule or a plain webhook gives no repository, so `defineAgent` rejects it on an agent with no fixed repository. A retry, a resume and a follow-up keep the repository of their run. The GitHub App must be installed on the repository. If it is not, a run does not start, and the start says why. |
-| `image` | no | The sandbox image. The default is `agents-sandbox:2`, which `tiller sandbox ensure` makes. Build a custom image from that image. |
+| `image` | no | The sandbox image. The default is `tiller-sandbox:2`, which `tiller sandbox ensure` makes. Build a custom image from that image. |
 | `maxNetwork` | no | The highest [network level](#the-network-level) of a run: `"none"`, `"limited"` or `"full"`. The default is `"limited"`. |
 | `egress` | no | More host names that a run at the level `limited` can reach, on port 443, beside the platform list. Each entry is a plain host name, with no IP address, pattern or port. The default is an empty list. The model API host, `api.anthropic.com`, is refused: an agent file that lists it fails to load, because model requests pass the model proxy, which holds the spend cap of the run. |
 | `models` | no | More models that the model proxy allows beside `model`, for the subagents of the repository. Ids or aliases. |

@@ -1,6 +1,6 @@
 // The live checks of design B (M4 3.1, 6.5, 6.9 to 6.11, risk S27): real
 // `claude-sonnet-5-5` calls through the real model proxy, from `claude` in
-// a real Podman sandbox of the image agents-sandbox:2, with the limits of the
+// a real Podman sandbox of the image tiller-sandbox:2, with the limits of the
 // spec (2 GiB, 2 processors, 512 processes). A local bare repository stands
 // in for GitHub (sandbox-harness.ts).
 //
@@ -9,7 +9,7 @@
 // command line, or the token itself in CLAUDE_CODE_OAUTH_TOKEN. Only the
 // model proxy reads it, on the host. Each run has a low spend cap. The
 // memory check also needs the volume of the babel bench
-// (agents-run-bench-golden-babel), and skips without it.
+// (tiller-run-bench-golden-babel), and skips without it.
 //
 // Run: TILLER_LIVE_PLAN_TOKEN_FILE=<path> bun run test:live sandbox
 
@@ -405,7 +405,7 @@ live("a hard kill of the service during a command (6.5)", () => {
   }, 600_000)
 })
 
-const babelVolume = "agents-run-bench-golden-babel"
+const babelVolume = "tiller-run-bench-golden-babel"
 const hasBabel =
   token !== undefined &&
   probePodman(["volume", "exists", babelVolume]).status === 0
