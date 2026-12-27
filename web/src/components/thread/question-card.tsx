@@ -41,21 +41,48 @@ function tabLabel(header: string, index: number): string {
 }
 
 /**
- * The control of a tab that takes focus when the owner's control leaves
- * with the old tab. On a question, the picked option, or else the first
- * one, as a radio group takes focus (WAI-ARIA radio group pattern), or
- * the field of a text-only question. On the review, Send, or the first
- * question with no answer while Send is off.
+ * The place of a tab that takes focus when the owner's control leaves with
+ * the old tab. One Enter or Space there must not answer a question or
+ * replace an answer. On a question, the picked option of a single choice
+ * (Enter picks it again), or else the field when it holds the owner's own
+ * words, or else the card, where Enter goes to the next tab (spec 5.4). A
+ * checkbox is never the target: Space would clear it. On the review, Send,
+ * or the first question with no answer while Send is off.
  */
-function tabTarget(card: HTMLElement): HTMLElement | null {
+function tabTarget(card: HTMLElement): HTMLElement {
   const find = (selector: string) => card.querySelector<HTMLElement>(selector)
+  const own = find("[data-slot=question-own] input")
+  const typed =
+    own instanceof HTMLInputElement && own.value.trim() !== "" ? own : null
   return (
-    find("[data-slot=question-option][data-on]") ??
-    find("[data-slot=question-option]") ??
-    find("[data-slot=question-own] input") ??
+    find("[data-slot=question-option][data-on]:not([role=checkbox])") ??
+    typed ??
     find("[data-question-send]:enabled") ??
-    find("[data-question-review]:not([data-done])")
+    find("[data-question-review]:not([data-done])") ??
+    card
   )
+}
+
+/**
+ * Bring a focused control of the card into the card's own scroll when it
+ * sits under the buttons or above the top. A control taller than the room
+ * shows its top. A control in view leaves the scroll as it is, so the card
+ * stays at its top.
+ */
+function revealInCard(target: HTMLElement, card: HTMLElement) {
+  const viewport = card.querySelector<HTMLElement>(
+    "[data-slot=scroll-area-viewport]",
+  )
+  if (viewport === null || target === card) return
+  const room = viewport.getBoundingClientRect()
+  const box = target.getBoundingClientRect()
+  const style = getComputedStyle(viewport)
+  const top = room.top + (Number.parseFloat(style.scrollPaddingTop) || 0)
+  const bottom =
+    room.bottom - (Number.parseFloat(style.scrollPaddingBottom) || 0)
+  if (box.top < top) viewport.scrollTop -= top - box.top
+  else if (box.bottom > bottom)
+    viewport.scrollTop += Math.min(box.bottom - bottom, box.top - top)
 }
 
 /** A key of the card, as round 12 draws one: a raised hairline cap. */
@@ -297,9 +324,10 @@ export function QuestionCardView({
   // Back on the second tab, a picked option and an arrow key from an
   // option each take the focused control away with the old tab, and Next
   // on the last question turns into a Send that may be off. Focus would
-  // then fall to the page, and Enter would do nothing. So a control of
-  // the new tab takes it. A control that stays (Next, Back past the
-  // second tab, a tab) keeps focus, and focus outside the card stays.
+  // then fall to the page, and Enter would do nothing. So the target of
+  // the new tab takes it (`tabTarget`). A control that stays (Next, Back
+  // past the second tab, a tab) keeps focus, and focus outside the card
+  // stays.
   const shownTab = React.useRef(tab)
   React.useEffect(() => {
     if (shownTab.current === tab) return
@@ -313,7 +341,21 @@ export function QuestionCardView({
       (card.contains(active) &&
         (active.matches(":disabled") ||
           (active instanceof HTMLElement && !active.checkVisibility())))
-    if (lost) tabTarget(card)?.focus({ preventScroll: true })
+    if (!lost) return
+    // The browser scroll could move the whole page, so the card scrolls by
+    // itself. The scroll gutter comes some frames after a tab that
+    // overflows, and the text wraps again, so the card looks again each
+    // time the target changes size while it keeps focus.
+    const target = tabTarget(card)
+    target.focus({ preventScroll: true })
+    revealInCard(target, card)
+    if (target === card) return
+    const observer = new ResizeObserver(() => {
+      if (document.activeElement === target) revealInCard(target, card)
+      else observer.disconnect()
+    })
+    observer.observe(target)
+    return () => observer.disconnect()
   }, [tab])
 
   // The buttons cover the end of the scroll, so a focused option stops
