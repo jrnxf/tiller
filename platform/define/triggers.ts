@@ -1,6 +1,7 @@
 import { cronProblem, isTimeZone } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
+import { repositoryPattern } from "../repo/name"
 import { agentIdPattern } from "./ids"
 
 import type { Json } from "@jrnxf/tiller/chat/protocol"
@@ -297,10 +298,6 @@ export function parseDuration(text: string): number | null {
   if (!match) return null
   return Number(match[1]) * (durationUnits[match[2] ?? ""] ?? 0)
 }
-
-// The form of a repository, as the workspace of an agent checks it.
-/** A GitHub repository as `owner/name`. */
-export const repositoryPattern = /^[\w.-]+\/[\w.-]+$/
 
 function invalid(builder: string, field: string, reason: string): Error {
   return new Error(`Invalid ${builder} trigger, field ${field}: ${reason}`)

@@ -8,7 +8,7 @@
 import { REMINDER_TEXT_MAX } from "@jrnxf/tiller/chat/protocol"
 
 import { readCopyRow } from "../db/copy-reads"
-import { inSavepoint } from "../db/runs"
+import { inSavepoint } from "../db/transaction"
 import { storeFromServiceIn } from "../hub/mailbox"
 import { automationUrl, threadUrl } from "../notify/urls"
 import { lateWords } from "../triggers/reminder"

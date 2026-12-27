@@ -203,6 +203,15 @@ Classic: one column, the newest turn at the bottom. A thread opens scrolled to i
 
 Section 5.14 says how each other event of a turn shows, or why it does not.
 
+**The message rail.** A column of dashes at the left of the conversation, as in T3 Code: one dash for each turn with a message of the owner. It shows from two messages, and not on a phone or a touch screen.
+
+- The dashes of the turns in view are bright. In a long thread, neighbours share a dash.
+- A hover shows a card with the message and the first lines of the answer. A click puts the message at the top of the view. Two arrows over and under the rail go to the message before and after.
+- With focus on the rail, ↑, ↓, Home and End pick a message, Enter goes to it, and Esc closes the card.
+- The view loads only the last turns (thread protocol spec). The turns before them have dashes too. A hover or a click on one loads the pages up to it, and the card shows a skeleton until then.
+- No page of earlier turns loads while a smooth jump runs, because it would move the message away from the place that the browser scrolls to.
+- A chat with less than 46px at the left of its text has no room for the rail. The rail then shows only while the pointer or the focus is on the left edge of the chat. The owner picked this on 2026-12-27.
+
 ### 5.4 Approval and question cards
 
 A card shows at the end of the conversation while its turn waits. It answers in place: the owner does not open a dialog.
@@ -275,7 +284,11 @@ A sent message shows in its final place from the send ([issue 37](issues/37-a-se
 
 ### 5.7 The thread panel
 
-The right column. The toggle in the top bar shows or hides it. The owner's pick of each thread wins. With no pick, the panel stays closed until a turn ends with a file it changed or a pull request, then it opens once. It never opens while a turn runs, so the reply does not get narrower as it streams. A new thread opens with no panel, as T3 Code, Cursor and Zed open with no changes view, and as Claude.ai and ChatGPT open a side panel only for an artifact or a canvas. The app stores that a thread has such work, so the skeleton of a later visit opens the panel at once. From top to bottom:
+The right column. The toggle in the top bar shows or hides it. The owner's pick of each thread wins. With no pick, the panel stays closed until a turn ends with a file it changed or a pull request, then it opens once. It never opens while a turn runs, so the reply does not get narrower as it streams. A new thread opens with no panel, as T3 Code, Cursor and Zed open with no changes view, and as Claude.ai and ChatGPT open a side panel only for an artifact or a canvas. The app stores that a thread has such work, so the skeleton of a later visit opens the panel at once.
+
+The panel is 300px wide at first. The owner drags its left edge, from 260px to 560px, and the chat keeps 400px. When the window or a wide sidebar leaves less room, the panel gets narrower, down to 300px. A double-click sets 300px again, and the arrow keys move a focused edge by 16px. This device keeps one width for all threads.
+
+From top to bottom:
 
 **Pull requests (n).** Round 12 answers "what if there are many PRs in the thread" with a list:
 

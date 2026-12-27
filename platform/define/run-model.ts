@@ -6,11 +6,6 @@ import { resolveModel } from "../budget/prices"
 
 import type { Agent } from "./agent"
 
-/** The effort levels of `Options.effort` in the Agent SDK. */
-export const efforts = ["low", "medium", "high", "xhigh", "max"] as const
-
-export type Effort = (typeof efforts)[number]
-
 /**
  * The models that a run of `agent` may use, the default first. For an agent
  * with a workspace: the model of the agent and `workspace.models`, as ids.

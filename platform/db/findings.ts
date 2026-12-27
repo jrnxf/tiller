@@ -24,8 +24,8 @@ import {
 import { findingLimits } from "../findings/limits"
 import { queueFindingJobs } from "./finding-triggers"
 import { run, type Db, type Orm } from "./pool"
-import { inTransaction, ormOf } from "./runs"
 import { findings, findingSightings, runs } from "./schema"
+import { inTransaction, ormOf } from "./transaction"
 
 /** What a report did to its finding (spec 5.3). */
 export type FindingOutcome = "new" | "repeat" | "reopened"

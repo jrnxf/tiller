@@ -38,8 +38,8 @@ import {
   RECEIPT_WAIT_MS,
   withFrom,
 } from "../../hub/mailbox"
+import { readBody, uuidPattern } from "../request"
 import { HttpError, type Route, type RouteContext } from "../router"
-import { readBody, uuidPattern } from "./runs"
 import {
   noStoreHeaders,
   problem,

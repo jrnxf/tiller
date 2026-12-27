@@ -40,6 +40,7 @@ export class FakeWindow extends Emitter {
   webContents = new FakeWebContents()
   loaded: string[] = []
   visible = false
+  maximized = false
   background: string | null = null
   constructor(options: Record<string, unknown>) {
     super()
@@ -56,6 +57,13 @@ export class FakeWindow extends Emitter {
     this.visible = false
   }
   focus() {}
+  maximize() {
+    this.maximized = true
+    this.visible = true
+  }
+  isMaximized() {
+    return this.maximized
+  }
   isVisible() {
     return this.visible
   }

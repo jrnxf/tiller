@@ -48,7 +48,7 @@ import {
   type AutomationRecord,
 } from "../db/automations"
 import { claimThreadPush, readLastPushAt } from "../db/push"
-import { inTransaction, ormOf } from "../db/runs"
+import { inTransaction, ormOf } from "../db/transaction"
 import { automationUrl, threadUrl } from "../notify/urls"
 import { lateWords } from "./reminder"
 import { localDay } from "./slots"

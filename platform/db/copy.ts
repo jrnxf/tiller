@@ -41,7 +41,6 @@ import { entryOf, foldGaps } from "./copy-reads"
 import { RUNNER_REMOVED } from "./hub-line"
 import { moveMailboxIn } from "./mailbox"
 import { run, type Db, type Orm } from "./pool"
-import { inTransaction, ormOf } from "./runs"
 import {
   accessCredentials,
   hubRunners,
@@ -52,6 +51,7 @@ import {
   threadFiles,
   threadSeen,
 } from "./schema"
+import { inTransaction, ormOf } from "./transaction"
 
 /**
  * The largest value of a Postgres `integer` column. `thread_copies.seq`,

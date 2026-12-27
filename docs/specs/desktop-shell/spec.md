@@ -92,7 +92,7 @@ The terms of the protocol spec (section 3) and the runner spec (section 3) hold.
 | App origin | `app://app`, the origin of the web UI inside the shell |
 | Bridge | The path `/runner/` of the app origin. The main process serves it and passes each request to the runner socket |
 | Source list | The sources that the app reads: the runner on the same Mac, and the hub when one is paired. The browser build has one host-thread source (section 5.4) |
-| Thin sidebar | The sidebar at its normal width of 232px |
+| Thin sidebar | The sidebar at its normal width (section 5.7) |
 | Full list | The sidebar grown over the window, with one band for each row |
 | Band | A row of the full list: a card with three parts |
 | Owner label | Who owns the next step of a thread, its text and its buttons. The thread screens spec owns it (section 5.8) |
@@ -163,7 +163,7 @@ The state of the runner reaches the window as a reason of the bridge, not as a p
 
 ### 5.2 The window
 
-- One window. Its first size is 1512 × 945 points, the size of the mocks. Its least size is 960 × 600. The shell keeps the last size and place of the window in its own file.
+- One window. Its first size is 1512 × 945 points, the size of the mocks. Its least size is 960 × 600. The shell keeps the last size and place of the window in its own file, and whether the window was maximized.
 - The title bar is hidden (`titleBarStyle: 'hidden'`). The Electron docs pair `trafficLightPosition` with `'hidden'`. The traffic lights sit in the top row of the sidebar, as in the owner's mocks. That row is the drag area. `trafficLightPosition` puts the buttons on the center line of that row. Issue 01 picks the point from a screenshot.
 - A second window does not exist in the first build. ⌘N makes a new thread, not a window (section 5.16).
 - When the owner closes the window, the shell hides it, and the web UI keeps running. So the alerts, the Dock badge and the menu bar count go on (section 5.18). A click on the Dock icon, or "Show the window" in the menu of the menu bar item, shows the window again. A click on the menu bar item opens its menu only: on macOS, a `Tray` with a menu opens the menu on a click, so a show on `click` would fire under the open menu (section 5.18). The app staying open with no window is the default of a Mac app.
@@ -266,7 +266,14 @@ The runner build owns the code. Runner issue 07 builds `install`, `ensure()`, `s
 
 ### 5.7 The thin sidebar
 
-The thin sidebar is 232px wide. From top to bottom:
+The thin sidebar is 256px wide at first. The owner drags its right edge to change the width, as in T3 Code:
+
+- The least width is 208px. The most leaves 400px for the chat and 300px for the thread panel. In a smaller window the sidebar gets narrower, but never under 256px unless the owner dragged it there. It gets its width back with the window.
+- A drag to less than 52px hides the sidebar. A drag of the window edge shows it again.
+- A double-click on the edge sets 256px again. The arrow keys move a focused edge by 16px.
+- This device keeps the width.
+
+From top to bottom:
 
 1. **The top row.** The traffic lights and the title "Threads". At its right, two icon buttons: "Show the full list" and "Hide the sidebar". The thin sidebar shows no count line, as in the owner's mocks. The count line shows only in the full list (section 5.8).
 2. **The search row.** "Search" with the key `⌘K`, and an icon button "New thread" (a pen).

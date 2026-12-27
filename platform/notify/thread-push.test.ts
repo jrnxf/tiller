@@ -167,11 +167,12 @@ function append(
   thread: FakeThread,
   events: readonly Event[],
   summary: Pick<ThreadSummary, "state" | "needsYou">,
+  at = Date.now(),
 ): void {
   for (const event of events) {
     thread.log.entries.push({
       seq: thread.log.entries.length + 1,
-      at: Date.now(),
+      at,
       turn: "turn-2",
       event,
     })
@@ -1015,10 +1016,9 @@ function endTurn(runner: FakeLineRunner, thread: FakeThread): void {
     subtype: "success",
     at,
   }
-  append(runner, thread, [result("success")], {
-    state: "idle",
-    needsYou: false,
-  })
+  // The result entry and the summary hold one time, as on a real runner.
+  const idle = { state: "idle", needsYou: false } as const
+  append(runner, thread, [result("success")], idle, at)
 }
 
 // Bugs: a change of the switch needs a restart, or the ends from while it was

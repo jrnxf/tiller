@@ -12,8 +12,8 @@ import {
 
 import { defaultLimits, type AutomationLimits } from "../automations/limits"
 import { run, type Db } from "./pool"
-import { inTransaction, ormOf } from "./runs"
 import { automationSettings } from "./schema"
+import { inTransaction, ormOf } from "./transaction"
 
 type Row = typeof automationSettings.$inferSelect
 

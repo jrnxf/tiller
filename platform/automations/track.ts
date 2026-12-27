@@ -58,7 +58,7 @@ import {
   readTurnFacts,
   type CopyListRow,
 } from "../db/copy-reads"
-import { inTransaction, ormOf } from "../db/runs"
+import { inTransaction, ormOf } from "../db/transaction"
 import { asksOf, waitedUntil, type OpenAsk, type RunAsks } from "./asks"
 import { publishAutomationChange } from "./changes"
 import { REFUSED_AT_SEND } from "./send-check"
