@@ -41,6 +41,7 @@ import { join } from "node:path"
 
 import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
+import { threadHomeAnswer } from "../drivers/claude/thread-home"
 import { openFileLists } from "../files/file-list"
 import {
   HUB_FILE,
@@ -334,7 +335,8 @@ function cursorOf(request: Request, url: URL): string | null {
  */
 const INFO_WAIT_MS = 3_000
 
-const THREAD_PATH = /^\/v1\/threads\/([^/]+)\/(events|commands|history|files)$/
+const THREAD_PATH =
+  /^\/v1\/threads\/([^/]+)\/(events|commands|history|files|home)$/
 const REPOSITORY_PATH = /^\/v1\/repositories\/([^/]+)$/
 const COMMAND_PATH = /^\/v1\/repository-commands\/([^/]+)$/
 
@@ -613,6 +615,15 @@ export function startServer(options: ServerOptions): RunnerServer {
       return problem(400, "query_invalid", found.message)
     }
     return Response.json(found.answer)
+  }
+
+  /** The own folder of a thread (no-folder threads spec 4.3). */
+  async function home(thread: string): Promise<Response> {
+    const summary = core.thread(thread)
+    if (summary === null) {
+      return problem(404, "thread_unknown", "This runner holds no such thread.")
+    }
+    return Response.json(await threadHomeAnswer(folder, summary))
   }
 
   function events(request: Request, url: URL, thread: string) {
@@ -947,6 +958,9 @@ export function startServer(options: ServerOptions): RunnerServer {
       }
       if (match[2] === "files" && method === "GET") {
         return files(url, thread)
+      }
+      if (match[2] === "home" && method === "GET") {
+        return home(thread)
       }
     }
     // Thread protocol issue 09: the seen mark.

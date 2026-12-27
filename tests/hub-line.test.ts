@@ -4,6 +4,7 @@
 // runner credential that the hub made, so `hub.json` stays out of the test.
 import {
   PROTOCOL_VERSION,
+  PROTOCOL_VERSION_HEADER,
   type Command,
   type Entry,
   type Log,
@@ -12,7 +13,13 @@ import {
   type ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import {
   connect as tcpConnect,
   createServer,
@@ -43,6 +50,7 @@ import {
   type Runner,
   type RunnerOptions,
 } from "@/runner/core/core"
+import { makeThreadHome } from "@/runner/drivers/claude/thread-home"
 import {
   makeFakeDriver,
   stoppedResult,
@@ -275,12 +283,13 @@ function startLine(
   core: LineCore,
   pairing: HubPairing,
   timers?: Timers,
+  folder = tmpdir(),
 ): HubLine {
   const line = openHubLine({
     core,
     pairing,
     name: "Test Mac",
-    folder: tmpdir(),
+    folder,
     timers,
     log: () => {},
   })
@@ -811,4 +820,75 @@ test("a sentence of a phone reaches the runner, and an away runner says so", asy
   await fake.next("welcome")
   expect(await ask(old, text)).toEqual(away)
   expect(fake.received.map(({ type }) => type)).not.toContain("draft.ask")
+}, 30_000)
+
+// No-folder threads issue 03: "Show folder" in a browser.
+//
+// The bugs: a browser never gets the folder of a chat, because the hub does
+// not pass the question on. A runner that is older than the hub gets a frame
+// that it does not know, and the app waits for its answer.
+test("a browser reads the folder of a chat, and an older runner has none", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "hub-home-")))
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+  const data = join(root, "data")
+  mkdirSync(data)
+  const core = startCore({ pairs: 1, size: 1 })
+  const thread = crypto.randomUUID()
+  const hub = startHub()
+  cleanups.push(() => hub.server.stop())
+  const browser = fetchAs(await signIn(db))
+  const home = async (id: string) => {
+    const answer = await browser(
+      new URL(`/v1/threads/${id}/home`, hub.server.url),
+      { headers: { [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION) } },
+    )
+    expect(answer.status).toBe(200)
+    return answer.json()
+  }
+  await runTurn(core, thread, "write a file", true)
+  const path = makeThreadHome(data, thread)
+  writeFileSync(join(path, "a.md"), "a")
+  const line = startLine(
+    core,
+    await pairingFor(core, hub.server.url),
+    undefined,
+    data,
+  )
+  await waitFor(() => copyEquals(core, thread), "the copy")
+  expect(await home(thread)).toEqual({ home: { path, files: 1 } })
+  await line.stop()
+  await waitFor(() => !hub.line.isOpen(core.id), "the line closes")
+  expect(await home(thread)).toEqual({ home: null })
+
+  const summary = core.thread(thread)
+  if (summary === null) throw new Error("The runner holds no such thread.")
+  const credential = await signIn(db, { runner: core.id })
+  const lineUrl = new URL("/v1/runner/line", hub.server.url)
+  lineUrl.protocol = "ws:"
+  const old = await connectFakeRunner(lineUrl.href, {
+    authorization: credential.authorization,
+    hello: {
+      type: "hello",
+      version: PROTOCOL_VERSION,
+      runner: core.id,
+      name: "Old Mac",
+      features: ["reminder.post"],
+    },
+  })
+  cleanups.push(() => old.close())
+  await old.next("welcome")
+  old.send({
+    type: "index",
+    threads: [
+      {
+        thread,
+        log: core.logAfter(thread, 0, 1)?.id,
+        seq: summary.seq,
+        summary,
+      },
+    ],
+  })
+  await old.next("ack")
+  expect(await home(thread)).toEqual({ home: null })
+  expect(old.received.map(({ type }) => type)).not.toContain("home.ask")
 }, 30_000)

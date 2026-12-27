@@ -67,6 +67,9 @@ export * from "./terminal"
 // Thread screens issue 18: the files of the @ list.
 export * from "./file-list"
 
+// No-folder threads issue 03: the own folder of a thread with no folder.
+export * from "./thread-home"
+
 // Automations issue 01: the trigger of an automation.
 export * from "./automation"
 
