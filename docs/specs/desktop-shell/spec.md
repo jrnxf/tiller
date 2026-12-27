@@ -92,7 +92,7 @@ The terms of the protocol spec (section 3) and the runner spec (section 3) hold.
 | App origin | `app://app`, the origin of the web UI inside the shell |
 | Bridge | The path `/runner/` of the app origin. The main process serves it and passes each request to the runner socket |
 | Source list | The sources that the app reads: the runner on the same Mac, and the hub when one is paired. The browser build has one host-thread source (section 5.4) |
-| Thin sidebar | The sidebar at its normal width of 232px |
+| Thin sidebar | The sidebar at its normal width (section 5.7) |
 | Full list | The sidebar grown over the window, with one band for each row |
 | Band | A row of the full list: a card with three parts |
 | Owner label | Who owns the next step of a thread, its text and its buttons. The thread screens spec owns it (section 5.8) |
@@ -266,7 +266,14 @@ The runner build owns the code. Runner issue 07 builds `install`, `ensure()`, `s
 
 ### 5.7 The thin sidebar
 
-The thin sidebar is 232px wide. From top to bottom:
+The thin sidebar is 256px wide at first. The owner drags its right edge to change the width, as in T3 Code:
+
+- The least width is 208px. The most leaves 400px for the chat and 300px for the thread panel. In a smaller window the sidebar gets narrower, but never under 256px unless the owner dragged it there. It gets its width back with the window.
+- A drag to less than 52px hides the sidebar. A drag of the window edge shows it again.
+- A double-click on the edge sets 256px again. The arrow keys move a focused edge by 16px.
+- This device keeps the width.
+
+From top to bottom:
 
 1. **The top row.** The traffic lights and the title "Threads". At its right, two icon buttons: "Show the full list" and "Hide the sidebar". The thin sidebar shows no count line, as in the owner's mocks. The count line shows only in the full list (section 5.8).
 2. **The search row.** "Search" with the key `⌘K`, and an icon button "New thread" (a pen).

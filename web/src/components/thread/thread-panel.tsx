@@ -100,7 +100,17 @@ import {
 } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
+import { WidthEdge } from "@/components/width-edge"
 import { OpenPathContext } from "@/lib/editor"
+import {
+  CHAT_MIN,
+  clampWidth,
+  cssWidth,
+  PANEL,
+  PANEL_ROOM_CSS,
+  readWidth,
+  writeWidth,
+} from "@/lib/side-width"
 import { cn } from "@/lib/utils"
 
 import type {
@@ -2022,7 +2032,58 @@ function noPullRequestWhy(
 /** The frame of the panel beside the conversation. */
 const PANEL_FRAME =
   // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets the panel text here, between two steps of the scale; the rows take it
-  "flex w-[300px] shrink-0 [scrollbar-width:none] flex-col gap-5 overflow-y-auto border-l bg-sidebar px-4 pt-3.5 pb-5 text-[12.5px]"
+  "flex w-full shrink-0 [scrollbar-width:none] flex-col gap-5 overflow-y-auto border-l bg-sidebar px-4 pt-3.5 pb-5 text-[12.5px]"
+
+const panelCss = (width: number) => cssWidth(PANEL, width, PANEL_ROOM_CSS)
+
+/**
+ * The side of the window that holds the panel, or its skeleton. The owner
+ * drags its edge, and each thread takes the same width. The chat keeps its
+ * room (`CHAT_MIN`), so a wide sidebar narrows the panel, down to its first
+ * width.
+ */
+export function ThreadPanelSide({ children }: { children: React.ReactNode }) {
+  const [width, setWidth] = React.useState(() => readWidth(PANEL))
+  const box = React.useRef<HTMLDivElement>(null)
+  // What the drag shows now. A move draws nothing again, only the box.
+  const live = React.useRef(width)
+  const show = (next: number) => {
+    live.current = next
+    box.current?.style.setProperty("--panel-width", panelCss(next))
+  }
+  const keep = (next: number) => {
+    show(next)
+    setWidth(next)
+    writeWidth(PANEL, next)
+  }
+  return (
+    <div
+      ref={box}
+      data-slot="thread-panel-side"
+      className="relative flex min-h-0 w-(--panel-width) shrink-0"
+      style={{ "--panel-width": panelCss(width) } as React.CSSProperties}
+    >
+      {children}
+      <WidthEdge
+        slot="thread-panel-edge"
+        label="Width of the panel"
+        side="right"
+        width={width}
+        min={PANEL.min}
+        measure={() => box.current?.offsetWidth ?? width}
+        onDrag={(next) => {
+          const row = box.current?.parentElement?.clientWidth ?? 0
+          show(clampWidth(PANEL, next, row - CHAT_MIN))
+        }}
+        onDone={() => {
+          if (live.current !== width) keep(live.current)
+        }}
+        onReset={() => keep(PANEL.initial)}
+        className="-left-1 z-20"
+      />
+    </div>
+  )
+}
 
 /**
  * The place of the panel while the thread loads, so the conversation keeps

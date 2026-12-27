@@ -37,6 +37,7 @@ import {
 import * as React from "react"
 
 import { ThreadComposerSkeleton } from "./composer-frame"
+import { MessageRail, useSmoothJump } from "./message-rail"
 import { OpenInEditor } from "./open-in-editor"
 import { dropPrimedLog, primedLogOf } from "./thread-composer"
 import {
@@ -45,7 +46,7 @@ import {
   usePanelOpen,
 } from "./thread-context"
 import { ThreadEntriesContext, ThreadLogContext } from "./thread-log-context"
-import { ThreadPanelSkeleton } from "./thread-panel"
+import { ThreadPanelSide, ThreadPanelSkeleton } from "./thread-panel"
 import {
   MoreButton,
   PhoneHeader,
@@ -795,7 +796,11 @@ export function ThreadViewSkeleton({ threadId }: { threadId?: string }) {
           </div>
           <ThreadComposerSkeleton />
         </div>
-        {panelOpen && <ThreadPanelSkeleton />}
+        {panelOpen && (
+          <ThreadPanelSide>
+            <ThreadPanelSkeleton />
+          </ThreadPanelSide>
+        )}
       </div>
     </div>
   )
@@ -1419,6 +1424,7 @@ function Turns({
       window.removeEventListener("pointermove", onMove, true)
     }
   }, [restoring, restored])
+  const [jumping, setJumping] = useSmoothJump(viewport)
   // The place of each scroll, kept when the view closes: the element is out
   // of the page by then. It starts at the kept place, so a view that closes
   // before a scroll (the second mount of React dev) keeps it.
@@ -1486,7 +1492,7 @@ function Turns({
                 <EarlierTurnsSkeleton
                   earlier={earlier}
                   viewport={viewport}
-                  paused={restoring}
+                  paused={restoring || jumping}
                 />
               )
             }
@@ -1497,6 +1503,17 @@ function Turns({
               </ConversationItem>
             ))}
           </ConversationContent>
+          <MessageRail
+            turns={turns}
+            earlier={earlier}
+            paused={restoring || jumping}
+            viewport={viewport}
+            content={content}
+            onJump={(smooth) => {
+              restored()
+              setJumping(smooth)
+            }}
+          />
           {covered && (
             <div
               ref={cover}
@@ -1830,7 +1847,9 @@ export function ThreadView({
                 {log.live && <AfterComposer scrollRef={endScrollRef} />}
                 {terminalOn && slots.terminal}
               </div>
-              {!phone && panelOpen && slots.panel}
+              {!phone && panelOpen && slots.panel !== undefined && (
+                <ThreadPanelSide>{slots.panel}</ThreadPanelSide>
+              )}
             </div>
             {phone && slots.panel !== undefined && (
               <PhoneSheet
