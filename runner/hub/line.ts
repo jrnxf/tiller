@@ -32,6 +32,7 @@ import {
   MAX_BATCH_ENTRIES,
   nextBatch,
   noDraft,
+  type PlanLimits,
   PROTOCOL_VERSION,
   type ProviderInfo,
   RUNNER_FEATURES,
@@ -208,6 +209,8 @@ export type HubLineOptions = {
    * With none, `hello` does not name `thread.new`.
    */
   providers?: () => Promise<ProviderInfo[]>
+  /** The plan limits of `GET /v1/limits`, for the `machine` frame. */
+  limits?: () => Promise<PlanLimits[]>
   connect?: Connect
   probe?: Probe
   timers?: Timers
@@ -1638,6 +1641,16 @@ export function openHubLine(options: HubLineOptions): HubLine {
         `The runner could not read its free disk: ${textOf(error)}`,
       )
     }
+    let limits: PlanLimits[] | undefined
+    try {
+      limits = await options.limits?.()
+    } catch (error) {
+      logOnce(
+        line,
+        "limits",
+        `The runner could not read its plan limits: ${textOf(error)}`,
+      )
+    }
     const all = totalmem()
     const frame: LineMachine = {
       type: "machine",
@@ -1645,6 +1658,7 @@ export function openHubLine(options: HubLineOptions): HubLine {
       cpu: Math.min(1, Math.max(0, share)),
       memory: { used: Math.max(0, all - freemem()), total: all },
       disk: { free },
+      ...(limits === undefined ? {} : { limits }),
     }
     send(line, frame)
   }
@@ -1744,14 +1758,16 @@ export function openRunnerHubLine(input: {
   name: string
   triggers?: TriggerList
   providers?: HubLineOptions["providers"]
+  limits?: HubLineOptions["limits"]
 }): HubLine {
-  const { folder, core, name, triggers, providers } = input
+  const { folder, core, name, triggers, providers, limits } = input
   return openHubLine({
     core,
     name,
     folder,
     ...(triggers === undefined ? {} : { triggers }),
     ...(providers === undefined ? {} : { providers }),
+    ...(limits === undefined ? {} : { limits }),
     pairing: openHubPairing({
       file: join(folder, HUB_FILE),
       runner: { id: core.id, name },

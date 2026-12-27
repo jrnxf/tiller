@@ -212,7 +212,8 @@ const bytes = z.number().int().nonnegative()
 
 /**
  * The numbers of the Mac of the runner, each 60s (hub copy spec 5.12 and
- * 5.13). The hub keeps the last one for Machines.
+ * 5.13). The hub keeps the last one for Machines and for the plan usage of
+ * a browser or a phone.
  */
 export const lineMachineSchema = z.looseObject({
   type: z.literal("machine"),
@@ -224,6 +225,13 @@ export const lineMachineSchema = z.looseObject({
   memory: z.looseObject({ used: bytes, total: bytes }),
   /** The free space of the disk of the data folder of the runner, in bytes. */
   disk: z.looseObject({ free: bytes }),
+  /**
+   * The plan limits of the providers, as `GET /v1/limits` of the runner gives
+   * them. A reader checks them apart with `readPlanLimits`: a frame that
+   * fails its schema closes the line, and a bad window must not. An older
+   * runner sends none.
+   */
+  limits: z.unknown().optional(),
 })
 export type LineMachine = z.infer<typeof lineMachineSchema>
 

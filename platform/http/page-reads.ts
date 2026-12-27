@@ -32,16 +32,20 @@ export type PageReadDeps = {
   more?: PageReader
 }
 
-// The shell of each page: the push setting and the info of the hub source of
-// the thread list (readInfo of chat/client/threads/wire.ts). The host threads
-// of the list come with the list of the hub (hub copy issue 14), which no
-// preload can read.
+// The shell of each page: the push setting, the info of the hub source of the
+// thread list (readInfo of chat/client/threads/wire.ts) and the runners, whose
+// last plan limits are the quota of the sidebar foot (hubRunnersQuery of
+// web/src/api/access.ts). The new thread page, with no agent in its URL,
+// reads the runners too (useHubFacts of web/src/api/new-thread-facts.ts). The
+// host threads of the list come with the list of the hub (hub copy issue 14),
+// which no preload can read.
 const shellReads = [
   "/api/push/key",
   // Not `/v1/threads`: a preload sends no `Protocol-Version`, so the hub
   // refuses it, and Chromium hands that refusal to the fetch of the list.
   // `/v1/info` takes any version.
   "/v1/info",
+  "/v1/runners",
 ]
 
 // The marks of the repositories: repositoryMarksQuery. The Workspace screens
@@ -56,13 +60,13 @@ const shellReads = [
 export const marksRead = "/api/repository-marks"
 
 // The machine of the host, the paired runners (runnersAccessQuery of
-// web/src/api/access.ts) and the removed runners (hubRunnersQuery there).
-const machinesReads = ["/api/machine", "/v1/runners/access", "/v1/runners"]
+// web/src/api/access.ts). The shell names the read of the removed runners.
+const machinesReads = ["/api/machine", "/v1/runners/access"]
 
 // The reads of each section of the settings dialog, which opens over any
 // page at `?settings=<section>` (settings dialog spec 5.1). The other
 // sections read nothing past the shell. The shell already names the read of
-// the Usage section (./engine-page-reads.ts).
+// the Usage section.
 const settingsSectionReads: Record<string, readonly string[]> = {
   // The switch "Push when a thread ends".
   notifications: ["/api/push/settings"],
@@ -162,7 +166,6 @@ export async function pageReads(
   return [
     ...new Set([
       ...automationReads(first, second, rest.length),
-      ...newThreadReads(segments, search),
       ...dialog,
       ...more,
       ...shellReads,
@@ -178,16 +181,6 @@ export const isNewThreadPage = (segments: readonly string[]): boolean =>
 /** The agent that the URL of the new thread page names, or null. */
 export const agentOf = (search: string): string | null =>
   new URLSearchParams(search).get("agent") || null
-
-// The new thread page starts a thread on a paired Mac: the runners
-// (useHubFacts of web/src/api/new-thread-facts.ts). What the Mac can take is
-// no read here: the page picks the Mac from the thread list. With an agent in
-// the URL, the page is the form of the agents in code (./engine-page-reads.ts).
-function newThreadReads(segments: readonly string[], search: string): string[] {
-  return isNewThreadPage(segments) && agentOf(search) === null
-    ? ["/v1/runners"]
-    : []
-}
 
 function automationReads(
   first: string | undefined,

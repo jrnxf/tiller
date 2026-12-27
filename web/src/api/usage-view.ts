@@ -1,24 +1,5 @@
-// What the Usage screen and the quota of the sidebar foot show, from GET
-// /api/usage.
+// The words of the reset time of a plan window.
 import { formatDuration } from "@jrnxf/tiller/chat/client"
-
-import type { ApiPlanWindow, UsageResponse } from "@platform/http/api-types"
-
-/** A window of the plan, when its sample is still current. */
-export function planWindow(
-  usage: UsageResponse,
-  name: ApiPlanWindow["name"],
-): (ApiPlanWindow & { utilization: number }) | null {
-  const window = usage.plan.windows.find((w) => w.name === name)
-  if (window === undefined || window.expired || window.utilization === null) {
-    return null
-  }
-  return { ...window, utilization: window.utilization }
-}
-
-export function wholePercent(fraction: number): string {
-  return `${Math.round(fraction * 100)}%`
-}
 
 const resetFormat = new Intl.DateTimeFormat("en-GB", {
   weekday: "short",

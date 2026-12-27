@@ -1,23 +1,69 @@
-// What the app shows of the plan limits of this Mac (more drivers spec 5.8),
-// from `GET /v1/limits` of the runner: the quota of the sidebar foot, the
-// "This Mac" meters of Usage and the limit line of the composer.
-import { providerLabelOf } from "@jrnxf/tiller/chat/client"
+// What the app shows of the plan limits (more drivers spec 5.8): the quota of
+// the sidebar foot, the meters of Usage, the usage line of the phone and the
+// limit line of the composer. The shell reads `GET /v1/limits` of its runner.
+// A browser or a phone reads the last numbers of each Mac on the hub.
+import { providerLabelOf, shortAge } from "@jrnxf/tiller/chat/client"
+import { readPlanLimits } from "@jrnxf/tiller/chat/protocol"
 
 import { resetLabel, resetWords } from "@/api/usage-view"
 
 import type {
+  HubRunner,
   PlanLimits,
   PlanLimitWindow,
   ProviderInfo,
 } from "@jrnxf/tiller/chat/protocol"
 
-import type { Quota } from "@/api/workspace-view"
-
 const NO_LIMITS: readonly PlanLimits[] = []
+
+/**
+ * The limits of one provider. `online` is there only for a reading that came
+ * through the hub: the line of the Mac that gave it is open.
+ */
+export type LimitsReading = PlanLimits & { online?: boolean }
+
+/**
+ * The limits of each provider from the Macs of the hub. The plan is of an
+ * account and not of a Mac, so two Macs with one provider report the same
+ * windows, and the newest reading counts.
+ */
+export function limitsOfRunners(
+  runners: readonly Pick<HubRunner, "machine" | "open" | "removed">[],
+): LimitsReading[] {
+  const newest = new Map<string, LimitsReading>()
+  for (const { machine, open, removed } of runners) {
+    if (removed) continue
+    for (const limits of readPlanLimits(machine?.limits)) {
+      const held = newest.get(limits.provider)
+      if (held === undefined || limits.at > held.at) {
+        newest.set(limits.provider, { ...limits, online: open })
+      }
+    }
+  }
+  return [...newest.values()]
+}
+
+/**
+ * From this age, a reading of a Mac on the hub shows its age also while the
+ * Mac is online. The runner asks Codex again after 10m, its frame goes each
+ * minute and the app reads each half minute, so a younger one is current.
+ */
+const OLD_READING_MS = 15 * 60_000
+
+/**
+ * "3h ago" for a reading that is not live: its Mac is offline, or gave no new
+ * one for a while. Null for a live one, and for the runner of this Mac.
+ */
+function readingAge(reading: LimitsReading, nowMs: number): string | null {
+  if (reading.online === undefined) return null
+  const age = Math.max(0, nowMs - reading.at * 1000)
+  if (reading.online && age < OLD_READING_MS) return null
+  return `${shortAge(age)} ago`
+}
 
 export type PlanLimitsRead = {
   /** Undefined while the first read runs. */
-  limits: readonly PlanLimits[] | undefined
+  limits: readonly LimitsReading[] | undefined
   /** The first read failed, so the app has no limits to show. */
   failed: boolean
 }
@@ -29,7 +75,7 @@ export type PlanLimitsRead = {
  * so the error line does not turn into the skeleton every 30s.
  */
 export function planLimitsReadOf(query: {
-  data: readonly PlanLimits[] | undefined
+  data: readonly LimitsReading[] | undefined
   errorUpdatedAt: number
 }): PlanLimitsRead {
   if (query.data !== undefined) return { limits: query.data, failed: false }
@@ -73,14 +119,16 @@ export type LimitMeter = {
   reached: boolean
   /** "Resets in 3h", or "Resets Mon 09:00" past a day. */
   reset: string
+  /** "3h ago" when the number is not live. */
+  age: string | null
 }
 
 /**
- * The meters of the "This Mac" section of Usage: each current window of
- * each provider, in the order of the runner.
+ * The meters of Usage: each current window of each provider, in the order of
+ * the readings.
  */
 export function limitMeters(
-  limits: readonly PlanLimits[],
+  limits: readonly LimitsReading[],
   nowMs: number,
 ): LimitMeter[] {
   return limits.flatMap((entry) =>
@@ -90,6 +138,7 @@ export function limitMeters(
       percent: Math.round(window.utilization * 100),
       reached: window.status === "rejected",
       reset: resetWords(window.resetsAt * 1000, nowMs),
+      age: readingAge(entry, nowMs),
     })),
   )
 }
@@ -101,12 +150,13 @@ const LIMIT_KINDS: ReadonlySet<ProviderInfo["kind"]> = new Set([
 ])
 
 /**
- * The meter cards of the skeleton of "This Mac", before the limits read
+ * The meter cards of the skeleton of Usage, before the limits read
  * answers: two windows for each ready provider that gives plan limits.
- * Before the provider list answers, two: the shell carries its own Claude.
- * The answer can still differ (Claude gives its windows after its first
- * turn, and a provider can give one window), so "This Mac" is the last part
- * of Usage, and a change of its height moves nothing on the screen.
+ * Before the provider list answers, and on the hub, which has none, two: the
+ * shell carries its own Claude. The answer can still differ (Claude gives its
+ * windows after its first turn, and a provider can give one window), so the
+ * meters are the last part of Usage, and a change of their height moves
+ * nothing on the screen.
  */
 export function skeletonMeters(
   providers: readonly ProviderInfo[] | undefined,
@@ -137,35 +187,58 @@ export function codexSignInLine(
 }
 
 /**
- * The quota of the sidebar foot with no hub: the weekly window of the
- * provider with the highest use, "Codex 41% of week". The bar has room for
- * one number, and the weekly window stops work for longer than the 5h one.
- * Null with no current weekly window, so the bar never shows a false 0%.
+ * The plan week in the sidebar foot, in the phone bottom bar and in the usage
+ * line of the phone.
+ */
+export type Quota = {
+  /** "Codex". */
+  provider: string
+  /** A whole percent of the week. It can pass 100. */
+  percent: number
+  /** The week is at its limit: the bar turns red. */
+  atCeiling: boolean
+  /** "Mon 09:00". */
+  resets: string
+  /** "3h ago" when the number is not live. */
+  age: string | null
+  /** "Codex 41% of week", for a screen reader. */
+  label: string
+  /** "Codex weekly limit: 41% used. It resets Mon 09:00." */
+  title: string
+}
+
+/**
+ * The quota of the plan week: the weekly window of the provider with the
+ * highest use. The bar has room for one number, and the weekly window stops
+ * work for longer than the 5h one. Null with no current weekly window, so the
+ * bar never shows a false 0%.
  */
 export function quotaOfLimits(
-  limits: readonly PlanLimits[],
+  limits: readonly LimitsReading[],
   nowMs: number,
 ): Quota | null {
-  let top: { provider: string; window: PlanLimitWindow } | null = null
+  let top: { entry: LimitsReading; window: PlanLimitWindow } | null = null
   for (const entry of limits) {
     for (const window of current(entry.windows, nowMs)) {
       if (window.window !== "seven_day") continue
       if (top === null || window.utilization > top.window.utilization) {
-        top = { provider: entry.provider, window }
+        top = { entry, window }
       }
     }
   }
   if (top === null) return null
-  const name = providerLabelOf(top.provider)
+  const provider = providerLabelOf(top.entry.provider)
   const percent = Math.round(top.window.utilization * 100)
+  const resets = resetLabel(top.window.resetsAt * 1000)
+  const age = readingAge(top.entry, nowMs)
   return {
+    provider,
     percent,
     atCeiling: top.window.status === "rejected",
-    label: `${name} ${percent}% of week`,
-    // The sidebar foot has room for the bar and "100%" only, so the
-    // provider and the week are in the title.
-    barLabel: `${percent}%`,
-    title: `${name} weekly limit: ${percent}% used. It resets ${resetLabel(top.window.resetsAt * 1000)}.`,
+    resets,
+    age,
+    label: `${provider} ${percent}% of week${age === null ? "" : `, ${age}`}`,
+    title: `${provider} weekly limit: ${percent}% used${age === null ? "" : ` ${age}`}. It resets ${resets}.`,
   }
 }
 

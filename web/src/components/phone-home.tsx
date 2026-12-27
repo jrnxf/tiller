@@ -39,8 +39,6 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import { useUsage } from "@/api/queries"
-import { planWindow, resetLabel, wholePercent } from "@/api/usage-view"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
 import { AutomationMark } from "@/components/automation-mark"
 import { OwnerButtons, useRowCommands } from "@/components/full-list"
@@ -54,7 +52,6 @@ import { RowStatus } from "@/components/thin-sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
 import { QuotaMeta, useQuota } from "@/components/workspace/parts"
 import { useClock } from "@/lib/clock"
-import { readsHost } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 /** What the shell gives the home list: the palette for search. */
@@ -62,22 +59,17 @@ export const PhoneHomeContext = React.createContext<{
   openSearch: () => void
 }>({ openSearch: () => undefined })
 
-/** The share of a window from which the usage line shows (question 7.1). */
-const USAGE_LINE_AT = 0.8
+/** The percent of the week from which the usage line shows (question 7.1). */
+const USAGE_LINE_AT = 80
 
 /**
- * The usage line (spec 5.12): from 80% of the host week, with its window
- * and its reset time. The quota of the Mac account is a gap (spec 5.14),
- * so the line reads the host week only. With no hub, it does not show.
+ * The usage line (spec 5.12): from 80% of the plan week, with the provider
+ * and the reset time. It shows the same week as the quota of the bottom bar.
  */
 function UsageLine() {
   const settings = useSettings()
-  const { data } = useUsage(readsHost)
-  if (!readsHost || data === undefined) return null
-  const week = planWindow(data, "seven_day")
-  if (week === null || week.utilization < USAGE_LINE_AT) return null
-  const resets =
-    week.resetsAt === null ? "" : ` · resets ${resetLabel(week.resetsAt)}`
+  const quota = useQuota()
+  if (quota === null || quota.percent < USAGE_LINE_AT) return null
   return (
     <button
       type="button"
@@ -86,10 +78,9 @@ function UsageLine() {
       className="mt-1 flex h-9 shrink-0 items-center gap-2 rounded-lg bg-attn-soft px-3 text-left text-sm text-attn outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <GaugeIcon aria-hidden className="size-4 shrink-0" />
-      <span className="min-w-0 truncate">
-        <b className="font-semibold">Weekly limit</b> ·{" "}
-        {wholePercent(week.utilization)} used
-        {resets}
+      <span className="min-w-0 truncate num">
+        <b className="font-semibold">{quota.provider} week</b> · {quota.percent}
+        % used{quota.age !== null && ` ${quota.age}`} · resets {quota.resets}
       </span>
     </button>
   )
@@ -456,7 +447,7 @@ function PhoneQuota() {
       onClick={() => settings.open("usage")}
       className="-ml-1 inline-flex h-10 items-center rounded-full pr-3.5 pl-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
-      <QuotaMeta />
+      <QuotaMeta quota={quota} />
     </button>
   )
 }

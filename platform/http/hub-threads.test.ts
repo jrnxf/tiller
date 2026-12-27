@@ -7,6 +7,9 @@ import {
   type Log,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
+  hubRunnerListSchema,
+  type PlanLimitWindow,
+  readPlanLimits,
   summaryFactsOf,
   type ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
@@ -1216,6 +1219,51 @@ test("the waiting count of a runner card counts only the waiting commands of tha
   })
   expect(card("mac-b")?.waiting).toBe(1)
   expect(card("mac-b")?.waitingThreads).toHaveLength(1)
+})
+
+// Bug: one plan window that this hub cannot read, as from a newer runner,
+// closes the line of the Mac and stops the copy of each of its threads, or
+// hides the other windows from the phone (thread protocol spec 5.30).
+test("a phone reads the plan limits of a Mac past one window that nobody can read", async () => {
+  const device = await signIn(db)
+  const thread = logOf("mac-limits", 1, 1)
+  const line = await connect("mac-limits", [thread])
+  const week: PlanLimitWindow = {
+    window: "seven_day",
+    label: "Week",
+    utilization: 0.41,
+    resetsAt: 1_900_000_000,
+    status: "allowed",
+  }
+  line.send({
+    type: "machine",
+    turns: 0,
+    cpu: 0.1,
+    memory: { used: 1, total: 2 },
+    disk: { free: 1 },
+    limits: [
+      {
+        provider: "claude",
+        at: 1_899_990_000,
+        windows: [week, { ...week, window: "month", status: "throttled" }],
+      },
+      { provider: "codex" },
+    ],
+  })
+  const read = async () => {
+    const response = await send("GET", "/v1/runners", device)
+    const { runners } = hubRunnerListSchema.parse(await response.json())
+    return runners.find((each) => each.id === "mac-limits")
+  }
+  for (let i = 0; i < 400 && !(await read())?.machine; i++) await Bun.sleep(5)
+  const runner = await read()
+  expect(runner?.open).toBe(true)
+  expect(readPlanLimits(runner?.machine?.limits)).toEqual([
+    { provider: "claude", at: 1_899_990_000, windows: [week] },
+  ])
+  // An older runner sends none.
+  expect(readPlanLimits(undefined)).toEqual([])
+  line.close()
 })
 
 // Bug: the phone shows a Mac as awake after the Mac slept, until the next
