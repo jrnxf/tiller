@@ -265,7 +265,7 @@ function Loaded({
         settings,
         device,
         ownRunner,
-        reader: picked.runner,
+        reader: picked?.runner ?? null,
         runners: runnerOptions({
           runners,
           machines,
