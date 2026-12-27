@@ -334,8 +334,8 @@ export function AutomationsSection() {
                 }
               >
                 Times and GitHub events past this are skipped. For events, a day
-                is the last 24h. An automation that is there keeps a lower limit
-                of its own.
+                is the last 24h. An existing automation keeps a lower limit of
+                its own.
               </Lines>
             }
           >

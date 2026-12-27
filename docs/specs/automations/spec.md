@@ -288,7 +288,7 @@ When the owner answers, the run goes on, and its history line says how long it w
 
 The service checks a rule at each save: it takes the due times of the 7 days before and after the next due time from the slot math and compares the smallest gap and the largest count for one day. So a rule of one day a month shows that whole day, at each time of the save. The gap is between the local times, so an hourly rule passes in the week of a daylight saving change, when two of its due times can be 30m apart. A rule that breaks a limit is refused with a message that gives the number, the reason and the way out: "Every 15 minutes is 96 runs a day. Your limit is one run an hour for each automation, so that runs do not use up your subscription."
 
-A lower limit changes no automation that is there. Settings names each active one that it no longer fits, and what happens to it:
+A lower limit changes no existing automation. Settings names each active one that it no longer fits, and what happens to it:
 
 | The setting | What happens |
 |---|---|
