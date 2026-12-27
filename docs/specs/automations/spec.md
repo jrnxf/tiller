@@ -55,7 +55,7 @@ Read on 2026-12-25, on `main` at `d2afbb5ec`.
 |---|---|
 | Automation | A saved prompt with a trigger. The one word for the concept in the glossary, the code and the UI |
 | Reminder | The light kind of automation. It sends a push and adds a line to a thread. No model runs. The UI says "Reminder" on its card and its row |
-| Trigger | The field of an automation that says when it fires. Today it holds a time. Later it holds an event |
+| Trigger | The field of an automation that says when it fires. It holds a time or a GitHub event |
 | Schedule | Only the time rule inside a time trigger: "the schedule in words". No screen and no table has this name |
 | Run | One firing of an automation that runs an agent. A reminder has no runs |
 | Run place | The runner that does the work of a run. Today "This Mac" |
@@ -129,8 +129,7 @@ One more table, `automation_runs`, holds the history (section 5.11).
 type Trigger =
   | { kind: "time"; rule: { type: "cron"; cron: string; timeZone: string } }
   | { kind: "time"; rule: { type: "once"; at: string; timeZone: string } }
-// Later, with no change to the record:
-// | { kind: "event"; source: string; event: string; filter?: Json }
+  // And `kind: "event"`: section 5.17.
 ```
 
 - `cron` has five fields. A time window is part of the rule: "every 2 hours on weekdays, 8:00 AM to 6:00 PM" is `0 8-18/2 * * 1-5`.
@@ -444,14 +443,15 @@ The age comes from the reflog, not from the time of the index file: `git status`
 
 Comparable tools remove a worktree by themselves only when it is clean or archived. Claude Code removes a clean worktree on exit. The Codex app deletes a managed worktree at the archive of its chat, after a snapshot. T3 Code has its cleanup off by default and never removes the worktree of an active session (runner spec, section 2).
 
-### 5.17 Event triggers, later
+### 5.17 Event triggers
 
-Not in this build. The shape is fixed now, so the record does not change later:
+Event triggers are built, as a build of their own: [the event triggers spec](../event-triggers/spec.md) and decision [0023](../../decisions/0023-github-events-come-from-a-poll-of-the-runner.md). The status line of each issue file there says what is left. In short:
 
-- The trigger gets `kind: "event"`, with a source, an event name and a filter.
+- The trigger has `kind: "event"`, with the source `github`, one of four events and a filter.
+- The runner reads GitHub with the owner's `gh` sign-in, and the service fires. No GitHub App and no relay is needed.
 - The text of an event reaches the agent in a block that is marked as untrusted data, as the note is marked.
-- The receive path of today stays in the repository for it: the relay Worker, the queue reader and the signature check (decision 0022).
-- The limits of section 5.10 hold for event runs too.
+- The limits of 24 runs a day and of 20 active automations hold for event runs too. The limit of 1h between two due times does not.
+- The receive path for webhooks stays in the repository, parked, for a later source on the host (decision 0022).
 
 ### 5.18 With no hub
 
@@ -539,7 +539,7 @@ Each test guards a named bug (`docs/testing.md`). The issue file of each task na
 
 ## 9. Out of scope
 
-- Event triggers (section 5.17).
+- Event triggers. They are a build of their own (section 5.17).
 - A filter of the thread list that shows only the threads of automations. The owner called it a later addition.
 - A run place other than a runner that is paired with the hub. A machine over SSH can be a run place after it pairs (decision 0020).
 - A spend cap in money. The limits count runs.
