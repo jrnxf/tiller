@@ -77,7 +77,9 @@ export type SentenceDraft = {
   stop(): void
 }
 
-const wordsIn = (text: string) => text.split(/\s+/).filter(Boolean).length
+/** The text has enough words for a read with no Enter. */
+export const isReadable = (text: string): boolean =>
+  text.split(/\s+/).filter(Boolean).length >= WORDS_MIN
 
 export function makeSentenceDraft(
   clock: { now: () => number } = { now: () => performance.now() },
@@ -188,7 +190,7 @@ export function makeSentenceDraft(
       if (next.trim() === text) return
       text = next.trim()
       stop()
-      if (wordsIn(text) < WORDS_MIN) {
+      if (!isReadable(text)) {
         if (state.phase !== "idle") set({ phase: "idle" })
         return
       }

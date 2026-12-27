@@ -28,6 +28,13 @@ import { hubBase } from "./protocol-source"
 const PATH = "/v1/automations"
 
 const NO_HUB = "This Mac has no hub."
+/** Whether this app has a hub. A browser is always on one. */
+export const automationHubQuery = queryOptions({
+  queryKey: keys.automationHub,
+  queryFn: async () => (await hubBase()) !== null,
+  ...(shell === undefined && { initialData: true }),
+})
+
 /** What a screen says in a shell with no hub. */
 export const NEEDS_HUB =
   "Automations need a hub. The hub keeps the clock while this Mac sleeps."

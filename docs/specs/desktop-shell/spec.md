@@ -353,7 +353,7 @@ The needs-you sidebar spec decided which threads need the owner, and why. It had
 
 - ⌘K opens the palette. Codex opens its command menu on ⌘K, and Slack starts a search on ⌘K (section 2).
 - The palette has three groups: "Go to", then threads, then agents.
-- "Go to", in the order of the owner's mocks: Full list of threads, Needs you, Agents, New thread. Then Machines, Usage, Repositories, Settings. Then the routes that left the sidebar: Runs, Known issues, Schedule, Tickets. Last, Archived threads (section 5.17).
+- "Go to", in the order of the owner's mocks: Full list of threads, Needs you, Automations, Agents, New thread. Then Machines, Usage, Repositories, Settings. Then the routes that left the sidebar: Runs, Known issues, Schedule, Tickets. Last, Archived threads (section 5.17).
 - The palette shows 12 rows at most, and its list scrolls past that. ↑ and ↓ move, Enter opens, Esc closes.
 - The search is over the summaries that the app holds: the title, the repository, the branch, the provider and the model. It runs in the shared core, with no request.
 - A search of the text inside the logs is a gap (section 5.24).
@@ -465,6 +465,7 @@ The new routes are `/agents`, `/machines` and `/repositories`, one for each Work
 | ⌘⇧L | Show or hide the full list | Anywhere | No product found. A pick of this draft |
 | ⌘⇧] and ⌘⇧[ | Next and previous thread in the list | Anywhere | Codex |
 | ⌘⌥A | Show the "Needs you" filter | Anywhere | Codex: the next chat that needs attention. ChatGPT takes ⌘⇧N for a temporary chat, so this spec does not use ⌘⇧N |
+| ⌘⌥S | Open Automations ([automations](../automations/spec.md) section 5.15) | Anywhere | No product found. A pick of the automations spec |
 | ⌘/ | Show the list of keys | Anywhere | Codex |
 | ⌃` | Show or hide the terminal (thread screens section 5.16) | A thread of this Mac | VS Code, Cursor, Zed |
 | S | Snooze the open or marked thread until tomorrow (section 5.17) | A thread, full list | No product found. A pick of this draft |
@@ -483,7 +484,7 @@ The new routes are `/agents`, `/machines` and `/repositories`, one for each Work
 - **File.** New thread (⌘N), Close window (⌘W).
 - **Edit.** The standard roles: undo, redo, cut, copy, paste, select all.
 - **View.** Hide the sidebar (⌘B), Full list (⌘⇧L), Needs you (⌘⌥A), Terminal (⌃`), Reload (only in a dev build), Toggle developer tools (only in a dev build), Actual size, Zoom in, Zoom out.
-- **Go.** Next thread, Previous thread, the five Workspace screens.
+- **Go.** Next thread, Previous thread, Automations (⌘⌥S), the five Workspace screens.
 - **Window** and **Help**, with the standard roles. Help opens the key list.
 - **A row menu** (⋯ and right-click on a row or a band): Open, Rename, Copy link, Snooze, Dismiss, Archive (`thread.update` with `archived`), Delete (`thread.delete`, after a confirm dialog). The menu is the same on both kinds of thread.
 - **Snooze.** One item: "Snooze until tomorrow" (09:00), with the key `S`. The needs-you sidebar spec cut its three choices to this one (its issue 04, "What the build changed"). A snooze ends when its time ends, or when a new turn starts in the thread. The "needs you" rule of the thread screens spec (its section 5.8) takes a snoozed thread out of the set. A snoozed row has the item "Wake now". For a host thread, snooze writes to the host API (`/api/threads/:chain/snooze`). For a Mac thread, snooze is a state of the shared core that the app stores, as the local seen mark is: one mark for each device, behind the same storage port. The wire has no snooze, and the protocol spec leaves it to the screens (its section 10).

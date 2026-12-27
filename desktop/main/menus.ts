@@ -34,8 +34,9 @@ import {
 } from "./update"
 
 /**
- * The screens of the Go menu: Agents only. The sections of the settings
- * dialog open from ⌘, and the palette (settings dialog spec 5.2).
+ * The screens of the Go menu with no key: Agents only. Automations has one,
+ * so it is a command. The sections of the settings dialog open from ⌘, and
+ * the palette (settings dialog spec 5.2).
  */
 export const GO_SCREENS = [{ label: "Agents", path: "/agents" }] as const
 
@@ -170,6 +171,7 @@ export function appMenuTemplate(options: {
         item("Back", "back"),
         item("Forward", "forward"),
         { type: "separator" },
+        item("Automations", "automations"),
         ...GO_SCREENS.map(({ label, path }): Item => ({
           id: `go:${path}`,
           label,

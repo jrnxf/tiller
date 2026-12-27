@@ -17,7 +17,7 @@ const skeletonVariants = cva("animate-pulse motion-reduce:animate-none", {
     },
     tone: {
       default: "bg-muted",
-      // On a sidebar row, whose hover color hides bg-muted.
+      // On a row whose hover or mark color hides bg-muted.
       row: "bg-sidebar-foreground/10",
     },
   },

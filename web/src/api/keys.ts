@@ -66,6 +66,8 @@ export const keys = {
   automationLists: ["automations", "list"] as const,
   automationList: (after: string | null) =>
     ["automations", "list", after] as const,
+  // Whether the app has a hub, which keeps the automations.
+  automationHub: ["automations", "hub"] as const,
   automationSettings: ["automations", "settings"] as const,
   // The Macs of the hub, for their names.
   automationRunners: ["automations", "runners"] as const,
