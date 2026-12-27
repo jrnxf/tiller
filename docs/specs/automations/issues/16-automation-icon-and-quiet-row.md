@@ -1,6 +1,6 @@
 # The automation icon and the quiet row
 
-Status: built. Changed from the plan:
+Status: built in PR 1113. Changed from the plan:
 
 - The summary has the new optional field `startedBy`: `{ id, name }` of the automation that sent the first message. The runner reads it from the log, so a thread of before this change gets its icon too. A thread that the owner started keeps no icon when an automation goes on with it.
 - The place in the list is `lastAt`. A run that may be quiet does not move it until the run has news. A move at the start would send the row up, and down again at the quiet end.
@@ -20,9 +20,9 @@ Status: built. Changed from the plan:
 
 **Older versions.** `threadSummarySchema` is a loose object in each version, so an unknown field passes and refuses no frame.
 
-- An older hub keeps `startedBy` in its copy and sends it on. The hub line stays open.
+- An older hub keeps `startedBy` and `newsSeq` in its copy and sends them on. The hub line stays open.
 - An older app shows no icon, and it shows the age of the last news in place of "Quiet". It gets the right order, because it sorts by `lastAt`. It still ends a snooze at the start of a run.
-- An older runner sends no `startedBy`, so its threads have no icon. Its quiet runs show "Quiet", and they still move the thread up and end a snooze.
+- An older runner sends no `startedBy` and no `newsSeq`, so its threads have no icon. Its quiet runs show "Quiet", and they still move the thread up and end a snooze.
 
 Wave 4. Spec: [automations](../spec.md), sections 5.7 and 5.15.
 
