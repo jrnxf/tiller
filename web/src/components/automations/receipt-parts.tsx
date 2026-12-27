@@ -24,6 +24,10 @@ export function ReceiptButton(props: React.ComponentProps<typeof Button>) {
 export const FOOT =
   "flex items-center gap-1.5 border-t bg-subtle py-2 pr-2.5 pl-3.5 @max-md/receipt:flex-wrap @max-md/receipt:justify-end @max-md/receipt:gap-2 @max-md/receipt:p-2"
 
+/** The list of the facts, over the band. */
+export const FACTS =
+  "grid grid-cols-[minmax(3.5rem,max-content)_1fr] gap-x-3 gap-y-2 border-t px-3.5 py-3 text-ui leading-5"
+
 export const NOTE = "mr-auto min-w-0 text-xs text-pretty text-muted-foreground"
 
 export function Acts({
@@ -89,6 +93,7 @@ export function ReceiptHead({
   attention = false,
   muted = false,
   changed = false,
+  action,
 }: {
   icon: LucideIcon
   name: string
@@ -97,10 +102,12 @@ export function ReceiptHead({
   /** The name of the place, or null for no repository. */
   label: string | null
   kind?: string
-  state: string
+  state: React.ReactNode
   attention?: boolean
   muted?: boolean
   changed?: boolean
+  /** A button at the end of the head. */
+  action?: React.ReactNode
 }) {
   return (
     <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-2.5">
@@ -171,7 +178,35 @@ export function ReceiptHead({
       >
         <Text>{state}</Text>
       </span>
+      {action}
     </div>
+  )
+}
+
+/** One fact of the card: its label and its value. */
+export function ReceiptRow({
+  label,
+  part,
+  className,
+  children,
+}: {
+  label: string
+  part?: string
+  className?: string
+  children: React.ReactNode
+}) {
+  return (
+    <>
+      <dt className="text-muted-foreground">
+        <Text>{label}</Text>
+      </dt>
+      <dd
+        data-part={part}
+        className={cn("min-w-0 text-pretty wrap-break-word", className)}
+      >
+        {children}
+      </dd>
+    </>
   )
 }
 

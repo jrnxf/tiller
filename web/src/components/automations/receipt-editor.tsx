@@ -41,7 +41,7 @@ import {
   ReceiptButton,
 } from "./receipt-parts"
 import { automationSettingsQuery } from "@/api/automations"
-import { nextTimes } from "@/api/receipt-view"
+import { nextTimes, ownZone } from "@/api/receipt-view"
 import {
   DAY_PICKS,
   daysLabel,
@@ -93,8 +93,6 @@ const scheduleOf = (trigger: AutomationTrigger) => ({
   parts: partsOf(trigger),
   trigger,
 })
-
-const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
 const hourLabel = (hour: number) =>
   new Date(2026, 0, 5, hour).toLocaleTimeString([], {
@@ -604,7 +602,7 @@ function Controls({
   hidden: boolean
   onChange: (parts: ScheduleParts) => void
 }) {
-  const device = deviceZone()
+  const device = ownZone()
   const zones = [...new Set([parts.timeZone, base.rule.timeZone, device])]
   const repeats =
     parts.repeat === "custom"

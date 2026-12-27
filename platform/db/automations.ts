@@ -3,6 +3,7 @@
 // that changes the trigger or the state writes the row and its job in one
 // transaction, so the two agree after any crash.
 
+import { AUTOMATION_RESTORE_MS } from "@jrnxf/tiller/chat/protocol"
 import {
   and,
   asc,
@@ -38,8 +39,6 @@ import type {
 
 /** The task of the queue that fires an automation. */
 export const AUTOMATION_TASK = "automation"
-
-const RESTORE_WINDOW_MS = 30 * 86_400_000
 
 /** The job key of the queue job of an automation. */
 export function automationJobKey(id: string): string {
@@ -452,6 +451,13 @@ export async function deleteAutomation(
   })
 }
 
+/** Not deleted, or deleted so late that a restore can take it back. */
+const restorable = (now: Date) =>
+  or(
+    isNull(automations.deletedAt),
+    gte(automations.deletedAt, new Date(now.getTime() - AUTOMATION_RESTORE_MS)),
+  )
+
 /**
  * Takes back a delete of the last 30 days, with the state of before. A
  * "once" automation whose time passed in between comes back paused: it did
@@ -463,7 +469,6 @@ export async function restoreAutomation(
   options: AutomationWriteOptions = {},
 ): Promise<AutomationRecord | null> {
   const { now = new Date(), limits = defaultLimits } = options
-  const since = new Date(now.getTime() - RESTORE_WINDOW_MS)
   return write(
     db,
     id,
@@ -477,7 +482,7 @@ export async function restoreAutomation(
       if (row.kind === "run") await checkActiveCount(tx, limits)
       return { deletedAt: null, nextAt: new Date(due.at) }
     },
-    or(isNull(automations.deletedAt), gte(automations.deletedAt, since)),
+    restorable(now),
   )
 }
 
@@ -525,16 +530,27 @@ export async function setAutomationNoteIn(
   )
 }
 
-/** An automation that is not deleted, or null. */
+/** An automation, or null for an unknown id. A deleted one counts as unknown. */
 export async function getAutomation(
   db: Db,
   id: string,
+  options: {
+    /** Also one that a restore can take back now. */
+    deleted?: boolean
+    now?: Date
+  } = {},
 ): Promise<AutomationRecord | null> {
+  const { deleted = false, now = new Date() } = options
   const [row] = await run(
     db.orm
       .select()
       .from(automations)
-      .where(and(eq(automations.id, id), isNull(automations.deletedAt))),
+      .where(
+        and(
+          eq(automations.id, id),
+          deleted ? restorable(now) : isNull(automations.deletedAt),
+        ),
+      ),
   )
   return row ? toRecord(row) : null
 }
