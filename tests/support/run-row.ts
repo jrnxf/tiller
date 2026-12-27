@@ -12,7 +12,7 @@ export async function insertRunRow(
   target: Target,
   row: {
     agentId: string
-    trigger?: "manual" | "schedule" | "webhook" | "reminder"
+    trigger?: "manual" | "schedule" | "webhook"
     detail?: Record<string, unknown>
     state?: "queued" | "succeeded"
   },

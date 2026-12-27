@@ -55,15 +55,6 @@ const origin = z.url().transform((value, ctx) => {
   return url.origin
 })
 
-// The characters of a bearer token (RFC 6750). 32 hex characters hold 128
-// bits.
-const bearerToken = z
-  .string()
-  .regex(
-    /^(?=.{32})[A-Za-z0-9._~+/-]+=*$/,
-    "must be at least 32 characters that a bearer token can hold",
-  )
-
 // IP addresses, split by commas. An IPv6 address has no brackets.
 const addressList = z.string().transform((value, ctx) => {
   const addresses = value
@@ -101,16 +92,10 @@ const schema = z.object({
   RELAY_POLL_SECONDS: integer
     .pipe(z.number().int().min(1).max(3600))
     .default(10),
-  // The bearer token of the command line (`tiller reminders`). The reminder
-  // routes, the readings of the host and the count of the push devices take
-  // it, and no other route: no owner control. Required on the host too: since
-  // the sign-in, loopback no longer proves the owner. A peer that is not
-  // trusted reaches those routes only with it. With none, no route takes it.
-  RUNS_API_TOKEN: bearerToken.optional(),
-  // The addresses that may call every route, each with its proof (sign-in
-  // spec 5.1), such as the reverse proxy. Loopback and LISTEN_HOST are
-  // always trusted. Any other address may call only the routes of
-  // RUNS_API_TOKEN, with it. With none set, every address is trusted.
+  // The addresses that may call the service, each request with its proof
+  // (sign-in spec 5.1), such as the reverse proxy. Loopback and LISTEN_HOST
+  // are always trusted. Any other address gets 403 from every route. With
+  // none set, every address is trusted.
   TRUSTED_PEERS: addressList.optional(),
 })
 
@@ -218,7 +203,6 @@ export function loadConfig(source: Env) {
     minFreeDiskGb: values.SANDBOX_MIN_FREE_DISK_GB,
     push,
     relay,
-    runsApiToken: values.RUNS_API_TOKEN,
     trustedPeers: values.TRUSTED_PEERS,
   }
 }

@@ -14,12 +14,10 @@ Commands:
   migrate                Apply the database migrations
   pair [--runner]        Make a one-time pairing for a new device, or a runner with --runner
   devices list|remove    List the paired devices and runners, or remove one by its id
-  reminders <command>    Set, list, move and cancel the reminders of the service that runs now
   reset [--all] [--yes]  Delete the run history, or every table with --all
   dev                    Run the app on a throwaway database. No key is needed
 
-reminders calls the service over HTTP, so it works on any machine.
-The other commands work only in the service's own install, with its npm packages.`
+Run each command in the service's own install, with its npm packages.`
 
 /**
  * Starts Bun again in this process with the auto-install of Bun off: the
@@ -97,53 +95,6 @@ async function access(
   }
 }
 
-// The reminder commands call the service over HTTP, so they need no
-// database. They also import no npm package: a machine that is not the
-// service host runs them from a copy of the source with no node_modules.
-// TILLER_URL names the service on such a machine
-// (platform/service-address.ts).
-async function serviceOf(): Promise<
-  { url: string; token: string | undefined } | undefined
-> {
-  const { serviceUrl } = await import("./service-address")
-  const env = process.env
-  const address = serviceUrl(env)
-  if ("error" in address) {
-    console.error(address.error)
-    return undefined
-  }
-  // A machine that the service does not trust sends the runs token. It comes
-  // from a file, so the value is never on a command line or in a shell
-  // history.
-  const tokenFile = env.TILLER_RUNS_TOKEN_FILE ?? ""
-  if (tokenFile === "") return { url: address.url, token: undefined }
-  let token: string
-  try {
-    token = (await Bun.file(tokenFile).text()).trim()
-  } catch {
-    console.error(
-      `TILLER_RUNS_TOKEN_FILE names a file that cannot be read: ${tokenFile}`,
-    )
-    return undefined
-  }
-  if (token === "") {
-    console.error(`TILLER_RUNS_TOKEN_FILE names an empty file: ${tokenFile}`)
-    return undefined
-  }
-  return { url: address.url, token }
-}
-
-async function reminders(args: readonly string[]): Promise<number> {
-  const { runRemindersCommand } = await import("./reminders/cli")
-  const service = await serviceOf()
-  if (service === undefined) return 1
-  return runRemindersCommand(args, {
-    ...service,
-    out: console.log,
-    err: console.error,
-  })
-}
-
 async function reset(args: readonly string[]): Promise<number> {
   const { loadConfig } = await import("./config")
   const { createDb } = await import("./db/pool")
@@ -186,10 +137,7 @@ async function dev(): Promise<void> {
   }
   process.on("SIGINT", stop)
   process.on("SIGTERM", stop)
-  const started = await startFakeService({
-    port: env.LISTEN_PORT,
-    runsToken: process.env.RUNS_API_TOKEN,
-  })
+  const started = await startFakeService({ port: env.LISTEN_PORT })
   state.service = started
   if (stopping) return stopAndExit(started)
   console.log(`Service at ${started.url}`)
@@ -197,24 +145,8 @@ async function dev(): Promise<void> {
   console.log(`Sign in at ${started.signInUrl}`)
 }
 
-// reminders is the client command. It calls the service over HTTP and imports
-// no npm package, so it works from an install with no node_modules
-// (platform/reminders/no-packages.test.ts). Every other command is a host command:
-// it needs the npm packages of the service's own install.
-
-// Every host command imports zod (through config.ts or dev), so an install
-// where it does not resolve has no packages.
-function hasPackages(): boolean {
-  try {
-    Bun.resolveSync("zod", import.meta.dir)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** The host command that `args` names, or undefined for none. */
-function hostCommand(
+/** The command that `args` names, or undefined for none. */
+function commandOf(
   args: readonly string[],
 ): (() => Promise<number | null>) | undefined {
   const [name, ...tail] = args
@@ -233,25 +165,18 @@ function hostCommand(
  * serving until a signal stops it.
  */
 async function runCommand(args: readonly string[]): Promise<number | null> {
-  const [command, ...rest] = args
-  if (command === "--help" || command === "-h" || command === "help") {
+  const [name] = args
+  if (name === "--help" || name === "-h" || name === "help") {
     console.log(usage)
     return 0
   }
-  if (command === "reminders") return reminders(rest)
-  const host = hostCommand(args)
-  if (host === undefined) {
+  const command = commandOf(args)
+  if (command === undefined) {
     console.error(usage)
     return 1
   }
-  if (!hasPackages()) {
-    console.error(
-      `tiller ${command} needs the npm packages of the service's own install, and this install has none. Run it on the service host. Here, only "tiller reminders" works.`,
-    )
-    return 1
-  }
   withoutAutoInstall()
-  return host()
+  return command()
 }
 
 if (import.meta.main) {

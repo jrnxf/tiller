@@ -60,21 +60,6 @@ export type RepositoryMarksResponse = {
   marks: ApiRepositoryMark[]
 }
 
-export type ApiJson =
-  | null
-  | boolean
-  | number
-  | string
-  | ApiJson[]
-  | { [key: string]: ApiJson }
-
-// Who set a reminder: run A, "owner" when a person set it, or "gone" when
-// run A no longer exists.
-export type ApiReminderSource =
-  | { runId: string; number: number }
-  | "owner"
-  | "gone"
-
 // GET /api/events: an SSE stream. Each frame has an `event:` name and a JSON
 // `data:` line.
 export type ApiLiveFrame =
@@ -166,41 +151,6 @@ export type MachineResponse = {
   // The last 24 hours, oldest first, one sample every 5 minutes.
   samples: ApiMachineSample[]
 }
-
-// A reminder (reminders spec 4.8). Times are ISO strings. The note and the
-// input are null after a cancel. Only the owner gets them: a caller with the
-// runs token gets neither field, as the note is for run B and the owner alone
-// (spec section 3).
-export type ApiReminder = {
-  id: string
-  kind: "push" | "wake"
-  fireAt: string
-  text: string
-  url: string | null
-  agentId: string | null
-  input?: ApiJson | null
-  note?: string | null
-  // The repository of the run of a wake, for an agent with no fixed
-  // repository. Null for a push and for any other agent.
-  repository: string | null
-  // Run A, or null when the owner, the CLI or the API set it.
-  createdByRunId: string | null
-  // Who set it, with the number of run A for a link.
-  from: ApiReminderSource
-  status: "pending" | "fired" | "cancelled" | "missed" | "failed"
-  failure: string | null
-  // Run B of a wake that fired.
-  firedRunId: string | null
-  createdAt: string
-  firedAt: string | null
-}
-
-// GET /api/reminders: every pending reminder, soonest first, then the ones
-// that ended in the last 7 days, newest first.
-export type RemindersResponse = { now: string; reminders: ApiReminder[] }
-
-// POST /api/reminders, PATCH and DELETE /api/reminders/:id.
-export type ReminderResponse = { reminder: ApiReminder }
 
 // GET /api/push/key: the VAPID public key for `pushManager.subscribe`, or
 // null when the service has no VAPID keys (push is off).
