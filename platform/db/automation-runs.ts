@@ -57,7 +57,7 @@ export type AutomationRunBy = "trigger" | "owner"
 
 export type AutomationRunRow = typeof automationRuns.$inferSelect
 
-type Outcome = "ran" | "failed" | "skipped" | "missed" | "waits"
+type Outcome = "ran" | "quiet" | "failed" | "skipped" | "missed" | "waits"
 
 /** The payload of the job of a "Run now". */
 export type RunNowJob = {
@@ -72,13 +72,16 @@ export type RunNowJob = {
 const DETAIL_MAX = 200
 
 /**
- * The one line of the history, as the text column gives it back: the column
- * refuses U+0000 and changes half of an emoji, so the cut is by code point.
+ * A text of an agent as a text column gives it back: the column refuses
+ * U+0000, and changes half of an emoji.
  */
+export function columnText(text: string): string {
+  return text.replaceAll("\u0000", "").replace(/\p{Surrogate}/gu, "\uFFFD")
+}
+
+/** The one line of the history. The cut is by code point. */
 export function detailOf(text: string | undefined): string | null {
-  const line = text
-    ?.replaceAll("\u0000", "")
-    .replace(/\p{Surrogate}/gu, "\uFFFD")
+  const line = columnText(text ?? "")
     .replace(/\s+/g, " ")
     .trim()
   return line ? Array.from(line).slice(0, DETAIL_MAX).join("") : null
@@ -436,7 +439,9 @@ export async function setRunAskIn(
 export type RunEnd = {
   /** The cause of a failure, or null for a run that did its work. */
   failed: string | null
-  /** The start of its answer or its error. */
+  /** It had nothing to report (automations spec 5.7). */
+  quiet?: boolean
+  /** The start of its answer or its error, or why it was quiet. */
   detail: string | undefined
   waitedMs: number | null
 }
@@ -448,7 +453,8 @@ export async function endRunIn(
   end: RunEnd,
   at: Date,
 ): Promise<void> {
-  const outcome: Outcome = end.failed === null ? "ran" : "failed"
+  const outcome: Outcome =
+    end.failed !== null ? "failed" : end.quiet === true ? "quiet" : "ran"
   await run(
     tx
       .update(automationRuns)

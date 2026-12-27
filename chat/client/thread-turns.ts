@@ -30,6 +30,10 @@ import {
   type TurnFold,
   type UserMessageEvent,
 } from "../protocol"
+import {
+  automationReceiptOf,
+  type AutomationReceipt,
+} from "./automation-receipts"
 import { cutLineOf, type CutLine } from "./cut-turn"
 import { failedLineOf, type FailedLine } from "./failed-line"
 import {
@@ -264,6 +268,12 @@ export type ThreadTurn = {
   pullRequests: PullRequestLine[]
   /** The reminders that came during the turn or after it, in log order. */
   reminders: ReminderLine[]
+  /**
+   * What the turn did to reminders and automations, in log order. Each one
+   * shows as a card in the place of its step, so `steps` leaves that out. A
+   * call that failed has no entry, and its step stays.
+   */
+  receipts: AutomationReceipt[]
   /**
    * The line of each answered card of the turn, in the order of the cards
    * (spec 5.4). An open card has none: it shows as a card.
@@ -1286,12 +1296,20 @@ export function threadTurns(
         !(repeats && s === last),
     )
     const inNotes = new Set(notes)
+    const receipts = entries.flatMap((entry) => {
+      const receipt = automationReceiptOf(entry)
+      return receipt === null ? [] : [receipt]
+    })
+    const inReceipts = new Set(receipts.map((receipt) => receipt.toolUseId))
+    const hasCard = (s: StreamStep) =>
+      s.kind === "tool" && s.toolUseId !== null && inReceipts.has(s.toolUseId)
     // A text with no word yet is no step: else a reply of text alone shows
     // a fold for the moment between its start and its first word.
     const shown = own.filter(
       (s) =>
         s !== answerStep &&
         !inNotes.has(s) &&
+        !hasCard(s) &&
         !(s.kind === "text" && s.text.trim() === "") &&
         !(s.kind !== "tool" && s.text.trim() === "" && s.status !== "running"),
     )
@@ -1301,7 +1319,13 @@ export function threadTurns(
     const end = running
       ? now
       : (stopAt ??
-        entries.findLast((e) => e.at !== null && e.turn !== null)?.at ??
+        entries.findLast(
+          (e) =>
+            e.at !== null &&
+            e.turn !== null &&
+            // It can come after the end of its turn.
+            (e.event.type as string) !== "automation.link",
+        )?.at ??
         now)
     const steps = shown.map((s) => threadStep(s, folder, waits, end))
     // The end of the turn, by the fold that the runner sets `failed` with,
@@ -1419,6 +1443,8 @@ export function threadTurns(
       // and it has no fold once it ends.
       fold:
         steps.length === 0 &&
+        // The card took the place of the only step: the time stays.
+        !own.some(hasCard) &&
         !(running && answerStep === null && notes.length === 0)
           ? null
           : {
@@ -1453,6 +1479,7 @@ export function threadTurns(
         const line = reminderLineOf(entry)
         return line === null ? [] : [line]
       }),
+      receipts,
       answers,
       cut,
       failed,

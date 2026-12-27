@@ -36,6 +36,8 @@ import {
 import { makeRepositories, type Repositories } from "../repositories/list"
 import { realFolder } from "../repositories/path"
 import { threadFolders, writerOf } from "../repositories/thread-folders"
+import { sweepSecrets } from "../secrets/files"
+import { makeSecretValues, type SecretValues } from "../secrets/values"
 import { openStore, type Store, type StoredSettings } from "../store/store"
 import { follow, type Follow, type FollowSource } from "../thread/follow"
 import {
@@ -55,6 +57,7 @@ import { makeThreadList, type ListFollow } from "./list"
 import { ownerGit } from "./owner-git"
 
 import type {
+  AutomationQuietEvent,
   ArchivedFilter,
   Command,
   Entry,
@@ -84,8 +87,10 @@ import type {
   AutomationAccess,
   Caller,
   PullRequestAccess,
+  SecretAccess,
   ShowAccess,
   ThreadMode,
+  ToolRunner,
 } from "../tools/tool"
 
 export type RunnerOptions = {
@@ -165,6 +170,11 @@ export type RunnerOptions = {
    * timer: the sweep at the start still runs.
    */
   sweepMs?: number
+  /**
+   * The live secret values (secret prompt spec 5.7). The tool server reads
+   * the same ones for its redact. With none, the core keeps its own.
+   */
+  secrets?: SecretValues
   /** The check of an ACP agent. A test passes a fake one. */
   checkAcpAgent?: CheckAcpAgent
   /**
@@ -304,6 +314,16 @@ export type Runner = {
   readonly shows: ShowAccess
   /** The automations for their tools, or null with no hub client. */
   readonly automations: AutomationAccess | null
+  /** Writes the note of a run for the next one (automations spec 5.8). */
+  readonly note: ToolRunner["note"]
+  /** The secret cards for `chat.request_secret` (secret prompt spec 5.3). */
+  readonly secrets: SecretAccess
+  /** Writes that a run of an automation found nothing (spec 5.7). */
+  quiet(
+    thread: string,
+    turn: string,
+    event: AutomationQuietEvent,
+  ): Promise<boolean>
   /** The attachment store: the bytes and their rows (runner spec 5.9). */
   readonly attachments: AttachmentStore
   /** The ACP agents of the owner, and their commands (spec 5.10). */
@@ -442,6 +462,7 @@ function insideOtherThread(
 }
 
 export function startRunner(options: RunnerOptions): Runner {
+  const secretValues = options.secrets ?? makeSecretValues()
   // Private to the runner, not in a shared temp folder (runner spec 5.3).
   const records = join(options.folder, "shells")
   const processes = options.processes ?? makeSystemProcesses(records)
@@ -449,6 +470,11 @@ export function startRunner(options: RunnerOptions): Runner {
     folder: options.folder,
     ...(options.now ? { now: options.now } : {}),
   })
+  // A crash or a kill left these. This process holds the lock of the store
+  // now, so no other runner runs on this folder, and no turn of an earlier
+  // process runs. Each one goes before any thread opens (secret prompt spec
+  // 5.6).
+  sweepSecrets(options.folder)
   const repositories = makeRepositories(store, {
     // Claude Code reads the trust of a folder at the start of a session, so
     // a turn that runs keeps the hooks it read. Stop it (runner spec 5.11).
@@ -837,6 +863,7 @@ export function startRunner(options: RunnerOptions): Runner {
         ? {}
         : { worktreeRoot: options.worktreeRoot }),
       setupLogs: join(options.folder, "setup-logs"),
+      secrets: { data: options.folder, values: secretValues },
       makeDriver(input) {
         const driver = options.makeDriver({
           ...input,
@@ -1323,6 +1350,16 @@ export function startRunner(options: RunnerOptions): Runner {
     repositories,
     shows,
     automations,
+    async note(thread, turn, event) {
+      const host = hosts.get(thread)
+      if (host === undefined || host.closed || host.deleting) return false
+      return host.note(turn, event)
+    },
+    async quiet(thread, turn, event) {
+      const host = hosts.get(thread)
+      if (host === undefined || host.closed || host.deleting) return false
+      return host.quiet(turn, event).catch(() => false)
+    },
     attachments,
     acpAgents,
     drafts,
@@ -1437,6 +1474,7 @@ export function startRunner(options: RunnerOptions): Runner {
         modes: ranks,
         parent: host.facts().parent ?? null,
         asked: host.asked(),
+        automation: host.startedBy(),
       }
     },
     driver(thread) {
@@ -1455,6 +1493,15 @@ export function startRunner(options: RunnerOptions): Runner {
         return Promise.reject(new Error("The thread has no turn that runs."))
       }
       return host.ask(turn, request)
+    },
+    secrets: {
+      ask(thread, turn, request, signal) {
+        const host = hosts.get(thread)
+        if (stopped || host === undefined || host.closed || host.deleting) {
+          return Promise.reject(new Error("The calling turn ended."))
+        }
+        return host.askSecret(turn, request, signal)
+      },
     },
     // The log id of a thread never changes after its create, so one read
     // of the rows serves each later call.

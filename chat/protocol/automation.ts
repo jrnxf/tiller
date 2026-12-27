@@ -121,3 +121,9 @@ export const automationTriggerSchema = z.discriminatedUnion("kind", [
   }),
 ])
 export type AutomationTrigger = z.infer<typeof automationTriggerSchema>
+
+/** "New York time" for America/New_York, and "UTC" for UTC. */
+export function zoneWords(timeZone: string): string {
+  const place = (timeZone.split("/").at(-1) ?? timeZone).replaceAll("_", " ")
+  return place === "UTC" ? place : `${place} time`
+}

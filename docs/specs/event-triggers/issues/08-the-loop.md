@@ -1,0 +1,37 @@
+# The loop
+
+Status: planned.
+
+Wave 3. Spec: [event triggers](../spec.md), sections 5.5, 5.6, 5.7 and 5.11.
+
+## What
+
+1. One loop in the runner, in `runner/events/`, beside the watch. It starts with the first `triggers` frame that holds an entry, and stops with an empty one.
+2. The pace of spec section 5.5: each repository every 60s, `N x 2.88s` above 20 repositories, 5m after two reads in a row with `remaining` under 1,000, and 5m for a repository after 5 failed reads in a row. The reads run one after the other.
+3. The loop uses the sign-in state of the watch. With `signed_out` or `missing` it reads nothing.
+4. The report: `POST /v1/automations/events` through `runner/hub/automations.ts`, with each event that is not in `event_seen`, at most 100. The runner writes a key to `event_seen` only when the answer names it.
+5. A report with no event goes out at each change of a state of spec section 5.11, and at least every 5m.
+6. After a sleep of the machine, the first tick reads each repository that is due. It needs no code of its own: a tick compares the time of the last read with now.
+7. A pause, or a change of the repository, the event or the branch, removes the row of `event_watches`. The runner removes a key of `event_seen` that is older than 90 days and that the last read did not give.
+8. No log line holds a title or a login.
+
+## Why
+
+This is the poll. It must hold its share of the GitHub limit beside the watch, and it must not lose an event when the hub is away.
+
+## Acceptance check
+
+- With a test clock and the fake `gh`: 50 repositories give at most 1,250 reads in one hour.
+- A report that gets no answer is sent again at the next read, with the same key.
+- A run on the owner's Mac: a new pull request on a scratch repository shows in the history of an automation within 2m.
+- `bun preflight` passes.
+
+## Tests
+
+1. "fifty repositories use up the GitHub limit"
+2. "an event is lost when the hub is away at its read"
+3. "a repository that is gone costs a call each minute"
+
+## Dependencies
+
+The read and the events. The door.

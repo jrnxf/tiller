@@ -2,6 +2,8 @@
 // repository of the places, so a folder with no repository has a group of
 // its own. The screen names a group with the repository label of the thread
 // screens (its issue 01, item 6) from the `place` of the group.
+import { repositoryLabel } from "../thread-turns"
+
 import type { ThreadPlace } from "../../protocol"
 import type { ListThread } from "./join"
 
@@ -12,6 +14,15 @@ export type ThreadGroup = {
   place: ThreadPlace
   threads: ListThread[]
   count: number
+}
+
+/**
+ * The name of a place, as the sidebar and the palette show it: its
+ * repository label, else "No project" for a thread with no folder and no
+ * repository (no-folder threads spec 4.2).
+ */
+export function placeLabel(place: ThreadPlace): string {
+  return repositoryLabel(place) ?? "No project"
 }
 
 /** The key of the group of a place. */

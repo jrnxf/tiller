@@ -18,6 +18,7 @@ import type {
   ResultEvent,
   RunCancelEvent,
   RunStartEvent,
+  SecretRequestEvent,
   SlashCommand,
   SteerEvent,
   StoredEventBody,
@@ -190,6 +191,24 @@ export type QuestionAsk = Omit<QuestionEvent, "type" | "id" | "state">
 export type QuestionAnswer = "skip" | { answers: QuestionReply[] }
 
 /**
+ * A secret card of a tool handler (secret prompt spec 5.3). The thread host
+ * adds the `id`, the public key of the request and the state `pending`, and
+ * appends it as a `secret.request` event.
+ */
+export type SecretAsk = Pick<
+  SecretRequestEvent,
+  "step" | "toolUseId" | "label" | "reason" | "url" | "fields"
+>
+
+/**
+ * The answer of the owner to a secret card. `given` holds the path of the
+ * file of each field that got a value, never a value.
+ */
+export type SecretReply =
+  | { state: "given"; files: Record<string, string> }
+  | { state: "declined" }
+
+/**
  * The rejection of an approval or a question that the store cannot write
  * (thread protocol 5.15). The owner never saw it, and nothing stopped the
  * turn: the driver gives the agent a deny, or an empty answer, with this
@@ -349,10 +368,29 @@ export type ToolServerAccess = {
      * start of the runner counts too.
      */
     readonly automations?: string | undefined
+    /**
+     * Only in a turn that an automation started, with a tool for it
+     * (automations spec 5.7). A driver reads it at the start of each turn.
+     */
+    readonly run?: string | undefined
   }
   token: string
-  /** Removes the tokens of the other live threads too. */
+  /**
+   * Removes the tokens of the other live threads too, and each whole live
+   * secret value of this thread (secret prompt spec 5.7).
+   */
   redact?: (text: string) => string
+  /**
+   * The length of the longest end of a live text that is the start of a
+   * live secret value of this thread. The redact sink holds it back.
+   */
+  hold?: (text: string) => number
+  /**
+   * True while this thread holds a live secret value. The redact sink then
+   * runs `redact` on each string of a value, and trusts no check of its JSON
+   * text, which holds an escaped form of a value.
+   */
+  live?: () => boolean
 }
 
 /**

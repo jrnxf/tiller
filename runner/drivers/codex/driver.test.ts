@@ -23,7 +23,7 @@ import {
   type MadeDriver,
 } from "../contract"
 import { toolCallsOf } from "../fake-tool-call"
-import { calledAs, startFakeToolServer } from "../fake-tool-server"
+import { calledAs, startFakeToolServer, turnTools } from "../fake-tool-server"
 import { holdsDataFolder, makeCodexDriver, type Timers } from "./driver"
 import {
   makeFakeCodex,
@@ -497,6 +497,90 @@ test("a fresh Codex session run sees the turns of the run before it", async () =
   const sent = receivedBy(dir).map((one) => one.method)
   expect(sent.filter((method) => method === "thread/start")).toHaveLength(2)
   expect(sent).not.toContain("thread/resume")
+})
+
+// Bug: Codex lists its tools only as it opens a thread. A run of an automation
+// in a thread whose process still lives finds no tool that its message names,
+// and the next turn of the owner keeps the tools of the automation.
+test("a Codex turn keeps the tools of the turn before it", async () => {
+  const record = recordingSink()
+  const tools = turnTools()
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", answer("t1", "One.")),
+      ...boot("resume"),
+      startTurn("t2", answer("t2", "Two.")),
+      startTurn("t3", answer("t3", "Three.")),
+      ...boot("resume"),
+      startTurn("t4", answer("t4", "Four.")),
+    ],
+    record.sink,
+    { threadTools: tools.access },
+  )
+  for (const [index, run] of [null, "quiet", "quiet", null].entries()) {
+    tools.set(run)
+    const turn = `turn-${index}`
+    await driver.start(turn, draft(turn, "Check the deploy."))
+    expect((await record.ended(turn)).result.status).toBe("success")
+  }
+  const opened = receivedBy(dir)
+    .filter(({ method }) => /^thread\/(start|resume)$/.test(String(method)))
+    .map(({ method, params }) => {
+      const { config } = params as { config: Record<string, unknown> }
+      return [method, `mcp_servers.${codexServerName("run")}` in config]
+    })
+  expect(opened).toEqual([
+    ["thread/start", false],
+    ["thread/resume", true],
+    ["thread/resume", false],
+  ])
+})
+
+// Bug: a run of an automation ends the server that the owner's last turn left
+// running, since the new tools need a new process.
+test("other tools end a Codex command that outlives its turn", async () => {
+  const record = recordingSink()
+  const tools = turnTools()
+  const command = (status: string) => ({
+    type: "commandExecution",
+    id: "exec-1",
+    command: "bun dev",
+    status,
+  })
+  const [begun, ...rest] = answer("t1", "It runs.")
+  const [second, ...restOfSecond] = answer("t2", "Two.")
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        begun,
+        item("started", "t1", command("inProgress")),
+        ...rest,
+      ]),
+      startTurn("t2", [
+        second,
+        item("completed", "t1", command("completed")),
+        ...restOfSecond,
+      ]),
+      ...boot("resume"),
+      startTurn("t3", answer("t3", "Three.")),
+    ],
+    record.sink,
+    { threadTools: tools.access },
+  )
+  const opened: number[] = []
+  for (const [index, run] of [null, "quiet", "quiet"].entries()) {
+    tools.set(run)
+    const turn = `turn-${index}`
+    await driver.start(turn, draft(turn, "Go on."))
+    expect((await record.ended(turn)).result.status).toBe("success")
+    opened.push(
+      receivedBy(dir).filter(({ method }) => method === "initialize").length,
+    )
+  }
+  // It ended during the second turn, so the third one gets its tools.
+  expect(opened).toEqual([1, 1, 2])
 })
 
 // Bug: the plan of Codex goes nowhere, so the owner never sees the steps

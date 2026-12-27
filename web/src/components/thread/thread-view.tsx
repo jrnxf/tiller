@@ -71,6 +71,7 @@ import {
   useEndInFrame,
 } from "@/components/ai/conversation"
 import { FileLinkContext } from "@/components/ai/markdown"
+import { ThreadAutomationsProvider } from "@/components/automations/thread-automations"
 import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
 import { Button } from "@/components/ui/button"
@@ -1227,6 +1228,8 @@ function Turns({
   endScrollRef,
   sendScrollRef,
   dockRef,
+  runner,
+  provider,
 }: {
   turns: readonly ThreadTurn[]
   threadId: string | undefined
@@ -1242,6 +1245,9 @@ function Turns({
   sendScrollRef: React.RefObject<(() => () => void) | null>
   /** The dock of the cards under the conversation. */
   dockRef: React.RefObject<HTMLDivElement | null>
+  /** The runner of the thread, and its name in the header of the view. */
+  runner: { id: string | null; name: string | null }
+  provider: string | null
 }) {
   // Read once: the view opens where the owner left it, or at the turn of a
   // hit of the log search.
@@ -1426,40 +1432,47 @@ function Turns({
         restore === undefined && jump === undefined ? "end" : "start"
       }
     >
-      <Conversation>
-        <ConversationContent
-          className={cn(COLUMN, AT_END)}
-          label="Thread"
-          ref={content}
-          viewportRef={viewport}
-          roomRef={room}
-          before={
-            earlier !== null && (
-              <EarlierTurnsSkeleton
-                earlier={earlier}
-                viewport={viewport}
-                paused={restoring}
-              />
-            )
-          }
-        >
-          {turns.map((turn, index) => (
-            <ConversationItem key={turn.id} id={turn.id}>
-              <ThreadTurnView turn={turn} last={index === turns.length - 1} />
-            </ConversationItem>
-          ))}
-        </ConversationContent>
-        {covered && (
-          <div
-            ref={cover}
-            data-slot="thread-restore-skeleton"
-            aria-hidden
-            className="pointer-events-none absolute inset-0 flex flex-col justify-end overflow-hidden"
+      <ThreadAutomationsProvider
+        threadId={threadId}
+        runner={runner.id}
+        runnerName={runner.name}
+        provider={provider}
+      >
+        <Conversation>
+          <ConversationContent
+            className={cn(COLUMN, AT_END)}
+            label="Thread"
+            ref={content}
+            viewportRef={viewport}
+            roomRef={room}
+            before={
+              earlier !== null && (
+                <EarlierTurnsSkeleton
+                  earlier={earlier}
+                  viewport={viewport}
+                  paused={restoring}
+                />
+              )
+            }
           >
-            <ThreadTurnsSkeleton />
-          </div>
-        )}
-      </Conversation>
+            {turns.map((turn, index) => (
+              <ConversationItem key={turn.id} id={turn.id}>
+                <ThreadTurnView turn={turn} last={index === turns.length - 1} />
+              </ConversationItem>
+            ))}
+          </ConversationContent>
+          {covered && (
+            <div
+              ref={cover}
+              data-slot="thread-restore-skeleton"
+              aria-hidden
+              className="pointer-events-none absolute inset-0 flex flex-col justify-end overflow-hidden"
+            >
+              <ThreadTurnsSkeleton />
+            </div>
+          )}
+        </Conversation>
+      </ThreadAutomationsProvider>
       <SendScroll
         scrollRef={sendScrollRef}
         onSend={restored}
@@ -1755,6 +1768,8 @@ export function ThreadView({
                     sendScrollRef={sendScrollRef}
                     jump={jump}
                     dockRef={dock}
+                    runner={{ id: runner ?? null, name: place }}
+                    provider={provider}
                   />
                 ) : (
                   <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">

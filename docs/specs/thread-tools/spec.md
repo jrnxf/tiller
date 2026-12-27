@@ -200,6 +200,8 @@ allowedTools: ["mcp__thread__*", "mcp__pr__*"],
 - `pr.merge` asks the owner in its own handler, through the approval path of the runner, so it gives an approval card in each mode that allows changes and for each driver (rule 6). The card fills `pullRequest` of the `approval` event, so the card of the screens shows the pull request with no new part. It is the one merge gate. The config has no `always_ask` entry (an owner pick of the build).
 - A child thread gets no `thread.start` in its list (section 5.6, the depth limit). The `thread` server reads the caller from the token and leaves the tool out of `tools/list` for a child.
 
+- A turn of an automation can get one more server, `run` (automations spec 5.7). The driver sets it on the live query with `setMcpServers` before the message goes out. A hook approves its tools, and not `allowedTools`: that list is fixed at the start of the process, and a server of the owner can have the name `run`.
+
 **Codex and ACP (the drivers spec).** The same URL and token, in the form of each provider:
 
 - Codex: `mcp_servers.tiller_thread`, `mcp_servers.tiller_pr`, `mcp_servers.tiller_chat` and, with a hub, `mcp_servers.tiller_automations`, each with `url`, `http_headers = { Authorization = "Bearer …" }` and `tool_timeout_sec = 3900`, in the `config` map of each `thread/start` and each `thread/resume`. Never on the command line of `codex` (no `-c` flags), so rule 3 holds. T3 Code does this (section 2.4). The prefix keeps each name apart from a server of the owner's own Codex config, which Codex would merge it into, as T3 Code names its server `t3-code`. The map of the driver takes the prefix off, so a call reads as `mcp__thread__start` in the events.
@@ -509,7 +511,7 @@ The other build of the Mac app works on the thread panel, the sidebar, the quest
 - A worktree for a child thread, and the changes of a worktree with the commits to push: the runner, with the isolation gap of thread screens 5.14.
 - The pull requests of host threads, and a watch that runs while the Mac sleeps: the hub copy spec. The GitHub App of the host can serve the copy then.
 - A read of a thread on another runner or on the hub: the hub copy spec.
-- Review comments, a review by the agent, and a reply to a review: later work. T3 Code has `pull_request_review` and `pull_request_respond`.
+- Review comments and a reply to a review: [review comments in the pull request tools](../pr-review-tools/spec.md). A review by the agent: later work. T3 Code has `pull_request_review`.
 - Code hosts other than GitHub (decision 0013, decision 2).
 - The full-screen review of changes: a spec of its own.
 - A new thread from a thread that the owner starts from the panel. `thread.create` takes `parent` from the app (section 5.8), and the screens can add the button later.

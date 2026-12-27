@@ -1,7 +1,7 @@
 // The run tracker (automations spec 5.4 and 5.11). The hub copies the thread
 // of each run, so the service reads there what a run did: when it started,
-// what it asks the owner, and how its turn ended. No frame of the line tells
-// it.
+// what it asks the owner, how its turn ended, and which note it left for the
+// next run (spec 5.8). No frame of the line tells it.
 //
 // After each write of the copy or of the mailbox, the bus names the thread.
 // One check of a thread runs at a time, as in the push of runner threads
@@ -10,9 +10,15 @@
 // run. So a write that the tracker missed never leaves a run open for good.
 
 import {
+  AUTOMATION_NOTE_MAX_BYTES,
+  type AutomationNoteEvent,
+  EMPTY_QUIET_FOLD,
   type Entry,
+  foldQuiet,
   foldTurn,
+  quietReason,
   type Refusal,
+  RESUMED_SUBTYPE,
   type ResultEvent,
   type ThreadState,
   type ThreadSummary,
@@ -27,6 +33,7 @@ import {
   endAskJobIn,
 } from "../db/automation-jobs"
 import {
+  columnText,
   detailOf,
   endRunIn,
   failRunIn,
@@ -42,6 +49,7 @@ import {
   type HeldRunCommand,
   type RunEnd,
 } from "../db/automation-runs"
+import { setAutomationNoteIn } from "../db/automations"
 import {
   readCommandMessage,
   readCopyRow,
@@ -70,9 +78,6 @@ const MESSAGE_WAIT_MS = 60_000
 
 // How long a stop waits for the checks that run.
 const STOP_WAIT_MS = 1_000
-
-/** The cut turn goes on in a next turn (`RESTART_SUBTYPE` of the runner). */
-const RESUMED = "runner_restart_resume"
 
 const FAILURE = {
   neverStarted: {
@@ -126,8 +131,13 @@ export async function trackRunIn(
 
   // What the run asked the owner, once its turn is known.
   let asks: RunAsks = { open: null, waitedMs: null }
+  let note: RunNote | null = null
   let removed = false
   const ended = async (): Promise<Tracked> => {
+    // Only here: a run ends once, and before its automation starts the next
+    // one. So a second copy of its entries stores nothing, and the note of an
+    // older run never goes over a newer one.
+    if (note !== null) await setAutomationNoteIn(tx, row.automationId, note)
     if (row.outcome === "waits") await endAskJobIn(tx, id)
     // The runner can refuse the unarchive and take the message.
     if (await removeCommandsIn(tx, id)) removed = true
@@ -171,6 +181,7 @@ export async function trackRunIn(
   if (message !== null) {
     const turns = await readTurns(tx, thread, message.turn)
     asks = asksOf(turns.entries)
+    note = noteOf(turns.entries, row.automationId, now)
     if (turns.end !== null) {
       // The runner closes each ask before it ends the turn.
       const { waitedMs } = asks
@@ -294,7 +305,36 @@ function sendsNoMessage(
   return (heardAt?.getTime() ?? 0) - since >= MESSAGE_WAIT_MS
 }
 
-type TurnEnd = Pick<RunEnd, "failed" | "detail">
+type RunNote = { text: string; at: Date }
+
+/**
+ * The last note that a run left, or null. A run that failed keeps its note
+ * too: the note says how far the work came.
+ */
+function noteOf(
+  entries: readonly Entry[],
+  automation: string,
+  now: Date,
+): RunNote | null {
+  const last = entries.findLast(
+    ({ event }) =>
+      event.type === "automation.note" &&
+      (event as AutomationNoteEvent).automation === automation,
+  )
+  if (last === undefined) return null
+  // The text column refuses U+0000, and a throw here would keep the run open
+  // for ever.
+  const text = columnText(String((last.event as AutomationNoteEvent).text))
+  // The tool of the runner refuses both. A cut note would read as a whole one.
+  if (text.trim() === "") return null
+  if (Buffer.byteLength(text) > AUTOMATION_NOTE_MAX_BYTES) return null
+  // The clock of the Mac can be ahead. The start of the run is no lower limit:
+  // a Mac that was away tells of it late, and a note from before a clear of
+  // the owner would then count as a new one.
+  return { text, at: new Date(Math.min(last.at, now.getTime())) }
+}
+
+type TurnEnd = Pick<RunEnd, "failed" | "detail" | "quiet">
 
 /**
  * The entries of the turns of a run, from its first one, and how its work
@@ -316,13 +356,18 @@ async function readTurns(
       return { entries: all, end: null }
     }
     const result = last.event as ResultEvent
-    if (facts.subtype === RESUMED) {
+    if (facts.subtype === RESUMED_SUBTYPE) {
       const next = await readResumedTurn(tx, thread, last.seq)
       if (next === null) return { entries: all, end: null }
       turn = next
       continue
     }
-    return { entries: all, end: endOf(facts, result) }
+    const reason = quietReason(all.reduce(foldQuiet, EMPTY_QUIET_FOLD))
+    const end: TurnEnd =
+      reason === null
+        ? endOf(facts, result)
+        : { failed: null, quiet: true, detail: reason }
+    return { entries: all, end }
   }
 }
 

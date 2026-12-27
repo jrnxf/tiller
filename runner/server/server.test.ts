@@ -1469,7 +1469,7 @@ describe("the terminals of a thread", () => {
     const registry = makeTokenRegistry()
     const tools = startToolServer({
       registry,
-      tools: { thread: [], pr: [], chat: [], automations: [] },
+      tools: { thread: [], pr: [], chat: [], automations: [], run: [] },
       log: () => {},
     })
     cleanups.push(() => tools.stop())

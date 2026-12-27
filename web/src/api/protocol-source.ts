@@ -177,7 +177,7 @@ async function runnerHolds(
  * The base URL of the hub source, or null in a shell with no pairing. The
  * same base as the hub source of the thread list (`./thread-sources.ts`).
  */
-async function hubBase(): Promise<string | null> {
+export async function hubBase(): Promise<string | null> {
   if (shell === undefined) return window.location.origin
   const hub = await shell.getHub().catch(() => undefined)
   return hub?.state === "paired" ? `${APP_ORIGIN}${HUB_BRIDGE_PATH}` : null

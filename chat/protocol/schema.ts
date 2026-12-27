@@ -946,6 +946,7 @@ export const automationFromSchema = z.looseObject({
   automation: z.uuid(),
   name: z.string(),
   run: z.uuid(),
+  quiet: z.boolean().optional(),
 })
 
 const KNOWN_FROM_KINDS: ReadonlySet<string> = new Set([
@@ -1402,6 +1403,96 @@ export const automationLinkEventSchema = z.looseObject({
 })
 export type AutomationLinkEvent = z.infer<typeof automationLinkEventSchema>
 
+/**
+ * The most bytes of the note of an automation (automations spec 5.8), as
+ * UTF-8. Each run reads it whole in its first message.
+ */
+export const AUTOMATION_NOTE_MAX_BYTES = 4096
+
+/**
+ * The agent of a run left a note for the next run of the same automation
+ * (automations spec 5.8). The runner writes it in the turn of the call, while
+ * that turn runs. A turn can hold more than one, and the last one counts.
+ * The run tracker of the hub stores it when the run ends.
+ */
+export const automationNoteEventSchema = z.looseObject({
+  type: z.literal("automation.note"),
+  /** The id of the automation. */
+  automation: z.string(),
+  /** Words of an agent, not of the owner. */
+  text: z.string(),
+})
+export type AutomationNoteEvent = z.infer<typeof automationNoteEventSchema>
+
+/** The most fields of one secret card (secret prompt spec 5.2). */
+export const SECRET_FIELDS_MAX = 8
+
+/**
+ * One field of a secret card: one value that the owner types into one
+ * single-line input (secret prompt spec 5.3).
+ */
+export const secretFieldSchema = z.looseObject({
+  /** The key of the value in the answer, and the name of its file. */
+  name: z.string(),
+  label: z.string(),
+  placeholder: z.string().optional(),
+  /** False shows what the owner types. */
+  secret: z.boolean(),
+  /** True lets the owner leave the field empty. */
+  optional: z.boolean(),
+})
+export type SecretField = z.infer<typeof secretFieldSchema>
+
+/**
+ * A tool asks the owner for a secret in a private card (secret prompt spec
+ * 5.3). The event holds what is asked and why, and the public key of this
+ * one request. It never holds a value: the answer comes sealed to the key.
+ */
+export const secretRequestEventSchema = z.looseObject({
+  type: z.literal("secret.request"),
+  id: z.string(),
+  step: z.number().nullable(),
+  toolUseId: z.string(),
+  label: z.string(),
+  reason: z.string(),
+  url: z.string().optional(),
+  fields: z.array(secretFieldSchema).min(1).max(SECRET_FIELDS_MAX),
+  /** The public key of this one request, base64url. Not a secret. */
+  key: z.string(),
+  state: z.literal("pending"),
+})
+export type SecretRequestEvent = z.infer<typeof secretRequestEventSchema>
+
+/**
+ * Closes a secret card. It holds the names of the fields that got a value,
+ * never a value. `cancelled` covers the end of the turn, the time limit and
+ * a restart of the runner.
+ */
+export const secretUpdateEventSchema = z.looseObject({
+  type: z.literal("secret.update"),
+  id: z.string(),
+  state: z.enum(["given", "declined", "cancelled"]),
+  /** The names of the fields that got a value. Empty unless `given`. */
+  given: z.array(z.string()),
+})
+export type SecretUpdateEvent = z.infer<typeof secretUpdateEventSchema>
+
+/** The most characters of the reason of a quiet run. */
+export const QUIET_REASON_MAX = 200
+
+/**
+ * The agent of an automation called `quiet`: it has nothing to report
+ * (automations spec 5.7). The runner writes it in the turn of the call. The
+ * run is quiet only when it also ends well and asks nothing (`foldQuiet`).
+ */
+export const automationQuietEventSchema = z.looseObject({
+  type: z.literal("automation.quiet"),
+  /** The id of the automation. */
+  automation: z.string(),
+  reason: z.string(),
+})
+export type AutomationQuietEvent = z.infer<typeof automationQuietEventSchema>
+
 export type ThreadEvent =
   | ThreadStartEvent
   | ThreadUpdateEvent
@@ -1412,6 +1503,10 @@ export type ThreadEvent =
   | TasksEndedEvent
   | ReminderEvent
   | AutomationLinkEvent
+  | AutomationNoteEvent
+  | SecretRequestEvent
+  | SecretUpdateEvent
+  | AutomationQuietEvent
 
 // --- The run stream (stream.ts) ---------------------------------------------
 
@@ -1528,6 +1623,10 @@ const knownEventSchemas = new Map<string, z.ZodType>([
   ["tasks.ended", tasksEndedEventSchema],
   ["reminder", reminderEventSchema],
   ["automation.link", automationLinkEventSchema],
+  ["automation.note", automationNoteEventSchema],
+  ["secret.request", secretRequestEventSchema],
+  ["secret.update", secretUpdateEventSchema],
+  ["automation.quiet", automationQuietEventSchema],
 ])
 
 const typedSchema = z.looseObject({ type: z.string() })

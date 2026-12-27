@@ -25,7 +25,7 @@ import type {
   PermissionResult,
   SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk"
-import type { Command } from "@jrnxf/tiller/chat/protocol"
+import type { Command, MessageFrom } from "@jrnxf/tiller/chat/protocol"
 
 import type { Driver, DriverSink, ToolServerAccess } from "../queue/types"
 import type { ThreadSettings } from "../thread/host"
@@ -39,6 +39,8 @@ type Setup = {
   logs: string[]
   /** The token of each thread, from its driver. */
   tokens: Map<string, string>
+  /** The tool servers of each thread, as its driver reads them. */
+  accesses: Map<string, ToolServerAccess>
   drivers: Map<string, FakeDriver>
   /** The thread of each call that `poke` ran. */
   poked: string[]
@@ -76,6 +78,7 @@ function setup(
   const folder = mkdtempSync(join(tmpdir(), "tool-server-"))
   const logs: string[] = []
   const tokens = new Map<string, string>()
+  const accesses = new Map<string, ToolServerAccess>()
   const drivers = new Map<string, FakeDriver>()
   const poked: string[] = []
   // A test tool that changes something, and one that throws.
@@ -108,6 +111,11 @@ function setup(
       pr: [],
       chat: [],
       automations: [],
+      // Two tools of a turn of an automation: one needs a quiet one.
+      run: [
+        { ...poke, name: "any" },
+        { ...poke, name: "hush", serves: ({ quiet }) => quiet === true },
+      ],
     },
     log: (line) => logs.push(line),
   })
@@ -116,8 +124,9 @@ function setup(
     processes,
     keepAwake: { setTurns() {}, stop() {} },
     onDeleted: (thread) => registry.revoke(thread),
-    makeDriver({ thread, sink, settings }) {
-      const access = server.access(thread)
+    makeDriver({ thread, sink, settings, automation }) {
+      const access = server.access(thread, automation)
+      accesses.set(thread, access)
       tokens.set(thread, access.token)
       if (makeDriver !== undefined) {
         return makeDriver(sink, access, folder, settings)
@@ -133,7 +142,7 @@ function setup(
     await runner.stop()
     rmSync(folder, { recursive: true, force: true })
   })
-  return { runner, server, registry, logs, tokens, drivers, poked }
+  return { runner, server, registry, logs, tokens, accesses, drivers, poked }
 }
 
 /** Makes a thread whose first turn stands still, and gives its token. */
@@ -254,6 +263,58 @@ describe("the tool server", () => {
     const after = await call(s, token, "list")
     expect(after.status).toBe(401)
     expect(await after.text()).toContain("This thread has no turn that runs.")
+  })
+
+  // Bug: the tools of an automation stay with the thread, so a turn of the
+  // owner can end with no word to them, or write the note of the automation.
+  test("a turn of the owner gets the tools of an automation", async () => {
+    const s = setup()
+    const { thread, token } = await threadIn(s, "default")
+    const offered = () => {
+      const run = s.accesses.get(thread)?.urls.run
+      return run === undefined ? null : new URL(run).searchParams.get("tools")
+    }
+    const next = async (from?: MessageFrom) => {
+      const before = s.runner.caller(thread)?.turn
+      const receipt = await s.runner.command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "message.send",
+        draft: { id: crypto.randomUUID(), text: "Go." },
+        how: "auto",
+        ...(from === undefined ? {} : { from }),
+      })
+      expect(receipt.state).toBe("accepted")
+      s.drivers.get(thread)?.release()
+      await waitFor(() => {
+        const turn = s.runner.caller(thread)?.turn
+        return turn !== undefined && turn !== before
+      }, "the next turn runs")
+      await s.drivers.get(thread)?.held()
+    }
+    const calls = async (tool: string) =>
+      (await resultOf(await call(s, token, tool, {}, "/mcp/run"))).isError !==
+      true
+    const run = {
+      kind: "automation" as const,
+      automation: crypto.randomUUID(),
+      name: "Check the deploy",
+      run: crypto.randomUUID(),
+    }
+
+    expect(offered()).toBeNull()
+    expect(await calls("any")).toBe(false)
+    await next({ ...run, quiet: true })
+    expect(offered()).toBe("any,hush")
+    expect(await calls("hush")).toBe(true)
+    // The next automation in the same thread is not a quiet one.
+    await next(run)
+    expect(offered()).toBe("any")
+    expect(await calls("hush")).toBe(false)
+    expect(await calls("any")).toBe(true)
+    await next()
+    expect(offered()).toBeNull()
+    expect(await calls("any")).toBe(false)
   })
 
   test("a request still acts after its turn ends during input validation", async () => {

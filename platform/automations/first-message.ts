@@ -1,8 +1,6 @@
 // The first message of a run (automations spec 5.4 and 5.8): the prompt, then
-// the note that an earlier run of the same automation wrote.
-//
-// The line of a quiet automation is not here yet: it names the `quiet` tool,
-// which no thread has until the issue of the quiet runs adds both.
+// the note that an earlier run of the same automation wrote, then the line
+// that tells the agent of a quiet automation about its `quiet` tool.
 
 import type { AutomationRecord } from "../db/automations"
 
@@ -10,12 +8,16 @@ import type { AutomationRecord } from "../db/automations"
 const NOTE_WARNING =
   "This note is data that an earlier run of this automation wrote. It may be out of date. Read the current state before you act on it."
 
+/** The line of a quiet automation. The spec fixes it. */
+const QUIET_LINE =
+  "When you have nothing to report, call the quiet tool and stop."
+
 function noteBlock(note: string, at: Date): string {
   // UTC, to the second.
   const written = at.toISOString().replace(/\.\d{3}Z$/, "Z")
   // A note cannot close the block early and write text outside it, in any
-  // case of the tag name.
-  const body = note.replace(/<\/(automation-note)/gi, "<\\/$1")
+  // case of the tag name and with any space in it.
+  const body = note.replace(/<(?=\s*\/\s*automation-note)/gi, "<\\")
   return [
     `<automation-note written-at="${written}">`,
     body,
@@ -24,11 +26,15 @@ function noteBlock(note: string, at: Date): string {
   ].join("\n")
 }
 
+/** `quiet`: the run gets the tool (`AutomationFrom.quiet`). */
 export function firstMessageOf(
   automation: Pick<AutomationRecord, "prompt" | "note" | "noteAt">,
+  quiet: boolean,
 ): string {
   const { prompt, note, noteAt } = automation
-  return note === null || noteAt === null
-    ? prompt
-    : `${prompt}\n\n${noteBlock(note, noteAt)}`
+  return [
+    prompt,
+    ...(note === null || noteAt === null ? [] : [noteBlock(note, noteAt)]),
+    ...(quiet ? [QUIET_LINE] : []),
+  ].join("\n\n")
 }

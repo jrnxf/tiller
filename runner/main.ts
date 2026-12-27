@@ -63,6 +63,7 @@ import { openRunnerLog, type RunnerLog } from "./launchd/log"
 import { defaultDataFolder, defaultLogFolder } from "./launchd/paths"
 import { readShellPath } from "./launchd/shell-path"
 import { admitStart } from "./launchd/starts"
+import { redactedSink } from "./mcp/redact"
 import { makeTokenRegistry } from "./mcp/registry"
 import { startToolServer, type ToolServer } from "./mcp/server"
 import { claudeProvider } from "./providers"
@@ -80,8 +81,10 @@ import {
   writeRunFile,
   writeServed,
 } from "./remote/start"
+import { makeSecretValues } from "./secrets/values"
 import { guardFolder, startServer, type RunnerServer } from "./server/server"
 import { threadTools, toolInstructions } from "./tools"
+import { TOOL_SERVERS } from "./tools/tool"
 import { runnerVersion } from "./version"
 
 /** The build of the binary, set by `scripts/build-runner.ts`. */
@@ -157,6 +160,15 @@ const fakeStepSchema = z.discriminatedUnion("kind", [
     request: approvalEventSchema.omit({ type: true, id: true, state: true }),
   }),
   z.object({ kind: z.literal("hold") }),
+  // A call of a thread tool with the token of the thread (secret prompt
+  // issue 01), so a test of the app or the hub can open a secret card.
+  z.object({
+    kind: z.literal("tool"),
+    server: z.enum(TOOL_SERVERS),
+    name: z.string(),
+    input: z.record(z.string(), z.unknown()),
+    toolUseId: z.string(),
+  }),
 ])
 
 const fakeTurnSchema = z.object({
@@ -255,11 +267,15 @@ async function makeDriver(
     trusted,
     agents,
     insideOtherThread,
+    automation,
   }) => {
     if (script !== null && (provider === "fake" || provider === "claude")) {
       // The fake of a script starts no task turn: a task plays the start.
+      // Its events go through the redact sink, as those of a real driver.
+      const threadTools = tools.access(thread)
       return makeFakeDriver({
-        sink,
+        sink: redactedSink(sink, threadTools),
+        threadTools,
         script: ({ kind }) => script[kind === "resume" ? "resume" : "start"],
       })
     }
@@ -280,7 +296,7 @@ async function makeDriver(
         models: codexModels,
         // A new driver of the thread gets a new token (tools for threads
         // spec, section 5.3).
-        threadTools: tools.access(thread),
+        threadTools: tools.access(thread, automation),
         // A thread with no folder, or in the folder of another thread, gets
         // no Codex trust for its folder (runner issue 33).
         inside: () => place.folder === undefined || insideOtherThread(),
@@ -298,8 +314,9 @@ async function makeDriver(
       settings,
       records,
       trusted,
+      automation,
       agents,
-      threadTools: () => tools.access(thread),
+      threadTools: () => tools.access(thread, automation),
       bridge: bridgeCommand(),
       // A thread with no folder runs in a folder of its own, as a Claude
       // thread does, not in the home folder above the data folder (issue 24).
@@ -344,7 +361,7 @@ async function makeDriver(
       realDataFolder: folder,
       // A new driver of the thread gets a new token, and the old one stops
       // (tools for threads spec, section 5.3).
-      threadTools: tools.access(thread),
+      threadTools: tools.access(thread, automation),
       ...(cli === null ? {} : { pathToClaudeCodeExecutable: cli.path }),
       beforeQuery: async () => {
         makeHome()
@@ -457,8 +474,12 @@ async function main() {
   // resume a cut turn at once, and its driver needs the URL. Until `bind`,
   // each token gets 401.
   const registry = makeTokenRegistry()
+  // The live secret values: the core holds them, and the redact of each
+  // thread marks them (secret prompt spec 5.7).
+  const secrets = makeSecretValues()
   const tools = startToolServer({
     registry,
+    secrets,
     tools: threadTools,
     instructions: toolInstructions,
     paired: () => hubIsPaired(join(folder, HUB_FILE)),
@@ -473,6 +494,7 @@ async function main() {
   let line: HubLine | null = null
   const core: Runner = startRunner({
     folder,
+    secrets,
     makeDriver: driver,
     // The host checks the effort of a new Codex thread against the models
     // of the probe, which may still run at the start of the runner.

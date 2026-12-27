@@ -30,12 +30,15 @@ const seq = z.number().int().nonnegative()
  * The features that a runner can name in its `hello`. `turn.setup`: the
  * fields `session` and `options` of `message.send`. `reminder.post`: the
  * command of that name. `automation.draft`: the frames `draft.ask` and
- * `draft.cancel`.
+ * `draft.cancel`. `secret.answer`: the command of that name (secret prompt
+ * spec 5.3).
  */
 export const RUNNER_FEATURES = {
   turnSetup: "turn.setup",
   reminderPost: "reminder.post",
   automationDraft: "automation.draft",
+  secretAnswer: "secret.answer",
+  automationQuiet: "automation.quiet",
 } as const
 
 /**
@@ -47,9 +50,14 @@ export const RUNNER_FEATURES = {
 export function unknownCommandsOf(
   features: readonly string[] | undefined,
 ): CommandType[] {
-  return features?.includes(RUNNER_FEATURES.reminderPost) === true
-    ? []
-    : ["reminder.post"]
+  const unknown: CommandType[] = []
+  if (features?.includes(RUNNER_FEATURES.reminderPost) !== true) {
+    unknown.push("reminder.post")
+  }
+  if (features?.includes(RUNNER_FEATURES.secretAnswer) !== true) {
+    unknown.push("secret.answer")
+  }
+  return unknown
 }
 
 /** The first frame of the runner on a line. */

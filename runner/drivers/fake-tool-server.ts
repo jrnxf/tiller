@@ -21,7 +21,7 @@ export function startFakeToolServer() {
   const lines: string[] = []
   const server = startToolServer({
     registry,
-    tools: { thread: [whoami], pr: [], chat: [], automations: [] },
+    tools: { thread: [whoami], pr: [], chat: [], automations: [], run: [] },
     log: (line) => lines.push(line),
   })
   // The tool reads only the caller, so the rest of the runner stays out.
@@ -33,10 +33,35 @@ export function startFakeToolServer() {
       mode: "auto",
       modes: null,
       parent: null,
+      asked: null,
+      automation: null,
     }),
   } as unknown as ToolServerRunner
   server.bind(runner)
   return { server, registry, lines }
+}
+
+/** A tool server whose `run` server comes and goes with the turns. */
+export function turnTools() {
+  let run: string | undefined
+  return {
+    /** The tools of the next turn, or null for a turn of the owner. */
+    set(tools: string | null) {
+      run =
+        tools === null ? undefined : `http://127.0.0.1:9/mcp/run?tools=${tools}`
+    },
+    access: {
+      urls: {
+        thread: "http://127.0.0.1:9/mcp/thread",
+        pr: "http://127.0.0.1:9/mcp/pr",
+        chat: "http://127.0.0.1:9/mcp/chat",
+        get run() {
+          return run
+        },
+      },
+      token: "token",
+    },
+  }
 }
 
 /** The thread that a `whoami` answer of `tool-calls.jsonl` names. */

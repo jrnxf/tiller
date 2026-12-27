@@ -1,8 +1,9 @@
 // The tool server of the runner (tools for threads spec, section 5.2). One
 // `Bun.serve` on 127.0.0.1 at a port that the system picks, with one MCP path
 // for each name of `TOOL_SERVERS`: `/mcp/thread`, `/mcp/pr`, `/mcp/chat`
-// (runner spec 5.10) and `/mcp/automations` (automations spec 5.12), which
-// needs a hub. Each request carries the bearer token of one thread, so the
+// (runner spec 5.10), `/mcp/automations` (automations spec 5.12), which
+// needs a hub, and `/mcp/run` (automations spec 5.7), whose tools only a turn
+// of an automation gets. Each request carries the bearer token of one thread, so the
 // server keeps no MCP session: each request gets a new
 // MCP server and a new stateless transport, as the MCP SDK 1.32.2 asks ("a
 // stateless transport cannot be reused across requests").
@@ -30,7 +31,10 @@ import {
   type ToolServerName,
 } from "../tools/tool"
 
+import type { AutomationFrom } from "@jrnxf/tiller/chat/protocol"
+
 import type { ToolServerAccess } from "../queue/types"
+import type { SecretValues } from "../secrets/values"
 import type { TokenRegistry } from "./registry"
 
 /** The runner core as the tool server reads it. */
@@ -51,6 +55,11 @@ export type ToolServerOptions = {
   log?: (line: string) => void
   /** The port. 0, the default, lets the system pick a free one. */
   port?: number
+  /**
+   * The live secret values (secret prompt spec 5.7). The redact of the
+   * access of a thread marks each whole live value of that thread.
+   */
+  secrets?: SecretValues
 }
 
 export type ToolServer = {
@@ -63,8 +72,15 @@ export type ToolServer = {
    * token gets 401.
    */
   bind(runner: ToolServerRunner): void
-  /** A new token of the thread with the URL of each path. */
-  access(thread: string): ToolServerAccess
+  /**
+   * A new token of the thread with the URL of each path. `automation` gives
+   * the automation of the turn that runs or starts now. Left out: no turn of
+   * the thread has one.
+   */
+  access(
+    thread: string,
+    automation?: () => AutomationFrom | null,
+  ): ToolServerAccess
   /** Stops the server, ends its open requests, and stops each token. */
   stop(): Promise<void>
 }
@@ -120,12 +136,20 @@ function firstLine(error: unknown): string {
 }
 
 export function startToolServer(options: ToolServerOptions): ToolServer {
-  const { registry } = options
+  const { registry, secrets } = options
   const paired = options.paired ?? (() => false)
   const write = options.log ?? ((line: string) => console.log(line))
   const log = (line: string) => write(registry.redact(line))
   let runner: ToolServerRunner | null = null
   let host = ""
+
+  /** The tools of the `run` server in a turn of this automation. */
+  function runTools(automation: AutomationFrom | null): readonly ThreadTool[] {
+    if (automation === null) return []
+    return options.tools.run.filter(
+      ({ serves }) => serves?.(automation) ?? true,
+    )
+  }
 
   /** The MCP server of one request, for one caller. */
   function mcpFor(
@@ -144,7 +168,9 @@ export function startToolServer(options: ToolServerOptions): ToolServer {
       },
     )
     // A child thread gets no `thread.start` (spec 5.6, the depth limit).
-    const tools = options.tools[name].filter(
+    const all =
+      name === "run" ? runTools(original.automation) : options.tools[name]
+    const tools = all.filter(
       (tool) => !(tool.parentsOnly === true && original.parent !== null),
     )
     if (tools.length === 0) {
@@ -285,7 +311,7 @@ export function startToolServer(options: ToolServerOptions): ToolServer {
     bind(bound) {
       runner = bound
     },
-    access(thread) {
+    access(thread, automation = () => null) {
       return {
         urls: {
           thread: `${url}/mcp/thread`,
@@ -294,9 +320,23 @@ export function startToolServer(options: ToolServerOptions): ToolServer {
           get automations() {
             return paired() ? `${url}/mcp/automations` : undefined
           },
+          get run() {
+            const names = runTools(automation()).map((tool) => tool.name)
+            return names.length === 0
+              ? undefined
+              : `${url}/mcp/run?tools=${names.join(",")}`
+          },
         },
         token: registry.issue(thread),
-        redact: registry.redact,
+        redact: secrets
+          ? (text: string) => secrets.redact(thread, registry.redact(text))
+          : registry.redact,
+        ...(secrets
+          ? {
+              hold: (text: string) => secrets.hold(thread, text),
+              live: () => secrets.live(thread),
+            }
+          : {}),
       }
     },
     async stop() {

@@ -24,10 +24,13 @@ export function toolRule(server: ToolServerName): string {
 }
 
 const automationRule = toolRule("automations")
-/** The rules that each query with the tool server has. */
-const fixedRules = TOOL_SERVERS.map(toolRule).filter(
-  (rule) => rule !== automationRule,
-)
+/**
+ * The rules that each query with the tool server has. `run` has none: it
+ * comes and goes with the turns, and a hook allows its tools.
+ */
+const fixedRules = TOOL_SERVERS.filter((name) => name !== "run")
+  .map(toolRule)
+  .filter((rule) => rule !== automationRule)
 
 const CODE = "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED"
 const START = "canUseTool will not be invoked for: "

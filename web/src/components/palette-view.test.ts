@@ -79,6 +79,7 @@ describe("palette", () => {
       "full-list",
       "needs-you",
       "/agents",
+      "/board",
       "/",
       "machines",
       "usage",
