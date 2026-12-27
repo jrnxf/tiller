@@ -16,6 +16,9 @@
 import {
   automationDraftRequestSchema,
   type Command,
+  commandsOnChange,
+  type CommandsOnChange,
+  HUB_FEATURES,
   hubFrameSchema,
   type IndexThread,
   LINE_CLOSE,
@@ -295,6 +298,8 @@ type Copy = {
    * the hub, so that only the read of the last one counts as held.
    */
   stateTries: number
+  /** The slash command list that the hub holds from this line. */
+  commands: CommandsOnChange
   /** The seen mark that both sides hold. */
   seen: number
   /** The batch in flight: its files go to the hub after its `ack`. */
@@ -309,6 +314,8 @@ type Connection = {
   paired: PairedFile
   authorization: string
   welcomed: boolean
+  /** The hub takes a `state` with no list for "no change" (`HUB_FEATURES`). */
+  commandsOnChange: boolean
   /** When the line got its `welcome`, or null before it. */
   welcomedAt: number | null
   /** The timer that logs the end of a run of short lines, or null. */
@@ -661,6 +668,7 @@ export function openHubLine(options: HubLineOptions): HubLine {
       paired,
       authorization: `Bearer ${paired.credential}`,
       welcomed: false,
+      commandsOnChange: false,
       welcomedAt: null,
       steady: null,
       watch: null,
@@ -980,7 +988,10 @@ export function openHubLine(options: HubLineOptions): HubLine {
           // the hub holds that one.
           hubStates.delete(each.thread)
           copy.stateTries += 1
-          if (copy.hub !== null) copy.state = ""
+          if (copy.hub !== null) {
+            copy.state = ""
+            copy.commands.forget()
+          }
         } else if (copy.hub === null && copy.state === "") {
           // The first answer of this line: the hub still holds the state
           // that it read on a line of before.
@@ -1306,6 +1317,10 @@ export function openHubLine(options: HubLineOptions): HubLine {
     const go: "go" = next
     void go
     line.welcomed = true
+    const features = field("features")
+    line.commandsOnChange =
+      Array.isArray(features) &&
+      features.includes(HUB_FEATURES.commandsOnChange)
     // The files that wait for a hub go to this one.
     files?.resume()
     // The first frame that counts. Each bad `welcome` returned above.
@@ -1373,10 +1388,13 @@ export function openHubLine(options: HubLineOptions): HubLine {
         summary: json,
         state: "",
         stateTries: 0,
+        commands: commandsOnChange(),
         seen: summary.seenSeq ?? 0,
         sent: null,
       })
     } else {
+      // The hub drops the copy of another log, and its state with it.
+      if (known.log !== head.id) known.commands.forget()
       known.log = head.id
       known.summary = json
       known.waiting++
@@ -1409,7 +1427,8 @@ export function openHubLine(options: HubLineOptions): HubLine {
         type: "state",
         thread,
         seq: summary.seq,
-        state,
+        // An older hub stores the state as it comes, so it gets the list.
+        state: line.commandsOnChange ? copy.commands.next(state) : state,
         ...(summary.stateSince === undefined
           ? {}
           : { since: summary.stateSince }),

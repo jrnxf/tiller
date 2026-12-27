@@ -120,15 +120,3 @@ export function cleanCommands(list: readonly SlashCommand[]): SlashCommand[] {
   }
   return rows
 }
-
-/**
- * Whether two cleaned lists are the same: the same rows in the same order,
- * with the same fields. A row of the cleaner has a fixed key order, so the
- * JSON text compares them whole.
- */
-export function sameCommands(
-  a: readonly SlashCommand[],
-  b: readonly SlashCommand[],
-): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
-}

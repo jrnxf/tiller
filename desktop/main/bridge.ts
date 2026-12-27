@@ -17,6 +17,7 @@
 import {
   BRIDGE_PATH,
   PROTOCOL_VERSION,
+  COMMANDS_HEADER,
   PROTOCOL_VERSION_HEADER,
   RUNNER_DATA_FOLDER,
   RUNNER_SOCKET_FILE,
@@ -546,6 +547,8 @@ const HUB_REQUEST_KEEP: ReadonlySet<string> = new Set([
   "if-none-match",
   "last-event-id",
   PROTOCOL_VERSION_HEADER.toLowerCase(),
+  // Without it the hub sends the slash command list with each state.
+  COMMANDS_HEADER.toLowerCase(),
 ])
 
 /**

@@ -11,7 +11,12 @@
 // streams of the host API. A row in view comes first, then
 // the newest last entry. No DOM: the web layer passes the ids of the rows in
 // view.
-import { PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER } from "../../protocol"
+import {
+  COMMANDS_HEADER,
+  COMMANDS_ON_CHANGE,
+  PROTOCOL_VERSION,
+  PROTOCOL_VERSION_HEADER,
+} from "../../protocol"
 import { seqOf, turnOf } from "../entry-frame"
 import { openCardOf, type OpenCard, type OpenCardEntry } from "../open-card"
 import { sleep } from "../sleep"
@@ -149,6 +154,8 @@ export async function followTail(options: {
         headers: {
           [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION),
           accept: "text/event-stream",
+          // The card needs no slash commands, so the list comes once.
+          [COMMANDS_HEADER]: COMMANDS_ON_CHANGE,
         },
         cache: "no-store",
         signal,
