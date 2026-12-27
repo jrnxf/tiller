@@ -1,6 +1,6 @@
 # Repository marks find their names in the thread copies
 
-Status: built in PR NNNN. Changed from the plan: see "What changed from the plan".
+Status: built in PR 1129. Changed from the plan: see "What changed from the plan".
 
 Wave 2. Spec: [remove the agents in code](../spec.md), section 3, coupling 8.
 
