@@ -16,7 +16,7 @@ import { lockReason, lockWorktree } from "./lock"
 import type { StoredWorktree } from "../store/store"
 
 /** The prefix of a branch that the runner names (spec section 6, item 7). */
-export const BRANCH_PREFIX = "agents/"
+export const BRANCH_PREFIX = "tiller/"
 
 /** The most characters of the slug of a branch name. */
 const SLUG_CHARS = 40

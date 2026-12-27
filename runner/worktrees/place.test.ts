@@ -249,7 +249,7 @@ test("a worktree thread runs its hooks from the branch, not from the main checko
   expect(sdk.calls[0]?.options.cwd).toBe(folder)
   expect(sdk.calls[0]?.options.projectConfigRoot).toBe(main)
   expect(sh(folder, "branch", "--show-current")).toMatch(
-    /^agents\/fix-the-login-[0-9a-f]{4}$/,
+    /^tiller\/fix-the-login-[0-9a-f]{4}$/,
   )
   expect(sh(folder, "rev-parse", "HEAD")).toBe(fetched)
   expect(sh(main, "branch", "--show-current")).toBe("main")
@@ -398,7 +398,7 @@ function message(thread: string, text: string): Command {
 /** The commit of the ref of the snapshot of a thread, or null. */
 function snapshotOf(main: string, thread: string): string | null {
   try {
-    return sh(main, "rev-parse", "--verify", `refs/agents/snapshots/${thread}`)
+    return sh(main, "rev-parse", "--verify", `refs/tiller/snapshots/${thread}`)
   } catch {
     return null
   }

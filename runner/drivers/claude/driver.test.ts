@@ -1416,9 +1416,9 @@ describe("the Claude driver", () => {
     const home = mkdtempSync(join(tmpdir(), "claude-home-"))
     try {
       // `Library` is a link, so the data folder has two spellings.
-      mkdirSync(join(home, "real", "agents"), { recursive: true })
+      mkdirSync(join(home, "real", "tiller"), { recursive: true })
       symlinkSync(join(home, "real"), join(home, "Library"))
-      const dataFolder = join(home, "Library", "agents")
+      const dataFolder = join(home, "Library", "tiller")
       const record = recordingSink()
       const fake = fakeQuery([{ messages: load("text") }])
       const driver = makeClaudeDriver({
@@ -1439,7 +1439,7 @@ describe("the Claude driver", () => {
         permissions: {
           deny: [
             `Edit(/${dataFolder}/**)`,
-            `Edit(/${join(realpathSync(home), "real", "agents")}/**)`,
+            `Edit(/${join(realpathSync(home), "real", "tiller")}/**)`,
             ...denyLaterRun(),
             ...(await readCheckoutDeny(home)),
           ],
@@ -1466,7 +1466,7 @@ describe("the Claude driver", () => {
   // A glob character above the last folder leaves that folder free to move
   // out from under the rule, so the runner refuses to start.
   test("a data folder with a glob character above its last folder is refused", () => {
-    expect(() => denyWrite(join(FAKE_HOME, "d[x]", "agents"))).toThrow(
+    expect(() => denyWrite(join(FAKE_HOME, "d[x]", "tiller"))).toThrow(
       DataFolderRefused,
     )
   })

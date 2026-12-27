@@ -43,7 +43,7 @@
   // frame stays off there.
   try {
     if (
-      window.agentsShell !== undefined ||
+      window.tillerShell !== undefined ||
       localStorage.getItem("tiller:sidebar-hidden") === "true"
     ) {
       root.dataset.boot = "off"

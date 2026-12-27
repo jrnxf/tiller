@@ -18,7 +18,7 @@ const baseURL = process.env.E2E_BASE_URL ?? ""
 test.use({ baseURL })
 
 /** Runs a command of the host against the service. */
-function agents(...args: string[]): string {
+function tiller(...args: string[]): string {
   return execFileSync("bun", ["platform/cli.ts", ...args], {
     encoding: "utf8",
     env: {
@@ -31,7 +31,7 @@ function agents(...args: string[]): string {
 
 /** Makes a device pairing, and returns the link and the code it printed. */
 function pair(): { link: string; code: string } {
-  const output = agents("pair")
+  const output = tiller("pair")
   const link = /(http\S+\/pair#([0-9A-Z]{12}))/.exec(output)
   if (link?.[1] === undefined || link[2] === undefined) {
     throw new Error(`tiller pair printed no link:\n${output}`)
@@ -165,7 +165,7 @@ test("a typed code does not sign in the installed web app", async ({
   await context.close()
 
   // The name of the device, as the access list of the host shows it.
-  expect(agents("devices", "list")).toContain("Home Screen app on iPhone")
+  expect(tiller("devices", "list")).toContain("Home Screen app on iPhone")
 })
 
 // Issue 08, test 1. Score 64: the one place where two devices meet. The

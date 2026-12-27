@@ -20,8 +20,8 @@ import { join } from "node:path"
 import { lastLine, pathBytes, read, readNul, run } from "./git"
 import { readLock, unlockWorktree } from "./lock"
 
-/** The prefix of the ref of a snapshot: `refs/agents/snapshots/<thread>`. */
-export const SNAPSHOT_REFS = "refs/agents/snapshots/"
+/** The prefix of the ref of a snapshot: `refs/tiller/snapshots/<thread>`. */
+export const SNAPSHOT_REFS = "refs/tiller/snapshots/"
 
 /** One untracked file over this size keeps the folder (GitHub blocks it). */
 export const FILE_LIMIT_BYTES = 100 * 1024 * 1024
