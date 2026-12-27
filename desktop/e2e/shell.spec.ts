@@ -110,7 +110,7 @@ test("the renderer can reach Node", async () => {
     require: typeof (globalThis as { require?: unknown }).require,
     process: typeof (globalThis as { process?: unknown }).process,
     shell: Object.keys(
-      (globalThis as unknown as { agentsShell: object }).agentsShell,
+      (globalThis as unknown as { tillerShell: object }).tillerShell,
     ).toSorted(),
   }))
   expect(reach).toEqual({
@@ -209,9 +209,9 @@ test("a link with a file: scheme opens in another app", async () => {
   const opened = await page.evaluate(() =>
     (
       globalThis as unknown as {
-        agentsShell: { openExternal(url: string): Promise<boolean> }
+        tillerShell: { openExternal(url: string): Promise<boolean> }
       }
-    ).agentsShell.openExternal("file:///etc/hosts"),
+    ).tillerShell.openExternal("file:///etc/hosts"),
   )
   expect(opened).toBe(false)
   await logged("refused a link with the scheme file:")

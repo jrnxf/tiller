@@ -398,7 +398,7 @@ export type MenuKeys = Partial<Record<MenuCommand, string>>
 export { LINK_SCHEME } from "../chat/protocol/link-scheme"
 
 /** The name of the preload object on `window`. */
-export const SHELL_GLOBAL = "agentsShell"
+export const SHELL_GLOBAL = "tillerShell"
 
 /** The origin of the web build in the shell. */
 export const APP_ORIGIN = "app://app"

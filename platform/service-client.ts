@@ -47,7 +47,7 @@ export function createClient(origin: string, token?: string): ServiceClient {
   // default port that sends HTML. Each read of an answer checks its shape, so
   // the command names the address and not a JSON parse error. The status
   // stays on the error, so readEvents does not try a 4xx again.
-  function notAgents(response: Response, what: string): ServiceError {
+  function notTiller(response: Response, what: string): ServiceError {
     return new ServiceError(
       `${origin} does not answer as a tiller service (status ${response.status}, ${what}). Name the service with --url or TILLER_URL.`,
       response.status,
@@ -58,7 +58,7 @@ export function createClient(origin: string, token?: string): ServiceClient {
     try {
       return JSON.parse(text) as T
     } catch {
-      throw notAgents(response, "a body that is not JSON")
+      throw notTiller(response, "a body that is not JSON")
     }
   }
   // The service checks the Origin of each request that changes state
@@ -77,7 +77,7 @@ export function createClient(origin: string, token?: string): ServiceClient {
     if (response.ok) return response
     // Each error of the service has the ApiError shape.
     const body = await json<unknown>(response)
-    if (!isApiError(body)) throw notAgents(response, "an error with no message")
+    if (!isApiError(body)) throw notTiller(response, "an error with no message")
     throw new ServiceError(body.error.message, response.status)
   }
   return {
@@ -109,7 +109,7 @@ export function createClient(origin: string, token?: string): ServiceClient {
       const type = response.headers.get("content-type") ?? ""
       if (!type.toLowerCase().startsWith("text/event-stream")) {
         await response.body?.cancel()
-        throw notAgents(response, "not an event stream")
+        throw notTiller(response, "not an event stream")
       }
       return response
     },

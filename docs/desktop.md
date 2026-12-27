@@ -136,7 +136,7 @@ These steps leave your threads and logs in place. To delete them too, run the ne
 rm -rf ~/Library/Application\ Support/tiller ~/Library/Logs/tiller
 ```
 
-The app keeps its own settings in the same folder as the runner data. On a Mac with the default case-insensitive disk, `Agents` and `agents` name one folder.
+The app keeps its own settings in the same folder as the runner data.
 
 ## Check the app without a window
 

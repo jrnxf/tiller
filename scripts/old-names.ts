@@ -54,6 +54,11 @@ export const OLD_NAME = new RegExp(
     String.raw`__Host-agents_session`,
     String.raw`/srv/agents\b|\bagents\.(env|service)\b|backups/agents\b`,
     String.raw`(?<![\w-])(createuser|createdb|User=|Group=|--owner|-[uog]|--[ug]id=|--role=|--dbname=|enable-linger|systemctl (start|stop|restart|enable|disable|status)( --now)?) ?agents\b`,
+    // The last names: the branch and the snapshot ref of a worktree, and the
+    // objects that the desktop app puts on the global scope.
+    String.raw`refs/agents/snapshots`,
+    String.raw`BRANCH_PREFIX\s*=\s*"agents/"|(?<![\w./-])agents/<slug>|\x60agents/\x60 prefix`,
+    String.raw`\bagents(Shell|MenuBar)\b`,
   ].join("|"),
 )
 

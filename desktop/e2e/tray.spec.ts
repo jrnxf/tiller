@@ -6,7 +6,7 @@
 // the item and back to a thread route through `onGo`.
 //
 // A hidden check keeps the item in memory, so no icon shows in the menu bar
-// of the Mac. The main process gives it on `globalThis.agentsMenuBar`.
+// of the Mac. The main process gives it on `globalThis.tillerMenuBar`.
 
 import { type ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 import {
@@ -47,8 +47,8 @@ type MenuBarNow = { item: Electron.Tray; menu: Electron.Menu } | null
 function item(): Promise<{ title: string; labels: string[] } | null> {
   return app.evaluate(() => {
     const now = (
-      globalThis as unknown as { agentsMenuBar: () => MenuBarNow }
-    ).agentsMenuBar()
+      globalThis as unknown as { tillerMenuBar: () => MenuBarNow }
+    ).tillerMenuBar()
     if (now === null) return null
     return {
       title: now.item.getTitle(),
@@ -97,8 +97,8 @@ test("Menu bar in Settings shows the item with the count, and a thread of its me
 
   await app.evaluate(() => {
     const now = (
-      globalThis as unknown as { agentsMenuBar: () => MenuBarNow }
-    ).agentsMenuBar()
+      globalThis as unknown as { tillerMenuBar: () => MenuBarNow }
+    ).tillerMenuBar()
     now?.menu.items.find((entry) => entry.label === "Waits 1")?.click()
   })
   await page.waitForURL(`app://app/threads/${threads[1]?.id ?? ""}`)

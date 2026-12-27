@@ -242,7 +242,7 @@ export const electron = {
 
 const app = Object.assign(new Emitter(), {
   isPackaged: false,
-  name: "Agents",
+  name: "tiller",
   whenReady: async () => undefined,
   getAppPath: () => electron.appPath,
   getPath: () => "/data",

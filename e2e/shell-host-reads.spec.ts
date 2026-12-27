@@ -14,7 +14,7 @@ test.use({ baseURL, storageState: sharedState() })
 // (desktop shell issue 09, test 3).
 test("a settings section in the shell reads no host path", async ({ page }) => {
   test.setTimeout(60_000)
-  // The preload of the shell puts `agentsShell` on the window before the
+  // The preload of the shell puts `tillerShell` on the window before the
   // app script runs. This stub answers each call with nothing.
   await page.addInitScript(() => {
     const answers: Record<string, unknown> = {
@@ -33,7 +33,7 @@ test("a settings section in the shell reads no host path", async ({ page }) => {
         },
       },
     )
-    Object.defineProperty(window, "agentsShell", { value: shell })
+    Object.defineProperty(window, "tillerShell", { value: shell })
   })
   // The shell loads the app from inside itself, with no Link header, so the
   // browser preloads no host read either.

@@ -1,7 +1,3 @@
-// The tests of the worktree place and its lifetime (runner issues 13 and
-// 14, runner spec 5.12). Each
-// test runs the core on a real git, in a temp folder, with a bare
-// repository as `origin`, and waits on a state, not on time.
 import { REFUSAL, WORKTREE_FAILED } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, test } from "bun:test"
 import { spawn, spawnSync } from "node:child_process"
@@ -33,6 +29,11 @@ import { makeTokenRegistry } from "../mcp/registry"
 import { startToolServer } from "../mcp/server"
 import { markableTempdir } from "../repositories/markable-temp"
 import { threadTools } from "../tools/index"
+import { planWorktree } from "./place"
+// The tests of the worktree place and its lifetime (runner issues 13 and
+// 14, runner spec 5.12). Each
+// test runs the core on a real git, in a temp folder, with a bare
+// repository as `origin`, and waits on a state, not on time.
 
 import type {
   Command,
@@ -249,7 +250,7 @@ test("a worktree thread runs its hooks from the branch, not from the main checko
   expect(sdk.calls[0]?.options.cwd).toBe(folder)
   expect(sdk.calls[0]?.options.projectConfigRoot).toBe(main)
   expect(sh(folder, "branch", "--show-current")).toMatch(
-    /^agents\/fix-the-login-[0-9a-f]{4}$/,
+    /^tiller\/fix-the-login-[0-9a-f]{4}$/,
   )
   expect(sh(folder, "rev-parse", "HEAD")).toBe(fetched)
   expect(sh(main, "branch", "--show-current")).toBe("main")
@@ -271,6 +272,20 @@ test("a worktree of a repository that the owner never trusted starts", async () 
     reason: { code: REFUSAL.notARepository },
   })
   expect(sh(main, "worktree", "list", "--porcelain")).not.toContain(h.root)
+})
+
+test("a repository with a branch named tiller cannot start a worktree", async () => {
+  const { main } = repository()
+  sh(main, "branch", "tiller")
+  const planned = await planWorktree({
+    folder: main,
+    ask: {},
+    text: "Fix login",
+    root: tempFolder("worktree-root-"),
+  })
+  if ("refusal" in planned) throw new Error(planned.refusal.message)
+  sh(main, "branch", planned.plan.branch)
+  expect(planned.plan.branch).toMatch(/^tiller-fix-login-[0-9a-f]{4}$/)
 })
 
 test("a thread with a worktree changes the files of the main checkout", async () => {
@@ -398,7 +413,7 @@ function message(thread: string, text: string): Command {
 /** The commit of the ref of the snapshot of a thread, or null. */
 function snapshotOf(main: string, thread: string): string | null {
   try {
-    return sh(main, "rev-parse", "--verify", `refs/agents/snapshots/${thread}`)
+    return sh(main, "rev-parse", "--verify", `refs/tiller/snapshots/${thread}`)
   } catch {
     return null
   }

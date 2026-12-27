@@ -16,7 +16,7 @@ import { lockReason, lockWorktree } from "./lock"
 import type { StoredWorktree } from "../store/store"
 
 /** The prefix of a branch that the runner names (spec section 6, item 7). */
-export const BRANCH_PREFIX = "agents/"
+export const BRANCH_PREFIX = "tiller/"
 
 /** The most characters of the slug of a branch name. */
 const SLUG_CHARS = 40
@@ -245,9 +245,15 @@ export async function planWorktree(input: {
     if ("refusal" in from) return from
     base = from.commit
     const slug = branchSlug(input.text)
+    // Git cannot hold a branch `tiller` and a branch `tiller/<slug>`.
+    const appBranch = BRANCH_PREFIX.slice(0, -1)
+    const prefix =
+      (await existingBranch(main, appBranch)) === null
+        ? BRANCH_PREFIX
+        : `${appBranch}-`
     let free: string | null = null
     for (let i = 0; i < NAME_TRIES && free === null; i += 1) {
-      const name = `${BRANCH_PREFIX}${slug}-${hex4()}`
+      const name = `${prefix}${slug}-${hex4()}`
       const taken =
         (await existingBranch(main, name)) !== null ||
         existsSync(join(root, basename(main), folderName(name)))

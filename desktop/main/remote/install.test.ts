@@ -383,7 +383,7 @@ test("remove stops the runner and deletes the binaries, and the store of the hos
   const { home, run, install } = setup({ sum: "good" })
   expect(install().status).toBe(0)
   // The data folder of runner spec 5.2, with the store of the threads.
-  const store = join(home, ".local", "share", "agents", "runner", "store.db")
+  const store = join(home, ".local", "share", "tiller", "runner", "store.db")
   mkdirSync(join(store, ".."), { recursive: true })
   writeFileSync(store, "threads")
   const result = run(REMOVE_SCRIPT)

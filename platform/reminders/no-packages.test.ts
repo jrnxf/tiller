@@ -1,5 +1,5 @@
 // A machine that is not the service host (the owner's laptop, a coding
-// session elsewhere) installs the agents command as a copy of the source with
+// session elsewhere) installs the tiller command as a copy of the source with
 // no node_modules, and names the service with TILLER_URL. The bugs this
 // guards: an npm import in the path of a client command
 // (`tiller reminders`) makes that install fail with "Cannot find package", or

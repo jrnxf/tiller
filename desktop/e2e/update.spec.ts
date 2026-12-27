@@ -20,9 +20,9 @@ test("the foot shows no update row while no update is ready", async () => {
       await page.evaluate(() =>
         (
           window as unknown as {
-            agentsShell: { getUpdate(): Promise<{ state: string }> }
+            tillerShell: { getUpdate(): Promise<{ state: string }> }
           }
-        ).agentsShell.getUpdate(),
+        ).tillerShell.getUpdate(),
       ),
     ).toEqual({ state: "downloading" })
     await expect(page.locator('[data-slot="update-row"]')).toHaveCount(0)
