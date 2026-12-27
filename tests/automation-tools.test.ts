@@ -11,6 +11,7 @@ import {
   isAutomationFrom,
   type MessageFrom,
   PROTOCOL_VERSION,
+  type ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
 import { runMigrations } from "graphile-worker"
@@ -180,7 +181,12 @@ async function startThread(
   {
     timeZone = NEW_YORK,
     mode = "acceptEdits",
-  }: { timeZone?: string | null; mode?: string } = {},
+    place = {},
+  }: {
+    timeZone?: string | null
+    mode?: string
+    place?: ThreadPlace
+  } = {},
 ): Promise<string> {
   const thread = crypto.randomUUID()
   const command: Command = {
@@ -188,7 +194,7 @@ async function startThread(
     thread,
     type: "thread.create",
     runner: s.runner.id,
-    place: {},
+    place,
     provider: "claude",
     model: "claude-haiku-5-5",
     permissionMode: mode,
@@ -306,7 +312,7 @@ test("a sentence in a thread on a UTC machine makes a UTC reminder", async () =>
   await nextTurn(s, thread, { timeZone: NEW_YORK })
   expect((await call(s, thread, "remind", weekdays)).error).toBeNull()
   const [made] = await s.automations()
-  expect(made?.trigger.rule.timeZone).toBe(NEW_YORK)
+  expect(made?.trigger).toMatchObject({ rule: { timeZone: NEW_YORK } })
   expect(hoursInNewYork(made?.next ?? [])).toEqual([9, 9, 9])
   expect(made?.thread).toBe(thread)
 })
@@ -530,6 +536,44 @@ test("a reminder that a stopped turn made has no receipt", async () => {
   await answer
   await waitFor(() => receipts(s, thread).length === 1, "the receipt")
   expect(await s.automations()).toHaveLength(1)
+})
+
+// The bug: "tell me when main goes red" watches nothing, or a repository that
+// the owner did not mean.
+test("an event with no repository watches one that is not of the thread", async () => {
+  const s = await setup()
+  const red = {
+    name: "Main is red",
+    text: "Main is red.",
+    event: "check.failed",
+  }
+  const bare = await startThread(s)
+  expect((await call(s, bare, "remind", red)).error).toContain(
+    "Ask the owner for one, as owner/name.",
+  )
+
+  const thread = await startThread(s, { place: { repository: "Octo/Shop" } })
+  const both = await call(s, thread, "remind", { ...red, cron: "0 9 * * *" })
+  expect(both.error).toContain("Give a time or an event, not both.")
+  expect(await s.automations()).toEqual([])
+  const made = await call(s, thread, "remind", red)
+  expect(made.error).toBeNull()
+  expect((await s.automations())[0]?.trigger).toMatchObject({
+    event: "check.failed",
+    filter: { repository: "octo/shop" },
+  })
+
+  // A change of the event keeps a repository that the owner named.
+  const id = made.value.id
+  const change = (input: Record<string, unknown>) =>
+    call(s, thread, "change", { id, ...input })
+  const event = "issue.opened"
+  await change({ event, filter: { repository: "octo/blog" } })
+  expect((await change({ event: "pull_request.opened" })).error).toBeNull()
+  expect((await s.automations())[0]?.trigger).toMatchObject({
+    event: "pull_request.opened",
+    filter: { repository: "octo/blog" },
+  })
 })
 
 // Bug: the tool cuts a long note and says that it saved it, so the next run

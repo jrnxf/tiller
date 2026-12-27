@@ -5,6 +5,8 @@
 import {
   type Command,
   type Entry,
+  gitHubEventKey,
+  gitHubEventSchema,
   type HubFrame,
   nextBatch,
   PROTOCOL_VERSION,
@@ -18,6 +20,7 @@ import { join } from "node:path"
 import { repairAutomationJobs } from "../db/automation-runs"
 import { changeAutomationSettings } from "../db/automation-settings"
 import {
+  changeAutomation,
   deleteAutomation,
   getAutomation,
   makeAutomation,
@@ -37,6 +40,8 @@ import { createLineServer, LINE_PATH, type LineServer } from "../hub/line"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
 import { handleAutomation, handleAutomationAsk } from "../triggers/automation"
+import { takeEvents } from "./door"
+import { handleAutomationEvents } from "./settle"
 import { startRunTracker, type RunTracker } from "./track"
 import { loadConfig } from "@/platform/config"
 import { loadRegistry } from "@/platform/registry"
@@ -956,4 +961,109 @@ test("a failed run that called quiet shows as quiet", async () => {
   expect(sent.from).not.toHaveProperty("quiet")
   expect(JSON.stringify(sent)).not.toContain("quiet tool")
   old.line.close()
+})
+
+// Bugs: a pull request that opens during a run gets no run, a second run
+// starts while the first waits on the owner, and an event that waits for a day
+// starts a run then. The end of the run wakes the settle through the tracker.
+test("a pull request that opens during a run gets no run, or a second run beside it", async () => {
+  const mac = await setUp()
+  await changeAutomation(db, mac.id, {
+    trigger: {
+      kind: "event",
+      source: "github",
+      event: "pull_request.opened",
+      filter: { repository: "octo/shop" },
+    },
+  })
+  const pushes: string[] = []
+  /** Runs the settle when the queue has a job for it by `now`. */
+  const queue = async (now = new Date()): Promise<boolean> => {
+    const jobs = await db.query(
+      `DELETE FROM graphile_worker._private_jobs AS job
+       WHERE job.key = 'automation-events:' || $1 AND job.run_at <= $2
+       RETURNING job.id`,
+      [mac.id, new Date(now.getTime() + 1_000)],
+    )
+    if (jobs.length === 0) return false
+    await handleAutomationEvents(
+      {
+        db,
+        log: console.error,
+        now: () => now,
+        channel: {
+          name: "test",
+          send: async ({ body }) => void pushes.push(body),
+        },
+        onMailboxChange: (to) => hub.mailbox.kick(to),
+      },
+      { id: mac.id },
+    )
+    return true
+  }
+  const opens = async (number: number) => {
+    const event = {
+      event: "pull_request.opened" as const,
+      at: Date.now(),
+      repository: "octo/shop",
+      number,
+      login: "octocat",
+      link: `https://github.com/octo/shop/pull/${number}`,
+      private: false,
+      writer: true,
+      mine: false,
+    }
+    await takeEvents(
+      { db },
+      {
+        source: "runner",
+        runner: mac.runner,
+        events: [
+          gitHubEventSchema.parse({ ...event, key: gitHubEventKey(event) }),
+        ],
+      },
+    )
+    expect(await queue()).toBe(true)
+  }
+  const rows = () =>
+    db.query<{ id: string; words: string; outcome: string | null }>(
+      `SELECT id, concat_ws(' ', outcome, reason, event_words) AS words, outcome
+       FROM automation_runs WHERE automation_id = $1 ORDER BY due_at`,
+      [mac.id],
+    )
+  const words = async () => (await rows()).map((row) => row.words)
+
+  await opens(1)
+  const [first] = await rows()
+  const create = await mac.take(first?.id ?? "")
+  expect(JSON.stringify(create)).toContain("#1 by octocat https://")
+  await mac.write(create, [{ turn: "t1", event: message(create) }])
+  await opens(2)
+  expect(await words()).toEqual(["#1 opened by octocat"])
+  await mac.write(create, [{ turn: "t1", event: question("q1") }])
+  await mac.ended(first?.id ?? "")
+  await opens(3)
+  expect(await words()).toEqual(["waits #1 opened by octocat"])
+
+  // Nobody answers for half a day. A job wakes the settle with no report.
+  await queue(new Date(Date.now() + 12 * 3_600_000 + 2_000))
+  const missed = "missed waits_on_you 2 events: #2 and #3 opened"
+  expect(await words()).toEqual(["waits #1 opened by octocat", missed])
+  expect(pushes).toEqual([
+    "Missed. 2 events: #2 and #3 opened. The last run waits on you.",
+  ])
+
+  await opens(4)
+  await mac.write(create, [
+    { turn: "t1", event: skipped("q1") },
+    { turn: "t1", event: result() },
+  ])
+  await until(async () => (await rows())[0]?.outcome === "ran", "the run ends")
+  expect(await queue()).toBe(true)
+  expect(await words()).toEqual([
+    "ran #1 opened by octocat",
+    missed,
+    "#4 opened by octocat",
+  ])
+  mac.line.close()
 })

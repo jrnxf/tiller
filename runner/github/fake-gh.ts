@@ -10,11 +10,13 @@
 // body through stdin is in the call too. A GraphQL call through stdin
 // answers the review thread reads and writes from `threads`, `gh run view
 // <id> --json=...` answers from `runs`, and the jobs route from `runJobs`.
+// The read of a repository for its events answers from `repositories`.
 import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 export type FakeGhState = {
-  auth: "signed_in" | "signed_out"
+  /** `offline`: signed in, and each call finds no network. */
+  auth: "signed_in" | "signed_out" | "offline"
   /** The URL printed by a successful gh pr create. */
   createUrl?: string
   /** The merge methods that the repository allows. */
@@ -42,6 +44,21 @@ export type FakeGhState = {
       viewerCanUnresolve?: boolean
     }
   >
+  /**
+   * `owner/name`: the repository node that the read for the events gives.
+   * `refs` holds the node of each branch by its full name, and `errors` is
+   * what GitHub says of the parts that it could not read. A repository
+   * that is not here is one that the sign-in cannot read.
+   */
+  repositories?: Record<
+    string,
+    { refs?: Record<string, unknown>; errors?: unknown[] } & Record<
+      string,
+      unknown
+    >
+  >
+  /** The login of the sign-in. */
+  viewer?: string
   /** The workflow runs by id. */
   runs?: Record<string, { attempt: number; status: string }>
   /** The jobs of each workflow run by id. */
@@ -132,6 +149,53 @@ async function graphqlOfInput(
   const variables = request.variables ?? {}
   const thread = String(variables.thread ?? "")
   const failing = new Set(state.failing ?? [])
+  if (query.includes("query RepositoryEvents(")) {
+    const name = `${String(variables.owner)}/${String(variables.name)}`
+    const found = state.repositories?.[name]
+    const head = {
+      rateLimit: { cost: 1, remaining: 4990 },
+      viewer: { login: state.viewer ?? "octocat" },
+    }
+    if (found === undefined) {
+      const message = `Could not resolve to a Repository with the name '${name}'.`
+      process.stdout.write(
+        JSON.stringify({
+          data: { ...head, repository: null },
+          errors: [{ type: "NOT_FOUND", path: ["repository"], message }],
+        }),
+      )
+      process.stderr.write(`gh: ${message}\n`)
+      return 1
+    }
+    const { refs = {}, errors, ...repository } = found
+    // Only the parts of the query, as GitHub does.
+    for (const part of ["pullRequests", "issues"]) {
+      if (!query.includes(`${part}(`)) {
+        delete repository[part]
+        continue
+      }
+      const list = repository[part] as { nodes?: unknown[]; pageInfo?: object }
+      const size = part === "issues" ? 20 : 50
+      if (!Array.isArray(list?.nodes) || list.nodes.length <= size) continue
+      const start = Number(variables[part] ?? 0)
+      const end = start + size
+      repository[part] = {
+        nodes: list.nodes.slice(start, end),
+        pageInfo: {
+          hasNextPage: list.nodes.length > end,
+          endCursor: String(end),
+        },
+      }
+    }
+    for (const [key, ref] of Object.entries(variables)) {
+      if (/^b\d+$/.test(key)) repository[key] = refs[String(ref)] ?? null
+    }
+    await Bun.write(
+      Bun.stdout,
+      JSON.stringify({ data: { ...head, repository }, errors }),
+    )
+    return errors === undefined ? 0 : 1
+  }
   if (typeof variables.number === "number") {
     const key = `${String(variables.owner)}/${String(variables.name)}#${variables.number}`
     const pullRequest = state.pulls?.[key] ?? null
@@ -223,6 +287,10 @@ async function main(args: string[]): Promise<number> {
   const state = JSON.parse(readFileSync(stateFile, "utf8")) as FakeGhState
   if (args[0] === "auth" && args[1] === "status") {
     if (state.auth === "signed_in") return 0
+    if (state.auth === "offline") {
+      process.stderr.write("The token in keyring is invalid.\n")
+      return 1
+    }
     process.stderr.write(
       "You are not logged into any GitHub hosts. To log in, run: gh auth login\n",
     )
@@ -273,11 +341,17 @@ async function main(args: string[]): Promise<number> {
     }
     return 0
   }
-  if (args[0] !== "api" || args.at(-1) !== "graphql") return 2
+  const endpoint = args[0] === "api" ? args.at(-1) : undefined
+  if (endpoint !== "graphql" && endpoint !== "rate_limit") return 2
+  if (state.auth === "offline") {
+    process.stderr.write("error connecting to api.github.com\n")
+    return 1
+  }
   if (state.auth !== "signed_in") {
     process.stderr.write("gh: To use GitHub CLI, run: gh auth login\n")
     return 4
   }
+  if (endpoint === "rate_limit") return 0
   if (input !== undefined) {
     return await graphqlOfInput(
       state,

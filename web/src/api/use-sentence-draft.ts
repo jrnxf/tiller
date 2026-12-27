@@ -2,6 +2,7 @@
 // the runner or the hub, and the state of the preview.
 import {
   noDraft,
+  withEventRepository,
   type AutomationDraft,
   type AutomationDraftAnswer,
 } from "@jrnxf/tiller/chat/protocol"
@@ -14,6 +15,7 @@ import {
 } from "./automation-draft-view"
 import { ProtocolError } from "./protocol-client"
 import { sourceClient } from "./protocol-source"
+import { ownZone } from "./receipt-view"
 import {
   makeSentenceDraft,
   type SentenceOptions,
@@ -28,15 +30,17 @@ const AWAY_STATUS = new Set([404, 502, 503, 504])
 
 /**
  * Reads a sentence on a runner: through the runner of this Mac, or through
- * the hub for a phone. A source that does not answer counts as away.
+ * the hub for a phone. A source that does not answer counts as away. An event
+ * with no repository in the text takes the one of `place`.
  */
 export async function readSentence(
   source: "runner" | "hub",
   {
     runner,
     provider,
-    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
-  }: Pick<DraftDefaults, "runner" | "provider"> & {
+    place,
+    timeZone = ownZone(),
+  }: Pick<DraftDefaults, "runner" | "provider" | "place"> & {
     /** The zone of a time with no zone in the text. With none, the device's. */
     timeZone?: string
   },
@@ -46,10 +50,11 @@ export async function readSentence(
   try {
     const client = await sourceClient(source)
     if (client === null) return noDraft("away")
-    return await client.automationDraft(
+    const answer = await client.automationDraft(
       { text, timeZone, provider, runner },
       signal,
     )
+    return withEventRepository(answer, place?.repository)
   } catch (error) {
     // `fetch` rejects with a TypeError when nothing answers. The bridge of the
     // desktop app answers in place of a source that is down or late. An older

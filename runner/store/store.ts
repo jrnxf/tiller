@@ -38,6 +38,7 @@ import {
   type ApprovedCommandRows,
 } from "./approved-commands"
 import { attachmentRows, type AttachmentRows } from "./attachments"
+import { eventRows, type EventRows } from "./events"
 import { migrate } from "./migrate"
 import { receiptKey } from "./receipt-key"
 import { run } from "./run"
@@ -447,6 +448,8 @@ export type Store = {
   readonly acpAgents: AcpAgentRows
   /** The approvals of git shell settings (runner spec 5.11). */
   readonly approvedCommands: ApprovedCommandRows
+  /** What the runner remembers of its reads of GitHub (event triggers 5.6). */
+  readonly events: EventRows
   close(): void
 }
 
@@ -1161,6 +1164,7 @@ export function openStore(options: StoreOptions): Store {
     runnerId: () => id,
     attachments: files,
     approvedCommands: approvedCommandRows(orm, now),
+    events: eventRows(orm, now),
     acpAgents: acpAgentRows(orm, {
       receiptKey: key,
       checkpoint: () => {

@@ -367,3 +367,37 @@ export const approvedCommands = sqliteTable("approved_commands", {
    */
   files: text("files").notNull(),
 })
+
+/**
+ * What the runner reads on GitHub for the automations (event triggers spec
+ * 5.6): one row for each repository, event and place, from its first read
+ * on. A row that goes and comes back starts with a first read again.
+ */
+export const eventWatches = sqliteTable(
+  "event_watches",
+  {
+    /** `owner/name` in lowercase. */
+    repository: text("repository").notNull(),
+    event: text("event").notNull(),
+    /**
+     * Where a `check.failed` is looked for: `default`, `pull_requests` or
+     * `branch:<name>`. Empty for each other event.
+     */
+    place: text("place").notNull(),
+    /** The time of the first read, in ms. */
+    firstReadAt: integer("first_read_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.repository, t.event, t.place] })],
+)
+
+/**
+ * The key of each GitHub event that needs no report: the service took it, or
+ * it was there before the first read (event triggers spec 5.6).
+ */
+export const eventSeen = sqliteTable("event_seen", {
+  key: text("key").primaryKey(),
+  /** The repository of the event, `owner/name` in lowercase. */
+  repository: text("repository").notNull(),
+  /** When the runner wrote the key, in ms. */
+  seenAt: integer("seen_at").notNull(),
+})

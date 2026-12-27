@@ -31,7 +31,10 @@ const seq = z.number().int().nonnegative()
  * fields `session` and `options` of `message.send`. `reminder.post`: the
  * command of that name. `automation.draft`: the frames `draft.ask` and
  * `draft.cancel`. `secret.answer`: the command of that name (secret prompt
- * spec 5.3). `thread.home`: the frame `home.ask` (no-folder threads spec 4.3).
+ * spec 5.3). `triggers.github`: the frame `triggers`, and the reads that
+ * follow it. A runner that only takes the frame must not name it, or the owner
+ * hears nothing about an automation that no event starts. `thread.home`: the
+ * frame `home.ask` (no-folder threads spec 4.3).
  */
 export const RUNNER_FEATURES = {
   turnSetup: "turn.setup",
@@ -39,6 +42,7 @@ export const RUNNER_FEATURES = {
   automationDraft: "automation.draft",
   secretAnswer: "secret.answer",
   automationQuiet: "automation.quiet",
+  triggersGithub: "triggers.github",
   threadHome: "thread.home",
 } as const
 
@@ -377,6 +381,19 @@ export const lineDraftCancelSchema = z.looseObject({
 export type LineDraftCancel = z.infer<typeof lineDraftCancelSchema>
 
 /**
+ * What the runner must read on GitHub (event triggers spec 5.13), after each
+ * `welcome` and after each change. Each frame holds the whole list, and an
+ * empty one stops the reads. Only for a runner that names the feature
+ * `triggers.github`. The runner checks the list apart, with
+ * `readGitHubTriggerList`: one bad entry must not cost the others.
+ */
+export const lineTriggersSchema = z.looseObject({
+  type: z.literal("triggers"),
+  github: z.unknown(),
+})
+export type LineTriggers = z.infer<typeof lineTriggersSchema>
+
+/**
  * An app asks for the own folder of a thread with no folder (no-folder
  * threads spec 4.3). Only for a runner that names the feature `thread.home`.
  */
@@ -445,6 +462,7 @@ export const hubFrameSchema = z.discriminatedUnion("type", [
   lineSeenSchema,
   lineDraftAskSchema,
   lineDraftCancelSchema,
+  lineTriggersSchema,
   lineHomeAskSchema,
 ])
 export type HubFrame = z.infer<typeof hubFrameSchema>

@@ -27,6 +27,8 @@ import {
 //    still sees the whole outage. The stop writes one only after this step.
 import { EventEmitter } from "node:events"
 
+import { handleAutomationEvents } from "../automations/settle"
+import { AUTOMATION_EVENTS_TASK } from "../db/automation-jobs"
 import { repairAutomationJobs } from "../db/automation-runs"
 import { createDb, type Db } from "../db/pool"
 import { proposeTask, type ProposeJob } from "../db/ticket-watches"
@@ -272,6 +274,20 @@ export async function startTriggers(
         // A throw makes the queue run the job again later.
         [AUTOMATION_TASK]: async (payload, helpers) => {
           await handleAutomation(
+            {
+              ...options.automations,
+              upSince,
+              db,
+              channel: options.channel,
+              log,
+              lastAttempt: helpers.job.attempts >= helpers.job.max_attempts,
+            },
+            payload,
+          )
+        },
+        // The events of GitHub that wait for a run of their automation.
+        [AUTOMATION_EVENTS_TASK]: async (payload, helpers) => {
+          await handleAutomationEvents(
             {
               ...options.automations,
               upSince,

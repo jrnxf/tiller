@@ -1140,6 +1140,7 @@ export function makeAcpDriver(
         ranks: {},
       }
     },
+    agent: agent.name,
     get models() {
       return [defaultChoice, ...models]
     },

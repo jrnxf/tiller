@@ -5,6 +5,8 @@
 // of the agents in code use the same two (platform/define/triggers.ts).
 import { z } from "zod"
 
+import { eventTriggerSchema } from "./automation-events"
+
 const cronFields: readonly {
   name: string
   min: number
@@ -110,15 +112,17 @@ export const onceRuleSchema = z.looseObject({
 })
 export type OnceRule = z.infer<typeof onceRuleSchema>
 
-/**
- * When an automation fires. The kind leaves room for an event trigger with
- * no change to the record (automations spec 5.17).
- */
+/** A trigger that fires at its due times. */
+export const timeTriggerSchema = z.looseObject({
+  kind: z.literal("time"),
+  rule: z.discriminatedUnion("type", [cronRuleSchema, onceRuleSchema]),
+})
+export type TimeTrigger = z.infer<typeof timeTriggerSchema>
+
+/** When an automation fires: at a time, or on an event of GitHub. */
 export const automationTriggerSchema = z.discriminatedUnion("kind", [
-  z.looseObject({
-    kind: z.literal("time"),
-    rule: z.discriminatedUnion("type", [cronRuleSchema, onceRuleSchema]),
-  }),
+  timeTriggerSchema,
+  eventTriggerSchema,
 ])
 export type AutomationTrigger = z.infer<typeof automationTriggerSchema>
 

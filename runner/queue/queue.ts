@@ -8,6 +8,7 @@ import {
   isWatchFrom,
   type KeptCommand,
   type MessageFrom,
+  type QueuedDraft,
   type Receipt,
   REFUSAL,
   type ResultEvent,
@@ -18,6 +19,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 
 import { agentText, promptTitle, referenceBlock } from "../tools/references"
+import { QUEUE_MAX_BYTES, queueFits } from "./size"
 import { QUEUE_REFUSAL, StartRefused } from "./types"
 
 import type {
@@ -87,6 +89,26 @@ export function setupOf({ session, options }: TurnSetup): TurnSetup {
     ...(session === undefined ? {} : { session }),
     ...(options === undefined ? {} : { options }),
   }
+}
+
+/** A waiting message as the state and the store hold it. */
+function queuedOf(waiting: Waiting): QueuedDraft {
+  const { command, draft, setup, from, at, logSeq } = waiting
+  return {
+    id: command,
+    text: draft.text,
+    at,
+    ...(logSeq === undefined ? {} : { logSeq }),
+    draftId: draft.id,
+    ...partsOf(draft),
+    ...setup,
+    ...(from === undefined ? {} : { from }),
+  }
+}
+
+const queueFull: Refusal = {
+  code: REFUSAL.queueFull,
+  message: `The queue of this thread is full: at most ${QUEUE_MAX_BYTES / 1024 / 1024} MB of messages can wait. Send it again when a waiting message starts, or remove one from the queue.`,
 }
 
 /** True for the owner's words: no `from`, or a device of the owner. */
@@ -224,19 +246,16 @@ export function makeQueue(options: {
   }
 
   function state(): QueueState {
-    return {
-      turn,
-      queued: waiting.map(({ command, draft, setup, from, at, logSeq }) => ({
-        id: command,
-        text: draft.text,
-        at,
-        ...(logSeq === undefined ? {} : { logSeq }),
-        draftId: draft.id,
-        ...partsOf(draft),
-        ...setup,
-        ...(from === undefined ? {} : { from }),
-      })),
-    }
+    return { turn, queued: waiting.map(queuedOf) }
+  }
+
+  /**
+   * Whether `message` can wait behind the messages `others` (thread protocol
+   * issue 19). The queue never drops or cuts a message, so a message over
+   * the cap is refused before anything changes.
+   */
+  function hasRoom(message: Waiting, others: readonly Waiting[]): boolean {
+    return queueFits([...others, message].map(queuedOf))
   }
 
   function write(
@@ -383,6 +402,7 @@ export function makeQueue(options: {
             : sendHow(command.how, turn !== null)
         if (turn === null) {
           if (held()) {
+            if (!hasRoom(message, waiting)) return queueFull
             waiting = [...waiting, message]
             return
           }
@@ -392,11 +412,16 @@ export function makeQueue(options: {
           }
           // A queued message failed to start before. This message joins the
           // queue first, so a second failure of the older one loses nothing.
+          // The older one leaves when it starts, so it takes no room here:
+          // a send must be able to start a full queue again. Each failure
+          // then leaves the queue at most one message over the cap.
+          if (!hasRoom(message, waiting.slice(1))) return queueFull
           waiting = [...waiting, message]
           await startNext(doing)
           return
         }
         if (how === "auto") {
+          if (!hasRoom(message, waiting)) return queueFull
           waiting = [...waiting, message]
           return
         }
@@ -415,6 +440,8 @@ export function makeQueue(options: {
           write(doing, running, event, true)
           return
         }
+        // While paused, the message stays in the queue after the stop.
+        if (held() && !hasRoom(message, waiting)) return queueFull
         // The message waits first before the stop, so a failed start or a
         // failed write leaves it queued once, as after `ended`.
         await cut(doing, turn, "send_now", message)

@@ -63,8 +63,12 @@ function timeWords(ms: number): string {
     .join(" ")
 }
 
-/** The first due time after `now`. Throws when there is none. */
-export function dueAfter(trigger: AutomationTrigger, now: Date): Date {
+/**
+ * The first due time after `now`. Throws when there is none. An event trigger
+ * has no due time by nature, so it gives null.
+ */
+export function dueAfter(trigger: AutomationTrigger, now: Date): Date | null {
+  if (trigger.kind === "event") return null
   const { rule } = trigger
   if (rule.type === "once" && Date.parse(`${rule.at}Z`) >= OFFSET_WINDOW_END) {
     const year = new Date(OFFSET_WINDOW_END).getUTCFullYear()
@@ -93,12 +97,15 @@ export function dueAfter(trigger: AutomationTrigger, now: Date): Date {
  * It compares the local times of the keys, not the instants. In a spring
  * change, two due times of an hourly rule can be 30m apart, and the rule is
  * still an hourly one.
+ *
+ * An event trigger has no gap to check (event triggers spec 5.8).
  */
 export function checkRunRule(
   trigger: AutomationTrigger,
   limits: AutomationLimits,
   now: Date,
 ): void {
+  if (trigger.kind === "event") return
   const { rule } = trigger
   const [first] = nextDueTimes(trigger, now, 1)
   if (rule.type !== "cron" || first === undefined) return
