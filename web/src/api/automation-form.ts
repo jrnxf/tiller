@@ -36,6 +36,7 @@ import {
 import { ownerModeOf } from "@platform/automations/modes"
 import { z } from "zod"
 
+import { isOfSuggestion } from "./automation-suggestions"
 import {
   eventGap,
   formOfEvent,
@@ -712,7 +713,7 @@ export function createOf(values: FormValues): AutomationCreate | null {
     name: name.trim(),
     prompt,
     trigger,
-    madeBy: { kind: "page" },
+    madeBy: { kind: isOfSuggestion({ kind, prompt }) ? "suggestion" : "page" },
   }
   const body = automationCreateSchema.safeParse(
     kind === "reminder"

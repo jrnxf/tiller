@@ -13,6 +13,8 @@ You need no GitHub App, no webhook, no relay and no Cloudflare account. The runn
 
 Say it in a sentence, such as "when a pull request opens in owner/name, review it". Or pick "On a GitHub event" in the form.
 
+Two suggestions on the Automations page start on an event: "Review each new pull request" and "Tell me when main goes red". They take the repository of the folder that you used last, and ask for one when it has none.
+
 | Event | It starts a run when |
 |---|---|
 | A pull request opens | A new pull request is open, also a draft |

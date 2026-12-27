@@ -63,8 +63,8 @@ export type SentenceDraft = {
   use(options: SentenceOptions): void
   get(): SentenceState
   subscribe(listener: () => void): () => void
-  /** The text of the field changed. */
-  setText(text: string): void
+  /** The text of the field changed. `now`: read it with no pause. */
+  setText(text: string, now?: boolean): void
   /** Enter, or the primary button. */
   submit(): void
   /**
@@ -184,7 +184,7 @@ export function makeSentenceDraft(
         listeners.delete(listener)
       }
     },
-    setText(next) {
+    setText(next, now = false) {
       if (next.trim() === text) return
       text = next.trim()
       stop()
@@ -193,7 +193,8 @@ export function makeSentenceDraft(
         return
       }
       if (state.phase !== "reading") set({ phase: "reading" })
-      timer = setTimeout(() => void start(), PAUSE_MS)
+      if (now) void start()
+      else timer = setTimeout(() => void start(), PAUSE_MS)
     },
     submit() {
       if (text === "" || saving.has(text)) return

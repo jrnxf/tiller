@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { threadRead } from "./read"
+import { threadList, threadRead } from "./read"
 
 import type { Entry } from "@jrnxf/tiller/chat/protocol"
 
@@ -69,5 +69,37 @@ test("a waiting turn with escaped text exceeds the serialized read limit and loo
   expect(result.value).toMatchObject({
     before: "latest",
     turns: [{ turn: "latest", status: "running" }],
+  })
+})
+
+// The bug: a run that removes merged worktrees cannot see that one of them has
+// a thread. It removes the folder, and the thread refuses the next message.
+test("a run cannot see which folder belongs to a thread", async () => {
+  const signal = new AbortController().signal
+  const threads = [
+    {
+      id: "t1",
+      title: "Fix the login",
+      state: "idle",
+      archived: false,
+      lastAt: 1,
+      place: { folder: "/home/user/worktrees/shop/login" },
+    },
+    { id: "t2", state: "idle", archived: true, lastAt: 1, place: {} },
+  ]
+  const result = await threadList.handler({ scope: "all" }, {
+    signal,
+    caller: { thread: "caller" },
+    toolUseId: null,
+    runner: { threads: () => threads },
+  } as unknown as Parameters<typeof threadList.handler>[1])
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      threads: [
+        { id: "t1", folder: "/home/user/worktrees/shop/login" },
+        { id: "t2", folder: null },
+      ],
+    },
   })
 })

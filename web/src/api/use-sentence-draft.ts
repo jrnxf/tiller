@@ -13,6 +13,7 @@ import {
   type DraftDefaults,
   type DraftPreview,
 } from "./automation-draft-view"
+import { answerOfSuggestion, withSuggestionOf } from "./automation-suggestions"
 import { ProtocolError } from "./protocol-client"
 import { sourceClient } from "./protocol-source"
 import { ownZone } from "./receipt-view"
@@ -31,7 +32,9 @@ const AWAY_STATUS = new Set([404, 502, 503, 504])
 /**
  * Reads a sentence on a runner: through the runner of this Mac, or through
  * the hub for a phone. A source that does not answer counts as away. An event
- * with no repository in the text takes the one of `place`.
+ * with no repository in the text takes the one of `place`. With no `place`, the
+ * preview completes it. A text with the task of a suggestion gets the prompt of
+ * that suggestion.
  */
 export async function readSentence(
   source: "runner" | "hub",
@@ -47,6 +50,8 @@ export async function readSentence(
   text: string,
   signal: AbortSignal,
 ): Promise<AutomationDraftAnswer> {
+  const known = answerOfSuggestion(text, timeZone)
+  if (known !== null) return withEventRepository(known, place?.repository)
   try {
     const client = await sourceClient(source)
     if (client === null) return noDraft("away")
@@ -54,7 +59,10 @@ export async function readSentence(
       { text, timeZone, provider, runner },
       signal,
     )
-    return withEventRepository(answer, place?.repository)
+    return withEventRepository(
+      withSuggestionOf(text, answer),
+      place?.repository,
+    )
   } catch (error) {
     // `fetch` rejects with a TypeError when nothing answers. The bridge of the
     // desktop app answers in place of a source that is down or late. An older
@@ -73,7 +81,8 @@ export type SentenceField = {
   draft: AutomationDraft | null
   /** The preview of the shown draft, or null in each other phase. */
   preview: DraftPreview | null
-  setText(text: string): void
+  /** `now`: with no pause, for a text that nobody types. */
+  setText(text: string, now?: boolean): void
   submit(): void
 }
 

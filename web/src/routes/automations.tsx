@@ -7,10 +7,12 @@ import * as React from "react"
 
 import { useNewAutomationDefaults } from "@/api/automation-defaults"
 import {
+  suggestionDraft,
   suggestionSentence,
   type AutomationSuggestion,
 } from "@/api/automation-suggestions"
 import { automationSettingsQuery, automationsQuery } from "@/api/automations"
+import { ownZone } from "@/api/receipt-view"
 import {
   AutomationList,
   countWords,
@@ -124,7 +126,7 @@ function Body({
     if (field.current === null) {
       openForm({
         text: suggestionSentence(suggestion),
-        draft: null,
+        draft: suggestionDraft(suggestion, ownZone()),
         field: null,
       })
       return

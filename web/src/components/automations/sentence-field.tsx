@@ -9,8 +9,7 @@ import * as React from "react"
 import { FIELD_BOX, HELP } from "./page-layout"
 import { useAutomationActs } from "@/api/automation-acts"
 import {
-  isFromSuggestion,
-  suggestedName,
+  isOfSuggestion,
   suggestionSentence,
   type AutomationSuggestion,
 } from "@/api/automation-suggestions"
@@ -20,28 +19,16 @@ import { Button } from "@/components/ui/button"
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 
-import type { Automation, AutomationDraft } from "@jrnxf/tiller/chat/protocol"
+import type { Automation } from "@jrnxf/tiller/chat/protocol"
 import type { AutomationLimits } from "@platform/automations/limits"
 
 import type { NewAutomationDefaults } from "@/api/automation-defaults"
 import type { AutomationFormStart } from "@/api/automation-form-start"
 
+/** A thread list that does not come holds a preview back no longer than this. */
+const PLACE_WAIT_MS = 3000
+
 const NO_MAC = "No Mac is paired with this hub. Fill in the fields."
-
-const notOfName = ({ field }: { field?: string }) => field !== "name"
-
-/** A suggestion has a name of its own, so the grid knows its automation. */
-function namedDraft(
-  draft: AutomationDraft,
-  suggestion: AutomationSuggestion,
-): AutomationDraft {
-  return {
-    ...draft,
-    fields: { ...draft.fields, name: suggestedName(suggestion) },
-    guesses: draft.guesses.filter(notOfName),
-    unread: draft.unread.filter(notOfName),
-  }
-}
 
 export type SentenceFieldHandle = {
   /** Puts the sentence of a suggestion in the field, and reads it. */
@@ -76,16 +63,20 @@ export function SentenceField({
   // A thread that works can change which place the owner used last. The place
   // of a text stays from its read on, so Enter saves what the preview shows.
   const [held, setHeld] = React.useState<NewAutomationDefaults | null>(null)
-  const { defaults, source, noMac } = held ?? made
+  const { defaults } = held ?? made
   // Before the threads came, the form picks better ones.
   const shown = held !== null || made.settled ? defaults : null
+  // A read that starts before the threads came waits for them: a suggestion
+  // needs no model, so its preview would come first and name no repository.
+  const newest = React.useRef(made)
+  const [place] = React.useState(() => Promise.withResolvers<void>())
+  React.useLayoutEffect(() => {
+    newest.current = made
+    if (made.settled) place.resolve()
+  })
   const id = React.useId()
   const box = React.useRef<HTMLTextAreaElement>(null)
   const [text, setText] = React.useState("")
-  // The suggestion that the text came from, while it still asks for its task.
-  const [suggested, setSuggested] = React.useState<AutomationSuggestion | null>(
-    null,
-  )
   // A save that failed after the owner typed on. No preview shows it.
   const [failure, setFailure] = React.useState<string | null>(null)
 
@@ -106,26 +97,42 @@ export function SentenceField({
       provider: "",
       model: "",
       ...defaults,
-      madeBy: { kind: suggested === null ? "page" : "suggestion" },
+      madeBy: { kind: "page" },
     },
     limits,
     read: async (said, signal) => {
-      if (defaults === null) return noDraft("away", noMac ? NO_MAC : undefined)
+      // The newest place, also when the text came in this same moment and
+      // `held` still has the one of the text before. The preview puts the
+      // repository in.
+      const { defaults: now } = made
+      if (now === null) return noDraft("away", made.noMac ? NO_MAC : undefined)
       // Before the threads came, the place is not known yet.
       setHeld(made.settled ? made : null)
-      const answer = await readSentence(source, defaults, said, signal)
+      const answer = await readSentence(
+        made.source,
+        { runner: now.runner, provider: now.provider },
+        said,
+        signal,
+      )
       if (answer.state === "none") {
         // Another Mac can answer by now. A newer read has a place of its own.
         if (!signal.aborted) setHeld(null)
-        return answer
+      } else if (!made.settled) {
+        await Promise.race([
+          place.promise,
+          new Promise((resolve) => setTimeout(resolve, PLACE_WAIT_MS)),
+        ])
+        if (!signal.aborted) setHeld(newest.current)
       }
-      return suggested === null
-        ? answer
-        : { ...answer, draft: namedDraft(answer.draft, suggested) }
+      return answer
     },
     create: async (body) => {
       try {
-        return await create(body)
+        return await create(
+          isOfSuggestion(body)
+            ? { ...body, madeBy: { kind: "suggestion" } }
+            : body,
+        )
       } catch (error) {
         if (!here.current) {
           toast.add({
@@ -143,7 +150,6 @@ export function SentenceField({
       if (clear) {
         setText("")
         onHolds(false)
-        setSuggested(null)
         setHeld(null)
         box.current?.focus()
       }
@@ -154,18 +160,17 @@ export function SentenceField({
   })
   const { state, setText: read, submit } = field
 
-  const change = (next: string, from = suggested) => {
+  const change = (next: string, now?: boolean) => {
     setText(next)
     onHolds(next !== "")
     // The hook reads no text again that differs only in its spaces.
     if (next.trim() !== text.trim()) setHeld(null)
-    setSuggested(from !== null && isFromSuggestion(next, from) ? from : null)
     if (next.trim() !== "") onText()
-    read(next)
+    read(next, now)
   }
   React.useImperativeHandle(ref, () => ({
     fill: (suggestion) => {
-      change(suggestionSentence(suggestion), suggestion)
+      change(suggestionSentence(suggestion), true)
       box.current?.focus()
     },
     focus: () => box.current?.focus(),

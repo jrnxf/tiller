@@ -1,6 +1,6 @@
 # Spec: automations
 
-Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view, the form and the Automations page are built.
+Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view, the form, the Automations page and the suggestions are built.
 Date: 2026-12-26.
 
 This is a delta spec on [the thread protocol spec](../thread-protocol/spec.md), [the hub copy spec](../hub-copy/spec.md), [the runner spec](../runner/spec.md), [the tools for threads spec](../thread-tools/spec.md) and [the desktop shell spec](../desktop-shell/spec.md). It changes only what it names. Where it is silent, those specs hold.
@@ -80,7 +80,7 @@ Made on 2026-12-25 and 2026-12-26, in three review pages. Do not reopen them.
 9. Missed runs fold into one catch-up run. A run does not start while the last run of the same automation still works.
 10. The limits: at least 1h between runs, at most 24 runs a day for each automation, at most 20 active automations. The owner can change these defaults in Settings.
 11. Time triggers first. The trigger field takes an event trigger later with no change to the concept. Event text reaches the agent wrapped as untrusted data.
-12. Eleven suggestions ship first. A suggestion is data, not code.
+12. Eleven suggestions ship first. A suggestion is data, not code. The event triggers build added a twelfth (section 5.16).
 13. The screens, each from an approved mock:
     - The Automations page: a sentence field, then a grid of suggestions, then one list.
     - The form: "Say it, then check it". A sentence leads, then the summary with the next three runs, then each field.
@@ -388,7 +388,7 @@ Each screen follows its approved mock. The mocks are not in the repository. Each
 
 | Screen | The decided form |
 |---|---|
-| The Automations page | A sentence field on top ("Describe an automation or a reminder"). Under it the suggestions as a two by two grid with "See all 11". Then one list: a row has an icon, the name, the schedule in words, and the state on the right (the next time as `in 2d`, or Paused, or "Waits on you 2h"). A row that waits on the owner sorts first. A reminder row is lighter than an automation row. The count line reads "5 of 20 active" |
+| The Automations page | A sentence field on top ("Describe an automation or a reminder"). Under it the suggestions as a two by two grid with "See all 12", where the number is the count of the file. Then one list: a row has an icon, the name, the schedule in words, and the state on the right (the next time as `in 2d`, or Paused, or "Waits on you 2h"). A row that waits on the owner sorts first. A reminder row is lighter than an automation row. The count line reads "5 of 20 active" |
 | The empty state | The field and the suggestions carry the page. One line teaches the sentence in a thread |
 | The preview and the receipt on the page | Section 5.13. After Enter, the preview becomes the receipt of the new automation, and the list gets its row |
 | The form | "Say it, then check it": the sentence, then the summary with the next three times, then each field in the groups of a settings page. A field that the sentence set and a field that took a default carry different quiet marks |
@@ -411,15 +411,16 @@ The motion, from the design pass: a card or a preview appears with opacity and a
 
 ### 5.16 Suggestions
 
-A suggestion is one row of data in a JSON file with a schema: a name, a kind, a prompt, a trigger, a result place and the tools it needs. The file ships with the app. A suggestion fills the sentence field or the form. It makes nothing by itself.
+A suggestion is one row of data in a JSON file with a schema: a name, a kind, the task in the sentence, a prompt, a trigger, a result place and the tools it needs. The trigger is a time or a GitHub event. The file ships with the app (`web/src/api/automation-suggestions.json`). A suggestion fills the sentence field or the form. It makes nothing by itself.
 
-The first eleven:
+The twelve:
 
-| Name | Schedule | Kind |
+| Name | Starts | Kind |
 |---|---|---|
 | Get my pull requests merge-ready | Every 2 hours on weekdays | Automation |
 | Write my standup | Every weekday at 9:00 AM | Automation |
-| Tell me when main goes red | Every hour on weekdays | Automation, quiet |
+| Tell me when main goes red | When a check fails on the default branch | Reminder |
+| Review each new pull request | When a pull request opens | Automation |
 | Review my commits for bugs | Every weekday at 6:00 PM | Automation |
 | Sum up what my threads did today | Every weekday at 5:30 PM | Automation |
 | Update the dependencies | Mondays at 9:00 AM | Automation |
@@ -431,13 +432,28 @@ The first eleven:
 
 Each one uses only tools that a thread has today: the pull request tools, the thread tools, git and the shell of the folder.
 
+**The prompt is the one of the file.** The field holds a short sentence, and the prompt behind it holds the rules of the work. A model reads a sentence and writes a short task from it, so it would drop those rules. So:
+
+- The sentence of a suggestion with no change needs no model. The preview shows at once, also while the Mac is away.
+- When the owner changes the time or the repository, a model reads them. The kind, the name and the prompt stay those of the file. What the owner writes after the task goes to the end of the prompt, as "The owner adds: …". Words before the task that say more than a start, as in "Mondays, as a dry run, remove …", put the whole sentence there. So a limit of the owner reaches the agent, although a model left it out.
+- When the owner changes the words of the task itself, it is a sentence of the owner like each other one, with no rule of the file. "List but do not remove the worktrees of merged branches" is such a sentence, although it holds the words of a suggestion. So is an event suggestion that the owner moves to a time.
+- The preview shows three lines of a prompt, and "Show all" opens the rest. So the owner can read all of it before Enter.
+
+**An event needs one repository.** An event suggestion takes the repository of the folder that the owner used last on that Mac, as each sentence with no repository does. When that folder has none, the preview says "No repository was read. Write it as owner/name.", nothing can be created, and "Fill in the fields" opens the form at the event. A guess would watch the wrong repository in silence.
+
+**"Tell me when main goes red" is a reminder.** The event is the news, so no agent has to work. The sentence reader and the thread tools read the same words as a reminder too (event triggers spec 5.15).
+
 **The worktree suggestion removes things, so its prompt holds these rules.** It works on the repository of its folder only.
 
-1. It removes a worktree only when all of these are true: its branch is merged into the default branch, or its pull request is merged. It has no changed file and no untracked file. It has no commit that the remote does not have. Its last `HEAD` reflog entry is more than 24h old.
-2. It removes with `git worktree remove` and no `--force`, so git refuses a worktree with changes. Then it runs `git worktree prune`. The branch stays.
-3. It never removes the worktree of a tiller thread. An archive of the thread does that, with a snapshot first (runner spec, section 5.12). A removal by hand takes no snapshot and leaves the thread with the refusal `worktree_gone`. It lists such a thread by name instead.
+1. It removes a worktree only when all of these are true: its branch is merged into the default branch, or its pull request is merged. It has no changed file and no untracked file. It has no commit that the remote does not have: the head commit of a merged pull request counts as there, because a squash merge deletes the branch. Its last `HEAD` reflog entry is more than 24h old.
+2. It removes with `git worktree remove` and no `--force`, so git refuses a worktree with changes. Then it runs `git worktree prune --expire 30.days.ago`. With no `--expire`, git would forget a worktree on a disk that is not mounted at that time. The branch stays.
+3. It never removes the worktree of a tiller thread. An archive of the thread does that, with a snapshot first (runner spec, section 5.12). A removal by hand takes no snapshot and leaves the thread with the refusal `worktree_gone`. It lists such a thread by name instead. The tool `thread.list` gives the folder of each thread for this check. With no answer from that tool, the run removes nothing.
 4. It never removes the main checkout or the worktree that it runs in.
 5. Its result lists each worktree that it removed, and each one that it kept with the reason. With nothing to remove and nothing new to report, the run is quiet.
+
+When `git fetch` fails, the run removes nothing. A locked worktree and one with no branch stay.
+
+One limit: git removes the ignored files of a worktree with it, and does not count them as a change. An `.env` that exists only in a merged worktree goes too.
 
 The age comes from the reflog, not from the time of the index file: `git status` writes the index of each worktree, so each one looks new.
 

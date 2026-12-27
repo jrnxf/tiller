@@ -6,7 +6,7 @@ Status: built in PR 1092. Changed from the plan:
 - The phone has the field on top, and the preview and the receipt under it, as item 9 says. The mock had a bar at the bottom and a sheet.
 - A row shows the words of the service ("At 9:00 AM, Monday through Friday"), as the receipt does. The mock had "Every weekday at 9:00 AM". The zone shows only when it is not the zone of the device.
 - The icon of a row says its kind: a clock or a bell. The mock had an icon for each task, and the record holds none.
-- The grid holds three suggestions and "Customize a blank one". "See all" opens the whole list in its place. A suggestion that the owner made already goes to the end. The rows of issue 18 go into `web/src/api/automation-suggestions.ts`, which holds the four of the mock now.
+- The grid holds three suggestions and "Customize a blank one". "See all" opens the whole list in its place. A suggestion that the owner made already goes to the end. The rows are in `web/src/api/automation-suggestions.json` (issue 18).
 - An automation from a suggestion gets the name of the suggestion, so the grid knows it again.
 - A row says "Starting" and then "Working" while its run is open, as the history of the detail view does, so the owner sees that "Run now" worked. The mock had no such state. An ended row says "Ended".
 - "Run now" is off while a run is open or waits. A reminder says "Send now". In the receipt of a new automation, Resume is the filled button while it is paused. In a row, Resume stays an outline button, so the list has no filled one.
@@ -24,7 +24,7 @@ Wave 4. Spec: [automations](../spec.md), section 5.15.
 ## What
 
 1. The route `/automations` in `web/src/routes/automations.tsx`, with the stable id `automations`.
-2. The layout of the approved mock: the sentence field with its label, the suggestions as a two by two grid with "See all 11", then the list in one card.
+2. The layout of the approved mock: the sentence field with its label, the suggestions as a two by two grid with "See all" and the count, then the list in one card.
 3. A row: an icon, the name, the schedule in words with the repository, and the state on the right. A row that waits sorts first, with "Waits on you 2h" and an outline Open button. A failed last run shows in the destructive color. A paused row has Resume. A reminder row is lighter.
 4. The row menu: Run now, Pause, Edit, Delete.
 5. The count line: "5 of 20 active", and "reminders have no cap".
