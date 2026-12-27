@@ -1,6 +1,6 @@
 # The door
 
-Status: built in PR 0000. Changed from the plan:
+Status: built in PR 1089. Changed from the plan:
 
 - The settle runs once for the claims of one report, not after each claim. With one settle for each claim, the first event of a night starts a run and the others wait for the next one.
 - The settle is `settleEventsIn` in `platform/automations/settle.ts`. It gets the transaction, the id of the automation and the time, and gives back the work for after the commit (a push, a wake of the hub). Today it does nothing, so each event stays `waits`.
