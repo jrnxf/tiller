@@ -66,6 +66,7 @@ export const keys = {
   automationLists: ["automations", "list"] as const,
   automationList: (after: string | null) =>
     ["automations", "list", after] as const,
+  automation: (id: string) => ["automations", "one", id] as const,
   automationSettings: ["automations", "settings"] as const,
   // The open handoff offers for "Waiting for you" on Home (findings 5.9).
   handoffs: ["handoffs"] as const,

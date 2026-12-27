@@ -4,8 +4,10 @@
 // is, and only the sentence field changes it.
 import {
   automationTriggerSchema,
+  cronProblem,
   type AutomationTrigger,
 } from "@jrnxf/tiller/chat/protocol"
+import { z } from "zod"
 
 /** The steps of an hourly rule that divide a day. */
 export const HOUR_STEPS = [1, 2, 3, 4, 6, 8, 12] as const
@@ -205,4 +207,248 @@ export function withRepeat(
   // From the time of the day until 6:00 PM, or until midnight after it.
   const window = windowOf(hour, hour < 18 ? 18 : 23, every)
   return { repeat: "hours", timeZone, every, ...window, minute, days }
+}
+
+// --- The schedule of the form -----------------------------------------------
+
+export const PRESETS = [
+  { value: "once", label: "Once" },
+  { value: "hourly", label: "Hourly" },
+  { value: "daily", label: "Daily" },
+  { value: "weekdays", label: "Weekdays" },
+  { value: "weekly", label: "Weekly" },
+  { value: "custom", label: "Custom" },
+] as const
+export type Preset = (typeof PRESETS)[number]["value"]
+
+/**
+ * The value of each schedule control of the form, also of the ones that do
+ * not show. So a look at another preset and back changes nothing, and
+ * "Weekly" with Monday to Friday stays weekly.
+ */
+export const scheduleFormSchema = z.object({
+  /** Null: the owner has not chosen when it runs. */
+  preset: z.enum(PRESETS.map(({ value }) => value)).nullable(),
+  /** `2027-03-01`, for "once". */
+  date: z.string(),
+  /** `09:00`, for once, daily, weekdays and weekly. */
+  time: z.string(),
+  every: z.literal(HOUR_STEPS),
+  from: z.number(),
+  to: z.number(),
+  minute: z.number(),
+  /** The day field of the hourly rule, and "" for no day. */
+  hourDays: z.string(),
+  /** The day field of the weekly rule, and "" for no day. */
+  weekDays: z.string(),
+  /** The text of the cron rule. "" until the owner opens "Custom". */
+  cron: z.string(),
+  /** The cron rule is written by hand, so no other control replaces it. */
+  written: z.boolean(),
+})
+export type ScheduleForm = z.infer<typeof scheduleFormSchema>
+
+/** The days of a day field, from Sunday (0). */
+export function daysOf(field: string): number[] {
+  if (field === "") return []
+  if (field === ALL_DAYS) return [0, 1, 2, 3, 4, 5, 6]
+  if (field === "1-5") return [1, 2, 3, 4, 5]
+  return field.split(",").map(Number)
+}
+
+/** The day field with one day switched on or off. "" when none is left. */
+export function toggleDay(field: string, day: number): string {
+  const days = daysOf(field)
+  const next = days.includes(day)
+    ? days.filter((one) => one !== day)
+    : [...days, day]
+  return next.length === 0 ? "" : (daysIn(next.join(",")) ?? "")
+}
+
+function presetOf(parts: ScheduleParts): Preset {
+  if (parts.repeat === "hours") return "hourly"
+  if (parts.repeat !== "daily") return parts.repeat
+  if (parts.days === ALL_DAYS) return "daily"
+  return parts.days === "1-5" ? "weekdays" : "weekly"
+}
+
+/** The controls of a trigger. `tomorrow` as `2027-03-01`. */
+export function formOfTrigger(
+  trigger: AutomationTrigger | null,
+  tomorrow: string,
+): ScheduleForm {
+  const parts: ScheduleParts =
+    trigger === null
+      ? { repeat: "daily", timeZone: "UTC", time: "09:00", days: "1-5" }
+      : partsOf(trigger)
+  const once =
+    parts.repeat === "once" ? parts : withRepeat(parts, "once", tomorrow)
+  const daily = withRepeat(parts, "daily", tomorrow)
+  const hours =
+    parts.repeat === "hours" ? parts : withRepeat(parts, "every-1", tomorrow)
+  const days = daily.repeat === "daily" ? daily.days : ALL_DAYS
+  const weekday = new Date(`${tomorrow}T00:00Z`).getUTCDay()
+  return {
+    preset: trigger === null ? null : presetOf(parts),
+    date: once.repeat === "once" ? once.date : tomorrow,
+    time: once.repeat === "once" ? once.time : "09:00",
+    ...(hours.repeat === "hours"
+      ? {
+          every: hours.every,
+          from: hours.from,
+          to: hours.to,
+          minute: hours.minute,
+          hourDays: hours.days,
+        }
+      : { every: 1, from: 9, to: 18, minute: 0, hourDays: ALL_DAYS }),
+    // A rule of each day or each weekday has no day of its own.
+    weekDays: days === ALL_DAYS || days === "1-5" ? String(weekday) : days,
+    cron: parts.repeat === "custom" ? parts.cron : "",
+    written: parts.repeat === "custom",
+  }
+}
+
+function partsOfForm(
+  form: ScheduleForm,
+  timeZone: string,
+): ScheduleParts | null {
+  const { date, time, every, from, to, minute, hourDays, weekDays } = form
+  switch (form.preset) {
+    case null:
+      return null
+    case "once":
+      return { repeat: "once", timeZone, date, time }
+    case "hourly":
+      return hourDays === ""
+        ? null
+        : { repeat: "hours", timeZone, every, from, to, minute, days: hourDays }
+    case "daily":
+      return { repeat: "daily", timeZone, time, days: ALL_DAYS }
+    case "weekdays":
+      return { repeat: "daily", timeZone, time, days: "1-5" }
+    case "weekly":
+      return weekDays === ""
+        ? null
+        : { repeat: "daily", timeZone, time, days: weekDays }
+    case "custom":
+      return { repeat: "custom", timeZone, cron: form.cron }
+  }
+}
+
+/** The trigger of the controls, or null while they do not make one. */
+export function triggerOfForm(
+  form: ScheduleForm,
+  timeZone: string,
+): AutomationTrigger | null {
+  const parts = partsOfForm(form, timeZone)
+  const trigger = parts === null ? null : triggerOfParts(parts)
+  const parsed = automationTriggerSchema.safeParse(trigger)
+  return parsed.success ? parsed.data : null
+}
+
+/** What the owner must do before the controls make a trigger, or null. */
+export function scheduleGap(form: ScheduleForm): string | null {
+  if (triggerOfForm(form, "UTC") !== null) return null
+  switch (form.preset) {
+    case null:
+      return "Choose when it runs."
+    case "once":
+      return "Choose a date and a time."
+    case "custom": {
+      const problem = cronProblem(form.cron)
+      return form.cron.trim() === ""
+        ? "Write a cron rule."
+        : `The cron rule is not valid: ${problem ?? "check it"}.`
+    }
+    case "hourly":
+      if (form.hourDays === "") return "Choose at least one day."
+      return "Choose the hours."
+    case "weekly":
+      if (form.weekDays === "") return "Choose at least one day."
+      return "Choose a time."
+    default:
+      return "Choose a time."
+  }
+}
+
+/**
+ * The controls with another preset. "Custom" starts from the rule that the
+ * controls made, and a rule that was written there stays.
+ */
+export function withPreset(form: ScheduleForm, preset: Preset): ScheduleForm {
+  if (preset !== "custom" || form.written || form.preset === "custom") {
+    return { ...form, preset }
+  }
+  const rule = triggerOfForm(form, "UTC")?.rule
+  const cron = rule?.type === "cron" ? rule.cron : "0 9 * * 1-5"
+  return { ...form, preset, cron }
+}
+
+/** The hours with a new step, first or last hour. The window stays valid. */
+export function withHours(
+  form: ScheduleForm,
+  change: Partial<Pick<ScheduleForm, "every" | "from" | "to">>,
+): ScheduleForm {
+  const next = { ...form, ...change }
+  if (change.every !== undefined) {
+    return { ...next, ...windowOf(next.from, next.to, next.every) }
+  }
+  return next
+}
+
+/** True when two triggers fire at the same times, in any form of the rule. */
+export function sameTrigger(
+  a: AutomationTrigger | null,
+  b: AutomationTrigger | null,
+): boolean {
+  if (a === null || b === null) return a === b
+  return JSON.stringify(partsOf(a)) === JSON.stringify(partsOf(b))
+}
+
+/**
+ * The rules nearest to a rule that runs too often, from the shortest step.
+ * None of them runs in an hour or on a day that the rule leaves out. The last
+ * one, with no step, runs once in each hour of the rule.
+ */
+export function slowerRules(
+  trigger: AutomationTrigger,
+): { every: HourStep | null; trigger: AutomationTrigger }[] {
+  const { rule } = trigger
+  if (rule.type !== "cron") return []
+  const [minutes = "", hours = "", date = "", month = "", days = ""] =
+    rule.cron.split(" ")
+  const { timeZone } = rule
+  const minute = Number(/^\d+/.exec(minutes)?.[0] ?? 0)
+  const once: AutomationTrigger = {
+    kind: "time",
+    rule: {
+      type: "cron",
+      cron: `${minute} ${hours} ${date} ${month} ${days}`,
+      timeZone,
+    },
+  }
+  const last = { every: null, trigger: once }
+  const window = /^(?:\*|(\d+)-(\d+))(?:\/(\d+))?$/.exec(hours)
+  const field = daysIn(days)
+  // No hourly control holds a rule of some dates, or a list of hours.
+  if (window === null || field === null || date !== "*" || month !== "*") {
+    return [last]
+  }
+  const from = Number(window[1] ?? 0)
+  const to = Number(window[2] ?? 23)
+  const step = Number(window[3] ?? 1)
+  const steps = HOUR_STEPS.flatMap((every) => {
+    if (every % step !== 0 || from + every > to) return []
+    const slower = triggerOfParts({
+      repeat: "hours",
+      timeZone,
+      every,
+      from,
+      to,
+      minute,
+      days: field,
+    })
+    return slower === null ? [] : [{ every, trigger: slower }]
+  })
+  return [...steps, last]
 }

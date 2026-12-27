@@ -5,8 +5,11 @@ import {
   automationListSchema,
   automationSchema,
   automationSettingsSchema,
+  hubRunnerListSchema,
   type Automation,
+  type AutomationCreate,
   type AutomationPatch,
+  type HubRunner,
 } from "@jrnxf/tiller/chat/protocol"
 import { queryOptions, type QueryClient } from "@tanstack/react-query"
 
@@ -65,7 +68,33 @@ export const automationSettingsQuery = queryOptions({
     automationSettingsSchema.parse(await hub.get(`${PATH}/settings`, signal)),
 })
 
+/** The runners that ever opened a line to the hub, for "Runs on". */
+export const automationRunnersQuery = queryOptions({
+  queryKey: ["hub", "runners", "automations"],
+  queryFn: async ({ signal }): Promise<HubRunner[]> =>
+    hubRunnerListSchema.parse(await hub.get("/v1/runners", signal)).runners,
+  refetchInterval: 15_000,
+  retry: 1,
+})
+
 const one = (id: string) => `${PATH}/${encodeURIComponent(id)}`
+
+/** One automation. A deleted one answers 404. */
+export const automationQuery = (id: string) =>
+  queryOptions({
+    queryKey: keys.automation(id),
+    queryFn: async ({ signal }) =>
+      automationSchema.parse(await hub.get(one(id), signal)),
+    retry: (count, error) =>
+      count < 1 && !(error instanceof ApiRequestError && error.status === 404),
+    refetchInterval: POLL_MS,
+  })
+
+export async function makeAutomation(
+  body: AutomationCreate,
+): Promise<Automation> {
+  return automationSchema.parse(await hub.post(PATH, body))
+}
 
 export type AutomationAct = "pause" | "resume" | "restore" | "delete"
 
@@ -89,10 +118,11 @@ export async function changeAutomation(
 }
 
 /**
- * Puts the answer of a write in each list that the page holds, so the screen
+ * Puts the answer of a write in each read that the page holds, so the screen
  * changes with the answer and not with the next read. A deleted one leaves.
  */
 export function putAutomation(client: QueryClient, automation: Automation) {
+  client.setQueryData(keys.automation(automation.id), automation)
   client.setQueriesData<Automation[] | null>(
     { queryKey: keys.automationLists },
     (list) => {
