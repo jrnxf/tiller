@@ -8,6 +8,7 @@
 import { repositoryLabel } from "@jrnxf/tiller/chat/client"
 import {
   automationCreateSchema,
+  NO_EVENT_REPOSITORY_LINE,
   type AutomationCreate,
   type AutomationDraft,
   type AutomationDraftField,
@@ -77,7 +78,7 @@ const FIELD_WORDS: Record<AutomationDraftField, string> = {
   kind: "kind",
   name: "name",
   prompt: "task",
-  trigger: "schedule",
+  trigger: "start",
   place: "repository",
   result: "place of the result",
   quiet: "quiet runs",
@@ -89,13 +90,38 @@ const inSentence = (words: string) =>
     ? words.slice(3)
     : words.slice(0, 1).toLowerCase() + words.slice(1)
 
-/** The rule in words, with its zone only when the guess is about the zone. */
+/**
+ * The trigger in words inside a sentence, with the zone of a time only when
+ * the guess is about the zone.
+ */
 function triggerWords(trigger: AutomationTrigger, said: string | undefined) {
+  if (trigger.kind === "event") return `“${ruleWords(trigger)}”`
   const { words } = describeTrigger(trigger, new Date())
   const zone = words.slice(ruleWords(trigger).length).toLowerCase()
-  return said !== undefined && zone.includes(said.toLowerCase())
-    ? words
-    : ruleWords(trigger)
+  return inSentence(
+    said !== undefined && zone.includes(said.toLowerCase())
+      ? words
+      : ruleWords(trigger),
+  )
+}
+
+/** Who starts an event automation, where the words of its trigger say less. */
+function whoStarts(trigger: AutomationTrigger | undefined): DraftNote[] {
+  if (trigger?.kind !== "event" || trigger.event === "label.added") return []
+  const { filter } = trigger
+  const lines = [
+    filter.from === "anyone" &&
+      "Anyone can start it, also a person with no write access.",
+    trigger.event !== "check.failed" &&
+      (trigger.filter.mine
+        ? "What you open yourself starts it too."
+        : "What you open yourself does not start it."),
+  ]
+  return lines.flatMap((text, index) =>
+    text === false
+      ? []
+      : [{ key: `who-${index}`, kind: "guess", text, field: "trigger" }],
+  )
 }
 
 /** What the words of a guess were read as: the field itself, in words. */
@@ -116,7 +142,7 @@ function reading(
     case "trigger":
       return fields.trigger === undefined
         ? null
-        : inSentence(triggerWords(fields.trigger, said))
+        : triggerWords(fields.trigger, said)
     case "place":
       return repositoryLabel(fields.place)
     case "result":
@@ -215,6 +241,7 @@ function notesOf(
       field,
     })
   }
+  notes.push(...whoStarts(fields.trigger))
   for (const [index, { said, field, problem }] of draft.unread.entries()) {
     const what =
       said === undefined
@@ -233,7 +260,10 @@ function notesOf(
     notes.push({
       key: "missing-trigger",
       kind: "missing",
-      text: "No time was read.",
+      text:
+        fields.event === undefined
+          ? "No time or event was read."
+          : NO_EVENT_REPOSITORY_LINE,
       field: "trigger",
     })
   }
@@ -248,13 +278,16 @@ function notesOf(
   // A run in no repository is allowed, and never in silence.
   if (kind === "run" && fields.place === undefined) {
     const place = repositoryLabel(defaults.place)
+    // The words of an event name a repository, so one was read there.
+    const read =
+      fields.trigger?.kind === "event" ? "" : "No repository was read. "
     notes.push({
       key: "place",
       kind: "place",
       text:
         place === null
-          ? "No repository was read. The agent works in no repository."
-          : `No repository was read. The agent works in ${place}.`,
+          ? `${read}The agent works in no repository.`
+          : `${read}The agent works in ${place}.`,
       field: "place",
     })
   }
@@ -273,12 +306,14 @@ export function previewOf(
     trigger === undefined ? null : refusalOf(kind, trigger, limits, now)
   const told = trigger === undefined ? null : describeTrigger(trigger, now)
   const place = repositoryLabel(fields.place ?? defaults.place)
+  // An event names a repository itself, so the words say which one is which.
+  const source = trigger?.kind === "event" ? trigger.filter.repository : null
   const where =
     kind === "reminder"
       ? ""
-      : place === null
+      : place === null || place.toLowerCase() === source
         ? `, on ${defaults.runnerName}`
-        : `, in ${place} on ${defaults.runnerName}`
+        : `, ${source === null ? "" : "with the work "}in ${place} on ${defaults.runnerName}`
   return {
     kind,
     name: fields.name ?? null,

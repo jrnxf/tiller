@@ -8,6 +8,7 @@ import {
   automationDraftAnswerSchema,
   isWiderMode,
   noDraft,
+  NO_EVENT_REPOSITORY_LINE,
   rankedModesOf,
   readsSentences,
   zoneWords,
@@ -197,7 +198,16 @@ export function ReceiptEditor({
         await readSentence(
           runner === ownRunner ? "runner" : "hub",
           // A time with no zone keeps the zone of the automation.
-          { runner, provider, timeZone: parts?.timeZone ?? ownZone() },
+          // An event with no repository keeps the one of the trigger.
+          {
+            runner,
+            provider,
+            timeZone: parts?.timeZone ?? ownZone(),
+            place:
+              base.trigger.kind === "event"
+                ? { repository: base.trigger.filter.repository }
+                : (base.place ?? undefined),
+          },
           said,
           signal,
         ),
@@ -464,7 +474,7 @@ function overBase(
 ): AutomationDraftAnswer {
   if (answer.state !== "read") return answer
   const { guesses, unread } = answer.draft
-  const { trigger } = answer.draft.fields
+  const { trigger, event } = answer.draft.fields
   // A reminder has no result to put in a place.
   const result = base.kind === "run" ? answer.draft.fields.result : undefined
   const counts = (field: string | undefined) =>
@@ -474,7 +484,11 @@ function overBase(
   if (trigger === undefined && result === undefined) {
     // Such as the mistake in a pasted cron rule.
     const problem = unread.find((part) => part.problem !== undefined)?.problem
-    return noDraft("failed", problem ?? "No time was read. Use the controls.")
+    const none =
+      event === undefined
+        ? "No time was read. Use the controls."
+        : NO_EVENT_REPOSITORY_LINE
+    return noDraft("failed", problem ?? none)
   }
   return automationDraftAnswerSchema.parse({
     state: "read",

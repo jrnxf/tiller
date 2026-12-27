@@ -508,7 +508,13 @@ The draft reader and the thread tools take an event trigger:
 - "tell me when main goes red in owner/name"
 - "when I label an issue agent in owner/name, start on it"
 
-A sentence with no repository takes the repository of the thread, or of the place in the form. A sentence that names an event outside the four gets the answer that tiller has no such event yet, with the four that it has.
+A sentence with no repository takes the repository of the thread, or of the place in the form. The runner does not know the place of the form. So its draft has the field `event` in place of `trigger`, and the screen puts its repository in (`withEventRepository`). With no repository at all, the draft asks for one. A sentence that names an event outside the four gets this answer, and no draft: "tiller can start on a new pull request, a new issue, a label or a failed check."
+
+- "main" and "master" in a sentence mean the default branch, so the filter has no branch.
+- The runner checks each name of the model against the words of the owner. A label, a branch or a repository that is in neither the sentence nor the list of the runner is a part that was not read.
+- `from: "anyone"` needs a word such as "anyone", "stranger" or "fork" in the sentence. In a real read, the model took "someone opens an issue" for anyone.
+- When the work names no place, the agent works in the repository of the event, if this Mac has one folder of it.
+- The preview says who can start the automation: "What you open yourself does not start it."
 
 ### 5.16 The limits, in plain words
 

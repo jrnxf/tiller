@@ -4,6 +4,7 @@
 //
 // - "remind me" gives a reminder.
 // - "blog" gives a repository that the Mac does not have.
+// - "pull request" gives an event, in the repository "example/web".
 // - "sometime" gives a text with no time.
 // - "slow" never answers, so the skeleton stays.
 // - "away" answers as a hub with no line to the Mac.
@@ -40,6 +41,24 @@ export function fakeDraft(text: string, timeZone: string): AutomationDraft {
     kind: "run" as const,
     name: "Fix failing tests",
     prompt: "Check for failing tests and open a PR with the fix",
+  }
+  if (has("pull request")) {
+    return {
+      fields: {
+        kind: "run",
+        name: "Review pull requests",
+        prompt: "Review it",
+        trigger: {
+          kind: "event",
+          source: "github",
+          event: "pull_request.opened",
+          filter: { repository: "example/web" },
+        },
+        place: { folder: "/home/user/web", repository: "example/web" },
+      },
+      guesses: [],
+      unread: [],
+    }
   }
   if (has("sometime")) return { fields: run, guesses: [], unread: [] }
   if (has("blog")) {

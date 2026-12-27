@@ -24,10 +24,13 @@ import {
   type AutomationLinkEvent,
   type AutomationPatch,
   type AutomationTrigger,
+  type EventDraft,
   type TimeTrigger,
   AUTOMATION_LINK_PROMPT_MAX,
   automationTriggerSchema,
   defaultModeOf,
+  eventTriggerIn,
+  gitHubEventNameSchema,
   isTimeZone,
   isWiderMode,
   type ModeOfProvider,
@@ -199,6 +202,89 @@ function triggerOf(
       ? (parsed.error.issues[0]?.message ?? "The cron rule is not valid.")
       : `"${at}" is not a time. Write the local time with no offset, like 2027-03-01T09:00.`,
   )
+}
+
+// --- The event ---------------------------------------------------------------
+
+const eventFields = {
+  event: gitHubEventNameSchema
+    .optional()
+    .describe(
+      "To start on an event of GitHub, not at a time. pull_request.opened: a pull request opens. issue.opened: an issue opens. label.added: a label is added to an issue or a pull request. check.failed: a check fails, or a branch goes red. There is no other event: for a merge, a push, a comment or a review, make nothing and tell the owner which four there are.",
+    ),
+  filter: z
+    .strictObject({
+      repository: z
+        .string()
+        .optional()
+        .describe(
+          "Where the event happens, as owner/name. Leave it out for the one that the agent works in.",
+        ),
+      label: z
+        .string()
+        .optional()
+        .describe("For label.added, and needed there: the name of the label."),
+      branch: z
+        .string()
+        .optional()
+        .describe(
+          "For check.failed, only for a branch that is not the default one, like release. For main or master, leave it out: the default branch counts then, whatever its name is.",
+        ),
+      pullRequests: z
+        .boolean()
+        .optional()
+        .describe("For check.failed. True: the open pull requests, no branch."),
+      from: z
+        .enum(["writers", "anyone"])
+        .optional()
+        .describe(
+          "Who can start it: people with write access by default. Give anyone only when the owner says that strangers or forks count.",
+        ),
+      mine: z
+        .boolean()
+        .optional()
+        .describe(
+          "For pull_request.opened and issue.opened. True: also what the owner opens, which starts nothing by default.",
+        ),
+    })
+    .optional()
+    .describe("Which events count. Give it only with event, and whole."),
+}
+
+type StartInput = TimeInput & {
+  event?: EventDraft["event"] | undefined
+  filter?: Record<string, unknown> | undefined
+}
+
+/**
+ * The trigger of the input: an event, or a time. Null when it names neither.
+ * `repository` is the one of an event that names none.
+ */
+function startOf(
+  // The whole input of a tool comes here, so each field is named.
+  { event, filter = {}, cron, at, timeZone }: StartInput,
+  context: ToolContext,
+  repository: string | undefined,
+  before?: AutomationTrigger,
+): AutomationTrigger | null {
+  if (event === undefined) {
+    if (Object.keys(filter).length > 0) {
+      refuse("Give event with the filter, and the whole filter.")
+    }
+    return triggerOf({ cron, at, timeZone }, context, before)
+  }
+  if ((cron ?? at ?? timeZone) !== undefined) {
+    refuse("Give a time or an event, not both. An event has no time zone.")
+  }
+  const { repository: named = repository, ...rest } = filter
+  if (typeof named !== "string") {
+    return refuse(
+      "This thread has no repository on GitHub. Ask the owner for one, as owner/name.",
+    )
+  }
+  const trigger = eventTriggerIn({ event, filter: rest }, named)
+  if (trigger.success) return trigger.data
+  return refuse(trigger.error.issues[0]?.message ?? "The filter is not valid.")
 }
 
 /** "Mon, Dec 28, 2026, 9:00 AM", in the zone of the automation. */
@@ -464,13 +550,12 @@ const runFields = {
 export const automationRemind = defineTool({
   name: "remind",
   description:
-    "Makes a reminder: at its time, the owner gets a push with the text, and this thread gets a line. No agent runs. Give cron or at.",
+    "Makes a reminder: at its time or on its event, the owner gets a push with the text, and this thread gets a line. No agent runs. Give cron, at or event.",
   input: z.strictObject({
     name,
-    text: z
-      .string()
-      .describe("What the owner reads at that time, in 200 characters."),
+    text: z.string().describe("What the owner reads then, in 200 characters."),
     ...timeFields,
+    ...eventFields,
   }),
   // It starts no agent and changes no file, so each mode may make one.
   changes: false,
@@ -479,8 +564,8 @@ export const automationRemind = defineTool({
       const { api } = accessOf(context)
       checkAsked(context)
       const trigger =
-        triggerOf(input, context) ??
-        refuse("Give cron for a time that repeats or at for one time.")
+        startOf(input, context, ownThread(context).place.repository) ??
+        refuse("Give cron, at or event: when it starts.")
       const { thread } = context.caller
       const made = await api.create({
         kind: "reminder",
@@ -498,7 +583,7 @@ export const automationRemind = defineTool({
 export const automationAutomate = defineTool({
   name: "automate",
   description:
-    "Makes an automation: at its time, an agent does the work of the prompt with nobody present. It gets the place, the provider, the model and the mode of this thread, unless you name others. Give cron or at.",
+    "Makes an automation: at its time or on its event, an agent does the work of the prompt with nobody present. It gets the place, the provider, the model and the mode of this thread, unless you name others. Give cron, at or event.",
   input: z.strictObject({
     name,
     prompt: z
@@ -507,6 +592,7 @@ export const automationAutomate = defineTool({
         "The whole task for the agent of each run. It may not see this thread, so name each file, link and rule that it needs.",
       ),
     ...timeFields,
+    ...eventFields,
     ...runFields,
   }),
   changes: true,
@@ -515,8 +601,14 @@ export const automationAutomate = defineTool({
       const { api } = accessOf(context)
       checkAsked(context)
       const trigger =
-        triggerOf(input, context) ??
-        refuse("Give cron for a time that repeats or at for one time.")
+        startOf(
+          input,
+          context,
+          // An event with no repository is one of the place of the work.
+          input.repository === undefined
+            ? ownThread(context).place.repository
+            : repositoryPlace(input.repository, context).repository,
+        ) ?? refuse("Give cron, at or event: when it starts.")
       const settings = valueOf(await api.settings())
       const now = live(context)
       const { runner, caller } = now
@@ -564,7 +656,7 @@ export const automationAutomate = defineTool({
 export const automationChange = defineTool({
   name: "change",
   description:
-    "Changes a reminder or an automation that this thread made. Give only the fields that change. Give cron or at only for a new time.",
+    "Changes a reminder or an automation that this thread made. Give only the fields that change. Give cron, at or event only for a new start. One automation has one start: for a second event, ask the owner about a second automation.",
   input: z.strictObject({
     id,
     name: name.optional(),
@@ -574,6 +666,7 @@ export const automationChange = defineTool({
       .optional()
       .describe("The new prompt of an automation, whole."),
     ...timeFields,
+    ...eventFields,
     ...runFields,
     quiet: z
       .boolean()
@@ -618,12 +711,21 @@ export const automationChange = defineTool({
         }
         checkModel(now, input.model)
       }
-      const trigger = triggerOf(input, now, before.trigger)
       const home = placeOf(own.place)
       const place =
         input.repository === undefined
           ? undefined
           : repositoryPlace(input.repository, context)
+      const watched =
+        before.trigger.kind === "event"
+          ? before.trigger.filter.repository
+          : (before.place ?? own.place).repository
+      const trigger = startOf(
+        input,
+        now,
+        place === undefined ? watched : place.repository,
+        before.trigger,
+      )
       // A result in one thread means this one, while the place is this one.
       const joins =
         before.kind === "run" &&
