@@ -299,7 +299,8 @@ Each event carries what the service needs for the filter and for the run: the ev
 | The share | At most 1,250 points an hour for all reads of events, a quarter of the limit | The same share that the tools for threads spec gave the watch at its fast pace |
 | Above 20 repositories | The pace is `N x 2.88s` | 50 repositories are read every 144s |
 | A low count | After two reads in a row with `remaining` under 1,000, the pace is 5m until two reads are above it | One answer is no proof (section 2.2) |
-| A failed read | The same repository again at the next pace. After 5 failures in a row, every 5m | A repository that is gone must not cost a call each minute |
+| A failed read | The same repository again at the next pace. After 5 failures in a row, every 5m. The answer `no_access` counts as a failure here | A repository that is gone must not cost a call each minute |
+| The limit is used up | GitHub refuses a read for its limit: no read for 5m, then the pace of a low count | That answer is proof by itself |
 
 The cost for N repositories at 60s:
 
@@ -331,6 +332,7 @@ Rules:
    - A pause or a change of the trigger also ends the wait of the events that the service took before it. They join one `skipped` row with the reason `changed`. A resume does not start them.
    - A delete keeps the events that wait. A restore goes on with them, and one that is then more than 12h old is missed. So an undo of a delete loses nothing in silence.
 5. The runner removes a key that is older than 90 days and that the last read did not give.
+6. A read whose entry of the list changed while it ran counts for nothing. The new entry gets a read at once, not at the next pace, so what happens right after a save counts.
 
 ### 5.7 The report and the door
 
@@ -359,13 +361,15 @@ An error of one automation takes back its own claim and no other. The answer is 
 
 The answer names each key that the door read, also one that no automation wanted. A report with no event still carries the states of section 5.11. A repository that a report does not name keeps its last state and the time of its last read. The runner sends one at each change of a state, and at least every 5m.
 
+A report of a read names only the repository of that read, so the time of the last read is right for each one. The first read of a repository that joins the list, or whose entry changed, always sends a report. More than 100 events go in parts, the oldest first. A part that the service refuses holds back no other one. With no answer, the rest waits for the next read. The service takes a report of at most 512 KiB: 100 events with long titles do not fit in the 64 KiB of its other bodies.
+
 So an event has two guards against a second run: the memory of the runner, and the claim of the service. The claim alone is enough. It holds when the runner loses its store, and when a second source reports the same event later.
 
 ### 5.8 Fold, catch-up and the limits
 
 The service settles an automation after the claims of a report, after each run of it ends, and when the first event that waits gets 12h old. The settle is one job of the queue for each automation, so it has the retries, the push and the mailbox of each other fire. What wakes it adds the job in its own transaction, so a stop of the service loses no event. The door, the run tracker, the settle and each write of the owner take the lock of the automation row first, so two of them never act at one time. In this order, the first that holds decides:
 
-1. **Too old.** Each event whose time is more than 12h before now joins one `missed` row with a count. The owner gets one push. 12h is the catch-up window of a time trigger. The reason is `runner_away` when the runner told of the event 12h late or did not take the last command, `waits_on_you` or `still_working` when the event waited for the last run, and `hub_away` when the service was off.
+1. **Too old.** Each event whose time is more than 12h before now joins one `missed` row with a count. The owner gets one push. 12h is the catch-up window of a time trigger. The reason is `runner_away` when the runner told of the event 12h late or did not take the last command, `waits_on_you` or `still_working` when the event waited for the last run, and `hub_away` when the service was off. Events that get too old one after the other join the row, and the owner gets one push for them, or one each 12h. An event that a deleted automation held until it was too old joins a `skipped` row with the reason `changed`, with no push.
 2. **A run works or waits on the owner, or its command waits in the mailbox.** The events stay. Nothing starts.
 3. **The daily cap is reached.** The events join one `skipped` row with the reason `daily_cap` and a count.
 4. **Else: one run starts with each event that waits.**
@@ -396,7 +400,9 @@ These lines are data from GitHub. Other people can write the titles and the name
 ```
 
 - The block holds at most 20 events, newest first, then a line "and 14 more".
-- A title has no line break and no `<` or `>`. The runner removes them before the report.
+- An event of a label says `labeled "bug"` before the login. A failed check on a pull request has the number and the title of the pull request, and no branch.
+- A title, a label, a branch, a login and a link have no line break, no other hidden character and no `<` or `>`, and at most 200 characters each. The runner removes the rest before the report, and the service does so again before it writes the block.
+- A title and a label stand in quotes, as JSON writes a text: a quote in a title is `\"`, so a title cannot end early and name another login. A branch or a login gets quotes only when it holds more than letters, digits and `._/+-[]`.
 - The block holds no body of a pull request or an issue. The agent reads it with its own tools when the prompt asks for it.
 - The permission mode of the run follows automations spec 5.9, with no change.
 
@@ -427,7 +433,7 @@ Each state shows in the detail view and on the receipt. A state that ends shows 
 
 When two states hold, the first of this order shows: the runner is too old, `gh` is signed out or missing, the sign-in cannot read the repository, the runner is offline, the limit is near, more than 50 open pull requests. A paused automation shows only the first one: the runner reads nothing for it, so the others can be old.
 
-"One push, once" holds until the state ends and starts again. A state that no active automation is about sends no push.
+"One push, once" holds until the state ends and starts again. A state that no active automation is about sends no push. An automation that is newer than the last report gets one push of its own.
 
 ### 5.12 The run history
 
