@@ -137,6 +137,8 @@ export type Watch = {
   github(): GithubSignIn | undefined
   /** Resolves when the first sign-in check ends. */
   checked: Promise<void>
+  /** Checks the sign-in now: a call outside the watch found it gone. */
+  checkSignIn(): void
   /**
    * The pull requests of a thread, in the shape of the summary, or
    * undefined while `gh` is not signed in (spec 5.9).
@@ -814,6 +816,7 @@ export function startWatch(options: WatchOptions): Watch {
     command,
     github: () => signIn,
     checked,
+    checkSignIn,
     pullRequests(thread) {
       if (signIn !== "signed_in") return undefined
       return store.pullRequests(thread).flatMap((row) => viewOf(row) ?? [])

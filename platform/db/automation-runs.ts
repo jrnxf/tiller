@@ -613,16 +613,17 @@ export function eventWordsOf(events: readonly TakenEvent[]): string | null {
 /**
  * Adds events that started no run, as one row with the time of the first and
  * the last one. They join the row beside them that has the same outcome and
- * reason.
+ * reason. Gives the time of the last event of that row before they joined, or
+ * null for a new row.
  */
 export async function addPassedEventsIn(
   tx: Orm,
   passed: Pick<Passed, "automationId" | "outcome" | "reason" | "detail">,
   events: readonly TakenEvent[],
-): Promise<void> {
+): Promise<Date | null> {
   const [first] = events
   const last = events.at(-1)
-  if (first === undefined || last === undefined) return
+  if (first === undefined || last === undefined) return null
   const { automationId, outcome, reason, detail } = passed
   const by: AutomationRunBy = "trigger"
   const beside = await readBesideIn(tx, { automationId, dueAt: last.at })
@@ -649,7 +650,9 @@ export async function addPassedEventsIn(
     )
   }
   await setEventsRunIn(tx, automationId, events, to)
-  if (joined !== undefined) await countEventsIn(tx, joined, detail)
+  if (joined === undefined) return null
+  await countEventsIn(tx, joined, detail)
+  return joined.dueTo ?? joined.dueAt
 }
 
 /** Counts the events of a row again after more of them joined it. */
