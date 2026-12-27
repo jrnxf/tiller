@@ -50,6 +50,7 @@ import {
 import {
   lastAutomationRuns,
   pageAutomationRuns,
+  readLiveThreads,
 } from "../../db/automation-history"
 import {
   runAutomationNow,
@@ -524,12 +525,22 @@ export function automationRoutes({
     })
 
   /** The automation of the path that the caller may read. */
-  async function found(context: RouteContext): Promise<AutomationRecord> {
-    const record = await getAutomation(db, idOf(context))
+  async function found(
+    context: RouteContext,
+    options: { deleted?: boolean } = {},
+  ): Promise<AutomationRecord> {
+    const record = await getAutomation(db, idOf(context), options)
     if (record === null) throw unknown()
     checkReach(runnerOf(context), record)
     return record
   }
+
+  /**
+   * The same for a read. The owner also reads a deleted one while a restore
+   * can take it back, so an old link still offers that.
+   */
+  const readable = (context: RouteContext) =>
+    found(context, { deleted: runnerOf(context) === null })
 
   async function create(context: RouteContext): Promise<Response> {
     const caller = runnerOf(context)
@@ -653,11 +664,11 @@ export function automationRoutes({
       return json(settings)
     }),
     route("GET", "/:id", async (context) =>
-      answer(reads, await found(context)),
+      answer(reads, await readable(context)),
     ),
     route("PATCH", "/:id", change),
     route("GET", "/:id/runs", async (context) => {
-      const { id } = await found(context)
+      const { id } = await readable(context)
       const query = context.url.searchParams
       const before = query.get("before") ?? undefined
       if (before !== undefined && !uuidPattern.test(before)) {
@@ -670,7 +681,17 @@ export function automationRoutes({
       const limit =
         positiveInteger("limit", query.get("limit"), RUNS_PAGE_MAX) ?? RUNS_PAGE
       const { runs, next } = await pageAutomationRuns(db, id, { before, limit })
-      const body: AutomationRunPage = { runs: runs.map(runAnswer), next }
+      const live = await readLiveThreads(
+        db,
+        runs.flatMap(({ thread }) => thread ?? []),
+      )
+      const body: AutomationRunPage = {
+        runs: runs.map((row) => ({
+          ...runAnswer(row),
+          threadOpens: row.thread !== null && live.has(row.thread),
+        })),
+        next,
+      }
       return json(body)
     }),
     // The fire writes the history row, and its own frame follows.
