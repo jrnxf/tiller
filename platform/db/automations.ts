@@ -4,7 +4,18 @@
 // that changes the trigger or the state writes the row and its job in one
 // transaction, so the two agree after any crash.
 
-import { and, asc, count, desc, eq, gte, isNull, or, sql } from "drizzle-orm"
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from "drizzle-orm"
 
 import {
   AutomationError,
@@ -23,6 +34,7 @@ import type {
   AutomationMaker,
   AutomationResult,
   AutomationTrigger,
+  EventTrigger,
   ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -542,4 +554,30 @@ export async function listAutomations(db: Db): Promise<AutomationRecord[]> {
       ),
   )
   return rows.map(toRecord)
+}
+
+/** The event triggers of the active automations, by their runner. */
+export async function readEventTriggers(
+  db: Db,
+): Promise<Map<string, EventTrigger[]>> {
+  const rows = await run(
+    db.orm
+      .select({ runner: automations.runner, trigger: automations.trigger })
+      .from(automations)
+      .where(
+        and(
+          eq(automations.state, "active"),
+          isNull(automations.deletedAt),
+          isNotNull(automations.runner),
+          eq(sql`${automations.trigger}->>'kind'`, "event"),
+        ),
+      ),
+  )
+  const triggers = new Map<string, EventTrigger[]>()
+  for (const { runner, trigger } of rows) {
+    if (runner === null) continue
+    const held = triggers.get(runner) ?? []
+    triggers.set(runner, [...held, trigger as EventTrigger])
+  }
+  return triggers
 }
