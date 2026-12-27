@@ -1,6 +1,6 @@
 # The detail view
 
-Status: built in PR NNNN. Changed from the plan:
+Status: built in PR 1086. Changed from the plan:
 
 - When shows the words of the service, as the receipt card does. A fact that both screens show has one text.
 - The settings also show the model and the quiet setting, because the owner must see all that is set. The mock left them out.
