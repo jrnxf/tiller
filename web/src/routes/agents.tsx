@@ -38,7 +38,7 @@ export const agentRowGrid =
  * skeleton while the read is pending, and nothing when it failed.
  */
 function WeekCost() {
-  const { data, isPending } = useUsage(true)
+  const { data, isPending } = useUsage()
   if (data === undefined) {
     return isPending ? <Skeleton className="h-3.5 w-24" /> : null
   }

@@ -3,10 +3,8 @@
 // and the column of a screen.
 import * as React from "react"
 
-import { usePlanLimits } from "@/api/limits"
-import { quotaOfLimits } from "@/api/limits-view"
-import { useUsage } from "@/api/queries"
-import { quotaOf, type Quota } from "@/api/workspace-view"
+import { usePlanUsageRead } from "@/api/limits"
+import { quotaOfLimits, type Quota } from "@/api/limits-view"
 import { useHubRefusedDevice } from "@/app/thread-list"
 import { PageHeader, PaneFrameContext } from "@/components/page"
 import { useSettings } from "@/components/settings/use-settings"
@@ -73,39 +71,30 @@ export function hostScreen<Props extends object>(
 }
 
 /**
- * The quota of the plan week (spec 5.12): the 7-day window of `GET
- * /api/usage`, read each 30s. With no hub, the weekly window of this Mac
- * with the highest use, from `GET /v1/limits` of the runner (more drivers
- * spec 5.8). Null with no current sample.
+ * The quota of the plan week (spec 5.12): the weekly window with the highest
+ * use, from the runner of this Mac or from the Macs of the hub (more drivers
+ * spec 5.8). Null with no current reading.
  */
 export function useQuota(): Quota | null {
-  const { data } = useUsage(readsHost)
-  // Read in each window with a runner, so the composer line has the limits
-  // at hand when a thread opens.
-  const limits = usePlanLimits()
+  const { limits } = usePlanUsageRead()
   const now = useMinute()
-  if (readsHost) return quotaOf(data)
   return limits === undefined ? null : quotaOfLimits(limits, now)
 }
 
 /**
  * The bar and "41%" of the quota, beside Settings in the sidebar foot and in
- * the phone bottom bar. With `bar` off, the words alone.
+ * the phone bottom bar. The foot has no room for the provider and the week,
+ * so they are in the title. A number that is not live shows its age in place
+ * of the bar: "41% · 3h ago".
  */
-export function QuotaMeta({ bar = true }: { bar?: boolean }) {
-  const quota = useQuota()
-  if (quota === null) return null
-  return <QuotaBar quota={quota} bar={bar} />
-}
-
-function QuotaBar({ quota, bar }: { quota: Quota; bar: boolean }) {
+export function QuotaMeta({ quota }: { quota: Quota }) {
   return (
     <span
       data-slot="workspace-quota"
       title={quota.title}
       className="flex shrink-0 items-center gap-1.5 meta-size whitespace-nowrap text-muted-foreground num"
     >
-      {bar && (
+      {quota.age === null && (
         <span
           aria-hidden
           className="relative h-1 w-8 overflow-hidden rounded-full bg-fg7"
@@ -123,7 +112,7 @@ function QuotaBar({ quota, bar }: { quota: Quota; bar: boolean }) {
           />
         </span>
       )}
-      {bar ? (quota.barLabel ?? quota.label) : quota.label}
+      {quota.percent}%{quota.age !== null && ` · ${quota.age}`}
     </span>
   )
 }
@@ -148,7 +137,7 @@ export function QuotaButton({ onOpen }: { onOpen?: () => void }) {
       }}
       className="flex h-8 shrink-0 items-center rounded-md px-2 outline-none hover:bg-sidebar-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50"
     >
-      <QuotaBar quota={quota} bar />
+      <QuotaMeta quota={quota} />
     </button>
   )
 }

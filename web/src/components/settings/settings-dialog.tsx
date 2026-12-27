@@ -60,7 +60,7 @@ import {
   sectionShows,
   ShortcutSection,
 } from "@/routes/settings"
-import { UsageRoute, UsageSkeleton } from "@/routes/usage"
+import { UsageScreen } from "@/routes/usage"
 
 const CLOSE = "Close settings"
 
@@ -120,7 +120,7 @@ function RepositoriesPane({ detail }: { detail: string | null }) {
 /** Usage: the limits of this Mac start with the pane, as with the page. */
 function UsagePane() {
   React.useEffect(() => startPlanLimits(queryClient), [])
-  return <UsageRoute />
+  return <UsageScreen />
 }
 
 const panes: Record<SettingsSectionId, Pane> = {
@@ -132,7 +132,7 @@ const panes: Record<SettingsSectionId, Pane> = {
   repositories: { Screen: RepositoriesPane, Skeleton: RepositoriesSkeleton },
   providers: groups("providers", ProvidersSection),
   automations: groups("automations", AutomationsSection),
-  usage: { Screen: UsagePane, Skeleton: UsageSkeleton },
+  usage: { Screen: UsagePane },
   devices: groups("devices", DevicesSection),
 }
 

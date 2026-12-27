@@ -34,9 +34,8 @@ const ticketReads = [
 // What the agents in code add to the shell of each page: the agent list of the
 // palette and the start form, the sidebar answer of the host (sidebarQuery of
 // web/src/api/queries.ts: the need of a run page, the waits of the run
-// profiles) and the quota of the Workspace row (useQuota of
-// web/src/components/workspace, usageQuery).
-const shellReads = ["/api/agents", "/api/threads/sidebar", "/api/usage"]
+// profiles).
+const shellReads = ["/api/agents", "/api/threads/sidebar"]
 
 // The first segment of each Workspace screen, with the old link of /agents.
 // They always read the marks of the repositories (./page-reads.ts).
@@ -119,11 +118,12 @@ async function readsOf(
       ...(pick.length > 0 ? ["/api/repositories"] : []),
     ]
   }
-  // The Agents screen (desktop shell spec 5.13): the schedule and the newest
-  // runs of each agent. The old /overview link lands there.
+  // The Agents screen (desktop shell spec 5.13): the schedule, the cost of the
+  // week and the newest runs of each agent. The old /overview link lands there.
   if ((first === "agents" || first === "overview") && second === undefined) {
     return [
       "/api/schedule",
+      "/api/usage",
       ...deps.registry
         .list()
         .map((entry) => `${agentPath(entry.id)}/runs?limit=${recentLimit}`),

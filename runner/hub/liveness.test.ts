@@ -8,6 +8,7 @@ import * as fs from "node:fs/promises"
 
 import {
   fetchProbe,
+  type HubLineOptions,
   openHubLine,
   type Connect,
   type LineCore,
@@ -146,6 +147,7 @@ function startLine(
   input: {
     probe?: number | null | (() => Promise<number | null>)
     core?: Partial<LineCore>
+    limits?: HubLineOptions["limits"]
   } = {},
 ) {
   const clock = fakeClock()
@@ -181,6 +183,7 @@ function startLine(
       typeof input.probe === "function" ? input.probe() : (input.probe ?? null),
     timers: clock.timers,
     log: (message) => logs.push(message),
+    ...(input.limits === undefined ? {} : { limits: input.limits }),
   })
   line.start()
   return { line, clock, sockets, refused, logs }
@@ -552,8 +555,11 @@ test("the runner sends a machine frame at once and each 60s", async () => {
     reads++
     return { bavail: 1_000, bsize: 4_096 }
   }) as unknown as typeof fs.statfs)
+  // The bug: the phone shows no plan usage, because the frame leaves the Mac
+  // without the limits that the runner holds.
+  const limits = [{ provider: "claude", at: 1, windows: [] }]
   try {
-    const { line, clock, sockets } = startLine()
+    const { line, clock, sockets } = startLine({ limits: async () => limits })
     await settle()
     const socket = last(sockets)
     await welcome(socket)
@@ -564,7 +570,7 @@ test("the runner sends a machine frame at once and each 60s", async () => {
     expect(machines()).toBe(1)
     // The stub reaches the free-disk read: 1,000 blocks of 4,096 bytes.
     expect(socket.sent.find((frame) => frame.type === "machine")).toMatchObject(
-      { disk: { free: 4_096_000 } },
+      { disk: { free: 4_096_000 }, limits },
     )
     await clock.advance(30_000)
     socket.on.message(JSON.stringify({ type: "pong" }))

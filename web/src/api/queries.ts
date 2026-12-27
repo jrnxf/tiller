@@ -434,12 +434,11 @@ export function useSuspenseAgentsFolder() {
 }
 
 /**
- * The usage of the plan for the quota of the sidebar foot and the cost of
- * the Agents header. It loads again each half minute. `enabled` is false
- * where the app reads no host (the shell with no hub).
+ * The usage of the plan for the cost of the Agents header. It loads again
+ * each half minute.
  */
-export function useUsage(enabled: boolean) {
-  return useQuery({ ...usageQuery, refetchInterval: 30_000, enabled })
+export function useUsage() {
+  return useQuery({ ...usageQuery, refetchInterval: 30_000 })
 }
 
 export function useSuspenseUsage() {

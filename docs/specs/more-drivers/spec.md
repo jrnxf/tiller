@@ -347,8 +347,8 @@ Each Codex turn also writes `rate_limit.sample` into the thread log, as Claude t
 
 Where the app shows them:
 
-- The quota bar of the Workspace row (desktop shell spec section 5.12) reads `GET /v1/limits` when no hub is there. It shows the weekly window of the provider with the highest use, for example "Codex 41% of week". The bar has room for one number, and the weekly window stops work for longer than the 5h window. No product was found that does this, so it is a pick of this spec.
-- "Usage" of the Workspace screens shows a "This Mac" section, with each window of each provider and its reset time ("Resets in 3h"). T3 Code shows the same windows on a usage screen and in Settings.
+- The quota bar of the sidebar foot (desktop shell spec section 5.12) shows the weekly window of the provider with the highest use, for example "41%" with the title "Codex weekly limit: 41% used." The bar has room for one number, and the weekly window stops work for longer than the 5h window. No product was found that does this, so it is a pick of this spec. The shell reads `GET /v1/limits`. A browser or a phone reads the last limits that each Mac sent to the hub (thread protocol spec 5.30).
+- The Usage section of the settings dialog shows each window of each provider and its reset time ("Resets in 3h"): under "This Mac" in the shell, and under "Plan limits" in a browser. T3 Code shows the same windows on a usage screen and in Settings.
 - The composer shows a line only when a window has the status `allowed_warning` or `rejected`: "Codex: 5h limit at 92%. Resets in 42m." or "Codex: 5h limit reached. Resets in 42m." Thread screens spec section 6.3, item 4, set "only when it is close". For Claude, the server decides `allowed_warning`. For Codex, the 90% above decides it. The draft of this spec had a flat 90% with no source.
 
 ### 5.9 The agent's plan

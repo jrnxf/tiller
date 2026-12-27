@@ -1,6 +1,5 @@
-// What the shell shows (desktop shell spec 5.12 and 5.13): the quota of
-// the sidebar foot, the groups of the Agents screen and the rows of the
-// Repositories screen.
+// What the shell shows (desktop shell spec 5.13): the groups of the Agents
+// screen and the rows of the Repositories screen.
 import {
   placeLabel,
   repositoryLabel,
@@ -8,73 +7,9 @@ import {
   type ThreadGroup,
 } from "@jrnxf/tiller/chat/client"
 
-import { planWindow, resetLabel } from "@/api/usage-view"
-
-import type { ApiAgentEntry, UsageResponse } from "@platform/http/api-types"
+import type { ApiAgentEntry } from "@platform/http/api-types"
 
 import type { AgentTile, HomeAgentRow } from "@/api/home-view"
-
-const dayMs = 86_400_000
-const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" })
-
-/** The same 24h buckets as the host, labelled in the viewer's time zone. */
-export function usageDays(usage: UsageResponse, now: number) {
-  const { periodStart, periodEnd } = usage.plan.agentShare
-  const peak = Math.max(1, ...usage.runsPerDay)
-  // The rolling week ends at the instant of the read.
-  const current = Math.min(now, Date.parse(periodEnd) - 1)
-  return usage.runsPerDay.map((count, index) => {
-    const start = Date.parse(periodStart) + index * dayMs
-    return {
-      start,
-      label: weekday.format(start),
-      count,
-      share: count / peak,
-      current: start <= current && current < start + dayMs,
-    }
-  })
-}
-
-export type Quota = {
-  /** A whole percent of the 7-day window of the plan. It can pass 100. */
-  percent: number
-  /**
-   * The week is at the safety stop of the plan (`plan.ceiling`): no agent
-   * run starts, so the bar turns red.
-   */
-  atCeiling: boolean
-  /** "41% of week". */
-  label: string
-  /**
-   * The text beside the bar, when the label is too wide for the sidebar
-   * row: "41%". The row has room for the bar and "100%" only.
-   */
-  barLabel?: string
-  /** "Weekly quota: 41% used. It resets Thu 09:00." */
-  title: string
-}
-
-/**
- * The quota of the sidebar foot, from the 7-day window of the plan. Null
- * with no usage (no hub) or no current sample, so the bar never shows a
- * false 0%.
- */
-export function quotaOf(usage: UsageResponse | undefined): Quota | null {
-  if (usage === undefined) return null
-  const window = planWindow(usage, "seven_day")
-  if (window === null || window.utilization === null) return null
-  const percent = Math.round(window.utilization * 100)
-  const resets =
-    window.resetsAt === null ? "" : ` It resets ${resetLabel(window.resetsAt)}.`
-  return {
-    percent,
-    atCeiling: window.utilization >= usage.plan.ceiling,
-    label: `${percent}% of week`,
-    // "41% of week" beside the bar passes the edge of the sidebar foot.
-    barLabel: `${percent}%`,
-    title: `Weekly quota: ${percent}% used.${resets}`,
-  }
-}
 
 export type AgentGroupKey = "running" | "idle" | "setup"
 

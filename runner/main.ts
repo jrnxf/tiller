@@ -69,6 +69,7 @@ import { openRunnerLog, type RunnerLog } from "./launchd/log"
 import { defaultDataFolder, defaultLogFolder } from "./launchd/paths"
 import { readShellPath } from "./launchd/shell-path"
 import { admitStart } from "./launchd/starts"
+import { readLimits } from "./limits/read"
 import { redactedSink } from "./mcp/redact"
 import { makeTokenRegistry } from "./mcp/registry"
 import { startToolServer, type ToolServer } from "./mcp/server"
@@ -553,6 +554,8 @@ async function main() {
     name,
     triggers,
     providers: () => providers(core.acpAgents, sandbox?.reason() ?? null),
+    // The read can start a Codex process: not for a fake runner of a test.
+    ...(script === null ? { limits: readLimits } : {}),
   })
   line = hub
   let server: RunnerServer
