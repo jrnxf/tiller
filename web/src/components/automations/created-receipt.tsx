@@ -16,6 +16,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react"
+import * as React from "react"
 
 import {
   Acts,
@@ -67,11 +68,25 @@ export function CreatedReceipt({
   const reminder = automation.kind === "reminder"
   const paused = state === "paused"
   const next = nextTimes(automation.next, zoneOf(automation), now)
-  const facts = factsOf(entryOf(automation), automation, {
+  // The first run makes the thread. This page is in no thread, so the words
+  // stay "One thread" and do not turn into "Another thread".
+  const made = { ...automation, thread: null }
+  const facts = factsOf(entryOf(made), made, {
     thread: undefined,
     runner: () => runnerName,
   })
   const error = acts.errors.get(id)
+  // Pause leaves with its answer, and Resume comes at another place. The focus
+  // goes from one to the other.
+  const toggle = React.useRef<HTMLButtonElement>(null)
+  const pressed = React.useRef(false)
+  React.useLayoutEffect(() => {
+    const lost = document.activeElement === document.body
+    if (pressed.current && lost && state !== "ended") {
+      toggle.current?.focus({ preventScroll: true })
+    }
+    pressed.current = false
+  }, [state])
   const off = runOff(automation)
   const note =
     error ??
@@ -85,9 +100,15 @@ export function CreatedReceipt({
             ? "A push. No model runs."
             : "You get a push when a run waits on you.")
   const press = (what: PageAct) => ({
-    disabled: away || acts.busy.has(id) || (what === "run" && off !== null),
+    disabled:
+      away ||
+      acts.busy.has(id) ||
+      (what === "run" && (off !== null || acts.starting.has(id))),
     focusableWhenDisabled: true,
-    onClick: () => acts.act(automation, what),
+    onClick: () => {
+      pressed.current = what === "pause" || what === "resume"
+      acts.act(automation, what)
+    },
   })
   return (
     <div
@@ -175,7 +196,7 @@ export function CreatedReceipt({
             className={cn(
               NOTE,
               // A phone has no room for a hint, and a problem must show.
-              error === undefined && !away
+              error === undefined && !away && off === null
                 ? "@max-md/receipt:hidden"
                 : "@max-md/receipt:basis-full @max-md/receipt:px-1.5 @max-md/receipt:pt-1",
               error !== undefined && "text-destructive",
@@ -195,6 +216,7 @@ export function CreatedReceipt({
             {state === "active" && (
               <ReceiptButton
                 variant="outline"
+                ref={toggle}
                 data-command="pause-automation"
                 {...press("pause")}
               >
@@ -221,6 +243,7 @@ export function CreatedReceipt({
             </ReceiptButton>
             {paused && (
               <ReceiptButton
+                ref={toggle}
                 data-command="resume-automation"
                 {...press("resume")}
               >

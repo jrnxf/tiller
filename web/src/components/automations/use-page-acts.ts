@@ -25,6 +25,8 @@ export type PageAct = Exclude<AutomationAct, "restore" | "clear-note">
 export type PageActs = {
   /** The automations whose act has no answer yet. */
   busy: ReadonlySet<string>
+  /** The automations that the owner ran just now. The list has no run yet. */
+  starting: ReadonlySet<string>
   /** Why the last act of an automation did not work, by its id. */
   errors: ReadonlyMap<string, string>
   act: (automation: Automation, what: PageAct) => void
@@ -41,6 +43,8 @@ export function usePageActs(
   const { act: write } = useAutomationActs()
   const open = React.useRef(new Set<string>())
   const [busy, setBusy] = React.useState<ReadonlySet<string>>(new Set())
+  const started = React.useRef(new Set<string>())
+  const [starting, setStarting] = React.useState<ReadonlySet<string>>(new Set())
   const [errors, setErrors] = React.useState<ReadonlyMap<string, string>>(
     new Map(),
   )
@@ -48,6 +52,7 @@ export function usePageActs(
     const { id, name } = automation
     // The ref, and not the state: two presses can come before a draw.
     if (open.current.has(id)) return
+    if (what === "run" && started.current.has(id)) return
     open.current.add(id)
     setBusy(new Set(open.current))
     setErrors((held) => {
@@ -76,10 +81,15 @@ export function usePageActs(
               description: name,
               timeout: 4000,
             })
-            setTimeout(
-              () => void refresh(client, keys.automations),
-              RUN_STARTS_MS,
-            )
+            // Until the list has the run, a second press would start another.
+            started.current.add(id)
+            setStarting(new Set(started.current))
+            setTimeout(() => {
+              void refresh(client, keys.automations).finally(() => {
+                started.current.delete(id)
+                setStarting(new Set(started.current))
+              })
+            }, RUN_STARTS_MS)
           }
           if (what === "delete") {
             onDeleted(id)
@@ -106,5 +116,5 @@ export function usePageActs(
         setBusy(new Set(open.current))
       })
   }
-  return { busy, errors, act }
+  return { busy, starting, errors, act }
 }

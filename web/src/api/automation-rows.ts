@@ -37,9 +37,9 @@ function stateOf(automation: Automation, now: number): RowState {
     }
   }
   const run = openRun(automation)
-  if (run !== null) {
-    return { kind: run.startedAt === null ? "starting" : "working" }
-  }
+  if (run !== null && run.startedAt !== null) return { kind: "working" }
+  // A Mac that is offline can hold a run for hours. A pause must show then.
+  if (run !== null && automation.state === "active") return { kind: "starting" }
   if (automation.state !== "active") return { kind: automation.state }
   const next = nextTimes(automation.next, zoneOf(automation), now)
   return { kind: "next", text: next?.until ?? "Now" }
@@ -79,7 +79,12 @@ export function runOff(automation: Automation): string | null {
   if (waitingRun(automation) !== null) {
     return "No new run starts while one waits on you."
   }
-  return openRun(automation) === null ? null : "A run works now."
+  const run = openRun(automation)
+  if (run === null) return null
+  if (run.startedAt !== null) return "A run works now."
+  return automation.kind === "reminder"
+    ? "A push is on its way."
+    : "A run is on its way to its Mac."
 }
 
 /** The place of a row in the list: the smaller one is higher. */

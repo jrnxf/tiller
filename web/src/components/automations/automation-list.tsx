@@ -328,6 +328,7 @@ function RowMenu({
 }) {
   const { id, name, state } = automation
   const off = away || acts.busy.has(id)
+  const noRun = runOff(automation)
   const item = "max-md:min-h-11 pointer-coarse:min-h-11"
   return (
     <DropdownMenu>
@@ -364,11 +365,16 @@ function RowMenu({
         <DropdownMenuItem
           className={item}
           data-command="run-automation"
-          disabled={off || runOff(automation) !== null}
+          disabled={off || acts.starting.has(id) || noRun !== null}
           onClick={() => acts.act(automation, "run")}
         >
           <PlayIcon />
-          {runLabel(automation)}
+          <span className="flex min-w-0 flex-col">
+            {runLabel(automation)}
+            {noRun !== null && (
+              <span className="text-xs leading-4 text-pretty">{noRun}</span>
+            )}
+          </span>
         </DropdownMenuItem>
         {state === "active" && (
           <DropdownMenuItem
