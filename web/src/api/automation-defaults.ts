@@ -5,8 +5,6 @@
 import {
   lastModel,
   newThreadModelPick,
-  placeOf,
-  repositoryItems,
   type AppSettings,
 } from "@jrnxf/tiller/chat/client"
 import {
@@ -26,7 +24,7 @@ import {
 } from "./protocol-source"
 import { useThreadListSnapshot } from "@/app/thread-list"
 
-import type { ThreadSummary } from "@jrnxf/tiller/chat/protocol"
+import type { ThreadPlace, ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 
 import type { DraftDefaults } from "./automation-draft-view"
 
@@ -45,10 +43,18 @@ export type NewAutomationDefaults = {
 const isReader = (provider: string) =>
   provider === "claude" || provider === "codex"
 
-/** The repository that the owner used last on a runner. */
-function lastPlace(threads: readonly ThreadSummary[]) {
-  const item = repositoryItems(threads)[0]
-  return item === undefined ? undefined : placeOf(item)
+/**
+ * The repository of the newest thread that has one. A worktree goes when its
+ * thread is archived, so an automation works in the main checkout.
+ */
+function lastPlace(newest: readonly ThreadSummary[]): ThreadPlace | undefined {
+  const place = newest.find((one) => Boolean(one.place.folder?.trim()))?.place
+  if (place === undefined) return undefined
+  const { repository, worktree } = place
+  return {
+    folder: worktree?.main ?? place.folder,
+    ...(Boolean(repository?.trim()) && { repository }),
+  }
 }
 
 const lastFirst = (threads: readonly ThreadSummary[]) =>
@@ -67,8 +73,16 @@ export function defaultsOfRunner({
   settings: AppSettings
 }): NewAutomationDefaults {
   const ready = providers.filter((one) => one.ready)
-  const provider = ready.find(readsSentences) ?? ready[0] ?? providers[0]
-  const place = lastPlace(threads.filter((one) => one.runner === runner))
+  const own = lastFirst(threads).filter((one) => one.runner === runner)
+  const readers = ready.filter(readsSentences)
+  // The one that the owner used last, of those that read a sentence.
+  const used = own.find((one) => readers.some(({ id }) => id === one.provider))
+  const provider =
+    readers.find(({ id }) => id === used?.provider) ??
+    readers[0] ??
+    ready[0] ??
+    providers[0]
+  const place = lastPlace(own)
   const reads = provider === undefined || readsSentences(provider)
   if (runner === null || provider === undefined) {
     return { defaults: null, source: "runner", noMac: false, reads }
@@ -158,7 +172,12 @@ export async function loadNewAutomationDefaults(
   ])
 }
 
-export function useNewAutomationDefaults(): NewAutomationDefaults {
+export function useNewAutomationDefaults(): NewAutomationDefaults & {
+  /** The threads came, so the place that the owner used last is known. */
+  settled: boolean
+  /** The name of a Mac, for the owner: "This Mac". */
+  runnerName: (id: string | null) => string
+} {
   const own = hasProtocolSource()
   const { data: info } = useQuery({ ...protocolInfoQuery, enabled: own })
   const { data: providers } = useQuery({
@@ -171,8 +190,8 @@ export function useNewAutomationDefaults(): NewAutomationDefaults {
     refetchInterval: false,
   })
   const settings = useAppSettings()
-  const { all } = useThreadListSnapshot()
-  return React.useMemo(() => {
+  const { all, loaded: settled } = useThreadListSnapshot()
+  const made = React.useMemo(() => {
     const threads = all.map(({ summary }) => summary)
     return own
       ? defaultsOfRunner({
@@ -183,4 +202,9 @@ export function useNewAutomationDefaults(): NewAutomationDefaults {
         })
       : defaultsOfHub(hub?.runners, threads)
   }, [own, info, providers, hub, all, settings])
+  const runnerName = (id: string | null) =>
+    own && id !== null && id === info?.id
+      ? "This Mac"
+      : (hub?.runners.find((one) => one.id === id)?.name ?? "Another Mac")
+  return { ...made, settled, runnerName }
 }

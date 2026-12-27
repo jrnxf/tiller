@@ -91,7 +91,20 @@ function Body({
 }) {
   const navigate = useNavigate()
   const made = useNewAutomationDefaults()
-  const acts = useAutomationActs()
+  const list = React.useRef<HTMLHeadingElement>(null)
+  const deleted = React.useRef<string | null>(null)
+  const acts = useAutomationActs((id) => {
+    deleted.current = id
+  })
+  // The row leaves with the button that had the focus, so the list takes it.
+  React.useLayoutEffect(() => {
+    const id = deleted.current
+    if (id === null || automations.some((one) => one.id === id)) return
+    deleted.current = null
+    if (document.activeElement === document.body) {
+      list.current?.focus({ preventScroll: true })
+    }
+  }, [automations])
   const field = React.useRef<SentenceFieldHandle>(null)
   const scroll = React.useRef<HTMLDivElement>(null)
   // The automation whose receipt shows, and each one of this visit.
@@ -105,12 +118,15 @@ function Body({
       ...(start !== undefined && { state: { automationForm: start } }),
     })
   const pick = (suggestion: AutomationSuggestion) => {
-    const text = suggestionSentence(suggestion)
     if (field.current === null) {
-      openForm({ text, draft: null, field: null })
+      openForm({
+        text: suggestionSentence(suggestion),
+        draft: null,
+        field: null,
+      })
       return
     }
-    field.current.fill(text)
+    field.current.fill(suggestion)
     scroll.current?.scrollTo({ top: 0, behavior: scrollMotion() })
   }
   return (
@@ -126,11 +142,7 @@ function Body({
                 <CreatedReceipt
                   key={shown.id}
                   automation={shown}
-                  runnerName={
-                    made.defaults?.runner === shown.runner
-                      ? (made.defaults?.runnerName ?? "Another Mac")
-                      : "Another Mac"
-                  }
+                  runnerName={made.runnerName(shown.runner)}
                   acts={acts}
                   away={away}
                   onDismiss={() => {
@@ -141,8 +153,8 @@ function Body({
               )
             }
             onText={() => setCreated(null)}
-            onCreated={({ id }) => {
-              setCreated(id)
+            onCreated={({ id }, next) => {
+              setCreated(next ? null : id)
               setFresh((held) => new Set(held).add(id))
             }}
             openForm={openForm}
@@ -172,6 +184,7 @@ function Body({
           onBlank={() => openForm()}
         />
         <AutomationList
+          heading={list}
           automations={automations}
           limit={limits?.active ?? null}
           fresh={fresh}

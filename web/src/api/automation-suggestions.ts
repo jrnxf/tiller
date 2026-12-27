@@ -68,17 +68,27 @@ export const automationSuggestions: readonly AutomationSuggestion[] = [
   },
 ]
 
-/** The sentence that a press puts in the field. */
-export function suggestionSentence({
+/** The name of the automation that a suggestion makes. */
+export const suggestedName = ({
   kind,
+  name,
   prompt,
-  when,
-}: AutomationSuggestion): string {
+}: AutomationSuggestion): string => (kind === "reminder" ? prompt : name)
+
+const taskOf = ({ kind, prompt }: AutomationSuggestion): string => {
   const task = prompt.slice(0, 1).toLowerCase() + prompt.slice(1)
-  return kind === "reminder"
-    ? `${when}, remind me to ${task}`
-    : `${when}, ${task}`
+  return kind === "reminder" ? `remind me to ${task}` : task
 }
+
+/** The sentence that a press puts in the field. */
+export const suggestionSentence = (suggestion: AutomationSuggestion): string =>
+  `${suggestion.when}, ${taskOf(suggestion)}`
+
+/** The text still asks for the task of the suggestion, maybe at another time. */
+export const isFromSuggestion = (
+  text: string,
+  suggestion: AutomationSuggestion,
+): boolean => text.trim().endsWith(taskOf(suggestion))
 
 /**
  * The suggestions of the grid at rest: first those that the owner has no
@@ -91,8 +101,8 @@ export function leadingSuggestions(
   count: number,
 ): AutomationSuggestion[] {
   const held = new Set(automations.map(({ name }) => name.toLowerCase()))
-  const isHeld = ({ name }: AutomationSuggestion) =>
-    held.has(name.toLowerCase())
+  const isHeld = (one: AutomationSuggestion) =>
+    held.has(suggestedName(one).toLowerCase())
   return suggestions
     .toSorted((a, b) => Number(isHeld(a)) - Number(isHeld(b)))
     .slice(0, count)

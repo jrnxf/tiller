@@ -35,75 +35,79 @@ export type AutomationActs = {
 const wordsOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
-export function useAutomationActs(): AutomationActs {
+export function useAutomationActs(
+  /** An automation left the list. */
+  onDeleted: (id: string) => void,
+): AutomationActs {
   const client = useQueryClient()
   const open = React.useRef(new Set<string>())
   const [busy, setBusy] = React.useState<ReadonlySet<string>>(new Set())
   const [errors, setErrors] = React.useState<ReadonlyMap<string, string>>(
     new Map(),
   )
-  const act = React.useCallback(
-    (automation: Automation, what: PageAct) => {
-      const { id, name } = automation
-      // The ref, and not the state: two presses can come before a draw.
-      if (open.current.has(id)) return
-      open.current.add(id)
-      setBusy(new Set(open.current))
-      setErrors((held) => {
-        if (!held.has(id)) return held
-        const next = new Map(held)
-        next.delete(id)
-        return next
-      })
-      const restore = () =>
-        writeAutomation(client, () => actOnAutomation(id, "restore")).catch(
-          (error: unknown) => {
+  const act = (automation: Automation, what: PageAct) => {
+    const { id, name } = automation
+    // The ref, and not the state: two presses can come before a draw.
+    if (open.current.has(id)) return
+    open.current.add(id)
+    setBusy(new Set(open.current))
+    setErrors((held) => {
+      if (!held.has(id)) return held
+      const next = new Map(held)
+      next.delete(id)
+      return next
+    })
+    const restore = () =>
+      writeAutomation(client, () => actOnAutomation(id, "restore")).catch(
+        (error: unknown) => {
+          toast.add({
+            title: `Could not bring back ${name}`,
+            description: wordsOf(error),
+            timeout: UNDO_MS,
+          })
+        },
+      )
+    writeAutomation(client, () => actOnAutomation(id, what))
+      .then(
+        () => {
+          if (what === "run") {
             toast.add({
-              title: `Could not bring back ${name}`,
-              description: wordsOf(error),
-              timeout: UNDO_MS,
+              title:
+                automation.kind === "reminder"
+                  ? "The reminder goes out now"
+                  : "The run starts now",
+              description: name,
+              timeout: 4000,
             })
-          },
-        )
-      writeAutomation(client, () => actOnAutomation(id, what))
-        .then(
-          () => {
-            if (what === "run") {
-              toast.add({
-                title: "The run starts now",
-                description: name,
-                timeout: 4000,
-              })
-              setTimeout(
-                () => void refresh(client, keys.automations),
-                RUN_STARTS_MS,
-              )
-            }
-            if (what === "delete") {
-              const shown = toast.add({
-                title: "Deleted",
-                description: name,
-                timeout: UNDO_MS,
-                actionProps: {
-                  children: "Undo",
-                  onClick: () => {
-                    toast.close(shown)
-                    void restore()
-                  },
+            setTimeout(
+              () => void refresh(client, keys.automations),
+              RUN_STARTS_MS,
+            )
+          }
+          if (what === "delete") {
+            onDeleted(id)
+            const shown = toast.add({
+              title: "Deleted",
+              description: name,
+              timeout: UNDO_MS,
+              actionProps: {
+                children: "Undo",
+                onClick: () => {
+                  toast.close(shown)
+                  void restore()
                 },
-              })
-            }
-          },
-          (error: unknown) => {
-            setErrors((held) => new Map(held).set(id, wordsOf(error)))
-          },
-        )
-        .finally(() => {
-          open.current.delete(id)
-          setBusy(new Set(open.current))
-        })
-    },
-    [client],
-  )
+              },
+            })
+          }
+        },
+        (error: unknown) => {
+          setErrors((held) => new Map(held).set(id, wordsOf(error)))
+        },
+      )
+      .finally(() => {
+        open.current.delete(id)
+        setBusy(new Set(open.current))
+      })
+  }
   return { busy, errors, act }
 }

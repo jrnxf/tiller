@@ -130,10 +130,7 @@ export function AutomationsBodySkeleton() {
 /** The whole page while its route loads. */
 export function AutomationsSkeleton() {
   return (
-    <AutomationsFrame
-      busy
-      line={<Skeleton render={<span />} className="block h-2.5 w-20" />}
-    >
+    <AutomationsFrame busy line={<Line className="h-4" bar="w-20" />}>
       <AutomationsBodySkeleton />
     </AutomationsFrame>
   )

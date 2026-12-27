@@ -50,12 +50,15 @@ export const countWords = (
     : `${activeCount(automations)} of ${limit} active`
 
 export function AutomationList({
+  heading,
   automations,
   limit,
   fresh,
   acts,
   away,
 }: {
+  /** It takes the focus after a delete. */
+  heading: React.Ref<HTMLHeadingElement>
   automations: readonly Automation[]
   /** The most active automations, or null while it is not known. */
   limit: number | null
@@ -73,7 +76,9 @@ export function AutomationList({
   return (
     <section data-panel="automation-list" className="mt-7">
       <div className={LABEL}>
-        <h2>Your automations</h2>
+        <h2 ref={heading} tabIndex={-1} className="outline-none">
+          Your automations
+        </h2>
         <span className="font-normal num">
           {countWords(automations, limit)}
         </span>
