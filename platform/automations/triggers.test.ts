@@ -19,6 +19,7 @@ import { connectFakeRunner } from "../hub/fake-runner"
 import { LINE_PATH } from "../hub/line"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { subscribeAutomationChanges } from "./changes"
 import { loadConfig } from "@/platform/config"
 import { loadRegistry } from "@/platform/registry"
 import {
@@ -28,11 +29,14 @@ import {
 } from "@/platform/testing/postgres"
 import { signIn, type SignedIn } from "@/tests/support/sign-in"
 
+import type { Notification, NotificationChannel } from "../notify/channel"
+
 let postgres: TestPostgres
 let db: Db
 let executor: Executor
 let server: HttpServer
 let device: SignedIn
+const pushes: Notification[] = []
 
 beforeAll(async () => {
   postgres = await startPostgres()
@@ -52,7 +56,18 @@ beforeAll(async () => {
     runner: createFakeRunner({ recordings: "text" }),
     liveRunLimit: config.liveRunLimit,
   })
-  server = startServer({ config, deps: { registry, db, executor }, port: 0 })
+  const channel: NotificationChannel = {
+    name: "test",
+    send: (notification) => {
+      pushes.push(notification)
+      return Promise.resolve()
+    },
+  }
+  server = startServer({
+    config,
+    deps: { registry, db, executor, channel },
+    port: 0,
+  })
   device = await signIn(db)
 }, POSTGRES_START_TIMEOUT_MS)
 
@@ -206,4 +221,89 @@ test("an older runner closes its line on the new frame", async () => {
   expect(older.lists()).toEqual([])
   older.close()
   newer.close()
+})
+
+/** A runner on the line that reports what it read, as the loop does. */
+async function reporter(runner: string) {
+  const line = await connect(runner, every)
+  const { authorization } = await signIn(db, { runner })
+  return {
+    ...line,
+    report: async (
+      github: string,
+      repositories: Record<string, string> = {},
+    ): Promise<number> => {
+      const readAt = Date.now()
+      const response = await fetch(
+        `http://127.0.0.1:${server.port}/v1/automations/events`,
+        {
+          method: "POST",
+          headers: { authorization, "content-type": "application/json" },
+          body: JSON.stringify({ readAt, github, repositories, events: [] }),
+        },
+      )
+      expect(response.status).toBe(200)
+      return readAt
+    },
+  }
+}
+
+test("a Mac that is signed out sends a push at each report", async () => {
+  const mac = await reporter("mac-signed-out")
+  // No automation needs GitHub yet, so nobody must act.
+  await mac.report("signed_out")
+  expect(pushes).toEqual([])
+
+  const { id } = await make("mac-signed-out", "issue.opened")
+  await Promise.all([1, 2, 3, 4].map(() => mac.report("signed_out")))
+  await mac.report("missing")
+  const push = {
+    title: "No GitHub events on Work Mac",
+    body: "Sign in to GitHub with gh auth login on Work Mac.",
+    url: `/automations/${id}`,
+  }
+  expect(pushes).toEqual([push])
+
+  // It ends and starts again.
+  await mac.report("ok", { "octo/shop": "ok" })
+  await mac.report("signed_out")
+  expect(pushes).toEqual([push, push])
+  mac.close()
+})
+
+test("a repository that is readable again still shows trouble", async () => {
+  const mac = await reporter("mac-no-access")
+  const { id } = await make("mac-no-access", "issue.opened")
+  const shown = async () => {
+    const { eventTrouble, eventReadAt } = await call("GET", `/${id}`)
+    return { eventTrouble, eventReadAt }
+  }
+  pushes.length = 0
+  let changes = 0
+  const stop = subscribeAutomationChanges(() => (changes += 1))
+  try {
+    let read = await mac.report("ok", { "octo/shop": "no_access" })
+    expect(await shown()).toEqual({
+      eventTrouble: "repository_no_access",
+      eventReadAt: read,
+    })
+    expect(pushes.map(({ body }) => body)).toEqual([
+      "The GitHub sign-in of Work Mac cannot read octo/shop.",
+    ])
+
+    // An issue needs no pull request, so `partial` is no trouble for it.
+    changes = 0
+    read = await mac.report("ok", { "octo/shop": "partial" })
+    expect(await shown()).toEqual({ eventTrouble: null, eventReadAt: read })
+    expect(changes).toBe(1)
+
+    // The same state again gives a new time, and no app reads the list.
+    read = await mac.report("ok", { "octo/shop": "partial" })
+    expect(await shown()).toEqual({ eventTrouble: null, eventReadAt: read })
+    expect(changes).toBe(1)
+    expect(pushes).toHaveLength(1)
+  } finally {
+    stop()
+    mac.close()
+  }
 })

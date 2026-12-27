@@ -418,6 +418,10 @@ Four of the five products of section 2.4 limit who can trigger.
 
 Each state shows in the detail view and on the receipt. A state that ends shows no more.
 
+When two states hold, the first of this order shows: the runner is too old, `gh` is signed out or missing, the sign-in cannot read the repository, the runner is offline, the limit is near, more than 50 open pull requests. A paused automation shows only the first one: the runner reads nothing for it, so the others can be old.
+
+"One push, once" holds until the state ends and starts again. A state that no active automation is about sends no push.
+
 ### 5.12 The run history
 
 - `automation_runs` gets one column, `events`: the count of events of the run. `detail` holds the first event in words: "#431 opened by octocat", or "3 events: #428, #429 and #430 opened".
@@ -454,7 +458,8 @@ The list of the frame, in the field `github`:
 - The runner checks each entry. It skips one that is not valid and an event that it does not know, and logs that once for each line. The other entries hold. A value that is no list changes nothing. The line stays open in each case.
 - The runner holds the last list while the line is closed. An empty list, a leave of the hub and a pairing with another hub all mean that nothing is wanted. Before the first list, and after a line that stopped for good, the runner has no list: it reads nothing and forgets nothing.
 - A runner names `triggers.github` only when the loop of the reads runs in it. A runner that takes the frame and does not read must not name it.
-- `eventTrouble` on an automation of the API gives the first state of section 5.11 as `runner_too_old`. It is null with no known cause, and for a runner that never opened a line.
+- `eventTrouble` on an automation of the API gives its state of section 5.11: `runner_too_old`, `github_signed_out`, `github_missing`, `repository_no_access`, `runner_offline`, `github_limited` or `repository_partial`. It is null with no known cause, and for a runner that never opened a line.
+- `eventReadAt` gives the time of the last read of its repository, as the last report said. A new time alone sends no frame to the open apps. The detail view reads the automation again every 60s while it is open.
 
 A runner with no event trigger reads nothing and sends no report.
 
@@ -526,6 +531,7 @@ Each task is one pull request. A pull request names its issue file. A time is th
 | Fold and fire | [04-fold-and-fire](issues/04-fold-and-fire.md) | 1h15m |
 | The event block | [05-event-block](issues/05-event-block.md) | 30m |
 | The trigger list for the runner | [06-trigger-list](issues/06-trigger-list.md) | 45m |
+| The GitHub states | [13-github-states](issues/13-github-states.md) | 45m |
 
 ### 6.3 Wave 3: the runner
 
@@ -548,7 +554,7 @@ Each task is one pull request. A pull request names its issue file. A time is th
 |---|---|---|
 | The docs, two suggestions and the version bump | [12-docs-and-version-bump](issues/12-docs-and-version-bump.md) | 30m |
 
-The sum is about 10h one after the other. Wave 2 and wave 3 can run side by side after the trigger shape, so about 6h with two workers. The tag waits for the owner's word.
+The sum is about 11h one after the other. Wave 2 and wave 3 can run side by side after the trigger shape, so about 6h with two workers. The tag waits for the owner's word.
 
 ## 7. Tests
 
@@ -565,10 +571,11 @@ Each test guards a named bug (`docs/testing.md`). The issue file of each task na
 | "A title with an instruction reaches the agent outside the data block" | The event block |
 | "An automation that opens a pull request starts itself" | The door |
 | "Fifty repositories use up the GitHub limit" | The loop |
+| "A Mac that is signed out sends a push at each report" | The GitHub states |
 
 ## 8. Done when
 
-1. The twelve tasks are on `main`.
+1. The thirteen tasks are on `main`.
 2. The five lines of section 1 hold on the owner's Mac, with the owner's `gh` sign-in and no GitHub App.
 3. The form, the receipt, the list and the detail view match their mocks at desktop and phone width, light and dark.
 4. `docs/host.md` and the README name no GitHub App as a need for GitHub events.
