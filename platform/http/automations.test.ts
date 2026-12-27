@@ -236,7 +236,6 @@ test("a deleted automation still fires", async () => {
   expect(await jobsOf(id)).toHaveLength(1)
   await read(await send(device, "DELETE", `/${id}`))
   expect(await jobsOf(id)).toEqual([])
-  expect((await send(device, "GET", `/${id}`)).status).toBe(404)
   const { automations } = await read<AutomationList>(
     await send(device, "GET", ""),
   )
@@ -260,6 +259,36 @@ test("a restore brings back an automation with no job", async () => {
   )
   expect(back).toMatchObject({ state: "active", deletedAt: null })
   expect(await jobsOf(made.id)).toEqual([new Date(back.nextAt ?? 0)])
+})
+
+test("the link of an old push to a deleted automation leads nowhere", async () => {
+  const { id } = await make(device)
+  await send(device, "DELETE", `/${id}`)
+  const deleted = await read<Automation>(await send(device, "GET", `/${id}`))
+  expect(deleted.deletedAt).not.toBeNull()
+  // Its runner must not go on with it.
+  expect((await send(macA, "GET", `/${id}`)).status).toBe(404)
+  // No restore can take this one back, so the view must not offer it.
+  await db.query(
+    "UPDATE automations SET deleted_at = now() - interval '31 days'",
+  )
+  expect((await send(device, "GET", `/${id}`)).status).toBe(404)
+})
+
+test("a run whose thread is gone links to an error page", async () => {
+  const { id } = await make(device)
+  const [live, gone] = [crypto.randomUUID(), crypto.randomUUID()]
+  await copyThread(live, "default")
+  await db.query(
+    `INSERT INTO automation_runs (automation_id, slot_key, due_at, outcome, thread)
+     VALUES ($1, 'a', '2027-01-01T09:00Z', 'ran', $2),
+            ($1, 'b', '2027-01-02T09:00Z', 'ran', $3)`,
+    [id, live, gone],
+  )
+  const { runs } = await read<AutomationRunPage>(
+    await send(device, "GET", `/${id}/runs`),
+  )
+  expect(runs.map(({ threadOpens }) => threadOpens)).toEqual([false, true])
 })
 
 test("a device without a credential reads the automations", async () => {
