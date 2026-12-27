@@ -77,6 +77,10 @@ export type EvalCase = {
   maxTurns?: number
   // Resume a real session cut just before the owner's message, instead of a fresh run.
   replay?: Replay
+  // Run as an agent in a tiller thread: the stub of the runner's tool server
+  // (paths thread, pr and chat) in place of the T3 stub. `answers` maps
+  // "<server>.<tool>" to the text of its result.
+  tiller?: { answers?: Record<string, string> }
   grade: Grader
 }
 

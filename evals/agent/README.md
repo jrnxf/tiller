@@ -47,6 +47,16 @@ The workspace is `<ws>/CLAUDE.md` (the global instructions) and `<ws>/repo/` (th
 
 A replay runs in the session's own folder, under a throwaway writable layer. It loads the user layer too, but the environment's `CLAUDE.md`, skills and settings are mounted over the real ones.
 
+## The tiller tool cases
+
+The `tiller-*` cases grade an agent in a tiller thread: how it picks the runner's own tools (`thread`, `pr` and `chat`). A case with `tiller` in its definition gets `stubs/tiller-mcp.ts` in place of the T3 stub, and no T3 system prompt addition. The stub serves the real tool names, descriptions, input schemas and `initialize` text from `runner/tools/`, so an edit of that text changes what the agent reads. Only the answers are canned. `tiller.answers` sets the answer of one tool for a case.
+
+To score a change of the tool text, run these cases before and after it:
+
+- `bun evals/agent/run.ts --case tiller-pr-babysit,tiller-parallel-threads,tiller-thread-reference,tiller-show-chart --trials 5`
+
+On a Mac host with no bubblewrap, run it on a Linux host. With Nix: `nix shell nixpkgs#bubblewrap -c bun evals/agent/run.ts ...`. These cases cover the Claude driver only. Codex and ACP threads get the same tools through their own drivers, and no case runs them yet.
+
 ## Add a case
 
 Make `cases/<id>/case.ts` with a default `EvalCase` (see `lib/types.ts`), and a `fixture/` folder if the case needs files.

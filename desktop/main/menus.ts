@@ -135,6 +135,7 @@ export function appMenuTemplate(options: {
       label: "File",
       submenu: [
         item("New thread", "new-thread"),
+        item("New thread with no project", "new-thread-no-folder"),
         { type: "separator" },
         { role: "close", label: "Close window" },
       ],

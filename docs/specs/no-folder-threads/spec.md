@@ -12,7 +12,7 @@ The owner does not always want to work inside a project. A question, a quick scr
 The change is a success when all of these are true:
 
 1. The owner can start a thread with no folder from the new-thread page, and with one key.
-2. Such threads show in the sidebar as one group named "Chats".
+2. Such threads show in the sidebar as one group named "No project".
 3. The owner can open the folder of such a thread, and knows before a delete that its files go with it.
 4. The owner learns that a thread with no folder cannot start on a runner before the owner sends the first message, not after.
 
@@ -58,15 +58,15 @@ The owner picked each part in a mock review on 2026-12-26 (choice A in each of f
 
 ### 4.1 Start (issue 01)
 
-- The folder menu of the new-thread page gets a first item, "No folder", with the line "An empty sandboxed folder" under it and a chat mark. A separator follows it. The search keeps it, as it keeps "Choose a folder".
-- With "No folder" picked, the chip shows the chat mark and "No folder". Send starts the thread with a place that has no `folder` and no `repository`. The trust step and the setup step do not apply.
-- `⌥⌘N` (`new-thread-no-folder`) opens the new-thread page with "No folder" picked. `⌘N` keeps its pick: the folder used last.
-- The palette gets a "New thread with no folder" command with the same key.
+- The folder menu of the new-thread page gets a first item, "No project", with the line "An empty sandboxed folder" under it and a dashed square, as T3 Code draws it. A separator follows it. The search keeps it, as it keeps "Choose a folder". The owner renamed the item from "No folder" on 2026-12-26, to match the sidebar group.
+- With "No project" picked, the chip shows the dashed square and "No project". Send starts the thread with a place that has no `folder` and no `repository`. The trust step and the setup step do not apply.
+- `⌥⌘N` (`new-thread-no-folder`) opens the new-thread page with "No project" picked. `⌘N` keeps its pick: the folder used last.
+- The palette gets a "New thread with no project" command with the same key.
 
 ### 4.2 The sidebar (issue 02)
 
-- The group with the key `""` reads "Chats", with a chat mark in place of the letter mark. It keeps the drag order and the fold of today.
-- The palette reads "Chats" in place of "No folder" for such a thread.
+- The group with the key `""` reads "No project", with a dashed square in place of the letter mark, as T3 Code draws it. The owner changed it from "Chats" on 2026-12-26. It keeps the drag order and the fold of today.
+- The palette reads "No project" in place of "No folder" for such a thread.
 
 ### 4.3 The folder of a chat (issues 03 and 04)
 
@@ -78,15 +78,15 @@ The owner picked each part in a mock review on 2026-12-26 (choice A in each of f
 ### 4.4 When the sandbox cannot start (issue 05)
 
 - The runner checks once at start, and again after a failed Claude start, whether the sandbox of Claude Code can start, and reports it with its providers.
-- When it cannot, and the picked agent is Claude, "No folder" in the menu is off, with the cause under it: "Host has no sandbox (bwrap is missing)".
-- When "No folder" is picked and the owner then picks a runner or agent where it cannot start, the chip goes back to the folder used last, and the line under the composer says why.
+- When it cannot, and the picked agent is Claude, "No project" in the menu is off, with the cause under it: "Host has no sandbox (bwrap is missing)".
+- When "No project" is picked and the owner then picks a runner or agent where it cannot start, the chip goes back to the folder used last, and the line under the composer says why.
 
 ## 5. Open questions
 
 Each one has a recommendation.
 
-1. **An ACP agent with no folder.** It runs with no system sandbox (fact 4). Options: (a) "No folder" is off for an ACP agent, with "This agent has no sandbox"; (b) allow it, as today's runner does. Recommendation: (a), since the page promises "An empty sandboxed folder" and an ACP agent cannot keep that promise. No data on how often the owner picks an ACP agent.
-2. **The phone page.** It has no folder dialog. Recommendation: add "No folder" as the first chip there too, in a later issue, after the owner uses it on the Mac. Not in this build.
+1. **An ACP agent with no folder.** It runs with no system sandbox (fact 4). Options: (a) "No project" is off for an ACP agent, with "This agent has no sandbox"; (b) allow it, as today's runner does. Recommendation: (a), since the page promises "An empty sandboxed folder" and an ACP agent cannot keep that promise. No data on how often the owner picks an ACP agent.
+2. **The phone page.** It has no folder dialog. Recommendation: add "No project" as the first chip there too, in a later issue, after the owner uses it on the Mac. Not in this build.
 3. **Turn a chat into a coding thread.** Not in this build. The handoff dialog may cover it later.
 
 ## 6. Waves
@@ -95,16 +95,16 @@ Times are agent wall-clock estimates for the code, the checks and CI. They are n
 
 | Wave | Issues | Time |
 |---|---|---|
-| 1 | 01 start with no folder, 02 the "Chats" group (in parallel) | 35m |
+| 1 | 01 start with no folder, 02 the "No project" group (in parallel) | 35m |
 | 2 | 03 show folder, then 04 the file count on delete | 40m |
 | 3 | 05 the sandbox check | 30m |
 
 ## 7. Done when
 
 1. `⌥⌘N`, then a message and Enter, starts a thread whose `thread.start` place has no folder, in the real app on the Mac.
-2. That thread shows in the "Chats" group.
+2. That thread shows in the "No project" group.
 3. "Show folder" opens `homes/<thread>` in Finder, and the delete dialog names its file count.
-4. On a Linux runner with no `bwrap`, "No folder" is off with its cause, and no thread starts.
+4. On a Linux runner with no `bwrap`, "No project" is off with its cause, and no thread starts.
 5. `bun preflight` and `bun run test:desktop` pass.
 
 ## 8. Out of scope
