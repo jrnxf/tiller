@@ -1,6 +1,6 @@
 # The old reminders go
 
-Status: built in PR NNNN. Changed from the plan: see "Changed from the plan" at the end.
+Status: built in PR 1145. Changed from the plan: see "Changed from the plan" at the end.
 
 The owner picked "remove reminders" on 2026-12-27, so the push form and the wake form both go. The live service held 0 old reminders on that day (a read-only list), so no reminder had to be made again.
 
