@@ -797,6 +797,7 @@ export function ProtocolNewThreadPage({
       },
       state: "accepted",
       reason: null,
+      place: "turn",
     })
     setText("")
     // The thread page glides the box from here to its foot (send-motion).

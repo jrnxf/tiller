@@ -46,6 +46,8 @@ export type QueueEntry = {
   cut?: boolean
   /** A line after the text, as the delivery line of a held message. */
   status?: React.ReactNode
+  /** The host does not have the message yet, so its controls wait. */
+  waiting?: boolean
 }
 
 /** An action on one message of the queue, by its id. */
@@ -145,6 +147,7 @@ export function ComposerQueue({
                   }
                   sending={sendNow?.pending === item.id}
                   removing={remove?.pending === item.id}
+                  waiting={item.waiting === true}
                   onRemove={
                     remove === undefined ? undefined : () => remove.run(item.id)
                   }
