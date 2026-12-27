@@ -22,12 +22,12 @@ afterAll(async () => {
   await rm(dataDir, { recursive: true, force: true })
 })
 
-async function startShell() {
+async function startShell({ hidden = true } = {}) {
   return start({
     webRoot: dataDir,
     preload: "/app/dist/preload.cjs",
     dataDir,
-    hidden: true,
+    hidden,
   })
 }
 
@@ -58,6 +58,23 @@ test("the window hides the title bar, puts the traffic lights on the top row, an
   })
   expect(electron.nativeTheme.themeSource).toBe("dark")
   expect(window?.loaded).toEqual(["app://app/"])
+})
+
+// The owner maximizes the window and quits, and the next start opens at the
+// small size from before the maximize, each time.
+test("a window that was maximized at the quit opens maximized", async () => {
+  await startShell({ hidden: false })
+  const [first] = electron.windows
+  first?.emit("ready-to-show")
+  expect(first?.isMaximized()).toBe(false)
+  first?.maximize()
+  first?.emit("close", { preventDefault: () => undefined })
+
+  electron.reset()
+  await startShell({ hidden: false })
+  const [second] = electron.windows
+  second?.emit("ready-to-show")
+  expect(second?.isMaximized()).toBe(true)
 })
 
 // A sandboxed frame (the agent HTML part) has the origin `null`. If the
