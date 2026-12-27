@@ -336,7 +336,7 @@ In this order. Steps 1 and 2 are done.
 | 4 | Pick the install path of section 4.2 | Done by the owner, 2026-12-23: the config folder |
 | 5 | Merge issue 01 (off npm), issue 02 (the package, the CLI, the client name, the lint rules, `.tiller/`, `TILLER_*`), issue 03 (the Mac identifiers), issue 05 (the config folder) and issue 06 (the hidden names and the host names). No tag between them | Agent: the PRs. Owner: the merges |
 | 6 | Move `.agents/` to `.tiller/` in each repository with a profile, this repository and the private project among them, each in its own PR (section 5.8). The release of step 7 reads no `.agents/`, and the release before it reads no `.tiller/`. So the order of these PRs and the deploy of step 9 decides whether a repository runs for a while with no profile. Each such PR merges in the same hour as the deploy, so the gap stays short | Agent: the PRs. Owner: the merges |
-| 7 | Tag `v0.1.0-pre.36` on `main`. The workflow makes the GitHub release with `jrnxf-tiller-0.1.0-pre.36.tgz` and publishes nothing to npm | Owner (a tag waits for the owner's word) |
+| 7 | Tag `v0.1.0-pre.36` on `main`. Done, with issues 01, 02 and 03 in it. Issue 06 lands after `v0.1.0-pre.37`, so its names go out with a later tag. The workflow makes the GitHub release with `jrnxf-tiller-0.1.0-pre.36.tgz` and publishes nothing to npm | Owner (a tag waits for the owner's word) |
 | 8 | Open the PR of the owner's private project, and run its checks: drop the pin, install tiller on the host from the release file of step 7, and point the folder setting at the project's `agents/` (section 4.3). `agents` becomes `tiller` in its scripts and deploy | Agent |
 | 9 | Check that no run is live. Then, in one deploy: merge the PR of step 8, rename the `AGENTS_*` keys to `TILLER_*` in the deploy vault, change the `ExecStart` of the host's service unit to `tiller`, and rename the host names of section 5.10. The release reads no old name, so these changes go out together | Owner |
 | 10 | Rename the `AGENTS_*` keys to `TILLER_*` in the owner's shells | Owner |
@@ -422,8 +422,8 @@ An agent:
 | # | Issue | Depends on |
 |---|---|---|
 | 01 | [Leave npm](issues/01-leave-npm.md) | The owner's pick of section 4.2, and issue 05 (the config folder) |
-| 02 | [The package, the CLI, the client name and the lint rules](issues/02-package-and-cli.md) | None. Lands with 01, 03, 05 and 06 before the tag |
-| 03 | [The Mac identifiers](issues/03-mac-identifiers.md) | None. Lands with 01, 02, 05 and 06 before the tag |
+| 02 | [The package, the CLI, the client name and the lint rules](issues/02-package-and-cli.md) | None. Landed before the tag `v0.1.0-pre.36` |
+| 03 | [The Mac identifiers](issues/03-mac-identifiers.md) | None. Landed before the tag `v0.1.0-pre.36` |
 | 04 | [Move the install on the owner's Mac](issues/04-move-the-mac-install.md) | 03, and the owner's go on the day |
-| 05 | [Load agents from a config folder](issues/05-config-folder.md) | 02. Lands with 01, 02, 03 and 06 before the tag |
-| 06 | [The hidden names and the host names](issues/06-hidden-and-host-names.md) | None. Lands with 01, 02, 03 and 05 before the tag |
+| 05 | [Load agents from a config folder](issues/05-config-folder.md) | 02. Not in `v0.1.0-pre.37` |
+| 06 | [The hidden names and the host names](issues/06-hidden-and-host-names.md) | None. Lands after `v0.1.0-pre.37` |
