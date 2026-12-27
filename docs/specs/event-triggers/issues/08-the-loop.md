@@ -35,6 +35,15 @@ A review with a test clock found nine flaws. Each one has its own fix, and the s
 8. A new name of the default branch reported the same red commit again. It is now a first read.
 9. A named branch that does not exist looks healthy. The log names it once. A state for the owner needs a new value in the report of the runner, in the column of the service, in `eventTrouble`, and in the words of the screens.
 
+Measured on 2026-12-27 on a Mac, with a throwaway service and runner, the real `gh`, a private scratch repository, and a fake agent in place of the model:
+
+| What | Result |
+|---|---|
+| An issue before the save, a save, and an issue after it, all while the runner was off | One run with the second issue only, 6.0s after the start of the runner |
+| One label on 29 issues in one go | 29 of 29 in one run, 47.2s after the last one |
+| No network for 75s after the clock jumped 11m | The hub never got "signed out". An issue of that time arrived 47.7s after the network came back |
+| The cost of a page with `updatedAt` and `committedDate`, on this repository and on `microsoft/vscode` | 1 point each |
+
 Wave 3. Spec: [event triggers](../spec.md), sections 5.5, 5.6, 5.7 and 5.11.
 
 ## What
