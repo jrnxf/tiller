@@ -566,6 +566,44 @@ test("a slow sign-in check keeps the watch on the sign-in it knew", async () => 
   expect(watch.github()).toBe("signed_in")
 })
 
+// Bug: one check that says "signed out" at a wake stopped all reads for 10m,
+// and the hub sent the push "Sign in to GitHub".
+test("a wake with no network signs the Mac out", async () => {
+  const states: (string | undefined)[] = []
+  const answers: GithubSignInCheck[] = ["signed_in", "signed_out", "signed_in"]
+  let checks = 0
+  let skew = 0
+  const gh = makeFakeGh(tempFolder(), { auth: "signed_in" })
+  const watch = startWatch({
+    github: {
+      ...makeGithubClient({ gh: gh.path, env: gh.env }),
+      signIn: async () => {
+        checks += 1
+        return answers.shift() ?? "signed_out"
+      },
+    },
+    store: storeWith([]),
+    threads: () => [],
+    link: async () => false,
+    async mergeCancelled() {},
+    send: noFix,
+    changed: () => states.push(watch.github()),
+    now: () => Date.now() + skew,
+    pace: { ...PACE, signInRetry: 20 },
+  })
+  watches.push(watch)
+  await watch.checked
+  skew += PACE.signIn
+  await waitFor(() => checks === 3, "the check after the doubt")
+  expect(watch.github()).toBe("signed_in")
+  expect(states).not.toContain("signed_out")
+
+  // A sign-out that lasts shows after its second check.
+  skew += PACE.signIn
+  await waitFor(() => watch.github() === "signed_out", "the sign-out shows")
+  expect(checks).toBe(5)
+})
+
 test("two threads in one folder do not both get the pull request of its branch", async () => {
   // The owner started two threads in one folder: the runner makes no
   // worktree (spec section 6, item 3). Spec section 6, item 9: a link by
