@@ -219,7 +219,7 @@ describe("the caller rule and the runs token", () => {
       .replaceAll(":chain", id)
       .replaceAll(":agent", "coder")
 
-  test("a peer that is not trusted reaches the run, reminder, outcome, finding and proposal routes alone, and only with the token", async () => {
+  test("a peer that is not trusted reaches the run, reminder, outcome, finding, proposal and host reading routes alone, and only with the token", async () => {
     const taken: string[] = []
     for (const route of routes) {
       const answered = await status(
@@ -238,7 +238,9 @@ describe("the caller rule and the runs token", () => {
       "GET /api/agents/:id/outcomes",
       "GET /api/findings",
       "GET /api/findings/:id",
+      "GET /api/machine",
       "GET /api/outcomes",
+      "GET /api/push/devices",
       "GET /api/reminders",
       "GET /api/runs",
       "GET /api/runs/:id",
