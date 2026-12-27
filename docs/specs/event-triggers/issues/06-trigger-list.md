@@ -1,6 +1,6 @@
 # The trigger list for the runner
 
-Status: built in PR <n>. Changed from the plan:
+Status: built in PR 1087. Changed from the plan:
 
 - No runner names `triggers.github` yet. The runner names it when `openHubLine` gets a holder of the list (`runner/events/triggers.ts`), and the loop passes the first one. So no state of `main` says that events work before the reads exist. Until then each event automation shows the state "too old".
 - The state of item 5 is in the API: `eventTrouble: "runner_too_old"` on the automation. The sentence on the screen comes with the receipt, the list and the detail view.
