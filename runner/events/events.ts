@@ -8,6 +8,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 
 import { GithubError } from "../github/client"
+import { DEFAULT_PLACE } from "../store/events"
 
 import type {
   GitHubEvent,
@@ -25,12 +26,18 @@ import type {
 } from "../github/client"
 import type { EventWatch, FoundEvent } from "../store/events"
 
-const DEFAULT_BRANCH = "default"
+// With its name, so a new default branch gets a first read of its own. It is
+// often the old one with a new name, and red at the same commit.
+const defaultPlace = (branch: string | null) =>
+  branch === null ? DEFAULT_PLACE : `${DEFAULT_PLACE}:${branch}`
 const PULL_REQUESTS = "pull_requests"
 const branchPlace = (branch: string) => `branch:${branch}`
 
 /** The parts of a repository that its triggers need, and no other one. */
-export function partsOf({ events, checks }: GitHubTriggers): RepositoryParts {
+export function partsOf(
+  { events, checks }: GitHubTriggers,
+  since: number,
+): RepositoryParts {
   const labels = events.includes("label.added")
   return {
     defaultBranch: checks?.defaultBranch ?? false,
@@ -40,30 +47,41 @@ export function partsOf({ events, checks }: GitHubTriggers): RepositoryParts {
       events.includes("pull_request.opened") ||
       (checks?.pullRequests ?? false),
     issues: labels || events.includes("issue.opened"),
+    since,
   }
 }
 
-/** Each watch of a repository, as the store keeps it. */
-export function watchesOf({ events, checks }: GitHubTriggers): EventWatch[] {
+/**
+ * Each watch of a repository, as the store keeps it. `defaultBranch` is the
+ * one that a read gave. Null when it is not known.
+ */
+export function watchesOf(
+  { events, checks }: GitHubTriggers,
+  defaultBranch: string | null,
+): EventWatch[] {
   return events.flatMap((event): EventWatch[] => {
     if (event !== "check.failed") return [{ event, place: "" }]
     return [
-      ...(checks?.defaultBranch ? [DEFAULT_BRANCH] : []),
+      ...(checks?.defaultBranch ? [defaultPlace(defaultBranch)] : []),
       ...(checks?.branches ?? []).map(branchPlace),
       ...(checks?.pullRequests ? [PULL_REQUESTS] : []),
     ].map((place) => ({ event, place }))
   })
 }
 
-/** The watches of `wanted` that find this event. */
-function watchesFor(event: GitHubEvent, wanted: GitHubTriggers): EventWatch[] {
-  return watchesOf(wanted).filter((watch) => {
+/** The watches that find this event. */
+function watchesFor(
+  event: GitHubEvent,
+  watches: readonly EventWatch[],
+): EventWatch[] {
+  return watches.filter((watch) => {
     if (watch.event !== event.event) return false
     if (event.event !== "check.failed") return true
     if (event.branch === undefined) return watch.place === PULL_REQUESTS
     return (
       watch.place === branchPlace(event.branch) ||
-      (event.defaultBranch === true && watch.place === DEFAULT_BRANCH)
+      (event.defaultBranch === true &&
+        watch.place === defaultPlace(event.branch))
     )
   })
 }
@@ -167,28 +185,58 @@ export function eventsOf(
   return [...byKey.values()].toSorted((a, b) => a.at - b.at)
 }
 
-/** The events with their watches, as `unseen` of the store takes them. */
+/** Each open pull request of a read, with the time of its newest part. */
+export type PullRequestTimes = ReadonlyMap<number, number>
+
+/**
+ * The events with their watches, as `unseen` of the store takes them.
+ * `before` is the pull requests of the read before, or null with none.
+ *
+ * A comment or a reopen brings an old pull request into a read, and its
+ * check can be red for a long time. So a red pull request that the read
+ * before did not hold gets the time of its commit. After a start of the
+ * runner that read is not known. Then only a repository with more pull
+ * requests than one read holds can bring one in.
+ */
 export function foundOf(
-  wanted: GitHubTriggers,
-  events: readonly GitHubEvent[],
+  all: readonly EventWatch[],
+  read: Pick<RepositoryEvents, "events" | "state" | "pullRequests">,
+  before: PullRequestTimes | null,
 ): FoundEvent[] {
-  return events.map((event) => ({
-    key: event.key,
-    at: event.at,
-    watches: watchesFor(event, wanted),
-  }))
+  const isBack = (number: number) =>
+    before === null ? read.state === "partial" : !before.has(number)
+  return read.events.map((event) => {
+    const { key, number } = event
+    const watches = watchesFor(event, all)
+    if (event.event !== "check.failed") return { key, at: event.at, watches }
+    const at =
+      number !== undefined && isBack(number)
+        ? (read.pullRequests.get(number) ?? null)
+        : null
+    return { key, at, watches }
+  })
 }
 
 /** The answer of one read, for the report and for the pace. */
 export type RepositoryEvents = {
   state: GitHubRepositoryState
   events: GitHubEvent[]
+  defaultBranch: string | null
+  pullRequests: PullRequestTimes
+  /** The newest change of it, in ms: the `since` of the next read. */
+  newest: number
+  /** The branches that a trigger names and that do not exist. */
+  missing: string[]
+  /** More changed than one read gives, so events are lost. */
+  cut: boolean
   /** The points that the sign-in has left, when GitHub gave them. */
   remaining: number | null
 }
 
 /**
- * Reads one repository. A repository that the sign-in cannot read is a
+ * Reads one repository. `since` is the newest change of the read before.
+ *
+ * A repository that the sign-in cannot read is a
  * state, `no_access`. It throws a `GithubError` for each other failure.
  *
  * Give the events to `unseen` of the store only with the state `ok` or
@@ -198,22 +246,47 @@ export async function readEvents(
   client: Pick<GithubClient, "repository">,
   wanted: GitHubTriggers,
   readAt: number,
+  since: number,
   signal?: AbortSignal,
 ): Promise<RepositoryEvents> {
   const name = parseRepository(wanted.repository)
   if (name === null) throw new GithubError("failed")
   let read: RepositoryRead
   try {
-    read = await client.repository(name, partsOf(wanted), signal)
+    read = await client.repository(name, partsOf(wanted, since), signal)
   } catch (error) {
     if (error instanceof GithubError && error.kind === "not_found") {
-      return { state: "no_access", events: [], remaining: null }
+      return {
+        state: "no_access",
+        events: [],
+        defaultBranch: null,
+        pullRequests: new Map(),
+        newest: since,
+        missing: [],
+        cut: false,
+        remaining: null,
+      }
     }
     throw error
   }
+  const items = [...read.pullRequests, ...read.issues].map(
+    ({ updatedAt }) => updatedAt,
+  )
   return {
     state: read.morePullRequests ? "partial" : "ok",
     events: eventsOf(wanted, read, readAt),
+    defaultBranch: read.defaultBranch,
+    pullRequests: new Map(
+      read.pullRequests.map(({ number, createdAt, commit }) => [
+        number,
+        Math.max(createdAt, commit?.committedAt ?? createdAt),
+      ]),
+    ),
+    newest: items.length === 0 ? since : Math.max(...items),
+    missing: (wanted.checks?.branches ?? []).filter(
+      (name) => !read.branches.some(({ branch }) => branch === name),
+    ),
+    cut: read.cut,
     remaining: read.remaining,
   }
 }

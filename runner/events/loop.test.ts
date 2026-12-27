@@ -28,6 +28,7 @@ import type { GitHubReportResult } from "../hub/automations"
 const REPOSITORY = "acme/widgets"
 const START = Date.parse("2026-12-26T12:00:00Z")
 const MINUTE = 60_000
+const HOUR = 60 * MINUTE
 
 let folder: string
 let gh: FakeGh
@@ -112,6 +113,9 @@ function issues(items: { number: number; labeledAt: number[] }[]) {
             title: `Issue ${number}`,
             url: `https://github.com/${REPOSITORY}/issues/${number}`,
             createdAt: "2026-12-01T08:00:00Z",
+            updatedAt: new Date(
+              Math.max(Date.parse("2026-12-01T08:00:00Z"), ...labeledAt),
+            ).toISOString(),
             author: { login: "octocat" },
             authorAssociation: "OWNER",
             timelineItems: {
@@ -145,6 +149,7 @@ const empty: RepositoryRead = {
   pullRequests: [],
   morePullRequests: false,
   issues: [],
+  cut: false,
   remaining: 4_000,
 }
 
@@ -249,24 +254,38 @@ test("a Mac that is signed out tells nobody", async () => {
   ])
 })
 
-test("an event of a pause starts a run at the resume", async () => {
-  issues([])
+test("a pull request from after the save is lost when the Mac slept until the first read", async () => {
+  start()
+  // Saved on the phone at 04:00. The Mac wakes and gets the list at 12:00.
+  // The door drops what is older than the save (platform/automations/door.ts).
+  const opened = START - 7 * HOUR
+  const night = [{ number: 2, labeledAt: [START - 13 * HOUR, opened] }]
+  issues(night)
+  hub = () => ({ ok: false, lost: true, reason: "no answer" })
+  triggers.set([labels])
+  await loop.tick()
+  hub = takes
+  reports = []
+  await pass(2 * MINUTE)
+  expect(reports.flatMap(({ events }) => events.map(({ key }) => key))).toEqual(
+    [keyOf(2, opened)],
+  )
+})
+
+test("a label on 45 issues in one go starts for the last 20 only", async () => {
+  const all = Array.from({ length: 45 }, (_, at) => at + 1)
+  issues(all.map((number) => ({ number, labeledAt: [] })))
   start()
   triggers.set([labels])
   await loop.tick()
-  triggers.set([])
-  clock += 10 * MINUTE
-  issues([{ number: 1, labeledAt: [clock - MINUTE] }])
-  reports = []
-  triggers.set([labels])
-  await loop.tick()
-  // No event, and still a report: the hub has an old state.
-  expect(reports).toMatchObject([
-    { repositories: { [REPOSITORY]: "ok" }, events: [] },
-  ])
-  issues([{ number: 1, labeledAt: [clock - MINUTE, clock + 1_000] }])
+  issues(all.map((number) => ({ number, labeledAt: [START + 1_000] })))
   await pass(MINUTE)
-  expect(reports.flatMap(({ events }) => events.map(({ key }) => key))).toEqual(
-    [keyOf(1, START + 10 * MINUTE + 1_000)],
+  const keys = reports.flatMap(({ events }) => events.map(({ key }) => key))
+  expect(keys.toSorted()).toEqual(
+    all.map((number) => keyOf(number, START + 1_000)).toSorted(),
   )
+  // The next read of what it knows is one call again.
+  const calls = gh.calls().length
+  await pass(MINUTE)
+  expect(gh.calls()).toHaveLength(calls + 1)
 })
