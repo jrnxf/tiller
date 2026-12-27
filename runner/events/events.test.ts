@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { makeGithubClient } from "../github/client"
 import { makeFakeGh } from "../github/fake-gh"
 import { openStore } from "../store/store"
-import { foundOf, readEvents, watchesOf } from "./events"
+import { foundOf, readEvents, watchesOf, type PullRequestTimes } from "./events"
 
 import type { GitHubTriggers } from "@jrnxf/tiller/chat/protocol"
 
@@ -22,8 +22,11 @@ const MINUTE = 60_000
 let folder: string
 let gh: FakeGh
 let store: Store
+/** The pull requests of the last read, as the loop keeps them. */
+let before: PullRequestTimes | null
 
 beforeEach(() => {
+  before = null
   folder = mkdtempSync(join(tmpdir(), "runner-events-"))
   gh = makeFakeGh(folder, { auth: "signed_in" })
   store = openStore({ folder, now: () => START })
@@ -50,8 +53,13 @@ function github(repository: NonNullable<FakeGhState["repositories"]>[string]) {
   })
 }
 
-const commit = (oid: string, state: string | null) => ({
+const commit = (
+  oid: string,
+  state: string | null,
+  committedDate = "2026-12-01T08:00:00Z",
+) => ({
   oid,
+  committedDate,
   statusCheckRollup: state === null ? null : { state },
 })
 
@@ -100,15 +108,15 @@ const read = (wanted: GitHubTriggers, minute: number) =>
 
 /** One read, and the keys that the service must get. */
 async function unseen(wanted: GitHubTriggers, minute: number) {
-  const { events } = await read(wanted, minute)
-  return [
-    ...store.events.unseen(
-      REPOSITORY,
-      watchesOf(wanted),
-      foundOf(wanted, events),
-      START + minute * MINUTE,
-    ),
-  ]
+  const found = await read(wanted, minute)
+  const fresh = store.events.unseen(
+    REPOSITORY,
+    watchesOf(wanted),
+    foundOf(wanted, found, before),
+    START + minute * MINUTE,
+  )
+  before = found.pullRequests
+  return [...fresh]
 }
 
 test("a new automation runs for no pull request that was open before it", async () => {
@@ -116,14 +124,14 @@ test("a new automation runs for no pull request that was open before it", async 
     repository: REPOSITORY,
     events: ["pull_request.opened"],
   }
-  const before = item(7, "2026-12-25T23:59:00Z")
-  github(pullRequests(before))
+  const open = item(7, "2026-12-25T23:59:00Z")
+  github(pullRequests(open))
   expect(await unseen(wanted, 0)).toEqual([])
 
   // The list holds the 50 that changed last. A new comment brings #3 in.
   const old = item(3, "2026-03-01T08:00:00Z")
   const opened = item(8, "2026-12-26T12:00:30Z")
-  github(pullRequests(opened, old, before))
+  github(pullRequests(opened, old, open))
   const key = `github:pull_request.opened:${REPOSITORY}#8`
   expect(await unseen(wanted, 1)).toEqual([key])
   // The service gave no answer, so the next read finds it again.
@@ -253,4 +261,34 @@ test("an answer with a part gone makes an old red check look new", async () => {
   await expect(unseen(wanted, 0)).rejects.toThrow()
   checks("FAILURE")
   expect(await unseen(wanted, 1)).toEqual([])
+})
+
+test("an old red pull request starts a run after a comment", async () => {
+  const wanted: GitHubTriggers = {
+    repository: REPOSITORY,
+    events: ["check.failed"],
+    checks: { defaultBranch: false, branches: [], pullRequests: true },
+  }
+  const red = (number: number, createdAt: string, committedAt: string) =>
+    item(number, createdAt, {
+      commits: {
+        nodes: [{ commit: commit(`c${number}`, "FAILURE", committedAt) }],
+      },
+    })
+  const last = "2026-12-26T12:00:30Z"
+  const old = "2026-03-01T08:00:00Z"
+  github(pullRequests())
+  expect(await unseen(wanted, 0)).toEqual([])
+
+  github(
+    pullRequests(
+      red(3, old, old),
+      // An old one with a new push, and a new one with a commit of before.
+      red(4, old, last),
+      red(5, last, old),
+    ),
+  )
+  expect(await unseen(wanted, 1)).toEqual(
+    [4, 5].map((n) => `github:check.failed:${REPOSITORY}:#${n}:c${n}`),
+  )
 })

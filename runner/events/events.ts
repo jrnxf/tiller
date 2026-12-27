@@ -167,22 +167,43 @@ export function eventsOf(
   return [...byKey.values()].toSorted((a, b) => a.at - b.at)
 }
 
-/** The events with their watches, as `unseen` of the store takes them. */
+/** Each open pull request of a read, with the time of its newest part. */
+export type PullRequestTimes = ReadonlyMap<number, number>
+
+/**
+ * The events with their watches, as `unseen` of the store takes them.
+ * `before` is the pull requests of the read before, or null with none.
+ *
+ * A comment or a reopen brings an old pull request into a read, and its
+ * check can be red for a long time. So a red pull request that the read
+ * before did not hold gets the time of its commit. After a start of the
+ * runner that read is not known. Then only a repository with more pull
+ * requests than one read holds can bring one in.
+ */
 export function foundOf(
   wanted: GitHubTriggers,
-  events: readonly GitHubEvent[],
+  read: Pick<RepositoryEvents, "events" | "state" | "pullRequests">,
+  before: PullRequestTimes | null,
 ): FoundEvent[] {
-  return events.map((event) => ({
-    key: event.key,
-    at: event.at,
-    watches: watchesFor(event, wanted),
-  }))
+  const isBack = (number: number) =>
+    before === null ? read.state === "partial" : !before.has(number)
+  return read.events.map((event) => {
+    const { key, number } = event
+    const watches = watchesFor(event, wanted)
+    if (event.event !== "check.failed") return { key, at: event.at, watches }
+    const at =
+      number !== undefined && isBack(number)
+        ? (read.pullRequests.get(number) ?? null)
+        : null
+    return { key, at, watches }
+  })
 }
 
 /** The answer of one read, for the report and for the pace. */
 export type RepositoryEvents = {
   state: GitHubRepositoryState
   events: GitHubEvent[]
+  pullRequests: PullRequestTimes
   /** The points that the sign-in has left, when GitHub gave them. */
   remaining: number | null
 }
@@ -207,13 +228,24 @@ export async function readEvents(
     read = await client.repository(name, partsOf(wanted), signal)
   } catch (error) {
     if (error instanceof GithubError && error.kind === "not_found") {
-      return { state: "no_access", events: [], remaining: null }
+      return {
+        state: "no_access",
+        events: [],
+        pullRequests: new Map(),
+        remaining: null,
+      }
     }
     throw error
   }
   return {
     state: read.morePullRequests ? "partial" : "ok",
     events: eventsOf(wanted, read, readAt),
+    pullRequests: new Map(
+      read.pullRequests.map(({ number, createdAt, commit }) => [
+        number,
+        Math.max(createdAt, commit?.committedAt ?? createdAt),
+      ]),
+    ),
     remaining: read.remaining,
   }
 }

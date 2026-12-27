@@ -22,7 +22,13 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 
 import { GithubError, type GithubClient } from "../github/client"
-import { foundOf, readEvents, watchesOf, type RepositoryEvents } from "./events"
+import {
+  foundOf,
+  readEvents,
+  watchesOf,
+  type PullRequestTimes,
+  type RepositoryEvents,
+} from "./events"
 
 import type { GitHubReportApi } from "../hub/automations"
 import type { EventRows } from "../store/events"
@@ -78,6 +84,8 @@ type Watched = {
   readAt: number | null
   /** The reads in a row that gave nothing of it. */
   failures: number
+  /** The pull requests of its last read. Null: no read yet. */
+  pullRequests: PullRequestTimes | null
   /** What the hub took last. Null: the next read sends a report. */
   told: { state: GitHubRepositoryState; at: number } | null
 }
@@ -230,9 +238,10 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
       const fresh = store.unseen(
         repository,
         watchesOf(one.wanted),
-        foundOf(one.wanted, found.events),
+        foundOf(one.wanted, found, one.pullRequests),
         readAt,
       )
+      one.pullRequests = found.pullRequests
       events = found.events.filter(({ key }) => fresh.has(key))
       store.prune(
         repository,
@@ -338,6 +347,7 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
         wanted: entry,
         readAt: null,
         failures: 0,
+        pullRequests: null,
         told: null,
       })
     }

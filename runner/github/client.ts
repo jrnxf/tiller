@@ -238,7 +238,11 @@ export type LabelRead = {
 }
 
 /** A head commit, and whether its checks failed. */
-export type HeadRead = { head: string; failed: boolean }
+export type HeadRead = {
+  head: string
+  failed: boolean
+  committedAt: number
+}
 
 /** An open issue, or what an open pull request shares with one. */
 export type OpenItem = {
@@ -492,7 +496,7 @@ const EVENT_PULL_REQUESTS = 50
 const EVENT_ISSUES = 20
 
 /** The fields of a head commit in `repositoryQuery`. */
-const EVENT_HEAD = "oid statusCheckRollup { state }"
+const EVENT_HEAD = "oid committedDate statusCheckRollup { state }"
 const EVENT_TARGET = `target { ... on Commit { ${EVENT_HEAD} } }`
 
 // The read of a repository for its events (event triggers spec 5.3). It
@@ -986,10 +990,12 @@ function loginOf(value: unknown): string | null {
 /** The head of a commit node of `repositoryQuery`, or null with none. */
 function headOf(value: unknown): HeadRead | null {
   const commit = asNode(value)
-  if (typeof commit?.oid !== "string") return null
+  const committedAt = time(commit?.committedDate)
+  if (typeof commit?.oid !== "string" || committedAt === null) return null
   // A commit has no rollup in the first seconds after a push.
   const state = asNode(commit.statusCheckRollup)?.state
-  return { head: commit.oid, failed: state === "FAILURE" || state === "ERROR" }
+  const failed = state === "FAILURE" || state === "ERROR"
+  return { head: commit.oid, failed, committedAt }
 }
 
 function openItemOf(node: Node): OpenItem | null {

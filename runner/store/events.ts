@@ -17,8 +17,8 @@ export type EventWatch = { event: string; place: string }
 /** An event of a read, with each watch that finds it. */
 export type FoundEvent = {
   key: string
-  /** When it happened, in ms. */
-  at: number
+  /** When it happened, in ms. Null for what is red now. */
+  at: number | null
   watches: readonly EventWatch[]
 }
 
@@ -42,7 +42,9 @@ export type EventRows = {
    * late, and so does one that opens again.
    *
    * GitHub gives no time for a failed check, only that it is red now. So
-   * what the first read finds red was red before.
+   * what the first read finds red was red before. A red pull request that
+   * comes back into a read has the time of its commit: from before the first
+   * read, it is old.
    */
   unseen(
     repository: string,
@@ -137,8 +139,16 @@ export function eventRows(
             if (known.has(event.key)) continue
             const isNew = event.watches.some((watch) => {
               const first = since.get(nameOf(watch))
-              if (watch.event === "check.failed") return first !== undefined
-              return event.at >= (first ?? readAt) - FIRST_READ_BACK_MS
+              if (watch.event === "check.failed") {
+                return (
+                  first !== undefined &&
+                  (event.at === null || event.at >= first)
+                )
+              }
+              return (
+                event.at === null ||
+                event.at >= (first ?? readAt) - FIRST_READ_BACK_MS
+              )
             })
             ;(isNew ? fresh : old).add(event.key)
           }
