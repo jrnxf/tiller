@@ -125,6 +125,14 @@ function afterKey(key: ListKey): SQL | undefined {
   return or(lt(lastAtOf, key.lastAt), isNull(lastAtOf), later)
 }
 
+/**
+ * The repository that the place of a copy names. Null for a thread with no
+ * folder, and for a folder that its runner sent with no name.
+ */
+export const copyRepository = sql<
+  string | null
+>`${threadCopies.summary}#>>'{place,repository}'`
+
 /** The copies whose `change` is after `after`, gone ones too, in `change` order. */
 export async function readCopyChanges(
   db: Db,
