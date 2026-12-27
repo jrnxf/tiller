@@ -414,8 +414,9 @@ const CHIP_SKELETONS = [
 const CHIP_BOX =
   "inline-flex h-8.5 max-w-full items-center gap-1.5 rounded-lg border px-3 text-sm"
 
-/** The Mac chips, over the repository chips. */
-const MAC_CHIPS = "mb-2 flex flex-wrap gap-1.5"
+/** The Mac chips and the row of a Mac that is off, over the repository. */
+const MAC_PART = "mb-2 empty:hidden"
+const MAC_CHIPS = "flex flex-wrap gap-1.5"
 
 /** A chip of the phone page that picks a Mac or a repository. */
 const PICK_CHIP = cn(
@@ -521,19 +522,21 @@ function PhoneNewThreadSkeleton() {
     >
       <PhoneHeaderSkeleton />
       <div className="flex min-h-0 flex-1 flex-col px-4">
-        {shape !== null && shape.macs.length > 0 && (
-          <>
-            <span className={SECTION}>
-              <Skeleton className="h-3 w-14" />
-            </span>
-            <div className={MAC_CHIPS}>
-              {shape.macs.map((label, index) => (
-                <ChipBar key={index} label={label} />
-              ))}
-            </div>
-          </>
-        )}
-        {typeof shape?.away === "string" && <LineBar text={shape.away} />}
+        <div className={MAC_PART}>
+          {shape !== null && shape.macs.length > 0 && (
+            <>
+              <span className={SECTION}>
+                <Skeleton className="h-3 w-14" />
+              </span>
+              <div className={MAC_CHIPS}>
+                {shape.macs.map((label, index) => (
+                  <ChipBar key={index} label={label} />
+                ))}
+              </div>
+            </>
+          )}
+          {typeof shape?.away === "string" && <LineBar text={shape.away} />}
+        </div>
         <span className={SECTION}>
           <Skeleton className="h-3 w-20" />
         </span>
@@ -1379,35 +1382,37 @@ function NewThreadPage({
           }
         />
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
-          {facts.runners.length > 1 && (
-            <>
-              <h2 className={SECTION}>Runs on</h2>
-              <RadioGroup
-                value={runner}
-                aria-label="Runs on"
-                data-slot="new-thread-macs"
-                className={MAC_CHIPS}
-                onValueChange={(id) => pickMac(id as string)}
-              >
-                {facts.runners.map((mac) => (
-                  <Radio.Root
-                    key={mac.id}
-                    value={mac.id}
-                    nativeButton
-                    render={<button type="button" aria-label={mac.name} />}
-                    className={PICK_CHIP}
-                  >
-                    <LaptopIcon aria-hidden className="size-4" />
-                    <span className="truncate">{mac.name}</span>
-                    {mac.state === "offline" && (
-                      <span className="text-muted-foreground">Offline</span>
-                    )}
-                  </Radio.Root>
-                ))}
-              </RadioGroup>
-            </>
-          )}
-          {awayLine !== null && <MacRow line={awayLine} />}
+          <div className={MAC_PART}>
+            {facts.runners.length > 1 && (
+              <>
+                <h2 className={SECTION}>Runs on</h2>
+                <RadioGroup
+                  value={runner}
+                  aria-label="Runs on"
+                  data-slot="new-thread-macs"
+                  className={MAC_CHIPS}
+                  onValueChange={(id) => pickMac(id as string)}
+                >
+                  {facts.runners.map((mac) => (
+                    <Radio.Root
+                      key={mac.id}
+                      value={mac.id}
+                      nativeButton
+                      render={<button type="button" aria-label={mac.name} />}
+                      className={PICK_CHIP}
+                    >
+                      <LaptopIcon aria-hidden className="size-4" />
+                      <span className="truncate">{mac.name}</span>
+                      {mac.state === "offline" && (
+                        <span className="text-muted-foreground">Offline</span>
+                      )}
+                    </Radio.Root>
+                  ))}
+                </RadioGroup>
+              </>
+            )}
+            {awayLine !== null && <MacRow line={awayLine} />}
+          </div>
           {noRepository ? (
             <p
               data-slot="new-thread-no-repository"

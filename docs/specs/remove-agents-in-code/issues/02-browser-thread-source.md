@@ -31,7 +31,7 @@ The owner starts and opens a thread of a Mac on the phone, or in a browser on th
 1. A thread that waits for its Mac is not in the thread list until the Mac makes it.
 2. A message that comes back has its text and no files, as in a thread.
 3. The page sees a Mac come back in 15s at most.
-4. A host thread, and an id that nothing holds, still go through the run page loader (issue 12).
+4. An id that no source holds shows "No thread has this id." The route still asks for a run with that id first, because a host thread opens in the run page until issue 12. With no run routes, the page is the same.
 
 ## Tests
 
