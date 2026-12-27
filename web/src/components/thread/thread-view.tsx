@@ -25,6 +25,7 @@ import {
 import { useQuery } from "@tanstack/react-query"
 import {
   CircleHelpIcon,
+  HourglassIcon,
   LaptopIcon,
   PanelRightIcon,
   ShieldIcon,
@@ -291,6 +292,23 @@ function StatePill({
           {status.kind === "approval" ? "Approval" : "Question"}
         </Pill>
       )
+    case "waiting":
+      // The word of the thin row. The skeleton pill of a wait holds a
+      // "Question" with its icon (`TopBar`), so the word sits in a slot as
+      // wide as "Question", and the pills beside it do not move at the swap.
+      return (
+        <Pill data-slot="thread-state" className="text-attn [&_svg]:text-attn">
+          <HourglassIcon />
+          <span className="inline-grid">
+            <span aria-hidden className="invisible col-start-1 row-start-1">
+              Question
+            </span>
+            <span className="col-start-1 row-start-1 justify-self-center">
+              Waiting
+            </span>
+          </span>
+        </Pill>
+      )
     case "done":
       return <Pill data-slot="thread-state">Done</Pill>
     case "failed":
@@ -339,6 +357,12 @@ function PhoneState({
       return (
         <span data-slot="thread-state" className="text-attn">
           Question
+        </span>
+      )
+    case "waiting":
+      return (
+        <span data-slot="thread-state" className="text-attn">
+          Waiting
         </span>
       )
     case "done":

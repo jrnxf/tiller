@@ -1536,6 +1536,8 @@ export type ThreadStatus =
   | { kind: "working"; ms: number | null }
   | { kind: "approval" }
   | { kind: "question" }
+  /** The session waits for the owner, and the log holds no open card. */
+  | { kind: "waiting" }
   | { kind: "done" }
   | { kind: "failed" }
 
@@ -1575,8 +1577,9 @@ export function summaryStatus(
 }
 
 /**
- * The state pill: "Approval" or "Question" while a card waits, "Working"
- * while the session state is `running` or `waiting`, else "Done" or
+ * The state pill: "Approval" or "Question" while a card waits, "Waiting"
+ * while the session state is `waiting` with no open card in the log (as the
+ * thin row says "Waiting"), "Working" while it is `running`, else "Done" or
  * "Failed". The live state decides, not the entries: the state can say
  * `running` before the entry of the turn comes, or after its `result`.
  * With no state yet, a turn with no end gives "Working".
@@ -1589,12 +1592,13 @@ export function threadStatus(
   const card = openCardOf(log.entries)
   if (card !== null) return cardStatus(card)
   const state = log.state?.state
+  // The runner sends a card entry before the state that waits on it, so a
+  // wait with no card here is one whose card the log does not hold.
+  if (state === "waiting") return { kind: "waiting" }
   const running = turns.findLast((t) => t.running)
   // With no state yet, the entries are all the view has.
   const working =
-    state === undefined
-      ? running !== undefined
-      : state === "running" || state === "waiting"
+    state === undefined ? running !== undefined : state === "running"
   // With no live turn (the state runs before the entry of the turn, or after
   // its `result`), the pill shows no time: a "0s" would be false.
   if (working) return { kind: "working", ms: running?.workMs ?? null }

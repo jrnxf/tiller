@@ -1447,7 +1447,8 @@ describe("threadStatus", () => {
     }
     // No turn is live, so the pill shows no time, not a false "0s".
     expect(status("running")).toEqual({ kind: "working", ms: null })
-    expect(status("waiting")).toEqual({ kind: "working", ms: null })
+    // A wait with no card in the log says "Waiting", as its thin row does.
+    expect(status("waiting")).toEqual({ kind: "waiting" })
     expect(status("idle")).toEqual({ kind: "done" })
     // The top bar of the skeleton says the same word from the summary, so
     // no pill moves when the log loads. A wait with no known card claims no
