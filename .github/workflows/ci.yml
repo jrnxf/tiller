@@ -192,11 +192,13 @@ jobs:
           HOME="$WORK/home" "$bin" service status --json | jq -e '.ok and (.installed | not)'
           HOME="$WORK/home" CLAUDE_CODE_TMPDIR="$WORK/cli" "$bin" & pid=$!
           sock="$WORK/home/.local/share/tiller/runner/runner.sock"
+          version="$WORK/home/.local/share/tiller/runner/served-version"
           served=no
-          for _ in $(seq 120); do [ -S "$sock" ] && served=yes && break; sleep 0.5; done
+          # The runner writes its version just after it opens the socket.
+          for _ in $(seq 120); do [ -S "$sock" ] && [ -s "$version" ] && served=yes && break; sleep 0.5; done
           kill "$pid"; wait "$pid" || true
-          [ "$served" = yes ] || { echo "The runner never served $sock."; exit 1; }
-          [ "$(cat "$WORK/home/.local/share/tiller/runner/served-version")" = "$(jq -r .version package.json)" ] || { echo "served-version does not hold the version of package.json."; exit 1; }
+          [ "$served" = yes ] || { echo "The runner never served $sock, or never wrote $version."; exit 1; }
+          [ "$(cat "$version")" = "$(jq -r .version package.json)" ] || { echo "served-version does not hold the version of package.json."; exit 1; }
           "$WORK"/cli/claude-agent-sdk-*/tiller-runner-cli-*/claude --version
 
   # The hidden Electron check of the desktop shell (desktop/e2e), beside the
