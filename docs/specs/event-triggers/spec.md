@@ -299,7 +299,8 @@ Each event carries what the service needs for the filter and for the run: the ev
 | The share | At most 1,250 points an hour for all reads of events, a quarter of the limit | The same share that the tools for threads spec gave the watch at its fast pace |
 | Above 20 repositories | The pace is `N x 2.88s` | 50 repositories are read every 144s |
 | A low count | After two reads in a row with `remaining` under 1,000, the pace is 5m until two reads are above it | One answer is no proof (section 2.2) |
-| A failed read | The same repository again at the next pace. After 5 failures in a row, every 5m | A repository that is gone must not cost a call each minute |
+| A failed read | The same repository again at the next pace. After 5 failures in a row, every 5m. The answer `no_access` counts as a failure here | A repository that is gone must not cost a call each minute |
+| The limit is used up | GitHub refuses a read for its limit: no read for 5m, then the pace of a low count | That answer is proof by itself |
 
 The cost for N repositories at 60s:
 
@@ -331,6 +332,7 @@ Rules:
    - A pause or a change of the trigger also ends the wait of the events that the service took before it. They join one `skipped` row with the reason `changed`. A resume does not start them.
    - A delete keeps the events that wait. A restore goes on with them, and one that is then more than 12h old is missed. So an undo of a delete loses nothing in silence.
 5. The runner removes a key that is older than 90 days and that the last read did not give.
+6. A read whose entry of the list changed while it ran counts for nothing. The new entry gets a read at once, not at the next pace, so what happens right after a save counts.
 
 ### 5.7 The report and the door
 
@@ -358,6 +360,8 @@ An event that is older than the automation starts nothing: a Mac that slept can 
 An error of one automation takes back its own claim and no other. The answer is then an error, so the runner reports the events again.
 
 The answer names each key that the door read, also one that no automation wanted. A report with no event still carries the states of section 5.11. A repository that a report does not name keeps its last state and the time of its last read. The runner sends one at each change of a state, and at least every 5m.
+
+A report of a read names only the repository of that read, so the time of the last read is right for each one. The first read of a repository that joins the list, or whose entry changed, always sends a report. More than 100 events go in parts, the oldest first. A part that the service refuses holds back no other one. With no answer, the rest waits for the next read. The service takes a report of at most 512 KiB: 100 events with long titles do not fit in the 64 KiB of its other bodies.
 
 So an event has two guards against a second run: the memory of the runner, and the claim of the service. The claim alone is enough. It holds when the runner loses its store, and when a second source reports the same event later.
 

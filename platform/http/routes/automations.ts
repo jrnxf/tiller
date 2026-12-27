@@ -115,12 +115,19 @@ function idOf({ params }: RouteContext): string {
   return id
 }
 
+/**
+ * The most bytes of a report of GitHub events. It holds 100 events, and one
+ * with a long title, branch and label in 4-byte characters takes about 4 KB.
+ */
+const GITHUB_REPORT_BYTES = 512 * 1024
+
 /** The body, or a refusal with the sentence of its first problem. */
 async function bodyOf<T>(
   { request }: RouteContext,
   schema: z.ZodType<T>,
+  limit?: number,
 ): Promise<T> {
-  const parsed = schema.safeParse(await readBody(request))
+  const parsed = schema.safeParse(await readBody(request, limit))
   if (parsed.success) return parsed.data
   const issue = parsed.error.issues[0]
   const message = issue?.message ?? "check the fields"
@@ -471,7 +478,11 @@ function eventsRoute({
         "This path takes a runner credential.",
       )
     }
-    const report = await bodyOf(context, gitHubReportSchema)
+    const report = await bodyOf(
+      context,
+      gitHubReportSchema,
+      GITHUB_REPORT_BYTES,
+    )
     const { events } = report
     const stored = await storeGitHubStates(db, runner, report, new Date())
     // Before the events: an error of one must not hide a state that began.

@@ -3,7 +3,9 @@
 // `Authorization`, as a put of a file does (`files.ts`), and goes only to the
 // hub of the open line. No log line holds it.
 //
-// Each failure comes back as one sentence for the agent. A refusal of a rule
+// The report of the GitHub events goes the same way (event triggers spec 5.7).
+//
+// Each failure of a tool comes back as one sentence for the agent. A refusal of a rule
 // (400) has a sentence for the owner, which goes through as it is.
 
 import {
@@ -14,6 +16,8 @@ import {
   automationSchema,
   type AutomationSettings,
   automationSettingsSchema,
+  type GitHubReport,
+  gitHubReportAnswerSchema,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
 } from "@jrnxf/tiller/chat/protocol"
@@ -48,6 +52,23 @@ export type AutomationApi = {
   remove(id: string): Promise<AutomationAnswer<Automation>>
 }
 
+/**
+ * What the hub says of a report: the keys that it took, or why it took none.
+ * `lost`: no answer came, so the hub may have taken the events. `reason` has
+ * no text of the hub: it can repeat a title.
+ */
+export type GitHubReportResult =
+  | { ok: true; taken: string[] }
+  | { ok: false; lost: boolean; reason: string }
+
+export type GitHubReportApi = {
+  /** Hands the events of a read to the hub. It never throws. */
+  report(
+    report: GitHubReport,
+    signal?: AbortSignal,
+  ): Promise<GitHubReportResult>
+}
+
 /** The most bytes of an answer: a list holds the prompts, of 10,000 each. */
 const ANSWER_BYTES = 8 * 1024 * 1024
 
@@ -60,6 +81,9 @@ const refusalSchema = z.object({
 
 const one = (id: string) => `/${encodeURIComponent(id)}`
 
+/** A report that got no answer. */
+const lost = (reason: string) => ({ ok: false, lost: true, reason }) as const
+
 const failed = (message: string) => ({ ok: false, message }) as const
 
 export function makeAutomationApi(options: {
@@ -67,8 +91,30 @@ export function makeAutomationApi(options: {
   hub: () => HubTarget | null
   fetch?: Fetch
   timeoutMs?: number
-}): AutomationApi {
+}): AutomationApi & GitHubReportApi {
   const send = options.fetch ?? fetch
+
+  /** One request to the hub. It throws when no answer comes in time. */
+  function request(
+    hub: HubTarget,
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    path: string,
+    body: unknown,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    const limit = AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS)
+    return send(`${hub.url}/v1/automations${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${hub.credential}`,
+        [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION),
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      redirect: "error",
+      signal: signal === undefined ? limit : AbortSignal.any([signal, limit]),
+    })
+  }
 
   async function call<T>(
     schema: z.ZodType<T>,
@@ -89,17 +135,7 @@ export function makeAutomationApi(options: {
         : "The hub did not answer, so the change may or may not be made. Call list before you try again."
     let response: Response
     try {
-      response = await send(`${hub.url}/v1/automations${path}`, {
-        method,
-        headers: {
-          Authorization: `Bearer ${hub.credential}`,
-          [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION),
-          ...(body === undefined ? {} : { "content-type": "application/json" }),
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        redirect: "error",
-        signal: AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
-      })
+      response = await request(hub, method, path, body)
     } catch {
       return failed(lost)
     }
@@ -137,5 +173,24 @@ export function makeAutomationApi(options: {
     change: (id, patch) => call(automationSchema, "PATCH", one(id), patch),
     act: (id, act) => call(automationSchema, "POST", `${one(id)}/${act}`),
     remove: (id) => call(automationSchema, "DELETE", one(id)),
+    async report(body, signal) {
+      const hub = options.hub()
+      if (hub === null) return lost("the line is closed")
+      let response: Response
+      let answer: unknown
+      try {
+        response = await request(hub, "POST", "/events", body, signal)
+        answer = await jsonOf(response, ANSWER_BYTES)
+      } catch {
+        return lost("no answer")
+      }
+      if (!response.ok) {
+        return { ok: false, lost: false, reason: `status ${response.status}` }
+      }
+      const parsed = gitHubReportAnswerSchema.safeParse(answer)
+      return parsed.success
+        ? { ok: true, taken: parsed.data.taken }
+        : lost("an answer that is not valid")
+    },
   }
 }

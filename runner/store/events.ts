@@ -1,7 +1,7 @@
 // What the runner remembers of its reads of GitHub (event triggers spec
 // 5.6): which events it watches, and which ones need no report. It holds
 // keys and times, and no title and no login.
-import { and, eq, inArray } from "drizzle-orm"
+import { and, eq, inArray, lt, notInArray } from "drizzle-orm"
 
 import { run } from "./run"
 import { eventSeen, eventWatches } from "./schema"
@@ -48,7 +48,21 @@ export type EventRows = {
   ): Set<string>
   /** Writes the keys that the service took. */
   take(repository: string, keys: Iterable<string>): void
+  /**
+   * Removes the row of each watch that is not in `wanted`. When the watch
+   * comes back, it starts with a first read again. The keys stay, less the
+   * old ones of a repository that nobody reads any more.
+   */
+  keep(wanted: ReadonlyMap<string, readonly EventWatch[]>): void
+  /**
+   * Removes the keys of a repository that are older than `KEEP_KEYS_MS`,
+   * less the ones that its last read gave.
+   */
+  prune(repository: string, given: readonly string[]): void
 }
+
+/** How long a key stays that no read gives any more (spec 5.6, rule 5). */
+export const KEEP_KEYS_MS = 90 * 24 * 60 * 60_000
 
 const nameOf = ({ event, place }: EventWatch) => `${event}\n${place}`
 
@@ -132,6 +146,61 @@ export function eventRows(
 
     take(repository, keys) {
       write(orm, repository, keys)
+    },
+
+    keep(wanted) {
+      const names = new Map(
+        [...wanted].map(([repository, watches]) => [
+          repository,
+          new Set(watches.map(nameOf)),
+        ]),
+      )
+      orm.transaction(
+        (tx) => {
+          for (const row of run(() => tx.select().from(eventWatches).all())) {
+            if (names.get(row.repository)?.has(nameOf(row))) continue
+            run(() =>
+              tx
+                .delete(eventWatches)
+                .where(
+                  and(
+                    eq(eventWatches.repository, row.repository),
+                    eq(eventWatches.event, row.event),
+                    eq(eventWatches.place, row.place),
+                  ),
+                )
+                .run(),
+            )
+          }
+          run(() =>
+            tx
+              .delete(eventSeen)
+              .where(
+                and(
+                  notInArray(eventSeen.repository, [...wanted.keys()]),
+                  lt(eventSeen.seenAt, now() - KEEP_KEYS_MS),
+                ),
+              )
+              .run(),
+          )
+        },
+        { behavior: "immediate" },
+      )
+    },
+
+    prune(repository, given) {
+      run(() =>
+        orm
+          .delete(eventSeen)
+          .where(
+            and(
+              eq(eventSeen.repository, repository),
+              lt(eventSeen.seenAt, now() - KEEP_KEYS_MS),
+              notInArray(eventSeen.key, [...given]),
+            ),
+          )
+          .run(),
+      )
     },
   }
 }

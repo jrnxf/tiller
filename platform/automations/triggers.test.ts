@@ -4,6 +4,8 @@
 
 import {
   type Automation,
+  type GitHubEvent,
+  gitHubEventKey,
   type LineTriggers,
   PROTOCOL_VERSION,
   RUNNER_FEATURES,
@@ -232,6 +234,7 @@ async function reporter(runner: string) {
     report: async (
       github: string,
       repositories: Record<string, string> = {},
+      events: GitHubEvent[] = [],
     ): Promise<number> => {
       const readAt = Date.now()
       const response = await fetch(
@@ -239,7 +242,7 @@ async function reporter(runner: string) {
         {
           method: "POST",
           headers: { authorization, "content-type": "application/json" },
-          body: JSON.stringify({ readAt, github, repositories, events: [] }),
+          body: JSON.stringify({ readAt, github, repositories, events }),
         },
       )
       expect(response.status).toBe(200)
@@ -274,6 +277,29 @@ test("a Mac that is signed out sends a push at each report", async () => {
   await mac.report("signed_out")
   await mac.report("signed_out")
   expect(pushes).toHaveLength(3)
+  mac.close()
+})
+
+test("the hub refuses a full report of long titles", async () => {
+  const mac = await reporter("mac-full-report")
+  const events = Array.from({ length: 100 }, (_, at) => {
+    const event = {
+      event: "issue.opened" as const,
+      at: Date.now(),
+      repository: "octo/shop",
+      number: at + 1,
+    }
+    return {
+      ...event,
+      key: gitHubEventKey(event),
+      title: "🚀".repeat(200),
+      link: `https://github.com/octo/shop/issues/${event.number}`,
+      private: false,
+      writer: true,
+      mine: false,
+    }
+  })
+  await mac.report("ok", { "octo/shop": "ok" }, events)
   mac.close()
 })
 
