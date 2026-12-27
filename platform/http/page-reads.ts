@@ -200,6 +200,20 @@ async function readsOf(
   second: string | undefined,
   extra: number,
 ): Promise<string[]> {
+  // The form that makes or changes an automation (automations spec 5.15):
+  // the limits and the defaults, the run places, and the one that it changes.
+  if (first === "automations" && (second === "new" || extra === 1)) {
+    if (second === "new" ? extra > 0 : !uuidPattern.test(second ?? "")) {
+      return []
+    }
+    return [
+      "/v1/automations/settings",
+      "/v1/runners",
+      ...(second === "new"
+        ? []
+        : [`/v1/automations/${encodeURIComponent(second ?? "")}`]),
+    ]
+  }
   if (extra > 0) return []
   // The new thread page, at / and at /threads/new (the phone): the schedule
   // and the newest runs of each agent of a chip (chipAgents of
@@ -256,10 +270,13 @@ async function readsOf(
     }
     return fixed[first] ?? []
   }
-  // The detail of an automation, with the first page of its history.
+  // The detail of an automation, with the first page of its history, the
+  // limits of the owner, and the name of the Mac that it runs on.
   if (first === "automations") {
     const path = `/v1/automations/${encodeURIComponent(second)}`
-    return uuidPattern.test(second) ? [path, `${path}/runs`] : []
+    return uuidPattern.test(second)
+      ? [path, `${path}/runs`, "/v1/automations/settings", "/v1/runners"]
+      : []
   }
   if (first === "agents") {
     // The page opens on the Runs tab and loads the other tabs early. A link

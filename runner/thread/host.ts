@@ -22,6 +22,7 @@ import {
   type ApprovalUpdateEvent,
   type AutomationFrom,
   type AutomationLinkEvent,
+  type AutomationNoteEvent,
   type AutomationQuietEvent,
   type ChatShowEvent,
   type GitDraft,
@@ -365,6 +366,13 @@ export type ThreadHost = {
    * comes also when that turn ended before the answer of the hub.
    */
   automation(turn: string, event: AutomationLinkEvent): Promise<boolean>
+  /**
+   * Writes the `automation.note` entry of a tool call in its turn
+   * (automations spec 5.8). False when that turn no longer runs, or when it
+   * is no part of the run (`runTurn`): the hub reads the note at the end of
+   * the run, so a later one would be lost.
+   */
+  note(turn: string, event: AutomationNoteEvent): Promise<boolean>
   /**
    * Writes the `automation.quiet` entry of a tool call in its turn
    * (automations spec 5.7). False when that turn no longer runs.
@@ -718,6 +726,12 @@ type Facts = {
   asked: { turn: string | undefined; words: OwnerWords | null }
   /** The automation that sent the last message, or null. */
   startedBy: AutomationFrom | null
+  /**
+   * The turn of the run of an automation that the hub still follows, or null.
+   * A resume goes on with it. A retry of the owner and a turn that a
+   * background task starts are no part of the run.
+   */
+  runTurn: string | null
 }
 
 /** `mode` is the widest mode of the turn, as `ownerMode` is of the thread. */
@@ -758,6 +772,7 @@ function emptyFacts(): Facts {
     turnOptions: null,
     asked: { turn: undefined, words: null },
     startedBy: null,
+    runTurn: null,
   }
 }
 
@@ -854,6 +869,9 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       if (event.resumed && facts.turnOptions !== null && turn !== undefined) {
         facts.turnOptions.turn = turn
       }
+      if (event.resumed && facts.runTurn !== null && turn !== undefined) {
+        facts.runTurn = turn
+      }
       return
     case "result":
       if (
@@ -861,6 +879,9 @@ function observe(facts: Facts, entry: Entry, thread: string) {
         event.subtype !== RESTART_SUBTYPE.resume
       ) {
         facts.turnOptions = null
+      }
+      if (facts.runTurn === turn && event.subtype !== RESTART_SUBTYPE.resume) {
+        facts.runTurn = null
       }
       if (OWNER_WAITS.has(event.subtype)) facts.ownerWaitSeq = entry.seq
       return
@@ -878,6 +899,11 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       keepAsked(facts, turn, event)
       facts.lastFrom = event.from
       facts.startedBy = automationOf(event.from)
+      // The id of the run is the id of its command. A retry has another one.
+      facts.runTurn =
+        facts.startedBy !== null && event.command === facts.startedBy.run
+          ? (turn ?? null)
+          : null
       facts.lastSetup = setupOf(event)
       facts.freshWaits = event.session === "fresh"
       facts.turnOptions = ownOptions(turn, event.options)
@@ -4384,6 +4410,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     automation: (turn, event) =>
       serial(async () => {
         if (facts.seq === 0) return false
+        commit({}, [append(turn, event)])
+        return true
+      }),
+    note: (turn, event) =>
+      serial(async () => {
+        if (queueState.turn !== turn || !turnIsLive(turn)) return false
+        if (facts.runTurn !== turn) return false
         commit({}, [append(turn, event)])
         return true
       }),
