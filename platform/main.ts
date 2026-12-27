@@ -81,6 +81,7 @@ import {
   createGitHubSpecClient,
   createGitHubTicketReader,
 } from "./tickets/github"
+import { engineTasks } from "./triggers/engine-tasks"
 import { startTriggers, type Triggers } from "./triggers/queue"
 import {
   relayOff,
@@ -405,12 +406,16 @@ export async function startService(options: ServiceOptions): Promise<Service> {
     triggers = await startTriggers({
       databaseUrl: config.databaseUrl,
       db,
-      registry,
-      executor,
-      tickets,
-      ...(ticketReader === undefined
-        ? {}
-        : { pullReader: pullReaderOf(ticketReader) }),
+      engine: engineTasks({
+        db,
+        registry,
+        executor,
+        tickets,
+        ...(ticketReader === undefined
+          ? {}
+          : { pullReader: pullReaderOf(ticketReader) }),
+        log,
+      }),
       channel,
       automations: {
         limits: () => readAutomationLimits(db),

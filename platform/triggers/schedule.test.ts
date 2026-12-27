@@ -10,6 +10,7 @@ import {
   readHeartbeat,
   writeHeartbeat,
 } from "../db/triggers"
+import { engineTasks } from "./engine-tasks"
 import { startTriggers } from "./queue"
 import {
   handleSlot,
@@ -617,8 +618,11 @@ describe("startTriggers on a real queue", () => {
     const triggers = await startTriggers({
       databaseUrl: url,
       db,
-      registry,
-      executor: { submit: storingSubmit(db) },
+      engine: engineTasks({
+        db,
+        registry,
+        executor: { submit: storingSubmit(db) },
+      }),
       heartbeatMs: 1_000,
     })
     try {
@@ -651,8 +655,11 @@ describe("startTriggers on a real queue", () => {
       const triggers = await startTriggers({
         databaseUrl: url,
         db,
-        registry: makeRegistry([]),
-        executor: { submit: storingSubmit(db) },
+        engine: engineTasks({
+          db,
+          registry: makeRegistry([]),
+          executor: { submit: storingSubmit(db) },
+        }),
         log: (line) => lines.push(line),
       })
       try {
@@ -692,8 +699,7 @@ describe("startTriggers on a real queue", () => {
       const first = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       await first.stop()
       // The service was down since 4 minutes ago. The slot is 3 minutes ago.
@@ -709,8 +715,7 @@ describe("startTriggers on a real queue", () => {
       const second = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       try {
         const run = await waitFor(
@@ -744,8 +749,7 @@ describe("startTriggers on a real queue", () => {
       const first = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       await first.stop()
       const down = new Date(Date.now() - 4 * MINUTE)
@@ -759,8 +763,7 @@ describe("startTriggers on a real queue", () => {
       const second = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
         beforeSlots: async () => {
           // The slot of the outage is due, and the queue has not started.
           await new Promise((resolve) => setTimeout(resolve, 200))
@@ -791,8 +794,7 @@ describe("startTriggers on a real queue", () => {
       const first = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       await first.stop()
       const down = new Date(Date.now() - 60 * MINUTE)
@@ -806,8 +808,7 @@ describe("startTriggers on a real queue", () => {
       const second = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       try {
         expect(second.missed).toHaveLength(1)
@@ -832,8 +833,7 @@ describe("startTriggers on a real queue", () => {
       const third = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       await third.stop()
       expect(await listMissedSlots(db, "past")).toHaveLength(1)
@@ -853,8 +853,7 @@ describe("startTriggers on a real queue", () => {
       const first = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       await first.stop()
       // The queue locks a job with the random id of its worker pool.
@@ -882,8 +881,7 @@ describe("startTriggers on a real queue", () => {
       const second = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       try {
         const run = await waitFor(
@@ -909,8 +907,7 @@ describe("startTriggers on a real queue", () => {
       const first = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       await first.stop()
       // The queue locks a job with the random id of its worker pool.
@@ -943,8 +940,7 @@ describe("startTriggers on a real queue", () => {
       const second = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       try {
         await waitFor(
@@ -993,8 +989,11 @@ describe("startTriggers on a real queue", () => {
         startTriggers({
           databaseUrl: url,
           db,
-          registry,
-          executor: { submit: storingSubmit(db) },
+          engine: engineTasks({
+            db,
+            registry,
+            executor: { submit: storingSubmit(db) },
+          }),
         }),
       ).rejects.toThrow()
       expect((await readHeartbeat(db))?.getTime()).toBe(down.getTime())
@@ -1011,16 +1010,14 @@ describe("startTriggers on a real queue", () => {
       const first = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       try {
         await expect(
           startTriggers({
             databaseUrl: url,
             db,
-            registry,
-            executor: { submit },
+            engine: engineTasks({ db, registry, executor: { submit } }),
           }),
         ).rejects.toThrow(/another service/i)
       } finally {
@@ -1030,8 +1027,7 @@ describe("startTriggers on a real queue", () => {
       const again = await startTriggers({
         databaseUrl: url,
         db,
-        registry,
-        executor: { submit },
+        engine: engineTasks({ db, registry, executor: { submit } }),
       })
       await again.stop()
     },
@@ -1046,8 +1042,11 @@ describe("startTriggers on a real queue", () => {
       const triggers = await startTriggers({
         databaseUrl: url,
         db,
-        registry: makeRegistry([]),
-        executor: { submit },
+        engine: engineTasks({
+          db,
+          registry: makeRegistry([]),
+          executor: { submit },
+        }),
         heartbeatMs: 50,
       })
       const first = await readHeartbeat(db)
@@ -1070,8 +1069,11 @@ describe("startTriggers on a real queue", () => {
       const slow = await startTriggers({
         databaseUrl: url,
         db,
-        registry: makeRegistry([]),
-        executor: { submit },
+        engine: engineTasks({
+          db,
+          registry: makeRegistry([]),
+          executor: { submit },
+        }),
       })
       const old = new Date("2026-01-01T00:00:00Z")
       await writeHeartbeat(db, old)

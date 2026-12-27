@@ -61,6 +61,7 @@ export const GOES: readonly string[] = [
   "platform/repo/skills.ts",
   "platform/triggers/ci-red.ts",
   "platform/triggers/controls.ts",
+  "platform/triggers/engine-tasks.ts",
   "platform/triggers/finding.ts",
   "platform/triggers/manual.ts",
   "platform/triggers/schedule.ts",
