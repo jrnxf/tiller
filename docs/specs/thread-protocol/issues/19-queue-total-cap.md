@@ -1,6 +1,6 @@
 # Cap the total size of the queue
 
-Status: built in PR NNNN. Changed from the plan: no real queue was measured, so the cap comes from the frame limit. The state that goes to the hub also shortens a queue that was over the cap before the update.
+Status: built in PR 1103. Changed from the plan: no real queue was measured, so the cap comes from the frame limit. The state that goes to the hub also shortens a queue that was over the cap before the update.
 
 Follow-up of [issue 08](08-entry-limit.md) (the entry limit) and [issue 18](18-commands-only-on-change.md) (the commands only on change).
 
