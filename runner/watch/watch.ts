@@ -390,8 +390,8 @@ export function startWatch(options: WatchOptions): Watch {
   let stopped = false
   /** Ends the `gh` calls that run when the watch stops. */
   const calls = new AbortController()
-  /** No read until then: the rate limit is used up. */
-  let pausedUntil = 0
+  /** When GitHub said that the rate limit is used up. No read for a while. */
+  let refusedAt: number | null = null
   let running = 0
   /** The keys of the reads and the looks that run. */
   const busy = new Set<string>()
@@ -418,12 +418,14 @@ export function startWatch(options: WatchOptions): Watch {
   const { promise: checked, resolve: firstChecked } =
     Promise.withResolvers<void>()
 
-  /** A clock that was set back counts as a long wait. */
-  function signInDue() {
-    if (lastCheck === null) return true
-    const passed = now() - lastCheck.at
-    return passed < 0 || passed >= lastCheck.wait
+  /** The time since `at`. A clock that was set back counts as long ago. */
+  function since(at: number): number {
+    const passed = now() - at
+    return passed < 0 ? Number.POSITIVE_INFINITY : passed
   }
+
+  const signInDue = () =>
+    lastCheck === null || since(lastCheck.at) >= lastCheck.wait
 
   function checkSignIn() {
     if (checking || stopped) return
@@ -489,7 +491,7 @@ export function startWatch(options: WatchOptions): Watch {
       checkSignIn()
       return
     }
-    if (error.kind === "rate_limit") pausedUntil = now() + pace.slow
+    if (error.kind === "rate_limit") refusedAt = now()
     // The sentence of the client only: the output of `gh` stays out of
     // the log.
     console.log(`The watch could not read ${what}: ${error.message}`)
@@ -749,7 +751,8 @@ export function startWatch(options: WatchOptions): Watch {
       if (shared.round < round) finds.delete(key)
     }
     if (signInDue()) checkSignIn()
-    if (signIn !== "signed_in" || at < pausedUntil) return
+    if (signIn !== "signed_in") return
+    if (refusedAt !== null && since(refusedAt) < pace.slow) return
     const threads = new Map(options.threads().map((t) => [t.id, t]))
     const toRead = new Set(readSoon)
     readSoon.clear()

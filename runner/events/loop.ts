@@ -99,8 +99,8 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
   let lows = 0
   let highs = 0
   let limited = false
-  /** No read before this time: the limit is used up. */
-  let pausedUntil = 0
+  /** When GitHub said that the limit is used up. No read for a while. */
+  let refusedAt: number | null = null
   /** The state of `gh` that the hub took last, and the last try to tell it. */
   let told: { state: GitHubReadState; at: number } | null = null
   let tried: { state: GitHubReadState; at: number } | null = null
@@ -152,7 +152,7 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
   /** The repository that is due and waits the longest, or null. */
   function nextDue(): Watched | null {
     if (!wanted() || options.signIn() !== "signed_in") return null
-    if (now() < pausedUntil) return null
+    if (refusedAt !== null && since(refusedAt) < EVENT_PACE.slow) return null
     let next: Watched | null = null
     for (const one of watched.values()) {
       if (one.readAt === null) return one
@@ -290,7 +290,7 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
     const kind = error instanceof GithubError ? error.kind : null
     if (kind === "rate_limit") {
       // An answer of GitHub, so it needs no second one.
-      pausedUntil = now() + EVENT_PACE.slow
+      refusedAt = now()
       highs = 0
       setLimited(true)
       return
