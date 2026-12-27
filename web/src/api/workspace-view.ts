@@ -2,6 +2,7 @@
 // the sidebar foot, the groups of the Agents screen and the rows of the
 // Repositories screen.
 import {
+  placeLabel,
   repositoryLabel,
   shortAge,
   type ThreadGroup,
@@ -217,7 +218,7 @@ export function repositoryRows(
     const repository = group.place.repository?.trim() ?? ""
     return {
       key: group.key,
-      label: repositoryLabel(group.place) ?? "No folder",
+      label: placeLabel(group.place),
       repository: repository.includes("/") ? repository : null,
       open: group.count,
     }

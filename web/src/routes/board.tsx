@@ -6,7 +6,7 @@ import {
   bandOf,
   providerLabelOf,
   modelLabel,
-  repositoryLabel,
+  placeLabel,
   seenSeqOf,
   titleOf,
   type Band,
@@ -84,7 +84,7 @@ function engineOf(thread: ListThread): string {
 }
 
 function repoOf(thread: ListThread): string {
-  return repositoryLabel(thread.summary.place) ?? "No folder"
+  return placeLabel(thread.summary.place)
 }
 
 /** The order inside a column: the oldest wait first, else the newest first. */
