@@ -1,6 +1,17 @@
 # The service starts with no registry and no executor
 
-Status: open.
+Status: built in PR 0000.
+
+Changed from the plan:
+
+- The engine has no single `stop()`. The parts that stay stop between the parts of the engine (the server stops after the live runs and before the sweepers), so one call changes the order. `EngineStops` in `platform/engine.ts` has one function for each part, and `serviceOf` calls each at its old place. For the same reason the engine has `queueStarted()` and `serverStarted()`, and `server` is a function.
+- `queueStarted()` returns the ids of the recovered runs.
+- The engine gets a function that opens the push channel, because the channel skips the run pages in view, and that set is a part of the engine.
+- The engine gives its GitHub client to the mark lookup. A service with no engine has no lookup until issue 10 is merged.
+- The one change of the order: the database pool object exists before the agent files load. It opens no connection until the first query, and a start that fails there closes it.
+- With no engine, the relay puller does not start, and the log says so when the relay keys are set (spec section 4, item 5). Issue 13 has this as its item 6.
+- `scripts/fake-service.ts` takes `agents: false`. The tests of the hub, the automations and the sign-in do not use that file: they start the server of `platform/http/server.ts`, so they lost the `engine` field.
+- `platform/repo/marks.ts -> platform/github/app.ts` stays in `couplings.txt` until issue 10, and `platform/http/api-types.ts -> platform/diagram/types.ts` (the type `DiagramModel`) until issue 15.
 
 Wave 2. Spec: [remove the agents in code](../spec.md), section 3, coupling 3, the half of `platform/main.ts`, and section 5, task 3.
 
@@ -27,7 +38,7 @@ After this issue, a delete of the engine is the delete of one call. The tests of
 
 ## Acceptance check
 
-- `couplings.txt` holds one pair for `platform/main.ts` (the engine file), the 12 pairs of `platform/cli.ts`, and the pairs of the web app. It holds no other pair of `platform/`.
+- `couplings.txt` holds one pair for `platform/main.ts` (the engine file), the 12 pairs of `platform/cli.ts`, and the pairs of the web app. It holds two other pairs of `platform/`: `repo/marks.ts` with the GitHub App until issue 10, and `http/api-types.ts` with the type `DiagramModel` until issue 15.
 - A real run on a throwaway service with a temp folder: with the folder of `tests/fixtures/agents`, a manual run of `echo` ends as `done`, and a stop and a start recover a live run. With no folder, the service starts, a fake runner connects on the line, and a thread of the copy shows in `GET /v1/threads`.
 - `bun preflight` and `bun run test:desktop` pass.
 
@@ -36,7 +47,9 @@ After this issue, a delete of the engine is the delete of one call. The tests of
 1. New: "tiller does not start on a machine with no agents folder". It calls `startService` with no folder and reads `GET /v1/info`.
 2. New: "a stop of a service with no agents hangs". It stops that service and asserts that the stop resolves and the database pool is closed.
 
-None is deleted.
+3. New, in the same test as 1: "a service with no agents takes the messages of the relay from the queue, and they are lost".
+
+None is deleted. The test of the daily limit of automations now runs with no agents folder.
 
 ## Size
 

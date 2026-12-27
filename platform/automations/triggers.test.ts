@@ -12,19 +12,14 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { runMigrations } from "graphile-worker"
-import { join } from "node:path"
 
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
-import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { connectFakeRunner } from "../hub/fake-runner"
 import { LINE_PATH } from "../hub/line"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import { subscribeAutomationChanges } from "./changes"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -36,7 +31,6 @@ import type { Notification, NotificationChannel } from "../notify/channel"
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let server: HttpServer
 let device: SignedIn
 const pushes: Notification[] = []
@@ -50,15 +44,6 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  const registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   const channel: NotificationChannel = {
     name: "test",
     send: (notification) => {
@@ -71,7 +56,6 @@ beforeAll(async () => {
     deps: {
       db,
       channel,
-      engine: engineRoutes({ config, registry, db, executor }),
     },
     port: 0,
   })
@@ -80,7 +64,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })

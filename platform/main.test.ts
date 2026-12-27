@@ -191,12 +191,19 @@ test("a stop whose queue fails still stops the runs, the server and the pool", a
   let serverStopped = false
   const service = serviceOf({
     db: ownDb,
-    executor: {
-      suspend: async () => {
+    engine: {
+      runs: async () => {
         runsSuspended = true
         return ["run-1"]
       },
-    } as unknown as Parameters<typeof serviceOf>[0]["executor"],
+      notifier: () => undefined,
+      credentialHealth: () => undefined,
+      ticketChanges: async () => undefined,
+      sweeper: async () => undefined,
+      attachmentSweeper: async () => undefined,
+      titles: async () => undefined,
+      modelProxy: async () => undefined,
+    },
     triggers: {
       stop: async () => {
         throw new Error("The queue did not stop.")
@@ -312,6 +319,72 @@ test("with the relay settings the service pulls the queue and starts the run of 
   }
 }, 30_000)
 
+/** The env of a service of its own, on a database of its own. */
+async function freshEnv(name: string) {
+  const port = await freePort()
+  return {
+    DATABASE_URL: await postgres.createDatabase(),
+    DATA_DIR: join(root, name, "data"),
+    PUBLIC_ORIGIN: `http://127.0.0.1:${port}`,
+    LISTEN_HOST: "127.0.0.1",
+    LISTEN_PORT: String(port),
+  }
+}
+
+// Bug: tiller does not start on a machine with no agents folder.
+// Bug: with the relay keys set, that service takes each message from the
+// queue and no part gets it, so the deliveries are lost.
+test("a service with no agents starts, and leaves the messages of the relay in the queue", async () => {
+  const queue = startFakeQueue({ clock: realClock })
+  queue.sendRelay({
+    agentId: "webhook-agent",
+    receivedAt: new Date().toISOString(),
+    headers: { "content-type": "application/json" },
+    body: Buffer.from("{}").toString("base64"),
+  })
+  try {
+    const service = await startService({
+      env: {
+        ...(await freshEnv("no-agents")),
+        CLOUDFLARE_ACCOUNT_ID: queue.relay.accountId,
+        CLOUDFLARE_RELAY_QUEUE_ID: queue.relay.queueId,
+        CLOUDFLARE_RELAY_QUEUE_EDIT_TOKEN: queue.relay.queueToken,
+      },
+      relayApiBase: queue.apiBase,
+      log: () => undefined,
+    })
+    try {
+      const response = await fetch(`${service.url}/v1/info`)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ kind: "hub" })
+      expect(service.relay()).toEqual({ status: "off" })
+    } finally {
+      await service.stop()
+    }
+    // No pull reached the queue: a pull counts an attempt.
+    expect(queue.messages()).toMatchObject([{ attempts: 0, acked: false }])
+  } finally {
+    await queue.stop()
+  }
+}, 30_000)
+
+// Bug: a stop of a service with no agents hangs, or leaves a connection to
+// the database open.
+test("a service with no agents stops and closes its connections", async () => {
+  const env = await freshEnv("no-agents-stop")
+  const service = await startService({ env, log: () => undefined })
+  expect(await service.stop()).toEqual([])
+  const name = new URL(env.DATABASE_URL).pathname.slice(1)
+  // Postgres drops a closed connection from its list a moment later.
+  await until("the end of the connections", async () => {
+    const open = await db.query(
+      "SELECT 1 FROM pg_stat_activity WHERE datname = $1",
+      [name],
+    )
+    return open.length === 0 ? true : null
+  })
+}, 30_000)
+
 // Bug: a fresh install with an empty agents folder does not start, so the
 // host probe on GET /api/agents fails.
 test("a service with an empty agents folder starts and lists no agent", async () => {
@@ -347,8 +420,6 @@ test("a service with an empty agents folder starts and lists no agent", async ()
 // Bug: the owner lowers the limit of the runs a day, and a fire of the
 // service still uses the old one.
 test("a fire ignores the limit that the owner lowered", async () => {
-  const agentsDir = join(root, "limits", "agents")
-  mkdirSync(agentsDir, { recursive: true })
   const port = await freePort()
   const databaseUrl = await postgres.createDatabase()
   const service = await startService({
@@ -359,7 +430,6 @@ test("a fire ignores the limit that the owner lowered", async () => {
       LISTEN_HOST: "127.0.0.1",
       LISTEN_PORT: String(port),
     },
-    agentsDir,
     log: () => undefined,
   })
   const ownDb = createDb(databaseUrl)

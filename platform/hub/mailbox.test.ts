@@ -14,22 +14,17 @@ import {
   PROTOCOL_VERSION_HEADER,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, test } from "bun:test"
-import { join } from "node:path"
 
 import { openRunner } from "../db/copy"
 import { moveMailboxRows, readHeldCommand, readMailbox } from "../db/mailbox"
 import { migrate } from "../db/migrate"
 import { createDb, run, type Db } from "../db/pool"
 import { mailboxCommands, threadCopies } from "../db/schema"
-import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import { connectFakeRunner, type FakeLineRunner } from "./fake-runner"
 import { createLineServer, LINE_PATH, type LineServer } from "./line"
 import { MAILBOX_CAP } from "./mailbox"
 import { loadConfig, type Config } from "@/platform/config"
-import { loadRegistry, type Registry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -40,8 +35,6 @@ import { signIn, type SignedIn } from "@/tests/support/sign-in"
 let postgres: TestPostgres
 let db: Db
 let config: Config
-let registry: Registry
-let executor: Executor
 let hub: LineServer
 let server: HttpServer
 let base: string
@@ -55,22 +48,12 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   hub = createLineServer({ db, log: () => {} })
   server = startServer({
     config,
     deps: {
       db,
       line: hub,
-      engine: engineRoutes({ config, registry, db, executor }),
     },
     port: 0,
   })
@@ -80,7 +63,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })
@@ -467,7 +449,6 @@ test("a command that the hub sent before its restart cannot be taken back", asyn
     deps: {
       db,
       line: createLineServer({ db, log: () => {} }),
-      engine: engineRoutes({ config, registry, db, executor }),
     },
     port: 0,
   })

@@ -48,6 +48,10 @@
 //   401 of that run does. Each check of the pool gets 401 from then on.
 // - POST /api/fake/credentials/:pool/fix makes the next check pass, as a new
 //   credential and a deploy do.
+//
+// With `agents: false` it starts none of the agents in code, as the service
+// does with no agents folder: no fixture agent, no recording, no pool and no
+// ticket question. The hub, the automations and the sign-in work.
 import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -57,12 +61,15 @@ import {
   createRedeemLimiter,
   redeemPairing,
 } from "../platform/access/pairing"
-import { loadConfig } from "../platform/config"
+import { loadConfig, type Config } from "../platform/config"
 import { listApprovals } from "../platform/db/approvals"
 import { migrate } from "../platform/db/migrate"
 import { createDb, type Db } from "../platform/db/pool"
 import { getRun } from "../platform/db/runs"
-import { listenTicketChanges } from "../platform/db/ticket-changes"
+import {
+  listenTicketChanges,
+  type TicketChangeListener,
+} from "../platform/db/ticket-changes"
 import {
   answerTicketList,
   insertTicketList,
@@ -71,14 +78,18 @@ import {
 import { engineRoutes } from "../platform/http/engine-routes"
 import { SESSION_COOKIE } from "../platform/http/guards"
 import { HttpError, json, type Route } from "../platform/http/router"
-import { startServer } from "../platform/http/server"
+import {
+  startServer,
+  type HttpServer,
+  type ServerEngine,
+} from "../platform/http/server"
 import { loadRegistry, type Registry } from "../platform/registry"
 import { createMarkLookup, type MarkLookup } from "../platform/repo/marks"
 import {
   createCredentialHealth,
   type CredentialHealth,
 } from "../platform/runs/credential-health"
-import { createExecutor } from "../platform/runs/executor"
+import { createExecutor, type Executor } from "../platform/runs/executor"
 import {
   createFakeRunner,
   defaultFixtureDir,
@@ -93,7 +104,11 @@ import { createTapeRunner, type Tape } from "../platform/runtime/tape-runner"
 import { startPostgres } from "../platform/testing/postgres"
 import { publishTicketChange } from "../platform/tickets/changes"
 import { engineTasks } from "../platform/triggers/engine-tasks"
-import { startTriggers, type Triggers } from "../platform/triggers/queue"
+import {
+  startTriggers,
+  type EngineTasks,
+  type Triggers,
+} from "../platform/triggers/queue"
 
 import type { AgentEntry, Pool } from "../platform/define"
 import type { GitHubClient } from "../platform/github/app"
@@ -101,6 +116,8 @@ import type { GitHubClient } from "../platform/github/app"
 export type FakeServiceOptions = {
   /** The port to listen on. 0 asks the system for a free one. */
   port?: number
+  /** False starts no agents in code. The default is true. */
+  agents?: boolean
   /**
    * A recording of tests/fixtures/sdk, played for each run of an agent with
    * no recordings of its own (see the top of this file).
@@ -728,49 +745,38 @@ async function seedTicketQuestion(db: Db): Promise<void> {
   await syncBlockerCards(db, list.id, [{ ...blocker, closed: "not_planned" }])
 }
 
-// The part of the service that a restart stops and starts again: the pool,
-// the executor, the server and the queue. Postgres and the recordings stay.
-async function startApp(
-  databaseUrl: string,
-  port: number,
+type FakeEngine = {
+  server: ServerEngine
+  tasks: EngineTasks
+  routes: Route[]
+  stop(): Promise<void>
+}
+
+// The agents in code of the fake service: the fixture agents, the executor
+// that plays their recordings, and the credential health.
+async function startFakeEngine(
+  db: Db,
+  config: Config,
   fixtureDir: string,
   options: FakeServiceOptions,
-  session: () => string | undefined,
-): Promise<App> {
-  let db: ReturnType<typeof createDb> | undefined
-  let server: ReturnType<typeof startServer> | undefined
-  let executor: ReturnType<typeof createExecutor> | undefined
-  let triggers: Triggers | undefined
-  let ticketChanges: ReturnType<typeof listenTicketChanges> | undefined
-  let credentialHealth: CredentialHealth | undefined
-  let markLookup: MarkLookup | undefined
+): Promise<FakeEngine> {
+  const registry = await loadRegistry(
+    join(import.meta.dir, "../tests/fixtures/agents"),
+  )
+  const credentials = fakeCredentials()
+  const credentialHealth = createCredentialHealth({
+    db,
+    credentials: { planToken: "fake-plan-token", apiKey: "fake-api-key" },
+    fetch: credentials.fetch,
+  })
+  let executor: Executor | undefined
+  const stop = async () => {
+    await executor?.close()
+    credentialHealth.close()
+  }
   try {
-    const config = loadConfig({
-      DATABASE_URL: databaseUrl,
-      // The origin check takes the local hosts at the bound port, so the
-      // public origin is a name that no request uses. It is https as a real
-      // hub is. The client does not check the scheme of a pairing link.
-      PUBLIC_ORIGIN: "https://fake-service.invalid",
-      // The Usage screen needs a cap to show the agent plan dollars against.
-      AGENT_PLAN_USD_PER_WEEK: "20",
-      // loadConfig drops an empty value, so a dev run with no token stays
-      // as it was.
-      RUNS_API_TOKEN: options.runsToken,
-      TICKETS_API_TOKEN: options.ticketsToken,
-    })
-    await migrate(config.databaseUrl)
-    const registry = await loadRegistry(
-      join(import.meta.dir, "../tests/fixtures/agents"),
-    )
-    db = createDb(config.databaseUrl)
-    const credentials = fakeCredentials()
-    credentialHealth = createCredentialHealth({
-      db,
-      credentials: { planToken: "fake-plan-token", apiKey: "fake-api-key" },
-      fetch: credentials.fetch,
-    })
     await credentialHealth.recover()
-    executor = createExecutor({
+    const live = createExecutor({
       db,
       credentialHealth,
       registry: onlyBudgetOf(registry),
@@ -793,18 +799,14 @@ async function startApp(
         apiCreditMonthlyUsd: noLimitUsd,
       },
     })
-    // The server binds the port itself. A port that a probe found and closed
-    // can go to another process before the bind, as to the Postgres of the
-    // same start or to a parallel browser worker.
+    executor = live
     // The answer of a budget-agent card resumes after a wait, as a resume
     // queued behind the live run limit does. The guard of a budget deny
     // needs that gap to see the state the card leaves.
-    const live = executor
-    const store = db
     const answered = {
       ...live,
       resume(runId: string) {
-        void getRun(store, runId).then(
+        void getRun(db, runId).then(
           (run) => {
             if (run?.agentId !== "budget-agent") return live.resume(runId)
             setTimeout(() => live.resume(runId), askRequestMs)
@@ -813,68 +815,96 @@ async function startApp(
         )
       },
     }
+    return {
+      server: engineRoutes({
+        config,
+        registry,
+        db,
+        executor: answered,
+        credentialHealth,
+      }),
+      tasks: engineTasks({ db, registry, executor: live }),
+      routes: fakeCredentialRoutes(credentialHealth, credentials.refused),
+      stop,
+    }
+  } catch (error) {
+    await stop()
+    throw error
+  }
+}
+
+// The part of the service that a restart stops and starts again: the pool,
+// the agents in code, the server and the queue. Postgres and the recordings
+// stay.
+async function startApp(
+  databaseUrl: string,
+  port: number,
+  fixtureDir: string,
+  options: FakeServiceOptions,
+  session: () => string | undefined,
+): Promise<App> {
+  const config = loadConfig({
+    DATABASE_URL: databaseUrl,
+    // The origin check takes the local hosts at the bound port, so the
+    // public origin is a name that no request uses. It is https as a real
+    // hub is. The client does not check the scheme of a pairing link.
+    PUBLIC_ORIGIN: "https://fake-service.invalid",
+    // The Usage screen needs a cap to show the agent plan dollars against.
+    AGENT_PLAN_USD_PER_WEEK: "20",
+    // loadConfig drops an empty value, so a dev run with no token stays
+    // as it was.
+    RUNS_API_TOKEN: options.runsToken,
+    TICKETS_API_TOKEN: options.ticketsToken,
+  })
+  await migrate(config.databaseUrl)
+  const db = createDb(config.databaseUrl)
+  let engine: FakeEngine | undefined
+  let server: HttpServer | undefined
+  let triggers: Triggers | undefined
+  let ticketChanges: TicketChangeListener | undefined
+  let markLookup: MarkLookup | undefined
+  const stop = async () => {
+    // The queue stops first, so no slot starts a run during the stop.
+    await triggers?.stop()
+    await markLookup?.stop()
+    // The live runs end first: they write to the pool. A new run gets 503
+    // once the executor is closed. The pool closes after the server.
+    await engine?.stop()
+    await server?.stop()
+    await ticketChanges?.stop()
+    await db.close()
+  }
+  try {
+    if (options.agents !== false) {
+      engine = await startFakeEngine(db, config, fixtureDir, options)
+    }
     markLookup = createMarkLookup({ db, github: fakeIcons, everyMs: 2000 })
     markLookup.start()
+    // The server binds the port itself. A port that a probe found and closed
+    // can go to another process before the bind, as to the Postgres of the
+    // same start or to a parallel browser worker.
     server = startServer({
       config,
       port,
-      deps: {
-        db,
-        markLookup,
-        engine: engineRoutes({
-          config,
-          registry,
-          db,
-          executor: answered,
-          credentialHealth,
-        }),
-      },
-      routes: [
-        ...fakeCredentialRoutes(credentialHealth, credentials.refused),
-        devSignInRoute(session),
-      ],
+      deps: { db, markLookup, engine: engine?.server },
+      routes: [...(engine?.routes ?? []), devSignInRoute(session)],
       staticDir: options.staticDir ?? join(import.meta.dir, "../web/dist"),
     })
     triggers = await startTriggers({
       databaseUrl: config.databaseUrl,
       db,
-      engine: engineTasks({ db, registry, executor }),
+      engine: engine?.tasks,
     })
-    ticketChanges = listenTicketChanges(config.databaseUrl, publishTicketChange)
+    if (engine !== undefined) {
+      ticketChanges = listenTicketChanges(
+        config.databaseUrl,
+        publishTicketChange,
+      )
+    }
+    return { url: server.url, port: server.port, stop }
   } catch (error) {
-    await ticketChanges?.stop()
-    await triggers?.stop()
-    await markLookup?.stop()
-    await server?.stop()
-    await executor?.close()
-    credentialHealth?.close()
-    await db?.close()
+    await stop()
     throw error
-  }
-  const running = {
-    server,
-    db,
-    executor,
-    triggers,
-    ticketChanges,
-    credentialHealth,
-    markLookup,
-  }
-  return {
-    url: running.server.url,
-    port: running.server.port,
-    async stop() {
-      // The queue stops first, so no slot starts a run during the stop.
-      await running.triggers.stop()
-      await running.markLookup.stop()
-      // The live runs end first: they write to the pool. A new run gets 503
-      // once the executor is closed. The pool closes after the server.
-      await running.executor.close()
-      running.credentialHealth.close()
-      await running.server.stop()
-      await running.ticketChanges.stop()
-      await running.db.close()
-    },
   }
 }
 
@@ -911,7 +941,7 @@ export async function startFakeService(
   // Once, on the first start: a restart keeps the database.
   const seedDb = createDb(postgres.url)
   try {
-    await seedTicketQuestion(seedDb)
+    if (options.agents !== false) await seedTicketQuestion(seedDb)
     session = await pairDevice(seedDb)
   } catch (error) {
     await app.stop()
