@@ -107,11 +107,11 @@ Run the GitHub credential check of the event watcher spec (section 2.1), a one-t
 
 ## Version and tag
 
-A release is a version tag on `main` and a GitHub release that carries the packed app as a `.tgz` file with the runner binaries and their `SHA256SUMS`. The release file is the release: nothing goes to npm, and `"private": true` in `package.json` makes `npm publish` refuse. A project installs the app from the URL of that file, `https://github.com/jrnxf/tiller/releases/download/v<version>/jrnxf-tiller-<version>.tgz`. The Release workflow (`.github/workflows/release.yml`) makes the release when a version tag is pushed.
+A release is a version tag on `main` and a GitHub release that carries the packed app as a `.tgz` file with the runner binaries and their `SHA256SUMS`. The release file is the release: nothing goes to npm, and `"private": true` in `package.json` makes `npm publish` refuse. An installer installs the app from the URL of that file, `https://github.com/jrnxf/tiller/releases/download/v<version>/jrnxf-tiller-<version>.tgz`. The Release workflow (`.github/workflows/release.yml`) makes the release when a version tag is pushed.
 
 `bun pm pack` names the file after the package: `@jrnxf/tiller` at `0.1.0-pre.36` gives `jrnxf-tiller-0.1.0-pre.36.tgz`. The releases up to `0.1.0-pre.35` carry `jrnxf-agents-<version>.tgz`, from the old package name.
 
-1. Bump `version` in `package.json` in its own pull request. In the same pull request, change the release URL of `@jrnxf/tiller` to the new version in `examples/*/package.json` and in the three items of `registry.json` that list it. Before 0.1.0, the version is `0.1.0-pre.<n>`, one more than the last release. The new URL answers 404 until the tag of step 3 makes the release. The pack check does not read it.
+1. Bump `version` in `package.json` in its own pull request. In the same pull request, change the release URL of `@jrnxf/tiller` to the new version in the three items of `registry.json` that list it. Before 0.1.0, the version is `0.1.0-pre.<n>`, one more than the last release. The new URL answers 404 until the tag of step 3 makes the release. The pack check does not read it.
 2. Merge it. The tag waits for the owner. Wait for the Check workflow on the merge commit. It must pass.
 3. Tag the merge commit and push the tag:
 

@@ -1,6 +1,8 @@
 import { allowsOrigin } from "@jrnxf/tiller/chat/protocol"
 import { createHash, createPrivateKey } from "node:crypto"
 import { isIP } from "node:net"
+import { homedir } from "node:os"
+import { isAbsolute, join, resolve } from "node:path"
 import { z } from "zod"
 
 import { agentIdPattern } from "./define/ids"
@@ -202,6 +204,21 @@ const schema = z.object({
   // RUNS_API_TOKEN. With none set, every address is trusted.
   TRUSTED_PEERS: addressList.optional(),
 })
+
+/**
+ * The folder of the agents: TILLER_AGENTS, else `tiller/agents` in
+ * XDG_CONFIG_HOME, else `~/.config/tiller/agents`. An empty value counts as
+ * unset, and so does a relative XDG_CONFIG_HOME, as its specification says.
+ *
+ * It is not in the schema: `tiller check` and `tiller test` read it with no
+ * database and no other variable.
+ */
+export function agentsFolder(env: Env): string {
+  if (env.TILLER_AGENTS) return resolve(env.TILLER_AGENTS)
+  const xdg = env.XDG_CONFIG_HOME ?? ""
+  const config = isAbsolute(xdg) ? xdg : join(homedir(), ".config")
+  return join(config, "tiller/agents")
+}
 
 const mailVariables = [
   "SMTP_HOST",

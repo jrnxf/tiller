@@ -310,7 +310,13 @@ export async function loadRegistry(
       )
     }
     names = dirents
-      .filter((entry) => entry.isDirectory() && !hidden(entry.name))
+      // A folder with a package.json of its own has a node_modules.
+      .filter(
+        (entry) =>
+          entry.isDirectory() &&
+          !hidden(entry.name) &&
+          entry.name !== "node_modules",
+      )
       .map((entry) => entry.name)
       .toSorted()
   } catch (error) {

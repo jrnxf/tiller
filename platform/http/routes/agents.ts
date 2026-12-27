@@ -1,4 +1,5 @@
-import { extname, isAbsolute, relative, sep } from "node:path"
+import { homedir } from "node:os"
+import { extname, isAbsolute, join, parse, relative, sep } from "node:path"
 import { z } from "zod"
 
 import {
@@ -248,18 +249,28 @@ export function toApiEntry(
 
 /**
  * The agents folder as the console shows it: relative to the working folder
- * when it is inside it ("agents/"). A folder outside the working folder
- * gives null, so the response never holds a full path of the server.
+ * when it is inside it ("agents/"), else from the home folder
+ * ("~/.config/tiller/agents/"). Any other folder gives null, so the response
+ * never holds a full path of the server.
  */
 export function folderLabel(
   folder: string | undefined,
   cwd = process.cwd(),
+  home = homedir(),
 ): string | null {
   if (folder === undefined) return null
-  const path = relative(cwd, folder)
-  if (path === "") return `.${sep}`
-  const inside = path.split(sep)[0] !== ".." && !isAbsolute(path)
-  return inside ? `${path}${sep}` : null
+  const local = pathInside(cwd, folder)
+  if (local !== undefined) return `${local || "."}${sep}`
+  const own = pathInside(home, folder)
+  return own === undefined ? null : `${join("~", own)}${sep}`
+}
+
+// Every folder is inside the root, so the path from there is a full path.
+function pathInside(base: string, folder: string): string | undefined {
+  const path = relative(base, folder)
+  const outside =
+    parse(base).root === base || path.split(sep)[0] === ".." || isAbsolute(path)
+  return outside ? undefined : path
 }
 
 // The highlighter language of a source file, by its extension.

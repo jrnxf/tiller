@@ -1,16 +1,16 @@
 # Load agents from a config folder
 
-Status: not started. The owner picked the config folder on 2026-12-23 (spec section 4.2).
+Status: items 1 to 7 are in review. Item 8 is not started: it needs a release with items 1 to 7. The owner picked the config folder on 2026-12-23 (spec section 4.2).
 
 Spec: [the tiller identifiers](../spec.md), section 4.3.
 
 ## What
 
-1. The agents folder comes from an environment variable, else `$XDG_CONFIG_HOME/tiller/agents`, else `~/.config/tiller/agents`, on macOS and Linux. This takes the place of `agentsDirOf` in `platform/cli.ts:43`. Add the variable to `platform/config.ts` and `.env.example`.
-2. A Bun runtime plugin, registered before `loadRegistry` imports an agent (`platform/registry.ts:339`), resolves `@jrnxf/tiller`, `@jrnxf/tiller/*` and `zod` to the files of the install.
+1. The agents folder comes from the environment variable `TILLER_AGENTS`, else `$XDG_CONFIG_HOME/tiller/agents`, else `~/.config/tiller/agents`, on macOS and Linux. This takes the place of `agentsDirOf` in `platform/cli.ts`. Add the variable to `platform/config.ts` and `.env.example`.
+2. A Bun runtime plugin, registered before `loadRegistry` imports an agent (`platform/registry.ts`), resolves `@jrnxf/tiller/*` and `zod` to the files of the install.
 3. The service and the CLI run with auto-install off.
 4. The skills folder is `~/.config/tiller/skills` (or `$XDG_CONFIG_HOME/tiller/skills`), next to the agents folder.
-5. `folderLabel` (`platform/http/routes/agents.ts:254`) shows a folder under the home folder with `~`.
+5. `folderLabel` (`platform/http/routes/agents.ts`) shows a folder under the home folder with `~`.
 6. `tiller test` runs `bun test` in the folder with the plugin as a preload. `tiller types` writes a `tsconfig.json` whose `paths` name the types of the install.
 7. The examples drop the pin and set the folder in their scripts. `docs/agents.md` and `docs/host.md` describe the folder.
 8. The PR of the owner's private project drops the pin, installs tiller on the host from the release file, and points the folder setting at its `agents/` folder.
@@ -33,4 +33,4 @@ No project pins the app, so a release needs no pin PR in the private project (sp
 
 ## Dependencies
 
-Issue 02 (the package name that the plugin maps). Lands with issues 01, 02, 03 and 06 before the tag `v0.1.0-pre.36`.
+Issue 02 (the package name that the plugin maps). It did not land before the tag `v0.1.0-pre.36`, as first planned: `v0.1.0-pre.36` and `v0.1.0-pre.37` do not have it. It ships in the first release after its merge. An install that keeps its agents in `./agents` must set `TILLER_AGENTS` before it takes that release.

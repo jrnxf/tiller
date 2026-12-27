@@ -1,17 +1,27 @@
 // Checks the package as an installer gets it. It packs the app with
 // `bun pm pack` (which runs prepack: the declarations and the console build),
-// installs the tarball into a copy of each example project, and runs the type
-// check, the tests and `tiller check` of each copy. Then it starts
-// `tiller dev` from the package installed in the starter and loads the
-// console and the fixture agents. A file that the package leaves out, or a
-// type that only resolves inside this repository, fails here.
+// installs the tarball in a folder of its own, and runs the type check, the
+// tests and `tiller check` of a copy of each example with that install. No
+// example names the app, so this is also the check that an agents folder
+// works with no node_modules, by its path and by a link. Then it starts
+// `tiller dev` and loads the console and the fixture agents. A file that the
+// package leaves out, or a type that only resolves inside this repository,
+// fails here.
 //
 // Run it with `bun run pack:check`. It needs the network for `bun install`,
 // or a warm Bun cache, and Postgres 17 for `tiller dev` (on PATH or in
 // PG_BIN).
 
 import { $ } from "bun"
-import { cp, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, relative, resolve } from "node:path"
@@ -134,6 +144,21 @@ try {
     tarball = join(packDir, name)
   })
 
+  // The app on its own, as an owner installs it. Its bin comes first on PATH,
+  // so the scripts of the examples run this `tiller`.
+  const app = join(work, "app")
+  const installed = join(app, "node_modules", packageName)
+  const bin = join(app, "node_modules/.bin")
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` }
+
+  await step("install", async () => {
+    await mkdir(app)
+    await writeFile(join(app, "package.json"), "{}\n")
+    await $`bun add ${tarball} --minimum-release-age=${releaseAge}`
+      .cwd(app)
+      .quiet()
+  })
+
   for (const example of examples) {
     const project = join(work, example.name)
 
@@ -142,13 +167,6 @@ try {
         recursive: true,
         filter: (source) => !source.includes("node_modules"),
       })
-      const manifestPath = join(project, "package.json")
-      const manifest = JSON.parse(await readFile(manifestPath, "utf8"))
-      if (manifest.dependencies?.[packageName] === undefined) {
-        fail(`${example.name} does not depend on ${packageName}`)
-      }
-      manifest.dependencies[packageName] = `file:${tarball}`
-      await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
     })
 
     await step(`${example.name}: install`, async () => {
@@ -158,15 +176,15 @@ try {
     })
 
     await step(`${example.name}: typecheck`, async () => {
-      await $`bun run typecheck`.cwd(project).quiet()
+      await $`bun run typecheck`.cwd(project).env(env).quiet()
     })
 
     await step(`${example.name}: test`, async () => {
-      await $`bun run test`.cwd(project).quiet()
+      await $`bun run test`.cwd(project).env(env).quiet()
     })
 
     await step(`${example.name}: tiller check`, async () => {
-      const output = await $`bun run check`.cwd(project).text()
+      const output = await $`bun run check`.cwd(project).env(env).text()
       if (output.trim() !== example.ids) {
         fail(
           `tiller check printed ${JSON.stringify(output)}, not "${example.ids}"`,
@@ -175,8 +193,24 @@ try {
     })
   }
 
-  const project = join(work, "starter")
-  const installed = join(project, "node_modules", packageName)
+  await step("a linked config folder with no node_modules", async () => {
+    const home = join(work, "home")
+    const agents = join(work, "dotfiles/agents")
+    await cp(join(root, "examples/starter/agents"), agents, { recursive: true })
+    await mkdir(join(home, ".config/tiller"), { recursive: true })
+    await symlink(agents, join(home, ".config/tiller/agents"))
+    const owner = {
+      ...env,
+      HOME: home,
+      TILLER_AGENTS: "",
+      XDG_CONFIG_HOME: "",
+    }
+    const ids = await $`tiller check`.cwd(home).env(owner).text()
+    if (ids.trim() !== "hello") {
+      fail(`tiller check printed ${JSON.stringify(ids)}, not "hello"`)
+    }
+    await $`tiller test`.cwd(home).env(owner).quiet()
+  })
 
   await step("files of the package", async () => {
     // Every built console file and every migration, so a later file that
@@ -200,8 +234,8 @@ try {
     if (testFiles.length > 0) {
       fail(`the package holds test files: ${testFiles.join(", ")}`)
     }
-    // zod is a peer dependency: the package and the project must share one
-    // copy, or the schemas of the project do not fit the types of defineTool.
+    // zod is a peer dependency: an install has one copy, which the app shares
+    // with the agents (platform/agent-imports.ts).
     if (await exists(join(installed, "node_modules", "zod", "package.json"))) {
       fail("the package installed its own copy of zod")
     }
@@ -223,9 +257,8 @@ try {
     const port = await freePort()
     // The bin of the package, as the host doc runs it, with no `bun run`
     // between, so the stop signal reaches the service.
-    const bin = join(project, "node_modules", ".bin", "tiller")
-    const dev = Bun.spawn(["bun", bin, "dev"], {
-      cwd: project,
+    const dev = Bun.spawn(["bun", join(bin, "tiller"), "dev"], {
+      cwd: app,
       env: { ...process.env, LISTEN_PORT: String(port), FAKE_DELAY_MS: "0" },
       stdout: "pipe",
       stderr: "pipe",
