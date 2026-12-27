@@ -3,6 +3,8 @@
 Status: approved. The owner decided the four choices of section 6.1 on 2026-12-21. Section 6.2 holds the reversible choices of this spec. Nothing in it is built. 13 issue files are in `issues/`.
 Date: 2026-12-21.
 
+Changed since: the runs token, the ticket token and the commands that sent them went with the agents in code ([issue 14](../remove-agents-in-code/issues/14-the-old-reminders-go.md)). Each request that is not public needs a credential, and an address that is not in `TRUSTED_PEERS` reaches no route.
+
 This is one of the eight specs of decision [0014](../../decisions/0014-thread-system-plan.md), item 1. The layout is in [the issue tracker note](../../agents/issue-tracker.md).
 
 ## 1. Objective

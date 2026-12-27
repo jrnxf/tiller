@@ -2,11 +2,12 @@ import { Logger, makeWorkerUtils, run, type Runner } from "graphile-worker"
 
 // The queue (graphile-worker) inside the service (spec 5.5, 5.9). It runs
 // in this process through the library API, with one worker. It runs the tasks
-// of automations and the old reminders, and it has no cron line.
+// of automations, and it has no cron line.
 //
 // The database of an older version can hold jobs and cron lines of the agents
-// in code. The queue asks only for the jobs of the tasks below, so such a job
-// waits with no try and no error, and holds up no other job. Measured in
+// in code, and jobs of the old reminders. The queue asks only for the jobs of
+// the tasks below, so such a job waits with no try and no error, and holds up
+// no other job. Measured in
 // docs/specs/remove-agents-in-code/issues/13-the-engine-no-longer-starts.md.
 //
 // Start order matters:
@@ -31,7 +32,6 @@ import {
   handleAutomationExpire,
   type AutomationDeps,
 } from "./automation"
-import { handleReminder, REMINDER_TASK } from "./reminder"
 
 import type { NotificationChannel } from "../notify/channel"
 
@@ -54,7 +54,7 @@ export type TriggerOptions = {
     AutomationDeps,
     "act" | "limits" | "onMailboxChange" | "isWatched"
   >
-  /** The push channel of reminders. Undefined when push is not set up. */
+  /** The push channel of automations. Undefined when push is not set up. */
   channel?: NotificationChannel
   log?: (message: string) => void
 }
@@ -150,18 +150,6 @@ export async function startTriggers(
       // With no value, the library reads a `crontab` file of the working folder.
       parsedCronItems: [],
       taskList: {
-        // A throw makes the queue run the job again later, so a fire that a
-        // stop cut short still fires (reminders spec 4.5).
-        [REMINDER_TASK]: async (payload, helpers) => {
-          await handleReminder(
-            {
-              db,
-              channel: options.channel,
-              lastAttempt: helpers.job.attempts >= helpers.job.max_attempts,
-            },
-            payload,
-          )
-        },
         // A throw makes the queue run the job again later.
         [AUTOMATION_TASK]: async (payload, helpers) => {
           await handleAutomation(

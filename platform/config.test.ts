@@ -85,9 +85,6 @@ describe("loadConfig", () => {
     ["RELAY_POLL_SECONDS", "0"],
     ["RELAY_POLL_SECONDS", "3601"],
     ["RELAY_POLL_SECONDS", "2.5"],
-    // Bug: a token that a caller can guess, or that no header can hold.
-    ["RUNS_API_TOKEN", "0123456789abcdef"],
-    ["RUNS_API_TOKEN", "a long token with spaces in the value"],
     // Bug: a host name or a range on the list trusts no peer, or the wrong one.
     ["TRUSTED_PEERS", "proxy.example.com"],
     ["TRUSTED_PEERS", "10.0.1.0/24"],
@@ -132,21 +129,15 @@ describe("loadConfig", () => {
   })
 
   test("a secret value never appears in an error message", () => {
-    const secrets = [
-      "pw-secret-db",
-      "private-key-secret",
-      "runs-token-secret",
-      "queue-token-secret",
-    ]
+    const secrets = ["pw-secret-db", "private-key-secret", "queue-token-secret"]
     const errors = [
       failure({
         DATABASE_URL: `not a url ${secrets[0]}`,
         PUBLIC_ORIGIN: "https://tiller.example.com",
         VAPID_PRIVATE_KEY: secrets[1],
-        RUNS_API_TOKEN: secrets[2],
         LISTEN_PORT: secrets[0],
-        CLOUDFLARE_RELAY_QUEUE_EDIT_TOKEN: secrets[3],
-        RELAY_POLL_SECONDS: secrets[3],
+        CLOUDFLARE_RELAY_QUEUE_EDIT_TOKEN: secrets[2],
+        RELAY_POLL_SECONDS: secrets[2],
       }),
     ]
     for (const error of errors) {

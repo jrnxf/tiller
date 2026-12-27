@@ -102,27 +102,8 @@ Run each command on the host with the env file of the service, as [the host page
 | `tiller migrate` | Applies the database migrations |
 | `tiller pair [--runner]` | Makes a one-time pairing for a new device, or for a runner with `--runner` |
 | `tiller devices list\|remove` | Lists the paired devices and runners, or removes one by its id |
-| `tiller reminders add\|list\|move\|cancel` | Sets, lists, moves and cancels the reminders of the command line |
 | `tiller reset [--all] [--yes]` | Deletes the machine samples and the run history of older versions, or every table with `--all` |
 | `tiller dev` | Serves the hub on a throwaway database. It needs no key |
-
-### Reminders from the command line
-
-A reminder of the command line sends a line to your phone at a time. The hub needs the [push keys](docs/host.md#settings) for it. It is not a reminder of the [Automations](docs/automations.md) page, and the app does not list it.
-
-```sh
-tiller reminders add --at 2h --text "Check the deploy" --link https://example.com/deploys
-tiller reminders list
-tiller reminders move <reminder id> --at 1d
-tiller reminders cancel <reminder id>
-```
-
-- `--at` takes a duration from now (`20m`, `2d`, `1d6h`) or a date and a time. A time with no offset is in the time zone of the machine that runs the command, and the command sends the time in UTC. A duration counts from the clock of the service.
-- `--link` is the page that opens when you tap the push.
-- `list` prints the pending reminders, then the ones that ended in the last 7 days. `--json` prints one JSON value per line.
-- `--url <origin>` or `TILLER_URL` names the service. With neither, the command calls the service at `LISTEN_HOST` and `LISTEN_PORT`.
-- Each command sends the runs token, from the host too ([the runs token](docs/host.md#the-runs-token-and-trusted-peers)).
-- `--agent` is refused: this version runs no agents in code.
 
 ## Documentation
 

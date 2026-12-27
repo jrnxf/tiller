@@ -35,7 +35,6 @@ import { infoRoutes } from "./routes/info"
 import { machineRoutes } from "./routes/machine"
 import { mailboxRoutes } from "./routes/mailbox"
 import { pushRoutes } from "./routes/push"
-import { reminderRoutes } from "./routes/reminders"
 import { repositoryMarkRoutes } from "./routes/repository-marks"
 import { threadRoutes } from "./routes/threads"
 
@@ -109,7 +108,6 @@ export function defaultRoutes(
           copyStreams: deps.copyStreams,
         })),
     ...eventRoutes({ keepaliveMs }),
-    ...reminderRoutes({ db, channel: deps.channel }),
     ...automationRoutes({
       db,
       line: deps.line,
@@ -379,7 +377,6 @@ export function startServer(options: ServerOptions): HttpServer {
         url,
         params: match.params,
         server,
-        byRunsToken: proof.kind === "runs-token",
         credentialId: proof.kind === "credential" ? proof.credential.id : null,
         credential: proof.kind === "credential" ? proof.credential : null,
       }
