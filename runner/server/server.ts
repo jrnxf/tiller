@@ -41,6 +41,7 @@ import { join } from "node:path"
 
 import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
+import { threadHomeAnswer } from "../drivers/claude/thread-home"
 import { openFileLists } from "../files/file-list"
 import {
   HUB_FILE,
@@ -64,6 +65,7 @@ import { runnerCommand } from "./runner-commands"
 import { terminalPaths } from "./terminal-paths"
 
 import type { ListFrame } from "../core/list"
+import type { SandboxCheck } from "../drivers/claude/sandbox-check"
 import type { StreamFrame } from "../thread/follow"
 
 export { SOCKET_FILE }
@@ -76,6 +78,8 @@ export { SOCKET_FILE }
 export const MAX_SOCKET_PATH_BYTES = 103
 
 export type ServerOptions = {
+  /** Whether a Claude thread with no folder can start. None: it can. */
+  sandbox?: Pick<SandboxCheck, "reason"> | null
   /** The data folder of the runner. The core opened its store there first. */
   folder: string
   core: Runner
@@ -334,7 +338,8 @@ function cursorOf(request: Request, url: URL): string | null {
  */
 const INFO_WAIT_MS = 3_000
 
-const THREAD_PATH = /^\/v1\/threads\/([^/]+)\/(events|commands|history|files)$/
+const THREAD_PATH =
+  /^\/v1\/threads\/([^/]+)\/(events|commands|history|files|home)$/
 const REPOSITORY_PATH = /^\/v1\/repositories\/([^/]+)$/
 const COMMAND_PATH = /^\/v1\/repository-commands\/([^/]+)$/
 
@@ -615,6 +620,15 @@ export function startServer(options: ServerOptions): RunnerServer {
     return Response.json(found.answer)
   }
 
+  /** The own folder of a thread (no-folder threads spec 4.3). */
+  async function home(thread: string): Promise<Response> {
+    const summary = core.thread(thread)
+    if (summary === null) {
+      return problem(404, "thread_unknown", "This runner holds no such thread.")
+    }
+    return Response.json(await threadHomeAnswer(folder, summary))
+  }
+
   function events(request: Request, url: URL, thread: string) {
     const text = cursorOf(request, url)
     const cursor = text === null ? null : parseCursor(text)
@@ -840,7 +854,12 @@ export function startServer(options: ServerOptions): RunnerServer {
       return problem(400, `version_${version.update}`, version.message)
     }
     if (url.pathname === "/v1/providers" && method === "GET") {
-      return Response.json({ providers: await providers(core.acpAgents) })
+      return Response.json({
+        providers: await providers(
+          core.acpAgents,
+          options.sandbox?.reason() ?? null,
+        ),
+      })
     }
     if (url.pathname === "/v1/commands" && method === "POST") {
       return runnerCommand(core.acpAgents, request)
@@ -947,6 +966,9 @@ export function startServer(options: ServerOptions): RunnerServer {
       }
       if (match[2] === "files" && method === "GET") {
         return files(url, thread)
+      }
+      if (match[2] === "home" && method === "GET") {
+        return home(thread)
       }
     }
     // Thread protocol issue 09: the seen mark.

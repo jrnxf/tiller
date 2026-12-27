@@ -1,6 +1,6 @@
 # The file count on delete
 
-Status: planned.
+Status: built in PR 1107. Changed from the plan: when the count comes after the dialog opened and is 0, the empty line stays until the dialog closes, so the buttons do not move. With the Mac away or its runner older, no count comes and the dialog shows no line.
 
 Wave 2. Spec: [threads with no folder](../spec.md), section 4.3.
 
