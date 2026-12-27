@@ -67,8 +67,9 @@ import {
   isAutomationFrom,
   isDeviceFrom,
   lastTurnFailed,
-  movesThread,
-  movesUp,
+  foldPlace,
+  EMPTY_PLACE_FOLD,
+  type PlaceFold,
   notesProblem,
   questionItemsSchema,
   raiseSeen,
@@ -552,10 +553,8 @@ export type ThreadFacts = {
   firstAt: number | null
   /** The automation that sent the first message. */
   startedBy?: { id: string; name: string }
-  /** The `at` of the last entry that moves the thread up, or null (`movesUp`). */
-  lastAt: number | null
-  /** The same, with the entries of a quiet run (`movesThread`). */
-  workAt: number | null
+  /** The place in the list, for `placeOf`. */
+  listPlace: PlaceFold
   /** The last `seq` of the log, or 0. */
   seq: number
   /** The last `seq` that is not the line of a reminder, or 0. */
@@ -677,14 +676,7 @@ type Facts = {
   /** The automation that sent the first message. Null: another sender. */
   origin?: AutomationFrom | null
   firstAt: number | null
-  lastAt: number | null
-  workAt: number | null
-  /** The place in the list before the archive (`keepPlace`). */
-  placeBefore?: {
-    archivedAt: number
-    lastAt: number | null
-    workAt: number | null
-  }
+  listPlace: PlaceFold
   seq: number
   workSeq: number
   /** The seen mark that the store holds. */
@@ -770,8 +762,7 @@ function emptyFacts(): Facts {
     place: {},
     archived: false,
     firstAt: null,
-    lastAt: null,
-    workAt: null,
+    listPlace: EMPTY_PLACE_FOLD,
     seq: 0,
     workSeq: 0,
     seenSeq: 0,
@@ -840,24 +831,6 @@ function automationOf(from: MessageFrom | undefined): AutomationFrom | null {
   return from !== undefined && isAutomationFrom(from) ? from : null
 }
 
-/**
- * An archive moves the thread, for the order of the Archived view. A thread
- * that leaves the archive with no entry after it gets its old place back.
- */
-function keepPlace(facts: Facts, { event, at }: Entry) {
-  if (event.type !== "thread.update") return
-  const { archived } = event as ThreadUpdateEvent
-  if (archived === true && !facts.archived) {
-    const { lastAt, workAt } = facts
-    facts.placeBefore = { archivedAt: at, lastAt, workAt }
-  }
-  const before = facts.placeBefore
-  if (archived !== false || before === undefined) return
-  if (facts.lastAt === before.archivedAt) facts.lastAt = before.lastAt
-  if (facts.workAt === before.archivedAt) facts.workAt = before.workAt
-  delete facts.placeBefore
-}
-
 function observe(facts: Facts, entry: Entry, thread: string) {
   const event = entry.event as
     | StoredEventBody
@@ -870,11 +843,9 @@ function observe(facts: Facts, entry: Entry, thread: string) {
   const { turn } = entry
   summaryFacts(facts.summary, entry)
   facts.firstAt ??= entry.at
-  keepPlace(facts, entry)
   // The runner's own facts keep an idle thread in its place in the sidebar
-  // and keep its age (`movesThread`), and so does a quiet run (`movesUp`).
-  if (movesThread(entry.event)) facts.workAt = entry.at
-  if (movesUp(facts.summary.quiet, entry)) facts.lastAt = entry.at
+  // and keep its age, and so does a quiet run.
+  facts.listPlace = foldPlace(facts.listPlace, facts.summary.quiet, entry)
   facts.seq = entry.seq
   if (entry.event.type !== "reminder") facts.workSeq = entry.seq
   switch (event.type) {
@@ -4442,8 +4413,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
               name: facts.origin.name,
             },
           }),
-      lastAt: facts.lastAt,
-      workAt: facts.workAt,
+      listPlace: facts.listPlace,
       seq: facts.seq,
       workSeq: facts.workSeq,
       seenSeq: facts.seenSeq,

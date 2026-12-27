@@ -464,7 +464,7 @@ export const threadSummarySchema = z.looseObject({
   firstAt: z.number().nullable(),
   /**
    * The `at` of the last entry of the log that counts as work of the thread
-   * (`movesUp`), or null for a log with no such entry. It is the place of
+   * (`foldPlace`), or null for a log with no such entry. It is the place of
    * the thread in the list. While the thread is `failed`, the entries of a
    * quiet run count too (automations spec 5.7).
    */
@@ -477,6 +477,12 @@ export const threadSummarySchema = z.looseObject({
    * failure that the owner saw is no new failure (spec 5.18).
    */
   workSeq: z.number().int().nonnegative().optional(),
+  /**
+   * The last `seq` of a turn that moved the thread (`foldPlace`), or 0. A
+   * rename or a quiet run leaves it, so it tells a snooze of news. An older
+   * runner leaves it out.
+   */
+  newsSeq: z.number().int().nonnegative().optional(),
   archived: z.boolean(),
   /**
    * The pull requests of the thread, merged and closed ones too. A runner
@@ -576,10 +582,10 @@ export function matchesArchived(
  * the thread: an idle thread keeps its place and its age. Claude Code sorts
  * its sessions by the last message, and the end of a background task does
  * not move one up. A thread that leaves the archive goes back to its place
- * (the runner keeps it): an automation takes its thread out before it knows
+ * (`foldPlace` keeps it): an automation takes its thread out before it knows
  * of any news.
  *
- * The entries of a quiet run need `movesUp`.
+ * The entries of a quiet run need `foldPlace`.
  */
 export function movesThread(event: {
   type: string

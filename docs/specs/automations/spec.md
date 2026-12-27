@@ -230,7 +230,7 @@ When the agent calls it, the runner writes an `automation.quiet` entry. At the e
 - The runner raises the seen mark of the thread to the end of the log. So the thread has no unread dot. It does so only when the owner saw all that came before the run. A mark covers each entry under it, so it would else hide the report of an earlier run.
 - The summary of the thread has `quiet: true` in its `lastResult`. The hub sends no "Done" push for the turn, and the Mac app shows no "Done" alert.
 - The thread list shows the word "Quiet" where the age sits, in the muted color. The title is muted too.
-- The thread keeps its place in the list. A run that may be quiet moves its thread only at its first news: an ask, a message of the owner, a failure, or an end with no call of `quiet`. So the row does not go up at the start and down again at the end. `lastAt` of the summary holds this rule (`movesUp` in `chat/protocol/quiet-run.ts`). While the thread is `failed`, the entries of the run count, also when its host stopped in the middle.
+- The thread keeps its place in the list. A run that may be quiet moves its thread only at its first news: an ask, a message of the owner, a failure, or an end with no call of `quiet`. So the row does not go up at the start and down again at the end. `lastAt` of the summary holds this rule (`foldPlace` in `chat/protocol/quiet-run.ts`). While the thread is `failed`, the entries of the run count, also when its host stopped in the middle.
 - A snooze of the thread stays. The first news of a run ends it.
 - The history says `Quiet`, with the reason.
 

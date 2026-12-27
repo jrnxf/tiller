@@ -9,18 +9,21 @@ import {
   checkEvent,
   deltaEventSchema,
   effortOption,
+  EMPTY_PLACE_FOLD,
   EMPTY_QUIET_FOLD,
   firstLine,
+  foldPlace,
   foldQuiet,
   isAutomationFrom,
-  movesUp,
   needsYouOf,
+  placeOf,
   summaryFactsOf,
   threadStateSchema,
   threadSummarySchema,
   type DeltaEvent,
   type Entry,
   type KeptCommand,
+  type PlaceFold,
   type ThreadPlace,
   type ThreadStartEvent,
   type ThreadState,
@@ -213,14 +216,14 @@ function titleOf(facts: Facts): { title?: string } {
 }
 
 /** The place of the thread in the list, by the rule of the runner. */
-function lastAtOf(entries: readonly Entry[]): number | null {
+function listPlaceOf(entries: readonly Entry[]): PlaceFold {
   let quiet = EMPTY_QUIET_FOLD
-  let lastAt: number | null = null
+  let place = EMPTY_PLACE_FOLD
   for (const entry of entries) {
     quiet = foldQuiet(quiet, entry)
-    if (movesUp(quiet, entry)) lastAt = entry.at
+    place = foldPlace(place, quiet, entry)
   }
-  return lastAt
+  return place
 }
 
 export type FakeStore = ReturnType<typeof makeFakeStore>
@@ -266,7 +269,7 @@ export function makeFakeStore(options: { runner: string }) {
       ...(facts.startedBy === undefined ? {} : { startedBy: facts.startedBy }),
       ...(turn === null ? {} : { turn }),
       firstAt: thread.entries[0]?.at ?? null,
-      lastAt: lastAtOf(thread.entries),
+      ...placeOf(listPlaceOf(thread.entries), state),
       seq: thread.entries.length,
       archived: facts.archived,
     })

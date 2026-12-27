@@ -763,6 +763,7 @@ test("a quiet run ends the snooze of its thread", () => {
   const idle = gapSummary({
     state: "idle",
     seq: 12,
+    newsSeq: 12,
     lastResult: { ...lastResult("success", "success"), turn: "t1" },
   })
   const snooze = snoozeOf(idle, NOW + HOUR)
@@ -776,17 +777,29 @@ test("a quiet run ends the snooze of its thread", () => {
       quiet: true,
     },
   }
-  const asks = { ...runs, state: "waiting", seq: 16, lastAt: NOW } as const
+  const asks = { ...runs, state: "waiting", seq: 16, newsSeq: 16 } as const
   // The host stopped in the run: no turn, and no result.
-  const stops = { ...idle, state: "failed", seq: 15, lastResult: null } as const
+  const stops = {
+    ...idle,
+    state: "failed",
+    seq: 15,
+    newsSeq: 15,
+    lastResult: null,
+  } as const
+  const stopsAgain = { ...stops, seq: 20, newsSeq: 20 }
+  // A rename moves the thread, and the next run may be quiet too.
   const renamed = { ...quiet, seq: 19, lastAt: NOW }
+  const runsAgain = { ...runs, turn: "t3", seq: 21, lastAt: NOW }
   expect(
-    [runs, quiet, renamed, asks, stops].map((one) =>
+    [runs, quiet, renamed, runsAgain, asks, stops].map((one) =>
       snoozeEndedBy(snooze, one, false),
     ),
-  ).toEqual([false, false, false, true, true])
+  ).toEqual([false, false, false, false, true, true])
   expect(snoozeEndedBy(snoozeOf(runs, NOW + HOUR), stops, false)).toBe(true)
-  expect(snoozeEndedBy(snooze, quiet, true)).toBe(false)
+  expect(snoozeEndedBy(snoozeOf(stops, NOW + HOUR), stopsAgain, false)).toBe(
+    true,
+  )
+  expect(snoozeEndedBy(snooze, renamed, true)).toBe(false)
 })
 
 // Bug: the line of a reminder looked like a new turn after a reconnect.

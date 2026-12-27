@@ -214,6 +214,8 @@ test("a quiet run moves its thread to the top of the list", async () => {
   expect((await s.finish()).lastAt).toBe(lastAt)
 
   // The automation takes its thread out of the archive before a run.
+  // Two devices can both archive it.
+  await s.archive(true)
   await s.archive(true)
   await s.archive(false)
   expect(s.summary()?.lastAt).toBe(lastAt)

@@ -129,10 +129,67 @@ export function quietReason({ run }: QuietFold): string | null {
  * of `quiet`. So a row does not go up at the start of a run and down again
  * at its quiet end.
  */
-export function movesUp({ run }: QuietFold, { turn, event }: Entry): boolean {
+function movesUp({ run }: QuietFold, { turn, event }: Entry): boolean {
   if (!movesThread(event)) return false
   if (run === null || turn !== run.turn || run.loud) return true
   return run.ended && run.reason === null
+}
+
+/** A place in the list. */
+type Place = {
+  /** The `at` of the last entry that moved the thread, or null. */
+  at: number | null
+  /** The last `seq` of a turn that moved the thread, or 0. */
+  turnSeq: number
+  /** The `at` from before the archive, while no work came after it. */
+  before?: number | null
+}
+
+/** The place of a thread, with and without the entries of a quiet run. */
+export type PlaceFold = { news: Place; work: Place }
+
+export const EMPTY_PLACE_FOLD: PlaceFold = Object.freeze({
+  news: { at: null, turnSeq: 0 },
+  work: { at: null, turnSeq: 0 },
+})
+
+function placeAfter(place: Place, entry: Entry, moves: boolean): Place {
+  const { at, seq, turn, event } = entry
+  const { before, ...rest } = place
+  if (event.type === "thread.update") {
+    // An archive moves the thread, for the order of the Archived view. A
+    // thread that leaves the archive with no work in it gets its old place
+    // back. A rename or a second archive in between is no work.
+    if (event.archived === false) {
+      return before === undefined ? place : { ...rest, at: before }
+    }
+    const kept =
+      before === undefined && event.archived === true ? place.at : before
+    return { ...rest, at, ...(kept === undefined ? {} : { before: kept }) }
+  }
+  if (!moves) return place
+  return { at, turnSeq: turn === undefined ? rest.turnSeq : seq }
+}
+
+/** The place after one more entry, with the quiet fold after it. */
+export function foldPlace(
+  { news, work }: PlaceFold,
+  quiet: QuietFold,
+  entry: Entry,
+): PlaceFold {
+  return {
+    news: placeAfter(news, entry, movesUp(quiet, entry)),
+    work: placeAfter(work, entry, movesThread(entry.event)),
+  }
+}
+
+/**
+ * The `lastAt` and the `newsSeq` of a summary. A thread that fails is news,
+ * also when its host stopped in a run that could be quiet.
+ */
+export function placeOf({ news, work }: PlaceFold, state: string) {
+  const { at, turnSeq } = state === "failed" ? work : news
+  return { lastAt: at, newsSeq: turnSeq }
 }
 
 /**

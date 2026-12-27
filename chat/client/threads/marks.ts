@@ -44,7 +44,6 @@ type SnoozeMark = {
   state: string
   /** The turn that ran or waited, else the last one that ended. */
   turn: string | null
-  lastAt: number
 }
 
 const marksSchema = z.object({
@@ -59,7 +58,6 @@ const marksSchema = z.object({
           .object({
             state: z.string(),
             turn: z.string().nullable(),
-            lastAt: z.number(),
           })
           .optional(),
       }),
@@ -169,7 +167,7 @@ type SnoozeInput = {
   workSeq?: number
   state: string
   turn?: string
-  lastAt?: number | null
+  newsSeq?: number
   lastResult?: { turn: string | null; quiet?: boolean } | null
 }
 
@@ -185,7 +183,6 @@ export function snoozeOf(summary: SnoozeInput, until: number): Snooze {
     at: {
       state: summary.state,
       turn: turnOf(summary),
-      lastAt: summary.lastAt ?? 0,
     },
   }
 }
@@ -198,31 +195,24 @@ export function snoozeOf(summary: SnoozeInput, until: number): Snooze {
  * the app may have missed the frame of the running turn, and sees the
  * thread wait again. The line of a reminder is no turn, so `workSeq` counts.
  *
- * A quiet run of an automation is no news, so it leaves the snooze. A run
- * that may be quiet has not moved the thread (`lastAt`) while it runs, and
- * its first news can come in a frame that is not `running`: another turn, or
- * a thread that now waits or failed.
+ * A quiet run of an automation is no news, so it leaves the snooze: the
+ * `newsSeq` of the summary stands still. The first news of such a run can
+ * come in a frame that is not `running`: another turn, or a thread that now
+ * waits or failed.
  */
 export function snoozeEndedBy(
   snooze: Snooze,
   summary: SnoozeInput,
   catchUp: boolean,
 ): boolean {
-  if ((summary.workSeq ?? summary.seq) <= snooze.seq) return false
   const { at } = snooze
-  const { state } = summary
-  if (at === undefined) return catchUp || state === "running"
-  const quiet = state === "idle" && summary.lastResult?.quiet === true
-  if (state === "running" || (quiet && catchUp)) {
-    return (summary.lastAt ?? 0) > at.lastAt
-  }
-  if (quiet) return false
-  return (
-    catchUp ||
-    at.state === "running" ||
-    turnOf(summary) !== at.turn ||
-    (state !== "idle" && state !== at.state)
-  )
+  const { state, newsSeq } = summary
+  const seq = newsSeq ?? summary.workSeq ?? summary.seq
+  if (seq <= snooze.seq) return false
+  if (catchUp || state === "running") return true
+  // An older app or an older runner knows no quiet run.
+  if (at === undefined || newsSeq === undefined) return false
+  return state === "failed" || state !== at.state || turnOf(summary) !== at.turn
 }
 
 /** "Snooze until tomorrow": 09:00 of the next day, in the local time zone. */

@@ -8,6 +8,7 @@ import {
   limitHolds,
   messageFits,
   needsYouOf,
+  placeOf,
   REFUSAL,
   repositoryKey,
   type HistoryPage,
@@ -666,9 +667,8 @@ export function startRunner(options: RunnerOptions): Runner {
       ...(facts.startedBy === undefined ? {} : { startedBy: facts.startedBy }),
       ...(turn === null ? {} : { turn }),
       firstAt: facts.firstAt,
-      // A thread that fails is news, also when its host stopped in a run that
-      // could be quiet. The push reads its age from this time.
-      lastAt: state === "failed" ? facts.workAt : facts.lastAt,
+      // The push of a host stop reads its age from `lastAt`.
+      ...placeOf(facts.listPlace, state),
       seq: facts.seq,
       ...(facts.workSeq < facts.seq ? { workSeq: facts.workSeq } : {}),
       seenSeq: facts.seenSeq,

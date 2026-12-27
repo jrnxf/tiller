@@ -88,6 +88,14 @@ export function isQuiet(summary: ThreadRow): boolean {
   )
 }
 
+/**
+ * When the work of a thread at rest ended. A quiet run moves no thread, so
+ * its own end goes before `lastAt`.
+ */
+export function restedAt({ lastResult, lastAt }: ThreadRow): number | null {
+  return (lastResult?.quiet === true ? lastResult.at : null) ?? lastAt
+}
+
 function joined(...parts: (string | null)[]): string {
   return parts.filter((part) => part !== null && part !== "").join(" ")
 }
@@ -126,7 +134,7 @@ export function thinStatusOf(
         state,
         text: isQuiet(summary)
           ? "Quiet"
-          : (ageSince(summary.lastAt, now) ?? ""),
+          : (ageSince(restedAt(summary), now) ?? ""),
         ring: false,
       }
     case "ended":
@@ -136,19 +144,12 @@ export function thinStatusOf(
 
 /**
  * The label of part 1 with its age: the time the state began, else the last
- * entry that moved the thread. A quiet run moves no thread, so its own end
- * goes first.
+ * end of its work.
  */
 export function bandLabelOf(summary: ThreadRow, now: number): BandLabel {
   const state = shownState(summary, now)
-  const quiet = isQuiet(summary)
-  const word = quiet ? "Quiet" : WORDS[state]
-  const age = ageSince(
-    summary.stateSince ??
-      (quiet ? summary.lastResult?.at : null) ??
-      summary.lastAt,
-    now,
-  )
+  const word = isQuiet(summary) ? "Quiet" : WORDS[state]
+  const age = ageSince(summary.stateSince ?? restedAt(summary), now)
   return { state, word, age, text: joined(word, age) }
 }
 
