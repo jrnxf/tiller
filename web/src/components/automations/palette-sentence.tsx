@@ -16,7 +16,7 @@ import {
   SentenceSkeleton,
   type SentenceFoot,
 } from "./palette-sentence-parts"
-import { triggerIcon } from "./trigger-icon"
+import { EVENT_ICONS } from "./trigger-icon"
 import { useNewAutomationDraft } from "./use-new-automation-draft"
 import {
   loadNewAutomationDefaults,
@@ -24,6 +24,7 @@ import {
 } from "@/api/automation-defaults"
 import { automationSettingsQuery } from "@/api/automations"
 import { nextTimes } from "@/api/receipt-view"
+import { useIsCut } from "@/hooks/use-is-cut"
 import { useMinute } from "@/hooks/use-minute"
 import { cn } from "@/lib/utils"
 
@@ -46,10 +47,10 @@ export type PaletteSentenceHandle = {
 }
 
 /** What was read, or the reason that no schedule is there. */
-const saidOf = ({ summary, notes }: DraftPreview): string =>
+const saidOf = ({ summary, notes, event }: DraftPreview): string =>
   summary ??
   notes.find(({ key }) => key === "missing-trigger")?.text ??
-  "No time or event was read."
+  (event === null ? "No time or event was read." : "No repository was read.")
 
 /** The Mac and the settings, once they are known. No read starts before. */
 function useReady(): boolean {
@@ -225,6 +226,32 @@ const Dot = () => (
   </span>
 )
 
+/**
+ * Two lines of what the agent does. The prompt of a suggestion is longer, and
+ * it can remove things. So the row says that there is more, and where.
+ */
+function Prompt({ text }: { text: string }) {
+  const [ref, cut] = useIsCut<HTMLSpanElement>()
+  return (
+    <>
+      <span
+        ref={ref}
+        className="line-clamp-2 wrap-break-word text-muted-foreground"
+      >
+        {text}
+      </span>
+      {cut && (
+        <span
+          data-slot="palette-sentence-more"
+          className="text-xs leading-4.5 text-muted-foreground"
+        >
+          This is the start of a longer prompt. The form shows all of it.
+        </span>
+      )}
+    </>
+  )
+}
+
 function Understood({
   preview,
   problem,
@@ -232,7 +259,7 @@ function Understood({
   preview: DraftPreview
   problem: string | null
 }) {
-  const { kind, name, prompt, trigger, summary, notes } = preview
+  const { kind, name, prompt, trigger, event, summary, notes } = preview
   const now = useMinute()
   const reminder = kind === "reminder"
   const next =
@@ -250,9 +277,9 @@ function Understood({
           icon={
             reminder
               ? BellIcon
-              : trigger === null
+              : event === null
                 ? CalendarClockIcon
-                : triggerIcon({ trigger })
+                : EVENT_ICONS[event]
           }
           look={reminder ? "bare" : "tile"}
           className={cn(!reminder && "bg-card")}
@@ -263,9 +290,7 @@ function Understood({
         {name === null ? "New automation" : `New automation: ${name}`}
       </Title>
       {prompt !== null && prompt !== name && (
-        <span className="line-clamp-2 wrap-break-word text-muted-foreground">
-          {prompt}
-        </span>
+        <Prompt key={prompt} text={prompt} />
       )}
       <span className="text-pretty wrap-break-word text-soft-foreground">
         {reminder && (

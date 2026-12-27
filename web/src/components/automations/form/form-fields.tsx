@@ -19,6 +19,7 @@ import {
   type LostPlace,
   type RunnerOption,
 } from "@/api/automation-options"
+import { isOfSuggestion } from "@/api/automation-suggestions"
 import { startWords } from "@/api/automation-summary"
 import { gapWords, RESULTS } from "@/api/automation-view"
 import { RepoMark } from "@/components/repo-mark"
@@ -552,10 +553,12 @@ export const GROUPS: readonly GroupDef[] = [
       {
         field: "prompt",
         title: ({ values }) => (values.kind === "run" ? "Prompt" : "Text"),
-        hint: ({ mark }) =>
-          mark("prompt") === "sentence" || mark("prompt") === "guess"
-            ? "tiller wrote this from your sentence. Change it as you like."
-            : null,
+        hint: ({ mark, values }) =>
+          mark("prompt") !== "sentence" && mark("prompt") !== "guess"
+            ? null
+            : isOfSuggestion(values)
+              ? "This comes from the suggestion. Change it as you like."
+              : "tiller wrote this from your sentence. Change it as you like.",
         value: ({ values }) => values.prompt || "Not set",
         Control: PromptControl,
         wide: true,

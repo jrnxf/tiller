@@ -12,6 +12,7 @@ import { EVENT_ICONS } from "@/components/automations/trigger-icon"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useIsCut } from "@/hooks/use-is-cut"
 import { cn } from "@/lib/utils"
 
 import type { AutomationDraftField } from "@jrnxf/tiller/chat/protocol"
@@ -75,7 +76,7 @@ export function AutomationPreview({
         <p role="status" className="sr-only">
           {preview === null
             ? "Reading the sentence"
-            : `Read: ${preview.name ?? "no name"}. ${preview.summary ?? "No time or event was read."}`}
+            : `Read: ${preview.name ?? "no name"}. ${preview.summary ?? (preview.event === null ? "No time or event was read." : "No repository was read.")}`}
         </p>
         {preview === null || state.phase !== "shown" ? (
           <PreviewSkeleton />
@@ -142,12 +143,12 @@ export function AutomationPreview({
 }
 
 function Summary({ preview }: { preview: DraftPreview }) {
-  const { kind, trigger } = preview
+  const { kind, event } = preview
   const Icon =
     kind === "reminder"
       ? BellIcon
-      : trigger?.kind === "event"
-        ? EVENT_ICONS[trigger.event]
+      : event !== null
+        ? EVENT_ICONS[event]
         : CalendarClockIcon
   return (
     <div className="flex gap-2.5">
@@ -196,19 +197,8 @@ function Summary({ preview }: { preview: DraftPreview }) {
  */
 function Prompt({ text }: { text: string }) {
   const id = React.useId()
-  const ref = React.useRef<HTMLParagraphElement>(null)
   const [open, setOpen] = React.useState(false)
-  const [folds, setFolds] = React.useState(false)
-  React.useLayoutEffect(() => {
-    const element = ref.current
-    if (element === null || open) return
-    const measure = () =>
-      setFolds(element.scrollHeight > element.clientHeight + 1)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [open])
+  const [ref, folds] = useIsCut<HTMLParagraphElement>(!open)
   return (
     <>
       <p

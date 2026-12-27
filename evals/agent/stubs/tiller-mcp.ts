@@ -45,6 +45,9 @@ const pullRequest = {
 
 let children = 0
 
+/** The id of the thread that asks. */
+const CALLER = "00000000-0000-4000-8000-000000000000"
+
 // Answers in the shapes of the real handlers (runner/tools/*.ts).
 function answer(tool: string, input: Record<string, unknown>): string {
   const key = `${name}.${tool}`
@@ -52,7 +55,30 @@ function answer(tool: string, input: Record<string, unknown>): string {
   if (given !== undefined) return given
   switch (key) {
     case "thread.list":
-      return JSON.stringify({ threads: [] })
+      return JSON.stringify(
+        input.scope === "all"
+          ? {
+              you: CALLER,
+              scope: "all",
+              threads: [
+                {
+                  id: CALLER,
+                  title: null,
+                  state: "running",
+                  parent: null,
+                  archived: false,
+                  lastAt: 0,
+                  folder: process.cwd(),
+                },
+              ],
+            }
+          : {
+              you: CALLER,
+              scope: "children",
+              note: "These are only the threads that you started. Other threads exist: scope all lists them.",
+              threads: [],
+            },
+      )
     case "thread.read":
       return JSON.stringify({
         id: input.thread,

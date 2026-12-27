@@ -87,12 +87,19 @@ test("a run cannot see which folder belongs to a thread", async () => {
     },
     { id: "t2", state: "idle", archived: true, lastAt: 1, place: {} },
   ]
-  const result = await threadList.handler({ scope: "all" }, {
+  const context = {
     signal,
     caller: { thread: "caller" },
     toolUseId: null,
     runner: { threads: () => threads },
-  } as unknown as Parameters<typeof threadList.handler>[1])
+  } as unknown as Parameters<typeof threadList.handler>[1]
+  // A run that left the scope out took the empty list for "no threads".
+  expect(
+    await threadList.handler({ scope: "children" }, context),
+  ).toMatchObject({
+    value: { threads: [], note: expect.stringContaining("scope all") },
+  })
+  const result = await threadList.handler({ scope: "all" }, context)
   expect(result).toMatchObject({
     ok: true,
     value: {

@@ -203,19 +203,20 @@
     "kind": "run",
     "task": "remove the worktrees of merged branches",
     "prompt": [
-      "Remove the git worktrees of this repository whose work is merged. Keep each one that has a change, a commit that the remote does not have, activity in the last 24 hours, or a tiller thread. When a check fails or its answer is not clear, keep the worktree.",
+      "Remove the git worktrees of this repository whose work is merged. Keep each one that has a change, a commit that the remote does not have, activity in the last 24 hours, an env or key file of its own, or a tiller thread. When a check fails or its answer is not clear, keep the worktree.",
       "",
       "Before you remove anything:",
       "1. Work only on the repository of your folder. In a folder with no git repository, stop and say so.",
       "2. Run `git fetch origin`. When it fails, remove nothing and say so. Find the default branch with `git ls-remote --symref origin HEAD`.",
       "3. List the worktrees with `git worktree list --porcelain`. Never remove the first one: it is the main checkout. Never remove the one that you run in: `git rev-parse --show-toplevel` names it. Keep a locked one, and one with no branch.",
-      "4. Call the tool `list` of the server `thread` with the scope `all`. A worktree belongs to a tiller thread when the folder of a thread, archived or not, is that worktree or a folder in it. Never remove such a worktree, also when all the rest is true: an archive of the thread removes it and keeps a snapshot. When the tool is not there or fails, remove nothing and say so.",
+      "4. Call the tool `list` of the server `thread` with the input `{\"scope\": \"all\"}`. With no scope it lists only the threads that you started. You are a thread too, so the right list has the thread that its answer names as `you`. When it does not, call it again with that scope, and never read an empty list as \"no threads\". Keep each worktree with `/.tiller/worktrees/` in its path: tiller made it. A worktree also belongs to a tiller thread when the folder of a thread, archived or not, is that worktree or a folder in it. Never remove such a worktree, also when all the rest is true: an archive of the thread removes it and keeps a snapshot. When the tool is not there or fails, or its list is not the right one, remove nothing and say so.",
       "",
       "Remove a worktree only when all of these are true. Run each command in that worktree, right before you remove it:",
       "- It is merged. `git merge-base --is-ancestor HEAD origin/<default branch>` succeeds. Or `gh pr list --state merged --head <branch> --json number,headRefOid` names a pull request whose headRefOid is the commit of HEAD.",
       "- It is clean. `git status --porcelain --untracked-files=all` prints nothing.",
       "- The remote has each commit. `git log --oneline HEAD --not --remotes=origin` prints nothing, or HEAD is the headRefOid of that merged pull request.",
       "- It is idle. `git reflog show -1 --date=unix --format=%gd HEAD` prints `HEAD@{<seconds>}`, and that time is more than 24 hours ago. With no output, keep the worktree. Do not use the time of a file or of a commit: `git status` writes files too.",
+      "- It holds no env or key file of its own, because git removes an ignored file with no word. This command lists them: `git ls-files --others --ignored --exclude-standard -- ':(icase,glob)**/.env*' ':(icase,glob)**/.env*/**' ':(icase,glob)**/.dev.vars*' ':(icase,glob)**/secrets.*' ':(icase,glob)**/*.pem' ':(icase,glob)**/*.key' ':(icase,glob)**/*.p12' ':(glob)**/*/' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.venv/**' ':(exclude,glob)**/venv/**'`. For each path that it prints, run `cmp -s \"<worktree>/<path>\" \"<main checkout>/<path>\"`. A path that ends in `/` is another git repository in the worktree: keep the worktree then too. When `cmp` does not succeed for each one, or the list fails, keep the worktree and give the paths as the reason. Never read, print or copy what is in such a file: use no command on it but `cmp -s`.",
       "",
       "Then go back to your own folder, and remove it with `git worktree remove <path>`, with no `--force`. When git refuses, keep it. Never delete a folder in another way. After the last one, run `git worktree prune --expire 30.days.ago`: a folder that is missing now can be on a disk that is not there today. Delete no branch.",
       "",
@@ -227,6 +228,7 @@
       "when": "Fridays at 5:00 PM"
     },
     "quiet": true,
+    "removes": true,
     "tools": ["shell", "thread.list", "run.note", "run.quiet"]
   }
 ]

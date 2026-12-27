@@ -1,6 +1,6 @@
 # The suggestions
 
-Status: built (#1112). Changed from the plan:
+Status: built in PR 1112. Changed from the plan:
 
 - The file has twelve suggestions: item 5 of [the event triggers issue 12](../../event-triggers/issues/12-docs-and-version-bump.md) added "Review each new pull request", and "Tell me when main goes red" starts on the event `check.failed`. It is a reminder now, because no agent has to work to tell the owner about an event.
 - The grid at rest shows three suggestions and "Customize a blank one", as the approved mock does. That wins over the "shows the four" of item 2.
@@ -9,6 +9,9 @@ Status: built (#1112). Changed from the plan:
 - The preview has "Show all" for a prompt of more than three lines.
 - An event suggestion with no known repository asks for one and makes nothing.
 - `thread.list` gives the folder of each thread. Without it, a run could not see which worktree has a thread.
+- The palette reads a sentence through the same hook as the page, so a suggestion typed there keeps its prompt. Its row says when a longer prompt stands behind it.
+- The worktree suggestion keeps a worktree with an ignored env or key file of its own, or with a git repository in an ignored folder. git removes both with no word.
+- `thread.list` names the caller and its scope. In one test run, Sonnet left out `scope: all`, took the empty list of its own children for "no threads", and removed the worktree of a thread. The prompt now checks that the list holds the run itself, and it keeps each worktree under `.tiller/worktrees` in any case.
 - With an agent that reads no sentence, a suggestion opens the form with each field filled in.
 - Test 2 is in three parts. `runner/worktrees/place.test.ts` had the refusal `worktree_gone` already. `runner/tools/read.test.ts` checks that a run sees the folder of a thread. The real run below checks the prompt.
 
@@ -27,7 +30,16 @@ Status: built (#1112). Changed from the plan:
 | Merged, locked | Kept | Kept |
 | No branch | Kept | Kept |
 | Merged, clean and idle, of a tiller thread | Kept, with the title of the thread | Kept, with the title of the thread |
+| The same, in a folder that tiller did not make | Kept | Kept |
+| Its own `.env.local` | Kept | Kept |
+| An `.env` with the bytes of the main checkout | Removed | Kept: the comparison did not run |
+| An `.env` with other bytes than the main checkout | Kept | Kept |
+| Its own `.env` in `apps/my web` | Kept | Kept |
+| Its own key file and `.envrc` | Kept | Kept |
+| Its own git repository in an ignored folder | Kept | Kept |
+| Only `node_modules`, with an `.env` and a key file in it | Removed | Removed |
 
+- After the fix of the thread list, the prompt ran six times with Sonnet and once with Haiku. Each run kept all that the table says. One Sonnet run also kept the squash merged one. The values of the env files were invented, and none of them is in the records of the runs.
 - No branch was deleted. A second run with no change was quiet with both models.
 - The thread took a message after the run. After a removal of its worktree by hand, the next message got `worktree_gone`.
 - git still knew a worktree whose folder was on a disk that was not there: the prune takes only a record older than 30 days.

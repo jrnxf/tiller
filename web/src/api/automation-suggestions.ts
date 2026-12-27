@@ -52,6 +52,8 @@ const common = {
    * thread. A test of the runner checks them (runner/tools/suggestions.test.ts).
    */
   tools: z.array(z.string()),
+  /** The work removes things, so its prompt holds rules that must not be lost. */
+  removes: z.boolean().optional(),
 }
 
 /** The lines of a text. JSON has no text of more than one line. */
@@ -94,7 +96,7 @@ export const suggestionSentence = ({
 
 /** The words of a time, of an event and of a place, and nothing else. */
 const START_WORDS =
-  /\b(?:[ap]\.?m|every|each|on|at|in|of|the|an?|and|or|from|to|between|when|other|first|second|third|last|once|twice|daily|weekly|today|tonight|tomorrow|next|two|three|four|six|twelve|monthly|hourly|minutes?|hours?|days?|weekdays?|weekends?|weeks?|months?|mornings?|afternoons?|evenings?|nights?|noon|midnight|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:days?)?|january|february|march|april|may|june|july|august|september|october|november|december|utc|pull requests?|check|opens?|fails?|main|master)\b/gi
+  /\b(?:[ap]\.?m|please|can|could|you|every|each|on|at|in|of|the|an?|and|or|from|to|between|when|other|first|second|third|last|once|twice|daily|weekly|today|tonight|tomorrow|next|two|three|four|six|twelve|monthly|hourly|minutes?|hours?|days?|weekdays?|weekends?|weeks?|months?|mornings?|afternoons?|evenings?|nights?|noon|midnight|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:days?)?|january|february|march|april|may|june|july|august|september|october|november|december|utc|pull requests?|check|opens?|fails?|main|master)\b/gi
 
 /** True for a text that says only when or where, such as "Mondays at 9,". */
 const saysOnlyStart = (text: string): boolean =>
@@ -105,47 +107,103 @@ const saysOnlyStart = (text: string): boolean =>
     // "9am", "5:30 PM" and the fields of a cron rule.
     .replace(/\d+(?:st|nd|rd|th|am|pm|h|m)?\b/gi, "")
     .replace(START_WORDS, "")
-    .replace(/[\s.,;:*/-]/g, "") === ""
+    .replace(/[\s.,;:!?*/-]/g, "") === ""
 
 /** What follows `task` in a text, or null: a longer word is another task. */
 function afterTask(text: string, task: string): string | null {
   const rest = text.slice(task.length)
   if (/^[\p{L}\p{N}]/u.test(rest)) return null
-  return rest.replace(/^[\s.,;:!]+/, "").trim()
+  return rest.replace(/^[\s.,;:!?]+/, "").trim()
 }
+
+/** Words that turn the task after them into another one. */
+const TURNS =
+  /\b(?:not|never|without|how to|instead of|whether|remind me|avoid|stop)\b|n['’]t\b/i
+
+/**
+ * Whether the words before a task leave it a task of its own: a start, a
+ * clause with a comma, "run the tests and", "carefully". "Write a script to"
+ * does not, and a "do not" does not either.
+ */
+function leavesTask(before: string): boolean {
+  if (saysOnlyStart(before)) return true
+  const own = before.split(/\b(?:and|then)\b/i).at(-1) ?? ""
+  return (
+    !TURNS.test(own) &&
+    /(?:[,.;:]|\b(?:and|then|also|\p{L}+ly))\s*$/iu.test(before)
+  )
+}
+
+/**
+ * Whether words after a task only repeat the start. "from the last two months"
+ * and a path are a limit, unless the draft has that path as its repository.
+ */
+const repeatsStart = (
+  text: string,
+  { place, event, trigger }: AutomationDraft["fields"],
+): boolean => {
+  const read = [
+    place?.repository,
+    event?.filter.repository,
+    trigger?.kind === "event" ? trigger.filter.repository : undefined,
+  ]
+  return (
+    saysOnlyStart(text) &&
+    !/\b(?:from|last)\b/i.test(text) &&
+    (text.match(/[\w.-]+\/[\w.-]+/g) ?? []).every((path) =>
+      read.some((one) => String(one).toLowerCase() === path.toLowerCase()),
+    )
+  )
+}
+
+/** The rules of a task that removes things win over those of another task. */
+const byRisk = automationSuggestions.toSorted(
+  (a, b) => Number(b.removes ?? false) - Number(a.removes ?? false),
+)
 
 /**
  * The suggestion that a text asks for, and what the owner wants beside it. The
  * task alone is not enough: "list but do not remove the worktrees" holds it
  * too. `prompt` is the task as the model read it, with no schedule.
  *
- * Words before the task that say more than a start, such as "as a dry run,",
- * go into the prompt with the whole text, so no limit of the owner gets lost.
- * With no comma after them, and a prompt that is another one, they make
- * another task.
+ * `more` is what the model kept beside the task. When the text says more than
+ * that and a start, it is the words of the text: a model can leave a limit
+ * out. Words before the task that say more than a start, such as "as a dry
+ * run,", bring the whole text. So the text decides, and not how the model wrote
+ * it this time: a prompt of its own would have none of the rules. When the
+ * model wrote the bare task, it gets the rules too, also where the text says
+ * "do not": the task with no rules and no word of the owner is worse.
  */
 function suggestionIn(
   text: string,
-  prompt = "",
+  fields: AutomationDraft["fields"],
 ): { suggestion: AutomationSuggestion; more: string } | null {
+  const { prompt = "", kind } = fields
   const said = prompt.trim()
-  for (const suggestion of automationSuggestions) {
+  for (const suggestion of byRisk) {
     const { task } = suggestion
     const inPrompt = said.toLowerCase().indexOf(task)
     const inText = text.toLowerCase().indexOf(task)
-    const before = text.slice(0, Math.max(inText, 0))
-    let more: string | null = null
-    if (inPrompt === 0) more = afterTask(said, task)
-    else if (
-      inPrompt === -1 &&
-      inText !== -1 &&
-      (saysOnlyStart(before) || /[,.;:]\s*$/.test(before))
-    ) {
-      more = afterTask(text.slice(inText), task)
-      if (more !== null && saysOnlyStart(more)) more = ""
+    // What the model kept beside the task: it has no words of the schedule.
+    const kept = inPrompt === 0 ? afterTask(said, task) : null
+    const isTask = kept !== null
+    let more: string
+    const opens = inText !== -1 && saysOnlyStart(text.slice(0, inText))
+    // The owner asked to be told, and not for the work.
+    if (kind === "reminder" && suggestion.kind === "run" && !opens) continue
+    if (inText === -1) {
+      // The owner has other words for the task, and the model has these.
+      if (!isTask) continue
+      more = text.trim()
+    } else {
+      const before = text.slice(0, inText)
+      const after = afterTask(text.slice(inText), task)
+      if (after === null || (!leavesTask(before) && !isTask)) continue
+      const rest = kept ?? ""
+      const left = after.replace(rest, "").trim()
+      const isKept = left === "" || repeatsStart(left, fields)
+      more = !opens ? text.trim() : isKept ? rest : after
     }
-    if (more === null) continue
-    if (!saysOnlyStart(before)) more = text.trim()
     // A reminder has no rules to keep, so a longer one stays as it was read.
     if (more !== "" && suggestion.kind === "reminder") continue
     return { suggestion, more }
@@ -166,6 +224,10 @@ export const isOfSuggestion = ({
       one.kind === kind &&
       (prompt === one.prompt || prompt.startsWith(one.prompt + ADDS)),
   )
+
+/** Whether a name is the one that a suggestion gives. */
+export const isNamedBySuggestion = (name: string): boolean =>
+  automationSuggestions.some((one) => suggestedName(one) === name)
 
 /** What a suggestion says by itself, with no read. */
 export function suggestionDraft(
@@ -216,7 +278,11 @@ function withSuggestion(
     },
     guesses: draft.guesses.filter(isRead),
     unread: [
-      ...draft.unread.filter(isRead),
+      // Words that the model left out and the prompt does not hold get a line.
+      ...draft.unread.filter(
+        (one) =>
+          isRead(one) || (one.said !== undefined && !more.includes(one.said)),
+      ),
       ...(prompt.success
         ? []
         : [
@@ -252,7 +318,7 @@ export function withSuggestionOf(
 ): AutomationDraftAnswer {
   if (answer.state !== "read") return answer
   const { fields } = answer.draft
-  const found = suggestionIn(text, fields.prompt)
+  const found = suggestionIn(text, fields)
   if (found === null) return answer
   const { suggestion, more } = found
   // "main is red" is true only on its event, not each hour.

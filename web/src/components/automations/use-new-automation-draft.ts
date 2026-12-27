@@ -13,10 +13,7 @@ import {
 } from "@/api/use-sentence-draft"
 import { toast } from "@/components/ui/toast"
 
-import type {
-  Automation,
-  AutomationMaker,
-} from "@jrnxf/tiller/chat/protocol"
+import type { Automation, AutomationMaker } from "@jrnxf/tiller/chat/protocol"
 import type { AutomationLimits } from "@platform/automations/limits"
 
 import type { NewAutomationDefaults } from "@/api/automation-defaults"

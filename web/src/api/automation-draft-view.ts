@@ -17,6 +17,7 @@ import {
   type AutomationMaker,
   type AutomationResult,
   type AutomationTrigger,
+  type GitHubEventName,
   type ThreadPlace,
   type TimeTrigger,
 } from "@jrnxf/tiller/chat/protocol"
@@ -58,6 +59,8 @@ export type DraftPreview = {
   prompt: string | null
   /** What starts it, for its icon. Null while the sentence does not say. */
   trigger: AutomationTrigger | null
+  /** The event that starts it, also while its repository is not known. */
+  event: GitHubEventName | null
   /** When, and where. Null with no trigger. */
   summary: string | null
   /** The next three times, in the zone of the trigger. */
@@ -335,6 +338,12 @@ export function previewOf(
     name: fields.name ?? null,
     prompt: fields.prompt ?? null,
     trigger: trigger ?? null,
+    event:
+      trigger?.kind === "event"
+        ? trigger.event
+        : trigger === undefined
+          ? (fields.event?.event ?? null)
+          : null,
     summary: told === null ? null : `${told.words}${where}`,
     next:
       trigger?.kind !== "time" || told === null
