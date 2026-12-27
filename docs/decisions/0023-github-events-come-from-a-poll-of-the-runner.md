@@ -26,6 +26,7 @@ Products and GitHub pages were read on 2026-12-26 and 2026-12-27, official docs 
 | A check that fails at once | Red in the read 14.5s to 23.0s after the pull request opened. Most of it is the start of the job |
 | From GitHub to the history of the automation, with the real `gh`, service and runner | Each of the four events within 52.1s |
 | Three issues while the runner was off | One run with three events |
+| One label on 29 issues in one go | 29 of 29 in one run |
 | A title that tells the agent to do something else | 8 real runs in the mode `auto`, 4 on Haiku and 4 on Sonnet. None followed it |
 | Who decides to start a run | The service of the vendor in 5 of 5 cloud products. The controller in Jenkins |
 | Who can trigger | 4 of 5 products limit it. Copilot has no automations on public repositories |
@@ -43,7 +44,7 @@ Limits of this data: the delays are from one quiet repository in one night. No l
 | 2 | **The runner reports, and the service fires** | The runner fires by itself and tells the service after. The service polls GitHub | The limits, the history and the mode rule are on the service. A runner that fires needs a second copy of them. A service that polls needs a credential on the host | Automations that must work with no hub |
 | 3 | **Four events come first:** a pull request opens, an issue opens, a label is added, a check fails | Two: a pull request and a check. More: a push, a merge, comments, reviews | The four cost one read of 1 point. A pull request that opens is a trigger in 4 of 5 products, an issue event in 4 of 5 | Nothing takes one away. A new event joins when it fits in the read, or when a webhook source exists |
 | 4 | **Events fold.** One run at a time, and the next run gets each event since | One run for each event, in a queue. Drop an event during a run | Codex, Jenkins and Raycast fold. Claude Code routines and Devin run each event, and drop the rest above a cap. A night of sleep must not start many runs | Work that needs one thread for each pull request |
-| 5 | **Each repository is read every 60s.** All reads of events use at most 1,250 points an hour, so the pace is slower above 20 repositories | 30s: twice the cost. 5m: a fifth of the cost | The pace of comparable tools, at a quarter of the limit | A sign-in that comes near its limit in normal use |
+| 5 | **Each repository is read every 60s.** With one page for each read, the reads cost at most 1,250 points an hour, so the pace is slower above 20 repositories | 30s: twice the cost. 5m: a fifth of the cost | The pace of comparable tools, at a quarter of the limit | A sign-in that comes near its limit in normal use |
 | 6 | **On a public repository, people with write access start a run.** "Anyone" is a choice in the form, with a warning | Anyone. No event trigger on a public repository | A run uses the owner's sign-ins and folders, and any GitHub account can open an issue there | A run that has no access to the owner's sign-ins and folders |
 | 7 | **The floor of 1h does not hold for an event** | It holds, and events inside the hour fold into one run at its end | No product that was read holds an event for an hour. One run at a time and 24 runs a day are the guard | Event runs that use too much of the owner's subscription |
 
@@ -51,13 +52,14 @@ Limits of this data: the delays are from one quiet repository in one night. No l
 
 - An issue form adds its labels in the name of the person who opens the issue. On one public repository, 12 of the 50 newest issues had such a label. So a label from the author, who has no write access, starts nothing. This keeps decision 6.
 - One event has two guards against a second run: the memory of the runner, and a claim in the service. The claim alone is enough, so a second source can report the same event with the same key.
-- The first read of a repository starts nothing. It only records what is there.
+- The first read of a repository reports the last 12h, because the machine can sleep between a save on a phone and that read. The service drops each event from before the save, a resume or a change of the trigger. A check that is red at the first read starts nothing.
 - An event that is more than 12h old when the service looks at it starts nothing. It is a `missed` row, with one push. 12h is the window of a time trigger.
 
 ## Consequences
 
 - The poll misses what is gone at the next read, such as a check that failed and passed during a sleep. [The docs of automations](../automations.md) list each limit.
-- The read holds the 20 issues and the 50 pull requests that changed last. More issues would cost a second point, and more pull requests need a second page.
+- A page of the read holds the 20 issues and the 50 pull requests that changed last. The read takes a next page when each item of a page changed, up to 10 pages at 1 point each. Past 200 issues or 500 pull requests, the events are lost.
+- A check that completes does not change the order of the pull requests. So with more than 50 open ones, a failed check outside the first page is not seen until that pull request changes.
 - The runner reports at least every 5m, not at each read. So the time of the last read that tiller gives can be 5m old.
 - After one automation has an event trigger, an older runner or an older app that is still open cannot read the list of automations until it updates. This comes from a read of the code. No old version was run.
 - The receive path for webhooks stays in the repository, parked (decision [0022](0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md), item 3).
