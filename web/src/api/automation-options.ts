@@ -9,6 +9,7 @@ import {
   needsTrust,
   providerLabelOf,
   repositoryItems,
+  repositoryLabel,
   trustedFolders,
   type AppSettings,
   type RepositoryItem,
@@ -18,6 +19,7 @@ import type {
   HubRunner,
   ProviderInfo,
   Repository,
+  ThreadPlace,
   ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -177,6 +179,29 @@ export function samePlaceOn(
     ? null
     : (options.find((one) => one.trusted && one.repository === repository) ??
         null)
+}
+
+/**
+ * Why a move to another Mac left the place behind. `folder`: a folder with no
+ * repository belongs to one Mac. `untrusted`: the Mac has the repository, and
+ * the runner refuses a run in it. `unknown`: tiller knows none there.
+ */
+export type LostPlace = {
+  label: string
+  why: "folder" | "untrusted" | "unknown"
+}
+
+/** `options`: the places of the Mac where `samePlaceOn` found nothing. */
+export function lostPlaceOf(
+  place: ThreadPlace | null,
+  options: readonly PlaceOption[],
+): LostPlace | null {
+  const label = repositoryLabel(place ?? undefined)
+  if (place === null || label === null) return null
+  const { repository } = place
+  if (repository === undefined) return { label, why: "folder" }
+  const there = options.some((one) => one.repository === repository)
+  return { label, why: there ? "untrusted" : "unknown" }
 }
 
 /** "Opus 5.6", or "the default model of Claude". */

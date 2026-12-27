@@ -16,7 +16,11 @@ import { FormButton, FormInput, OptionCards } from "./form-parts"
 import { useForm, type FormFacts, type FormView } from "./form-view"
 import { ScheduleControl } from "./schedule-control"
 import { isTooWide } from "@/api/automation-form"
-import { modelWords, type RunnerOption } from "@/api/automation-options"
+import {
+  modelWords,
+  type LostPlace,
+  type RunnerOption,
+} from "@/api/automation-options"
 import { gapWords } from "@/api/automation-view"
 import { RepoMark } from "@/components/repo-mark"
 import { ChoiceControl } from "@/components/settings-row"
@@ -244,6 +248,13 @@ function PlaceControl() {
     </Select>
   )
 }
+
+const lostWords = ({ label, why }: LostPlace, runner: string) =>
+  why === "folder"
+    ? `The folder ${label} is on another Mac`
+    : why === "untrusted"
+      ? `${runner} does not trust ${label} yet`
+      : `${runner} has no ${label} that tiller knows`
 
 const RUNNER_LINES: Record<RunnerOption["state"], string> = {
   online: "Online",
@@ -605,7 +616,7 @@ export const GROUPS: readonly GroupDef[] = [
           values.place === null
             ? lostPlace === null || values.runner === null
               ? "The run works in no repository."
-              : `${names.runner(values.runner)} has no ${lostPlace} that tiller knows, so the run works in no repository.`
+              : `${lostWords(lostPlace, names.runner(values.runner))}, so the run works in no repository.`
             : "The run opens this folder on the run place.",
         value: ({ values }) =>
           repositoryLabel(values.place ?? undefined) ?? "No repository",

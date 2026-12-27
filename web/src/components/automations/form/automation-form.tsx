@@ -1,11 +1,7 @@
 // The form of an automation, "Say it, then check it" (automations spec 5.15):
 // the sentence, what tiller understood, then each field in the groups of a
 // settings page. The route gives it loaded data.
-import {
-  placeOf,
-  providerLabelOf,
-  repositoryLabel,
-} from "@jrnxf/tiller/chat/client"
+import { placeOf, providerLabelOf } from "@jrnxf/tiller/chat/client"
 import {
   readsSentences,
   type Automation,
@@ -67,7 +63,7 @@ import {
   keepForm,
   keptForm,
 } from "@/api/automation-form-drafts"
-import { samePlaceOn } from "@/api/automation-options"
+import { lostPlaceOf, samePlaceOn } from "@/api/automation-options"
 import {
   actProblem,
   changeAutomation,
@@ -310,7 +306,7 @@ export function AutomationForm({
     capText: form.hand.cap,
     lostPlace:
       values.place === null
-        ? repositoryLabel(form.home?.place ?? undefined)
+        ? lostPlaceOf(form.home?.place ?? null, places)
         : null,
     problems,
     settings,
@@ -372,6 +368,8 @@ export function AutomationForm({
 
   /** Saves what the summary shows. It rejects with words for the owner. */
   const save = async (): Promise<Automation> => {
+    // Enter in the sentence comes here too, with the Save button off.
+    if (live?.deletedAt != null) throw new Error("Restore it to change it.")
     setTried(true)
     const [wrong] = Object.keys(found)
     if (wrong !== undefined) {

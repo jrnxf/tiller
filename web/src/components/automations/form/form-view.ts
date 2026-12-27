@@ -17,7 +17,11 @@ import type {
   Mark,
   Problems,
 } from "@/api/automation-form"
-import type { PlaceOption, RunnerOption } from "@/api/automation-options"
+import type {
+  LostPlace,
+  PlaceOption,
+  RunnerOption,
+} from "@/api/automation-options"
 import type { SummaryNames } from "@/api/automation-summary"
 
 /** What the form shows. */
@@ -29,8 +33,8 @@ export type FormFacts = {
   values: FormValues
   /** What the owner typed in the cap: it can be no number yet. */
   capText: string | undefined
-  /** The repository that the runner of now does not have, or null. */
-  lostPlace: string | null
+  /** The repository that a move to the runner of now left behind, or null. */
+  lostPlace: LostPlace | null
   /** The problems that show now. */
   problems: Problems
   settings: AutomationSettings

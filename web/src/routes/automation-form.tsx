@@ -41,12 +41,29 @@ import {
 import { FormSkeleton } from "@/components/automations/form/form-skeleton"
 import { PageHeader } from "@/components/page"
 import { Button } from "@/components/ui/button"
+import { useIsPhone } from "@/hooks/use-media-query"
 import { shell } from "@/lib/shell"
 
 import type { AutomationFormStart } from "@/api/automation-form-start"
 
 const isGone = (error: unknown) =>
   error instanceof ApiRequestError && error.status === 404
+
+/**
+ * Why a read has no data. A next try clears the error of the query, so it
+ * stays here. Without it, the skeleton would come back at each try.
+ */
+function useFailure({
+  data,
+  error,
+}: {
+  data: unknown
+  error: Error | null
+}): Error | null {
+  const [last, setLast] = React.useState<Error | null>(null)
+  if (error !== null && error !== last) setLast(error)
+  return data === undefined ? (error ?? last) : null
+}
 
 /** "Runs on" says which Mac is online. */
 const RUNNERS_POLL_MS = 15_000
@@ -97,16 +114,19 @@ export function AutomationFormScreen({
     retry: false,
   })
   const threads = useThreadListSnapshot()
+  const missing = useFailure(live)
+  const failures = [
+    useFailure(hub),
+    useFailure(settings),
+    useFailure(runners),
+    missing,
+  ]
 
   if (hub.data === false || live.data === null)
     return <Message id={id}>{NEEDS_HUB}</Message>
-  const reads = [settings, runners, ...(id === null ? [] : [live])]
-  const failed = reads.find(
-    ({ isError, data }) => isError && data === undefined,
-  )
-  if (failed !== undefined || hub.isError) {
-    const { error } = failed ?? hub
-    const gone = isGone(error)
+  const failure = failures.find((error) => error !== null)
+  if (failure !== undefined) {
+    const gone = failure === missing && isGone(missing)
     return (
       <Message
         id={id}
@@ -114,11 +134,12 @@ export function AutomationFormScreen({
         onRetry={
           gone
             ? undefined
-            : () => {
-                for (const read of [hub, ...reads]) {
-                  if (read.isError) void read.refetch()
-                }
-              }
+            : () =>
+                Promise.all(
+                  [hub, settings, runners, live]
+                    .filter((_, at) => failures[at] !== null)
+                    .map((read) => read.refetch()),
+                )
         }
       >
         {gone
@@ -295,8 +316,10 @@ function Message({
   id: string | null
   children: React.ReactNode
   gone?: boolean
-  onRetry?: (() => void) | undefined
+  onRetry?: (() => Promise<unknown>) | undefined
 }) {
+  const size = useIsPhone() ? "touch" : "sm"
+  const [trying, setTrying] = React.useState(false)
   return (
     <div
       data-screen={id === null ? "new-automation" : "edit-automation"}
@@ -307,7 +330,7 @@ function Message({
         <p role="status">{children}</p>
         {gone && (
           <Button
-            size="sm"
+            size={size}
             variant="outline"
             nativeButton={false}
             data-command="open-automations"
@@ -318,10 +341,15 @@ function Message({
         )}
         {onRetry !== undefined && (
           <Button
-            size="sm"
+            size={size}
             variant="outline"
             data-command="retry-automation-form"
-            onClick={onRetry}
+            disabled={trying}
+            focusableWhenDisabled
+            onClick={() => {
+              setTrying(true)
+              void onRetry().finally(() => setTrying(false))
+            }}
           >
             Try again
           </Button>

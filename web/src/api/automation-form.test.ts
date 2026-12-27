@@ -20,6 +20,7 @@ import {
   type FormHand,
   type FormState,
 } from "./automation-form"
+import { lostPlaceOf } from "./automation-options"
 import { runTimes, summaryOf } from "./automation-summary"
 import { formOfTrigger, withPreset } from "./schedule-parts"
 
@@ -190,6 +191,16 @@ test("a look at another Mac and back loses the repository", () => {
     true,
   )
   expect(patchOf(values(home), base)).toEqual({})
+})
+
+test("a Mac with an untrusted copy of the repository reads as one with none", () => {
+  const place = { repository: "acme/web", folder: "/home/user/web" }
+  const there = { folder: place.folder, label: "web", trusted: false }
+  const why = (repository: string) =>
+    lostPlaceOf(place, [{ ...there, repository }])?.why
+  expect(why("acme/web")).toBe("untrusted")
+  // The same path on another Mac says nothing about the repository.
+  expect(why("acme/api")).toBe("unknown")
 })
 
 test("a zone in a new sentence goes away with no word", () => {
