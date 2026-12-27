@@ -88,7 +88,7 @@ export function UnderstoodCard({
               </span>
             ))}
           </p>
-          {times.length > 0 && trigger !== null && (
+          {times.length > 0 && trigger?.kind === "time" && (
             <Times
               label={
                 values.kind === "reminder" || times.length === 1

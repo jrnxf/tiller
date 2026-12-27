@@ -53,8 +53,12 @@ export function summaryOf(
       ? [{ text: "At a time that you choose", field: "schedule" }]
       : [
           { text: ruleWords(trigger), field: "schedule" },
-          { text: ", " },
-          { text: zoneWords(timeZone), field: "timeZone" },
+          ...(trigger.kind === "event"
+            ? []
+            : [
+                { text: ", " },
+                { text: zoneWords(timeZone), field: "timeZone" as const },
+              ]),
         ]
   if (kind === "reminder") {
     const text = values.prompt.trim()
@@ -141,14 +145,16 @@ function wallOf(at: number, timeZone: string): string {
 const clockWords = (wall: string) => clockOf(Date.parse(`${wall}Z`), "UTC")
 
 /**
- * The next three times. A time on another clock than the one of the device
- * names both. A local time that a clock change skips says where it went.
+ * The next three times, and none for an event. A time on another clock than
+ * the one of the device names both. A local time that a clock change skips
+ * says where it went.
  */
 export function runTimes(
   trigger: AutomationTrigger,
   now: number,
   device: string,
 ): RunTime[] {
+  if (trigger.kind === "event") return []
   const { timeZone } = trigger.rule
   return describeTrigger(trigger, new Date(now)).next.flatMap(({ at, key }) => {
     const next = nextTimes([at], timeZone, now)

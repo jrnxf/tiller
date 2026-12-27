@@ -2,7 +2,7 @@
 import {
   automationSettingsSchema,
   type AutomationDraft,
-  type AutomationTrigger,
+  type TimeTrigger,
 } from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
@@ -26,7 +26,7 @@ import { formOfTrigger, withPreset } from "./schedule-parts"
 
 const timeZone = "America/New_York"
 const now = Date.parse("2027-01-04T15:00Z")
-const cron = (rule: string): AutomationTrigger => ({
+const cron = (rule: string): TimeTrigger => ({
   kind: "time",
   rule: { type: "cron", cron: rule, timeZone },
 })
@@ -154,7 +154,7 @@ test("the way out of the limit adds hours to the rule", () => {
 })
 
 test("a new time of a one-time rule moves its date", () => {
-  const once: AutomationTrigger = {
+  const once: TimeTrigger = {
     kind: "time",
     rule: { type: "once", at: "2027-03-01T09:00", timeZone },
   }
