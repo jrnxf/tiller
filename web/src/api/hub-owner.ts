@@ -14,3 +14,15 @@ export function ownerOfState(state: unknown): ThreadOwner | null {
   )
   return parsed.success ? parsed.data : null
 }
+
+/**
+ * True for a thread that its Mac did not make yet (thread protocol 5.28): the
+ * hub says that it holds no entry of it. A runner leaves the field out.
+ */
+export function waitsForItsMac(state: unknown): boolean {
+  return (
+    typeof state === "object" &&
+    state !== null &&
+    (state as { copy?: unknown }).copy === null
+  )
+}

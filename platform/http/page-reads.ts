@@ -17,12 +17,13 @@ import { uuidPattern } from "./request"
 import type { Db } from "../db/pool"
 
 /**
- * The reads of another part for the page at these segments of its path, with
- * the reads that it adds to the shell. Null for a page with no shell, which
+ * The reads of another part for the page at these segments of its path and
+ * this query, with the reads that it adds to the shell. Null for a page with no shell, which
  * then names no read.
  */
 export type PageReader = (
   segments: readonly string[],
+  search: string,
 ) => Promise<string[] | null>
 
 export type PageReadDeps = {
@@ -154,19 +155,38 @@ export async function pageReads(
   }
   const dialog = settingsReadsOf(search)
   const [more, named] = await Promise.all([
-    deps.more?.(segments) ?? [],
+    deps.more?.(segments, search) ?? [],
     namesARepository(deps.db),
   ])
   if (more === null) return []
   return [
     ...new Set([
       ...automationReads(first, second, rest.length),
+      ...newThreadReads(segments, search),
       ...dialog,
       ...more,
       ...shellReads,
       ...(named ? [marksRead] : []),
     ]),
   ]
+}
+
+/** True for the new thread page: / and /threads/new (the phone). */
+export const isNewThreadPage = (segments: readonly string[]): boolean =>
+  segments.length === 0 || segments.join("/") === "threads/new"
+
+/** The agent that the URL of the new thread page names, or null. */
+export const agentOf = (search: string): string | null =>
+  new URLSearchParams(search).get("agent") || null
+
+// The new thread page starts a thread on a paired Mac: the runners
+// (useHubFacts of web/src/api/new-thread-facts.ts). What the Mac can take is
+// no read here: the page picks the Mac from the thread list. With an agent in
+// the URL, the page is the form of the agents in code (./engine-page-reads.ts).
+function newThreadReads(segments: readonly string[], search: string): string[] {
+  return isNewThreadPage(segments) && agentOf(search) === null
+    ? ["/v1/runners"]
+    : []
 }
 
 function automationReads(

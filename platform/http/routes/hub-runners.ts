@@ -10,6 +10,8 @@
 //   removed, or that paired again, answers 409: the copy of a paired runner
 //   follows its log, and a delete would only drop what the next line sends
 //   again.
+// - `GET /v1/runners/:id/new-thread`: what a new thread on the runner can
+//   take (protocol spec 5.28), which only the runner knows.
 //
 // The guard lets only a device credential reach these paths: they have no
 // runner mark.
@@ -31,7 +33,7 @@ const noStore = { "cache-control": "no-store" }
 
 export function hubRunnerRoutes(deps: {
   db: Db
-  line: Pick<LineServer, "bus" | "isOpen" | "versions">
+  line: Pick<LineServer, "askNewThread" | "bus" | "isOpen" | "versions">
 }): Route[] {
   const { db, line } = deps
   return [
@@ -59,6 +61,14 @@ export function hubRunnerRoutes(deps: {
         const body: HubRunnerList = { runners, version: line.versions.max }
         return json(body, { headers: noStore })
       },
+    },
+    {
+      method: "GET",
+      path: "/v1/runners/:id/new-thread",
+      handler: async (context) =>
+        json(await line.askNewThread(context.params.id ?? ""), {
+          headers: noStore,
+        }),
     },
     {
       // The id is the runner id, which is text, so no uuid check: the query

@@ -52,6 +52,7 @@ import {
   type MailboxCommand,
   type Refusal,
 } from "@jrnxf/tiller/chat/protocol"
+import { useNavigate } from "@tanstack/react-router"
 import { ChevronDownIcon, ShieldIcon } from "lucide-react"
 import * as React from "react"
 
@@ -67,6 +68,7 @@ import {
   PlanLimitLine,
   useDraftFiles,
 } from "./draft-files"
+import { newThreadDraft } from "./new-thread-draft"
 import { NoticeRow, QueueSender, useSummaries } from "./notice-row"
 import {
   forgetSent,
@@ -82,6 +84,7 @@ import { DeliveryLine, type DeliveryAction } from "./thread-lines"
 import { PlusSheet, plusSheetHasRows } from "./thread-phone"
 import { ThreadMessage } from "./thread-reference"
 import { useThreadView } from "./thread-view"
+import { ownerOfState } from "@/api/hub-owner"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import { ProtocolError, type ProtocolClient } from "@/api/protocol-client"
@@ -99,6 +102,7 @@ import {
   GitCommandApproval,
   useGitCommandReview,
 } from "@/components/git-command-approval"
+import { newThreadTo } from "@/components/nav"
 import { NoteTray, useDraftNotes } from "@/components/notes/note-tray"
 import { Button } from "@/components/ui/button"
 import {
@@ -186,6 +190,7 @@ export function ThreadComposer({
   // The phone moves the mode and the model to the sheet of the plus button
   // (spec 5.12).
   const phone = useIsPhone()
+  const navigate = useNavigate()
   // An option change that waits for a new process (issue 13, item 7): the
   // live query and its tasks run on until the next message.
   const waits = pendingLine(pending)
@@ -749,6 +754,30 @@ export function ThreadComposer({
     field.current?.focus()
   }
 
+  /**
+   * The owner took the first message back before a Mac made the thread, so
+   * no thread is left. Its text goes back to the new thread page, which
+   * opens on the same Mac and folder.
+   */
+  function leaveUnmade(text: string) {
+    if (newThreadDraft.read().trim() === "") newThreadDraft.write(text)
+    const runner = ownerOfState(state)?.runner
+    const create = heldCreate?.command
+    const folder =
+      create?.type === "thread.create" ? create.place.folder : undefined
+    void navigate({
+      to: newThreadTo(phone),
+      replace: true,
+      state:
+        runner === undefined || folder === undefined
+          ? {}
+          : { startsIn: { runner, folder } },
+    })
+  }
+
+  /** The `thread.create` of this thread, while the mailbox holds it. */
+  const heldCreate = mailbox.find((m) => m.command.type === "thread.create")
+
   /** The message leaves, and its text comes back to the field. */
   function putBack(message: Outgoing) {
     const { draft } = message.command
@@ -778,7 +807,9 @@ export function ThreadComposer({
     try {
       await client.takeBack(threadId, command)
       forgetSent(threadId, command)
-      putBack(message)
+      if (heldCreate?.command.id === command) {
+        leaveUnmade(message.command.draft.text)
+      } else putBack(message)
     } catch (failure) {
       if (
         failure instanceof ProtocolError &&
@@ -806,11 +837,12 @@ export function ThreadComposer({
    * next frame drops it. The device that wrote it shows it as taken back,
    * with its text to send again or to edit (`TAKEN_BACK`).
    */
-  async function takeBackOther(command: string) {
+  async function takeBackOther({ command, draft }: WaitingMessage) {
     holdTakeBack(command)
     setError(null)
     try {
       await client.takeBack(threadId, command)
+      if (heldCreate?.command.id === command) leaveUnmade(draft.text)
     } catch (failure) {
       // Sent or taken in the meantime: the next frame shows where it is.
       if (!(
@@ -957,7 +989,7 @@ export function ThreadComposer({
             takeBack={{
               label: "Take back",
               pending: takingBack.has(waiting.command),
-              run: () => void takeBackOther(waiting.command),
+              run: () => void takeBackOther(waiting),
             }}
           />
         ))}

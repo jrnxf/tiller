@@ -272,25 +272,36 @@ export function RepositoryChip({
   )
 }
 
-const PLACES: Record<RunsOn, { label: string; icon: React.ReactNode }> = {
-  mac: { label: "This Mac", icon: <LaptopIcon aria-hidden /> },
-  host: { label: "Host", icon: <ServerIcon aria-hidden /> },
+/** A place that the chip offers. */
+export type PlaceChoice = {
+  value: string
+  label: string
+  icon: React.ReactNode
+  /** A quiet word after the label, as "Offline". */
+  note?: string
+}
+
+export const RUNS_ON: Record<RunsOn, PlaceChoice> = {
+  mac: { value: "mac", label: "This Mac", icon: <LaptopIcon aria-hidden /> },
+  host: { value: "host", label: "Host", icon: <ServerIcon aria-hidden /> },
 }
 
 /**
  * The place chip: the runner that will own the thread. "Host" shows only
- * when a host runner speaks the protocol (decision 0014, item 4).
+ * when a host runner speaks the protocol (decision 0014, item 4). In a
+ * browser, the choices are the Macs of the hub. With none, no chip shows.
  */
 export function PlaceChip({
   value,
   choices,
   onPick,
 }: {
-  value: RunsOn
-  choices: readonly RunsOn[]
-  onPick: (value: RunsOn) => void
+  value: string | null
+  choices: readonly PlaceChoice[]
+  onPick: (value: string) => void
 }) {
-  const place = PLACES[value]
+  const place = choices.find((choice) => choice.value === value)
+  if (place === undefined) return null
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -312,12 +323,19 @@ export function PlaceChip({
           <DropdownMenuLabel>Runs on</DropdownMenuLabel>
           <DropdownMenuRadioGroup
             value={value}
-            onValueChange={(next: RunsOn) => onPick(next)}
+            onValueChange={(next: string) => onPick(next)}
           >
             {choices.map((choice) => (
-              <DropdownMenuRadioItem key={choice} value={choice} closeOnClick>
-                {PLACES[choice].icon}
-                {PLACES[choice].label}
+              <DropdownMenuRadioItem
+                key={choice.value}
+                value={choice.value}
+                closeOnClick
+              >
+                {choice.icon}
+                <span className="truncate">{choice.label}</span>
+                {choice.note !== undefined && (
+                  <span className="text-muted-foreground">{choice.note}</span>
+                )}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
