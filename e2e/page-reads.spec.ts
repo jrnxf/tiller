@@ -92,10 +92,9 @@ test("a cold load of each page reads only what its Link header names", async ({
 
 // An API read: the host API, or a path of the hub such as the devices.
 // The event streams stay open and are no data of the first paint. The list
-// of the hub, one thread of it, and what a new thread on a Mac can take, are
-// no reads here:
-// they need `Protocol-Version`, which a preload cannot send
-// (platform/http/page-reads.ts).
+// of the hub and one thread of it are no reads here: they need
+// `Protocol-Version`, which a preload cannot send. What a new thread on a Mac
+// can take is none too: the page picks the Mac (platform/http/page-reads.ts).
 function isRead(url: URL, method: string): boolean {
   return (
     method === "GET" &&

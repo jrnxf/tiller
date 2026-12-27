@@ -777,8 +777,8 @@ Reversible: two new paths and one optional field. The new thread page has no `se
 
 Reversible: two new paths, two new frames and one feature name. A phone or a browser on the hub starts a thread on a Mac with the same `thread.create` as the app on that Mac.
 
-- `GET /v1/runners/:id/new-thread` answers `{ facts: { providers, repositories } }`: the lists of `GET /v1/providers` and `GET /v1/repositories` of the runner, with the trust marks. An ACP agent comes without its command, and a setup script without its steps. An unknown or removed runner answers 404.
-- The hub stores none of it. It sends `new.ask` down the line, only to a runner that names the feature `thread.new` in its `hello`, and waits 10s at most. With no line, an older runner, or an answer over 1 MB, `facts` is null.
+- `GET /v1/runners/:id/new-thread` answers `{ facts: { providers, repositories } }`: the lists of `GET /v1/providers` and `GET /v1/repositories` of the runner, with the trust marks. An ACP agent comes without its command, and a setup script without its steps.
+- The hub stores none of it. It sends `new.ask` down the line, only to a runner that names the feature `thread.new` in its `hello`, and waits 10s at most. With no line, an unknown or older runner, or an answer over 1 MB, `facts` is null.
 - With `facts` null, the app offers the folders and the providers of the threads that the hub holds for the runner, as the form of an automation does. The runner checks the folder again when the command comes.
 - No path of the hub sets a trust mark (runner rule 9). A folder that the owner does not trust shows "Trust it on the Mac first", and send is off.
 - A `thread.create` that waits in the mailbox has no copy yet. The hub serves the thread from the command: `GET /v1/threads/:thread` gives its summary, and `GET /v1/threads/:thread/events` gives its state, with the command in `mailbox` and no entry. When the copy comes, the same stream goes on with `reset` and the entries. When the owner takes the command back, the stream ends after 10s.

@@ -229,8 +229,8 @@ async function readsOf(
   if (extra > 0) return []
   // The new thread page, at / and at /threads/new (the phone), starts a
   // thread on a paired Mac: the runners (useHubFacts of
-  // web/src/api/new-thread-facts.ts). What the Mac can take needs
-  // `Protocol-Version`, which a preload cannot send. With an agent in the
+  // web/src/api/new-thread-facts.ts). What the Mac can take is no read here:
+  // the page picks the Mac from the thread list. With an agent in the
   // URL the page is the form of the agents in code: the schedule and the
   // newest runs of each agent of a chip (chipAgents of
   // web/src/api/new-thread-view.ts), an agent that can start by hand with no
