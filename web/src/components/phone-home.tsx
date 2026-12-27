@@ -1,11 +1,12 @@
 // The phone home list (thread screens spec 5.12, issue 09): the header row
-// "Threads" with search and more, the usage line, then "Needs you",
+// "Threads" with search and more, the Automations row, the usage line, then "Needs you",
 // "Working" and "Recent", and the bottom bar with Settings and compose. It
 // reads the shared thread list, and passes the ids of its cards in view to
 // it, so a card that scrolls into view gets its tail stream and answers in
 // place. The phone has a push stack: each screen above this one has a back
 // button (`thread-phone.tsx`, `page.tsx`).
 import {
+  isQuiet,
   phoneCardActions,
   phoneCardKind,
   phoneGroupsOf,
@@ -23,6 +24,7 @@ import {
 } from "@jrnxf/tiller/chat/client"
 import { Link, useNavigate } from "@tanstack/react-router"
 import {
+  ChevronRightIcon,
   CircleHelpIcon,
   CircleXIcon,
   ClockIcon,
@@ -40,7 +42,9 @@ import * as React from "react"
 import { useUsage } from "@/api/queries"
 import { planWindow, resetLabel, wholePercent } from "@/api/usage-view"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
+import { AutomationMark } from "@/components/automation-mark"
 import { OwnerButtons, useRowCommands } from "@/components/full-list"
+import { screens } from "@/components/nav"
 import { SidebarSheetContext } from "@/components/page"
 import { PlaceLabel } from "@/components/place-chip"
 import { RepoMark } from "@/components/repo-mark"
@@ -197,6 +201,7 @@ function NeedCard({
         data-slot="phone-card-title"
         className="line-clamp-2 text-base/5 font-medium outline-none focus-visible:underline"
       >
+        <AutomationMark thread={thread} phone />
         {text}
       </Link>
       <div className="mt-1.5 flex flex-col items-start gap-1.5 [&_[data-slot=owner-actions]]:flex-wrap [&_[data-slot=owner-actions]>button]:h-8 [&_[data-slot=owner-actions]>button]:px-3 [&_[data-slot=owner-actions]>button]:text-sm">
@@ -332,9 +337,14 @@ function PhoneRow({
       <span
         className={cn(
           "truncate text-base/5.5",
-          soft ? "text-soft-foreground" : "text-foreground",
+          isQuiet(summary)
+            ? "text-muted-foreground"
+            : soft
+              ? "text-soft-foreground"
+              : "text-foreground",
         )}
       >
+        <AutomationMark thread={thread} phone />
         {titleOf(summary)}
       </span>
       <WorkOwnerLine thread={thread} snapshot={snapshot} now={now} />
@@ -451,6 +461,26 @@ function PhoneQuota() {
   )
 }
 
+/** The way to the Automations page, on top of the list (automations 5.15). */
+function AutomationsRow() {
+  const { id, to, label, icon: Icon } = screens.automations
+  return (
+    <Link
+      to={to}
+      data-slot="phone-automations"
+      data-command={id}
+      className="mt-1 mb-1.5 flex h-12 shrink-0 items-center gap-2.5 rounded-xl border bg-card px-3 text-base font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:bg-muted"
+    >
+      <Icon aria-hidden className="size-4.5 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <ChevronRightIcon
+        aria-hidden
+        className="size-4 shrink-0 text-muted-foreground"
+      />
+    </Link>
+  )
+}
+
 /** A card and rows in the shape of the list, while it loads. */
 function ListSkeleton() {
   return (
@@ -490,6 +520,7 @@ export function PhoneHomeSkeleton() {
     <div className="relative flex h-full min-h-0 flex-col">
       <HomeHeader />
       <div className="min-h-0 flex-1 overflow-hidden px-4">
+        <AutomationsRow />
         <ListSkeleton />
       </div>
       <BottomBar live={false} />
@@ -522,6 +553,7 @@ export function PhoneHome() {
         data-slot="phone-home-list"
         className="flex min-h-0 flex-1 [scrollbar-width:none] flex-col overflow-y-auto px-4 pb-24"
       >
+        <AutomationsRow />
         <UsageLine />
         {!snapshot.loaded ? (
           <ListSkeleton />

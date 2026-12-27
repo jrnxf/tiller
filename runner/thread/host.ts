@@ -67,7 +67,9 @@ import {
   isAutomationFrom,
   isDeviceFrom,
   lastTurnFailed,
-  movesThread,
+  foldPlace,
+  EMPTY_PLACE_FOLD,
+  type PlaceFold,
   notesProblem,
   questionItemsSchema,
   raiseSeen,
@@ -549,8 +551,10 @@ export type ThreadFacts = {
   parent?: string
   /** The `at` of the first entry, or null for a log with no entry. */
   firstAt: number | null
-  /** The `at` of the last entry, or null for a log with no entry. */
-  lastAt: number | null
+  /** The automation that sent the first message. */
+  startedBy?: { id: string; name: string }
+  /** The place in the list, for `placeOf`. */
+  listPlace: PlaceFold
   /** The last `seq` of the log, or 0. */
   seq: number
   /** The last `seq` that is not the line of a reminder, or 0. */
@@ -669,8 +673,10 @@ type Facts = {
   firstLine?: string
   archived: boolean
   parent?: string
+  /** The automation that sent the first message. Null: another sender. */
+  origin?: AutomationFrom | null
   firstAt: number | null
-  lastAt: number | null
+  listPlace: PlaceFold
   seq: number
   workSeq: number
   /** The seen mark that the store holds. */
@@ -756,7 +762,7 @@ function emptyFacts(): Facts {
     place: {},
     archived: false,
     firstAt: null,
-    lastAt: null,
+    listPlace: EMPTY_PLACE_FOLD,
     seq: 0,
     workSeq: 0,
     seenSeq: 0,
@@ -810,6 +816,16 @@ function keepAsked(
   }
 }
 
+/**
+ * The sender of a retry. The owner asks for it, so the owner hears how it
+ * ends: the run may not be quiet any more (automations spec 5.7).
+ */
+function retriedFrom(from: MessageFrom): MessageFrom {
+  if (!isAutomationFrom(from)) return from
+  const { quiet: _quiet, ...rest } = from
+  return rest
+}
+
 /** The automation of a message, or null for each other sender. */
 function automationOf(from: MessageFrom | undefined): AutomationFrom | null {
   return from !== undefined && isAutomationFrom(from) ? from : null
@@ -828,8 +844,8 @@ function observe(facts: Facts, entry: Entry, thread: string) {
   summaryFacts(facts.summary, entry)
   facts.firstAt ??= entry.at
   // The runner's own facts keep an idle thread in its place in the sidebar
-  // and keep its age (`movesThread`).
-  if (movesThread(entry.event)) facts.lastAt = entry.at
+  // and keep its age, and so does a quiet run.
+  facts.listPlace = foldPlace(facts.listPlace, facts.summary.quiet, entry)
   facts.seq = entry.seq
   if (entry.event.type !== "reminder") facts.workSeq = entry.seq
   switch (event.type) {
@@ -888,6 +904,7 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       return
     case "user.message":
       facts.firstLine ??= firstLine(event.text)
+      if (facts.origin === undefined) facts.origin = automationOf(event.from)
       facts.lastMessage = {
         id: event.draftId ?? crypto.randomUUID(),
         text: event.text,
@@ -3604,7 +3621,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           draft: { ...message, id: crypto.randomUUID() },
           how: "auto",
           ...facts.lastSetup,
-          ...(facts.lastFrom === undefined ? {} : { from: facts.lastFrom }),
+          ...(facts.lastFrom === undefined
+            ? {}
+            : { from: retriedFrom(facts.lastFrom) }),
         })
       }
       case "approval.answer": {
@@ -4386,7 +4405,15 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       model: facts.settings.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
       firstAt: facts.firstAt,
-      lastAt: facts.lastAt,
+      ...(facts.origin == null
+        ? {}
+        : {
+            startedBy: {
+              id: facts.origin.automation,
+              name: facts.origin.name,
+            },
+          }),
+      listPlace: facts.listPlace,
       seq: facts.seq,
       workSeq: facts.workSeq,
       seenSeq: facts.seenSeq,

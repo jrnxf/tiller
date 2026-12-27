@@ -216,7 +216,7 @@ allowedTools: ["mcp__thread__*", "mcp__pr__*"],
 | `thread.wait` | `threads` (1 to 6 ids), `timeoutSec` (default 600, at most 3600) | Waits until each thread is not `running`, or the time ends | For each thread: its state, the id of its last ended turn, and the final answer of that turn, cut to 4,000 characters |
 | `thread.read` | `thread`, `turns` (default 3, at most 20), `before` (optional cursor), `steps` (default false) | Reads a thread of this runner (section 5.10) | The title, the state, the place, the parent, and the turns |
 | `thread.stop` | `thread` | Cancels the turn of a child or a grandchild of the caller | The command receipt |
-| `thread.list` | `scope`: `children` (default) or `all` | Lists threads of this runner | Summaries: id, title, state, parent, last time |
+| `thread.list` | `scope`: `children` (default) or `all` | Lists threads of this runner | Summaries: id, title, state, parent, last time, and the folder that the thread works in. Also the id of the caller, and the scope, so an empty list of children does not read as "no threads" |
 | `pr.open` | `title`, `body`, `draft` (default false), `base` (optional) | Pushes the branch of the place with `git push` and the git credentials of the owner, opens a pull request with `gh pr create`, and links it | The number, the link and the state |
 | `pr.link` | `number` or `url` | Links a pull request that exists | The same as `pr.read` |
 | `pr.read` | `number` (optional: the last linked one) | Reads the pull request live from GitHub | The state, the draft mark, the merge state, the review state, each check with its state, and the link |

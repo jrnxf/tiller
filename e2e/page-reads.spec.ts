@@ -66,6 +66,7 @@ test("a cold load of each page reads only what its Link header names", async ({
     "/?settings=repositories",
     "/?settings=repositories/acme/web",
     "/?settings=usage",
+    "/?settings=automations",
     "/agents?settings=notifications",
     ...Object.keys(moved),
   ]

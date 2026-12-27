@@ -4201,6 +4201,8 @@ describe("the summary facts", () => {
       expect(lastAt).toBe(
         log.findLast((entry) => entry.event.type !== "restart.failed")?.at,
       )
+      // It ends a snooze, as each new failure does.
+      expect(row(h)?.newsSeq).toBe(log.at(-1)?.seq)
       return log.filter((entry) => entry.event.type === "restart.failed")
     }
     const first = await failedStart()

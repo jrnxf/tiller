@@ -4,6 +4,7 @@
 // of the hub writes the history with it, so the three never disagree.
 
 import { isAutomationFrom } from "./session"
+import { movesThread } from "./thread"
 
 import type { ResultEvent, RunStartEvent } from "./events"
 import type { AutomationQuietEvent } from "./schema"
@@ -68,6 +69,7 @@ function step(run: QuietRun, event: Entry["event"]): QuietRun {
     // An ask with an answer counts too: the owner was in the run.
     case "approval":
     case "question":
+    case "secret.request":
     case "run.cancel":
     // A message into the turn that runs.
     case "steer":
@@ -118,6 +120,83 @@ export function foldQuiet(fold: QuietFold, entry: Entry): QuietFold {
 /** Why the last turn had nothing to report, or null when it was not quiet. */
 export function quietReason({ run }: QuietFold): string | null {
   return run !== null && run.ended && !run.loud ? run.reason : null
+}
+
+/**
+ * Whether an entry moves its thread up the list (`lastAt`), with the fold
+ * after it. A run that may be quiet leaves the thread in its place until it
+ * has news: an ask, a message of the owner, a failure, or an end with no call
+ * of `quiet`. So a row does not go up at the start of a run and down again
+ * at its quiet end.
+ */
+function movesUp({ run }: QuietFold, { turn, event }: Entry): boolean {
+  if (!movesThread(event)) return false
+  if (run === null || turn !== run.turn || run.loud) return true
+  return run.ended && run.reason === null
+}
+
+/** A place in the list. */
+type Place = {
+  /** The `at` of the last entry that moved the thread, or null. */
+  at: number | null
+  /** The last `seq` of a turn that moved the thread, or of a failed restart. */
+  turnSeq: number
+  /** The `at` from before the archive, while no work came after it. */
+  before?: number | null
+}
+
+/** The place of a thread, with and without the entries of a quiet run. */
+export type PlaceFold = { news: Place; work: Place }
+
+export const EMPTY_PLACE_FOLD: PlaceFold = Object.freeze({
+  news: { at: null, turnSeq: 0 },
+  work: { at: null, turnSeq: 0 },
+})
+
+function placeAfter(place: Place, entry: Entry, moves: boolean): Place {
+  const { at, seq, turn, event } = entry
+  const { before, ...rest } = place
+  if (event.type === "thread.update") {
+    // An archive moves the thread, for the order of the Archived view. A
+    // thread that leaves the archive with no work in it gets its old place
+    // back. A rename or a second archive in between is no work.
+    if (event.archived === false) {
+      return before === undefined ? place : { ...rest, at: before }
+    }
+    if (!moves) return place
+    const kept =
+      before === undefined && event.archived === true ? place.at : before
+    return { ...rest, at, ...(kept === undefined ? {} : { before: kept }) }
+  }
+  if (!moves) return place
+  return { at, turnSeq: turn === undefined ? rest.turnSeq : seq }
+}
+
+/** The place after one more entry, with the quiet fold after it. */
+export function foldPlace(
+  { news, work }: PlaceFold,
+  quiet: QuietFold,
+  entry: Entry,
+): PlaceFold {
+  const next = placeAfter(work, entry, movesThread(entry.event))
+  return {
+    news: placeAfter(news, entry, movesUp(quiet, entry)),
+    // A failed restart has no turn and keeps the place, but it is a new
+    // failure while the thread is `failed`.
+    work:
+      entry.event.type === "restart.failed"
+        ? { ...next, turnSeq: entry.seq }
+        : next,
+  }
+}
+
+/**
+ * The `lastAt` and the `newsSeq` of a summary. A thread that fails is news,
+ * also when its host stopped in a run that could be quiet.
+ */
+export function placeOf({ news, work }: PlaceFold, state: string) {
+  const { at, turnSeq } = state === "failed" ? work : news
+  return { lastAt: at, newsSeq: turnSeq }
 }
 
 /**

@@ -10,6 +10,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
+import { realFolder } from "../repositories/path"
 import { defineTool, fail, ok, type ToolRunner } from "./tool"
 
 /** The longest text that `thread.read` gives, in characters. */
@@ -26,7 +27,7 @@ const notHere =
 export const threadList = defineTool({
   name: "list",
   description:
-    "Lists threads of this runner. scope children (the default) lists the child threads that you started. scope all lists every thread, archived ones too.",
+    "Lists threads of this runner, each with the folder that it works in. scope children (the default) lists the child threads that you started. scope all lists every thread, archived ones and you too.",
   input: z.object({
     scope: z.enum(["children", "all"]).default("children"),
   }),
@@ -42,8 +43,23 @@ export const threadList = defineTool({
         parent: one.parent ?? null,
         archived: one.archived,
         lastAt: one.lastAt,
+        // A run that cleans up worktrees must see which ones have a thread.
+        // The real path, because git names a worktree by that.
+        folder:
+          one.place.folder === undefined
+            ? null
+            : (realFolder(one.place.folder) ?? one.place.folder),
       }))
-    return ok({ threads })
+    return ok({
+      you: caller.thread,
+      scope,
+      // An empty list of children once read as "this runner has no threads",
+      // and a run then removed the worktree of one.
+      ...(scope === "children" && {
+        note: "These are only the threads that you started. Other threads exist: scope all lists them.",
+      }),
+      threads,
+    })
   },
 })
 

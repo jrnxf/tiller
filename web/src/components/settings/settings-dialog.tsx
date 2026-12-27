@@ -22,6 +22,7 @@ import {
   type PaneFrame,
   type PaneHeaderProps,
 } from "@/components/page"
+import { AutomationsSection } from "@/components/settings/automations-section"
 import { MachineDetail, RepositoryDetail } from "@/components/settings/details"
 import {
   parentOf,
@@ -89,18 +90,6 @@ function GroupsScreen({
         <Body />
       </WorkspaceColumn>
     </div>
-  )
-}
-
-/** The place for automations issue 19: the row, the id and an empty pane. */
-function AutomationsSection() {
-  return (
-    <p
-      data-slot="automations-section"
-      className="text-ui leading-5 text-muted-foreground"
-    >
-      The limits and the defaults of automations come here.
-    </p>
   )
 }
 

@@ -89,10 +89,18 @@ export function dueAfter(trigger: AutomationTrigger, now: Date): Date | null {
   return new Date(due.at)
 }
 
+/** How close the due times of a rule are, and how many a day has. */
+export type RulePace = {
+  /** The shortest time between two due times. Infinity with only one. */
+  gapMs: number
+  /** The most due times of one day. */
+  perDay: number
+}
+
 /**
- * Refuses a rule of a run that breaks a limit. It reads the due times of the
+ * The pace of a rule, or null when it has none. It reads the due times of the
  * 7 days before and after the next one, so a rule of one day a month shows
- * that day, and shows all of it when the save comes late on it.
+ * that day, and shows all of it when the read comes late on it.
  *
  * It compares the local times of the keys, not the instants. In a spring
  * change, two due times of an hourly rule can be 30m apart, and the rule is
@@ -100,15 +108,11 @@ export function dueAfter(trigger: AutomationTrigger, now: Date): Date | null {
  *
  * An event trigger has no gap to check (event triggers spec 5.8).
  */
-export function checkRunRule(
-  trigger: AutomationTrigger,
-  limits: AutomationLimits,
-  now: Date,
-): void {
-  if (trigger.kind === "event") return
+export function paceOf(trigger: AutomationTrigger, now: Date): RulePace | null {
+  if (trigger.kind === "event") return null
   const { rule } = trigger
   const [first] = nextDueTimes(trigger, now, 1)
-  if (rule.type !== "cron" || first === undefined) return
+  if (rule.type !== "cron" || first === undefined) return null
   const walls = [
     ...new Set(
       slotsInRange(
@@ -120,24 +124,35 @@ export function checkRunRule(
     ),
   ].toSorted((a, b) => a - b)
 
-  let gap = Infinity
-  let most = 0
+  let gapMs = Infinity
+  let perDay = 0
   const days = new Map<number, number>()
   for (const [index, wall] of walls.entries()) {
     const before = walls[index - 1]
-    if (before !== undefined) gap = Math.min(gap, wall - before)
+    if (before !== undefined) gapMs = Math.min(gapMs, wall - before)
     const day = Math.floor(wall / DAY)
     const count = (days.get(day) ?? 0) + 1
     days.set(day, count)
-    most = Math.max(most, count)
+    perDay = Math.max(perDay, count)
   }
+  return { gapMs, perDay }
+}
 
-  const tooClose = gap < limits.minGapMs
-  const tooMany = most > limits.runsPerDay
+/** Refuses a rule of a run that breaks a limit. */
+export function checkRunRule(
+  trigger: AutomationTrigger,
+  limits: AutomationLimits,
+  now: Date,
+): void {
+  const pace = paceOf(trigger, now)
+  if (pace === null) return
+  const { gapMs, perDay } = pace
+  const tooClose = gapMs < limits.minGapMs
+  const tooMany = perDay > limits.runsPerDay
   if (!tooClose && !tooMany) return
   const found = tooMany
-    ? `is ${most} runs a day`
-    : `has runs ${timeWords(gap)} apart`
+    ? `is ${perDay} runs a day`
+    : `has runs ${timeWords(gapMs)} apart`
   const limit = tooClose
     ? limits.minGapMs === HOUR
       ? "one run an hour"

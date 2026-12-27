@@ -3,7 +3,6 @@ import {
   effortOption,
   rankedModesOf,
   zoneWords,
-  type AutomationResult,
 } from "@jrnxf/tiller/chat/protocol"
 // The fields of the automation form, by group (automations spec 5.15). One
 // table serves both layouts: a wide form shows each control in its row, and a
@@ -20,8 +19,9 @@ import {
   type LostPlace,
   type RunnerOption,
 } from "@/api/automation-options"
+import { isOfSuggestion } from "@/api/automation-suggestions"
 import { startWords } from "@/api/automation-summary"
-import { gapWords } from "@/api/automation-view"
+import { gapWords, RESULTS } from "@/api/automation-view"
 import { RepoMark } from "@/components/repo-mark"
 import { ChoiceControl } from "@/components/settings-row"
 import { clashHints } from "@/components/thread/new-thread-chips"
@@ -402,28 +402,6 @@ function shortModel(
   return model === "" ? words.replace(/^the d/, "D") : words
 }
 
-const RESULTS: readonly {
-  value: AutomationResult
-  title: string
-  line: string
-}[] = [
-  {
-    value: "new_thread",
-    title: "A new thread each run",
-    line: "Each run starts its own thread, with no memory of the last run.",
-  },
-  {
-    value: "continue",
-    title: "One thread that continues",
-    line: "Each run adds a turn to the same thread and session. The agent remembers the last runs.",
-  },
-  {
-    value: "fresh_session",
-    title: "One thread, a fresh session each run",
-    line: "All runs post in one thread. Each run starts a new session and reads only the note.",
-  },
-]
-
 function ResultControl() {
   const { values, change } = useForm()
   return (
@@ -575,10 +553,12 @@ export const GROUPS: readonly GroupDef[] = [
       {
         field: "prompt",
         title: ({ values }) => (values.kind === "run" ? "Prompt" : "Text"),
-        hint: ({ mark }) =>
-          mark("prompt") === "sentence" || mark("prompt") === "guess"
-            ? "tiller wrote this from your sentence. Change it as you like."
-            : null,
+        hint: ({ mark, values }) =>
+          mark("prompt") !== "sentence" && mark("prompt") !== "guess"
+            ? null
+            : isOfSuggestion(values)
+              ? "This comes from the suggestion. Change it as you like."
+              : "tiller wrote this from your sentence. Change it as you like.",
         value: ({ values }) => values.prompt || "Not set",
         Control: PromptControl,
         wide: true,

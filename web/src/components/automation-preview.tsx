@@ -1,15 +1,18 @@
 // The preview of a sentence (automations spec 5.13): what the runner read,
-// before Enter creates it. The Automations page, the form and the palette
-// show it under their field, with the state of `useSentenceDraft`.
+// before Enter creates it. The Automations page shows it under its field, with
+// the state of `useSentenceDraft`. The palette shows the same data as one row
+// (`automations/palette-sentence.tsx`).
 //
 // The first draw loads the words of the schedules (cronstrue), so a screen
 // loads this file with its own chunk and not with the shell.
 import { BellIcon, CalendarClockIcon, CornerDownLeftIcon } from "lucide-react"
+import * as React from "react"
 
 import { EVENT_ICONS } from "@/components/automations/trigger-icon"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useIsCut } from "@/hooks/use-is-cut"
 import { cn } from "@/lib/utils"
 
 import type { AutomationDraftField } from "@jrnxf/tiller/chat/protocol"
@@ -23,21 +26,17 @@ const TOUCH = "max-md:h-11 pointer-coarse:h-11"
 export function AutomationPreview({
   field,
   onChange,
-  still = false,
   className,
 }: {
   field: Pick<SentenceField, "state" | "preview" | "submit">
   /** Opens the form at a field. Null: at its top. */
   onChange: (field: AutomationDraftField | null) => void
-  /** No motion, for the palette. */
-  still?: boolean
   className?: string
 }) {
   const { state, preview, submit } = field
   if (state.phase === "idle") return null
   const appear = cn(
-    !still &&
-      "animate-in duration-200 ease-out-strong fade-in-0 slide-in-from-bottom-1 motion-reduce:slide-in-from-bottom-0",
+    "animate-in duration-200 ease-out-strong fade-in-0 slide-in-from-bottom-1 motion-reduce:slide-in-from-bottom-0",
     className,
   )
   if (state.phase === "none") {
@@ -77,18 +76,13 @@ export function AutomationPreview({
         <p role="status" className="sr-only">
           {preview === null
             ? "Reading the sentence"
-            : `Read: ${preview.name ?? "no name"}. ${preview.summary ?? "No time or event was read."}`}
+            : `Read: ${preview.name ?? "no name"}. ${preview.summary ?? (preview.event === null ? "No time or event was read." : "No repository was read.")}`}
         </p>
         {preview === null || state.phase !== "shown" ? (
           <PreviewSkeleton />
         ) : (
           <CardContent>
-            <div
-              className={cn(
-                "flex flex-col gap-3",
-                !still && "animate-in duration-150 fade-in-0",
-              )}
-            >
+            <div className="flex animate-in flex-col gap-3 duration-150 fade-in-0">
               <Summary preview={preview} />
               <Notes notes={preview.notes} onChange={onChange} />
               {(state.error ?? preview.refusal) !== null && (
@@ -149,12 +143,12 @@ export function AutomationPreview({
 }
 
 function Summary({ preview }: { preview: DraftPreview }) {
-  const { kind, trigger } = preview
+  const { kind, event } = preview
   const Icon =
     kind === "reminder"
       ? BellIcon
-      : trigger?.kind === "event"
-        ? EVENT_ICONS[trigger.event]
+      : event !== null
+        ? EVENT_ICONS[event]
         : CalendarClockIcon
   return (
     <div className="flex gap-2.5">
@@ -173,9 +167,7 @@ function Summary({ preview }: { preview: DraftPreview }) {
             </p>
           )}
           {preview.prompt !== null && preview.prompt !== preview.name && (
-            <p className="line-clamp-3 text-ui leading-5 text-pretty wrap-break-word text-muted-foreground">
-              {preview.prompt}
-            </p>
+            <Prompt key={preview.prompt} text={preview.prompt} />
           )}
         </div>
         {preview.next.length > 0 && (
@@ -195,6 +187,45 @@ function Summary({ preview }: { preview: DraftPreview }) {
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * What the agent does. Three lines of it, and a toggle when there are more:
+ * the prompt of a suggestion can remove things, so the owner can read all of
+ * it before Enter.
+ */
+function Prompt({ text }: { text: string }) {
+  const id = React.useId()
+  const [open, setOpen] = React.useState(false)
+  const [ref, folds] = useIsCut<HTMLParagraphElement>(!open)
+  return (
+    <>
+      <p
+        ref={ref}
+        id={id}
+        className={cn(
+          "text-ui leading-5 wrap-break-word text-muted-foreground",
+          open ? "whitespace-pre-line" : "line-clamp-3 text-pretty",
+        )}
+      >
+        {text}
+      </p>
+      {(folds || open) && (
+        <Button
+          size="xs"
+          variant="link"
+          data-command="show-prompt"
+          aria-controls={id}
+          aria-expanded={open}
+          // The text starts at the edge of the prompt.
+          className={cn("-ml-2 self-start", TOUCH)}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Show less" : "Show all"}
+        </Button>
+      )}
+    </>
   )
 }
 

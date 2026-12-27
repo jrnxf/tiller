@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { chordKeyOf } from "./keys"
+import { chordKeyOf, matchesKey } from "./keys"
 
 const map = (letters: Record<string, string>) => ({
   get: (code: string) => letters[code],
@@ -23,5 +23,29 @@ describe("chordKeyOf", () => {
       getModifierState: (key: string) => key === "AltGraph",
     }
     expect(chordKeyOf(altGr, true, null)).toBeNull()
+  })
+})
+
+describe("matchesKey", () => {
+  // The bug: the key of Automations types a character in a text field.
+  test("⌘⌥S opens Automations, and ⌥S alone types its character", () => {
+    // A US Mac: ⌥S types "ß".
+    const press = (mod: boolean) => {
+      const event = {
+        key: "ß",
+        code: "KeyS",
+        altKey: true,
+        shiftKey: false,
+        metaKey: false,
+        ctrlKey: false,
+      }
+      // ⌘ on a Mac, Ctrl elsewhere.
+      return [
+        { ...event, metaKey: mod },
+        { ...event, ctrlKey: mod },
+      ].some((one) => matchesKey(one as KeyboardEvent, "automations"))
+    }
+    expect(press(true)).toBe(true)
+    expect(press(false)).toBe(false)
   })
 })

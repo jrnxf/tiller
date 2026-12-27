@@ -425,6 +425,12 @@ export const threadWorktreeSchema = z.looseObject({
 })
 export type ThreadWorktree = z.infer<typeof threadWorktreeSchema>
 
+/** The automation that started a thread, with its name at that time. */
+export const startedBySchema = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+})
+
 /**
  * One thread in the list of threads: `GET /v1/threads`, `GET
  * /v1/threads/events`, and the `index` frame of the line. A runner leaves
@@ -446,13 +452,21 @@ export const threadSummarySchema = z.looseObject({
   model: z.string(),
   /** The id of the parent thread, for a child thread. */
   parent: z.uuid().optional(),
+  /**
+   * The automation that started the thread (automations spec 5.15): the
+   * sender of its first message. A thread that the owner or another thread
+   * started leaves it out, and so does an older runner.
+   */
+  startedBy: startedBySchema.optional(),
   /** The active turn to name in `turn.cancel`. Absent when idle. */
   turn: z.string().optional(),
   /** The `at` of the first entry of the log, or null for a log with no entry. */
   firstAt: z.number().nullable(),
   /**
    * The `at` of the last entry of the log that counts as work of the thread
-   * (`movesThread`), or null for a log with no such entry.
+   * (`foldPlace`), or null for a log with no such entry. It is the place of
+   * the thread in the list. While the thread is `failed`, the entries of a
+   * quiet run count too (automations spec 5.7).
    */
   lastAt: z.number().nullable(),
   /** The last `seq` of the log, or 0 for a log with no entry. */
@@ -463,6 +477,13 @@ export const threadSummarySchema = z.looseObject({
    * failure that the owner saw is no new failure (spec 5.18).
    */
   workSeq: z.number().int().nonnegative().optional(),
+  /**
+   * The last `seq` of a turn that moved the thread (`foldPlace`), or 0. A
+   * rename or a quiet run leaves it, so it tells a snooze of news. While the
+   * thread is `failed`, a failed restart counts too. An older runner leaves
+   * it out.
+   */
+  newsSeq: z.number().int().nonnegative().optional(),
   archived: z.boolean(),
   /**
    * The pull requests of the thread, merged and closed ones too. A runner
@@ -561,10 +582,21 @@ export function matchesArchived(
  * end of the tasks by a new process are the runner's own facts, not work of
  * the thread: an idle thread keeps its place and its age. Claude Code sorts
  * its sessions by the last message, and the end of a background task does
- * not move one up.
+ * not move one up. A thread that leaves the archive goes back to its place
+ * (`foldPlace` keeps it): an automation takes its thread out before it knows
+ * of any news. A mode that the agent changes is part of its turn.
+ *
+ * The entries of a quiet run need `foldPlace`.
  */
-export function movesThread(event: { type: string; by?: unknown }): boolean {
+export function movesThread(event: {
+  type: string
+  by?: unknown
+  archived?: unknown
+}): boolean {
   if (event.type === "pr.link") return event.by !== "branch"
+  if (event.type === "thread.update") {
+    return event.archived !== false && event.by !== "agent"
+  }
   return (
     event.type !== "restart.failed" &&
     event.type !== "task.stopped" &&

@@ -9,15 +9,21 @@ import {
   checkEvent,
   deltaEventSchema,
   effortOption,
+  EMPTY_PLACE_FOLD,
+  EMPTY_QUIET_FOLD,
   firstLine,
-  movesThread,
+  foldPlace,
+  foldQuiet,
+  isAutomationFrom,
   needsYouOf,
+  placeOf,
   summaryFactsOf,
   threadStateSchema,
   threadSummarySchema,
   type DeltaEvent,
   type Entry,
   type KeptCommand,
+  type PlaceFold,
   type ThreadPlace,
   type ThreadStartEvent,
   type ThreadState,
@@ -160,6 +166,7 @@ type Facts = {
   provider: string
   model: string
   parent?: string
+  startedBy?: { id: string; name: string }
 }
 
 function factsOf(entries: readonly Entry[]): Facts | null {
@@ -185,7 +192,12 @@ function factsOf(entries: readonly Entry[]): Facts | null {
       if (update.archived !== undefined) facts.archived = update.archived
       if (update.model !== undefined) facts.model = update.model
     } else if (event.type === "user.message" && facts !== null) {
-      facts.firstLine ??= firstLine((event as UserMessageEvent).text)
+      const { text, from } = event as UserMessageEvent
+      // Only the first message says who started the thread.
+      if (facts.firstLine === undefined && from && isAutomationFrom(from)) {
+        facts.startedBy = { id: from.automation, name: from.name }
+      }
+      facts.firstLine ??= firstLine(text)
     }
   }
   return facts
@@ -201,6 +213,17 @@ function titleOf(facts: Facts): { title?: string } {
     return { title: facts.title }
   }
   return facts.firstLine ? { title: facts.firstLine } : {}
+}
+
+/** The place of the thread in the list, by the rule of the runner. */
+function listPlaceOf(entries: readonly Entry[]): PlaceFold {
+  let quiet = EMPTY_QUIET_FOLD
+  let place = EMPTY_PLACE_FOLD
+  for (const entry of entries) {
+    quiet = foldQuiet(quiet, entry)
+    place = foldPlace(place, quiet, entry)
+  }
+  return place
 }
 
 export type FakeStore = ReturnType<typeof makeFakeStore>
@@ -243,11 +266,10 @@ export function makeFakeStore(options: { runner: string }) {
       provider: facts.provider,
       model: facts.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
+      ...(facts.startedBy === undefined ? {} : { startedBy: facts.startedBy }),
       ...(turn === null ? {} : { turn }),
       firstAt: thread.entries[0]?.at ?? null,
-      lastAt:
-        thread.entries.findLast((entry) => movesThread(entry.event))?.at ??
-        null,
+      ...placeOf(listPlaceOf(thread.entries), state),
       seq: thread.entries.length,
       archived: facts.archived,
     })

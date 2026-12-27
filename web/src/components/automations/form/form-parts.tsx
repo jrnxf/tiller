@@ -10,11 +10,15 @@ import {
 import * as React from "react"
 
 import { useForm } from "./form-view"
+import {
+  isNamedBySuggestion,
+  isOfSuggestion,
+} from "@/api/automation-suggestions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 
-import type { FormField, Mark } from "@/api/automation-form"
+import type { FormField, FormValues, Mark } from "@/api/automation-form"
 
 /** 44px where a thumb presses it. */
 const TOUCH = "max-md:h-11 pointer-coarse:h-11"
@@ -101,11 +105,23 @@ const MARKS: Partial<Record<Mark, { icon: React.ReactNode; text: string }>> = {
   changed: { icon: <PencilIcon />, text: "Changed" },
 }
 
+/** A suggestion gives the kind, the name and the quiet run with its prompt. */
+const isFromSuggestion = (field: FormField, values: FormValues): boolean =>
+  field === "prompt"
+    ? isOfSuggestion(values)
+    : (field === "kind" || field === "name" || field === "quiet") &&
+      isNamedBySuggestion(values.name)
+
 /** Where the value of a field comes from, as a quiet mark. */
 export function FieldMark({ field }: { field: FormField }) {
-  const kind = useForm().mark(field)
-  const mark = MARKS[kind]
-  if (mark === undefined) return null
+  const { mark, values } = useForm()
+  const kind = mark(field)
+  const own = MARKS[kind]
+  if (own === undefined) return null
+  const { icon, text } =
+    kind === "sentence" && isFromSuggestion(field, values)
+      ? { ...own, text: "From the suggestion" }
+      : own
   return (
     <span
       data-mark={kind}
@@ -114,8 +130,8 @@ export function FieldMark({ field }: { field: FormField }) {
         kind === "guess" && "text-attn",
       )}
     >
-      {mark.icon}
-      {mark.text}
+      {icon}
+      {text}
     </span>
   )
 }

@@ -63,8 +63,8 @@ export type SentenceDraft = {
   use(options: SentenceOptions): void
   get(): SentenceState
   subscribe(listener: () => void): () => void
-  /** The text of the field changed. */
-  setText(text: string): void
+  /** The text of the field changed. `now`: read it with no pause. */
+  setText(text: string, now?: boolean): void
   /** Enter, or the primary button. */
   submit(): void
   /**
@@ -77,7 +77,9 @@ export type SentenceDraft = {
   stop(): void
 }
 
-const wordsIn = (text: string) => text.split(/\s+/).filter(Boolean).length
+/** The text has enough words for a read with no Enter. */
+export const isReadable = (text: string): boolean =>
+  text.split(/\s+/).filter(Boolean).length >= WORDS_MIN
 
 export function makeSentenceDraft(
   clock: { now: () => number } = { now: () => performance.now() },
@@ -184,16 +186,17 @@ export function makeSentenceDraft(
         listeners.delete(listener)
       }
     },
-    setText(next) {
+    setText(next, now = false) {
       if (next.trim() === text) return
       text = next.trim()
       stop()
-      if (wordsIn(text) < WORDS_MIN) {
+      if (!isReadable(text)) {
         if (state.phase !== "idle") set({ phase: "idle" })
         return
       }
       if (state.phase !== "reading") set({ phase: "reading" })
-      timer = setTimeout(() => void start(), PAUSE_MS)
+      if (now) void start()
+      else timer = setTimeout(() => void start(), PAUSE_MS)
     },
     submit() {
       if (text === "" || saving.has(text)) return

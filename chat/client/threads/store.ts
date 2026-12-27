@@ -22,6 +22,7 @@ import {
   freshMarks,
   readMarks,
   snoozeEndedBy,
+  snoozeOf,
   withSeen,
   withSnooze,
   writeMarks,
@@ -1193,8 +1194,8 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         changed()
         return
       }
-      const { seq } = found.list.summary
-      saveMarks((base) => withSnooze(base, thread, { until, seq }, now()))
+      const snooze = snoozeOf(found.list.summary, until)
+      saveMarks((base) => withSnooze(base, thread, snooze, now()))
     },
 
     async wake(thread) {

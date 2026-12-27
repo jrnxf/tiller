@@ -29,6 +29,7 @@ import { restrictToVerticalAxis } from "@dnd-kit/modifiers"
 import { getEventCoordinates } from "@dnd-kit/utilities"
 import {
   foldedAncestor,
+  isQuiet,
   modelLabel,
   capOrder,
   moveGroup,
@@ -66,6 +67,7 @@ import { flushSync } from "react-dom"
 
 import { useReportShown, useThreadListSnapshot } from "@/app/thread-list"
 import { AgentMark } from "@/components/agent-mark"
+import { AutomationMark } from "@/components/automation-mark"
 import {
   BandLead,
   bandsOpenMs,
@@ -78,6 +80,7 @@ import {
   useRowCommands,
   type FullList,
 } from "@/components/full-list"
+import { screens } from "@/components/nav"
 import { PlaceLabel } from "@/components/place-chip"
 import { profileMark, ProfileWaitRows } from "@/components/profile-wait-rows"
 import { PlaceMark } from "@/components/repo-mark"
@@ -485,10 +488,12 @@ const ThinRow = React.memo(function ThinRow({
               <KidsCount kids={kids} />
             </span>
           )}
+          <AutomationMark thread={thread} />
           <span
             data-slot="row-title"
             className={cn(
-              "truncate text-sm text-foreground",
+              "truncate text-sm",
+              isQuiet(summary) ? "text-muted-foreground" : "text-foreground",
               selected && "font-medium",
             )}
           >
@@ -1688,6 +1693,27 @@ export function ThinSidebar({
               </span>
             )}
           </button>
+          <Link
+            to={screens.automations.to}
+            data-slot="automations-row"
+            data-command={screens.automations.id}
+            aria-keyshortcuts={keyAria(keyRow("automations").chord)}
+            title={`Open Automations (${keyLabel(keyRow("automations").chord)})`}
+            onClick={onRowNavigate}
+            // One pixel under Needs you, as one block of two rows.
+            className={cn(
+              navRow,
+              "-mt-1.75 shrink-0 data-[status=active]:bg-sidebar-accent",
+            )}
+          >
+            <screens.automations.icon
+              aria-hidden
+              className="@max-[9rem]/sidebar:hidden"
+            />
+            <span className="min-w-0 truncate">
+              {screens.automations.label}
+            </span>
+          </Link>
           {snapshot.loaded && (
             <ProfileWaitRows
               waits={profileWaits}

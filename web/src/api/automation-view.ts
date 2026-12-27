@@ -22,6 +22,7 @@ import {
 
 import type {
   Automation,
+  AutomationResult,
   AutomationRun,
   AutomationSettings,
 } from "@jrnxf/tiller/chat/protocol"
@@ -104,6 +105,29 @@ export function nextChips(
     return { at, text: oneClock ? day : `${day}, ${clock}` }
   })
 }
+
+/** Each result place, for a pick. */
+export const RESULTS: readonly {
+  value: AutomationResult
+  title: string
+  line: string
+}[] = [
+  {
+    value: "new_thread",
+    title: "A new thread each run",
+    line: "Each run starts its own thread, with no memory of the last run.",
+  },
+  {
+    value: "continue",
+    title: "One thread that continues",
+    line: "Each run adds a turn to the same thread and session. The agent remembers the last runs.",
+  },
+  {
+    value: "fresh_session",
+    title: "One thread, a fresh session each run",
+    line: "All runs post in one thread. Each run starts a new session and reads only the note.",
+  },
+]
 
 // --- The limits and the note --------------------------------------------------
 

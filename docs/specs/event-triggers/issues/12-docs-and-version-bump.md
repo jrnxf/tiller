@@ -1,8 +1,8 @@
 # The docs, two suggestions and the version bump
 
-Status: built in PR 1099, but for item 5. Changed from the plan:
+Status: built in PR 1099, and item 5 with [automations issue 18](../../automations/issues/18-suggestions.md). Changed from the plan:
 
-- Item 5, the two suggestions, is open. It waits for automations issue 18, which has no suggestion file yet.
+- Item 5: "Tell me when main goes red" is a reminder, not a quiet automation. The event is the news, so no agent has to run. With no known repository, both suggestions ask for one and make nothing (automations spec 5.16).
 - The decision record is [0023](../../../decisions/0023-github-events-come-from-a-poll-of-the-runner.md).
 - The docs had no page about automations. The limits are in a new one, `docs/automations.md`. It covers only the GitHub events, and automations issue 20 adds the rest.
 - The docs name more limits that the build found: a read has at most 10 pages of what changed last, a failed check past the first 50 pull requests is not seen, a wrong branch name shows no state, a label of an issue form in the name of a stranger starts nothing, the time of the last read can be 5m old, and an older runner or open app cannot read the list until it updates. Spec section 5.16 has them too.

@@ -10,6 +10,8 @@ import {
   type Automation,
   type AutomationCreate,
   type AutomationPatch,
+  type AutomationSettings,
+  type AutomationSettingsPatch,
 } from "@jrnxf/tiller/chat/protocol"
 import {
   infiniteQueryOptions,
@@ -26,6 +28,13 @@ import { hubBase } from "./protocol-source"
 const PATH = "/v1/automations"
 
 const NO_HUB = "This Mac has no hub."
+/** Whether this app has a hub. A browser is always on one. */
+export const automationHubQuery = queryOptions({
+  queryKey: keys.automationHub,
+  queryFn: async () => (await hubBase()) !== null,
+  ...(shell === undefined && { initialData: true }),
+})
+
 /** What a screen says in a shell with no hub. */
 export const NEEDS_HUB =
   "Automations need a hub. The hub keeps the clock while this Mac sleeps."
@@ -180,5 +189,14 @@ export function putAutomation(client: QueryClient, automation: Automation) {
         ? [...list, automation]
         : list.map((held) => (held.id === automation.id ? automation : held))
     },
+  )
+}
+
+/** Changes the settings that the patch names, and gives all of them. */
+export async function patchAutomationSettings(
+  patch: AutomationSettingsPatch,
+): Promise<AutomationSettings> {
+  return automationSettingsSchema.parse(
+    await hub.patch(`${PATH}/settings`, patch),
   )
 }

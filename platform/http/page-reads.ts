@@ -78,6 +78,9 @@ const settingsSectionReads: Record<string, readonly string[]> = {
   // web/src/api/queries.ts) and the marks of the host.
   repositories: ["/api/repository-marks?images=1", marksRead],
   usage: ["/api/usage"],
+  // The limits and the defaults, the automations that break a limit, and the
+  // Mac of a new one.
+  automations: ["/v1/automations/settings", "/v1/automations", "/v1/runners"],
   // The Devices group: devicesQuery of web/src/api/access.ts.
   devices: ["/v1/devices"],
 }

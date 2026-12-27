@@ -1,6 +1,6 @@
 # Spec: automations
 
-Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view, the form and the Automations page are built.
+Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view, the form, the Automations page, the Automations section of Settings, the entry points, the automation icon with the quiet row and the suggestions are built.
 Date: 2026-12-26.
 
 This is a delta spec on [the thread protocol spec](../thread-protocol/spec.md), [the hub copy spec](../hub-copy/spec.md), [the runner spec](../runner/spec.md), [the tools for threads spec](../thread-tools/spec.md) and [the desktop shell spec](../desktop-shell/spec.md). It changes only what it names. Where it is silent, those specs hold.
@@ -80,7 +80,7 @@ Made on 2026-12-25 and 2026-12-26, in three review pages. Do not reopen them.
 9. Missed runs fold into one catch-up run. A run does not start while the last run of the same automation still works.
 10. The limits: at least 1h between runs, at most 24 runs a day for each automation, at most 20 active automations. The owner can change these defaults in Settings.
 11. Time triggers first. The trigger field takes an event trigger later with no change to the concept. Event text reaches the agent wrapped as untrusted data.
-12. Eleven suggestions ship first. A suggestion is data, not code.
+12. Eleven suggestions ship first. A suggestion is data, not code. The event triggers build added a twelfth (section 5.16).
 13. The screens, each from an approved mock:
     - The Automations page: a sentence field, then a grid of suggestions, then one list.
     - The form: "Say it, then check it". A sentence leads, then the summary with the next three runs, then each field.
@@ -195,7 +195,7 @@ The first message of a run is the prompt, then the note block (section 5.8), the
 
 A run that the service missed gets the same check at the next start of the service, and at the next fire of its automation.
 
-**A thread that is gone.** When the thread of an automation was deleted, the next run starts a new one. The same holds when the owner changed the Mac, the folder or the provider of the automation, because a thread cannot move to another one. When it is archived, the run still goes to it and removes the archive mark, because the owner asked for the result.
+**A thread that is gone.** When the thread of an automation was deleted, the next run starts a new one. The same holds when the owner changed the Mac, the folder or the provider of the automation, because a thread cannot move to another one. When it is archived, the run still goes to it and removes the archive mark, because the owner asked for the result. The thread goes back to its place in the list, not to the top. It stays out of the archive after a quiet run too.
 
 ### 5.5 The clock and the work
 
@@ -229,10 +229,12 @@ When the agent calls it, the runner writes an `automation.quiet` entry. At the e
 
 - The runner raises the seen mark of the thread to the end of the log. So the thread has no unread dot. It does so only when the owner saw all that came before the run. A mark covers each entry under it, so it would else hide the report of an earlier run.
 - The summary of the thread has `quiet: true` in its `lastResult`. The hub sends no "Done" push for the turn, and the Mac app shows no "Done" alert.
-- The thread list shows the word "Quiet" where the age sits, in the muted color.
+- The thread list shows the word "Quiet" where the age sits, in the muted color. The title is muted too.
+- The thread keeps its place in the list. A run that may be quiet moves its thread only at its first news: an ask, a message of the owner, a failure, or an end with no call of `quiet`. So the row does not go up at the start and down again at the end. `lastAt` of the summary holds this rule (`foldPlace` in `chat/protocol/quiet-run.ts`). While the thread is `failed`, the entries of the run count, also when its host stopped in the middle.
+- A snooze of the thread stays. The first news of a run ends it.
 - The history says `Quiet`, with the reason.
 
-A turn that failed, or that asks the owner, is never quiet, whatever the agent called. An ask that has an answer counts too. A turn that the owner stopped, or wrote in, is not quiet either.
+A turn that failed, or that asks the owner (an approval, a question or a secret), is never quiet, whatever the agent called. An ask that has an answer counts too. A turn that the owner stopped, or wrote in, is not quiet either. A retry comes from the owner, so the runner starts it with no `quiet` in its `from`, and it is never quiet.
 
 A turn that a restart cut and the next turn that goes on with it are one run, so a call in the first one counts. A turn that a background task starts after the run needs a call of its own.
 
@@ -287,6 +289,17 @@ When the owner answers, the run goes on, and its history line says how long it w
 | A reminder | A floor of 1m. No cap, and it does not count as active | |
 
 The service checks a rule at each save: it takes the due times of the 7 days before and after the next due time from the slot math and compares the smallest gap and the largest count for one day. So a rule of one day a month shows that whole day, at each time of the save. The gap is between the local times, so an hourly rule passes in the week of a daylight saving change, when two of its due times can be 30m apart. A rule that breaks a limit is refused with a message that gives the number, the reason and the way out: "Every 15 minutes is 96 runs a day. Your limit is one run an hour for each automation, so that runs do not use up your subscription."
+
+A lower limit changes no existing automation. Settings names each active one that it no longer fits, and what happens to it:
+
+| The setting | What happens |
+|---|---|
+| A longer time between runs | It keeps its times until its schedule changes |
+| Fewer runs a day | Its due times after the last allowed run of a day are skipped |
+| Fewer active automations | They all keep running. None can start or resume until fewer than the limit are active |
+| A narrower permission mode (section 5.9) | Its runs fail until it gets a narrower mode |
+
+An agent whose modes have no rank is not named for its mode. An automation on a GitHub event has no due times, so Settings does not name it for the runs a day. The line of that setting says that its events are skipped too.
 
 Four of eight comparable products use a floor of one hour. No data on the owner's own use exists, so each value is one setting.
 
@@ -388,13 +401,13 @@ Each screen follows its approved mock. The mocks are not in the repository. Each
 
 | Screen | The decided form |
 |---|---|
-| The Automations page | A sentence field on top ("Describe an automation or a reminder"). Under it the suggestions as a two by two grid with "See all 11". Then one list: a row has an icon, the name, the schedule in words, and the state on the right (the next time as `in 2d`, or Paused, or "Waits on you 2h"). A row that waits on the owner sorts first. A reminder row is lighter than an automation row. The count line reads "5 of 20 active" |
+| The Automations page | A sentence field on top ("Describe an automation or a reminder"). Under it the suggestions as a two by two grid with "See all 12", where the number is the count of the file. Then one list: a row has an icon, the name, the schedule in words, and the state on the right (the next time as `in 2d`, or Paused, or "Waits on you 2h"). A row that waits on the owner sorts first. A reminder row is lighter than an automation row. The count line reads "5 of 20 active" |
 | The empty state | The field and the suggestions carry the page. One line teaches the sentence in a thread |
 | The preview and the receipt on the page | Section 5.13. After Enter, the preview becomes the receipt of the new automation, and the list gets its row |
 | The form | "Say it, then check it": the sentence, then the summary with the next three times, then each field in the groups of a settings page. A field that the sentence set and a field that took a default carry different quiet marks |
 | The receipt in a thread | A head with the icon, the name and the state. Then one labelled line for each fact: When, Next (the heaviest line, with its zone, then the two later times), Result, Mode, Runs on. The actions on the right: Delete, Pause, Edit. A reminder gets a smaller card with two facts and "No model runs". A change strikes out the old value, and the earlier card folds to one line |
 | The detail view | Two columns. Left: the summary sentence with the next three times, the settings, the prompt and the note. Right: the run history. The head has Run now, Pause, Edit and a menu with Delete. When it waits on the owner, the view leads with the ask and a button that opens the thread |
-| The thread list | A thread that an automation started sits in the list like any thread, with the automation icon before its title. A quiet run shows "Quiet" in place of the age |
+| The thread list | A thread that an automation started sits in the list like any thread, with the automation icon before its title. A quiet run shows "Quiet" in place of the age. The summary names the automation in `startedBy` |
 | The entry points | A row "Automations" at the top of the sidebar, beside Needs you, with no count. The palette has "Automations" in "Go to", the commands "New automation" and "Pause all automations", and it reads a typed sentence into one row with what it understood. The key is ⌘⌥S |
 | Settings, Automations | A section of the settings dialog with the limits and the defaults of a new automation (section 5.10) |
 
@@ -411,15 +424,16 @@ The motion, from the design pass: a card or a preview appears with opacity and a
 
 ### 5.16 Suggestions
 
-A suggestion is one row of data in a JSON file with a schema: a name, a kind, a prompt, a trigger, a result place and the tools it needs. The file ships with the app. A suggestion fills the sentence field or the form. It makes nothing by itself.
+A suggestion is one row of data in a JSON file with a schema: a name, a kind, the task in the sentence, a prompt, a trigger, a result place and the tools it needs. The trigger is a time or a GitHub event. The file ships with the app (`web/src/api/automation-suggestions.json`). A suggestion fills the sentence field or the form. It makes nothing by itself.
 
-The first eleven:
+The twelve:
 
-| Name | Schedule | Kind |
+| Name | Starts | Kind |
 |---|---|---|
 | Get my pull requests merge-ready | Every 2 hours on weekdays | Automation |
 | Write my standup | Every weekday at 9:00 AM | Automation |
-| Tell me when main goes red | Every hour on weekdays | Automation, quiet |
+| Tell me when main goes red | When a check fails on the default branch | Reminder |
+| Review each new pull request | When a pull request opens | Automation |
 | Review my commits for bugs | Every weekday at 6:00 PM | Automation |
 | Sum up what my threads did today | Every weekday at 5:30 PM | Automation |
 | Update the dependencies | Mondays at 9:00 AM | Automation |
@@ -431,13 +445,30 @@ The first eleven:
 
 Each one uses only tools that a thread has today: the pull request tools, the thread tools, git and the shell of the folder.
 
+**The prompt is the one of the file.** The field holds a short sentence, and the prompt behind it holds the rules of the work. A model reads a sentence and writes a short task from it, so it would drop those rules. So:
+
+- The sentence of a suggestion with no change needs no model. The preview shows at once, also while the Mac is away.
+- When the owner changes the time or the repository, a model reads them. The kind, the name and the prompt stay those of the file. What the owner writes after the task goes to the end of the prompt, as "The owner adds: …". Words before the task that say more than a start, as in "Mondays, as a dry run, remove …", put the whole sentence there. So do other words for the task, when the model reads them as the task of the file. So a limit of the owner reaches the agent, although a model left it out. The text of the owner decides this, not the words of the model, which differ from read to read. With two tasks in one sentence, the rules of the one that removes things win.
+- When the owner changes the words of the task itself, it is a sentence of the owner like each other one, with no rule of the file. "List but do not remove the worktrees of merged branches" is such a sentence, although it holds the words of a suggestion. The words before the task decide that: a negation, "how to", "whether", "remind me", or a verb that takes the task, as in "write a script to". So is an event suggestion that the owner moves to a time.
+- The page, the palette and the form read a sentence through one call, so the same words give the same kind, name and prompt in each.
+- The palette row shows two lines of a prompt. When there are more, it says so, and that the form shows all of it.
+- The preview shows three lines of a prompt, and "Show all" opens the rest. So the owner can read all of it before Enter.
+
+**An event needs one repository.** An event suggestion takes the repository of the folder that the owner used last on that Mac, as each sentence with no repository does. When that folder has none, the preview says "No repository was read. Write it as owner/name.", nothing can be created, and "Fill in the fields" opens the form at the event. A guess would watch the wrong repository in silence.
+
+**"Tell me when main goes red" is a reminder.** The event is the news, so no agent has to work. The sentence reader and the thread tools read the same words as a reminder too (event triggers spec 5.15).
+
 **The worktree suggestion removes things, so its prompt holds these rules.** It works on the repository of its folder only.
 
-1. It removes a worktree only when all of these are true: its branch is merged into the default branch, or its pull request is merged. It has no changed file and no untracked file. It has no commit that the remote does not have. Its last `HEAD` reflog entry is more than 24h old.
-2. It removes with `git worktree remove` and no `--force`, so git refuses a worktree with changes. Then it runs `git worktree prune`. The branch stays.
-3. It never removes the worktree of a tiller thread. An archive of the thread does that, with a snapshot first (runner spec, section 5.12). A removal by hand takes no snapshot and leaves the thread with the refusal `worktree_gone`. It lists such a thread by name instead.
+1. It removes a worktree only when all of these are true: its branch is merged into the default branch, or its pull request is merged. It has no changed file and no untracked file. It has no commit that the remote does not have: the head commit of a merged pull request counts as there, because a squash merge deletes the branch. Its last `HEAD` reflog entry is more than 24h old. It has no ignored env or key file of its own (`.env*`, `.dev.vars*`, `secrets.*`, `*.pem`, `*.key`, `*.p12`, at any depth outside `node_modules`, `.venv` and `venv`), unless the main checkout has the same bytes at the same path. The run compares with `cmp -s` only and never reads or prints such a file. The report names the path. A git repository inside the worktree, in an ignored folder, keeps the worktree too: git would remove it with no word, and its files are not in the list.
+2. It removes with `git worktree remove` and no `--force`, so git refuses a worktree with changes. Then it runs `git worktree prune --expire 30.days.ago`. With no `--expire`, git would forget a worktree on a disk that is not mounted at that time. The branch stays.
+3. It never removes the worktree of a tiller thread. An archive of the thread does that, with a snapshot first (runner spec, section 5.12). A removal by hand takes no snapshot and leaves the thread with the refusal `worktree_gone`. It lists such a thread by name instead. The tool `thread.list` gives the folder of each thread for this check. The run is a thread too, so a list without it is the wrong one, and the run then removes nothing. The same holds with no answer. The run also keeps each worktree under `.tiller/worktrees`, whatever the list says: tiller made it.
 4. It never removes the main checkout or the worktree that it runs in.
 5. Its result lists each worktree that it removed, and each one that it kept with the reason. With nothing to remove and nothing new to report, the run is quiet.
+
+When `git fetch` fails, the run removes nothing. A locked worktree and one with no branch stay.
+
+One limit: each other ignored file, such as build output and dependencies, goes with the worktree, because git does not count it as a change.
 
 The age comes from the reflog, not from the time of the index file: `git status` writes the index of each worktree, so each one looks new.
 

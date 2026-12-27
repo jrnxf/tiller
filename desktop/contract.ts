@@ -380,6 +380,7 @@ export const MENU_COMMANDS = [
   "sidebar",
   "full-list",
   "needs-you",
+  "automations",
   "next-thread",
   "previous-thread",
   "back",

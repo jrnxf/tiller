@@ -78,6 +78,7 @@ describe("palette", () => {
     expect(routes).toEqual([
       "full-list",
       "needs-you",
+      "/automations",
       "/agents",
       "/board",
       "/",
@@ -90,6 +91,25 @@ describe("palette", () => {
       "/schedule",
       "/tickets",
     ])
+  })
+
+  // The bug: the owner looks for a thread and presses Enter, and tiller pauses
+  // each automation, or reads the title as a sentence with a model turn.
+  test("the words of a thread act on an automation", () => {
+    const first = (query: string, title: string) =>
+      paletteGroups({
+        query,
+        threads: [thread("a", title, "main")],
+        agents: [],
+        needsCount: 0,
+        actions: new Set(),
+        now: 2 * DAY,
+        hasAutomations: true,
+        automations: [],
+      })[0]?.items[0]?.kind
+    expect(first("pause", "Fix the pause button")).toBe("thread")
+    expect(first("every day at 9", "Send mail every day at 9")).toBe("thread")
+    expect(first("every day at 9", "Fix the login")).toBe("sentence")
   })
 
   // The bug: a word of a title finds its thread under the threads whose

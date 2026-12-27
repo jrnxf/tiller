@@ -2,13 +2,20 @@
 // two by two, whose last tile is a blank form. "See all" opens each one of
 // the list in the same place.
 import {
+  ArchiveIcon,
   BellIcon,
+  BookOpenIcon,
   CalendarClockIcon,
   ChevronRightIcon,
-  CircleAlertIcon,
   FileTextIcon,
+  FolderGitIcon,
+  GitCommitHorizontalIcon,
+  GitPullRequestArrowIcon,
   GitPullRequestIcon,
+  MessageSquareIcon,
+  PackageIcon,
   PlusIcon,
+  ScrollTextIcon,
   type LucideIcon,
 } from "lucide-react"
 import * as React from "react"
@@ -32,7 +39,14 @@ const SHOWN = 3
 const ICONS: Readonly<Record<string, LucideIcon>> = {
   "merge-ready": GitPullRequestIcon,
   standup: FileTextIcon,
-  "main-red": CircleAlertIcon,
+  "review-pull-requests": GitPullRequestArrowIcon,
+  "review-commits": GitCommitHorizontalIcon,
+  "sum-up": MessageSquareIcon,
+  dependencies: PackageIcon,
+  stale: ArchiveIcon,
+  docs: BookOpenIcon,
+  changelog: ScrollTextIcon,
+  worktrees: FolderGitIcon,
 }
 
 export function SuggestionGrid({
@@ -83,8 +97,8 @@ export function SuggestionGrid({
             name={suggestion.name}
             words={
               suggestion.kind === "reminder"
-                ? `Reminder · ${suggestion.when}`
-                : suggestion.when
+                ? `Reminder · ${suggestion.trigger.when}`
+                : suggestion.trigger.when
             }
             icon={
               suggestion.kind === "reminder"

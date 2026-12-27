@@ -9,6 +9,7 @@ import { repositoryLabel } from "@jrnxf/tiller/chat/client"
 import {
   automationCreateSchema,
   NO_EVENT_REPOSITORY_LINE,
+  withEventRepository,
   type AutomationCreate,
   type AutomationDraft,
   type AutomationDraftField,
@@ -16,6 +17,7 @@ import {
   type AutomationMaker,
   type AutomationResult,
   type AutomationTrigger,
+  type GitHubEventName,
   type ThreadPlace,
   type TimeTrigger,
 } from "@jrnxf/tiller/chat/protocol"
@@ -57,6 +59,8 @@ export type DraftPreview = {
   prompt: string | null
   /** What starts it, for its icon. Null while the sentence does not say. */
   trigger: AutomationTrigger | null
+  /** The event that starts it, also while its repository is not known. */
+  event: GitHubEventName | null
   /** When, and where. Null with no trigger. */
   summary: string | null
   /** The next three times, in the zone of the trigger. */
@@ -281,9 +285,12 @@ function notesOf(
   // A run in no repository is allowed, and never in silence.
   if (kind === "run" && fields.place === undefined) {
     const place = repositoryLabel(defaults.place)
-    // The words of an event name a repository, so one was read there.
+    // The words of an event name a repository, so one was read there. An event
+    // with none has its own line about it.
     const read =
-      fields.trigger?.kind === "event" ? "" : "No repository was read. "
+      fields.trigger?.kind === "event" || fields.event !== undefined
+        ? ""
+        : "No repository was read. "
     notes.push({
       key: "place",
       kind: "place",
@@ -297,11 +304,20 @@ function notesOf(
   return notes
 }
 
+/**
+ * The preview of a draft. An event with no repository takes the one of the
+ * place here and not in the read, so a place that comes later completes it.
+ */
 export function previewOf(
-  draft: AutomationDraft,
+  read: AutomationDraft,
   defaults: DraftDefaults,
   { now, limits }: { now: Date; limits: AutomationLimits | null },
 ): DraftPreview {
+  const answer = withEventRepository(
+    { state: "read", draft: read },
+    defaults.place?.repository,
+  )
+  const draft = answer.state === "read" ? answer.draft : read
   const { fields } = draft
   const { kind = "run", trigger } = fields
   const create = createOf(fields, defaults)
@@ -322,6 +338,12 @@ export function previewOf(
     name: fields.name ?? null,
     prompt: fields.prompt ?? null,
     trigger: trigger ?? null,
+    event:
+      trigger?.kind === "event"
+        ? trigger.event
+        : trigger === undefined
+          ? (fields.event?.event ?? null)
+          : null,
     summary: told === null ? null : `${told.words}${where}`,
     next:
       trigger?.kind !== "time" || told === null
