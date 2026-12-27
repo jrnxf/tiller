@@ -203,6 +203,15 @@ Classic: one column, the newest turn at the bottom. A thread opens scrolled to i
 
 Section 5.14 says how each other event of a turn shows, or why it does not.
 
+**The message rail.** A column of dashes at the left of the conversation, as in T3 Code: one dash for each turn with a message of the owner. It shows from two messages, and not on a phone or a touch screen.
+
+- The dashes of the turns in view are bright. In a long thread, neighbours share a dash.
+- A hover shows a card with the message and the first lines of the answer. A click puts the message at the top of the view. Two arrows over and under the rail go to the message before and after.
+- With focus on the rail, ↑, ↓, Home and End pick a message, Enter goes to it, and Esc closes the card.
+- The view loads only the last turns (thread protocol spec). The turns before them have dashes too. A hover or a click on one loads the pages up to it, and the card shows a skeleton until then.
+- No page of earlier turns loads while a smooth jump runs, because it would move the message away from the place that the browser scrolls to.
+- A chat with less than 46px at the left of its text has no room for the rail. The rail then shows only while the pointer or the focus is on the left edge of the chat. The owner picked this on 2026-12-27.
+
 ### 5.4 Approval and question cards
 
 A card shows at the end of the conversation while its turn waits. It answers in place: the owner does not open a dialog.

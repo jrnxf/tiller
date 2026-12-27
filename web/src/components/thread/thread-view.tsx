@@ -37,6 +37,7 @@ import {
 import * as React from "react"
 
 import { ThreadComposerSkeleton } from "./composer-frame"
+import { MessageRail, useSmoothJump } from "./message-rail"
 import { OpenInEditor } from "./open-in-editor"
 import { dropPrimedLog, primedLogOf } from "./thread-composer"
 import {
@@ -1423,6 +1424,7 @@ function Turns({
       window.removeEventListener("pointermove", onMove, true)
     }
   }, [restoring, restored])
+  const [jumping, setJumping] = useSmoothJump(viewport)
   // The place of each scroll, kept when the view closes: the element is out
   // of the page by then. It starts at the kept place, so a view that closes
   // before a scroll (the second mount of React dev) keeps it.
@@ -1490,7 +1492,7 @@ function Turns({
                 <EarlierTurnsSkeleton
                   earlier={earlier}
                   viewport={viewport}
-                  paused={restoring}
+                  paused={restoring || jumping}
                 />
               )
             }
@@ -1501,6 +1503,17 @@ function Turns({
               </ConversationItem>
             ))}
           </ConversationContent>
+          <MessageRail
+            turns={turns}
+            earlier={earlier}
+            paused={restoring || jumping}
+            viewport={viewport}
+            content={content}
+            onJump={(smooth) => {
+              restored()
+              setJumping(smooth)
+            }}
+          />
           {covered && (
             <div
               ref={cover}
