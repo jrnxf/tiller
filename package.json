@@ -1,6 +1,7 @@
 {
   "name": "@jrnxf/tiller",
   "version": "0.1.0-pre.36",
+  "private": true,
   "license": "MIT",
   "repository": {
     "type": "git",
