@@ -153,7 +153,7 @@ The service reads all settings from its environment, and nothing else. `.env.exa
 | `DATABASE_URL`, `PUBLIC_ORIGIN` | Required. See step 6 of the install |
 | `DATA_DIR` | The folder of the files of the threads. The default is `./data` |
 | `LISTEN_HOST`, `LISTEN_PORT` | The address of the service. The default is `127.0.0.1` and `3000` |
-| `TRUSTED_PEERS`, `RUNS_API_TOKEN` | See [The runs token and trusted peers](#the-runs-token-and-trusted-peers) |
+| `TRUSTED_PEERS` | See [Trusted peers](#trusted-peers) |
 | `SANDBOX_MIN_FREE_DISK_GB` | The free disk that an upload keeps. See [Files of the threads](#files-of-the-threads) |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | The pushes to the phone. Set all three or none |
 | The `CLOUDFLARE_*` keys, `RELAY_POLL_SECONDS` | Leave them empty. See [Webhooks](#webhooks) |
@@ -182,31 +182,15 @@ The sign-in is a second wall inside the network gate, not a reason to open the s
 - Keep `LISTEN_HOST` at its default, `127.0.0.1`. Then only a process on the host reaches the service.
 - Put an authenticating reverse proxy in front of it, or a network ACL that lets in only the devices of the owner.
 - Never expose the port of the service, or the proxy without its check, to the internet.
-- When a machine that you do not trust with the console must reach the port, set `TRUSTED_PEERS`.
+- When a machine that you do not trust with the console can reach the port, set `TRUSTED_PEERS`.
 
-### The runs token and trusted peers
+### Trusted peers
 
 A machine that reaches the port of the service can send the listen address of the service as its Host and its Origin. The sign-in stops it unless it holds a credential, and `TRUSTED_PEERS` stops a stolen device credential that comes from another address.
 
-- `TRUSTED_PEERS`: the IP addresses that may call every route, each with its proof, split by commas. Name the reverse proxy here when it runs on another machine. Loopback and `LISTEN_HOST` are always trusted. With no value, every address is trusted.
-- `RUNS_API_TOKEN`: the bearer token of `tiller reminders`. Make it with `openssl rand -hex 32`. It must have at least 32 characters. With none, no route takes a token.
+`TRUSTED_PEERS` holds the IP addresses that may call the service, split by commas. Each request still needs its credential. Name the reverse proxy here when it runs on another machine. Loopback and `LISTEN_HOST` are always trusted. With no value, every address is trusted.
 
-An address that is not on the list gets only these routes, and only with `Authorization: Bearer <RUNS_API_TOKEN>`. Every other route refuses the token from any address:
-
-- `GET` and `POST /api/reminders`, `PATCH` and `DELETE /api/reminders/:id`
-- `GET /api/machine`, the readings of the host
-- `GET /api/push/devices`, the count of the devices with notifications on
-
-The service reads the address from the connection, never from a header.
-
-`tiller reminders` needs the token on the host too, because loopback does not prove the owner. Run it with the env file of the service, so both read the same value:
-
-```
-cd /srv/tiller/tiller
-sudo -u tiller -H /usr/local/bin/bun --env-file=/srv/tiller/tiller.env ./node_modules/.bin/tiller reminders list
-```
-
-On another machine, put the token in a file that only its account can read, and name the file in `TILLER_RUNS_TOKEN_FILE`. Name the service in `TILLER_URL`. The value is then never on a command line.
+An address that is not on the list gets 403 from every route. The service reads the address from the connection, never from a header.
 
 ## Update
 
@@ -246,13 +230,15 @@ A release after `v0.1.0-pre.38` runs no agents in code. Do these steps once.
 3. When you do not plan to go back to an older version, remove these keys from the env file, or from the vault that writes it:
 
    - `TILLER_AGENTS`, `LIVE_RUN_LIMIT`, `PLAN_CEILING`, `AGENT_PLAN_USD_PER_WEEK`, `API_CREDIT_MONTHLY_USD`
-   - `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `TICKETS_API_TOKEN`, `CLOUDFLARE_BUILDS_READ_TOKEN`
+   - `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `RUNS_API_TOKEN`, `TICKETS_API_TOKEN`, `CLOUDFLARE_BUILDS_READ_TOKEN`
    - `SANDBOX_MEMORY_TOTAL_MB`, `SANDBOX_KEEP_DAYS`, `SANDBOX_INSTANCE`
    - Each key that starts with `SMTP_`, `MAIL_`, `GITHUB_` or `WEBHOOK_SECRET_`
 
 4. Remove what the runs left in Podman, as the next section shows.
 
-The database keeps the rows of the old runs, and `DATA_DIR` keeps their files. The service does not use a GitHub App now. Keep the App at GitHub when other software reads its webhook.
+The command `tiller reminders` and its routes are gone too. A reminder that it made does not fire now: make it again on the [Automations](automations.md) page.
+
+The database keeps the rows of the old runs and reminders, and `DATA_DIR` keeps the files of the runs. The service does not use a GitHub App now. Keep the App at GitHub when other software reads its webhook.
 
 ### Remove the containers, volumes and images of the old runs
 

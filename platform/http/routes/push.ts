@@ -56,9 +56,7 @@ export function pushRoutes(deps: {
     {
       method: "GET",
       path: "/api/push/devices",
-      // A tool of an agent warns when no device gets a push (guards.ts). The
-      // answer is a count, with no endpoint and no key.
-      acceptsRunsToken: true,
+      // The answer is a count, with no endpoint and no key.
       handler: async () => {
         const body: PushDevicesResponse = {
           count: await countPushSubscriptions(deps.db),

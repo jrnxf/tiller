@@ -30,8 +30,6 @@ export type FakeServiceOptions = {
   port?: number
   /** The built UI. The default is web/dist. */
   staticDir?: string
-  /** RUNS_API_TOKEN of the service, so `tiller reminders` reaches `tiller dev`. */
-  runsToken?: string
 }
 
 export type FakeService = {
@@ -117,9 +115,6 @@ async function startApp(
     // public origin is a name that no request uses. It is https as a real
     // hub is. The client does not check the scheme of a pairing link.
     PUBLIC_ORIGIN: "https://fake-service.invalid",
-    // loadConfig drops an empty value, so a dev run with no token stays
-    // as it was.
-    RUNS_API_TOKEN: options.runsToken,
   })
   await migrate(config.databaseUrl)
   const db = createDb(config.databaseUrl)

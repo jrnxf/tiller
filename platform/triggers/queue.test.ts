@@ -84,18 +84,19 @@ async function addDueAutomation(db: Db): Promise<void> {
 
 const fired = (db: Db) => async () => (await readMailbox(db, RUNNER)).length > 0
 
-// The tasks and a cron line that an older version, with the agents in code,
-// left in the database.
+// The tasks and a cron line that an older version, with the agents in code and
+// the old reminders, left in the database.
 const REMOVED_TASKS = [
   "schedule",
   "finding",
   "tickets:propose",
   "tickets:dispatch",
   "outcomes:pull-states",
+  "reminder",
 ]
 
 test(
-  "a job of an agent in code that still waits in the queue stops every automation",
+  "a job of a removed task that still waits in the queue stops every automation",
   async () => {
     const { url, db } = await freshDatabase()
     await db.query(

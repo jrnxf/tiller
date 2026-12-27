@@ -24,8 +24,6 @@ import { signIn, type SignedIn } from "@/tests/support/sign-in"
 
 import type { ApiError } from "./api-types"
 
-const runsToken = "fedcba9876543210".repeat(4)
-
 let postgres: TestPostgres
 let db: Db
 let server: HttpServer
@@ -46,7 +44,6 @@ beforeAll(async () => {
   const config = loadConfig({
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
-    RUNS_API_TOKEN: runsToken,
   })
   const whoami = ({ credentialId }: { credentialId: string | null }) =>
     json({ credentialId })
@@ -227,14 +224,6 @@ test("a request from loopback needs no credential", async () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ credentialId: device.id })
   }
-
-  // The runs token works on its marked routes only.
-  const runs = await send("GET", "/api/reminders", {
-    authorization: `Bearer ${runsToken}`,
-  })
-  expect(runs.status).toBe(200)
-  const response = await read({ authorization: `Bearer ${runsToken}` })
-  expect(response.status).toBe(403)
 })
 
 test("a runner credential reads the thread list", async () => {

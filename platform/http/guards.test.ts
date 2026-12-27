@@ -57,58 +57,6 @@ describe("guardPolicy", () => {
   })
 })
 
-// Bugs: a service with no token, or a wrong token, lets a machine set a
-// reminder. A service with no token also locks the console out.
-describe("the runs token", () => {
-  const token = "0123456789abcdef".repeat(4)
-  const base = {
-    DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
-    PUBLIC_ORIGIN: "https://tiller.example.com",
-  }
-  const answer = (headers: Record<string, string>, runsToken?: string) =>
-    statusOf(
-      checkRequest(
-        new Request("https://tiller.example.com/api/reminders", {
-          method: "POST",
-          headers: {
-            host: "tiller.example.com",
-            "content-type": "application/json",
-            ...headers,
-          },
-          body: "{}",
-        }),
-        guardPolicy(loadConfig({ ...base, RUNS_API_TOKEN: runsToken }), 3000),
-        { acceptsRunsToken: true },
-        "127.0.0.1",
-        credentials,
-      ),
-    )
-
-  test("takes only the token that is set, in place of the Origin", async () => {
-    expect(
-      await answer({ authorization: `Bearer ${token}` }, token),
-    ).toBeUndefined()
-    expect(
-      await answer({ authorization: `bearer ${token}` }, token),
-    ).toBeUndefined()
-    expect(await answer({ authorization: `Bearer ${token}0` }, token)).toBe(401)
-    expect(await answer({ authorization: "Bearer" }, token)).toBe(401)
-    expect(await answer({ authorization: `Basic ${token}` }, token)).toBe(401)
-    expect(await answer({}, token)).toBe(401)
-    expect(await answer(deviceCookie, token)).toBe(403)
-  })
-
-  test("with no token set, a bearer request gets 404 and the console goes on", async () => {
-    expect(await answer({ authorization: `Bearer ${token}` })).toBe(404)
-    expect(
-      await answer({ origin: "https://tiller.example.com", ...deviceCookie }),
-    ).toBeUndefined()
-    expect(
-      await answer({ authorization: `Bearer ${deviceSecret}` }),
-    ).toBeUndefined()
-  })
-})
-
 // Bug: a runner credential sent as the session cookie reaches a runner path,
 // so a copied runner secret works from a browser too.
 describe("a runner credential", () => {
@@ -143,12 +91,10 @@ describe("a runner credential", () => {
 })
 
 // The caller rule. Bugs: a walled machine that reaches the port of the
-// service gets every route, owner controls included, because it can send the
-// listen address of the service as its Host and its Origin. The runs token
-// reaches an owner control. The console through the proxy breaks once the
-// list of trusted peers is set.
-describe("the caller rule and the runs token", () => {
-  const runsToken = "fedcba9876543210".repeat(4)
+// service gets a route, owner controls included, because it can send the
+// listen address of the service as its Host and its Origin. The console
+// through the proxy breaks once the list of trusted peers is set.
+describe("the caller rule", () => {
   const listen = "10.0.3.5"
   const proxy = "10.0.1.20"
   const stranger = "10.0.2.9"
@@ -156,7 +102,6 @@ describe("the caller rule and the runs token", () => {
     DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
     PUBLIC_ORIGIN: "https://tiller.example.com",
     LISTEN_HOST: listen,
-    RUNS_API_TOKEN: runsToken,
     TRUSTED_PEERS: proxy,
   })
   const policy = guardPolicy(config, 3000)
@@ -203,86 +148,32 @@ describe("the caller rule and the runs token", () => {
       .replaceAll(":chain", id)
       .replaceAll(":agent", "coder")
 
-  test("a peer that is not trusted reaches the reminder and host reading routes alone, and only with the token", async () => {
-    const taken: string[] = []
-    for (const route of routes) {
-      const answered = await status(
-        route,
-        pathOf(route.path),
-        route.method,
-        stranger,
-        {
-          authorization: `Bearer ${runsToken}`,
-        },
-      )
-      if (answered === undefined) taken.push(`${route.method} ${route.path}`)
-    }
-    expect(taken.toSorted()).toEqual([
-      "DELETE /api/reminders/:id",
-      "GET /api/machine",
-      "GET /api/push/devices",
-      "GET /api/reminders",
-      "PATCH /api/reminders/:id",
-      "POST /api/reminders",
-    ])
-    for (const route of routes) {
-      const path = pathOf(route.path)
-      expect(await status(route, path, route.method, stranger)).toBeOneOf([
-        401, 403,
-      ])
-      expect(
-        await status(route, path, route.method, `::ffff:${stranger}`, {
-          authorization: `Bearer ${runsToken}0`,
-        }),
-      ).toBeOneOf([401, 403])
-    }
-    // A path with no route, such as a page of the console.
-    expect(await status(null, "/", "GET", stranger)).toBe(403)
-    // A stolen device credential, from a peer that is not trusted. The
-    // check of a credential marks its last use, so it must not run: a valid
-    // secret and a wrong one get the same answer, and the runs token still
-    // works.
-    const reminders = routes.find(
-      (route) => route.method === "GET" && route.path === "/api/reminders",
-    )
+  test("a peer that is not trusted reaches no route, with a stolen credential too", async () => {
+    // The check of a credential marks its last use, so it must not run: a
+    // valid secret and a wrong one get the same answer.
     const untouched: CredentialCheck = () => {
       throw new Error("A peer that is not trusted reached the credential check")
     }
-    const answers: (number | undefined)[] = []
-    for (const headers of [
+    const sent: Record<string, string>[] = [
+      {},
+      deviceCookie,
       { authorization: `Bearer ${deviceSecret}` },
-      { authorization: `Bearer ${deviceSecret}`, ...deviceCookie },
       { authorization: `Bearer agd_${"b".repeat(43)}` },
-    ]) {
-      answers.push(
-        await status(
-          reminders ?? null,
-          "/api/reminders",
-          "GET",
-          stranger,
-          headers,
-          untouched,
-        ),
-      )
-    }
-    expect(answers).toEqual([401, 401, 401])
-    expect(
-      await status(
-        reminders ?? null,
-        "/api/reminders",
-        "GET",
-        stranger,
-        { authorization: `Bearer ${runsToken}` },
-        untouched,
-      ),
-    ).toBeUndefined()
-  })
-
-  test("the runs token reaches no owner control, from a trusted peer too", async () => {
-    for (const route of routes.filter((each) => !each.acceptsRunsToken)) {
-      const path = pathOf(route.path)
-      const headers = { authorization: `Bearer ${runsToken}` }
-      expect(await status(route, path, route.method, proxy, headers)).toBe(403)
+    ]
+    expect(routes.length).toBeGreaterThan(0)
+    for (const peer of [stranger, `::ffff:${stranger}`]) {
+      for (const headers of sent) {
+        for (const route of routes) {
+          const path = pathOf(route.path)
+          expect(
+            await status(route, path, route.method, peer, headers, untouched),
+          ).toBe(403)
+        }
+        // A path with no route, such as a page of the console.
+        expect(await status(null, "/", "GET", peer, headers, untouched)).toBe(
+          403,
+        )
+      }
     }
   })
 

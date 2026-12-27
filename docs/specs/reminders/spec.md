@@ -1,5 +1,7 @@
 # Spec: reminders
 
+Removed with the agents in code (decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)). The reminders of today are automations of the kind `reminder` ([the automations spec](../automations/spec.md), section 5.6).
+
 Status: built. Each issue file names its pull request (PRs 272 to 285).
 Date: 2026-12-11.
 

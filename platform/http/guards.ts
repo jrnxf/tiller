@@ -1,5 +1,4 @@
 import { ACCESS_REFUSAL } from "@jrnxf/tiller/chat/protocol"
-import { createHash, timingSafeEqual } from "node:crypto"
 
 import { changesState, HttpError, type Route } from "./router"
 
@@ -11,10 +10,7 @@ export type GuardPolicy = {
   hosts: ReadonlySet<string>
   // Origins that a state-changing request may carry.
   origins: ReadonlySet<string>
-  // The bearer token of the command line, on the host too. With none, no
-  // route takes it.
-  runsToken?: string
-  // The peer addresses that may call every route, each with its proof (the
+  // The peer addresses that may call the service, each with its proof (the
   // outer wall of sign-in spec 5.1). Undefined: every peer is trusted.
   // Loopback is always trusted.
   trustedPeers?: ReadonlySet<string>
@@ -56,7 +52,6 @@ export function guardPolicy(config: Config, boundPort: number): GuardPolicy {
       config.publicOrigin,
       ...[...local].map((host) => `http://${host}`),
     ]),
-    runsToken: config.runsApiToken,
     trustedPeers:
       config.trustedPeers === undefined
         ? undefined
@@ -79,7 +74,7 @@ function isLoopback(address: string): boolean {
   return address === "::1" || /^127\.\d+\.\d+\.\d+$/.test(address)
 }
 
-// True when the peer may call every route, with its proof: the service trusts
+// True when the peer may call the service, with its proof: the service trusts
 // every peer, or this one is loopback or on the list. A request with no peer
 // address is not trusted.
 export function isTrustedPeer(
@@ -97,16 +92,6 @@ export function isTrustedPeer(
 function bearerOf(header: string | null): string | null {
   const match = header === null ? null : /^bearer(?: +(.*))?$/i.exec(header)
   return match ? (match[1] ?? "") : null
-}
-
-// Digests have one length, so the compare takes the same time for each value
-// and tells nothing about the token.
-function sameToken(given: string, token: string): boolean {
-  return timingSafeEqual(sha256(given), sha256(token))
-}
-
-function sha256(value: string): Buffer {
-  return createHash("sha256").update(value).digest()
 }
 
 function isJson(contentType: string | null): boolean {
@@ -137,7 +122,6 @@ export type CredentialCheck = (
 /** How a request proved who sent it (sign-in spec 5.9, step 3). */
 export type Proof =
   | { kind: "public" }
-  | { kind: "runs-token" }
   | {
       kind: "credential"
       credential: CheckedCredential
@@ -151,24 +135,13 @@ export type GuardResult =
 /** The marks of a route that the guard reads. */
 export type RouteMarks = Pick<
   Route,
-  | "public"
-  | "runnerPath"
-  | "acceptsRunner"
-  | "exemptOrigin"
-  | "acceptsRunsToken"
-  | "acceptsBytes"
+  "public" | "runnerPath" | "acceptsRunner" | "exemptOrigin" | "acceptsBytes"
 >
-
-const unauthorized = (message: string) =>
-  new HttpError(401, "unauthorized", message, { "WWW-Authenticate": "Bearer" })
 
 const signinRequired = (message: string) =>
   new HttpError(401, ACCESS_REFUSAL.signinRequired, message, {
     "WWW-Authenticate": "Bearer",
   })
-
-// A bearer of this form is a credential, not the runs token.
-const credentialPrefix = /^ag[dr]_/
 
 // The proof of a checked credential on this route. A runner credential holds
 // the runner paths and the paths that take it beside a device (the
@@ -198,46 +171,20 @@ function credentialProof(
   return { kind: "credential", credential: checked, by }
 }
 
-// Step 3 of sign-in spec 5.9: a public path, the runs token on a route that
-// takes it, a device credential, or a runner credential on a runner path.
+// Step 3 of sign-in spec 5.9: a public path, a device credential, or a runner
+// credential on a runner path.
 async function proofOf(
   route: RouteMarks | null,
-  policy: GuardPolicy,
   bearer: string | null,
   session: string | null,
   credentials: CredentialCheck,
 ): Promise<Proof | HttpError> {
-  if (bearer !== null) {
-    const { runsToken } = policy
-    const isRunsToken = runsToken !== undefined && sameToken(bearer, runsToken)
-    const takesRunsToken = route?.acceptsRunsToken === true
-    // Reads too, and a public path too: a route with no mark must not answer
-    // a request with the token.
-    if (isRunsToken && !takesRunsToken) {
-      return new HttpError(
-        403,
-        "forbidden",
-        "This route does not take the runs token.",
-      )
-    }
-    if (route?.public === true) return { kind: "public" }
-    if (isRunsToken) return { kind: "runs-token" }
-    if (credentialPrefix.test(bearer)) {
-      return credentialProof(await credentials(bearer), route, "bearer")
-    }
-    // A route that takes the token hides that it takes one when none is set.
-    if (takesRunsToken && runsToken === undefined) {
-      return new HttpError(404, "not_found", "Not found.")
-    }
-    return signinRequired(
-      takesRunsToken
-        ? "This token is not valid."
-        : "This route takes a device credential.",
-    )
-  }
   // A public path reads no credential, so a file of the web build costs no
   // database read.
   if (route?.public === true) return { kind: "public" }
+  if (bearer !== null) {
+    return credentialProof(await credentials(bearer), route, "bearer")
+  }
   if (session === null) return signinRequired("Sign in to use this hub.")
   const checked = await credentials(session)
   // A runner sends its credential as a bearer, never as the cookie of a
@@ -269,53 +216,25 @@ export async function checkRequest(
   credentials: CredentialCheck,
 ): Promise<GuardResult> {
   const bearer = bearerOf(request.headers.get("authorization"))
-  // 1. The caller rule. A peer that is not trusted reaches the run routes
-  // alone, and only with a bearer. The Host and Origin checks cannot stop it:
-  // it can send the listen address of the service in both.
-  const trusted = isTrustedPeer(policy, peer)
-  if (!trusted) {
-    if (route?.acceptsRunsToken !== true || policy.runsToken === undefined) {
-      return fail(
-        new HttpError(
-          403,
-          "forbidden",
-          "This address may call only the run routes, with the runs token.",
-        ),
-      )
-    }
-    if (bearer === null) {
-      return fail(unauthorized("This route needs the runs token."))
-    }
+  // 1. The caller rule. A peer that is not trusted reaches no route, so a
+  // stolen credential sent from there does not work. It also gets no
+  // credential check: the check marks the last use, costs a database read and
+  // tells if the secret is valid. The Host and Origin checks cannot stop such
+  // a peer: it can send the listen address of the service in both.
+  if (!isTrustedPeer(policy, peer)) {
+    return fail(
+      new HttpError(403, "forbidden", "This address may not call the service."),
+    )
   }
   // 2. The Host check.
   const host = request.headers.get("host")?.toLowerCase()
   if (host === undefined || !policy.hosts.has(host)) {
     return fail(new HttpError(403, "forbidden", "This Host is not allowed."))
   }
-  // 3. The proof. A peer that is not trusted gets no credential check: the
-  // check marks the last use, so a stolen secret sent from there must not
-  // keep itself fresh, cost a database read, or learn that it is valid.
+  // 3. The proof.
   const session = sessionOf(request)
-  const proof = await proofOf(
-    route,
-    policy,
-    bearer,
-    session,
-    trusted ? credentials : async () => null,
-  )
+  const proof = await proofOf(route, bearer, session, credentials)
   if (proof instanceof HttpError) return fail(proof)
-  // The caller rule of step 1 again, as a second guard: a peer that is not
-  // trusted proves itself with the runs token alone. A stolen device credential from outside
-  // TRUSTED_PEERS reaches no route as the owner.
-  if (!trusted && proof.kind !== "runs-token") {
-    return fail(
-      new HttpError(
-        403,
-        "forbidden",
-        "This address may call only the run routes, with the runs token.",
-      ),
-    )
-  }
   if (!changesState(request.method)) return { ok: true, proof }
 
   // 4. The Origin check, on a request that carries the cookie. A request with
