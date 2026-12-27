@@ -492,7 +492,7 @@ The mocks are not in the repository. Each issue file describes its screen.
 
 | Screen | The change |
 |---|---|
-| The form | The field "When" has two parts: "At a time" and "On a GitHub event". The second shows the event, the repository and the filter of that event. Under it, in the muted color: "This Mac checks GitHub every 60s. While this Mac sleeps, nothing starts. One catch-up run follows when it wakes." |
+| The form | The field "When" has two parts: "At a time" and "On a GitHub event". The second shows the event, the repository and the filter of that event. Under it, in the muted color: "This Mac checks GitHub every 60s. While this Mac sleeps, nothing starts. One catch-up run follows when it wakes." For a reminder, the form also asks which Mac checks GitHub |
 | The receipt | "When" holds the words of the trigger. Where a time automation shows "Next", an event automation shows "Checks: Every 60s on This Mac", with "Waits while this Mac sleeps" under it |
 | The list | The state on the right is "On event" |
 | The detail view | One status line above the history: "GitHub read 40s ago on This Mac", or the state of section 5.11. The rows of section 5.12 |

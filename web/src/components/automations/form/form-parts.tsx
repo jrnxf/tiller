@@ -51,6 +51,49 @@ function OptionButton(props: React.ComponentProps<"button">) {
   return <button {...props} type="button" />
 }
 
+/** The dot of a radio. It stands in a group named `option`. */
+function OptionDot() {
+  return (
+    <span
+      aria-hidden
+      className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-input group-data-checked/option:border-primary group-data-checked/option:bg-primary group-data-disabled/option:opacity-50"
+    >
+      <Radio.Indicator className="size-1.5 rounded-full bg-primary-foreground" />
+    </span>
+  )
+}
+
+/** One pick of a radio group: a dot, its words and a muted line. */
+export function PlainOption({
+  value,
+  title,
+  line,
+}: {
+  value: string
+  title: string
+  line?: string
+}) {
+  return (
+    <Radio.Root
+      value={value}
+      data-option={value}
+      nativeButton
+      render={<OptionButton />}
+      className="group/option flex w-full items-start gap-2 rounded-md py-1.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11 max-md:py-3 pointer-coarse:min-h-11 pointer-coarse:py-3"
+    >
+      <OptionDot />
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-ui leading-5">{title}</span>
+        {line !== undefined && (
+          <span className="text-xs leading-4.5 text-pretty text-muted-foreground">
+            {line}
+          </span>
+        )}
+      </span>
+    </Radio.Root>
+  )
+}
+
 const MARKS: Partial<Record<Mark, { icon: React.ReactNode; text: string }>> = {
   sentence: { icon: <CircleDotIcon />, text: "From your sentence" },
   guess: { icon: <CircleDotIcon />, text: "A guess from your sentence" },
@@ -152,12 +195,7 @@ export function OptionCards<Value extends string>({
             pairs && index % 2 === 0 && "md:border-r",
           )}
         >
-          <span
-            aria-hidden
-            className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-input group-data-checked/option:border-primary group-data-checked/option:bg-primary group-data-disabled/option:opacity-50"
-          >
-            <Radio.Indicator className="size-1.5 rounded-full bg-primary-foreground" />
-          </span>
+          <OptionDot />
           {option.icon !== undefined && (
             <span
               aria-hidden

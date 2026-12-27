@@ -245,6 +245,7 @@ function Loaded({
     quiet: settings.defaults.quiet,
     mode: ownerModeOf(settings, model.provider),
     cap: settings.limits.runsPerDay,
+    line: false,
   }
   const base = live === null ? defaults : baseOfLive(live, defaults)
   const thread = all.find(({ summary }) => summary.id === live?.thread)
@@ -264,6 +265,7 @@ function Loaded({
         settings,
         device,
         ownRunner,
+        reader: picked?.runner ?? null,
         runners: runnerOptions({
           runners,
           machines,

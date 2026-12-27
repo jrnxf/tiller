@@ -11,6 +11,8 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
+import { eventFormSchema, formOfEvent, newEvent } from "./event-parts"
+
 /** The steps of an hourly rule that divide a day. */
 export const HOUR_STEPS = [1, 2, 3, 4, 6, 8, 12] as const
 export type HourStep = (typeof HOUR_STEPS)[number]
@@ -224,11 +226,14 @@ export const PRESETS = [
 export type Preset = (typeof PRESETS)[number]["value"]
 
 /**
- * The value of each schedule control of the form, also of the ones that do
+ * The value of each control of "When" in the form, also of the ones that do
  * not show. So a look at another preset and back changes nothing, and
  * "Weekly" with Monday to Friday stays weekly.
  */
 export const scheduleFormSchema = z.object({
+  /** The part that counts: the time below, or the event. */
+  start: z.enum(["time", "event"]).default("time"),
+  event: eventFormSchema.default(newEvent),
   /** Null: the owner has not chosen when it runs. */
   preset: z.enum(PRESETS.map(({ value }) => value)).nullable(),
   /** `2027-03-01`, for "once". */
@@ -295,6 +300,8 @@ export function formOfTrigger(
   const days = daily.repeat === "daily" ? daily.days : ALL_DAYS
   const weekday = new Date(`${tomorrow}T00:00Z`).getUTCDay()
   return {
+    start: from?.kind ?? "time",
+    event: from?.kind === "event" ? formOfEvent(from) : newEvent,
     preset: trigger === null ? null : presetOf(parts),
     date: once.repeat === "once" ? once.date : tomorrow,
     time: once.repeat === "once" ? once.time : "09:00",
@@ -341,7 +348,7 @@ function partsOfForm(
   }
 }
 
-/** The trigger of the controls, or null while they do not make one. */
+/** The time of the controls, or null while they do not make one. */
 export function triggerOfForm(
   form: ScheduleForm,
   timeZone: string,
@@ -352,7 +359,7 @@ export function triggerOfForm(
   return parsed.success ? parsed.data : null
 }
 
-/** What the owner must do before the controls make a trigger, or null. */
+/** What the owner must do before the controls make a time, or null. */
 export function scheduleGap(form: ScheduleForm): string | null {
   if (triggerOfForm(form, "UTC") !== null) return null
   switch (form.preset) {

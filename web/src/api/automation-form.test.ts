@@ -2,6 +2,7 @@
 import {
   automationSettingsSchema,
   type AutomationDraft,
+  type EventTrigger,
   type TimeTrigger,
 } from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
@@ -22,7 +23,7 @@ import {
 } from "./automation-form"
 import { lostPlaceOf } from "./automation-options"
 import { runTimes, summaryOf } from "./automation-summary"
-import { formOfTrigger, withPreset } from "./schedule-parts"
+import { formOfTrigger, withPreset, type ScheduleForm } from "./schedule-parts"
 
 const timeZone = "America/New_York"
 const now = Date.parse("2027-01-04T15:00Z")
@@ -48,6 +49,7 @@ const base: FormBase = {
   quiet: true,
   mode: "acceptEdits",
   cap: 24,
+  line: false,
 }
 const draft: AutomationDraft = {
   fields: { kind: "run", name: "Tidy up", trigger: cron("0 18 * * *") },
@@ -222,4 +224,75 @@ test("a time that a clock change skips shows as if it were there", () => {
   // A zone other than the one of the device shows both clocks.
   const [there] = runTimes(cron("0 9 * * *"), now, "Europe/Paris")
   expect(there?.note).toContain("3:00 PM")
+})
+
+/** The controls with the other part of "When", or another event. */
+const onEvent = (
+  schedule: ScheduleForm,
+  event: Partial<ScheduleForm["event"]> = {},
+): FormHand => ({
+  schedule: {
+    ...schedule,
+    start: "event",
+    event: { ...schedule.event, ...event },
+  },
+})
+
+test("a change from a pull request to a check keeps the filter of the pull request", () => {
+  const trigger: EventTrigger = {
+    kind: "event",
+    source: "github",
+    event: "pull_request.opened",
+    filter: { repository: "acme/api", from: "anyone", mine: true },
+  }
+  const live = { ...base, trigger }
+  const { schedule } = values(emptyForm, live)
+  const check = values(changed(onEvent(schedule, { event: "check.failed" })))
+  expect(check.trigger).toEqual({
+    ...trigger,
+    event: "check.failed",
+    filter: { repository: "acme/api" },
+  })
+  // A look at the check and back changes nothing.
+  const back = changed(
+    onEvent(check.schedule, { event: "pull_request.opened" }),
+  )
+  expect(patchOf(values(back, live), live)).toEqual({})
+})
+
+test("a reminder on a GitHub event has no Mac that reads GitHub", () => {
+  const timed: FormBase = { ...base, kind: "reminder", place: null }
+  const watched = changed(
+    onEvent(values(emptyForm, timed).schedule, { repository: "acme/web" }),
+  )
+  const patch = patchOf(values(watched, timed), timed)
+  expect(patch).toMatchObject({ runner: "runner-1" })
+  // Back at a time, the service refuses a runner with no thread.
+  const evented = { ...timed, trigger: values(watched, timed).trigger }
+  const again = changed({ schedule: values(emptyForm, timed).schedule })
+  expect(patchOf(values(again, evented), evented)).toEqual({
+    trigger: cron("0 9 * * 1-5"),
+    runner: null,
+  })
+  // In a thread, it keeps the runner of the thread.
+  const lined = { ...timed, line: true }
+  expect(patchOf(values(watched, lined), lined)).not.toHaveProperty("runner")
+})
+
+test("a repository that comes after the sentence does not reach its event", () => {
+  const event: AutomationDraft = {
+    fields: { event: { event: "check.failed", filter: {} } },
+    guesses: [],
+    unread: [],
+  }
+  const blank: FormBase = { ...base, trigger: null, place: null }
+  const read = withDraft(emptyForm, event, blank, false)
+  expect(problemsOf(values(read, blank), settings, null, now)).toMatchObject({
+    schedule: { at: "repository" },
+  })
+  const placed = withHand(read, { place: base.place }, blank, false)
+  expect(values(placed, blank).trigger).toMatchObject({
+    event: "check.failed",
+    filter: { repository: "acme/web" },
+  })
 })
