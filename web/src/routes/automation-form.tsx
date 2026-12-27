@@ -2,7 +2,7 @@
 // the stable ids `new-automation` and `edit-automation`. This file loads what
 // the form needs, and says why when it cannot.
 import { CLAUDE_PROVIDER, titleOf } from "@jrnxf/tiller/chat/client"
-import { ownerModeOf } from "@platform/automations/modes"
+import { ownerModeOf } from "@shared/automations/modes"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import * as React from "react"

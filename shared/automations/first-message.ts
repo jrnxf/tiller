@@ -5,8 +5,17 @@
 
 import { cleanGitHubText, type GitHubEvent } from "@jrnxf/tiller/chat/protocol"
 
-import type { AutomationRecord } from "../db/automations"
-import type { FiredEvents } from "../triggers/automation"
+import type { AutomationRecord } from "./record"
+
+/** The GitHub events of one run (event triggers spec 5.8 and 5.9). */
+export type FiredEvents = {
+  /** Oldest first, and at least one. */
+  list: readonly GitHubEvent[]
+  /** When the newest report of them came. */
+  readAt: Date
+  /** The events in one line, as the history shows them. */
+  words: string
+}
 
 /** The most events in the block. A last line counts the rest. */
 const EVENTS_MAX = 20

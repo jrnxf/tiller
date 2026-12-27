@@ -4,7 +4,7 @@
 
 import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm"
 
-import { toRecord, type AutomationRecord } from "./automations"
+import { toRecord } from "./automations"
 import { run, type Db, type Orm } from "./pool"
 import {
   automationEvents,
@@ -18,8 +18,13 @@ import type {
   GitHubEvent,
   GitHubReadState,
   GitHubReport,
-  GitHubRepositoryState,
 } from "@jrnxf/tiller/chat/protocol"
+
+import type {
+  GitHubPushClaim,
+  RunnerGitHub,
+} from "../../shared/automations/github-states"
+import type { AutomationRecord } from "../../shared/automations/record"
 
 /** Who reports events. A later source on the host adds its own name. */
 export type EventSource = "runner"
@@ -148,13 +153,6 @@ export async function setEventsRunIn(
   )
 }
 
-/** What the reports of a runner say of its reads. */
-export type RunnerGitHub = {
-  state: GitHubReadState
-  /** By the name in lowercase. */
-  repositories: Map<string, { state: GitHubRepositoryState; readAt: Date }>
-}
-
 /** What each of these runners reported. One with no report has no entry. */
 export async function readGitHubStates(
   db: Db,
@@ -192,16 +190,6 @@ export async function readGitHubStates(
 
 /** The states of the sign-in that only the owner can end. */
 const NO_SIGN_IN: readonly GitHubReadState[] = ["signed_out", "missing"]
-
-/** A push that the caller must send now. No other report gets the same one. */
-export type GitHubPushClaim = {
-  /** The runner has no GitHub sign-in. `repositories` is then empty. */
-  signIn: boolean
-  /** The repositories that the sign-in cannot read. */
-  repositories: string[]
-  /** The ids of the active automations that it is about. */
-  automations: string[]
-}
 
 /**
  * Stores the states of a report (spec 5.11). A repository that the report

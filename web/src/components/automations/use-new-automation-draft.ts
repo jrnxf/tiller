@@ -14,7 +14,7 @@ import {
 import { toast } from "@/components/ui/toast"
 
 import type { Automation, AutomationMaker } from "@jrnxf/tiller/chat/protocol"
-import type { AutomationLimits } from "@platform/automations/limits"
+import type { AutomationLimits } from "@shared/automations/limits"
 
 import type { NewAutomationDefaults } from "@/api/automation-defaults"
 import type { AutomationFormStart } from "@/api/automation-form-start"

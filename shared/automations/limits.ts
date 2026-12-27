@@ -1,9 +1,11 @@
 // The limits of automations (automations spec 5.10), and the refusals of a
 // save. Each message is a sentence for the owner.
-import { OFFSET_WINDOW_END, slotsInRange, wallOfKey } from "../triggers/slots"
+import { localDay, OFFSET_WINDOW_END, slotsInRange, wallOfKey } from "./slots"
 import { nextDueTimes, ruleWords } from "./trigger"
 
 import type { AutomationTrigger } from "@jrnxf/tiller/chat/protocol"
+
+import type { AutomationRecord } from "./record"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -162,4 +164,32 @@ export function checkRunRule(
     "too_often",
     `${ruleWords(trigger)} ${found}. Your limit is ${limit} for each automation, so that runs do not use up your subscription.`,
   )
+}
+
+/**
+ * How far back the runs of the day of a due time can be. No local day is
+ * longer than two days.
+ */
+export const capSince = (dueAt: Date): Date =>
+  new Date(dueAt.getTime() - 2 * DAY)
+
+/**
+ * Whether the runs of the day reached the limit at a due time. `times` are
+ * the due times of the runs since `capSince`.
+ */
+export function isCapReached(
+  { trigger, dailyCap }: Pick<AutomationRecord, "trigger" | "dailyCap">,
+  times: readonly Date[],
+  dueAt: Date,
+  limits: AutomationLimits,
+): boolean {
+  // A run counts on the local day of its due time. An event has no zone, so
+  // its day is the 24h before now.
+  const sameDay = (at: Date) =>
+    trigger.kind === "event"
+      ? dueAt.getTime() - at.getTime() < DAY
+      : localDay(trigger.rule.timeZone, at.getTime()) ===
+        localDay(trigger.rule.timeZone, dueAt.getTime())
+  const cap = Math.min(dailyCap ?? limits.runsPerDay, limits.runsPerDay)
+  return times.filter(sameDay).length >= cap
 }

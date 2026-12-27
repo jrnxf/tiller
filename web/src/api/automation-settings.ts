@@ -5,7 +5,7 @@ import {
   type AutomationSettings,
   type AutomationSettingsPatch,
 } from "@jrnxf/tiller/chat/protocol"
-import { paceOf } from "@platform/automations/limits"
+import { paceOf } from "@shared/automations/limits"
 import {
   useMutation,
   useMutationState,

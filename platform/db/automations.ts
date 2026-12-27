@@ -25,8 +25,8 @@ import {
   defaultLimits,
   dueAfter,
   type AutomationLimits,
-} from "../automations/limits"
-import { nextDueTimes } from "../automations/trigger"
+} from "../../shared/automations/limits"
+import { nextDueTimes } from "../../shared/automations/trigger"
 import {
   AUTOMATION_MAX_ATTEMPTS,
   syncAskJobsIn,
@@ -44,47 +44,18 @@ import type {
   ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
+import type {
+  AutomationKind,
+  AutomationRecord,
+  AutomationState,
+} from "../../shared/automations/record"
+
 /** The task of the queue that fires an automation. */
 export const AUTOMATION_TASK = "automation"
 
 /** The job key of the queue job of an automation. */
 export function automationJobKey(id: string): string {
   return `automation:${id}`
-}
-
-export type AutomationKind = "reminder" | "run"
-export type AutomationState = "active" | "paused" | "ended"
-
-export type AutomationRecord = {
-  id: string
-  kind: AutomationKind
-  name: string
-  prompt: string
-  trigger: AutomationTrigger
-  state: AutomationState
-  /**
-   * The next due time. Null while paused, ended or deleted, and always null
-   * for an event trigger.
-   */
-  nextAt: Date | null
-  runner: string | null
-  place: ThreadPlace | null
-  result: AutomationResult | null
-  thread: string | null
-  provider: string | null
-  model: string | null
-  effort: string | null
-  permissionMode: string | null
-  quiet: boolean | null
-  dailyCap: number | null
-  note: string | null
-  noteAt: Date | null
-  madeBy: AutomationMaker
-  createdAt: Date
-  updatedAt: Date
-  deletedAt: Date | null
-  /** The last resume or change of the trigger. No older event starts it. */
-  eventsSince: Date | null
 }
 
 type NewReminder = {

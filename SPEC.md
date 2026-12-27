@@ -558,6 +558,8 @@ platform/db/         Database access and migrations
 platform/github/     GitHub App token and read client
 platform/tools/      Built-in tools: key-value store, fetch, files, shell, GitHub and Cloudflare reads
 platform/cli.ts      The `tiller` command
+shared/              Pure code that the service, the runner and the web app read
+shared/automations/  The rules of automations: due times, limits, modes, event filter
 relay/               Cloudflare Worker that takes webhooks from the internet
 web/                 The UI
 web/src/components/ui/   shadcn components

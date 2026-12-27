@@ -1,5 +1,5 @@
-import { checkRunRule, defaultLimits } from "@platform/automations/limits"
-import { ruleWords } from "@platform/automations/trigger"
+import { checkRunRule, defaultLimits } from "@shared/automations/limits"
+import { ruleWords } from "@shared/automations/trigger"
 import { expect, test } from "bun:test"
 
 import { previewOf } from "./automation-draft-view"

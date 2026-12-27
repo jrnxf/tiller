@@ -202,6 +202,9 @@ function importTarget(specifier: string, file: string, root: string) {
   if (specifier.startsWith("@platform/")) {
     return resolve(root, "platform", specifier.slice("@platform/".length))
   }
+  if (specifier.startsWith("@shared/")) {
+    return resolve(root, "shared", specifier.slice("@shared/".length))
+  }
   if (specifier.startsWith("/")) return specifier
   return null
 }

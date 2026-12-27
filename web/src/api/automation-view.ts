@@ -167,7 +167,7 @@ function capOf(
 }
 
 /**
- * "2 of 24 today", as the fire task counts (platform/triggers/automation.ts):
+ * "2 of 24 today", as `isCapReached` counts (shared/automations/limits.ts):
  * by the day of the due time in the zone, without a run that failed before
  * it started. An event has no zone, so its day is the last 24h. Null when the
  * loaded history does not hold the whole day.
