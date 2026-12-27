@@ -1,6 +1,6 @@
 # The form
 
-Status: built in PR <n>. Changed from the plan:
+Status: built in PR 1096. Changed from the plan:
 
 - The group is "When", and its field is "Starts". The mark that says where a value comes from needs a name of a field.
 - The repository of an event follows the place until the owner writes one. So the form does not give the place to the read of the sentence: a place that the owner picks after the sentence still fills the event. With no repository at all, the form says "No repository was read. Write it as owner/name."
