@@ -1,6 +1,6 @@
 # The engine no longer starts
 
-Status: open.
+Status: built in PR PRNUM. Changed from the plan: see "Changed from the plan" at the end. The measure of the queue is in "What the queue does with a removed task".
 
 Wave 4. Spec: [remove the agents in code](../spec.md), section 5, task 7, the service part, and task 8, the first part. After this pull request the service runs no agent in code.
 
@@ -53,11 +53,44 @@ About 1,200 lines deleted and 150 added.
 - The "config folder" and "hidden names" builds are merged.
 - Nothing runs at the same time: it changes the entry files of the service.
 
-## Steps for the owner, before the merge
+## Steps for the owner, before the deploy of 0.1.0-pre.39
 
-1. Remove the subscriber of tiller from the webhook Worker that fans GitHub deliveries out (spec section 6, step 2). It lives outside this repository, so this repository has no command for it. After this pull request no route takes a delivery, and a subscriber that fails marks each delivery as failed there. The owner allowed this step on 2026-12-26, so it can happen today.
-2. Look for a live run, on the host: `tiller runs list --state running`. Wait for it or cancel it: `tiller runs cancel <id>`. A run that is live at the update stays in `running` in the database, and nothing resumes it.
+A merge deploys nothing. Each step is due before the deploy of the first release that holds this change.
+
+1. Remove the subscriber of tiller from the webhook Worker that fans GitHub deliveries out (spec section 6). It lives outside this repository, so this repository has no command for it. From this version on no route takes a delivery, and a subscriber that fails marks each delivery as failed there. The owner allowed this step on 2026-12-26, so it can happen today. The GitHub App stays.
+2. Look for a live run, on the host, with the installed version: `tiller runs list --state running`. Wait for it or cancel it: `tiller runs cancel <id>`. A run that is live at the update stays in `running` in the database, and nothing resumes it. `tiller reset` then refuses to delete the run history.
+3. Take `tiller check` and `tiller sandbox ensure` out of the deploy tooling, and a probe of `GET /api/agents` with them. Both commands print the usage text and exit with 1 from this version on, so a deploy that runs them stops. A probe can read `GET /v1/info`, which needs no credential. `docs/host.md` still names both commands until issue 16.
 
 ## Rollback
 
 It changes no table and no row. A service that goes back one version starts the engine again: it recovers each run that is in `running`, backfills the schedule slots of the gap as missed or late, and runs each job that waited in the queue. So pause the schedules first (issue 11), or expect runs after a rollback.
+
+Measured: the waiting jobs ran at once when the tasks came back, and the cron line backfilled each slot inside its window. The service of this version goes on with the heartbeat, so a rollback stores no missed entry for the slots of the time between (read in the code, not measured).
+
+## What the queue does with a removed task
+
+Measured on 2026-12-27 with graphile-worker 0.18.0 and Postgres 17, on a real queue of `startTriggers`. The database held one waiting job of each task of the agents in code (`schedule`, `finding`, `tickets:propose`, `tickets:dispatch`, `outcomes:pull-states`), one of them locked by a dead worker, two rows in the table of the cron lines, and one automation that was due.
+
+| Question | Result |
+|---|---|
+| Does the queue start? | Yes. It logs no warning and no error |
+| Does an automation still fire? | Yes, 32ms after the start |
+| What happens to the waiting jobs? | Nothing in 130s: 0 attempts, no error, no lock. The worker asks only for the jobs of the tasks that it has. The start still frees the lock of the dead worker |
+| What happens to the cron rows? | Nothing. A row of a line that is not in the crontab adds no job, over 2 minute marks |
+| What happens after a rollback? | Each of the 5 jobs ran in the first 5s, and the schedule line backfilled its 2 slots |
+
+So no job and no cron row needs a delete. Issue 17 can delete them with the tables.
+
+## Changed from the plan
+
+- The queue also loses the hook before the first slot, the missed entries and the wait for its cron, because only the engine used them. It keeps the heartbeat: `tiller reset --all` reads it.
+- The `wake` of the old reminders stays as an option in `platform/triggers/reminder.ts` and in the reminder route, and no caller passes it. Issue 14 deletes both files.
+- `tiller test` and `tiller types`, which the "config folder" build added after this plan, go too, with `platform/agent-imports.ts`. `tiller dev` stays: it serves the app on a throwaway database.
+- `tiller start` ignores an agents folder and `TILLER_AGENTS`. When one is there, it logs one line that says that this version runs no agents in code.
+- Two files of the engine go here and not in issue 15: `platform/hub/host-threads.ts`, whose types moved to `platform/threads/host-summaries.ts`, and `platform/notify/watchers.ts`, the "run pages in view" set of item 4.
+- The answer of an agent loses its `diagram`, which nothing read. So `couplings.txt` holds no pair, and issue 15 has no import to solve.
+- `scripts/cut-list/products.ts` names the parked receive path as a part that stays. Without it, the cut list marked `relay.ts` and `webhook.ts` as "goes", and issue 15 would have deleted them.
+- `machine_samples` keeps its columns `live_runs` and `queued_runs`, and each new sample stores 0. Issue 17 can drop the two columns.
+- The routes of the engine files still have tests until issue 15: `engineRoutes` gives a list of routes, and each test passes it as extra routes of the server.
+- The imports of the fixture agents go to `@/platform/define`, because the package has no door for them. The two projects of `examples/` work only with an older version until issue 16 deletes them.
+- The size: about 6,500 lines deleted and 900 added. More tests than planned went, because they tested the link between the engine and the queue.

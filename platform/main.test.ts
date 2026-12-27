@@ -161,10 +161,13 @@ test("tiller does not start on a host with an agents folder that it cannot load"
 }, 30_000)
 
 // Bug: a stop of the service hangs, or leaves a connection to the database
-// open.
+// open. So does a start that fails, here a second service on one database.
 test("a service stops and closes its connections", async () => {
   const env = await freshEnv("stop")
   const service = await startService({ env, log: () => undefined })
+  await expect(startService({ env, log: () => undefined })).rejects.toThrow(
+    "Another service instance holds the queue lock",
+  )
   await service.stop()
   const name = new URL(env.DATABASE_URL).pathname.slice(1)
   // Postgres drops a closed connection from its list a moment later.

@@ -883,7 +883,6 @@ test("a quiet stream ends past its age, and the reader goes on from its cursor",
     deps: {
       db,
       line: createLineServer({ db, log: () => {} }),
-
       copyStreams: { keepaliveMs: 20, maxAgeMs: () => 0 },
     },
     port: 0,
