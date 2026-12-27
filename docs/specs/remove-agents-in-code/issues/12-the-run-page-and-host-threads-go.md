@@ -67,6 +67,8 @@ From `bun test --coverage` before and after, for the files that stay:
 
 A browser that follows a live thread through the hub can lose the first words of a reply until the step ends or the page reloads. The hub sends a live delta at once, and the `step.start` entry waits for the copy. `onStep` of `chat/client/thread-log.ts` drops a delta of a step that it does not know. It failed 4 of 8 runs with a delta right after the start of its step, and 0 of 8 with a pause between them. The bug was there before this issue.
 
+PR 1147 fixes it. It also gives a second page the words of a step that was open before it.
+
 ## Why
 
 The run page is the last screen of the agents in code. Host threads open only on it, so they leave the list in the same pull request. After issue 02, the browser and the phone open and start a runner thread through the hub, so nothing that the owner uses needs the run page.
