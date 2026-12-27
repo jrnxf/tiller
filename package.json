@@ -24,8 +24,6 @@
     "!shared/tsconfig.json",
     "!platform/**/*.test.ts",
     "!platform/tsconfig.json",
-    "!shared/**/*.test.ts",
-    "!shared/tsconfig.json",
     "dist/types/",
     "web/dist/",
     "schemas/",
