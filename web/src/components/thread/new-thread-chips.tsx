@@ -90,7 +90,9 @@ function pathParts(folder: string): string[] {
  * another item has too: the fewest parent parts that tell them apart
  * (`~/dev`, `work`). A unique label needs no hint. The key is the folder.
  */
-function clashHints(items: readonly RepositoryItem[]): Map<string, string> {
+export function clashHints(
+  items: readonly RepositoryItem[],
+): Map<string, string> {
   const byLabel = new Map<string, RepositoryItem[]>()
   for (const item of items) {
     byLabel.set(item.label, [...(byLabel.get(item.label) ?? []), item])

@@ -5,21 +5,12 @@ import {
   newestReceipts,
   type AutomationReceipt,
 } from "@jrnxf/tiller/chat/client"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import * as React from "react"
 
-import {
-  actOnAutomation,
-  actProblem,
-  automationsQuery,
-  changeAutomation,
-  putAutomation,
-  type AutomationAct,
-} from "@/api/automations"
-import { ApiRequestError } from "@/api/client"
-import { keys } from "@/api/keys"
+import { useAutomationActs } from "@/api/automation-acts"
+import { automationsQuery, type AutomationAct } from "@/api/automations"
 import { protocolInfoQuery } from "@/api/protocol-source"
-import { refresh } from "@/api/refresh"
 import { appThreadList } from "@/api/thread-sources"
 import { useConversationScroller } from "@/components/ai/conversation"
 import { useThreadViewEntries } from "@/components/thread/thread-log-context"
@@ -48,7 +39,7 @@ export type ThreadAutomations = {
   deleted: ReadonlySet<string>
   /** Does an act. It rejects with the words for the owner. */
   act: (id: string, act: AutomationAct) => Promise<void>
-  change: (id: string, patch: AutomationPatch) => Promise<void>
+  change: (id: string, patch: AutomationPatch) => Promise<Automation>
   /** The name of a runner: "This Mac", or the name that its owner gave. */
   runnerName: (id: string) => string
   /** The runner of this Mac, or null in a browser with none. */
@@ -93,7 +84,6 @@ export function ThreadAutomationsProvider({
   provider: string | null
   children: React.ReactNode
 }) {
-  const client = useQueryClient()
   const entries = useThreadViewEntries()
   const newest = React.useMemo(() => newestReceipts(entries ?? []), [entries])
   const last = Math.max(0, ...[...newest.values()].map(({ seq }) => seq))
@@ -143,38 +133,10 @@ export function ThreadAutomationsProvider({
     [data, dataUpdatedAt, heldSeq, newest, problem],
   )
 
-  const write = React.useCallback(
-    async (call: () => Promise<Automation>) => {
-      try {
-        putAutomation(client, await call())
-      } catch (error) {
-        throw new Error(actProblem(error), { cause: error })
-      } finally {
-        // The shell gets no frame of the change. A refusal can mean that
-        // another device changed it first.
-        void refresh(client, keys.automations)
-      }
-    },
-    [client],
-  )
+  const { act: write, change } = useAutomationActs()
   const act = React.useCallback(
     async (id: string, what: AutomationAct) => {
-      try {
-        await write(() => actOnAutomation(id, what))
-      } catch (error) {
-        const cause = error instanceof Error ? error.cause : null
-        if (
-          what === "restore" &&
-          cause instanceof ApiRequestError &&
-          cause.status === 404
-        ) {
-          throw new Error(
-            "It was deleted more than 30 days ago, so it cannot come back.",
-            { cause: error },
-          )
-        }
-        throw error
-      }
+      await write(id, what)
       // After a restore, another one can delete it.
       if (what === "delete" || what === "restore") {
         setDeleted((held) => {
@@ -185,11 +147,6 @@ export function ThreadAutomationsProvider({
         })
       }
     },
-    [write],
-  )
-  const change = React.useCallback(
-    (id: string, patch: AutomationPatch) =>
-      write(() => changeAutomation(id, patch)),
     [write],
   )
   const register = React.useCallback((id: string, card: HTMLElement) => {
