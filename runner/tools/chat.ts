@@ -36,6 +36,7 @@ import { z } from "zod"
 import { attachmentLimits, MIB } from "../attachments/limits"
 import { AttachmentRefused } from "../attachments/store"
 import { AskRefused } from "../queue/types"
+import { SECRET_NAME } from "../secrets/files"
 import { SECRET_WAIT_MS } from "./limits"
 import { defineTool, fail, ok, type ThreadTool } from "./tool"
 
@@ -484,7 +485,7 @@ export const chatRequestSecret = defineTool({
         z.strictObject({
           name: z
             .string()
-            .regex(/^[a-z][a-z0-9_]{0,31}$/)
+            .regex(SECRET_NAME)
             .describe(
               "The key of this value in the result, and the name of its file, as: token.",
             ),
