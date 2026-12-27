@@ -27,7 +27,6 @@ import {
   ChangesTimeout,
   GitFailed,
   gitSaid,
-  dropChangesMemo,
   makeChangesWatch,
   newChangesMemo,
   readChanges,
@@ -201,6 +200,39 @@ describe("readChanges", () => {
       }
     },
   )
+
+  // A tracked folder replaced by a link must never reveal the line counts
+  // of files at its target. The link itself is a new path.
+  test("a link in place of a tracked folder deletes its old children", async () => {
+    const folder = repository()
+    const outside = mkdtempSync(join(tmpdir(), "runner-outside-"))
+    folders.push(outside)
+    mkdirSync(join(folder, "sub"))
+    writeFileSync(join(folder, "sub", "f"), "one\n")
+    git(folder, "add", "sub")
+    git(folder, "commit", "-qm", "sub")
+    renameSync(join(folder, "sub"), join(outside, "old"))
+    writeFileSync(join(outside, "f"), "hidden\n".repeat(10))
+    symlinkSync(outside, join(folder, "sub"))
+    expect((await readChanges(folder))?.uncommitted.files).toEqual([
+      { path: "sub", new: true, added: 1, removed: 0 },
+      { path: "sub/f", deleted: true, added: 0, removed: 1 },
+    ])
+  })
+
+  // A raw byte comparison would report an edit on every CRLF checkout,
+  // and trimming the last line would hide a missing final newline.
+  test("text=auto ignores checkout CRLF but counts a lost final newline", async () => {
+    const folder = repository()
+    writeFileSync(join(folder, ".gitattributes"), "*.txt text=auto\n")
+    git(folder, "add", ".gitattributes")
+    git(folder, "commit", "-qm", "text")
+    writeFileSync(join(folder, "a.txt"), "one\r\ntwo\r\n")
+    writeFileSync(join(folder, "b.txt"), "gone")
+    expect((await readChanges(folder))?.uncommitted.files).toEqual([
+      { path: "b.txt", added: 1, removed: 1 },
+    ])
+  })
 
   // Bug: git diff --numstat stops at a tracked file that it cannot read
   // (mode 000), so the read threw and the view showed nothing, while git
@@ -433,39 +465,27 @@ describe("readChanges", () => {
     expect(readFileSync(join(folder, ".git", "index")).equals(index)).toBe(true)
   })
 
-  // A read diffs against its own copy of the index. A copy that missed a
-  // later write of the index would hide a staged file: `ls-files --others`
-  // no longer lists it either.
   test("a read with a memo sees a file staged since the last read, and writes no index", async () => {
     const folder = repository()
     const memo = newChangesMemo()
-    try {
-      // A file whose only change is its time makes the next read refresh
-      // the copy.
-      const past = new Date(1_000_000_000_000)
-      utimesSync(join(folder, "a.txt"), past, past)
-      const first = await readChanges(folder, { memo })
-      expect(first?.uncommitted.files).toEqual([])
-      writeFileSync(join(folder, "n.txt"), "new\n")
-      git(folder, "add", "n.txt")
-      const index = readFileSync(join(folder, ".git", "index"))
+    const past = new Date(1_000_000_000_000)
+    utimesSync(join(folder, "a.txt"), past, past)
+    const first = await readChanges(folder, { memo })
+    expect(first?.uncommitted.files).toEqual([])
+    writeFileSync(join(folder, "n.txt"), "new\n")
+    git(folder, "add", "n.txt")
+    const index = readFileSync(join(folder, ".git", "index"))
 
-      const second = await readChanges(folder, { memo })
+    const second = await readChanges(folder, { memo })
 
-      expect(second?.uncommitted.files).toEqual([
-        { path: "n.txt", added: 1, removed: 0, new: true },
-      ])
-      expect(readFileSync(join(folder, ".git", "index")).equals(index)).toBe(
-        true,
-      )
-    } finally {
-      await dropChangesMemo(memo)
-    }
+    expect(second?.uncommitted.files).toEqual([
+      { path: "n.txt", added: 1, removed: 0, new: true },
+    ])
+    expect(readFileSync(join(folder, ".git", "index")).equals(index)).toBe(true)
   })
 
-  // The first read of a memo refreshes its copy of the index. A file edited
-  // in the second that git wrote the index, to the same size, keeps the stat
-  // of its entry: only the racy rule makes git hash it.
+  // A same-size edit in the second of the index write can keep the stat
+  // of its entry. Only the racy rule makes the runner compare it.
   test("a read with a memo lists a file edited in the second that git wrote the index", async () => {
     const folder = repository()
     // Git cannot set the change time of a file back.
@@ -477,15 +497,11 @@ describe("readChanges", () => {
     writeFileSync(join(folder, "a.txt"), "one\nTWO\n")
     utimesSync(join(folder, "a.txt"), at, at)
     const memo = newChangesMemo()
-    try {
-      for (let read = 0; read < 2; read++) {
-        const changes = await readChanges(folder, { memo })
-        expect(changes?.uncommitted.files).toEqual([
-          { path: "a.txt", added: 1, removed: 1 },
-        ])
-      }
-    } finally {
-      await dropChangesMemo(memo)
+    for (let read = 0; read < 2; read++) {
+      const changes = await readChanges(folder, { memo })
+      expect(changes?.uncommitted.files).toEqual([
+        { path: "a.txt", added: 1, removed: 1 },
+      ])
     }
   })
 
@@ -890,7 +906,6 @@ describe("readChanges", () => {
     const took = performance.now() - started
     const second = await readChanges(folder, { memo })
     clearInterval(tick)
-    await dropChangesMemo(memo)
 
     expect(took).toBeLessThan(2_000)
     expect(gap).toBeLessThan(150)
@@ -1005,10 +1020,10 @@ describe("readChanges", () => {
     const clean = join(marks, "clean.sh")
     writeFileSync(clean, `#!/bin/sh\ntouch '${join(marks, "clean")}'\ncat\n`)
     chmodSync(clean, 0o755)
-    git(folder, "config", "filter.x.clean", clean)
+    git(folder, "config", "filter.x+y.clean", clean)
     writeFileSync(
       join(folder, ".git", "info", "attributes"),
-      "*.bin filter=x\n",
+      "*.bin filter=x+y\n",
     )
     // 5 more files than the cap of the view (`PLACE_FILES_CAP`, 200).
     for (let i = 0; i < 205; i++) {
@@ -1452,20 +1467,17 @@ describe("the watch", () => {
     expect(good).toMatchObject({ uncommitted: { files: [{ path: "a.txt" }] } })
     expect(watch.failure()).toBeNull()
 
-    // A filter driver name that is not UTF-8 makes each read throw.
+    // A broken config makes each read throw.
     const config = join(folder, ".git", "config")
     const before = readFileSync(config)
-    appendFileSync(
-      config,
-      Buffer.from('[filter "bad\xff"]\n\tclean = cat\n', "latin1"),
-    )
+    appendFileSync(config, "[bad\n")
     writeFileSync(join(folder, "b.txt"), "edited too\n")
     const seen = changed
     watch.turnEnded()
     await watch.idle()
     expect(watch.current()).toEqual(good)
     expect(watch.failure()).toMatchObject({
-      reason: "A filter driver name in the git config is not UTF-8.",
+      reason: expect.stringContaining("Git cannot read line"),
     })
     expect(changed).toBeGreaterThan(seen)
 
@@ -1675,7 +1687,7 @@ describe("the watch", () => {
 describe("the commands of the place", () => {
   // The bug: a read of the changes runs a command that an agent wrote into
   // the git config of the place, outside the sandbox of the agent.
-  test("a read runs no filter, monitor or submodule command of the place", async () => {
+  test("a read runs no filter, monitor or submodule command while the config changes", async () => {
     const folder = repository()
     const marks = mkdtempSync(join(tmpdir(), "runner-marks-"))
     folders.push(marks)
@@ -1703,17 +1715,27 @@ describe("the commands of the place", () => {
       "inner",
     )
     writeFileSync(join(folder, "req.txt"), "one\n")
-    git(folder, "add", "req.txt")
+    const racy = join(folder, "racy.txt")
+    const at = 1_000_000_000
+    writeFileSync(racy, "one\n")
+    utimesSync(racy, at, at)
+    git(folder, "config", "core.trustctime", "false")
+    git(folder, "add", "req.txt", "racy.txt")
     git(folder, "commit", "-q", "-m", "submodule")
     // Out of the index, so its count is against the old blob.
     git(folder, "rm", "-q", "--cached", "b.txt")
     writeFileSync(join(folder, "b.txt"), "gone\nback\n")
     writeFileSync(join(folder, "a.txt"), "one\ntwo\nthree\n")
     const sub = join(folder, "inner")
+    writeFileSync(racy, "two\n")
+    utimesSync(racy, at, at)
+    utimesSync(join(folder, ".git", "index"), at + 0.5, at + 0.5)
     git(sub, "config", "filter.inner.clean", script("inner", "cat\n"))
     writeFileSync(join(sub, ".gitattributes"), "f.txt filter=inner\n")
     writeFileSync(join(sub, "f.txt"), "two\n")
     // Git splits a `-c` option at the first `=`, so this name escapes one.
+    const config = join(folder, ".git", "config")
+    const original = readFileSync(config)
     git(folder, "config", "filter.x=y.clean", script("clean", "cat\n"))
     git(folder, "config", "filter.x=y.required", "true")
     // A driver with no command that must run: git fails the diff.
@@ -1743,10 +1765,24 @@ describe("the commands of the place", () => {
 
     const global = process.env.GIT_CONFIG_GLOBAL
     process.env.GIT_CONFIG_GLOBAL = join(home, "gitconfig")
-    let changes: PlaceChanges | null
+    // Each replacement is a complete, valid config. No assertion depends
+    // on which one Git saw, or how often a replacement won the race.
+    const configured = readFileSync(config)
+    let writing = true
+    const writer = (async () => {
+      while (writing) {
+        for (const bytes of [original, configured]) {
+          await fsPromises.writeFile(config + ".next", bytes)
+          await fsPromises.rename(config + ".next", config)
+        }
+      }
+    })()
+    let changes: PlaceChanges | null = null
     try {
-      changes = await readChanges(folder)
+      for (let i = 0; i < 4; i++) changes = await readChanges(folder)
     } finally {
+      writing = false
+      await writer
       if (global === undefined) delete process.env.GIT_CONFIG_GLOBAL
       else process.env.GIT_CONFIG_GLOBAL = global
     }
@@ -1760,12 +1796,13 @@ describe("the commands of the place", () => {
       { path: ".gitignore", added: 1, removed: 0 },
       { path: "a.txt", added: 1, removed: 0 },
       { path: "b.txt", added: 1, removed: 0 },
+      { path: "racy.txt", added: 1, removed: 1 },
       { path: "req.txt", added: 1, removed: 0 },
     ])
   })
 
   // The bug: a filter driver name that is not valid UTF-8 skipped the filter guard.
-  test("a read refuses a filter driver name that is not UTF-8, and runs no filter", async () => {
+  test("a read handles a filter driver name that is not UTF-8, and runs no filter", async () => {
     const folder = repository()
     const marks = mkdtempSync(join(tmpdir(), "runner-marks-"))
     folders.push(marks)
@@ -1788,16 +1825,16 @@ describe("the commands of the place", () => {
     )
     writeFileSync(join(folder, "a.txt"), "one\ntwo\nthree\n")
 
-    await expect(readChanges(folder)).rejects.toThrow("not UTF-8")
+    expect((await readChanges(folder))?.filtered).toEqual(["a.txt"])
     expect(existsSync(marker)).toBe(false)
     // The driver works: a plain git call runs it.
     git(folder, "hash-object", "a.txt")
     expect(existsSync(marker)).toBe(true)
   })
 
-  // The bug: an E2BIG from long filter driver names blames hooks, so the
-  // owner removes `hook.*` keys that are not the cause.
-  test("an E2BIG from long filter driver names names the filter keys", async () => {
+  // A read once put every driver name in the environment. With enough
+  // drivers, the OS refused the next call and the list never loaded.
+  test("long filter driver names cannot exhaust the environment of a read", async () => {
     const folder = repository()
     // Each driver of 1000 bytes adds four off keys of about 1 KiB. The room
     // of an exec is 1 MiB on macOS. On Linux it is a quarter of the stack
@@ -1813,7 +1850,9 @@ describe("the commands of the place", () => {
     appendFileSync(join(folder, ".git/config"), drivers)
     writeFileSync(join(folder, "a.txt"), "one\n")
 
-    await expect(readChanges(folder)).rejects.toThrow("`filter.*` keys")
+    expect((await readChanges(folder))?.uncommitted.files).toEqual([
+      { path: "a.txt", added: 0, removed: 1 },
+    ])
   })
 
   // The bug: a read of a partial clone fetches a missing object, and the
