@@ -18,7 +18,7 @@ The skills that agents with a workspace can load are in `skills/` next to the ag
 
 The app installs on its own ([README](../README.md#1-make-your-project)), and your agents name no version of it:
 
-- An agent imports `@jrnxf/tiller/define` and the other modules of the app, and `zod`, with no install. The app gives its own copy, also when a `node_modules` near the agent holds another one. This holds for the whole process, so a package of yours that needs `zod` 3 must import `zod/v3`.
+- An agent imports `@jrnxf/tiller/define` and the other modules of the app, and `zod`, with no install. The app gives its own copy, also when a `node_modules` near the agent holds another one. This holds for the whole process, so a package of yours that needs `zod` 3 must import `zod/v3`. The app gives its `react` and `react-dom` in the same way, because it renders your mail.
 - For another package, put a `package.json` in the agents folder or in a folder above it, and run `bun install` there. With a linked folder, that is the real folder. An import that is not installed fails the load: the app never installs a package by itself.
 - `tiller types` writes a `tsconfig.json` in the agents folder. It tells your editor and `tsc -p <folder>` where the types of the app are. Its paths fit one machine, so keep it out of git. Run it again after an update of the app.
 - An update of the app can change `defineAgent`. Run `tiller check` and `tiller test` before you restart the service on a new version.
@@ -417,4 +417,4 @@ await platform.close()
 
 `agents/hello/agent.test.ts` of the starter tests one tool. `agents/daily-digest/agent.test.ts` of the daily digest runs the whole agent from a schedule slot, with a local feed server and a local SMTP server.
 
-Run the tests with `tiller test`. It runs `bun test` in the agents folder and gives your tests the modules of the app. Flags go to `bun test`, such as `tiller test hello --timeout 20000`. Run `tiller check` in CI too, so a broken agent file fails before a deploy. The workflow of the starter does both.
+Run the tests with `tiller test`. It runs `bun test` in the agents folder and gives your tests the modules of the app. Flags go to `bun test`, such as `tiller test hello --timeout 20000`. It finds no test outside the agents folder: for the tests of `lib/` next to it, also run `tiller test ../lib`. Run `tiller check` in CI too, so a broken agent file fails before a deploy. The workflow of the starter does both.

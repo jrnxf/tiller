@@ -49,6 +49,38 @@ test("an agent and its test load from the config folder with no node_modules", a
   expect(run.code).toBe(0)
 })
 
+// Bug: a mail component that uses a React hook crashes the render, because the
+// app renders it with another copy of React than the one of the project.
+test("a mail component of a project with its own React can use a hook", async () => {
+  const project = join(home, "mail")
+  cpSync(
+    join(root, "node_modules/react"),
+    join(project, "node_modules/react"),
+    {
+      recursive: true,
+    },
+  )
+  mkdirSync(join(project, "agents/mail"), { recursive: true })
+  writeFileSync(
+    join(project, "agents/mail/mail.test.ts"),
+    `import { renderMailHtml } from "@jrnxf/tiller/mail"
+import { expect, test } from "bun:test"
+import { createElement, useMemo } from "react"
+
+function Total() {
+  return createElement("p", null, useMemo(() => "total 3", []))
+}
+
+test("renders", async () => {
+  expect(await renderMailHtml(createElement(Total))).toContain("total 3")
+})
+`,
+  )
+  const run = await tiller("test", { TILLER_AGENTS: join(project, "agents") })
+  expect(run.stderr).toContain("1 pass")
+  expect(run.code).toBe(0)
+})
+
 // Bug: an unknown import in an agent is installed from npm.
 test("an unknown import in an agent fails the load, and Bun asks the registry for nothing", async () => {
   const agents = join(home, "typo")

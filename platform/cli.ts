@@ -383,15 +383,16 @@ async function sandboxEnsure(withProfiles: boolean): Promise<number> {
     await import("./sandbox/podman-ensure")
   const { defaultImage } = await import("./define/agent")
   // The custom images of the agents go stale with the sandbox image. A
-  // machine with no agents folder has none.
+  // machine with no agents folder has none. A folder that TILLER_AGENTS names
+  // must load: a typo there would skip the check of those images.
   const dir = await agentsDir()
   let agents: readonly Agent[] = []
-  if (existsSync(dir)) {
+  if (process.env.TILLER_AGENTS || existsSync(dir)) {
     try {
       agents = (await loadAgents(dir)).agents()
     } catch (error) {
       console.error(
-        `The load of the agents failed: ${error instanceof Error ? error.message : String(error)}. Run it by hand: tiller check`,
+        `The load of the agents failed: ${message(error).replace(/\.$/, "")}. Run it by hand: tiller check`,
       )
       return 1
     }

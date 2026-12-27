@@ -203,6 +203,8 @@ const schema = z.object({
   // always trusted. Any other address may call only the run routes, with
   // RUNS_API_TOKEN. With none set, every address is trusted.
   TRUSTED_PEERS: addressList.optional(),
+  // agentsFolder reads it, for the commands that need no other variable.
+  TILLER_AGENTS: text.optional(),
 })
 
 /**
@@ -210,8 +212,8 @@ const schema = z.object({
  * XDG_CONFIG_HOME, else `~/.config/tiller/agents`. An empty value counts as
  * unset, and so does a relative XDG_CONFIG_HOME, as its specification says.
  *
- * It is not in the schema: `tiller check` and `tiller test` read it with no
- * database and no other variable.
+ * It reads the environment and not a Config: `tiller check` and `tiller test`
+ * run with no database and no other variable.
  */
 export function agentsFolder(env: Env): string {
   if (env.TILLER_AGENTS) return resolve(env.TILLER_AGENTS)

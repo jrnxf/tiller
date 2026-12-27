@@ -332,7 +332,7 @@ A safe shape for the deploy:
 
 1. CI of your project runs its type check, its tests and `tiller check` on the merged commit. [examples/starter](../examples/starter) has such a workflow.
 2. The host gets the commit, for example on a timer with a read-only deploy key. It installs the commit only if it descends from the commit that runs now, so a force push cannot install an older commit.
-3. The host puts the commit in a new folder. A new version of the app goes in a new folder too, with `bun add`. Then the host runs `tiller check` and `tiller sandbox ensure` with the new folders as the account of the service (see [The sandbox](#the-sandbox), step 5). A failed install or a failed `tiller sandbox ensure` leaves the running version up.
+3. The host puts the commit in a new folder. A new version of the app goes in a new folder too, with `bun add`. If your project has a `package.json`, the host runs `bun install --frozen-lockfile` in its new folder. Then the host runs `tiller check` and `tiller sandbox ensure` with the new folders as the account of the service (see [The sandbox](#the-sandbox), step 5). A failed install or a failed `tiller sandbox ensure` leaves the running version up.
 4. The host switches to the new folders and restarts the service. The service applies new migrations at start.
 5. The host checks that `GET /v1/info` answers. If it does not, the host goes back to the previous folder, or it logs the command that goes back. That route needs no credential, so the check needs none. Each step writes its result to the journal of the host.
 
@@ -357,6 +357,7 @@ sudo -u agents cp package.json bun.lock /srv/agents/data/
 sudo -u agents -H /usr/local/bin/bun add https://github.com/jrnxf/tiller/releases/download/v<new version>/jrnxf-tiller-<new version>.tgz
 before=$(sudo -u agents git -C /srv/agents/app rev-parse HEAD)
 sudo -u agents -H git -C /srv/agents/app pull --ff-only
+sudo -u agents -H /usr/local/bin/bun install --cwd /srv/agents/app --frozen-lockfile
 sudo -u agents -H /usr/local/bin/bun --env-file=/srv/agents/agents.env ./node_modules/.bin/tiller check
 sudo -u agents -H env XDG_RUNTIME_DIR=/run/user/$(id -u agents) \
   /usr/local/bin/bun --env-file=/srv/agents/agents.env ./node_modules/.bin/tiller sandbox ensure
@@ -366,15 +367,16 @@ curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/v
 
 The service stays up until the restart. At its start, the new version applies its migrations, then serves. The last command must print the id, name and protocol versions of the hub. It reads `GET /v1/info`, because that route needs no credential. Every `/api/` route needs one since the sign-in. Use the `LISTEN_HOST` and `LISTEN_PORT` of your env file. Then open the console, and check that live runs resumed.
 
-If `bun add`, `tiller check` or `tiller sandbox ensure` fails, go back to the versions that run. Do it before a restart of the service: a restart loads the files on the disk.
+If `bun add`, `bun install`, `tiller check` or `tiller sandbox ensure` fails, go back to the versions that run. Do it before a restart of the service: a restart loads the files on the disk.
 
 ```
 sudo -u agents -H git -C /srv/agents/app reset --hard "$before"
+sudo -u agents -H /usr/local/bin/bun install --cwd /srv/agents/app --frozen-lockfile
 sudo -u agents cp /srv/agents/data/package.json /srv/agents/data/bun.lock .
 sudo -u agents -H /usr/local/bin/bun install --frozen-lockfile
 ```
 
-The `tiller sandbox ensure` line keeps the sandbox image and the proxy image up to date. On a host with no sandboxes, leave it out.
+The `tiller sandbox ensure` line keeps the sandbox image and the proxy image up to date. On a host with no sandboxes, leave it out. If your project has no `package.json`, leave out the `bun install --cwd /srv/agents/app` lines.
 
 ## Reset the database
 
