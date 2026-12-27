@@ -5,6 +5,8 @@ Status: built. Changed from the plan:
 - The summary has the new optional field `startedBy`: `{ id, name }` of the automation that sent the first message. The runner reads it from the log, so a thread of before this change gets its icon too. A thread that the owner started keeps no icon when an automation goes on with it.
 - The place in the list is `lastAt`. A run that may be quiet does not move it until the run has news. A move at the start would send the row up, and down again at the quiet end.
 - The readers of `lastAt`, checked one by one. The sorts of the lists (the runner, the hub and the app), of the repository chip and of the defaults of a new automation read it as "used last", and a watch with nothing to say is no use of a thread. The age of an idle row is the word "Quiet" now. The push reads `lastAt` only for a host stop, to stay silent about a thread of more than 24h. A stop in a weekly watch would then look old. So `lastAt` counts each entry of the run while the thread is `failed`. The Mac alert does not read `lastAt`. An agent that lists threads gets the same value as the list.
+- The board and the child list of a thread show an age too, so they say "Quiet" as well.
+- A thread that needs the owner for something else, such as a failed check, is not shown as quiet.
 - The full list says "Quiet 18m" with a muted mark where it says "Done 3h". Its label always has an age.
 - The icon has a tooltip with the name of the automation.
 - No unread dot: no list has one today, so there was nothing to hide.
@@ -12,9 +14,9 @@ Status: built. Changed from the plan:
 - A retry of the owner is never quiet.
 - No migration.
 
-**The snooze stays through a quiet run.** Help Scout (by default), Productlane and Meetergo end a snooze when a new message comes. A quiet run brings no message. With the old rule, a watch of each hour ended each snooze within the hour. The snooze now also holds the last turn and `lastAt`, so an ask or a failure in the middle of a run still ends it. A snooze of an older app has no such mark and follows the old rule.
+**The snooze stays through a quiet run.** Help Scout (by default), Productlane and Meetergo end a snooze when a new message comes. A quiet run brings no message. With the old rule, a watch of each hour ended each snooze within the hour. The snooze now also holds the state, the turn and `lastAt`, so an ask or a failure in the middle of a run still ends it. A snooze of an older app has no such mark and follows the old rule.
 
-**An archived thread comes back, also for a quiet run.** Section 5.4 of the spec says so, and nobody knows at the start of a run whether it is quiet. It comes back to its old place, as read and with the word "Quiet". The Codex app archives a run with nothing to report. To archive the thread again after the run would follow it, but an archive stops the background tasks of the thread and removes its worktree. A pause of the automation keeps its thread away.
+**An archived thread comes back, also for a quiet run.** Section 5.4 of the spec says so, and nobody knows at the start of a run whether it is quiet. It comes back to the place that it had before the archive, as read and with the word "Quiet". The Codex app archives a run with nothing to report. To archive the thread again after the run would follow it, but an archive stops the background tasks of the thread and removes its worktree. A pause of the automation keeps its thread away.
 
 **Older versions.** `threadSummarySchema` is a loose object in each version, so an unknown field passes and refuses no frame.
 

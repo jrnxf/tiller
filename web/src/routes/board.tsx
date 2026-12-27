@@ -7,6 +7,7 @@ import {
   providerLabelOf,
   modelLabel,
   placeLabel,
+  isQuiet,
   seenSeqOf,
   titleOf,
   type Band,
@@ -648,6 +649,7 @@ function ReviewCard({
 function LandedRow({ card }: { card: Card }) {
   const { thread, band } = card
   const failed = band.owner.case === "failed"
+  const quiet = isQuiet(thread.summary)
   const merged = band.work.some(
     (line) =>
       (line.kind === "pull-request" && line.chip.state === "merged") ||
@@ -667,12 +669,18 @@ function LandedRow({ card }: { card: Card }) {
         aria-hidden
         className={cn(
           "size-3 shrink-0",
-          failed ? "text-fail" : merged ? "text-merged" : "text-pass",
+          failed
+            ? "text-fail"
+            : merged
+              ? "text-merged"
+              : quiet
+                ? "text-muted-foreground"
+                : "text-pass",
         )}
       />
       <span className="min-w-0 flex-1 truncate">{titleOf(thread.summary)}</span>
       <span className="shrink-0 text-muted-foreground num">
-        {failed ? "Failed" : (band.label.age ?? "")}
+        {failed ? "Failed" : quiet ? "Quiet" : (band.label.age ?? "")}
       </span>
     </Link>
   )

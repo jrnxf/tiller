@@ -575,8 +575,9 @@ export function matchesArchived(
  * end of the tasks by a new process are the runner's own facts, not work of
  * the thread: an idle thread keeps its place and its age. Claude Code sorts
  * its sessions by the last message, and the end of a background task does
- * not move one up. A thread that leaves the archive goes back to its place:
- * an automation takes its thread out before it knows of any news.
+ * not move one up. A thread that leaves the archive goes back to its place
+ * (the runner keeps it): an automation takes its thread out before it knows
+ * of any news.
  *
  * The entries of a quiet run need `movesUp`.
  */

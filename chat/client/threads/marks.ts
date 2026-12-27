@@ -40,8 +40,12 @@ export type Snooze = {
   at?: SnoozeMark
 }
 
-/** The turn whose news the owner saw (null while one runs), and `lastAt`. */
-type SnoozeMark = { turn: string | null; lastAt: number }
+type SnoozeMark = {
+  state: string
+  /** The turn that ran or waited, else the last one that ended. */
+  turn: string | null
+  lastAt: number
+}
 
 const marksSchema = z.object({
   seen: z.record(z.string(), z.number().int().nonnegative()).catch({}),
@@ -52,7 +56,11 @@ const marksSchema = z.object({
         until: z.number(),
         seq: z.number().int().nonnegative(),
         at: z
-          .object({ turn: z.string().nullable(), lastAt: z.number() })
+          .object({
+            state: z.string(),
+            turn: z.string().nullable(),
+            lastAt: z.number(),
+          })
           .optional(),
       }),
     )
@@ -162,7 +170,7 @@ type SnoozeInput = {
   state: string
   turn?: string
   lastAt?: number | null
-  lastResult?: { turn: string | null } | null
+  lastResult?: { turn: string | null; quiet?: boolean } | null
 }
 
 function turnOf({ turn, lastResult }: SnoozeInput): string | null {
@@ -175,8 +183,8 @@ export function snoozeOf(summary: SnoozeInput, until: number): Snooze {
     until,
     seq: summary.seq,
     at: {
-      // A turn that runs still has its news to tell. One that waits told it.
-      turn: summary.state === "running" ? null : turnOf(summary),
+      state: summary.state,
+      turn: turnOf(summary),
       lastAt: summary.lastAt ?? 0,
     },
   }
@@ -190,10 +198,10 @@ export function snoozeOf(summary: SnoozeInput, until: number): Snooze {
  * the app may have missed the frame of the running turn, and sees the
  * thread wait again. The line of a reminder is no turn, so `workSeq` counts.
  *
- * A quiet run of an automation is no news, so it leaves the snooze: the turn
- * must have moved the thread too (`lastAt`). A run that could be quiet has
- * its first news, such as an ask or a failure, in a frame that is not
- * `running`, so there the new turn ends the snooze.
+ * A quiet run of an automation is no news, so it leaves the snooze. A run
+ * that may be quiet has not moved the thread (`lastAt`) while it runs, and
+ * its first news can come in a frame that is not `running`: another turn, or
+ * a thread that now waits or failed.
  */
 export function snoozeEndedBy(
   snooze: Snooze,
@@ -202,9 +210,19 @@ export function snoozeEndedBy(
 ): boolean {
   if ((summary.workSeq ?? summary.seq) <= snooze.seq) return false
   const { at } = snooze
-  if (at !== undefined && (summary.lastAt ?? 0) <= at.lastAt) return false
-  if (catchUp || summary.state === "running") return true
-  return at !== undefined && turnOf(summary) !== at.turn
+  const { state } = summary
+  if (at === undefined) return catchUp || state === "running"
+  const quiet = state === "idle" && summary.lastResult?.quiet === true
+  if (state === "running" || (quiet && catchUp)) {
+    return (summary.lastAt ?? 0) > at.lastAt
+  }
+  if (quiet) return false
+  return (
+    catchUp ||
+    at.state === "running" ||
+    turnOf(summary) !== at.turn ||
+    (state !== "idle" && state !== at.state)
+  )
 }
 
 /** "Snooze until tomorrow": 09:00 of the next day, in the local time zone. */

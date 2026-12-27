@@ -777,12 +777,15 @@ test("a quiet run ends the snooze of its thread", () => {
     },
   }
   const asks = { ...runs, state: "waiting", seq: 16, lastAt: NOW } as const
-  const renamed = { ...idle, seq: 13, lastAt: NOW }
+  // The host stopped in the run: no turn, and no result.
+  const stops = { ...idle, state: "failed", seq: 15, lastResult: null } as const
+  const renamed = { ...quiet, seq: 19, lastAt: NOW }
   expect(
-    [runs, quiet, asks, renamed].map((one) =>
+    [runs, quiet, renamed, asks, stops].map((one) =>
       snoozeEndedBy(snooze, one, false),
     ),
-  ).toEqual([false, false, true, false])
+  ).toEqual([false, false, false, true, true])
+  expect(snoozeEndedBy(snoozeOf(runs, NOW + HOUR), stops, false)).toBe(true)
   expect(snoozeEndedBy(snooze, quiet, true)).toBe(false)
 })
 

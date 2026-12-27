@@ -108,6 +108,13 @@ function setUp() {
     retry: () =>
       turnOf({ id: crypto.randomUUID(), thread, type: "turn.retry" }),
     summary: () => runner.thread(thread),
+    archive: (archived: boolean) =>
+      runner.command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "thread.update",
+        archived,
+      }),
     /** The URL of the server of the automation tools, when the turn has it. */
     tools: () => access?.urls.run,
     /** The agent says that it has nothing to report. */
@@ -205,6 +212,11 @@ test("a quiet run moves its thread to the top of the list", async () => {
   expect(s.summary()?.lastAt).toBe(lastAt)
   await s.quiet("Nothing new.")
   expect((await s.finish()).lastAt).toBe(lastAt)
+
+  // The automation takes its thread out of the archive before a run.
+  await s.archive(true)
+  await s.archive(false)
+  expect(s.summary()?.lastAt).toBe(lastAt)
 
   // The end of a run with news moves it.
   await s.start(automation)

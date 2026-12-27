@@ -77,10 +77,15 @@ export function shownState(summary: ThreadRow, now: number): SessionState {
 
 /**
  * The last turn was a run of an automation with nothing to report
- * (automations spec 5.7), and nothing runs or failed after it.
+ * (automations spec 5.7), and nothing runs or failed after it. A thread that
+ * needs the owner for something else, as a failed check, is not quiet.
  */
 export function isQuiet(summary: ThreadRow): boolean {
-  return summary.state === "idle" && summary.lastResult?.quiet === true
+  return (
+    summary.state === "idle" &&
+    !summary.needsYou &&
+    summary.lastResult?.quiet === true
+  )
 }
 
 function joined(...parts: (string | null)[]): string {

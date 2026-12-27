@@ -25,6 +25,7 @@ import {
   pullRequestRowWord,
   pullRequestSum,
   runningTurnStart,
+  isQuiet,
   shortAge,
   splitPath,
   spentText,
@@ -1539,6 +1540,17 @@ function GitChanges({
 // --- Child threads ------------------------------------------------------------
 
 /**
+ * The time at the end of a child row. A run that may be quiet does not move
+ * `lastAt`, so a child that works counts from the start of its state.
+ */
+function childAge(child: ThreadRow, now: number): string {
+  if (isQuiet(child)) return "Quiet"
+  const works = child.state === "running" || child.state === "waiting"
+  const at = (works ? child.stateSince : undefined) ?? child.lastAt
+  return at === null ? "" : shortAge(now - at)
+}
+
+/**
  * The child threads, oldest start first. A row opens its child. "Stop"
  * sends `turn.cancel` with the turn of the summary of the child (spec 5.7),
  * so a late click cannot stop the next turn. A child with no turn in its
@@ -1597,7 +1609,7 @@ function ChildThreads({
                     {modelLabelOf(child.model)}
                   </span>
                 )}
-                {child.lastAt === null ? "" : shortAge(now - child.lastAt)}
+                {childAge(child, now)}
               </span>
             </Link>
             {turn !== null && (
