@@ -1,0 +1,137 @@
+// What the runner remembers of its reads of GitHub (event triggers spec
+// 5.6): which events it watches, and which ones need no report. It holds
+// keys and times, and no title and no login.
+import { and, eq, inArray } from "drizzle-orm"
+
+import { run } from "./run"
+import { eventSeen, eventWatches } from "./schema"
+
+import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
+
+/**
+ * One thing that the runner watches in a repository. `place` says where a
+ * failed check is looked for, and is empty for each other event.
+ */
+export type EventWatch = { event: string; place: string }
+
+/** An event of a read, with each watch that finds it. */
+export type FoundEvent = {
+  key: string
+  /** When it happened, in ms. */
+  at: number
+  watches: readonly EventWatch[]
+}
+
+/**
+ * How far the clock of this machine can be ahead of GitHub's. An event of
+ * this long before the first read still counts as new when that read did not
+ * give it.
+ */
+export const CLOCK_SLACK_MS = 5 * 60_000
+
+export type EventRows = {
+  /**
+   * The keys of `found` that the service must get. `watches` is each watch of
+   * the repository, and `readAt` is when the read started.
+   *
+   * A watch with no row gets one, and this is its first read: what it finds
+   * was there before, so its keys are written as seen. A later read can find
+   * an event from before the first one too. A read holds only what changed
+   * last, so an old pull request with a new comment comes in late, and so
+   * does one that opens again. Its time gives it away, and it is seen too.
+   */
+  unseen(
+    repository: string,
+    watches: readonly EventWatch[],
+    found: readonly FoundEvent[],
+    readAt: number,
+  ): Set<string>
+  /** Writes the keys that the service took. */
+  take(repository: string, keys: Iterable<string>): void
+}
+
+const nameOf = ({ event, place }: EventWatch) => `${event}\n${place}`
+
+export function eventRows(
+  orm: BunSQLiteDatabase,
+  now: () => number,
+): EventRows {
+  function write(
+    to: Pick<BunSQLiteDatabase, "insert">,
+    repository: string,
+    keys: Iterable<string>,
+  ) {
+    const seenAt = now()
+    const rows = [...keys].map((key) => ({ key, repository, seenAt }))
+    if (rows.length === 0) return
+    run(() => to.insert(eventSeen).values(rows).onConflictDoNothing().run())
+  }
+
+  return {
+    unseen(repository, watches, found, readAt) {
+      return orm.transaction(
+        (tx) => {
+          const since = new Map(
+            run(() =>
+              tx
+                .select()
+                .from(eventWatches)
+                .where(eq(eventWatches.repository, repository))
+                .all(),
+            ).map((row) => [nameOf(row), row.firstReadAt]),
+          )
+          const added = watches.filter((watch) => !since.has(nameOf(watch)))
+          if (added.length > 0) {
+            run(() =>
+              tx
+                .insert(eventWatches)
+                .values(
+                  added.map(({ event, place }) => ({
+                    repository,
+                    event,
+                    place,
+                    firstReadAt: readAt,
+                  })),
+                )
+                .run(),
+            )
+          }
+          const known = new Set(
+            run(() =>
+              tx
+                .select({ key: eventSeen.key })
+                .from(eventSeen)
+                .where(
+                  and(
+                    eq(eventSeen.repository, repository),
+                    inArray(
+                      eventSeen.key,
+                      found.map(({ key }) => key),
+                    ),
+                  ),
+                )
+                .all(),
+            ).map(({ key }) => key),
+          )
+          const fresh = new Set<string>()
+          const old = new Set<string>()
+          for (const event of found) {
+            if (known.has(event.key)) continue
+            const isNew = event.watches.some((watch) => {
+              const first = since.get(nameOf(watch))
+              return first !== undefined && event.at >= first - CLOCK_SLACK_MS
+            })
+            ;(isNew ? fresh : old).add(event.key)
+          }
+          write(tx, repository, old)
+          return fresh
+        },
+        { behavior: "immediate" },
+      )
+    },
+
+    take(repository, keys) {
+      write(orm, repository, keys)
+    },
+  }
+}

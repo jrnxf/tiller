@@ -244,10 +244,10 @@ query($owner: String!, $name: String!) {
       pageInfo { hasNextPage }
       nodes {
         number title url createdAt isDraft isCrossRepository
-        author { login } authorAssociation headRefName headRefOid
+        author { login } authorAssociation
         commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
         timelineItems(itemTypes: [LABELED_EVENT], last: 20) {
-          nodes { ... on LabeledEvent { id createdAt actor { login } label { name } } }
+          nodes { ... on LabeledEvent { createdAt actor { login } label { name } } }
         }
       }
     }
@@ -267,6 +267,8 @@ query($owner: String!, $name: String!) {
 - `last: 20` for the labels: one call can add many labels, and `last: 5` lost two of seven. The cost is the same 1 point (section 2.2).
 - The read sees only the 20 issues that changed last. In a very busy repository, more than 20 can change while the machine sleeps, and an issue or a label past them is lost. 50 issues cost 2 points, not 1 (section 2.2), so the read keeps 20.
 - A rollup is `null` in the first seconds after a push. That is no failure and no success.
+- An answer that lacks a part of the query is a failed read. Else a first read would miss what is there, and the next read would take it as new.
+- GitHub answers `NOT_FOUND` for a repository that does not exist or that the sign-in cannot see, and `FORBIDDEN` when an organization has not let `gh` in. Both give the state `no_access`. It is no first read, so the runner writes no row for it.
 - The read never writes. The runner never reads a token: `gh` holds the sign-in (tools for threads spec, rule 7).
 - The reads run one after the other, as GitHub asks (section 2.3). They are no part of the 4 calls of the watch.
 - A repository with more than 50 open pull requests gets only the 50 that changed last. The status of that repository says so (section 5.11). A second page is a later step.
@@ -316,13 +318,13 @@ One query for many repositories costs less (3 points for 5), but one repository 
 
 Two tables in the store of the runner:
 
-- `event_watches`: one row for each repository and event that the service asked for, with the time of its first read.
-- `event_seen`: one row for each key that the service took, with its time.
+- `event_watches`: one row for each repository, event and place that the service asked for, with the time of its first read. Only `check.failed` has a place: `default`, `branch:<name>` or `pull_requests`. So a new branch is a first read of that branch alone.
+- `event_seen`: one row for each key that needs no report, with its repository and its time: the service took it, or it was there before the first read.
 
 Rules:
 
 1. **The first read starts nothing.** For a new row of `event_watches`, the runner writes each key of the first read to `event_seen` and reports none. So an automation never fires for what was there before it.
-2. A later read reports each key that is not in `event_seen`.
+2. A later read reports each key that is not in `event_seen`. An event whose time is more than 5m before the first read is old, and its key goes to `event_seen` with no report. The read holds only what changed last (section 5.3), so a comment can bring an old pull request or a label of last week into a later read, and so can a reopen. The 5m allow for a clock of the machine that is ahead of GitHub's. A `check.failed` has the time of its read, so this rule does not hold for it.
 3. The runner writes a key to `event_seen` only after the service took it. With no answer, the next read finds the key again and reports it again.
 4. A pause removes the row of `event_watches`. A resume is a first read again, so events during a pause start nothing. The same holds for a change of the repository, the event or the branch.
 5. The runner removes a key that is older than 90 days and that the last read did not give.
