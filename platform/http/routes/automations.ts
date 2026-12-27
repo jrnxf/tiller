@@ -21,12 +21,20 @@ import {
   type AutomationRunPage,
   type AutomationSettings,
   automationSettingsPatchSchema,
+  type GitHubReportAnswer,
+  gitHubReportSchema,
   type ModeOfProvider,
   REMINDER_TEXT_MAX,
   sessionInfoSchema,
 } from "@jrnxf/tiller/chat/protocol"
 
 import { publishAutomationChange } from "../../automations/changes"
+import { takeEvents } from "../../automations/door"
+import {
+  eventTroubleOf,
+  gitHubPush,
+  type RunnerFacts,
+} from "../../automations/github-states"
 import { AutomationError } from "../../automations/limits"
 import {
   checkAutomationMode,
@@ -35,8 +43,14 @@ import {
 } from "../../automations/modes"
 import { describeTrigger } from "../../automations/trigger"
 import {
+  type GitHubPushClaim,
+  readGitHubStates,
+  storeGitHubStates,
+} from "../../db/automation-events"
+import {
   lastAutomationRuns,
   pageAutomationRuns,
+  readLiveThreads,
 } from "../../db/automation-history"
 import {
   runAutomationNow,
@@ -62,6 +76,7 @@ import {
   type NewAutomation,
 } from "../../db/automations"
 import { readCopyRow } from "../../db/copy-reads"
+import { readRunnerFeatures, readRunnerName } from "../../db/hub-line"
 import { HttpError, json, type Route, type RouteContext } from "../router"
 import { positiveInteger, readBody, uuidPattern } from "./runs"
 
@@ -69,6 +84,7 @@ import type { z } from "zod"
 
 import type { Db } from "../../db/pool"
 import type { LineServer } from "../../hub/line"
+import type { NotificationChannel } from "../../notify/channel"
 import type { ApiError } from "../api-types"
 
 const RUNS_PAGE = 50
@@ -99,12 +115,19 @@ function idOf({ params }: RouteContext): string {
   return id
 }
 
+/**
+ * The most bytes of a report of GitHub events. It holds 100 events, and one
+ * with a long title, branch and label in 4-byte characters takes about 4 KB.
+ */
+const GITHUB_REPORT_BYTES = 512 * 1024
+
 /** The body, or a refusal with the sentence of its first problem. */
 async function bodyOf<T>(
   { request }: RouteContext,
   schema: z.ZodType<T>,
+  limit?: number,
 ): Promise<T> {
-  const parsed = schema.safeParse(await readBody(request))
+  const parsed = schema.safeParse(await readBody(request, limit))
   if (parsed.success) return parsed.data
   const issue = parsed.error.issues[0]
   const message = issue?.message ?? "check the fields"
@@ -135,17 +158,34 @@ function runAnswer(row: AutomationRunRow): AutomationRun {
     waitedMs: row.waitedMs,
     thread: row.thread,
     by: row.by === "owner" ? "owner" : "trigger",
+    events: row.events,
+    eventWords: row.eventWords,
+    catchUp: row.catchUp,
   }
 }
+
+/** The lines to the runners, as these routes use them. */
+type Lines = Pick<LineServer, "askDraft" | "isOpen">
+
+/** Where the routes read automations and the state of their runners. */
+type Reads = { db: Db; line: Lines | undefined }
 
 function answerOf(
   record: AutomationRecord,
   lastRun: AutomationRunRow | undefined,
+  facts: RunnerFacts,
   now: Date,
 ): Automation {
-  const { words, next } = describeTrigger(record.trigger, now)
+  // Only the door and the settle read this time.
+  const { eventsSince: _, ...fields } = record
+  const { trigger } = record
+  const { words, next } = describeTrigger(trigger, now)
+  const read =
+    trigger.kind === "event"
+      ? facts.github?.repositories.get(trigger.filter.repository)
+      : undefined
   return {
-    ...record,
+    ...fields,
     words,
     nextAt: record.nextAt?.getTime() ?? null,
     next: record.nextAt === null ? [] : next.map((slot) => slot.at),
@@ -153,28 +193,43 @@ function answerOf(
     createdAt: record.createdAt.getTime(),
     updatedAt: record.updatedAt.getTime(),
     deletedAt: record.deletedAt?.getTime() ?? null,
+    eventTrouble: eventTroubleOf(record, facts),
+    eventReadAt: read?.readAt.getTime() ?? null,
     lastRun: lastRun === undefined ? null : runAnswer(lastRun),
   }
 }
 
 async function answersOf(
-  db: Db,
+  { db, line }: Reads,
   records: readonly AutomationRecord[],
 ): Promise<Automation[]> {
   const last = await lastAutomationRuns(
     db,
     records.map((record) => record.id),
   )
+  const runners = records.flatMap(({ trigger, runner }) =>
+    trigger.kind === "event" && runner !== null ? [runner] : [],
+  )
+  const features = await readRunnerFeatures(db, runners)
+  const github = await readGitHubStates(db, runners)
   const now = new Date()
-  return records.map((record) => answerOf(record, last.get(record.id), now))
+  return records.map((record) => {
+    const runner = record.runner ?? ""
+    const facts = {
+      features: features.get(runner),
+      open: line?.isOpen(runner) ?? true,
+      github: github.get(runner),
+    }
+    return answerOf(record, last.get(record.id), facts, now)
+  })
 }
 
 async function answer(
-  db: Db,
+  reads: Reads,
   record: AutomationRecord,
   status = 200,
 ): Promise<Response> {
-  const [body] = await answersOf(db, [record])
+  const [body] = await answersOf(reads, [record])
   return json(body, { status })
 }
 
@@ -254,6 +309,29 @@ function movedPatch(
 }
 
 /**
+ * Refuses a reminder whose runner does not fit. On a GitHub event it needs
+ * one: nobody else reads GitHub for it, so it would never fire (event triggers
+ * spec 5.8). At a time, only a thread gives it one.
+ */
+function checkReminderRunner({
+  trigger,
+  runner,
+  thread,
+}: Pick<AutomationRecord, "trigger" | "runner" | "thread">): void {
+  if (trigger.kind === "event" && runner === null) {
+    throw invalid(
+      "A reminder on a GitHub event needs a Mac that reads GitHub. Choose a Mac.",
+    )
+  }
+  const alone = thread === null && trigger.kind === "time"
+  if (alone ? runner !== null : runner === null) {
+    throw invalid(
+      "A reminder names a thread together with its runner, or neither.",
+    )
+  }
+}
+
+/**
  * Refuses a change whose row does not fit its kind (the CHECK constraints of
  * the table, spec 5.1). A create has this from its schema.
  */
@@ -275,11 +353,23 @@ function checkShape(after: AutomationRecord): void {
       `The text of a reminder has at most ${REMINDER_TEXT_MAX} characters.`,
     )
   }
-  if ((after.runner === null) !== (after.thread === null)) {
-    throw invalid(
-      "A reminder names a thread together with its runner, or neither.",
-    )
+  checkReminderRunner(after)
+}
+
+/** The runner of a new automation, and the thread that it writes in. */
+function targetOf(body: AutomationCreate): {
+  runner: string | null
+  thread: string | null
+} {
+  if (body.kind === "run") {
+    return { runner: body.runner, thread: body.thread ?? null }
   }
+  const { line, runner } = body
+  if (line === undefined) return { runner: runner ?? null, thread: null }
+  if (runner !== undefined && runner !== line.runner) {
+    throw invalid("A reminder with a thread takes the runner of that thread.")
+  }
+  return line
 }
 
 function newAutomation(
@@ -329,7 +419,7 @@ function route(
  * Passes a sentence to a runner and gives its answer (spec 5.13). It writes
  * nothing. Only a device asks: a runner reads its sentences itself.
  */
-function draftRoute(line: Pick<LineServer, "askDraft">): Route {
+function draftRoute(line: Pick<Lines, "askDraft">): Route {
   return {
     method: "POST",
     path: "/v1/automations/draft",
@@ -351,14 +441,77 @@ function draftRoute(line: Pick<LineServer, "askDraft">): Route {
   }
 }
 
+/**
+ * Takes the GitHub events that a runner read (event triggers spec 5.7). The
+ * credential names the runner, so a report reaches only its own automations.
+ */
+function eventsRoute({
+  db,
+  channel,
+  log,
+}: {
+  db: Db
+  channel: NotificationChannel | undefined
+  log: (line: string) => void
+}): Route {
+  /** A push that fails fails no report, and the report does not wait for it. */
+  async function tell(runner: string, claim: GitHubPushClaim): Promise<void> {
+    if (channel === undefined) return
+    const failed = (error: unknown) => {
+      const text = error instanceof Error ? error.message : String(error)
+      log(`The push of a GitHub state failed (${channel.name}): ${text}`)
+    }
+    try {
+      const name = (await readRunnerName(db, runner)) ?? "your Mac"
+      channel.send(gitHubPush(claim, name)).catch(failed)
+    } catch (error) {
+      failed(error)
+    }
+  }
+
+  return route("POST", "/events", async (context) => {
+    const runner = runnerOf(context)
+    if (runner === null) {
+      throw new HttpError(
+        403,
+        "forbidden",
+        "This path takes a runner credential.",
+      )
+    }
+    const report = await bodyOf(
+      context,
+      gitHubReportSchema,
+      GITHUB_REPORT_BYTES,
+    )
+    const { events } = report
+    const stored = await storeGitHubStates(db, runner, report, new Date())
+    // Before the events: an error of one must not hide a state that began.
+    if (stored.changed) publishAutomationChange()
+    if (stored.push !== null) await tell(runner, stored.push)
+    await takeEvents({ db }, { source: "runner", runner, events })
+    const body: GitHubReportAnswer = { taken: events.map(({ key }) => key) }
+    return json(body)
+  })
+}
+
 export function automationRoutes({
   db,
   line,
+  channel,
+  log = (text) => console.warn(text),
 }: {
   db: Db
-  /** The lines to the runners. With none, no route reads a sentence. */
-  line?: Pick<LineServer, "askDraft"> | undefined
+  /**
+   * The lines to the runners. With none, no route reads a sentence, and no
+   * runner counts as offline.
+   */
+  line?: Lines | undefined
+  /** The push channel. With none, push is off. */
+  channel?: NotificationChannel | undefined
+  log?: ((line: string) => void) | undefined
 }): Route[] {
+  const reads: Reads = { db, line }
+
   /** A write of one automation with no body. */
   const act = (
     method: Route["method"],
@@ -379,25 +532,35 @@ export function automationRoutes({
       })
       if (written === null) throw unknown()
       publishAutomationChange()
-      return answer(db, written)
+      return answer(reads, written)
     })
 
   /** The automation of the path that the caller may read. */
-  async function found(context: RouteContext): Promise<AutomationRecord> {
-    const record = await getAutomation(db, idOf(context))
+  async function found(
+    context: RouteContext,
+    options: { deleted?: boolean } = {},
+  ): Promise<AutomationRecord> {
+    const record = await getAutomation(db, idOf(context), options)
     if (record === null) throw unknown()
     checkReach(runnerOf(context), record)
     return record
   }
 
+  /**
+   * The same for a read. The owner also reads a deleted one while a restore
+   * can take it back, so an old link still offers that.
+   */
+  const readable = (context: RouteContext) =>
+    found(context, { deleted: runnerOf(context) === null })
+
   async function create(context: RouteContext): Promise<Response> {
     const caller = runnerOf(context)
     const body = await bodyOf(context, automationCreateSchema)
     const thread = body.madeBy.kind === "thread" ? body.madeBy.thread : null
-    const target = body.kind === "run" ? body : (body.line ?? null)
+    const target = targetOf(body)
     let threadMode: ModeOfProvider | null = null
     if (caller !== null) {
-      checkOwnRunner(caller, target?.runner ?? null)
+      checkOwnRunner(caller, target.runner)
       // The maker is what keeps a thread from a twin (spec 5.12).
       if (thread === null) {
         throw invalid("An automation that a runner makes names its thread.")
@@ -406,7 +569,10 @@ export function automationRoutes({
       if (maker !== null) checkOwnRunner(caller, maker.runner)
       threadMode = maker?.mode ?? null
     }
-    await checkTarget(db, target?.thread, target?.runner)
+    await checkTarget(db, target.thread, target.runner)
+    if (body.kind === "reminder") {
+      checkReminderRunner({ trigger: body.trigger, ...target })
+    }
     const settings = await readAutomationSettings(db)
     const input = newAutomation(body, settings)
     if (input.kind === "run") {
@@ -416,7 +582,7 @@ export function automationRoutes({
     try {
       const made = await makeAutomation(db, input, { limits: settings.limits })
       publishAutomationChange()
-      return await answer(db, made, 201)
+      return await answer(reads, made, 201)
     } catch (error) {
       if (
         !(error instanceof AutomationError) ||
@@ -433,7 +599,7 @@ export function automationRoutes({
       const [automation] =
         twin === null || (caller !== null && twin.runner !== caller)
           ? []
-          : await answersOf(db, [twin])
+          : await answersOf(reads, [twin])
       return json(
         { ...refusal, automation: automation ?? null },
         { status: 400 },
@@ -472,7 +638,7 @@ export function automationRoutes({
     })
     if (changed === null) throw unknown()
     publishAutomationChange()
-    return answer(db, changed)
+    return answer(reads, changed)
   }
 
   return [
@@ -482,11 +648,12 @@ export function automationRoutes({
       const own = all.filter(
         ({ runner }) => caller === null || runner === caller,
       )
-      const body: AutomationList = { automations: await answersOf(db, own) }
+      const body: AutomationList = { automations: await answersOf(reads, own) }
       return json(body)
     }),
     route("POST", "", create),
     ...(line === undefined ? [] : [draftRoute(line)]),
+    eventsRoute({ db, channel, log }),
     // Before `/:id`: the router takes the first path that fits.
     route("GET", "/settings", async () =>
       json(await readAutomationSettings(db)),
@@ -507,10 +674,12 @@ export function automationRoutes({
       publishAutomationChange()
       return json(settings)
     }),
-    route("GET", "/:id", async (context) => answer(db, await found(context))),
+    route("GET", "/:id", async (context) =>
+      answer(reads, await readable(context)),
+    ),
     route("PATCH", "/:id", change),
     route("GET", "/:id/runs", async (context) => {
-      const { id } = await found(context)
+      const { id } = await readable(context)
       const query = context.url.searchParams
       const before = query.get("before") ?? undefined
       if (before !== undefined && !uuidPattern.test(before)) {
@@ -523,7 +692,17 @@ export function automationRoutes({
       const limit =
         positiveInteger("limit", query.get("limit"), RUNS_PAGE_MAX) ?? RUNS_PAGE
       const { runs, next } = await pageAutomationRuns(db, id, { before, limit })
-      const body: AutomationRunPage = { runs: runs.map(runAnswer), next }
+      const live = await readLiveThreads(
+        db,
+        runs.flatMap(({ thread }) => thread ?? []),
+      )
+      const body: AutomationRunPage = {
+        runs: runs.map((row) => ({
+          ...runAnswer(row),
+          threadOpens: row.thread !== null && live.has(row.thread),
+        })),
+        next,
+      }
       return json(body)
     }),
     // The fire writes the history row, and its own frame follows.

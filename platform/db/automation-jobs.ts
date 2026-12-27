@@ -6,7 +6,7 @@
 import { and, eq, sql } from "drizzle-orm"
 
 import { run, type Orm } from "./pool"
-import { automationRuns } from "./schema"
+import { automationEvents, automationRuns } from "./schema"
 
 // The same count as a reminder: ten tries cover about 3h35m.
 export const AUTOMATION_MAX_ATTEMPTS = 10
@@ -16,6 +16,9 @@ export const AUTOMATION_EXPIRE_TASK = "automation-expire"
 
 /** The task of the queue that tells the owner again of an open ask. */
 export const AUTOMATION_ASK_TASK = "automation-ask"
+
+/** The task of the queue that settles the events that wait. */
+export const AUTOMATION_EVENTS_TASK = "automation-events"
 
 /** A push lives this long, so an open ask gets the next one after it. */
 export const ASK_AGAIN_MS = 24 * 3_600_000
@@ -59,6 +62,46 @@ export async function addExpireJobIn(
 ): Promise<void> {
   const key = `automation-expire:${runId}`
   await addJob(tx, AUTOMATION_EXPIRE_TASK, { id, run: runId }, at, key)
+}
+
+/**
+ * Settles the events of an automation at `at`, or never with null. An
+ * automation has one such job at most, so a later call moves it.
+ */
+export async function syncEventsJobIn(
+  tx: Orm,
+  id: string,
+  at: Date | null,
+): Promise<void> {
+  const key = `automation-events:${id}`
+  if (at === null) await removeJob(tx, key)
+  else await addJob(tx, AUTOMATION_EVENTS_TASK, { id }, at, key)
+}
+
+/**
+ * Settles the events of an automation that wait, if it has some, right after
+ * the commit of `tx` (event triggers spec 5.8). The job is in the transaction
+ * of what woke it, so a stop of the service loses neither. The caller holds
+ * the lock of the automation.
+ */
+export async function wakeEventsIn(
+  tx: Orm,
+  id: string,
+  now: Date,
+): Promise<void> {
+  const [waiting] = await run(
+    tx
+      .select({ key: automationEvents.key })
+      .from(automationEvents)
+      .where(
+        and(
+          eq(automationEvents.automationId, id),
+          eq(automationEvents.state, "waits"),
+        ),
+      )
+      .limit(1),
+  )
+  if (waiting !== undefined) await syncEventsJobIn(tx, id, now)
 }
 
 const askKey = (runId: string) => `automation-ask:${runId}`

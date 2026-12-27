@@ -13,23 +13,23 @@
 
 import {
   commitShaSchema,
+  formatRepository,
   HIDDEN_CHAR,
   holdsHidden,
+  parseRepository,
   quotedName,
+  type RepositoryName,
 } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
 import {
-  formatRepository,
   GithubError,
-  parseRepository,
   pullRequestOfUrl,
   sameRepository,
   type CheckRunRef,
   type PullRequestRead,
   type RawComment,
   type RawReviewThread,
-  type Repository,
   type ThreadOwner,
 } from "../github/client"
 import { currentBranch, GitError, originOf, pushBranch } from "../github/git"
@@ -95,7 +95,7 @@ function placeOf(context: ToolContext): ThreadPlace {
  * The repository of the place: the one that the place names, else the
  * GitHub repository of the `origin` remote of its folder.
  */
-async function repositoryOf(place: ThreadPlace): Promise<Repository> {
+async function repositoryOf(place: ThreadPlace): Promise<RepositoryName> {
   if (place.repository !== undefined) {
     const named = parseRepository(place.repository)
     if (named !== null) return named
@@ -115,7 +115,7 @@ async function repositoryOf(place: ThreadPlace): Promise<Repository> {
 function numberOf(
   pulls: PullRequestAccess,
   thread: string,
-  repository: Repository,
+  repository: RepositoryName,
   number: number | undefined,
 ): number {
   if (number !== undefined) return number
@@ -135,7 +135,11 @@ function numberOf(
 }
 
 /** What `read` gives the agent. */
-function viewOf(repository: Repository, number: number, read: PullRequestRead) {
+function viewOf(
+  repository: RepositoryName,
+  number: number,
+  read: PullRequestRead,
+) {
   return {
     repository: formatRepository(repository),
     number,
@@ -173,7 +177,7 @@ async function guarded(work: () => Promise<ToolResult>): Promise<ToolResult> {
 async function link(
   thread: string,
   pulls: PullRequestAccess,
-  repository: Repository,
+  repository: RepositoryName,
   number: number,
   read: PullRequestRead,
   by: PrLinkEvent["by"],
@@ -707,7 +711,7 @@ const KEPT_REPLIES = 500
  */
 async function ownedThreads(
   pulls: PullRequestAccess,
-  repository: Repository,
+  repository: RepositoryName,
   number: number,
   ids: readonly string[],
   target: (id: string) => boolean | undefined,
@@ -1020,7 +1024,7 @@ const failedOf = (list: CheckRunRef[]): RerunTarget[] =>
       : [],
   )
 
-const runUrl = (repository: Repository, run: number) =>
+const runUrl = (repository: RepositoryName, run: number) =>
   `https://github.com/${formatRepository(repository)}/actions/runs/${run}`
 
 export const prRerun = defineTool({

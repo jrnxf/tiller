@@ -1,8 +1,5 @@
 // The controls of a time rule (automations spec 5.15).
-import {
-  cronProblem,
-  type AutomationTrigger,
-} from "@jrnxf/tiller/chat/protocol"
+import { cronProblem, type TimeTrigger } from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
 import {
@@ -13,7 +10,7 @@ import {
 } from "./schedule-parts"
 
 const timeZone = "America/New_York"
-const cron = (rule: string): AutomationTrigger => ({
+const cron = (rule: string): TimeTrigger => ({
   kind: "time",
   rule: { type: "cron", cron: rule, timeZone },
 })
@@ -40,7 +37,7 @@ test("a save of the editor with no change makes another schedule", () => {
   expect(partsOf(cron("0 9 * * 1,2,3,4,5"))).toMatchObject({ days: "1-5" })
   expect(partsOf(cron("0 9 * * 6-7"))).toMatchObject({ days: "0,6" })
   expect(partsOf(cron("0 9 * * 7"))).toMatchObject({ days: "0" })
-  const once: AutomationTrigger = {
+  const once: TimeTrigger = {
     kind: "time",
     rule: { type: "once", at: "2027-03-01T09:00", timeZone },
   }

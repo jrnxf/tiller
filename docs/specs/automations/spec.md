@@ -1,6 +1,6 @@
 # Spec: automations
 
-Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card and the quiet runs are built.
+Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view, the form and the Automations page are built.
 Date: 2026-12-26.
 
 This is a delta spec on [the thread protocol spec](../thread-protocol/spec.md), [the hub copy spec](../hub-copy/spec.md), [the runner spec](../runner/spec.md), [the tools for threads spec](../thread-tools/spec.md) and [the desktop shell spec](../desktop-shell/spec.md). It changes only what it names. Where it is silent, those specs hold.
@@ -55,7 +55,7 @@ Read on 2026-12-25, on `main` at `d2afbb5ec`.
 |---|---|
 | Automation | A saved prompt with a trigger. The one word for the concept in the glossary, the code and the UI |
 | Reminder | The light kind of automation. It sends a push and adds a line to a thread. No model runs. The UI says "Reminder" on its card and its row |
-| Trigger | The field of an automation that says when it fires. Today it holds a time. Later it holds an event |
+| Trigger | The field of an automation that says when it fires. It holds a time or a GitHub event |
 | Schedule | Only the time rule inside a time trigger: "the schedule in words". No screen and no table has this name |
 | Run | One firing of an automation that runs an agent. A reminder has no runs |
 | Run place | The runner that does the work of a run. Today "This Mac" |
@@ -129,8 +129,7 @@ One more table, `automation_runs`, holds the history (section 5.11).
 type Trigger =
   | { kind: "time"; rule: { type: "cron"; cron: string; timeZone: string } }
   | { kind: "time"; rule: { type: "once"; at: string; timeZone: string } }
-// Later, with no change to the record:
-// | { kind: "event"; source: string; event: string; filter?: Json }
+  // And `kind: "event"`: section 5.17.
 ```
 
 - `cron` has five fields. A time window is part of the rule: "every 2 hours on weekdays, 8:00 AM to 6:00 PM" is `0 8-18/2 * * 1-5`.
@@ -369,12 +368,12 @@ A runner is held to its own work, as sign-in spec rule 4 asks. It reads and chan
 | `GET /v1/automations` | Each automation that is not deleted, with its state, its schedule in words, its next three times and its last run. A due time that was skipped or missed is no run, so a run that waits on the owner stays the last one |
 | `POST /v1/automations` | Make one. It checks the trigger, the limits, the mode and the twin rule. 201 with the row |
 | `POST /v1/automations/draft` | Pass a sentence to a runner and give its draft (section 5.13). It writes nothing. Only a device credential opens it. It answers 200 with `read` and the draft, or `none` with a reason and a sentence for the owner |
-| `GET /v1/automations/:id` | One automation |
+| `GET /v1/automations/:id` | One automation. A device credential also reads a deleted one, with its history, for the 30 days of the restore, so the link of a push leads to Undo. A runner gets 404 for it |
 | `PATCH /v1/automations/:id` | Change fields. It arms the job again when the trigger changed |
 | `POST /v1/automations/:id/pause`, `/resume`, `/run` | Pause, resume, run now. `/run` answers before the fire, and the history row comes with it |
 | `DELETE /v1/automations/:id` | A soft delete. `POST /v1/automations/:id/restore` undoes it for 30 days |
 | `DELETE /v1/automations/:id/note` | Clear the note, and answer with the automation. A runner can clear the note of its own automation only: it writes those notes itself, so this gives it nothing new |
-| `GET /v1/automations/:id/runs` | The history, newest first, in pages: `limit` (50 by default, at most 200) and `before`, the `next` of the page before |
+| `GET /v1/automations/:id/runs` | The history, newest first, in pages: `limit` (50 by default, at most 200) and `before`, the `next` of the page before. `threadOpens` says whether a link to the thread of a run opens it |
 | `GET` and `PATCH /v1/automations/settings` | `limits` (section 5.10), `defaults` (the result place and the quiet runs of a new automation) and `modes` (section 5.9) |
 
 A thread to continue, or the thread of a reminder, must be on the runner of the automation, because the mailbox sends a command to the runner of its thread. A run that moves to another runner loses its thread, and its next run starts a new one.
@@ -444,14 +443,15 @@ The age comes from the reflog, not from the time of the index file: `git status`
 
 Comparable tools remove a worktree by themselves only when it is clean or archived. Claude Code removes a clean worktree on exit. The Codex app deletes a managed worktree at the archive of its chat, after a snapshot. T3 Code has its cleanup off by default and never removes the worktree of an active session (runner spec, section 2).
 
-### 5.17 Event triggers, later
+### 5.17 Event triggers
 
-Not in this build. The shape is fixed now, so the record does not change later:
+Event triggers are built, as a build of their own: [the event triggers spec](../event-triggers/spec.md) and decision [0023](../../decisions/0023-github-events-come-from-a-poll-of-the-runner.md). The status line of each issue file there says what is left. In short:
 
-- The trigger gets `kind: "event"`, with a source, an event name and a filter.
+- The trigger has `kind: "event"`, with the source `github`, one of four events and a filter.
+- The runner reads GitHub with the owner's `gh` sign-in, and the service fires. No GitHub App and no relay is needed.
 - The text of an event reaches the agent in a block that is marked as untrusted data, as the note is marked.
-- The receive path of today stays in the repository for it: the relay Worker, the queue reader and the signature check (decision 0022).
-- The limits of section 5.10 hold for event runs too.
+- The limits of 24 runs a day and of 20 active automations hold for event runs too. The limit of 1h between two due times does not.
+- The receive path for webhooks stays in the repository, parked, for a later source on the host (decision 0022).
 
 ### 5.18 With no hub
 
@@ -539,7 +539,7 @@ Each test guards a named bug (`docs/testing.md`). The issue file of each task na
 
 ## 9. Out of scope
 
-- Event triggers (section 5.17).
+- Event triggers. They are a build of their own (section 5.17).
 - A filter of the thread list that shows only the threads of automations. The owner called it a later addition.
 - A run place other than a runner that is paired with the hub. A machine over SSH can be a run place after it pairs (decision 0020).
 - A spend cap in money. The limits count runs.

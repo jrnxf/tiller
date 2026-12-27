@@ -9,6 +9,7 @@ import {
   messageFits,
   needsYouOf,
   REFUSAL,
+  repositoryKey,
   type HistoryPage,
 } from "@jrnxf/tiller/chat/protocol"
 import { homedir } from "node:os"
@@ -24,7 +25,6 @@ import {
 import { makeKeepAwake, type KeepAwake } from "../awake/keep-awake"
 import { sweepShellRecords } from "../drivers/claude/process"
 import { removeThreadHome } from "../drivers/claude/thread-home"
-import { repositoryKey, type GithubClient } from "../github/client"
 import { draftGit } from "../github/draft"
 import { EXIT_TIMEOUT_S } from "../launchd/plist"
 import { providerModes } from "../providers"
@@ -75,6 +75,7 @@ import type {
 } from "@jrnxf/tiller/chat/protocol"
 
 import type { Ask } from "../drivers/ask"
+import type { GithubClient } from "../github/client"
 import type { AutomationApi } from "../hub/automations"
 import type {
   ApprovalAsk,
@@ -83,6 +84,7 @@ import type {
   DriverChoice,
   DriverModes,
 } from "../queue/types"
+import type { EventRows } from "../store/events"
 import type {
   AutomationAccess,
   Caller,
@@ -268,6 +270,13 @@ export type Runner = {
   github(): GithubSignIn | undefined
   /** Resolves when the first sign-in check ends: at once with no watch. */
   githubChecked(): Promise<void>
+  /** Makes the watch check the sign-in now. */
+  checkGithub(): void
+  /**
+   * What the runner remembers of its reads of GitHub, for the loop of the
+   * events. It throws after `stop`: the store is closed then.
+   */
+  readonly events: EventRows
   /** The settings of the runner (`GET /v1/settings`). */
   settings(): StoredSettings
   /** Changes the settings that the patch names (`PATCH /v1/settings`). */
@@ -1438,6 +1447,8 @@ export function startRunner(options: RunnerOptions): Runner {
     search: (query) => store.search(query),
     github: () => watch?.github(),
     githubChecked: () => watch?.checked ?? Promise.resolve(),
+    checkGithub: () => watch?.checkSignIn(),
+    events: store.events,
     settings: () => store.settings(),
     changeSettings(patch) {
       const was = store.settings().paused

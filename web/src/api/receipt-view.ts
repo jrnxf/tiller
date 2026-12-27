@@ -26,21 +26,33 @@ const DAY = 24 * HOUR
 /** The fields that a card shows: live, or those of its entry. */
 export type ShownFields = AutomationFields & {
   lastRun?: Automation["lastRun"]
+  eventTrouble?: Automation["eventTrouble"]
+  eventReadAt?: Automation["eventReadAt"]
 }
 
 /** The trigger of an entry, or null for a kind that this app does not know. */
-export function triggerOf(fields: AutomationFields): AutomationTrigger | null {
+export function triggerOf(
+  fields: Pick<AutomationFields, "trigger">,
+): AutomationTrigger | null {
   const parsed = automationTriggerSchema.safeParse(fields.trigger)
   return parsed.success ? parsed.data : null
 }
 
 /** The zone of the trigger. With none, the zone of the device. */
 export function zoneOf(fields: AutomationFields): string {
-  return (
-    triggerOf(fields)?.rule.timeZone ??
-    Intl.DateTimeFormat().resolvedOptions().timeZone
-  )
+  const trigger = triggerOf(fields)
+  return trigger?.kind === "time" ? trigger.rule.timeZone : ownZone()
 }
+
+/** False for an event, and for a kind that this app does not know. */
+export const hasTimes = ({ trigger }: AutomationFields): boolean =>
+  trigger.kind === "time"
+
+export const isEvent = ({ trigger }: Pick<AutomationFields, "trigger">) =>
+  trigger.kind === "event"
+
+/** The zone of the device. */
+export const ownZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
 /** The rule in words with no zone: the Next line names the zone. */
 export function whenWords(fields: AutomationFields): string {
@@ -50,13 +62,20 @@ export function whenWords(fields: AutomationFields): string {
     : fields.words
 }
 
+/**
+ * The rule beside the label When: "When a pull request opens" is then "A pull
+ * request opens".
+ */
+export const whenValue = (words: string): string =>
+  words.replace(/^When ([a-z])/, (_whole, first: string) => first.toUpperCase())
+
 /** The part of the old rule that the new one does not have: "9:00 AM". */
 export function oldWhen(before: string, after: string): string | null {
   if (before === after) return null
   const kept = new Set(after.split(", "))
   const gone = before.split(", ").filter((part) => !kept.has(part))
   // A date has a comma of its own. With no part gone, the new rule only adds.
-  if (gone.length === 0 || before.startsWith("Once,")) return before
+  if (gone.length === 0 || /^(Once,|When )/.test(before)) return before
   return gone.join(", ").replace(/^At (?=\d)/, "")
 }
 
@@ -75,7 +94,11 @@ function dayOf(at: number, timeZone: string): Day {
 }
 
 /** The days from one time to another on the calendar of the zone. */
-function daysBetween(from: number, to: number, timeZone: string): number {
+export function daysBetween(
+  from: number,
+  to: number,
+  timeZone: string,
+): number {
   const index = (at: number) => {
     const { year, month, day } = dayOf(at, timeZone)
     return Date.UTC(year, month - 1, day) / DAY
@@ -83,7 +106,7 @@ function daysBetween(from: number, to: number, timeZone: string): number {
   return index(to) - index(from)
 }
 
-function clockOf(at: number, timeZone: string): string {
+export function clockOf(at: number, timeZone: string): string {
   return new Date(at).toLocaleTimeString([], {
     timeZone,
     hour: "numeric",
@@ -91,20 +114,25 @@ function clockOf(at: number, timeZone: string): string {
   })
 }
 
-function dateOf(at: number, now: number, timeZone: string, weekday: boolean) {
+export function dateOf(
+  at: number,
+  now: number,
+  timeZone: string,
+  weekday: boolean,
+) {
   const far = dayOf(at, timeZone).year !== dayOf(now, timeZone).year
   return new Date(at).toLocaleDateString([], {
     timeZone,
     ...(weekday && { weekday: "short" }),
     month: "short",
     day: "numeric",
-    // A date of next month needs no year, also after New Year.
-    ...(far && at - now > 180 * DAY && { year: "numeric" }),
+    // A date of next month, or of last month, needs no year.
+    ...(far && Math.abs(at - now) > 180 * DAY && { year: "numeric" }),
   })
 }
 
 /** "Today", "Tomorrow" or "Mon, Dec 28", in the zone. */
-function longDay(at: number, now: number, timeZone: string): string {
+export function longDay(at: number, now: number, timeZone: string): string {
   const days = daysBetween(now, at, timeZone)
   if (days === 0) return "Today"
   if (days === 1) return "Tomorrow"
@@ -187,6 +215,14 @@ export function nextTimes(
   }
 }
 
+/** The age of a wait or of a run, in its largest unit: "18m", "2h", "3d". */
+export function ageWords(ms: number): string {
+  const minutes = Math.max(1, Math.floor(ms / MINUTE))
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
+}
+
 /** The run that waits on the owner now, or null. */
 export function waitOf(
   fields: ShownFields,
@@ -250,17 +286,36 @@ function modelWords({ provider, model }: AutomationFields): string {
     : `The default model of ${providerLabelOf(provider)}`
 }
 
+/** Who can start it, for an event that a stranger can cause. */
+function fromWords(fields: AutomationFields): string | null {
+  const trigger = triggerOf(fields)
+  if (trigger?.kind !== "event") return null
+  if (trigger.event === "label.added") return null
+  if (
+    trigger.event === "check.failed" &&
+    trigger.filter.pullRequests !== true
+  ) {
+    return null
+  }
+  const who =
+    trigger.filter.from === "anyone" ? "Anyone" : "People with write access"
+  return "mine" in trigger.filter && trigger.filter.mine === true
+    ? `${who}, and you`
+    : who
+}
+
 type FactRow = {
   key: string
   label: string
   read: (fields: AutomationFields, names: ReceiptNames) => string | null
   /** The kind that shows it always. Each other one shows it once it changed. */
-  shows?: "run"
+  shows?: "run" | "both"
   long?: boolean
 }
 
 /** The facts under When and Next, in the order of the card. */
 const FACTS: readonly FactRow[] = [
+  { key: "from", label: "From", shows: "both", read: fromWords },
   {
     key: "result",
     label: "Result",
@@ -315,6 +370,18 @@ const FACTS: readonly FactRow[] = [
 ]
 
 /**
+ * One fact of an automation, in the words of the card. Null when the
+ * automation has none.
+ */
+export function factValue(
+  key: string,
+  fields: AutomationFields,
+  names: ReceiptNames,
+): string | null {
+  return FACTS.find((fact) => fact.key === key)?.read(fields, names) ?? null
+}
+
+/**
  * The facts under When and Next. A fact that is no part of each card shows
  * only when the act changed it, with the old value beside it.
  */
@@ -333,7 +400,7 @@ export function factsOf(
       old !== null && old !== value && old !== read(receipt.after, names)
         ? old
         : null
-    if (was === null && shows !== shown.kind) return []
+    if (was === null && shows !== "both" && shows !== shown.kind) return []
     return [{ key, label, value, was, ...(long === true && { long }) }]
   })
 }
@@ -361,7 +428,9 @@ export function oldTimes(
         ? null
         : oldWhen(whenWords(before), whenWords(shown)),
     zone:
-      zone === zoneWords(zoneOf(after)) || zone === zoneWords(zoneOf(shown))
+      !hasTimes(before) ||
+      zone === zoneWords(zoneOf(after)) ||
+      zone === zoneWords(zoneOf(shown))
         ? null
         : zone,
   }

@@ -70,6 +70,35 @@ export async function storeMachine(
   )
 }
 
+/** What each of these runners named in its last `hello` (`RUNNER_FEATURES`). */
+export async function readRunnerFeatures(
+  db: Db,
+  runners: readonly string[],
+): Promise<Map<string, string[]>> {
+  if (runners.length === 0) return new Map()
+  const rows = await run(
+    db.orm
+      .select({ id: hubRunners.id, features: hubRunners.features })
+      .from(hubRunners)
+      .where(inArray(hubRunners.id, [...runners])),
+  )
+  return new Map(rows.map(({ id, features }) => [id, features]))
+}
+
+/** The name of a runner, or null for one that never opened a line. */
+export async function readRunnerName(
+  db: Db,
+  runner: string,
+): Promise<string | null> {
+  const [row] = await run(
+    db.orm
+      .select({ name: hubRunners.name })
+      .from(hubRunners)
+      .where(eq(hubRunners.id, runner)),
+  )
+  return row?.name ?? null
+}
+
 /**
  * Whether a runner that opened a line is removed (`runnerRemoved`), or null
  * for a runner that never did (hub copy spec 5.9).

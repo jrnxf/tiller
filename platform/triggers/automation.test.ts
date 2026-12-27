@@ -1,11 +1,21 @@
+import {
+  type GitHubEvent,
+  gitHubEventKey,
+  gitHubEventSchema,
+} from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { runMigrations } from "graphile-worker"
 
 import { subscribeAutomationChanges } from "../automations/changes"
+import { takeEvents } from "../automations/door"
+import { handleAutomationEvents } from "../automations/settle"
+import { AUTOMATION_EVENTS_TASK } from "../db/automation-jobs"
 import { repairAutomationJobs, runAutomationNow } from "../db/automation-runs"
 import {
   getAutomation,
   makeAutomation,
+  pauseAutomation,
+  resumeAutomation,
   type NewAutomation,
 } from "../db/automations"
 import { moveMailboxIn, moveMailboxRows, readMailbox } from "../db/mailbox"
@@ -23,7 +33,10 @@ import {
   type TestPostgres,
 } from "@/platform/testing/postgres"
 
-import type { AutomationTrigger } from "@jrnxf/tiller/chat/protocol"
+import type {
+  AutomationTrigger,
+  EventTrigger,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationLimits } from "../automations/limits"
 
@@ -50,6 +63,29 @@ function cron(rule: string): AutomationTrigger {
 }
 
 const at = (time: string) => new Date(`2027-01-${time}Z`)
+
+const opened: EventTrigger = {
+  kind: "event",
+  source: "github",
+  event: "pull_request.opened",
+  filter: { repository: "octo/shop" },
+}
+
+/** A pull request of a person with write access that opened at `time`. */
+function pull(number: number, time: string): GitHubEvent {
+  const event = {
+    event: "pull_request.opened" as const,
+    at: at(time).getTime(),
+    repository: "octo/shop",
+    number,
+    login: "octocat",
+    link: `https://github.com/octo/shop/pull/${number}`,
+    private: false,
+    writer: true,
+    mine: false,
+  }
+  return gitHubEventSchema.parse({ ...event, key: gitHubEventKey(event) })
+}
 
 type Row = {
   by: string
@@ -89,6 +125,7 @@ async function setUp(
     trigger,
     madeBy: { kind: "page" },
     line: options.reminder === "with a thread" ? { thread, runner } : null,
+    ...(trigger.kind === "event" && { runner }),
   }
   const run: NewAutomation = {
     kind: "run",
@@ -110,11 +147,14 @@ async function setUp(
   })
   const pushes: string[] = []
   const urls: string[] = []
+  /** The events of each act. */
+  const acts: (number | undefined)[][] = []
   let now = at(made)
   const deps: AutomationDeps = {
     db,
     ...(options.reminder === undefined && {
-      act: async (tx, { run: command }) => {
+      act: async (tx, { run: command, events }) => {
+        acts.push(events?.list.map((event) => event.number) ?? [])
         const made = crypto.randomUUID()
         await moveMailboxIn(tx, {
           type: "store",
@@ -164,9 +204,10 @@ async function setUp(
     )
     for (const job of jobs) {
       const handle =
-        job.task === AUTOMATION_EXPIRE_TASK
-          ? handleAutomationExpire
-          : handleAutomation
+        {
+          [AUTOMATION_EXPIRE_TASK]: handleAutomationExpire,
+          [AUTOMATION_EVENTS_TASK]: handleAutomationEvents,
+        }[job.task] ?? handleAutomation
       let failed = false
       await handle({ ...deps, ...change }, job.payload).catch(
         (error: unknown) => {
@@ -189,7 +230,27 @@ async function setUp(
     thread,
     pushes,
     urls,
+    acts,
     tick,
+    /** The settle of the events, beside the one of the queue. */
+    settle: (time: string) =>
+      handleAutomationEvents({ ...deps, now: () => at(time) }, { id }),
+    /** The runner tells of events. */
+    report: (time: string, ...events: GitHubEvent[]) =>
+      takeEvents({ db }, { source: "runner", runner, events, now: at(time) }),
+    /** The rows that hold events, oldest first, each with its pulls. */
+    async held() {
+      const rows = await db.query<{ row: string }>(
+        `SELECT concat_ws(' ', coalesce(outcome, 'open'), reason,
+           CASE WHEN catch_up THEN 'catch-up' END, events || ':',
+           (SELECT string_agg(event->>'number', ',' ORDER BY at, key)
+            FROM automation_events WHERE run = r.id)) AS row
+         FROM automation_runs r
+         WHERE automation_id = $1 AND events IS NOT NULL ORDER BY due_at`,
+        [id],
+      )
+      return rows.map(({ row }) => row)
+    },
     commands: () => readMailbox(db, runner),
     /** The runner takes each command that waits. */
     async take() {
@@ -322,6 +383,30 @@ test("a command for a Mac that stays away waits for ever", async () => {
     "trigger missed runner_away 8 11T09:00 12T20:00",
   ])
   expect(automation.pushes).toHaveLength(2)
+})
+
+test("an event automation gets its runs of a day two times around midnight", async () => {
+  const trigger: AutomationTrigger = {
+    kind: "event",
+    source: "github",
+    event: "issue.opened",
+    filter: { repository: "octo/shop" },
+  }
+  const automation = await setUp(trigger, "11T20:00:00", { dailyCap: 2 })
+  for (const time of ["11T23:00:00", "11T23:30:00", "12T00:10:00"]) {
+    await runAutomationNow(db, automation.id, { now: at(time) })
+    await automation.tick(time)
+    await automation.take()
+    await automation.end()
+  }
+  await runAutomationNow(db, automation.id, { now: at("12T23:10:00") })
+  await automation.tick("12T23:10:00")
+  expect(await automation.history()).toEqual([
+    "owner ran  1 11T23:00 11T23:00",
+    "owner ran  1 11T23:30 11T23:30",
+    "owner skipped daily_cap 1 12T00:10 12T00:10",
+    "owner open  1 12T23:10 12T23:10",
+  ])
 })
 
 test("run now does not count for the daily cap", async () => {
@@ -520,4 +605,200 @@ test("a reminder command is taken back after 12h", async () => {
     "trigger ran  1 11T09:00 11T09:00",
     "trigger ran  1 12T09:00 12T09:00",
   ])
+})
+
+test("a night of sleep starts one run for each event", async () => {
+  const automation = await setUp(opened, "09T08:00:00")
+  // One event is of two days ago.
+  await automation.report(
+    "11T07:00:00",
+    pull(1, "09T09:00:00"),
+    pull(2, "10T22:00:00"),
+    pull(3, "11T06:00:00"),
+    pull(4, "11T06:59:30"),
+  )
+  await automation.tick("11T07:00:00")
+  expect(await automation.commands()).toHaveLength(1)
+  expect(automation.acts).toEqual([[2, 3, 4]])
+  expect(await automation.held()).toEqual([
+    "missed runner_away 1: 1",
+    "open catch-up 3: 2,3,4",
+  ])
+  expect(automation.pushes).toEqual([
+    "Missed. #1 opened by octocat. The Mac was away.",
+  ])
+})
+
+test("reports and settles at one time start two runs or lose an event", async () => {
+  const automation = await setUp(opened, "11T08:00:00")
+  const numbers = Array.from({ length: 12 }, (_, index) => index + 1)
+  await Promise.all(
+    numbers.flatMap((number) => [
+      automation.report("11T09:00:00", pull(number, "11T08:59:00")),
+      automation.settle("11T09:00:00"),
+    ]),
+  )
+  await automation.tick("11T09:00:00")
+  expect(await automation.commands()).toHaveLength(1)
+  await automation.take()
+  await automation.end()
+  await automation.report("11T09:01:00", pull(13, "11T09:00:30"))
+  await automation.tick("11T09:01:00")
+  expect(await automation.commands()).toHaveLength(1)
+  // Each event is in one run, and only two runs hold them all.
+  expect(automation.acts).toHaveLength(2)
+  expect(automation.acts.flat().toSorted((a = 0, b = 0) => a - b)).toEqual([
+    ...numbers,
+    13,
+  ])
+})
+
+test("ten events over the daily cap fill the history with ten rows", async () => {
+  const automation = await setUp(opened, "11T08:00:00", { dailyCap: 1 })
+  await automation.report("11T09:00:00", pull(1, "11T08:59:00"))
+  await automation.tick("11T09:00:00")
+  await automation.take()
+  await automation.end()
+  const ten = Array.from({ length: 10 }, (_, n) => pull(n + 2, "11T09:30:00"))
+  await automation.report("11T09:31:00", ...ten.slice(0, 7))
+  await automation.tick("11T09:31:00")
+  await automation.report("11T09:32:00", ...ten.slice(7))
+  await automation.tick("11T09:32:00")
+  expect(automation.acts).toEqual([[1]])
+  expect(await automation.held()).toEqual([
+    "ran 1: 1",
+    "skipped daily_cap 10: 10,11,2,3,4,5,6,7,8,9",
+  ])
+  // A day after that run, the next event starts one.
+  await automation.report("12T09:01:00", pull(12, "12T09:00:30"))
+  await automation.tick("12T09:01:00")
+  expect(automation.acts).toEqual([[1], [12]])
+})
+
+// Bug: ten pull requests open during a run that stays open for a night. Each
+// of them gets too old by itself, and the phone rings ten times.
+test("each event behind a run of a night sends a push of its own", async () => {
+  const automation = await setUp(opened, "11T08:00:00")
+  await automation.report("11T10:00:00", pull(1, "11T10:00:00"))
+  await automation.tick("11T10:00:00")
+  await automation.take()
+  // Older than the run, so the run is still open when they get too old.
+  const waiting = ["10", "15", "20"].map((minute) =>
+    pull(Number(minute), `11T09:${minute}:00`),
+  )
+  await automation.report("11T10:01:00", ...waiting)
+  await automation.tick("11T10:01:00")
+  for (const minute of ["10", "15", "20"]) {
+    await automation.tick(`11T21:${minute}:00`)
+  }
+  expect(await automation.held()).toEqual([
+    "missed still_working 3: 10,15,20",
+    "open 1: 1",
+  ])
+  expect(automation.pushes).toHaveLength(1)
+})
+
+test("the events of a command that its Mac never took are lost", async () => {
+  const automation = await setUp(opened, "11T08:00:00")
+  await automation.report(
+    "11T09:00:00",
+    pull(1, "11T08:58:00"),
+    pull(2, "11T08:59:00"),
+  )
+  await automation.tick("11T09:00:00")
+  await automation.report("11T11:00:00", pull(3, "11T10:59:00"))
+  await automation.tick("11T11:00:00")
+  await automation.tick("11T21:00:00")
+  // The one that came later gets a run of its own at once.
+  await automation.tick("11T21:00:01")
+  expect(await automation.held()).toEqual([
+    "missed runner_away 2: 1,2",
+    "open 1: 3",
+  ])
+  expect(await automation.commands()).toHaveLength(1)
+  expect(automation.pushes).toEqual(["Missed. Work Mac was offline for 13h."])
+})
+
+test("an automation starts for an event from before its pause ended", async () => {
+  const automation = await setUp(opened, "11T08:00:00")
+  await automation.report("11T09:00:00", pull(1, "11T08:59:00"))
+  await automation.tick("11T09:00:00")
+  await automation.take()
+  // It waits for the run, and the owner pauses and resumes before the end.
+  await automation.report("11T09:10:00", pull(2, "11T09:09:00"))
+  await pauseAutomation(db, automation.id, { now: at("11T09:20:00") })
+  await resumeAutomation(db, automation.id, { now: at("11T09:40:00") })
+  await automation.end()
+  await automation.tick("11T09:40:00")
+  // The Mac was away during the pause, so it tells of an event of it.
+  await automation.report(
+    "11T09:50:00",
+    pull(3, "11T09:30:00"),
+    pull(4, "11T09:49:00"),
+  )
+  await automation.tick("11T09:50:00")
+  expect(automation.acts).toEqual([[1], [4]])
+  expect(await automation.held()).toEqual([
+    "ran 1: 1",
+    "skipped changed 1: 2",
+    "open 1: 4",
+  ])
+})
+
+test("a settle that fails on each try leaves its events for ever", async () => {
+  const automation = await setUp(opened, "11T08:00:00")
+  await automation.report("11T09:00:00", pull(1, "11T08:59:00"))
+  const act = () => Promise.reject(new Error("The disk is full."))
+  await automation.tick("11T09:00:00", { act })
+  expect(await automation.held()).toEqual([])
+  // The service stops during the last try, so the job has no try left.
+  await db.query(
+    `UPDATE graphile_worker._private_jobs SET attempts = max_attempts
+     WHERE payload->>'id' = $1`,
+    [automation.id],
+  )
+  await repairAutomationJobs(db)
+  await automation.tick("11T09:05:00")
+  expect(automation.acts).toEqual([[1]])
+  await automation.take()
+  await automation.end()
+  // The last try writes the failure, and the next event starts a run.
+  await automation.report("11T09:10:00", pull(2, "11T09:09:00"))
+  await automation.tick("11T09:10:00", { act, lastAttempt: true })
+  await automation.report("11T09:20:00", pull(3, "11T09:19:00"))
+  await automation.tick("11T09:20:00")
+  expect(await automation.held()).toEqual([
+    "ran 1: 1",
+    "failed fire_failed 1: 2",
+    "open 1: 3",
+  ])
+})
+
+test("a reminder on an event does not say what happened", async () => {
+  const reminder = await setUp(opened, "11T08:00:00", {
+    reminder: "with a thread",
+  })
+  await reminder.report("11T09:00:00", pull(421, "11T08:59:00"))
+  await reminder.tick("11T09:00:00")
+  await reminder.report(
+    "11T10:00:00",
+    ...[1, 2, 3, 4, 5].map((number) => pull(number, "11T09:59:00")),
+  )
+  await reminder.tick("11T10:00:00")
+  const text = "Read the plan of the day."
+  expect(reminder.pushes).toEqual([
+    `${text}\n#421 opened by octocat`,
+    `${text}\n5 events: #1, #2, #3 and 2 more opened`,
+  ])
+  expect(await reminder.commands()).toMatchObject([
+    { command: { text: reminder.pushes[0] } },
+    { command: { text: reminder.pushes[1] } },
+  ])
+  // With no thread, only the push goes out.
+  const alone = await setUp(opened, "11T08:00:00", {
+    reminder: "with no thread",
+  })
+  await alone.report("11T09:00:00", pull(7, "11T08:59:00"))
+  await alone.tick("11T09:00:00")
+  expect(alone.pushes).toEqual([`${text}\n#7 opened by octocat`])
 })

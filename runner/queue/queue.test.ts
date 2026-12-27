@@ -133,6 +133,28 @@ describe("the queue of a thread", () => {
     ])
   })
 
+  test("a full queue whose start failed can never start again", async () => {
+    const { queue, started, failNextStart } = setup()
+    const first = await queue.take(send("go"))
+    const large = "x".repeat(60_000)
+    let last = first
+    while (last.receipt.state === "accepted") {
+      last = await queue.take(send(large))
+    }
+    expect(last.receipt).toMatchObject({ reason: { code: REFUSAL.queueFull } })
+    const full = last.state.queued.length
+
+    failNextStart()
+    await queue.ended(first.state.turn ?? "")
+    expect(started()).toEqual(["go"])
+
+    // The oldest message starts, so the new one has room behind the rest.
+    const next = await queue.take(send(large))
+    expect(next.receipt.state).toBe("accepted")
+    expect(started()).toEqual(["go", large])
+    expect(next.state.queued).toHaveLength(full)
+  })
+
   test("two messages queued during a turn start in the wrong order", async () => {
     const { queue, started, hold } = setup()
     // The first turn is slow to start, and two more messages come meanwhile.

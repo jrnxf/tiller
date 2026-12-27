@@ -332,6 +332,7 @@ The runner opens one line to the hub and keeps it open (question 7.1). The frame
 | Runner to hub | `delta`, `snapshot` | The live frames of a watched thread |
 | Hub to runner | `command` | A command from the mailbox |
 | Hub to runner | `files` | After `welcome`: the ids of the files that the entries of the live copies of the runner name and that the hub lacks, at most 1,000 in one frame (hub copy spec 5.10). The runner sends each one that its store holds. A runner of before skips the frame (rule 7), so it needs no new version |
+| Hub to runner | `triggers` | What the runner must read on GitHub: `github`, a list of `{ repository, events, checks }`, after `welcome` and at each change. It holds nothing of an automation. The hub sends it only to a runner that names the feature `triggers.github` ([event triggers spec](../event-triggers/spec.md) 5.13) |
 | Runner to hub | `receipt` | The receipt of a command |
 | Runner to hub | `gone` | The owner deleted this thread |
 | Runner to hub | `machine` | The numbers of the Mac, each 60s: `{ turns, cpu, memory: { used, total }, disk: { free } }` (hub copy spec 5.12). The hub keeps the last one |
@@ -561,6 +562,7 @@ The owner picked 64 KiB, cut with a mark, and the whole value kept in a file of 
 - A screen shows the cut text with "Show the whole output", which reads the file. A reader that does not know `cut` shows the text with the cut line in it.
 - In practice three strings get long. They are the `output` of `tool.result`, the `input` of `tool.input` (a call that writes a whole file) and the text of `step.end`.
 - A command over the limit is refused, not cut. A `message.send` or a `thread.create` whose `user.message` would be over 64 KiB gets `message_too_large`. The text, the notes and the attachment references all count, plus a margin of 1 KiB for the fields that the runner adds (`messageFits`). The app checks the size before it sends, and offers to send the text as a file. The words of the owner are never cut.
+- The messages that wait in one thread have a limit together, 2 MiB of JSON, because each state carries the whole queue in one frame of the line. A `message.send` that would wait over it gets `queue_full` ([issue 19](issues/19-queue-total-cap.md)). A message that waits is never dropped or cut.
 - A delta has no limit. The entry at its end is cut.
 - The schema does not refuse a larger entry. A runner of today can hold one, and a copy holds the log as it is (rule 4). A batch of the line holds one such entry alone.
 - With the limit, a batch of 1,000,000 bytes holds at least 15 entries. The data of section 5.12: with no image, about 0.02% of the items of a real store are over 64 KiB. An image never enters an entry: a `tool.result` keeps text only, and other blocks show as a type name (`ToolResultEvent`).

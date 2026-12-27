@@ -2,6 +2,8 @@
 // gives the agent at `initialize` (tools for threads spec, sections 5.2 and
 // 5.5). The text names only the tools that the server serves.
 
+import { NO_SUCH_EVENT_LINE } from "@jrnxf/tiller/chat/protocol"
+
 import { automationTools } from "./automations"
 import { chatTools } from "./chat"
 import { prTools } from "./pr"
@@ -40,8 +42,10 @@ export const toolInstructions: Partial<Record<ToolServerName, string>> = {
     "When you need a token, a password, an API key or a code that only the owner has, call request_secret. Never ask for it in the chat.",
   ].join("\n"),
   automations: [
-    "These tools make reminders and automations for the owner, such as from: remind me to check the deploy every weekday at 9. The hub keeps the time, also while this machine sleeps.",
-    "Use remind when the sentence only tells the owner something. Use automate when an agent must do work at that time.",
+    "These tools make reminders and automations for the owner, such as from: remind me to check the deploy every weekday at 9, or: when a pull request opens, review it. The hub keeps the time, also while this machine sleeps.",
+    "Use remind when the owner only wants to know something, such as: tell me when main goes red. It costs no agent run. Make it also when the thing is true now, such as when main is red already. Use automate only when an agent must do work then.",
+    `Each one starts at a time or on one event of GitHub: a pull request opens, an issue opens, a label is added, or a check fails. When the owner names another event, make nothing, take no event that is near to it, and say: ${NO_SUCH_EVENT_LINE}`,
+    "One automation has one start. When the owner wants an earlier one for a second event too, do not change its event: ask if you must make a second automation.",
     "Call list before you make a new one, when the owner may mean an earlier one, such as in: make it evenings. Then call change with its id. Do not make a second one.",
     "Each time is the local time of the owner, in the time zone of the device that sent the message. Do not read the clock or the zone of this machine: list gives the date and the time now.",
     "When you guess, say the guess in one short line, such as the hour that evenings became. The owner sees a receipt with each fact, so do not repeat the rest.",

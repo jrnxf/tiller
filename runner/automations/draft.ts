@@ -4,6 +4,8 @@
 // - A cron rule in the text is read by the cron check, with no model call.
 // - Each other text is one question to the provider of the owner (`Ask`),
 //   with no tools and a limit. The limit ends the provider too.
+// - An event of GitHub is one of four. A sentence about another one gets a
+//   plain answer, and no draft of an event that is near to it.
 // - The answer of the model is not trusted. Each field passes the schema of
 //   the record, and a field that fails becomes a part that was not read.
 // - One read runs at a time: a new sentence replaces the read that runs.
@@ -15,8 +17,13 @@ import {
   automationResultSchema,
   automationTriggerSchema,
   cronProblem,
+  type EventDraft,
+  eventTriggerIn,
+  gitHubEventNameSchema,
   isTimeZone,
   noDraft,
+  NO_SUCH_EVENT_LINE,
+  repositoryKey,
 } from "@jrnxf/tiller/chat/protocol"
 import { basename } from "node:path"
 import { z } from "zod"
@@ -45,6 +52,13 @@ const FIELDS = {
   cron: nullable("string"),
   once: nullable("string"),
   timeZone: nullable("string"),
+  event: nullable("string"),
+  eventRepository: nullable("string"),
+  label: nullable("string"),
+  branch: nullable("string"),
+  pullRequests: nullable("boolean"),
+  anyone: nullable("boolean"),
+  mine: nullable("boolean"),
   repository: nullable("string"),
   result: nullable("string"),
   quiet: nullable("boolean"),
@@ -85,6 +99,13 @@ const answerSchema = z.object({
   cron: maybe,
   once: maybe,
   timeZone: maybe,
+  event: maybe,
+  eventRepository: maybe,
+  label: maybe,
+  branch: maybe,
+  pullRequests: z.boolean().nullish(),
+  anyone: z.boolean().nullish(),
+  mine: z.boolean().nullish(),
   repository: maybe,
   result: maybe,
   quiet: z.boolean().nullish(),
@@ -156,17 +177,24 @@ function promptOf(
     `The time now is ${localTime(now, zone)} in ${zone}.`,
     "",
     "Fields:",
-    '- kind: "reminder" when the text asks only to remind the owner of something, so no agent works. Else "run".',
+    '- kind: "reminder" when the text asks only to remind the owner of something, or only to tell the owner that an event happened, so no agent works. Else "run".',
     "- name: a short name for a list, of at most 40 characters, in sentence case, with no time in it.",
-    "- prompt: for a run, the task as an instruction to an agent, in the words of the owner, without the schedule, the repository and the other fields. For a reminder, what to remind the owner of, of at most 200 characters. Null when the text names no task.",
+    "- prompt: for a run, the task as an instruction to an agent, in the words of the owner, without the schedule, the event, the repository and the other fields. For a reminder, what to remind the owner of or what happened, of at most 200 characters. Null when the text names no task.",
     "- cron: for a schedule that repeats, five cron fields with digits only: minute, hour, day of month, month, day of week (0 is Sunday). No names, no seconds. Null for one time and for a text with no schedule.",
     "- once: for one time, the local date and time as YYYY-MM-DDTHH:MM, with no offset. It is after the time now. Null for a schedule that repeats and for a text with no schedule.",
     "- timeZone: the IANA name of a time zone that the text names. Else null.",
-    "- repository: the name from the list below that the text means, exactly as the list writes it. Else null.",
+    '- event: only when the work starts because something happens, not at a time. "pull_request.opened": a pull request opens. "issue.opened": an issue opens. "label.added": a label is added to an issue or a pull request. "check.failed": a check, a build or CI fails, or a branch goes red. "other": any other event, such as a merge, a push, a new commit, a comment, a review, a release, a closed issue, a check that passes or a mail. Never give the nearest of the four for another event. Null when the text gives a time, and when it gives neither.',
+    "- eventRepository: only with an event: the repository where it happens, as the list below writes it, or as owner/name from the text. Null when the text names none. Do not take one from the list that the text does not name.",
+    "- label: only for label.added: the whole name of the label, copied from the text. It can have more than one word. Else null.",
+    '- branch: only for check.failed: the branch, copied from the text. Null for "main", "master" and the default branch, and when the text names none.',
+    "- pullRequests: true only for a check.failed on pull requests. Else null.",
+    "- anyone: true only when the text says that anyone, a stranger or a fork can start it. The word someone does not say so. Else null.",
+    "- mine: true only when the text says that the owner opens the pull request or the issue too. Else null.",
+    "- repository: the name from the list below that the agent works in, exactly as the list writes it. Else null.",
     '- result: "new_thread" when each run gets a thread of its own, "continue" when each run continues one thread, "fresh_session" when each run uses one thread with an empty memory. Null when the text does not say.',
     "- quiet: true when the owner wants to hear only about a problem or a change, false when the owner wants to hear about each run. Null when the text does not say.",
     '- guesses: each field where the words can mean more than one value, with those words copied from the text. A time with no hour, such as "morning" (09:00), "evening" (18:00) or "every week", is a guess of the field "trigger". A clear value is not a guess. The words of a repository that are not its whole name are a guess of the field "place" only when they can mean two of the list.',
-    "- unread: each part of the text that says how the automation runs and that no field holds, copied from the text. Examples: a repository that is not in the list, an event in place of a time, a model, a permission mode, a second schedule, an end date. A schedule that five cron fields cannot say goes here too, and then cron is null. Empty when the fields hold it all.",
+    "- unread: each part of the text that says how the automation runs and that no field holds, copied from the text. Examples: a repository to work in that is not in the list, a filter of an event that no field holds, a model, a permission mode, a second schedule, an end date. A schedule that five cron fields cannot say goes here too, and then cron is null. Empty when the fields hold it all.",
     "",
     places.length === 0
       ? "There are no repositories."
@@ -336,15 +364,81 @@ function readCron(
   return made.draft
 }
 
-/** The draft of an answer of the model, or null when it has another shape. */
+const isIn = (place: Place, repository: string) =>
+  place.repository !== null && repositoryKey(place.repository) === repository
+
+/**
+ * Words that let a person with no write access start a run. A model reads
+ * "someone opens an issue" as anyone, so its answer alone does not count.
+ */
+const STRANGERS =
+  /\b(?:any(?:one|body)|every(?:one|body)|strangers?|forks?|outsiders?|outside contributors?)\b/i
+
+/** Reads the event of an answer, with the filter that its event takes. */
+function readEvent(
+  made: ReturnType<typeof draftOf>,
+  answer: z.infer<typeof answerSchema>,
+  event: EventDraft["event"],
+  text: string,
+  places: readonly Place[],
+): void {
+  const filter: EventDraft["filter"] = {}
+  // Each name is one of the owner: a made-up one waits for an event that
+  // never comes.
+  for (const [name, used] of [
+    ["label", event === "label.added"],
+    ["branch", event === "check.failed"],
+  ] as const) {
+    const value = answer[name]
+    if (value === null) continue
+    if (made.said(value).said === undefined) {
+      made.unread("trigger", `The name of the ${name} was not read.`)
+      return
+    }
+    if (used) filter[name] = value
+    else made.unread("trigger", `This event takes no ${name}.`, value)
+  }
+  const pullRequests = event === "check.failed" && answer.pullRequests === true
+  const opened = event === "pull_request.opened" || event === "issue.opened"
+  if (pullRequests) filter.pullRequests = true
+  if ((opened || pullRequests) && answer.anyone && STRANGERS.test(text)) {
+    filter.from = "anyone"
+  }
+  if (opened && answer.mine) filter.mine = true
+
+  const draft = { event, filter }
+  // The other fields first: with no repository, nothing else checks them.
+  const checked = eventTriggerIn(draft, "owner/name")
+  if (!checked.success) {
+    made.unread("trigger", problemOf(checked.error))
+    return
+  }
+  const wanted = answer.eventRepository ?? answer.repository
+  if (wanted === null) {
+    made.draft.fields.event = draft
+    return
+  }
+  const listed = places.find(
+    ({ name }) => name.toLowerCase() === wanted.toLowerCase(),
+  )
+  const named =
+    listed === undefined && made.said(wanted).said !== undefined
+      ? wanted
+      : listed?.repository
+  const trigger = eventTriggerIn(draft, named ?? "")
+  if (trigger.success) made.draft.fields.trigger = trigger.data
+  else made.unread("trigger", problemOf(trigger.error), wanted)
+}
+
+/** The answer of the model as a draft, or `none` when it has another shape. */
 function readAnswer(
   output: unknown,
   text: string,
   deviceZone: string,
   places: readonly Place[],
-): AutomationDraft | null {
+): AutomationDraftAnswer {
   const parsed = answerSchema.safeParse(output)
-  if (!parsed.success) return null
+  if (!parsed.success) return noDraft("failed")
   const answer = parsed.data
   const made = draftOf(text)
   const { draft } = made
@@ -354,6 +448,7 @@ function readAnswer(
   made.texts(answer.kind, answer.name, answer.prompt)
 
   const zone = answer.timeZone ?? deviceZone
+  const event = gitHubEventNameSchema.safeParse(answer.event)
   if (answer.cron !== null) {
     made.trigger(cronTrigger(answer.cron, zone), guessed("trigger"))
     if (answer.once !== null) {
@@ -364,12 +459,31 @@ function readAnswer(
       { kind: "time", rule: { type: "once", at: answer.once, timeZone: zone } },
       guessed("trigger"),
     )
+  } else if (event.success) {
+    readEvent(made, answer, event.data, text, places)
+  } else if (answer.event !== null) {
+    return noDraft("failed", NO_SUCH_EVENT_LINE)
+  }
+  if (event.success && (answer.cron ?? answer.once) !== null) {
+    made.unread("trigger", "An automation starts at a time or on an event.")
   }
 
   // A reminder runs no agent, so it has no place, no result and no quiet run.
   if (answer.kind === "run") {
     const wanted = answer.repository
-    if (wanted !== null) {
+    const { trigger } = draft.fields
+    const source =
+      trigger?.kind === "event" ? trigger.filter.repository : undefined
+    if (
+      source !== undefined &&
+      (wanted === null || repositoryKey(wanted) === source)
+    ) {
+      // The agent works where the event happens, when this Mac has it once.
+      const [place, second] = places.filter((one) => isIn(one, source))
+      if (place !== undefined && second === undefined) {
+        draft.fields.place = placeOf(place)
+      }
+    } else if (wanted !== null) {
       const place = places.find(
         (one) => one.name.toLowerCase() === wanted.toLowerCase(),
       )
@@ -389,7 +503,10 @@ function readAnswer(
 
   for (const { field, said } of answer.guesses) {
     // A guess is about a value that the draft holds, once for each field.
-    if (draft.fields[field] === undefined) continue
+    const held =
+      draft.fields[field] ??
+      (field === "trigger" ? draft.fields.event : undefined)
+    if (held === undefined) continue
     if (draft.guesses.some((guess) => guess.field === field)) continue
     draft.guesses.push({ field, ...made.said(said) })
   }
@@ -400,7 +517,7 @@ function readAnswer(
     if (draft.unread.some((one) => one.said === part.said)) continue
     draft.unread.push(part)
   }
-  return draft
+  return { state: "read", draft }
 }
 
 export type AutomationReader = {
@@ -456,8 +573,7 @@ export function makeAutomationReader(options: {
           }),
           aborted(stop),
         ])
-        const draft = readAnswer(output, text, timeZone, places)
-        return draft === null ? noDraft("failed") : { state: "read", draft }
+        return readAnswer(output, text, timeZone, places)
       } catch (error) {
         // The error stays out of the log: it can hold a part of the text.
         if (replaced.signal.aborted) return noDraft("replaced")

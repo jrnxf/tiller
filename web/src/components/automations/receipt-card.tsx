@@ -13,7 +13,6 @@ import { Link } from "@tanstack/react-router"
 import {
   BellIcon,
   BellOffIcon,
-  CalendarClockIcon,
   ChevronDownIcon,
   PauseIcon,
   PencilIcon,
@@ -23,25 +22,33 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { ChecksRow } from "./github-state"
 import {
   Acts,
+  FACTS,
   FOOT,
   NOTE,
   ReceiptButton,
   ReceiptFrame,
   ReceiptHead,
+  ReceiptRow,
   ReminderFrame,
   ReminderHead,
   Text,
 } from "./receipt-parts"
 import { useThreadAutomations } from "./thread-automations"
+import { triggerIcon } from "./trigger-icon"
 import {
+  ageWords,
   factsOf,
   foldedWords,
+  hasTimes,
   isCurrent,
+  isEvent,
   nextTimes,
   oldTimes,
   waitOf,
+  whenValue,
   whenWords,
   wordOf,
   zoneOf,
@@ -184,6 +191,7 @@ function Receipt({
           shown={deleted ? "deleted" : shown}
           name={shown.name}
           kind={shown.kind}
+          icon={shown.kind === "reminder" ? BellIcon : triggerIcon(shown)}
           loading={live.state === "loading"}
           onGo={() => automations.goTo(id)}
         />
@@ -388,7 +396,7 @@ function AutomationCard(card: CardProps) {
   return (
     <ReceiptFrame loading={loading}>
       <ReceiptHead
-        icon={shown.state === "paused" ? PauseIcon : CalendarClockIcon}
+        icon={shown.state === "paused" ? PauseIcon : triggerIcon(shown)}
         name={shown.name}
         repository={shown.place?.repository}
         label={repositoryLabel(shown.place ?? undefined)}
@@ -401,12 +409,12 @@ function AutomationCard(card: CardProps) {
         muted={shown.state === "paused"}
         changed={receipt.act === "changed"}
       />
-      <dl className="grid grid-cols-[minmax(3.5rem,max-content)_1fr] gap-x-3 gap-y-2 border-t px-3.5 py-3 text-ui leading-5">
+      <dl className={FACTS}>
         {wait !== null && (
-          <Row label="Now" className="text-attn">
+          <ReceiptRow label="Now" className="text-attn">
             {wait.text}
             <Age since={wait.since} />
-          </Row>
+          </ReceiptRow>
         )}
         <Times card={card} waits={wait !== null} />
         <Facts facts={facts} />
@@ -551,76 +559,84 @@ function Times({ card, waits }: { card: CardProps; waits: boolean }) {
   const paused = shown.state === "paused"
   return (
     <>
-      <Row label="When" part="when">
-        <Text>{whenWords(shown)}</Text>
-        <Was value={old.when} />
-      </Row>
-      <Row
-        label="Next"
-        part="next"
-        className={
-          next !== null
-            ? "font-medium"
-            : shown.kind === "reminder"
-              ? "text-muted-foreground"
-              : undefined
-        }
-      >
-        {next !== null ? (
-          <>
-            <Text>
-              <time
-                className="mr-0.5"
-                dateTime={new Date(next.at).toISOString()}
-              >
-                {next.time}, {next.zone}
-              </time>
-            </Text>
-            <Was value={old.zone} />{" "}
-            <span className="font-normal whitespace-nowrap text-muted-foreground">
+      <ReceiptRow label="When" part="when">
+        <Text>{whenValue(whenWords(shown))}</Text>
+        <Was value={old.when === null ? null : whenValue(old.when)} />
+      </ReceiptRow>
+      {isEvent(shown) && shown.runner !== null && (
+        <ChecksRow
+          shown={shown}
+          runner={automations.runnerName(shown.runner)}
+        />
+      )}
+      {hasTimes(shown) && (
+        <ReceiptRow
+          label="Next"
+          part="next"
+          className={
+            next !== null
+              ? "font-medium"
+              : shown.kind === "reminder"
+                ? "text-muted-foreground"
+                : undefined
+          }
+        >
+          {next !== null ? (
+            <>
               <Text>
-                {waits ? "skipped if this run still waits" : next.until}
-              </Text>
-            </span>
-            {next.later !== null && (
-              <span className="mt-0.5 block text-xs font-normal text-muted-foreground num">
-                <Text>{next.later}</Text>
-              </span>
-            )}
-          </>
-        ) : paused ? (
-          <>
-            <Text>None while paused</Text>
-            {shown.kind !== "reminder" && !loading && (
-              <span className="block text-muted-foreground">
-                <React.Suspense
-                  fallback={
-                    <Skeleton
-                      render={<span />}
-                      className="inline-block h-3 w-3/4 align-middle"
-                    />
-                  }
+                <time
+                  className="mr-0.5"
+                  dateTime={new Date(next.at).toISOString()}
                 >
-                  <ResumeNext shown={shown} now={now} />
-                </React.Suspense>
+                  {next.time}, {next.zone}
+                </time>
+              </Text>
+              <Was value={old.zone} />{" "}
+              <span className="font-normal whitespace-nowrap text-muted-foreground">
+                <Text>
+                  {waits ? "skipped if this run still waits" : next.until}
+                </Text>
               </span>
-            )}
-          </>
-        ) : shown.state === "ended" ? (
-          <Text>None. It was set for one time.</Text>
-        ) : automations.problem === null ? (
-          <Text>Now</Text>
-        ) : (
-          <Text>Not known while the hub does not answer</Text>
-        )}
-      </Row>
+              {next.later !== null && (
+                <span className="mt-0.5 block text-xs font-normal text-muted-foreground num">
+                  <Text>{next.later}</Text>
+                </span>
+              )}
+            </>
+          ) : paused ? (
+            <>
+              <Text>None while paused</Text>
+              {shown.kind !== "reminder" && !loading && (
+                <span className="block text-muted-foreground">
+                  <React.Suspense
+                    fallback={
+                      <Skeleton
+                        render={<span />}
+                        className="inline-block h-3 w-3/4 align-middle"
+                      />
+                    }
+                  >
+                    <ResumeNext shown={shown} now={now} />
+                  </React.Suspense>
+                </span>
+              )}
+            </>
+          ) : shown.state === "ended" ? (
+            <Text>None. It was set for one time.</Text>
+          ) : automations.problem === null ? (
+            <Text>Now</Text>
+          ) : (
+            <Text>Not known while the hub does not answer</Text>
+          )}
+        </ReceiptRow>
+      )}
     </>
   )
 }
 
 function Facts({ facts }: { facts: readonly Fact[] }) {
   return facts.map(({ key, label, value, was, long }) => (
-    <Row key={key} label={label} part={key}>
+    <ReceiptRow key={key} label={label} part={key}>
       {long === true ? (
         <>
           <span className="line-clamp-3 whitespace-pre-line">
@@ -638,34 +654,8 @@ function Facts({ facts }: { facts: readonly Fact[] }) {
           <Was value={was} />
         </>
       )}
-    </Row>
+    </ReceiptRow>
   ))
-}
-
-function Row({
-  label,
-  part,
-  className,
-  children,
-}: {
-  label: string
-  part?: string
-  className?: string
-  children: React.ReactNode
-}) {
-  return (
-    <>
-      <dt className="text-muted-foreground">
-        <Text>{label}</Text>
-      </dt>
-      <dd
-        data-part={part}
-        className={cn("min-w-0 text-pretty wrap-break-word", className)}
-      >
-        {children}
-      </dd>
-    </>
-  )
 }
 
 /** A value before the act, struck out. */
@@ -683,15 +673,7 @@ function Was({ value }: { value: string | null }) {
 
 /** How long the run waits: "18m". */
 function Age({ since }: { since: number }) {
-  const minutes = useClockValue((now) =>
-    Math.max(0, Math.floor((now - since) / MINUTE)),
-  )
-  const age =
-    minutes < 60
-      ? `${Math.max(1, minutes)}m`
-      : minutes < 24 * 60
-        ? `${Math.floor(minutes / 60)}h`
-        : `${Math.floor(minutes / (24 * 60))}d`
+  const age = useClockValue((now) => ageWords(now - since))
   return <span className="whitespace-nowrap num"> · {age}</span>
 }
 
@@ -704,16 +686,17 @@ function Folded({
   shown,
   name,
   kind,
+  icon: Icon,
   loading,
   onGo,
 }: {
   shown: ShownFields | "deleted"
   name: string
   kind: string
+  icon: LucideIcon
   loading: boolean
   onGo: () => void
 }) {
-  const Icon = kind === "reminder" ? BellIcon : CalendarClockIcon
   return (
     <div
       data-state="folded"

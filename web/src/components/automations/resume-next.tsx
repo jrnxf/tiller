@@ -15,7 +15,7 @@ export function ResumeNext({
   now: number
 }) {
   const trigger = triggerOf(shown)
-  if (trigger === null) return null
+  if (trigger?.kind !== "time") return null
   const due = nextDueTimes(trigger, new Date(now), 1).map(({ at }) => at)
   const next = nextTimes(due, zoneOf(shown), now)
   if (next === null) return "Its time has passed. Edit gives it a new one."
