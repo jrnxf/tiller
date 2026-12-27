@@ -1,7 +1,7 @@
 # Spec: GitHub event triggers for automations
 
-Status: a plan. Nothing is built. Section 11 lists the picks that wait for the owner.
-Date: 2026-12-26.
+Status: a plan. Nothing is built. The owner made the six picks of section 11 on 2026-12-27.
+Date: 2026-12-27.
 
 This is a delta spec on [the automations spec](../automations/spec.md), section 5.17, and on [the tools for threads spec](../thread-tools/spec.md), section 5.9. It changes only what it names. Where it is silent, those specs hold.
 
@@ -133,7 +133,14 @@ Made by the owner. Do not reopen them.
 4. tiller drops its GitHub App with the agents in code. GitHub events become a poll by the runner with the owner's `gh` sign-in. The GitHub App with the relay is a later opt-in (2026-12-26).
 5. The receive path for webhooks stays in the repository, parked (decision 0022, item 3).
 
-Section 11 holds the picks of this spec that the owner has not made yet. The design below follows the recommended option of each.
+Made by the owner on 2026-12-27, in a review page with mocks. Section 11 holds the options that lost and the data.
+
+6. The runner reports each event, and the service fires.
+7. Four events come first: a pull request opens, an issue opens, a label is added, a check fails.
+8. Events fold: one run at a time, and the next run gets each event since.
+9. The runner reads each repository every 60s.
+10. On a public repository, people with write access start a run by default. "Anyone" is a choice in the form, with a warning.
+11. The limit of 1h between runs does not hold for events. One run at a time and the limit of 24 runs a day hold.
 
 ## 5. The design
 
@@ -531,11 +538,11 @@ Each test guards a named bug (`docs/testing.md`). The issue file of each task na
 | The protocol spec, for the frame `triggers` | Decision 0014, item 5 |
 | The removal of the agents in code | This build does not depend on it. It uses no code of the agents in code |
 
-## 11. Picks that wait for the owner
+## 11. The owner's picks
 
-Each pick has a recommended option. The design of section 5 follows it.
+The owner made each pick on 2026-12-27, and took the recommended option each time. Do not reopen them.
 
-| # | Pick | Recommended | The other options | The data |
+| # | Pick | Picked | The options that lost | The data |
 |---|---|---|---|---|
 | 1 | Who fires an event trigger | The runner reports, and the service fires | The runner fires by itself and tells the service after: it works with no hub, and needs a second copy of the limits and of the mode rule. The service polls GitHub: it needs a credential on the host, which is the GitHub App that tiller drops | 5 of 5 cloud products decide in their service. Jenkins decides on its controller. No local tool with event triggers was found |
 | 2 | Which events come first | Four: a pull request opens, an issue opens, a label is added, a check fails | Two: a pull request opens, a check fails. More: also a push, a merge, comments and reviews | The four cost one read of 1 point. Pull request opened is a trigger in 4 of 5 products, an issue event in 4 of 5. 176 of 200 runs on the first owner's host came from a failed check |
