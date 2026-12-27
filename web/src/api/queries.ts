@@ -1,21 +1,17 @@
 import { SessionGoneError } from "@jrnxf/tiller/chat/protocol"
 import {
   QueryClient,
-  infiniteQueryOptions,
   queryOptions,
   useMutation,
   useQueries,
   useQuery,
   useQueryClient,
-  useSuspenseInfiniteQuery,
-  useSuspenseQueries,
   useSuspenseQuery,
 } from "@tanstack/react-query"
 import * as React from "react"
 
 import { ApiRequestError, api, toError } from "./client"
 import { keys } from "./keys"
-import { profilePath } from "./profile-view"
 import { refresh } from "./refresh"
 import { runChanged } from "./run-changed"
 import { readEndedRun } from "./session-source"
@@ -23,48 +19,27 @@ import { rowEnded } from "./transcript"
 
 import type {
   AgentListResponse,
-  AgentOutcomesResponse,
-  AgentResponse,
-  AgentSourceFileResponse,
-  AgentSourceResponse,
   AnswerApprovalRequest,
   AnswerApprovalResponse,
-  AnswerTicketCardRequest,
-  AnswerTicketCardResponse,
-  AnswerTicketListRequest,
-  AnswerTicketListResponse,
   ApiThreadNeed,
   ApprovalChangesResponse,
-  ApproveProfileRequest,
   BudgetOverrideResponse,
   CancelRunResponse,
   CredentialCheckResponse,
-  FindingResponse,
-  FindingsResponse,
   FollowUpRequest,
   FollowUpResponse,
-  HandoffsResponse,
   MachineResponse,
   ModelPickResponse,
-  PauseTicketRequest,
-  PauseTicketResponse,
-  ReminderResponse,
-  RemindersResponse,
-  RemoveProfileRequest,
   RemoveSteerResponse,
   RepositoriesResponse,
-  RepositoryImagesResponse,
   RepositoryMarksResponse,
-  RepositoryProfileResponse,
   RepositoryWorkflowsResponse,
   RetryRunRequest,
   RetryRunResponse,
   RunDetailResponse,
   RunListResponse,
   RunResponse,
-  ScheduleControlResponse,
   ScheduleResponse,
-  ScheduleRunResponse,
   SendNowResponse,
   SetRepositoryNetworkRequest,
   SetRepositoryNetworkResponse,
@@ -72,32 +47,10 @@ import type {
   StartRunRequest,
   SteerRunRequest,
   SteerRunResponse,
-  StoreDeleteRequest,
-  StoreDeleteResponse,
-  StoreResponse,
-  StoreSetRequest,
-  StoreSetResponse,
-  ThreadFeedResponse,
-  ThreadSectionResponse,
   ThreadSeenResponse,
-  ThreadSettleResponse,
   ThreadSidebarResponse,
-  ThreadSnoozeRequest,
-  ThreadSnoozeResponse,
-  ThreadTitleRequest,
-  ThreadTitleResponse,
-  TicketCardsResponse,
-  TicketClaimRequest,
-  TicketClaimResponse,
-  TicketListsResponse,
-  UnskipRequest,
-  UpdateFindingRequest,
-  UsageResponse,
-  WorkspaceToolsResponse,
 } from "@platform/http/api-types"
 
-import type { FeedQuery } from "./feed-view"
-import type { TicketsData } from "./tickets-view"
 import type { SentFile } from "./transcript"
 
 export const queryClient = new QueryClient({
@@ -126,40 +79,10 @@ export const agentsQuery = queryOptions({
   select: (data) => data.agents,
 })
 
-export const usageQuery = queryOptions({
-  queryKey: keys.usage,
-  queryFn: ({ signal }) => api.get<UsageResponse>("/api/usage", signal),
-})
-
-export type OutcomeWindow = "7d" | "30d" | "all"
-
-export const agentOutcomesQuery = (id: string, window: OutcomeWindow) =>
-  queryOptions({
-    queryKey: [...keys.agentRuns(id), "outcomes", window],
-    queryFn: ({ signal }) =>
-      api.get<AgentOutcomesResponse>(
-        `/api/agents/${encodeURIComponent(id)}/outcomes${window === "7d" ? "" : `?window=${window}`}`,
-        signal,
-      ),
-    select: (data) => data.outcomes,
-  })
-
 export const scheduleQuery = queryOptions({
   queryKey: keys.schedule,
   queryFn: ({ signal }) => api.get<ScheduleResponse>("/api/schedule", signal),
 })
-
-export const remindersQuery = queryOptions({
-  queryKey: keys.reminders,
-  queryFn: ({ signal }) => api.get<RemindersResponse>("/api/reminders", signal),
-})
-
-export const agentQuery = (id: string) =>
-  queryOptions({
-    queryKey: keys.agent(id),
-    queryFn: ({ signal }) =>
-      api.get<AgentResponse>(`/api/agents/${encodeURIComponent(id)}`, signal),
-  })
 
 // Where a skill list comes from. The list of an agent is at the head of its
 // default branch, for the start of a run. The list of a run is at the base
@@ -184,123 +107,10 @@ export const skillsQuery = (source: SkillSource) =>
     staleTime: "runId" in source ? Infinity : 60_000,
   })
 
-// The tools in the image of the workspace of an agent. A Podman read, so it
-// loads apart from the agent, and only the Workspace card waits for it. A
-// 4xx answer (the agent has no workspace now) will not change on a second
-// try, so it is "Not known" at once. Other errors take the usual retries.
-export const workspaceToolsQuery = (id: string) =>
-  queryOptions({
-    queryKey: keys.workspaceTools(id),
-    queryFn: async ({ signal }): Promise<WorkspaceToolsResponse> => {
-      try {
-        return await api.get<WorkspaceToolsResponse>(
-          `/api/agents/${encodeURIComponent(id)}/workspace-tools`,
-          signal,
-        )
-      } catch (error) {
-        if (
-          error instanceof ApiRequestError &&
-          error.status >= 400 &&
-          error.status < 500
-        ) {
-          return { tools: null }
-        }
-        throw error
-      }
-    },
-    select: (data) => data.tools,
-  })
-
-export const sourceQuery = (id: string) =>
-  queryOptions({
-    queryKey: keys.source(id),
-    queryFn: ({ signal }) =>
-      api.get<AgentSourceResponse>(
-        `/api/agents/${encodeURIComponent(id)}/source`,
-        signal,
-      ),
-    // The service reads the folder once at start, so the list stays the same.
-    staleTime: Infinity,
-  })
-
-export const sourceFileQuery = (id: string, path: string) =>
-  queryOptions({
-    queryKey: keys.sourceFile(id, path),
-    queryFn: ({ signal }) =>
-      api.get<AgentSourceFileResponse>(
-        `/api/agents/${encodeURIComponent(id)}/source/file?path=${encodeURIComponent(path)}`,
-        signal,
-      ),
-    staleTime: Infinity,
-  })
-
-export const storeQuery = (id: string) =>
-  queryOptions({
-    queryKey: keys.store(id),
-    queryFn: ({ signal }) =>
-      api.get<StoreResponse>(
-        `/api/agents/${encodeURIComponent(id)}/store`,
-        signal,
-      ),
-  })
-
-/** The runs of one page of the feed. */
-export const FEED_PAGE = 50
-
 function runsPath(agentId: string, limit: number) {
   const query = new URLSearchParams({ limit: String(limit) })
   return `/api/agents/${encodeURIComponent(agentId)}/runs?${query}`
 }
-
-/** The zone of the browser, for the day groups of the feed. */
-export function browserTimeZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
-}
-
-/**
- * The query string of the thread feed. `scope` is the agent of the agent
- * page, or "" for all agents.
- */
-export function threadFeedParams(
-  query: FeedQuery,
-  scope: string,
-  timeZone: string,
-): URLSearchParams {
-  const params = new URLSearchParams({ limit: String(FEED_PAGE) })
-  if (query.view !== "all") params.set("view", query.view)
-  params.set("group", query.groupBy)
-  if (query.order !== "newest") params.set("order", query.order)
-  if (query.groupBy === "day") params.set("tz", timeZone)
-  for (const filter of query.filters) {
-    // The agent page keeps its own agent, so the token cannot widen it.
-    if (filter.field === "agent" && scope !== "") continue
-    for (const value of filter.values) params.append(filter.field, value)
-    if (filter.not) params.append("not", filter.field)
-  }
-  if (scope !== "") params.append("agent", scope)
-  return params
-}
-
-/**
- * The thread feed, in the order of its groups. The service pages by thread,
- * puts the missed slots in place and cuts the threads to the view and the
- * filters. Its group counts cover all pages.
- */
-export const threadFeedQuery = (
-  query: FeedQuery,
-  scope = "",
-  timeZone = browserTimeZone(),
-) =>
-  infiniteQueryOptions({
-    queryKey: keys.threads(scope, query, timeZone),
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => {
-      const params = threadFeedParams(query, scope, timeZone)
-      if (pageParam !== null) params.set("before", pageParam)
-      return api.get<ThreadFeedResponse>(`/api/threads?${params}`, signal)
-    },
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
-  })
 
 /**
  * The sections of the sidebar: every thread that needs the owner, every
@@ -312,21 +122,6 @@ export const sidebarQuery = queryOptions({
   queryKey: keys.sidebar,
   queryFn: ({ signal }) =>
     api.get<ThreadSidebarResponse>("/api/threads/sidebar", signal),
-})
-
-/** The settled threads, newest first, a page at a time. */
-export const settledQuery = infiniteQueryOptions({
-  queryKey: keys.section("settled"),
-  initialPageParam: null as string | null,
-  queryFn: ({ pageParam, signal }) => {
-    const params = new URLSearchParams({
-      section: "settled",
-      limit: String(FEED_PAGE),
-    })
-    if (pageParam !== null) params.set("before", pageParam)
-    return api.get<ThreadSectionResponse>(`/api/threads?${params}`, signal)
-  },
-  getNextPageParam: (last) => last.nextCursor ?? undefined,
 })
 
 /**
@@ -353,36 +148,6 @@ export const recentQuery = (agentId: string) =>
     queryKey: keys.recent(agentId),
     queryFn: ({ signal }) =>
       api.get<RunListResponse>(runsPath(agentId, RECENT_LIMIT), signal),
-  })
-
-/** The open handoff offers of the last 7d (findings spec 5.9). */
-export const handoffsQuery = queryOptions({
-  queryKey: keys.handoffs,
-  queryFn: ({ signal }) => api.get<HandoffsResponse>("/api/handoffs", signal),
-})
-
-/**
- * All findings for the Known issues screen (findings spec 5.8). The screen
- * filters them itself. Open and known come first, so a long tail of fixed
- * findings is what the limit cuts.
- */
-export const findingsQuery = queryOptions({
-  queryKey: keys.findingList,
-  queryFn: ({ signal }) =>
-    api.get<FindingsResponse>(
-      "/api/findings?state=open,known,fixed&limit=500",
-      signal,
-    ),
-})
-
-export const findingQuery = (id: string) =>
-  queryOptions({
-    queryKey: keys.finding(id),
-    queryFn: ({ signal }) =>
-      api.get<FindingResponse>(
-        `/api/findings/${encodeURIComponent(id)}`,
-        signal,
-      ),
   })
 
 export const runQuery = (runId: string) =>
@@ -428,27 +193,6 @@ export function useSuspenseAgents() {
   return useSuspenseQuery(agentsQuery)
 }
 
-/** The agents folder of the service, from the same request as the list. */
-export function useSuspenseAgentsFolder() {
-  return useSuspenseQuery({ ...agentsQuery, select: (data) => data.folder })
-}
-
-/**
- * The usage of the plan for the cost of the Agents header. It loads again
- * each half minute.
- */
-export function useUsage() {
-  return useQuery({ ...usageQuery, refetchInterval: 30_000 })
-}
-
-export function useSuspenseUsage() {
-  return useSuspenseQuery(usageQuery)
-}
-
-export function useSuspenseAgent(id: string) {
-  return useSuspenseQuery(agentQuery(id))
-}
-
 /**
  * One agent from the list, or null when the list has no such agent. The
  * run and thread loaders load the list, and every page preloads it. It
@@ -468,61 +212,6 @@ export function useSuspenseSkills(source: SkillSource) {
   return useSuspenseQuery(skillsQuery(source))
 }
 
-/** A Suspense boundary shows the skeleton of the tool row. */
-export function useSuspenseWorkspaceTools(id: string) {
-  return useSuspenseQuery(workspaceToolsQuery(id))
-}
-
-/** The files of the folder of one agent. A Suspense boundary shows its skeleton. */
-export function useSuspenseAgentSource(id: string) {
-  return useSuspenseQuery(sourceQuery(id))
-}
-
-/** One file of the folder of an agent, with its text. */
-export function useSuspenseAgentSourceFile(id: string, path: string) {
-  return useSuspenseQuery(sourceFileQuery(id, path))
-}
-
-/** The keys of the store of one agent. */
-export function useSuspenseAgentStore(id: string) {
-  return useSuspenseQuery(storeQuery(id))
-}
-
-/**
- * Adds or replaces one key of the store. The service refuses a save when the
- * key changed after the editor opened it, so the list loads again after any
- * answer, and the editor then holds the new value as its base.
- */
-export function useSetStoreValue(agentId: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (request: StoreSetRequest) =>
-      api.post<StoreSetResponse>(
-        `/api/agents/${encodeURIComponent(agentId)}/store`,
-        request,
-      ),
-    onSettled: () => refresh(client, keys.store(agentId)),
-  })
-}
-
-/** Deletes one key of the store, unless it changed after the editor opened it. */
-export function useDeleteStoreValue(agentId: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (request: StoreDeleteRequest) =>
-      api.delete<StoreDeleteResponse>(
-        `/api/agents/${encodeURIComponent(agentId)}/store`,
-        request,
-      ),
-    onSettled: () => refresh(client, keys.store(agentId)),
-  })
-}
-
-/** The thread feed of one query, with a cursor for the next page. */
-export function useSuspenseThreadFeed(query: FeedQuery, scope = "") {
-  return useSuspenseInfiniteQuery(threadFeedQuery(query, scope))
-}
-
 /**
  * Marks a thread as seen: a failed thread then leaves "Needs you" until a
  * newer run fails. The feeds load again for the new counts.
@@ -538,216 +227,9 @@ export function useMarkThreadSeen() {
   })
 }
 
-/** Some writes of a stack failed. The others saved. */
-export class StackWriteError extends Error {
-  constructor(readonly failed: string[]) {
-    super(`${failed.length} of the writes did not save`)
-  }
-}
-
-/**
- * One write for each thread of a stack. Each write ends before the answer,
- * and a failure names only the threads whose write failed, so the marks of
- * the others stay.
- */
-async function writeEach<T>(
-  chains: string[],
-  write: (chain: string) => Promise<T>,
-): Promise<T[]> {
-  const results = await Promise.allSettled(chains.map(write))
-  const failed = chains.filter(
-    (_, index) => results[index]?.status === "rejected",
-  )
-  if (failed.length > 0) throw new StackWriteError(failed)
-  return results.flatMap((result) =>
-    result.status === "fulfilled" ? [result.value] : [],
-  )
-}
-
-/** The threads whose write failed: all of them, unless the error names some. */
-export function failedChains(error: unknown, chains: string[]): string[] {
-  return error instanceof StackWriteError ? error.failed : chains
-}
-
-/**
- * Dismisses threads that need the owner. The service does the write that
- * fits each one: a failure is seen, an offer is dismissed (decision 1). An
- * answer has no dismiss. The lists load again once, after the last write.
- */
-export function useDismissNeeds() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (chains: string[]) =>
-      writeEach(chains, (chain) =>
-        api.post<ThreadSettleResponse>(
-          `/api/threads/${encodeURIComponent(chain)}/settle`,
-        ),
-      ),
-    onSettled: () => runChanged(client, {}),
-  })
-}
-
-/**
- * Snoozes threads until a time, or with `until` null ends their snooze now.
- * The thread lists load again once, after the last write.
- */
-export function useSnoozeThreads() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: ({
-      chains,
-      until,
-    }: {
-      chains: string[]
-      until: string | null
-    }) =>
-      writeEach(chains, (chain) => {
-        const path = `/api/threads/${encodeURIComponent(chain)}/snooze`
-        return until === null
-          ? api.delete<ThreadSnoozeResponse>(path)
-          : api.post<ThreadSnoozeResponse>(path, {
-              until,
-            } satisfies ThreadSnoozeRequest)
-      }),
-    onSettled: () => refresh(client, keys.allFeeds),
-  })
-}
-
-/**
- * Rename: the owner names a thread, and the title is locked (needs-you
- * sidebar, issue 05). The thread frame of the write reads the lists again
- * in every tab.
- */
-export function useRenameThread() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: ({ chain, title }: { chain: string; title: string }) =>
-      api.put<ThreadTitleResponse>(
-        `/api/threads/${encodeURIComponent(chain)}/title`,
-        { title } satisfies ThreadTitleRequest,
-      ),
-    onSettled: () => refresh(client, keys.allRuns),
-  })
-}
-
-/** Generate a new title: a title call now, which removes the lock. */
-export function useGenerateTitle() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (chain: string) =>
-      api.post<ThreadTitleResponse>(
-        `/api/threads/${encodeURIComponent(chain)}/title/generate`,
-      ),
-    onSettled: () => refresh(client, keys.allRuns),
-  })
-}
-
 /** The host and its samples. The cards show now, so they load each 15 s. */
 export function useSuspenseMachine() {
   return useSuspenseQuery({ ...machineQuery, refetchInterval: 15_000 })
-}
-
-/**
- * One control of a schedule: pause, resume or skip. The answer is the schedule
- * as it is now, so the list loads again.
- */
-export function useScheduleControl(scheduleId: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (action: "pause" | "resume" | "skip") =>
-      api.post<ScheduleControlResponse>(
-        `/api/schedule/${encodeURIComponent(scheduleId)}/${action}`,
-      ),
-    onSettled: () => {
-      void refresh(client, keys.schedule)
-    },
-  })
-}
-
-/**
- * Takes back the skip of one slot. The answer is the schedule as it is now,
- * so the list loads again. `onTakenBack` runs also when the screen that
- * asked is gone.
- */
-export function useScheduleUnskip(scheduleId: string, onTakenBack: () => void) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (slot: string) =>
-      api.delete<ScheduleControlResponse>(
-        `/api/schedule/${encodeURIComponent(scheduleId)}/skip`,
-        { slot } satisfies UnskipRequest,
-      ),
-    onSuccess: onTakenBack,
-    onSettled: () => {
-      void refresh(client, keys.schedule)
-    },
-  })
-}
-
-/**
- * The pending reminders and the ones that ended in the last 7 days. A wake
- * fires with the clock, and the CLI or an agent can set one, so the list
- * loads again each minute.
- */
-export function useSuspenseReminders() {
-  return useSuspenseQuery({ ...remindersQuery, refetchInterval: 60_000 })
-}
-
-export function useSuspenseFindings() {
-  return useSuspenseQuery({ ...findingsQuery, refetchInterval: 60_000 })
-}
-
-/**
- * Changes the state or the note of a finding. The lists and the panel load
- * again, also after a refusal.
- */
-export function useUpdateFinding(findingId: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (body: UpdateFindingRequest) =>
-      api.patch<FindingResponse>(
-        `/api/findings/${encodeURIComponent(findingId)}`,
-        body,
-      ),
-    onSettled: () => refresh(client, keys.findings),
-  })
-}
-
-/** Cancels a pending reminder. The list loads again, also after a refusal. */
-export function useCancelReminder(reminderId: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: () =>
-      api.delete<ReminderResponse>(
-        `/api/reminders/${encodeURIComponent(reminderId)}`,
-      ),
-    onSettled: () => {
-      void refresh(client, keys.reminders)
-    },
-  })
-}
-
-/**
- * Starts the run of a schedule at once. The run is in the feeds, and the
- * schedule has the same next slot.
- */
-export function useScheduleRunNow(scheduleId: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: () =>
-      api.post<ScheduleRunResponse>(
-        `/api/schedule/${encodeURIComponent(scheduleId)}/run`,
-      ),
-    // A refusal (409) says that the schedule or its run is not as the screen
-    // shows it. It names no run, so every run refreshes.
-    onSettled: (data) =>
-      runChanged(client, { runId: data?.run.id, agentId: data?.run.agentId }),
-  })
-}
-
-/** The newest runs of several agents, for the strips and the home list. */
-export function useSuspenseRecentRuns(agentIds: string[]) {
-  return useSuspenseQueries({ queries: agentIds.map(recentQuery) })
 }
 
 /**
@@ -762,14 +244,6 @@ export function useRecentRuns(agentIds: string[]) {
       runs: results.flatMap((result) => result.data?.runs ?? []),
     }),
   })
-}
-
-/**
- * The schedules with their next slots. A slot passes with the clock and not
- * with an event, so the list loads again each minute.
- */
-export function useSuspenseSchedule() {
-  return useSuspenseQuery({ ...scheduleQuery, refetchInterval: 60_000 })
 }
 
 /** One run with its steps. With no id, as on a page that shows no run, it rests. */
@@ -885,19 +359,6 @@ export const repositoryNamesQuery = queryOptions({
     profiled: data.profiled,
   }),
   staleTime: 60_000,
-})
-
-export const repositoryImagesQuery = queryOptions({
-  queryKey: [...keys.allProfiles, "images"],
-  queryFn: ({ signal }) =>
-    api.get<RepositoryImagesResponse>("/api/repository-marks?images=1", signal),
-  select: (data) => data.images,
-  refetchInterval: ({ state }) =>
-    Object.values(state.data?.images ?? {}).some(
-      (image) => image.state === "building",
-    )
-      ? 5000
-      : 60_000,
 })
 
 /** The path of the mark of a repository, `owner/name`. */
@@ -1059,26 +520,6 @@ export function useSetRepositoryNetwork() {
       )
     },
     onSettled: () => refresh(client, keys.repositories),
-  })
-}
-
-export function useSuspenseHandoffs() {
-  return useSuspenseQuery(handoffsQuery)
-}
-
-/**
- * "Dismiss" of a handoff offer (findings spec 5.9). The offer leaves Home,
- * and the run page keeps its button.
- */
-export function useDismissHandoff(runId: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: () =>
-      api.post<RunResponse>(
-        `/api/runs/${encodeURIComponent(runId)}/handoff/dismiss`,
-      ),
-    onSettled: (data) =>
-      runChanged(client, { runId, agentId: data?.run.agentId }),
   })
 }
 
@@ -1252,144 +693,5 @@ export function useRetryRun(runId: string) {
         agentId: data?.run.agentId,
         chain: data?.run.chain,
       }),
-  })
-}
-
-// The Tickets card reads four routes at once: the lists that wait for an
-// answer, the lists that run, the lists that closed lately, and the blocker
-// cards that ask.
-export const ticketsQuery = queryOptions({
-  queryKey: keys.tickets,
-  queryFn: async ({ signal }): Promise<TicketsData> => {
-    const [pending, approved, closed, cards] = await Promise.all([
-      api.get<TicketListsResponse>("/api/ticket-lists?state=pending", signal),
-      api.get<TicketListsResponse>("/api/ticket-lists?state=approved", signal),
-      api.get<TicketListsResponse>(
-        "/api/ticket-lists?state=closed&recent=true",
-        signal,
-      ),
-      api.get<TicketCardsResponse>("/api/ticket-cards?state=pending", signal),
-    ])
-    return {
-      pending: pending.lists,
-      approved: approved.lists,
-      closed: closed.lists,
-      cards: cards.cards,
-    }
-  },
-})
-
-export function useSuspenseTickets() {
-  return useSuspenseQuery(ticketsQuery)
-}
-
-/** Approves or denies a pending list. */
-export function useAnswerTicketList(listId: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (request: AnswerTicketListRequest) =>
-      api.post<AnswerTicketListResponse>(
-        `/api/ticket-lists/${encodeURIComponent(listId)}/answer`,
-        request,
-      ),
-    onSettled: () => refresh(client, keys.tickets),
-  })
-}
-
-/** Answers a blocker card: release marks the blocker done, cancel drops. */
-export function useAnswerTicketCard(cardId: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (request: AnswerTicketCardRequest) =>
-      api.post<AnswerTicketCardResponse>(
-        `/api/ticket-cards/${encodeURIComponent(cardId)}/answer`,
-        request,
-      ),
-    onSettled: () => refresh(client, keys.tickets),
-  })
-}
-
-/**
- * Pauses or resumes one ticket of an approved list (ticket loop spec 5.2).
- * A paused ticket does not start until the owner resumes it.
- */
-export function useTicketPause() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: ({
-      listId,
-      issue,
-      paused,
-    }: { listId: string; issue: number } & PauseTicketRequest) =>
-      api.post<PauseTicketResponse>(
-        `/api/ticket-lists/${listId}/tickets/${issue}/pause`,
-        { paused },
-      ),
-    onSettled: () => refresh(client, keys.tickets),
-  })
-}
-
-/** Retries or releases a ticket that needs the owner. */
-export function useTicketClaimAnswer(answer: "retry" | "release") {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (request: TicketClaimRequest) =>
-      api.post<TicketClaimResponse>(`/api/ticket-claims/${answer}`, request),
-    onSettled: () => refresh(client, keys.tickets),
-  })
-}
-
-/**
- * The run profile at the head of the default branch of a repository, with
- * the approved one (run profile spec 3.2). The service reads the head again
- * on each read, so the page shows what Approve would approve.
- */
-export const profileQuery = (repository: string) =>
-  queryOptions({
-    queryKey: keys.profile(repository),
-    queryFn: ({ signal }) =>
-      api.get<RepositoryProfileResponse>(profilePath(repository), signal),
-  })
-
-export function useSuspenseProfile(repository: string) {
-  return useSuspenseQuery(profileQuery(repository))
-}
-
-/**
- * Approves the profile content that the page showed, by its hash. The
- * service refuses with `profile_changed` when the head holds other content.
- * The sidebar reads again either way.
- */
-export function useApproveProfile(repository: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (hash: string) =>
-      api.post<RepositoryProfileResponse>(
-        `${profilePath(repository)}/approve`,
-        { hash } satisfies ApproveProfileRequest,
-      ),
-    onSuccess: (data) => client.setQueryData(keys.profile(repository), data),
-    // A refusal can come from a new head: the page shows it.
-    onError: () => refresh(client, keys.profile(repository)),
-    onSettled: () => refresh(client, keys.sidebar),
-  })
-}
-
-/**
- * Approves the removal of the profile files of a repository (run profile
- * spec 3.7): the approval with the hash that the page showed ends, and runs
- * use the platform defaults.
- */
-export function useRemoveProfile(repository: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (hash: string) =>
-      api.post<RepositoryProfileResponse>(`${profilePath(repository)}/remove`, {
-        hash,
-      } satisfies RemoveProfileRequest),
-    onSuccess: (data) => client.setQueryData(keys.profile(repository), data),
-    // A refusal can come from a new head: the page shows it.
-    onError: () => refresh(client, keys.profile(repository)),
-    onSettled: () => refresh(client, keys.sidebar),
   })
 }

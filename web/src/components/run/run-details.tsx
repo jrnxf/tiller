@@ -1,6 +1,5 @@
 import { formatCount, modelName } from "@jrnxf/tiller/chat/client"
 import { useThrottledValue } from "@tanstack/react-pacer"
-import { Link } from "@tanstack/react-router"
 import {
   BotIcon,
   ChevronDownIcon,
@@ -476,18 +475,7 @@ export function RunDetailsPanel({
             <Note>tokens</Note>
           </Cell>
         )}
-        <Cell
-          label="Agent"
-          value={
-            <Link
-              to="/agents/$agentId"
-              params={{ agentId: run.agentId }}
-              className="rounded-sm underline decoration-muted-foreground/50 underline-offset-2 outline-none hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              {run.agentId}
-            </Link>
-          }
-        >
+        <Cell label="Agent" value={run.agentId}>
           <Note className="num">Run #{run.number}</Note>
         </Cell>
       </dl>

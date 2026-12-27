@@ -54,7 +54,6 @@ function groups(
   return paletteGroups({
     query,
     threads,
-    agents: [{ id: "pr-agent", description: "Opens a pull request" }],
     needsCount: 0,
     actions: new Set(actions),
     now: 2 * DAY,
@@ -63,9 +62,9 @@ function groups(
 }
 
 describe("palette", () => {
-  // The bug: Runs, Known issues, Schedule or Tickets left the sidebar, and
-  // the palette lost its item, so the screen has no way in.
-  test("a screen that left the sidebar has no way in", () => {
+  // The bug: a screen or a section of the settings loses its item, so the
+  // palette has no way in, or an item of a removed screen comes back.
+  test("the palette lists each screen and no removed one", () => {
     const go = groups("")[0]
     expect(go?.value).toBe("Go to")
     const routes = go?.items.map((item) =>
@@ -79,17 +78,12 @@ describe("palette", () => {
       "full-list",
       "needs-you",
       "/automations",
-      "/agents",
       "/board",
       "/",
       "machines",
       "usage",
       "repositories",
       "settings",
-      "/runs",
-      "/known-issues",
-      "/schedule",
-      "/tickets",
     ])
   })
 
@@ -100,7 +94,6 @@ describe("palette", () => {
       paletteGroups({
         query,
         threads: [thread("a", title, "main")],
-        agents: [],
         needsCount: 0,
         actions: new Set(),
         now: 2 * DAY,
@@ -173,7 +166,6 @@ describe("palette", () => {
     expect(found.map((group) => group.value)).toEqual([
       "Go to",
       "Threads",
-      "Agents",
       "Messages",
     ])
     const messages = found.find((group) => group.value === "Messages")

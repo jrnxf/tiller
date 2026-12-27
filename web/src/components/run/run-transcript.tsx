@@ -246,7 +246,6 @@ function FailureRow({
         step: null,
       }}
       saidAt={failure?.saidAt}
-      agentId={failure?.agentId}
       anchorRef={anchorRef}
     />
   )
@@ -413,7 +412,6 @@ function turnFailureOf(failure: FailureContext): TurnFailure {
           failure={{ ...failure.failure, step: step.step }}
           call={step}
           saidAt={failure.saidAt}
-          agentId={failure.agentId}
           anchorRef={anchorRef}
         />
       )

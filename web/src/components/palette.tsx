@@ -1,5 +1,5 @@
 // The palette (desktop shell spec 5.11, issue 08): ⌘K and the search row
-// open it. Groups "Go to", then threads, then agents, then the hits of the
+// open it. Groups "Go to", then threads, then the hits of the
 // log search. The thread search runs in the shared core over the
 // summaries the window holds. The log search (thread protocol 5.22) asks
 // each source a moment after the last key press. ↑ and ↓ move, Enter
@@ -18,12 +18,7 @@ import { BellIcon, BotIcon, PlayIcon } from "lucide-react"
 import * as React from "react"
 
 import { automationHubQuery, automationsQuery } from "@/api/automations"
-import { agentsQuery } from "@/api/queries"
-import {
-  useHasHub,
-  useThreadList,
-  useThreadListSnapshot,
-} from "@/app/thread-list"
+import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
 import {
   READING,
   SentenceKeys,
@@ -36,7 +31,6 @@ import {
   moreLabel,
   paletteGroups,
   type PaletteAction,
-  type PaletteAgent,
   type PaletteGroup,
   type PaletteItem,
   type PaletteLogSearch,
@@ -70,8 +64,6 @@ const PaletteSentence = React.lazy(() =>
 export type PaletteActions = Partial<
   Record<PaletteAction, () => (() => HTMLElement | null) | void>
 >
-
-const NO_AGENTS: readonly PaletteAgent[] = []
 
 /** The wait after the last key press before the log search asks. */
 const LOG_SEARCH_WAIT_MS = 150
@@ -223,9 +215,6 @@ function PaletteBody({
   openForm: (start: AutomationFormStart) => void
 }) {
   const snapshot = useThreadListSnapshot()
-  const hub = useHasHub()
-  // Only a hub has agents. With no hub, no request.
-  const agents = useQuery({ ...agentsQuery, enabled: hub }).data
   const automationHub = useQuery(automationHubQuery).data === true
   const automations = useQuery({
     ...automationsQuery(),
@@ -259,7 +248,6 @@ function PaletteBody({
       paletteGroups({
         query,
         threads: snapshot.all,
-        agents: hub ? (agents ?? NO_AGENTS) : NO_AGENTS,
         needsCount: snapshot.counts.needYou,
         actions: handled,
         now,
@@ -271,8 +259,6 @@ function PaletteBody({
       query,
       snapshot.all,
       snapshot.counts.needYou,
-      agents,
-      hub,
       handled,
       now,
       logSearch,
@@ -314,7 +300,7 @@ function PaletteBody({
       <AutocompletePrimitive.Input
         autoFocus
         aria-label="Search"
-        placeholder="Go to a thread, an agent or a view"
+        placeholder="Go to a thread or a view"
         data-slot="palette-input"
         onKeyDown={(event) => {
           if (
@@ -489,13 +475,6 @@ export function Palette({
         ...to,
         state: { openAt: { seq: item.seq, key: crypto.randomUUID() } },
       })
-    } else if (item.kind === "agent") {
-      const to = {
-        to: "/agents/$agentId",
-        params: { agentId: item.agentId },
-      } as const
-      picked.current = moves(router.buildLocation(to).pathname)
-      void navigate(to)
     } else if ("action" in item.goTo) {
       focusTo.current = actions[item.goTo.action]?.() ?? null
     } else if (item.goTo.to === newThreadPage.to) {

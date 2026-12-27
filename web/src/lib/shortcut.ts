@@ -32,11 +32,6 @@ export function shortcutKey(event: KeyboardEvent): string | null {
   return event.key.toLowerCase()
 }
 
-/** True when a plain key press is the shortcut `key`. */
-export function isShortcut(event: KeyboardEvent, key: string): boolean {
-  return shortcutKey(event) === key
-}
-
 /** The time of the second key of a chord after the first (app shape spec 6.8). */
 export const chordMs = 1000
 

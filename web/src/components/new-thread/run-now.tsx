@@ -12,8 +12,8 @@
 import { ChevronDownIcon, PlayIcon } from "lucide-react"
 import * as React from "react"
 
-import { nextLabel } from "@/api/home-view"
 import { type NextRun, upcomingAt } from "@/api/new-thread-view"
+import { localDay, localTime, startedLabel } from "@/api/view"
 import { Button } from "@/components/ui/button"
 import {
   Combobox,
@@ -44,7 +44,11 @@ export function whenLabel(
 ): string | undefined {
   if (next === undefined) return undefined
   const at = upcomingAt(next, nowMs)
-  return at === null ? undefined : nextLabel(at, nowMs).replace(/^Today /, "")
+  if (at === null) return undefined
+  const day = localDay(new Date(at))
+  const today = localDay(new Date(nowMs))
+  const time = localTime(new Date(at))
+  return day === today ? time : startedLabel(day, time, today)
 }
 
 /**

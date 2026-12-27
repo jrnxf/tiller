@@ -83,8 +83,7 @@ test("every run and every step is still in the UI after a restart", async ({
   const runs = [first, second]
   await Promise.all(runs.map((id) => waitForState(request, id, "succeeded")))
 
-  // What the UI shows before the restart: the turns of each run, and the
-  // runs in the feed of the agent.
+  // What the UI shows before the restart: the turns of each run.
   const before = new Map<string, string[]>()
   for (const id of runs) {
     await page.goto(`${service.url}/runs/${id}`)
@@ -108,12 +107,5 @@ test("every run and every step is still in the UI after a restart", async ({
     await expect
       .poll(() => page.locator("[data-turn]").allInnerTexts())
       .toEqual(before.get(id))
-  }
-  await page.goto(`${service.url}/agents/echo`)
-  for (const id of runs) {
-    // The page lists the thread. The sidebar thread list is off on this page.
-    await expect(
-      page.locator("main").locator(`a[href="/threads/${id}"]`).first(),
-    ).toBeVisible()
   }
 })

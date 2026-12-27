@@ -47,27 +47,18 @@ function staleKeys({
             : [keys.run(continues)]),
           keys.allFeeds,
         ]),
-    // The feeds and the newest runs of the agent.
+    // The newest runs of the agent.
     agentId === undefined ? keys.allAgentRuns : keys.agentRuns(agentId),
-    // A run can write keys of the store of its agent.
-    agentId === undefined ? keys.allStores : keys.store(agentId),
     // A run of a schedule moves its next slot.
     keys.schedule,
-    // The usage answer holds sums of run cost, so it changes when a run ends.
-    keys.usage,
     // The machine answer counts the live runs and the queued runs.
     keys.machine,
-    // A ticket row shows the state of its run.
-    keys.tickets,
-    // A passed run can offer a handoff, and a new run can take one.
-    keys.handoffs,
   ]
 }
 
 /**
  * Marks stale all that a changed run can show in: the run, the runs of its
- * agent, the feeds of all agents, the schedule, the store of its agent, the
- * usage, the machine, the tickets and the handoff offers.
+ * agent, the thread lists, the schedule and the machine.
  * The set is the same for every kind of change, so no caller has its own
  * list. That is cheap: a stale mark loads again only the queries on screen.
  */
@@ -80,8 +71,8 @@ export function runChanged(client: QueryClient, change: RunChange = {}): void {
  * row of that run, the feeds, whose failed rows say if a retry can copy the
  * volume, and the machine, which lists the live sandboxes and the disk. A
  * chat page reads each of its runs with the query of that run, so the row
- * of a source run loads again there too. The state, the cost and the
- * store of the run did not change, so the rest of `runChanged` stays.
+ * of a source run loads again there too. The state and the cost
+ * of the run did not change, so the rest of `runChanged` stays.
  */
 export function workspaceChanged(
   client: QueryClient,

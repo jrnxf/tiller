@@ -49,9 +49,11 @@ About 9,000 lines deleted and 200 added.
 - The "hidden names" build is merged: it renames strings in `web/`.
 - It can run at the same time as issues 03 to 07, 09 and 10.
 
-## Steps for the owner, before the merge
+## Steps for the owner, before the deploy of 0.1.0-pre.39
 
-1. Pause each schedule on the Schedule screen (spec section 6, step 5). This pull request removes that screen, and the service takes a pause only from a signed-in device. No command exists for it.
+A merge deploys nothing. Both steps are due before the host gets the first release after 0.1.0-pre.38.
+
+1. Pause each schedule on the Schedule screen (spec section 6, step 5). That release removes the screen, and the service takes a pause only from a signed-in device. No command exists for it.
 2. Read the Tickets and the Known issues screens one last time, if a row there matters. Their data stays in the database until issue 17.
 
 ## Rollback

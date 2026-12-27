@@ -62,7 +62,6 @@ import {
 
 import type { OpenCard } from "../open-card"
 import type { ThreadRow } from "./gaps"
-import type { ProfileWait } from "./profile-waits"
 
 export type ThreadListSnapshot = {
   sources: readonly SourceState[]
@@ -79,12 +78,6 @@ export type ThreadListSnapshot = {
   groups: readonly ThreadGroup[]
   /** The ids of the threads that need you. */
   needsYou: ReadonlySet<string>
-  /**
-   * The run profiles that wait for your approval, newest wait first. Only
-   * the host source has them. They need you too, so `counts.needYou` and
-   * the "Needs you" filter hold them (spec 5.10).
-   */
-  profileWaits: readonly ProfileWait[]
   counts: ThreadCounts
   marks: LocalMarks
   /** The open card of each thread with a tail stream (spec 5.10). */
@@ -283,8 +276,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
 
   const states = new Map<string, SourceState>()
   const lists = new Map<string, Map<string, ThreadRow>>()
-  /** The waiting run profiles of each host source, by its key. */
-  const profileLists = new Map<string, readonly ProfileWait[]>()
   /** The sources of now, in their order. */
   let configs: readonly SourceConfig[] = options.sources
   /** Adds the state and the rows of a source that is new to the list. */
@@ -391,9 +382,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       ...pageCards,
     ])
     const needsYou = needsYouSet(threads, { marks, openCards, now: at })
-    const profileWaits = sources.flatMap(
-      (state) => profileLists.get(state.config.key) ?? [],
-    )
     return {
       sources,
       ownRunner,
@@ -401,8 +389,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       threads,
       groups: groupByPlace(threads),
       needsYou,
-      profileWaits,
-      counts: countsOf(threads, needsYou, profileWaits.length),
+      counts: countsOf(threads, needsYou),
       marks,
       openCards,
       archived,
@@ -858,12 +845,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
             config.hostThreads === true,
           )
           if (signal.aborted) return
-          lists.set(key, pageRows(page.threads, "exclude"))
-          // A failed read of the host gives no profiles: the waits of before
-          // stay until the stream sends them.
-          if (config.hostThreads === true && page.profiles !== null) {
-            profileLists.set(key, page.profiles)
-          }
+          lists.set(key, pageRows(page, "exclude"))
           setState(key, { loaded: true })
           changed()
         }
@@ -886,12 +868,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
           switch (frame.type) {
             case "reset":
               catchUp = true
-              break
-            case "profiles":
-              // Only the source that shows the host threads shows its waits.
-              if (config.hostThreads === true) {
-                profileLists.set(key, frame.profiles)
-              }
               break
             case "info":
               // The stream goes on while the info is read again.
@@ -929,8 +905,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
           error instanceof SourceError &&
           (error.isVersion || isGoneStatus(error.status))
         ) {
-          // A source that refuses the app shows no wait of its host.
-          profileLists.delete(key)
           setState(key, {
             connection: "refused",
             problem: error.message,
@@ -971,7 +945,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         if (stream.cursor === null) {
           const page = await readThreads(fetch, base, "only", signal)
           if (signal.aborted) return
-          archivedLists.set(key, pageRows(page.threads, "only"))
+          archivedLists.set(key, pageRows(page, "only"))
           archivedSettled.add(key)
           changed()
         }
@@ -1052,7 +1026,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     archivedFollows.delete(key)
     states.delete(key)
     lists.delete(key)
-    profileLists.delete(key)
     archivedLists.delete(key)
     archivedSettled.delete(key)
   }

@@ -86,8 +86,7 @@ export default defineConfig({
       output: {
         // The largest libraries of the first load. They change less often
         // than the app, so each group keeps its cache across a deploy, and
-        // no chunk passes the 500 kB warning. A catch-all node_modules group
-        // would also take the lazy Shiki languages into the first load.
+        // no chunk passes the 500 kB warning.
         codeSplitting: {
           groups: [
             {
@@ -99,12 +98,6 @@ export default defineConfig({
               name: "base-ui",
               test: /node_modules[\\/]@base-ui[\\/]/,
               priority: 2,
-            },
-            {
-              // The highlighter core only. The languages and themes stay lazy.
-              name: "shiki",
-              test: /node_modules[\\/](@shikijs[\\/](core|engine-javascript|vscode-textmate|types|primitive)|oniguruma-to-es|oniguruma-parser|regex|regex-recursion|regex-utilities)[\\/]/,
-              priority: 1,
             },
             {
               name: "tanstack",

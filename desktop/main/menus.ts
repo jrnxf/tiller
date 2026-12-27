@@ -33,13 +33,6 @@ import {
   watchUpdate,
 } from "./update"
 
-/**
- * The screens of the Go menu with no key: Agents only. Automations has one,
- * so it is a command. The sections of the settings dialog open from ⌘, and
- * the palette (settings dialog spec 5.2).
- */
-export const GO_SCREENS = [{ label: "Agents", path: "/agents" }] as const
-
 /** What the menus do. A test gives its own. */
 export type MenuActions = {
   /** Sends a command to the window. */
@@ -172,11 +165,6 @@ export function appMenuTemplate(options: {
         item("Forward", "forward"),
         { type: "separator" },
         item("Automations", "automations"),
-        ...GO_SCREENS.map(({ label, path }): Item => ({
-          id: `go:${path}`,
-          label,
-          click: () => actions.go(path),
-        })),
       ],
     },
     { role: "windowMenu" },

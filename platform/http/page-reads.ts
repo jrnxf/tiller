@@ -48,16 +48,14 @@ const shellReads = [
   "/v1/runners",
 ]
 
-// The marks of the repositories: repositoryMarksQuery. The Workspace screens
-// always read them, for the count of the Repositories row of their sidebar
-// (RepositoriesMeta of web/src/components/workspace/section-sidebar.tsx).
-// Another page reads them only for the mark of a repository that a thread
-// names, so they are no read of its first render while no thread names one.
+// The marks of the repositories: repositoryMarksQuery. A page reads them only
+// for the mark of a repository that a thread names, so they are no read of its
+// first render while no thread names one.
 // The check counts each thread copy and automation that names one, also an
 // archived thread that the sidebar no longer shows. A miss there costs an
 // unused preload. The runs of the agents in code do not count, so a page
 // where only a run names a repository reads the marks after the script.
-export const marksRead = "/api/repository-marks"
+const marksRead = "/api/repository-marks"
 
 // The machine of the host, the paired runners (runnersAccessQuery of
 // web/src/api/access.ts). The shell names the read of the removed runners.
@@ -71,9 +69,8 @@ const settingsSectionReads: Record<string, readonly string[]> = {
   // The switch "Push when a thread ends".
   notifications: ["/api/push/settings"],
   machines: machinesReads,
-  // The image of each repository (repositoryImagesQuery of
-  // web/src/api/queries.ts) and the marks of the host.
-  repositories: ["/api/repository-marks?images=1", marksRead],
+  // The marks of the host.
+  repositories: [marksRead],
   // The limits and the defaults, the automations that break a limit, and the
   // Mac of a new one.
   automations: ["/v1/automations/settings", "/v1/automations", "/v1/runners"],

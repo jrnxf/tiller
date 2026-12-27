@@ -1,18 +1,15 @@
-// The repositories of the thread list and the host, with the current
-// profile image of each repository when the host is paired.
+// The repositories of the thread list and the host.
 import {
   CLAUDE_PROVIDER,
   modeName,
   placeDefault,
   repositoryMode,
-  shortAge,
   TRUST_RUNNER_DOWN,
   trustFolder,
   type AppSettings,
   type RunsOn,
 } from "@jrnxf/tiller/chat/client"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
+import { useQueryClient } from "@tanstack/react-query"
 import { PlusIcon } from "lucide-react"
 import * as React from "react"
 
@@ -28,7 +25,6 @@ import {
   protocolRepositoriesQuery,
   useRunnerFolders,
 } from "@/api/protocol-source"
-import { repositoryImagesQuery } from "@/api/queries"
 import { readsMacRunner } from "@/api/runner-settings"
 import { type RepositoryRow } from "@/api/workspace-view"
 import { useRepositoryRows } from "@/app/repository-rows"
@@ -44,19 +40,15 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
 import { OpenGroupContext, WorkspaceColumn } from "@/components/workspace/parts"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { useMinute } from "@/hooks/use-minute"
-import { repositoryParams } from "@/lib/repository-params"
 import { readsHost } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
-import type { ApiProfileImage } from "@platform/http/api-types"
-
 /**
  * The columns: the mark, the name, where threads run, the default mode, the
- * image, the open threads. A narrow window hides the mode and the image.
+ * open threads. A narrow window hides the mode.
  */
 const columns =
-  "grid grid-cols-[1rem_minmax(0,1fr)_7rem_4rem] items-center gap-x-3 sm:grid-cols-[1rem_minmax(0,1fr)_7.5rem_7.5rem_9rem_4rem]"
+  "grid grid-cols-[1rem_minmax(0,1fr)_7rem_4rem] items-center gap-x-3 sm:grid-cols-[1rem_minmax(0,1fr)_7.5rem_7.5rem_4rem]"
 
 /** A cell that a narrow window hides. */
 const wideCell = "hidden truncate text-xs text-muted-foreground sm:block"
@@ -71,66 +63,6 @@ function modeOf(settings: AppSettings, row: RepositoryRow): string {
   return modeName(
     repositoryMode(settings, row.repository ?? undefined, CLAUDE_PROVIDER) ??
       CLAUDE_PROVIDER.defaultMode,
-  )
-}
-
-function ReadyAge({ createdAt }: { createdAt: string }) {
-  const now = useMinute()
-  return (
-    <time dateTime={createdAt} title={new Date(createdAt).toLocaleString()}>
-      {shortAge(now - Date.parse(createdAt))}
-    </time>
-  )
-}
-
-type ImageStatus = ApiProfileImage | { state: "waits" } | null | undefined
-
-function ImageCell({ row, image }: { row: RepositoryRow; image: ImageStatus }) {
-  if (!readsHost) {
-    return (
-      <span
-        data-slot="pair-hub"
-        title="Pair a hub to see this."
-        className={wideCell}
-      >
-        Pair a hub to see this.
-      </span>
-    )
-  }
-  if (row.repository === null) {
-    return <span className={wideCell}>—</span>
-  }
-  if (image === undefined)
-    return <Skeleton className="hidden h-3 w-16 sm:block" />
-  return (
-    <Link
-      to="/repositories/$owner/$name"
-      params={repositoryParams(row.repository)}
-      data-slot="repository-image"
-      data-state={image?.state}
-      className={cn(
-        "relative z-10 hidden w-fit truncate rounded-sm text-xs outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 sm:block",
-        image?.state === "waits"
-          ? "text-attn"
-          : image?.state === "building"
-            ? "text-live"
-            : "text-muted-foreground",
-      )}
-    >
-      {image === null ? (
-        "Unavailable"
-      ) : image.state === "waits" ? (
-        "Waits for you"
-      ) : image.state === "building" ? (
-        "Building"
-      ) : image.state === "ready" ? (
-        <>
-          Ready · <ReadyAge createdAt={image.createdAt} />
-        </>
-      ) : (
-        "None"
-      )}
-    </Link>
   )
 }
 
@@ -177,12 +109,10 @@ function Row({
   row,
   runsOn,
   mode,
-  image,
 }: {
   row: RepositoryRow
   runsOn: RunsOn
   mode: string
-  image: ImageStatus
 }) {
   const open = React.useContext(OpenGroupContext)
   return (
@@ -202,7 +132,6 @@ function Row({
       <span data-slot="repository-mode" className={wideCell}>
         {mode}
       </span>
-      <ImageCell row={row} image={image} />
       <span className="relative z-10 flex h-full items-center justify-end">
         <span
           data-slot="repository-open"
@@ -240,7 +169,6 @@ function Head() {
       <span className={head}>Repository</span>
       <span className={head}>New threads run on</span>
       <span className={cn(head, "hidden sm:block")}>Default mode</span>
-      <span className={cn(head, "hidden sm:block")}>Image</span>
       <span className={cn(head, "text-right")}>Open</span>
     </div>
   )
@@ -402,25 +330,12 @@ function AddRepository({ chooseFolder }: { chooseFolder: ChooseFolder }) {
 }
 
 export function RepositoriesScreen() {
-  const { rows, settled, waits } = useRepositoryRows()
-  // Only this screen needs Podman: each row shows its image placeholder
-  // until this read answers.
-  const { data: images, isError: imagesFailed } = useQuery({
-    ...repositoryImagesQuery,
-    enabled: readsHost,
-  })
+  const { rows, settled } = useRepositoryRows()
   const settings = useAppSettings()
   // Null when the source has no runner list: then "Add a repository" hides.
   const runnerFolders = useRunnerFolders()
-  function imageFor(row: RepositoryRow): ImageStatus {
-    const key = row.repository?.toLowerCase()
-    if (!key) return null
-    if (waits.has(key)) return { state: "waits" }
-    if (imagesFailed) return null
-    return images === undefined ? undefined : (images[key] ?? { state: "none" })
-  }
   // The rows wait for each read of them, so none comes in under the
-  // owner's pointer. The images do not hold them back.
+  // owner's pointer.
   if (!settled) return <RepositoriesSkeleton />
   return (
     <div data-screen="repositories" className="flex h-full min-h-0 flex-col">
@@ -452,7 +367,6 @@ export function RepositoriesScreen() {
                     HOST_SPEAKS,
                   )}
                   mode={modeOf(settings, row)}
-                  image={imageFor(row)}
                 />
               ))}
             </ul>
@@ -492,7 +406,6 @@ export function RepositoriesSkeleton() {
             <Skeleton className="h-3.5 w-36" />
             <Skeleton className="h-3 w-16" />
             <Skeleton className="hidden h-3 w-14 sm:block" />
-            <Skeleton className="hidden h-3 w-20 sm:block" />
             <Skeleton className="h-3.5 w-4 justify-self-end" />
           </div>
         ))}

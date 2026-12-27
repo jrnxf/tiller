@@ -76,22 +76,14 @@ import { toggleTerminal } from "@/lib/terminal"
 import { useThreadAtEnd } from "@/lib/thread-at-end"
 import { cn } from "@/lib/utils"
 
-/**
- * The agent and the thread of the open page: the agent page, the thread page,
- * or the page of a run.
- */
-function useOpenPage(pathname: string) {
+/** The thread of the open page: the thread page, or the page of a run. */
+function useOpenThreadId(pathname: string): string | undefined {
   // The run page reads the same query, so this adds no request. The shell
   // reads no run of a host (desktop shell spec 5.4).
   const openRun = useRun(
     readsHost ? /^\/runs\/([^/]+)/.exec(pathname)?.[1] : undefined,
   )
-  return {
-    agent:
-      /^\/agents\/([^/]+)/.exec(pathname)?.[1] ?? openRun.data?.run.agentId,
-    thread:
-      /^\/threads\/([^/]+)/.exec(pathname)?.[1] ?? openRun.data?.run.chain,
-  }
+  return /^\/threads\/([^/]+)/.exec(pathname)?.[1] ?? openRun.data?.run.chain
 }
 
 /** A value of this device, read before the first paint, so nothing moves. */
@@ -313,7 +305,7 @@ function ShellBody() {
   // the row of the service stays the one of this browser.
   usePushState()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
-  const open = useOpenPage(pathname)
+  const openId = useOpenThreadId(pathname)
   const sidebar = useSidebarHidden()
   const box = React.useRef<HTMLDivElement>(null)
   const sidebarWidth = useSidebarWidth(sidebar, box)
@@ -332,8 +324,8 @@ function ShellBody() {
   // The key list (⌘/).
   const [keysOpen, setKeysOpen] = React.useState(false)
   const openSheet = React.useCallback(() => setSheetOpen(true), [])
-  useMarkSeen(open.thread)
-  useOpenThread(open.thread)
+  useMarkSeen(openId)
+  useOpenThread(openId)
   const fullList = useFullList()
   const { shrink: shrinkFullList } = fullList
   const closeSheet = React.useCallback(() => setSheetOpen(false), [])
@@ -354,10 +346,10 @@ function ShellBody() {
   const rowActions = useRowActions()
   const snapshot = useThreadListSnapshot()
   const openThread =
-    open.thread === undefined
+    openId === undefined
       ? undefined
-      : (snapshot.all.find((row) => row.summary.id === open.thread) ??
-        snapshot.archived.find((row) => row.summary.id === open.thread))
+      : (snapshot.all.find((row) => row.summary.id === openId) ??
+        snapshot.archived.find((row) => row.summary.id === openId))
 
   /** Shows the "Needs you" filter in the sidebar, or in the sheet. */
   const showNeedsYou = React.useCallback(() => {
@@ -378,7 +370,6 @@ function ShellBody() {
           // The phone opens it above its home list (issue 09).
           void navigate({
             to: newThreadTo(isPhoneNow()),
-            search: open.agent === undefined ? {} : { agent: open.agent },
             state: { startFocus: true },
           })
           return
@@ -420,10 +411,7 @@ function ShellBody() {
           return
         case "next-thread":
         case "previous-thread": {
-          const id = threadAfter(
-            open.thread,
-            command === "next-thread" ? 1 : -1,
-          )
+          const id = threadAfter(openId, command === "next-thread" ? 1 : -1)
           if (id !== null) {
             void navigate({
               to: "/threads/$threadId",
@@ -443,7 +431,7 @@ function ShellBody() {
           return
         case "terminal":
           // Only a thread of this Mac has a drawer: elsewhere it does nothing.
-          if (open.thread !== undefined) toggleTerminal(open.thread)
+          if (openId !== undefined) toggleTerminal(openId)
           return
       }
     },
@@ -451,8 +439,7 @@ function ShellBody() {
       navigate,
       router,
       settingsDialog,
-      open.agent,
-      open.thread,
+      openId,
       fullList,
       sidebar,
       needsOnly,
@@ -634,8 +621,7 @@ function ShellBody() {
   const sidebarProps = {
     needsOnly,
     onNeedsOnly: setNeedsOnly,
-    selectedThread: open.thread,
-    agent: open.agent,
+    selectedThread: openId,
     onSearch: openMenu,
     // The runner states (spec 5.5) and the update row of the app (spec
     // 5.21).
@@ -686,7 +672,7 @@ function ShellBody() {
               >
                 {archivedOpen ? (
                   <ArchivedView
-                    selectedThread={open.thread}
+                    selectedThread={openId}
                     onBack={() => setArchivedOpen(false)}
                     className="w-full"
                   />
@@ -729,7 +715,7 @@ function ShellBody() {
                 </SheetDescription>
                 {archivedOpen ? (
                   <ArchivedView
-                    selectedThread={open.thread}
+                    selectedThread={openId}
                     onBack={() => setArchivedOpen(false)}
                     onNavigate={closeSheet}
                     className="h-full"

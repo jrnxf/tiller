@@ -12,15 +12,8 @@ const cached = {
   otherRun: keys.run("r2"),
   agentRecent: keys.recent("echo"),
   otherAgentRecent: keys.recent("digest"),
-  threads: keys.threads(
-    "echo",
-    { view: "all", filters: [], groupBy: "status", order: "newest" },
-    "UTC",
-  ),
-  store: keys.store("echo"),
-  otherStore: keys.store("digest"),
+  threads: keys.sidebar,
   schedule: keys.schedule,
-  usage: keys.usage,
   machine: keys.machine,
 } satisfies Record<string, QueryKey>
 
@@ -38,8 +31,8 @@ function freshAfter(change: RunChange): Cached[] {
 }
 
 // Bug: after a run changes, a screen that shows data of that run (its row,
-// the runs of its agent, a feed, the schedule, the store, the usage or the
-// run counts of the machine) keeps old data until a reload.
+// the runs of its agent, the thread lists, the schedule or the run counts of
+// the machine) keeps old data until a reload.
 describe("a changed run marks stale each cache that can show it", () => {
   // What the caller knows of the run, and the caches that stay fresh. A cache
   // stays fresh only when the caller named another run or another agent.
@@ -47,21 +40,21 @@ describe("a changed run marks stale each cache that can show it", () => {
     [
       "a run and its agent",
       { runId: "r1", agentId: "echo" },
-      ["otherRun", "otherAgentRecent", "otherStore"],
+      ["otherRun", "otherAgentRecent"],
     ],
     // Bug: after a follow-up, the thread page reads the runs of the thread
     // from its first run, so it kept the run before the follow-up.
     [
       "a follow-up of the thread of r1",
       { runId: "r3", agentId: "echo", chain: "r1" },
-      ["otherRun", "otherAgentRecent", "otherStore"],
+      ["otherRun", "otherAgentRecent"],
     ],
     // Bug: the page of the tip r2 of a longer thread reads the tip from the
     // row of r2, so it did not follow a follow-up started outside the page.
     [
       "a follow-up that continues r2",
       { runId: "r3", agentId: "echo", chain: "r1", continues: "r2" },
-      ["otherAgentRecent", "otherStore"],
+      ["otherAgentRecent"],
     ],
     // A refused cancel or answer (409) names no agent: it can be any agent.
     ["a run with no agent", { runId: "r1" }, ["otherRun"]],

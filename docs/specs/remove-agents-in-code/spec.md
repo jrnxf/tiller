@@ -208,7 +208,8 @@ Each step is in the issue after which, or before which, it is due.
 
 | Step | Due | Issue | Command |
 |---|---|---|---|
-| Pause each schedule on the Schedule screen. The service takes a pause only from a signed-in device | Before issue 11 merges: it removes that screen | [11](issues/11-the-list-screens-go.md) | None: the screen |
+| Pause each schedule on the Schedule screen. The service takes a pause only from a signed-in device | Before the deploy of 0.1.0-pre.39, the first release after 0.1.0-pre.38: it removes that screen. A merge deploys nothing | [11](issues/11-the-list-screens-go.md) | None: the screen |
+| Read the Tickets and the Known issues screens one last time, if a row there matters. Their data stays until issue 17 | Before the deploy of 0.1.0-pre.39 | [11](issues/11-the-list-screens-go.md) | None: the screens |
 | Remove the subscriber for the agents from the webhook Worker that fans GitHub deliveries out, which lives outside this repository. A subscriber that fails marks each delivery as failed there. The owner allowed this step at once on 2026-12-26 | Before issue 13 merges, or today | [13](issues/13-the-engine-no-longer-starts.md) | None in this repository |
 | Look for a live run, and wait for it or cancel it | Before issue 13 merges | [13](issues/13-the-engine-no-longer-starts.md) | `tiller runs list --state running`, `tiller runs cancel <id>` |
 | Make each pending old reminder again on the Automations page | Before issue 14 merges | [14](issues/14-the-old-reminders-go.md) | `tiller reminders list` |

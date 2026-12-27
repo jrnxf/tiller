@@ -12,16 +12,6 @@ import { useMinute } from "@/hooks/use-minute"
 import { readsHost } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
-/**
- * A route loader that reads the host API. In the shell it reads nothing, and
- * the screen shows `PairHub`.
- */
-export function hostLoader<Args extends unknown[], Result>(
-  load: (...args: Args) => Result,
-): (...args: Args) => Result | undefined {
-  return (...args) => (readsHost ? load(...args) : undefined)
-}
-
 /** The words of a screen whose hub refused this device (sign-in spec 5.11). */
 export const HUB_REMOVED_LINE =
   "This device was removed from the hub. Pair again."
