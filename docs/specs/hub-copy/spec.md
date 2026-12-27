@@ -1,6 +1,11 @@
 # Spec: the hub copy and the mailbox
 
-Status: approved. The owner decided the five choices of section 6.1 on 2026-12-21. Section 6.2 holds the reversible choices of this spec. Nothing in it is built. 17 issue files are in `issues/`.
+Status: approved. The owner decided the five choices of section 6.1 on 2026-12-21. Section 6.2 holds the reversible choices of this spec. Built, with two parts open (checked against the merged pull requests on 2026-12-27):
+
+- [Issue 22](issues/22-taken-back-tombstone.md): the `session` frame does not name the commands that a device took back.
+- Section 5.11: no push for a cut turn that waits, a limit stop, or a failed check that no agent fixes.
+
+23 issue files are in `issues/`.
 Date: 2026-12-21.
 
 This is one of the eight specs of decision [0014](../../decisions/0014-thread-system-plan.md), item 1. The layout is in [the issue tracker note](../../agents/issue-tracker.md). It builds on the [sign-in spec](../sign-in/spec.md) and uses its credentials as they are.
@@ -316,7 +321,7 @@ The hub pushes for runner threads with the Web Push of today. The push of host r
 |---|---|---|
 | `needsYou` became true: an approval | Title, then "Wants to <tool summary>", or "Wants approval" when the name does not have the shape of a tool name | "Push to the phone" |
 | `needsYou` became true: a question | Title, then "Asks a question" | "Push to the phone" |
-| `needsYou` became true with the state `failed` and no open card newer than the last result: a failed turn (a cut turn with no session to resume counts as one), or a host stop, also one that a failed restart check made (a failed turn or a host stop pushes even when a card from before the last result is still open). A cut turn that waits and a limit stop do not fail the turn, and a failed check that no agent fixes does not set `needsYou`, so none of the three pushes. They wait on thread-protocol issue 11. A provider that is gone sends no push: the summary carries its `reason`, and the lists show the failed state | Title, then "Failed" | "Push to the phone" |
+| `needsYou` became true with the state `failed` and no open card newer than the last result: a failed turn (a cut turn with no session to resume counts as one), or a host stop, also one that a failed restart check made (a failed turn or a host stop pushes even when a card from before the last result is still open). A cut turn that waits and a limit stop do not fail the turn, and a failed check that no agent fixes leaves the thread `idle`, so none of the three pushes. The runner sets `needsYou` for them since thread-protocol issue 11, but the push rule does not read them yet. A provider that is gone sends no push: the summary carries its `reason`, and the lists show the failed state | Title, then "Failed" | "Push to the phone" |
 | A turn ended with `result` and no card waits. Not for a child thread, a quiet run of an automation (automations spec 5.7), a turn that the owner stopped, or an end that the owner saw. None while a subagent or a child thread still runs (see "The end of a thread" below) | Title, then "Done" | "Push when a thread ends": off by default |
 | A waiting command was refused | Title, then "The Mac refused your message" | "Push to the phone" |
 
@@ -456,7 +461,7 @@ Each one has a recommendation. None changes what gets built first.
 
 ## 8. Waves
 
-The 17 issue files are in `issues/`, one pull request each. No time is given: no measured base exists for one. The waves below follow the decisions of section 6.1.
+The issue files are in `issues/`, one pull request each. Issues 01 to 17 are the plan, and the later ones came from the build. No time is given: no measured base exists for one. The waves below follow the decisions of section 6.1.
 
 | Wave | What it builds |
 |---|---|

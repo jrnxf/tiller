@@ -1,6 +1,6 @@
 # A device uploads a file to the hub
 
-Status: in review as a pull request (branch `feat/hub-copy-device-upload`). The hub source of issue 06 is not built, so the client sends to the runner today (see "What the build changed").
+Status: built in PR 690 (see "What the build changed").
 
 Wave 5. Spec: [the hub copy and the mailbox](../spec.md), sections 5.5 (`hub_files`) and 5.10, rule 3. Protocol: [thread protocol](../../thread-protocol/spec.md), sections 5.6 and 5.9.
 
