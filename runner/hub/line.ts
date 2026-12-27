@@ -39,6 +39,7 @@ import { statfs } from "node:fs/promises"
 import { cpus, freemem, totalmem } from "node:os"
 import { join } from "node:path"
 
+import { fitState } from "../queue/size"
 import {
   checkClose,
   checkInfo,
@@ -1372,9 +1373,9 @@ export function openHubLine(options: HubLineOptions): HubLine {
 
   function sendState(line: Connection, summary: ThreadSummary): void {
     const copy = line.copies.get(summary.id)
-    const state = core.state(summary.id)
-    if (copy === undefined || state === null) return
-    const json = JSON.stringify(state)
+    const held = core.state(summary.id)
+    if (copy === undefined || held === null) return
+    const { state, json } = fitState(held)
     if (json === copy.state) return
     // Before the first answer, the hub may hold this state from a line of
     // before: the answer tells (`take`).
