@@ -452,9 +452,6 @@ function insideOtherThread(
 }
 
 export function startRunner(options: RunnerOptions): Runner {
-  // A crash or a kill left these. No turn of an earlier process runs now,
-  // so each one goes before any thread opens (secret prompt spec 5.6).
-  sweepSecrets(options.folder)
   const secretValues = options.secrets ?? makeSecretValues()
   // Private to the runner, not in a shared temp folder (runner spec 5.3).
   const records = join(options.folder, "shells")
@@ -463,6 +460,11 @@ export function startRunner(options: RunnerOptions): Runner {
     folder: options.folder,
     ...(options.now ? { now: options.now } : {}),
   })
+  // A crash or a kill left these. This process holds the lock of the store
+  // now, so no other runner runs on this folder, and no turn of an earlier
+  // process runs. Each one goes before any thread opens (secret prompt spec
+  // 5.6).
+  sweepSecrets(options.folder)
   const repositories = makeRepositories(store, {
     // Claude Code reads the trust of a folder at the start of a session, so
     // a turn that runs keeps the hooks it read. Stop it (runner spec 5.11).

@@ -547,3 +547,26 @@ test("a stop of the turn closes its secret card", async () => {
     reason: { code: REFUSAL.secretClosed },
   })
 })
+
+// Bug: "a second start of the runner deletes the secret files of the runner
+// that runs", before it fails on the lock of the store.
+test("a second start of the runner on the same folder keeps the files of the live one", async () => {
+  const data = tempFolder("secret-data-")
+  setup(() => [], data)
+  const live = join(secretsRoot(data), crypto.randomUUID(), crypto.randomUUID())
+  mkdirSync(live, { recursive: true, mode: 0o700 })
+  writeFileSync(join(live, "token"), newToken(), { mode: 0o600 })
+
+  expect(() =>
+    startRunner({
+      folder: data,
+      processes,
+      sweepMs: 0,
+      keepAwake: { setTurns() {}, stop() {} },
+      makeDriver() {
+        throw new Error("No thread starts.")
+      },
+    }),
+  ).toThrow()
+  expect(existsSync(join(live, "token"))).toBe(true)
+})
