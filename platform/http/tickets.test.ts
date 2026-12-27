@@ -13,6 +13,7 @@ import { listTicketCards, syncBlockerCards } from "../db/tickets"
 import { tickets } from "../define/triggers"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { defaultRoutes, startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import {
@@ -37,7 +38,7 @@ import type { Registry } from "@/platform/registry"
 const token = "0123456789abcdef".repeat(4)
 
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: "https://tiller.example.com",
   TICKETS_API_TOKEN: token,
 })
@@ -120,16 +121,20 @@ beforeAll(async () => {
   server = startServer({
     config,
     deps: {
-      registry,
       db,
-      executor,
-      ticketReader: reader,
-      channel: {
-        name: "fake",
-        send: async (notification) => {
-          pushes.push(notification)
+      engine: engineRoutes({
+        config,
+        registry,
+        db,
+        executor,
+        ticketReader: reader,
+        channel: {
+          name: "fake",
+          send: async (notification) => {
+            pushes.push(notification)
+          },
         },
-      },
+      }),
     },
     staticDir: "/nonexistent",
     port: 0,
@@ -345,10 +350,9 @@ test("the token cannot release a blocker on a cleared repository, and may still 
 
 test("of all routes of the service, only the four of the spec take the token", async () => {
   const routes = defaultRoutes(
-    { registry, db, executor },
+    { db, engine: engineRoutes({ config, registry, db, executor }) },
     config,
-    // No handler runs here, so the streams are never read.
-    { liveBuffer: undefined as never, keepaliveMs: 1 },
+    { keepaliveMs: 1 },
   )
   const taken: string[] = []
   for (const route of routes) {

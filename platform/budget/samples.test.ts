@@ -6,6 +6,7 @@ import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { appendEvents, createRun, getRun, setRunUsage } from "../db/runs"
 import { latestWindowSamplesSql, sumCostByAgent } from "../db/usage"
+import { engineRoutes } from "../http/engine-routes"
 import { usageRoutes } from "../http/routes/usage"
 import { startServer, type HttpServer } from "../http/server"
 import { createExecutor, type Executor } from "../runs/executor"
@@ -693,14 +694,18 @@ describe("GET /api/usage", () => {
       log: () => undefined,
       runner: createFakeRunner({ recordings: c2Fixture }),
     })
+    const config = loadConfig({
+      DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
+      PUBLIC_ORIGIN: origin,
+      PLAN_CEILING: "0.6",
+      API_CREDIT_MONTHLY_USD: "50",
+    })
     server = startServer({
-      config: loadConfig({
-        DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
-        PUBLIC_ORIGIN: origin,
-        PLAN_CEILING: "0.6",
-        API_CREDIT_MONTHLY_USD: "50",
-      }),
-      deps: { registry, db: own, executor },
+      config,
+      deps: {
+        db: own,
+        engine: engineRoutes({ config, registry, db: own, executor }),
+      },
       staticDir: "/nonexistent",
       port: 0,
     })

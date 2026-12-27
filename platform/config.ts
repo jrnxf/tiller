@@ -5,8 +5,7 @@ import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { z } from "zod"
 
-import { agentIdPattern } from "./define/ids"
-import { sandboxDefaults } from "./sandbox/defaults"
+import { agentIdPattern, sandboxDefaults } from "./config-values"
 
 export type Env = Record<string, string | undefined>
 
@@ -289,7 +288,7 @@ export function databaseInstance(databaseUrl: string): string {
     url.hostname,
     url.port,
     url.pathname,
-    // A Unix socket of libpq: postgres:///agents?host=/run/postgresql
+    // A Unix socket of libpq: postgres:///tiller?host=/run/postgresql
     url.searchParams.get("host") ?? "",
   ].join("\n")
   const hash = createHash("sha256").update(place).digest("hex")

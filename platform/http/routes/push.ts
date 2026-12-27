@@ -11,7 +11,7 @@ import { parseBody, readBody } from "../request"
 import { HttpError, json, type Route } from "../router"
 
 import type { Db } from "../../db/pool"
-import type { RunWatchers } from "../../notify/watchers"
+import type { RunWatchers } from "../../notify/channel"
 import type {
   PushDevicesResponse,
   PushKeyResponse,
@@ -49,7 +49,8 @@ const watchingBody = z.object({
 export function pushRoutes(deps: {
   db: Db
   push: { publicKey: string } | undefined
-  watchers?: RunWatchers
+  /** With none, the report of a page in view keeps nothing. */
+  watchers?: Pick<RunWatchers, "report">
 }): Route[] {
   return [
     {

@@ -17,7 +17,7 @@ const FIRST_PAINT = [
 export function preloadFonts(): Plugin {
   let base = "/"
   return {
-    name: "agents-preload-fonts",
+    name: "tiller-preload-fonts",
     apply: "build",
     configResolved(config) {
       base = config.base

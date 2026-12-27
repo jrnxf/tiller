@@ -37,7 +37,7 @@ Commands:
   sandbox ensure [--profiles]
                          Build the sandbox image and pull the proxy image when they are stale.
                          --profiles also builds the image of each approved run profile
-  sandbox build [flags]  Build the sandbox image agents-sandbox:2. Flags go to podman build
+  sandbox build [flags]  Build the sandbox image tiller-sandbox:2. Flags go to podman build
   dev                    Play recorded runs with the fake service. No key is needed
 
 Your agents are in the folder TILLER_AGENTS. The default is ~/.config/tiller/agents,

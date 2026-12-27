@@ -14,7 +14,6 @@ import type {
 import type { AutomationErrorCode } from "../automations/limits"
 import type { DiagramModel } from "../diagram/types"
 import type { Effort } from "../effort"
-import type { ProfileImageState } from "../profile/image"
 
 // The effort of a run (interactive session spec 5.6). None: `claude` picks
 // its default, "medium" in 2.1.332.
@@ -303,7 +302,10 @@ export type ApiRepositoryMark = {
   version: string | null
 }
 
-export type ApiProfileImage = ProfileImageState
+export type ApiProfileImage =
+  | { state: "none" }
+  | { state: "building" }
+  | { state: "ready"; createdAt: string }
 
 // GET /api/repository-marks?images=1. Keys are lowercase repository names.
 // A repository without an approved profile has no entry.

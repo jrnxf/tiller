@@ -39,7 +39,7 @@
 // the wrapper in a second container that joins the processes of the run and
 // has a limit of its own.
 //
-// /tmp of a run is the scratch volume `agents-scratch-<runId>` on the disk,
+// /tmp of a run is the scratch volume `tiller-scratch-<runId>` on the disk,
 // not a tmpfs: a file on a tmpfs is memory of the cgroup, and the limit has
 // no swap, so a large download or a test database in /tmp killed the run.
 // The volume lives as long as the container: a stop keeps it, and each
@@ -63,8 +63,8 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 
+import { sandboxDefaults } from "../config-values"
 import { readDisk } from "../disk"
-import { sandboxDefaults } from "./defaults"
 import { IMAGE_LABELS_FORMAT, parseImageLabels } from "./image-fit"
 import { inFolder, inVolume, SKILLS, skillSetName, WORK } from "./paths"
 import { podmanEnv, runPodman, type PodmanResult } from "./podman-run"
@@ -100,7 +100,7 @@ import {
  * the container of the run is gone. A copied volume names the image of the
  * run that it was copied for.
  */
-const IMAGE_LABEL = "agents.image"
+const IMAGE_LABEL = "tiller.image"
 
 const LOGS = `${WORK}/logs`
 

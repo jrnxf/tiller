@@ -1,7 +1,6 @@
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 
-import { dropOldTrustMarks } from "./api/new-thread-ports"
 import "./index.css"
 import { startShortcut } from "./lib/global-shortcut"
 import { shell } from "./lib/shell"
@@ -17,9 +16,6 @@ if (!root) throw new Error("The page has no #root element")
 if (!shell && "serviceWorker" in navigator) {
   void navigator.serviceWorker.register("/sw.js").catch(() => undefined)
 }
-
-// The trust marks live on the runner now (thread screens issue 12).
-dropOldTrustMarks()
 
 // The desktop shell: the alerts, the Dock badge, and the paths that the main
 // process opens (desktop shell issue 12).

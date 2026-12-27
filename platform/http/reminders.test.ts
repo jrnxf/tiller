@@ -6,6 +6,7 @@ import { createDb, type Db } from "../db/pool"
 import { setReminder } from "../db/reminders"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import {
@@ -20,7 +21,7 @@ import type { Registry } from "@/platform/registry"
 
 const runsToken = "fedcba9876543210".repeat(4)
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: "https://tiller.example.com",
   RUNS_API_TOKEN: runsToken,
 })
@@ -56,7 +57,7 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor },
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
     staticDir: "/nonexistent",
     port: 0,
     hostname: "127.0.0.1",

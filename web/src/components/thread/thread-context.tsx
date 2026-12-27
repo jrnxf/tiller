@@ -50,9 +50,9 @@ export function usePanelOpen(
   thread: string | undefined,
   fallback = false,
 ): [boolean, () => void] {
-  const key = thread === undefined ? null : `agents.thread-panel.${thread}`
+  const key = thread === undefined ? null : `tiller.thread-panel.${thread}`
   const workKey =
-    thread === undefined ? null : `agents.thread-panel-work.${thread}`
+    thread === undefined ? null : `tiller.thread-panel-work.${thread}`
   const read = React.useCallback((): boolean | null => {
     if (key === null) return null
     try {

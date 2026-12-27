@@ -141,7 +141,7 @@ const coder = defineAgent({
     tickets({ label: "ready", repositories: ["acme/kb"] }),
   ],
   workspace: {
-    image: "agents-sandbox:2",
+    image: "tiller-sandbox:2",
     models: ["sonnet"],
     skills: ["tdd"],
   },
@@ -195,7 +195,7 @@ describe("traceSteps", () => {
     expect(lit).toEqual([
       "inputs:ready",
       "reads:repo.checks",
-      "sandbox:agents-sandbox:2",
+      "sandbox:tiller-sandbox:2",
       "sandbox:limited",
       "sandbox:claude-sonnet-5-5",
       "writes:pr.open",

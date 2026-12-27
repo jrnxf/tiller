@@ -16,6 +16,7 @@ import {
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
 import { createFakeSandbox, sandboxName } from "../sandbox"
+import { engineRoutes } from "./engine-routes"
 import { createRunExtras } from "./routes/run-extras"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
@@ -41,7 +42,7 @@ import type {
 
 const GIB = 1024 ** 3
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: "https://tiller.example.com",
   SANDBOX_MEMORY_TOTAL_MB: "10240",
   SANDBOX_KEEP_DAYS: "3",
@@ -143,7 +144,10 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor, sandbox },
+    deps: {
+      db,
+      engine: engineRoutes({ config, registry, db, executor, sandbox }),
+    },
     staticDir: "/nonexistent",
     port: 0,
   })

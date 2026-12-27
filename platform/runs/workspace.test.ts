@@ -524,7 +524,7 @@ describe("the workspace of a run", () => {
       create: async () => {
         throw new SandboxError(
           "no_image",
-          "The sandbox image agents-sandbox:2 is not on this machine. Build it with: tiller sandbox ensure",
+          "The sandbox image tiller-sandbox:2 is not on this machine. Build it with: tiller sandbox ensure",
         )
       },
     }
@@ -649,7 +649,7 @@ describe("the run profile of a run", () => {
         asked.push(profile)
         options?.onBuild?.()
         return build === "ok"
-          ? { ok: true, image: "localhost/agents-profile:0123", how: "built" }
+          ? { ok: true, image: "localhost/tiller-profile:0123", how: "built" }
           : {
               ok: false,
               reason: "The image of the profile did not build: exit 1.",
@@ -667,7 +667,7 @@ describe("the run profile of a run", () => {
     expect(asked).toEqual([
       { repository: "example/imaged", hash, containerfile },
     ])
-    expect(spy.specs.get(run.id)?.image).toBe("localhost/agents-profile:0123")
+    expect(spy.specs.get(run.id)?.image).toBe("localhost/tiller-profile:0123")
     expect(await profileLines(run.id)).toContain("building")
 
     build = "fails"

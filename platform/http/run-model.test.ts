@@ -12,6 +12,7 @@ import { createExecutor, type Executor } from "../runs/executor"
 import { bundledCliVersion } from "../runtime/child-detail"
 import { createFakeRunner } from "../runtime/fake-runner"
 import { createFakeSandbox } from "../sandbox"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import { defineAgent, manual, type Agent } from "@/platform/define"
@@ -27,7 +28,7 @@ import type { Registry } from "../registry"
 import type { ApiError, RunResponse } from "./api-types"
 
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: "https://tiller.example.com",
 })
 
@@ -88,7 +89,7 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor },
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
     staticDir: "/nonexistent",
     port: 0,
   })

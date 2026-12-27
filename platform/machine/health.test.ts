@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 
-import { listMachineSamples } from "../db/machine"
+import { listMachineSamples, readRunCounts } from "../db/machine"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { createRun } from "../db/runs"
@@ -71,6 +71,7 @@ function deps(db: Db, at: string, extra: Partial<MachineDeps> = {}) {
     db,
     dataDir: "./data",
     liveRunLimit: 4,
+    runCounts: () => readRunCounts(extra.db ?? db),
     version: "1.2.3",
     readings: readings(),
     now: () => new Date(at),

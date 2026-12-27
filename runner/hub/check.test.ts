@@ -41,7 +41,7 @@ function fakeHub(seen: { id: string; infoAuth: (string | null)[] }): Fetch {
         return Response.json({
           kind: "hub",
           id: seen.id,
-          name: "agents-hub",
+          name: "tiller-hub",
           versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
         })
       }
@@ -309,7 +309,7 @@ test("a check throws when hub.json cannot be written", async () => {
   expect(logs[0]).toBe(
     "The runner stopped the line (hub_mismatch), but could not record it in hub.json: ENOSPC: no space left on device",
   )
-  expect(logs[1]).toStartWith("Pair this runner with the hub agents-hub again")
+  expect(logs[1]).toStartWith("Pair this runner with the hub tiller-hub again")
 
   // The runner deleted the file, and acts as refused: no caller gets the
   // pairing to open a line with.
@@ -362,6 +362,6 @@ test("a check throws when hub.json cannot be written", async () => {
     code: "signin_required",
   })
   expect(runner.logs.filter((line) => line.startsWith("ERROR:"))).toEqual([
-    `ERROR: The runner could not delete ${runner.file} either: EROFS: read-only file system, unlink. The runner credential is still on disk. After a restart the runner sends it only to a server at https://hub.example.com that names the hub agents-hub. Pair this runner with the hub agents-hub again, which replaces the credential, or remove this runner on the hub.`,
+    `ERROR: The runner could not delete ${runner.file} either: EROFS: read-only file system, unlink. The runner credential is still on disk. After a restart the runner sends it only to a server at https://hub.example.com that names the hub tiller-hub. Pair this runner with the hub tiller-hub again, which replaces the credential, or remove this runner on the hub.`,
   ])
 })

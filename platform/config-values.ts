@@ -1,3 +1,8 @@
+// The values that the config shares with other code. Kept free of imports, so
+// the relay Worker can use this file without loading the service.
+
+export const agentIdPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+
 // The values of the sandbox settings with no environment variable (M4 6.6,
 // 6.9). The config and the executor read them here.
 
@@ -5,7 +10,7 @@ export const sandboxDefaults = {
   /**
    * The memory of all sandboxes that run: 4 at the default limit. Admission
    * counts it. Their parent group holds it plus a small headroom as its
-   * hard limit (pool.ts).
+   * hard limit (sandbox/pool.ts).
    */
   memoryTotalMb: 8192,
   /**

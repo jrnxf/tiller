@@ -22,7 +22,7 @@ const context: ToolContext = {
 
 // The default tools read their settings from the environment.
 const settings = {
-  DATABASE_URL: "postgres://example.com/agents",
+  DATABASE_URL: "postgres://example.com/tiller",
   PUBLIC_ORIGIN: "https://example.com",
   GITHUB_APP_ID: "123456",
   GITHUB_APP_PRIVATE_KEY: Buffer.from(pem).toString("base64"),

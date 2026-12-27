@@ -89,7 +89,7 @@ Results:
   - cap: pass. With one allowed model, a run made 3 model requests with no refusal, so `claude` asked for no other model. The proxy refused the 4th request, and the run ended in 5 s with the message of the proxy in its result. The result message had `subtype: "success"` and `is_error: true`. The status of the refusal matters: with 402 `claude` sent 1 request and gave the plain message, with 403 it put "Failed to authenticate" before the message, and with 400 it sent the request 5 more times. A model that is not on the list was refused at the first request.
   - bare: confirmed. `claude --bare` with a placeholder only in `CLAUDE_CODE_OAUTH_TOKEN` printed "Not logged in" and sent no request. Without `--bare`, a placeholder worked in `ANTHROPIC_API_KEY` (sent as `x-api-key`) and in `CLAUDE_CODE_OAUTH_TOKEN` (sent as `authorization`). `ANTHROPIC_API_KEY` also worked with `--bare`. The runner does not start `claude` with `--bare`.
   - memory: pass. 10 runs of 6 bench tasks, 1 to 2 minutes and 4 to 15 turns each, had no memory kill. The process memory comes from samples 2 s apart, so the true peak can be higher. A babel task with jest used 1.68 GiB of process memory, and its peak with the file cache reached the limit of 2.00 GiB. A vue task with vitest used 1.13 GiB. Four Python tasks peaked at 0.20 to 0.55 GiB with the file cache. The largest count of processes and threads was 128. Not covered: a session of an hour, and a run with 2 processors, which is the default of 6.9.
-- Live checks of the build, run on 2026-12-05 with `bun run test:live sandbox`. They used the service code of the task that connects the model proxy: the executor, the real model proxy with a plan token, and `claude` 2.1.332 in a real rootless Podman container of `agents-sandbox:2` with 2 GiB, 2 processors and 512 processes. A local bare repository stood in for GitHub. The model was `claude-sonnet-5-5`. The machine was a Linux development machine, not the host. The last whole run cost 0.20 USD, and all runs of the day about 0.75 USD. Each result is from one or two runs:
+- Live checks of the build, run on 2026-12-05 with `bun run test:live sandbox`. They used the service code of the task that connects the model proxy: the executor, the real model proxy with a plan token, and `claude` 2.1.332 in a real rootless Podman container of `tiller-sandbox:2` with 2 GiB, 2 processors and 512 processes. A local bare repository stood in for GitHub. The model was `claude-sonnet-5-5`. The machine was a Linux development machine, not the host. The last whole run cost 0.20 USD, and all runs of the day about 0.75 USD. Each result is from one or two runs:
   - markers: pass. With the `claude_code` preset and the lines of 6.10, the marker words of the `CLAUDE.md`, of a subagent (through the `Task` tool) and of a skill (through the `Skill` tool) reached the answer. 3 requests, 0.05 USD.
   - processes: pass. A run that ran `bun test`, edited a file, committed and called `pr.open` had a `pids.peak` of 20 to 21. A jest run on three babel packages had a `pids.peak` of 38. Both are far under 512.
   - memory: pass, with no OOM kill. jest on three babel packages (6 917 tests) at 2 processors had a `memory.peak` of 375 to 400 MiB in two runs, and the largest `anon` in 4 samples 2 s apart was 343 MiB. One babel test file had a `memory.peak` of 350 MiB. The 1.68 GiB of the scratch test did not come back: that task also built babel, at 4 processors.
@@ -303,7 +303,7 @@ The runner boundary of V1 5.2 stays as it is. M4 adds no second runner: the SDK 
 ```
  One always-on machine
 +---------------------------------------------------------------------------+
-| Service (one Bun process), user "agents"                                  |
+| Service (one Bun process), user "tiller"                                  |
 |  Runner (SDK) <--- stdin and stdout of one `podman exec` ---+             |
 |  Hook: defers pr.open, denies a tool that is not listed     |             |
 |  Host tool, in process: pr.open --> Repository mirror (bare) ---> GitHub  |
@@ -334,7 +334,7 @@ The boundary is one rootless Podman container for each run.
 | Network | `--network none` | F19. The default rootless network copies the routes of the host, so it reaches the private network |
 | Way out | Two Unix sockets in one folder that is mounted into the container: the egress proxy (6.8) and the model proxy (6.11) | F9 |
 | Limits | Memory with no swap, processors, processes (6.9) | F18 |
-| Name | `agents-run-<run id>`, the volume `agents-run-<run id>` and the scratch volume `agents-scratch-<run id>` | The sweeper finds orphans by these prefixes (6.6). The scratch prefix differs, so a scratch volume is never taken for the volume of a run |
+| Name | `tiller-run-<run id>`, the volume `tiller-run-<run id>` and the scratch volume `tiller-scratch-<run id>` | The sweeper finds orphans by these prefixes (6.6). The scratch prefix differs, so a scratch volume is never taken for the volume of a run |
 
 What enforces it: Linux namespaces and cgroups, set by Podman. No rule depends on the model or on a permission prompt.
 
@@ -357,7 +357,7 @@ One small interface in `platform/sandbox/`. Only this module starts Podman.
 | `readFile`, `writeFile` | Move bytes in and out, through standard input and output of an exec. Never a host path |
 | `copyVolume(from, to)` | For a retry from the failed step (6.5) |
 | `remove(run)` | Delete the container, the scratch volume and the volume |
-| `list()` | Every container, volume and scratch volume with its prefix and the `agents.instance` label of this service, for the sweeper |
+| `list()` | Every container, volume and scratch volume with its prefix and the `tiller.instance` label of this service, for the sweeper |
 
 Two implementations: `podman`, and `fake`, which keeps files in memory and plays scripted command results. The fake is what makes every test below the container level free (section 10).
 
@@ -518,8 +518,8 @@ The scratch volume lives as long as the container. Each removal of the container
 The sweeper runs at the start of the service and once each hour. It removes:
 
 - The volume of a run that ended and is past the keep time.
-- Every container and volume with the prefix `agents-run-` and the `agents.instance` label of this service that has no run row, or whose run ended. These are orphans of a crash.
-- Every scratch volume with the prefix `agents-scratch-` and that label, whose run has no row or no container that the run still needs. It goes with the container of its run.
+- Every container and volume with the prefix `tiller-run-` and the `tiller.instance` label of this service that has no run row, or whose run ended. These are orphans of a crash.
+- Every scratch volume with the prefix `tiller-scratch-` and that label, whose run has no row or no container that the run still needs. It goes with the container of its run.
 
 An object with another label or with no label belongs to another service, and the sweeper leaves it.
 
@@ -743,13 +743,13 @@ The live check (2026-12-07, with the plan token, S31): three runs at `full` in t
 
 ### 6.12 The image
 
-The `claude` binary is part of the `agents-sandbox` image.
+The `claude` binary is part of the `tiller-sandbox` image.
 
 - **One version.** The image holds the version of `claude` that the pinned SDK ships: SDK 0.3.332 ships `claude` 2.1.332 (F30). The SDK in the service and `claude` in the container speak one protocol, so they must match.
 - **The source of the binary.** `tiller sandbox build` copies the binary from the platform package of the installed SDK into the build, and checks it against the checksum of the SDK manifest (F30). So the build downloads nothing new, and the version cannot differ from the SDK. The task that builds the image confirms that the package holds a binary that runs on Debian 13.
-- **The label.** The build writes the version into the label `agents.claude`. At the start of a run, the service compares the label with the version of its SDK. On a mismatch the run fails with kind `start` and the build command to copy.
+- **The label.** The build writes the version into the label `tiller.claude`. At the start of a run, the service compares the label with the version of its SDK. On a mismatch the run fails with kind `start` and the build command to copy.
 - **No update in place.** The image is read-only, and `DISABLE_AUTOUPDATER=1` is in the env.
-- **The tag.** The image becomes `agents-sandbox:2`. A bump of the SDK needs a new build of the image, and `docs/release.md` gets that step.
+- **The tag.** The image becomes `tiller-sandbox:2`. A bump of the SDK needs a new build of the image, and `docs/release.md` gets that step.
 - **The size.** The binary of one platform is 384 MB in the manifest (F30). The image was 645 MB before it (3.1), so it grew to about 1 GB. The browser below adds about 300 MB more, so the image is about 1.4 GB. Not measured.
 
 The image also holds a headless browser, so an agent can open a page of its dev server, read it as text and take a screenshot with no download in the run (ticket 218).
@@ -759,7 +759,7 @@ The image also holds a headless browser, so an agent can open a page of its dev 
 - **The settings.** The env of the image names the Debian browser (`AGENT_BROWSER_EXECUTABLE_PATH`) and gives each launch `--no-sandbox` and `--disable-dev-shm-usage` (`AGENT_BROWSER_ARGS`): the container has no user namespace for the sandbox of Chromium, and a small `/dev/shm`. `AGENT_BROWSER_NO_VERSION_CHECK=1` skips a fetch of the Chrome release blog, which the network of a run does not reach. A run needs no flag of its own.
 - **The daemon.** The first command starts a daemon that keeps its socket and its state in `$HOME/.agent-browser`, on the volume of the run. It leaves the session of the command and holds none of its output, so the command ends while the daemon lives, and the next command finds it. It ends after one hour with no command, and the stop of the container at the end of a run ends it too.
 - **The build check.** The build opens a local page with `agent-browser`, reads its text, takes a screenshot and checks that the file is a PNG that is not empty. A browser that does not work fails the build.
-- **The label.** `agents.tools` lists `chromium-headless-shell` and `agent-browser` with their versions, so the Workspace card of an agent names them.
+- **The label.** `tiller.tools` lists `chromium-headless-shell` and `agent-browser` with their versions, so the Workspace card of an agent names them.
 
 The home folder of `claude` (`/work/.home`) and its config folder (`/work/.claude-config`) are on the volume of the run, not in the image. They count in the disk limit of the workspace.
 
@@ -1015,7 +1015,7 @@ export default defineAgent({
   pool: "plan",
   triggers: [manual({ input: { label: "Task", required: true } })],
   workspace: {
-    image: "agents-sandbox:2",
+    image: "tiller-sandbox:2",
     egress: ["registry.npmjs.org"],
     maxNetwork: "full",
     limits: { memoryMb: 2048, cpus: 2, diskGb: 4, commandSec: 600 },
@@ -1105,7 +1105,7 @@ The picks of 2026-11-30:
 - E6. The steps of a subagent sit on the left rail of their Agent call, inside the turn that holds the call. No card of their own, and no turn of their own: the model calls of a subagent are not turns of the main model. The line of the Agent call names the subagent and its task, and the number of calls ("call N" while it works). Each step of the subagent shows its time only, at its right, and no step number. A step of the subagent opens as a call of a turn does: the terminal block, the diff block, the text. While the subagent works, the Agent call stays apart and open, with a live clock, and the turn clock runs. After it ends, it is a closed line of its group. A failed Agent call opens to its error, then the rail. A subagent that starts a subagent is one more rail. On a phone, the Agent call is a line that opens in place, not a chip, so the rail shows. Picked on 2026-12-05.
 - E6, time and cost. The time of a turn is its wall time minus the waits for the owner, so the work of a subagent counts once, as the time of its Agent call. The steps of a subagent carry no usage, so the cost of a turn is that of the main model. The cost of a subagent is in the total of the run: from the query in a trusted run, from the model proxy in a sandbox run. A steer, a refusal or a note that comes while a subagent works sits after the turn that holds the Agent call, as the main model reads it only after the call returns. The run clock, the turn clock and the phone clocks run on after the result of the main turn while a background subagent works. They stop when it ends with no new turn, or at the next result, so no clock jumps back.
 
-The installed tools are not a field of the definition. The service reads them from the label `agents.tools` that the image build writes, and the version of `claude` from the label `agents.claude` (6.12).
+The installed tools are not a field of the definition. The service reads them from the label `tiller.tools` that the image build writes, and the version of `claude` from the label `tiller.claude` (6.12).
 
 The notification of an approval holds the agent, the question and the title of the call, and no tool output (V1 5.12). That rule matters more now: the output is not trusted.
 
@@ -1127,7 +1127,7 @@ This table gives the change from design A to design B. Design B is built (16.1),
 | Config | No new variable. The proxy uses `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` of the service, by the pool of the agent |
 | HTTP | `GET /api/agents/:id` returns the spend cap and the version of `claude`. One SSE event for the live state of a tool call. No new route |
 | Commands | `tiller sandbox build` copies and checks the `claude` binary |
-| Host | The image `agents-sandbox:2`. `docs/host.md` and `docs/release.md` get the steps |
+| Host | The image `tiller-sandbox:2`. `docs/host.md` and `docs/release.md` get the steps |
 | Dependencies | No new npm package |
 
 Changes to `SPEC.md` when the new path works, not before:

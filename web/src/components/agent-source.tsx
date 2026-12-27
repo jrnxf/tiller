@@ -231,7 +231,7 @@ function HeaderSkeleton() {
 }
 
 // Each viewer can drag the tree wider. The width stays in this browser only.
-const treeWidthKey = "agents.source.tree-width"
+const treeWidthKey = "tiller.source.tree-width"
 const treeWidthMin = 160
 const treeWidthStep = 16
 

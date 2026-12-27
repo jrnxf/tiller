@@ -18,6 +18,7 @@ import { createDb, type Db } from "../db/pool"
 import { listPushSubscriptions } from "../db/push"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import { loadRegistry } from "@/platform/registry"
@@ -76,7 +77,11 @@ beforeAll(async () => {
   }
   server = startServer({
     config,
-    deps: { registry, db, executor, channel },
+    deps: {
+      db,
+      channel,
+      engine: engineRoutes({ config, registry, db, executor }),
+    },
     staticDir: root,
     port: 0,
   })
@@ -175,7 +180,7 @@ test("a removed device keeps its open stream", async () => {
     await waitFor(async () => {
       const rows = await db.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM pg_stat_activity
-         WHERE application_name = 'agents-access-removals'
+         WHERE application_name = 'tiller-access-removals'
            AND query LIKE 'LISTEN%'`,
       )
       return (rows[0]?.n ?? 0) > 0

@@ -16,6 +16,7 @@ import {
 } from "../tickets/dispatch"
 import { proposeSpec } from "../tickets/watch"
 import { FINDING_TASK, handleFindingJob } from "./finding"
+import { createWake } from "./reminder-wake"
 import {
   crontabFor,
   handleSlot,
@@ -167,10 +168,7 @@ export function engineTasks(options: EngineTaskOptions): EngineTasks {
             },
           }),
     },
-    wake: {
-      registry,
-      submit: (input, lock) => executor.submit(input, lock),
-    },
+    wake: createWake({ registry, executor }),
     recordMissed: (range) => recordMissedSlots({ db, registry }, range),
     close() {
       stopped = true

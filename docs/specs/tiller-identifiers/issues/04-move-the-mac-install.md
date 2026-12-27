@@ -1,6 +1,6 @@
 # Move the install on the owner's Mac
 
-Status: not started. Waits on issue 03 and the owner's go.
+Status: one line of the acceptance check is open. The Mac runs the job `co.jrnxf.tiller.runner` and tiller.app 0.1.0-pre.37. No data moved: the app made its own new folder, and the old store has 0 threads and 0 stored links, so there was nothing to move. Open: the old `agents` folders in `~/Library/Application Support` and `~/Library/Logs` remain, with the old preferences file, until the owner says to remove them.
 
 Spec: [the tiller identifiers](../spec.md), sections 5.5 and 7.1.
 

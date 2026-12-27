@@ -40,6 +40,7 @@ import {
   readEventsAfter,
   type RunRecord,
 } from "../db/runs"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createSdkRunner } from "../runtime/sdk-runner"
@@ -73,7 +74,7 @@ import type { FakeScript, FakeStep } from "@/tests/support/fake-claude"
 
 const origin = "https://tiller.example.com"
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: origin,
 })
 
@@ -1268,7 +1269,10 @@ describe("POST /api/approvals/:id", () => {
     s = setup([])
     server = startServer({
       config,
-      deps: { registry, db, executor: s.executor },
+      deps: {
+        db,
+        engine: engineRoutes({ config, registry, db, executor: s.executor }),
+      },
       staticDir: "/nonexistent",
       port: 0,
     })
@@ -1361,7 +1365,15 @@ describe("GET /api/approvals/:id/changes", () => {
   beforeAll(async () => {
     server = startServer({
       config,
-      deps: { registry, db, executor: setup([]).executor },
+      deps: {
+        db,
+        engine: engineRoutes({
+          config,
+          registry,
+          db,
+          executor: setup([]).executor,
+        }),
+      },
       staticDir: "/nonexistent",
       port: 0,
     })

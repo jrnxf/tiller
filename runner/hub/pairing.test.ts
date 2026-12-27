@@ -49,7 +49,7 @@ function fakeHubs() {
         return Response.json({
           kind: "hub",
           id: "hub-1",
-          name: "agents-hub",
+          name: "tiller-hub",
           versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
         })
       }
@@ -257,7 +257,7 @@ test("GET /v1/hub answers the runner credential", async () => {
   const paired = {
     state: "paired",
     url: "https://hub.example.com",
-    hub: { id: "hub-1", name: "agents-hub" },
+    hub: { id: "hub-1", name: "tiller-hub" },
     line: false,
   }
   expect(JSON.parse(put)).toEqual(paired)
@@ -298,7 +298,7 @@ test("GET /v1/hub answers the runner credential", async () => {
 
   // No log line holds a credential or a code.
   const logs = runner.logs.join("\n")
-  expect(logs).toContain("paired with the hub agents-hub")
+  expect(logs).toContain("paired with the hub tiller-hub")
   for (const secret of [
     credential,
     next,

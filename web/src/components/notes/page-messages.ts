@@ -25,9 +25,9 @@ import { NOTE_LIMITS } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
 /** The `source` of each message from the page layer. */
-export const LAYER_SOURCE = "agents-page-layer"
+export const LAYER_SOURCE = "tiller-page-layer"
 /** The `source` of each message from the app to the page layer. */
-export const APP_SOURCE = "agents-app"
+export const APP_SOURCE = "tiller-app"
 
 /** The caps of the parts of a pick that the notes spec does not cap. */
 export const PICK_LIMITS = {

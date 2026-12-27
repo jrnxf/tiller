@@ -2,6 +2,7 @@ import { assertToolName, type ToolName } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
 import { priceOf, resolveModel } from "../budget/prices"
+import { agentIdPattern } from "../config-values"
 import { repositoryPattern } from "../repo/name"
 import { isEgressHost, MODEL_API_HOST } from "../sandbox/hosts"
 import {
@@ -10,7 +11,7 @@ import {
   type NetworkLevel,
 } from "../sandbox/network"
 import { schedulePeriodMs } from "../triggers/slots"
-import { agentIdPattern, skillNamePattern } from "./ids"
+import { skillNamePattern } from "./ids"
 import {
   fixIssueLabel,
   issueLabelTriggers,
@@ -132,7 +133,7 @@ export type Workspace = Readonly<{
 }>
 
 // The image that `tiller sandbox build` and `tiller sandbox ensure` make.
-export const defaultImage = "agents-sandbox:2"
+export const defaultImage = "tiller-sandbox:2"
 
 // The limits of the sandbox left the agent file: they come from the run
 // profile of the repository (docs/specs/run-profile/spec.md 3.4).

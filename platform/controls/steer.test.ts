@@ -11,6 +11,7 @@ import {
   readEventsAfter,
   setRunSession,
 } from "../db/runs"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
@@ -40,7 +41,7 @@ import type { Agent } from "@/platform/define"
 
 const origin = "https://tiller.example.com"
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: origin,
 })
 
@@ -410,7 +411,7 @@ describe("the steer routes", () => {
     events = made.events
     server = startServer({
       config,
-      deps: { registry, db, executor },
+      deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
       staticDir: "/nonexistent",
       port: 0,
     })
@@ -671,7 +672,7 @@ describe("Send now", () => {
     })
     const server = startServer({
       config,
-      deps: { registry, db, executor },
+      deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
       staticDir: "/nonexistent",
       port: 0,
     })

@@ -5,6 +5,7 @@ import { createDb, type Db } from "../db/pool"
 import { createAgentStore } from "../db/store"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import {
@@ -30,7 +31,7 @@ import type {
 
 const origin = "https://tiller.example.com"
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: origin,
 })
 
@@ -81,7 +82,7 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor },
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
     staticDir: "/nonexistent",
     port: 0,
   })

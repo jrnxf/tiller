@@ -27,6 +27,7 @@ import { TOO_LARGE_MESSAGE } from "../model-proxy"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
 import { createFakeSandbox } from "../sandbox/fake"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import { defineAgent, defineTool, manual, type Agent } from "@/platform/define"
@@ -62,7 +63,7 @@ import type {
 
 const origin = "https://tiller.example.com"
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: origin,
 })
 const MIB = 1024 * 1024
@@ -200,7 +201,10 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor, attachments },
+    deps: {
+      db,
+      engine: engineRoutes({ config, registry, db, executor, attachments }),
+    },
     staticDir: "/nonexistent",
     port: 0,
   })
@@ -576,7 +580,7 @@ describe("the file of a steer", () => {
     expect(started.status).toBe(201)
     const { run } = (await started.json()) as RunResponse
     await sandbox.create(run.id, {
-      image: "agents-sandbox:test",
+      image: "tiller-sandbox:test",
       limits: { memoryMb: 512, cpus: 1, pids: 64, diskMb: 1024 },
     })
     await waitFor(
@@ -619,7 +623,7 @@ describe("the file of a steer", () => {
     const reached = Promise.withResolvers<void>()
     endHolds.set(run.id, { hold: end.promise, reached: reached.resolve })
     await sandbox.create(run.id, {
-      image: "agents-sandbox:test",
+      image: "tiller-sandbox:test",
       limits: { memoryMb: 512, cpus: 1, pids: 64, diskMb: 1024 },
     })
     await reached.promise
@@ -654,7 +658,7 @@ describe("the file of a steer", () => {
       reached: nextReached.resolve,
     })
     await sandbox.create(next.id, {
-      image: "agents-sandbox:test",
+      image: "tiller-sandbox:test",
       limits: { memoryMb: 512, cpus: 1, pids: 64, diskMb: 1024 },
     })
     await nextReached.promise

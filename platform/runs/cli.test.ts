@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { createFakeRunner } from "../runtime/fake-runner"
 import { runRunsCommand } from "./cli"
@@ -54,13 +55,14 @@ beforeAll(async () => {
       }),
     }),
   })
+  const config = loadConfig({
+    DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
+    PUBLIC_ORIGIN: "https://tiller.example.com",
+    RUNS_API_TOKEN: runsToken,
+  })
   server = startServer({
-    config: loadConfig({
-      DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
-      PUBLIC_ORIGIN: "https://tiller.example.com",
-      RUNS_API_TOKEN: runsToken,
-    }),
-    deps: { registry, db, executor },
+    config,
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
     staticDir: "/nonexistent",
     port: 0,
   })

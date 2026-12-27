@@ -3,18 +3,12 @@ import { resolve, sep } from "node:path"
 
 import { checkCredential } from "../access/credential"
 import { MAX_UPLOAD_REQUEST_BYTES } from "../attachments/limits"
-import { createCanceller } from "../controls/cancel"
 import {
   createHubFileStore,
   HUB_FILE_REQUEST_BYTES,
   type HubFileStore,
 } from "../hub/files"
 import { createLineServer, type Line, type LineServer } from "../hub/line"
-import { createRunMemory } from "../profile/run"
-import { remember } from "../remember"
-import { createLiveBuffer, type LiveBuffer } from "../runs/live-buffer"
-import { createPullStates, pullReaderOf } from "../runs/pull-states"
-import { createSkillLists, type SkillLists } from "../runs/skills"
 import { compressJson, encodedSuffix, pickEncoding } from "./compress"
 import {
   checkRequest,
@@ -23,7 +17,7 @@ import {
   type CredentialCheck,
   type RouteMarks,
 } from "./guards"
-import { pageReads, preloadHeader } from "./page-reads"
+import { pageReads, preloadHeader, type PageReader } from "./page-reads"
 import {
   errorResponse,
   HttpError,
@@ -32,107 +26,73 @@ import {
   type RouteContext,
 } from "./router"
 import { accessRoutes } from "./routes/access"
-import { agentRoutes } from "./routes/agents"
 import { hubAttachmentRoutes } from "./routes/attachments"
 import { automationRoutes } from "./routes/automations"
-import { controlRoutes } from "./routes/controls"
-import { credentialRoutes } from "./routes/credentials"
-import { eventRoutes } from "./routes/events"
-import { findingRoutes } from "./routes/findings"
-import { hookRoutes } from "./routes/hooks"
+import { eventRoutes, KEEPALIVE_MS, type LiveSource } from "./routes/events"
 import { hubFileRoutes } from "./routes/hub-files"
 import { hubRunnerRoutes } from "./routes/hub-runners"
 import { infoRoutes } from "./routes/info"
 import { machineRoutes } from "./routes/machine"
 import { mailboxRoutes } from "./routes/mailbox"
-import { modelPickRoutes } from "./routes/model-pick"
-import { outcomeRoutes } from "./routes/outcomes"
 import { pushRoutes } from "./routes/push"
 import { reminderRoutes } from "./routes/reminders"
-import { repositoryRoutes } from "./routes/repositories"
-import { repositoryMarkRoutes } from "./routes/repository-marks"
-import { attachmentRoutes } from "./routes/run-attachments"
-import { createRunExtras } from "./routes/run-extras"
-import { hostThreads, runThreadRoutes } from "./routes/run-threads"
-import { runRoutes } from "./routes/runs"
-import { scheduleRoutes } from "./routes/schedule"
-import { skillRoutes } from "./routes/skills"
+import {
+  repositoryMarkRoutes,
+  type RepositoryProfiles,
+} from "./routes/repository-marks"
 import { threadRoutes } from "./routes/threads"
-import { ticketRoutes } from "./routes/tickets"
-import { usageRoutes } from "./routes/usage"
 
-import type { Attachments } from "../attachments/service"
 import type { Config } from "../config"
 import type { Db } from "../db/pool"
-import type { GitHubClient } from "../github/app"
-import type { PickModel } from "../model-pick/router"
-import type { NotificationChannel } from "../notify/channel"
-import type { RunWatchers } from "../notify/watchers"
-import type { ProfileHeads } from "../profile/heads"
-import type { ProfileImages } from "../profile/image"
-import type { Registry } from "../registry"
+import type { HostFeed } from "../hub/host-threads"
+import type { MachineDeps } from "../machine/health"
+import type { NotificationChannel, RunWatchers } from "../notify/channel"
+import type { CheckWake } from "../reminders/check"
 import type { MarkLookup } from "../repo/marks"
-import type { CredentialHealth } from "../runs/credential-health"
-import type { Executor } from "../runs/executor"
-import type { Sandbox } from "../sandbox"
-import type { Titler } from "../threads/titles"
-import type { TicketReader } from "../tickets/github"
 import type { ApiRelay } from "./api-types"
 
-// What the routes need. Later tasks add their own deps here.
+/**
+ * What the agents in code add to the server: `engineRoutes` of
+ * ./engine-routes.ts makes it. The server itself reads no agent and no run.
+ */
+export type ServerEngine = {
+  /** The routes that only the agents in code serve. */
+  routes: readonly Route[]
+  /** The reads of the pages of the agents in code. */
+  pageReads: PageReader
+  /** The host threads in the thread list of the hub. */
+  host: HostFeed
+  /** The frames of the runs in the live stream. */
+  live: LiveSource
+  /** The check of a reminder that wakes an agent. */
+  checkWake: CheckWake
+  /** The run profiles of the repositories. */
+  profiles: RepositoryProfiles
+  /** The run pages in view, which the push channel skips. */
+  watchers?: Pick<RunWatchers, "report">
+  /** The counts of the runs and the sandboxes, for the machine screen. */
+  machine: Pick<MachineDeps, "runCounts" | "sandboxes">
+  /** The server calls it when it stops. */
+  close(): void
+}
+
 export type ServerDeps = {
-  registry: Registry
   db: Db
-  executor: Executor
-  // The sandboxes of the runs (M4 6.2), for the retry of a run with a
-  // workspace. With none, such a retry can only start again.
-  sandbox?: Sandbox
+  // The agents in code. With none, the server serves the hub, the
+  // automations, the push, the old reminders and the machine screen.
+  engine?: ServerEngine
   // The version of the service, for the machine screen. Null if unknown.
   version?: string | null
   // The state of the puller of the relay, for the machine screen. With none,
   // the relay is off.
   relay?: () => ApiRelay
-  // The log of the receive steps of the webhook route. With none, they write
-  // to the console.
+  // The log of the routes. With none, they write to the console.
   log?: (message: string) => void
-  // The GitHub read of the ticket loop. With none, the GitHub App is not set
-  // up, and a proposed ticket list gets 503.
-  ticketReader?: TicketReader
-  // True when the dispatcher closes specs. With none, the Tickets card leaves
-  // out the closed lists whose spec close is not settled.
-  closesSpecs?: boolean
-  // The push of a proposed ticket list. With none, push is off.
+  // The push channel. With none, push is off.
   channel?: NotificationChannel
-  // The run pages in view, which the push channel skips. With none, the
-  // report route keeps nothing.
-  watchers?: RunWatchers
-  // The uploads of the owner and their claim by a send (interactive session
-  // spec 5.5). The service passes the one that its executor and its sweep
-  // use. With none, the upload and read routes are off, and a send that
-  // names an upload is refused.
-  attachments?: Attachments
-  // The skill lists, shared with the executor for the lists of live runs.
-  // With none, the routes have no mirror and answer 503.
-  skills?: SkillLists
-  // The repository list and the workflow warning of the start form (M4
-  // 6.15). With none, the GitHub App is not set up, and both get 503.
-  github?: Pick<GitHubClient, "repositories" | "request">
   // The lookup of the repository marks (needs-you sidebar, issue 06). With
   // none, the removal of an upload reads no file of the repository.
   markLookup?: Pick<MarkLookup, "check">
-  // The router of the model pick (model pick spec 5). With none, the start
-  // form route answers 503, and a proposed list pins no picks.
-  pickModel?: PickModel
-  // The title calls of the threads (needs-you sidebar, issue 05). With none,
-  // Generate a new title answers 503.
-  titles?: Titler
-  // The paused pools (credential health spec 4.7). With none, the
-  // credential routes are off, and /api/events sends no credentials frame.
-  credentialHealth?: Pick<CredentialHealth, "paused" | "check" | "subscribe">
-  // The run profiles of the repositories (run profile spec 3.2). With none,
-  // the profile routes answer 503.
-  profiles?: ProfileHeads
-  profileImages?: Pick<ProfileImages, "states">
   // The line server of the hub (hub copy spec 5.2). With none, the server
   // makes its own.
   line?: LineServer
@@ -158,7 +118,8 @@ export type ServerOptions = {
   // Extra routes, added after the default ones. Tests use it for fakes.
   routes?: readonly Route[]
   sse?: {
-    // Milliseconds between two keepalive comments. Default 15000.
+    // Milliseconds between two keepalive comments of the live stream. The
+    // default is KEEPALIVE_MS.
     keepaliveMs?: number
   }
 }
@@ -170,161 +131,67 @@ export type HttpServer = {
   stop(): Promise<void>
 }
 
-// One line for each route module. A later task adds its factory here and
-// edits nothing else.
+// One line for each route module that stays. The routes of the agents in code
+// are in ./engine-routes.ts.
 export function defaultRoutes(
   deps: ServerDeps,
-  config: Pick<
-    Config,
-    | "webhookSecrets"
-    | "githubOwnerLogin"
-    | "planCeiling"
-    | "agentPlanUsdPerWeek"
-    | "apiCreditMonthlyUsd"
-    | "dataDir"
-    | "liveRunLimit"
-    | "push"
-    | "sandbox"
-    | "publicOrigin"
-  >,
-  streams: { liveBuffer: LiveBuffer; keepaliveMs: number },
+  config: Pick<Config, "dataDir" | "liveRunLimit" | "push" | "publicOrigin">,
+  { keepaliveMs }: { keepaliveMs: number },
 ): Route[] {
-  const { sandbox } = deps
-  // Each is one Podman command, and a screen asks again and again.
-  const imageTools = remember(
-    async (image: string) => (await sandbox?.imageTools(image)) ?? null,
-    PODMAN_READ_MS,
-  )
-  const storage = remember(async () => {
-    if (sandbox === undefined) throw new Error("The service has no sandbox.")
-    return sandbox.storage()
-  }, PODMAN_READ_MS)
-  const { attachments } = deps
-  const runExtras = createRunExtras(deps)
-  // The ticket reader holds the GitHub App reads, so the pull request states
-  // share its tokens.
-  const { ticketReader } = deps
-  const pullStates = createPullStates({
-    db: deps.db,
-    read: ticketReader && pullReaderOf(ticketReader),
-  })
+  const { db, engine } = deps
   return [
-    ...agentRoutes({
-      ...deps,
-      workspaceFacts: {
-        keepDays: config.sandbox.keepDays,
-        // An agent page must show also when Podman does not answer.
-        tools: (image) => imageTools(image).catch(() => null),
-      },
-    }),
-    ...modelPickRoutes(deps),
-    ...runRoutes({ ...deps, runExtras }),
+    ...(engine?.routes ?? []),
     ...(deps.line === undefined
       ? []
       : threadRoutes({
-          db: deps.db,
+          db,
           line: deps.line,
-          host: hostThreads(deps),
+          host: engine?.host,
           copyStreams: deps.copyStreams,
         })),
-    ...runThreadRoutes({ ...deps, runExtras, pullStates }),
-    ...controlRoutes(deps),
-    ...(attachments === undefined
-      ? []
-      : attachmentRoutes({ db: deps.db, store: attachments.store })),
-    ...skillRoutes({
-      skills:
-        deps.skills ??
-        createSkillLists({ db: deps.db, registry: deps.registry }),
+    ...eventRoutes({ keepaliveMs, source: engine?.live }),
+    ...reminderRoutes({
+      db,
+      channel: deps.channel,
+      checkWake: engine?.checkWake,
     }),
-    ...hookRoutes({
-      ...deps,
-      webhookSecrets: config.webhookSecrets,
-      ownerLogin: config.githubOwnerLogin,
-      // As the dispatcher: the sub_issues event needs the reader and the
-      // owner login.
-      ...(ticketReader && config.githubOwnerLogin !== undefined
-        ? { tickets: { canceller: createCanceller(deps) } }
-        : {}),
-    }),
-    ...eventRoutes({ ...deps, ...streams }),
-    ...scheduleRoutes(deps),
-    ...reminderRoutes(deps),
     ...automationRoutes({
-      db: deps.db,
+      db,
       line: deps.line,
       channel: deps.channel,
       log: deps.log,
     }),
-    ...findingRoutes(deps),
-    ...outcomeRoutes(deps),
-    ...repositoryRoutes(deps),
     ...repositoryMarkRoutes({
-      db: deps.db,
-      ...(deps.profileImages === undefined
-        ? {}
-        : { profileImages: deps.profileImages }),
+      db,
+      profiles: engine?.profiles,
       ...(deps.markLookup === undefined ? {} : { lookup: deps.markLookup }),
     }),
-    ...pushRoutes({
-      db: deps.db,
-      push: config.push,
-      watchers: deps.watchers,
-    }),
-    ...ticketRoutes(deps),
+    ...pushRoutes({ db, push: config.push, watchers: engine?.watchers }),
     ...machineRoutes({
-      db: deps.db,
+      db,
       dataDir: config.dataDir,
       liveRunLimit: config.liveRunLimit,
       version: deps.version ?? null,
-      sandboxes: {
-        memoryTotalMb: config.sandbox.memoryTotalMb,
-        runMemoryMb: createRunMemory(deps.db, deps.registry),
-        live: () => deps.executor.liveSandboxes(),
-        storage: () => storage(""),
-      },
       relay: deps.relay,
-    }),
-    ...(deps.credentialHealth === undefined
-      ? []
-      : credentialRoutes({
-          db: deps.db,
-          credentialHealth: deps.credentialHealth,
-        })),
-    ...usageRoutes({
-      ...deps,
-      settings: {
-        planCeiling: config.planCeiling,
-        agentPlanUsdPerWeek: config.agentPlanUsdPerWeek,
-        apiCreditMonthlyUsd: config.apiCreditMonthlyUsd,
-      },
+      ...engine?.machine,
     }),
     ...infoRoutes(deps, config.publicOrigin),
     ...(deps.line?.routes ?? []),
     ...(deps.line === undefined
       ? []
       : [
-          ...mailboxRoutes({ db: deps.db, line: deps.line }),
-          ...hubRunnerRoutes({ db: deps.db, line: deps.line }),
+          ...mailboxRoutes({ db, line: deps.line }),
+          ...hubRunnerRoutes({ db, line: deps.line }),
         ]),
     ...(deps.hubFiles === undefined
       ? []
       : [
-          ...hubFileRoutes({ db: deps.db, store: deps.hubFiles }),
-          ...hubAttachmentRoutes({ db: deps.db, store: deps.hubFiles }),
+          ...hubFileRoutes({ db, store: deps.hubFiles }),
+          ...hubAttachmentRoutes({ db, store: deps.hubFiles }),
         ]),
     ...accessRoutes(deps, config.publicOrigin),
   ]
 }
-
-// How long the answer of a Podman read stays: the tools of an image and the
-// size of the container storage. Both change only with a build or with the
-// work of a run, and `system df` walks every volume.
-const PODMAN_READ_MS = 60_000
-
-// A proxy or a client that waits for data drops a connection that is quiet
-// for a minute or more. 15 s is well under that.
-const defaultKeepaliveMs = 15_000
 
 // Fits a Vite build of a React app: its scripts and styles are files of this
 // origin. `style-src 'unsafe-inline'` is for the style attributes that Base
@@ -478,7 +345,6 @@ const pageReadsTimeoutMs = 250
 export function startServer(options: ServerOptions): HttpServer {
   const { config, deps } = options
   const staticRoot = resolve(options.staticDir ?? defaultStaticDir)
-  const liveBuffer = createLiveBuffer(deps.executor)
   const line = deps.line ?? createLineServer({ db: deps.db })
   const hubFiles =
     deps.hubFiles ??
@@ -489,8 +355,7 @@ export function startServer(options: ServerOptions): HttpServer {
     })
   const router = new Router([
     ...defaultRoutes({ ...deps, line, hubFiles }, config, {
-      liveBuffer,
-      keepaliveMs: options.sse?.keepaliveMs ?? defaultKeepaliveMs,
+      keepaliveMs: options.sse?.keepaliveMs ?? KEEPALIVE_MS,
     }),
     ...(options.routes ?? []),
   ])
@@ -512,7 +377,11 @@ export function startServer(options: ServerOptions): HttpServer {
     const reads = async () => {
       const credential = await credentials(session)
       return credential?.kind === "device"
-        ? pageReads(deps, pathname, search)
+        ? pageReads(
+            { db: deps.db, more: deps.engine?.pageReads },
+            pathname,
+            search,
+          )
         : []
     }
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -647,7 +516,7 @@ export function startServer(options: ServerOptions): HttpServer {
     url: `http://${options.hostname ?? config.listenHost}:${port}`,
     router,
     stop: async () => {
-      liveBuffer.close()
+      deps.engine?.close()
       // A stop closes each line with 1001 first: Bun would end them with
       // 1006, which tells the runner nothing.
       await line.close()

@@ -20,6 +20,7 @@ import { getToolCall } from "../db/ledger"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { getRun, readEventsAfter } from "../db/runs"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { createFakeRunner, defaultFixtureDir } from "../runtime/fake-runner"
 import { createFakeSandbox, type Sandbox } from "../sandbox"
@@ -40,7 +41,7 @@ import type { Registry } from "../registry"
 
 const origin = "https://tiller.example.com"
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: origin,
 })
 const CALL = "toolu_fixture_01"
@@ -132,7 +133,10 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor, attachments },
+    deps: {
+      db,
+      engine: engineRoutes({ config, registry, db, executor, attachments }),
+    },
     staticDir: "/nonexistent",
     port: 0,
   })

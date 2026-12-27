@@ -5,7 +5,7 @@ import * as React from "react"
 
 import { defaultDisplay, type FeedDisplay } from "@/api/feed-view"
 
-const storageKey = "agents:feed-display"
+const storageKey = "tiller:feed-display"
 const groupings = ["status", "day", "agent", "none"] as const
 const orders = ["newest", "oldest"] as const
 

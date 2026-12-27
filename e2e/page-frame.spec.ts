@@ -84,7 +84,7 @@ test("a script of an agent page runs in the page frame", async ({ page }) => {
     .poll(async () => (await messages()).some((m) => m.type === "done"))
     .toBe(true)
   expect(await messages()).toEqual([
-    { source: "agents-page-layer", type: "ready" },
+    { source: "tiller-page-layer", type: "ready" },
     { source: "test", type: "done" },
   ])
 

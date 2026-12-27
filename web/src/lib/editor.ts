@@ -11,7 +11,7 @@ import { shell } from "@/lib/shell"
 import type { Editor, OpenInEditorRequest } from "../../../desktop/contract"
 
 /** The editor used last, as T3 Code keeps it: per browser profile. */
-const LAST_KEY = "agents.last-editor"
+const LAST_KEY = "tiller.last-editor"
 
 function readLast(): string | null {
   try {

@@ -62,7 +62,7 @@ A drop of a table deletes the owner's data on the host: runs, tickets and stores
 |---|---|
 | `examples`, `sandbox`, `skills` | Only the agents in code |
 | `schemas` | `run-profile.v1.schema.json` goes. `worktree.v1.schema.json` stays: `runner/worktrees/setup.ts` names it |
-| `relay` | Stays, parked. It imports `agentIdPattern` from `platform/define/ids.ts`, which goes |
+| `relay` | Stays, parked. It imports `agentIdPattern` from `platform/config-values.ts`, which stays |
 | `chat`, `runner`, `desktop` | Stay. None of their files import a file that goes, and no file of them serves only the agents in code |
 | `tests`, `scripts` | Mixed. `--files` gives the product that each one needs |
 | `e2e` | Mixed. Each file needs a look: a browser test opens a page by its URL, which an import graph does not show |
@@ -135,7 +135,7 @@ A plain delete breaks each of these. They are in the order of their risk.
 6. **Reminders mix push and wake.** `platform/triggers/reminder.ts` holds both. The wake goes with the agents. The push path is the model for the reminders of automations, and automations replace it (automations spec 5.6).
 7. **Usage counts runs.** The Usage screen and the quota bar read `/api/usage`. After the removal, the numbers come from the runner (`/v1/limits` and `/v1/providers`).
 8. **Repository marks find names in runs.** `platform/db/repository-marks.ts` reads repository names from `runs` and `workspaces`. It needs the places of the thread copies in their stead.
-9. **Types cross over.** `platform/http/api-types.ts` imports types of `define`, `diagram` and `profile`. `platform/config.ts` imports `define/ids` and the sandbox defaults.
+9. **Types cross over.** `platform/http/api-types.ts` imports types of `define`, `diagram` and `profile`. `platform/config.ts` imported `define/ids` and the sandbox defaults until issue 03.
 10. **Attachments share one route file.** The table, the service and the `/api` routes go. The limits and the `/v1` routes of the hub stay.
 
 ## 4. What stays
@@ -153,7 +153,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 ### 5.1 The tasks
 
 1. **Prove the cut list.** Built: `scripts/cut-list.ts`. `bun preflight` runs it with `--check`, which fails on an import from what stays to what goes that `scripts/cut-list/couplings.txt` does not list. Each later task shortens that file with `--write`.
-2. **Move the shared helpers out** of the files of the agents in code (couplings 2, 9 and 10), with no change in behavior. Built for the most part: [issue 01](issues/01-shared-helpers.md), which also says which types stay coupled until their part goes. The config part is issue 03.
+2. **Move the shared helpers out** of the files of the agents in code (couplings 2, 9 and 10), with no change in behavior. Built for the most part: [issue 01](issues/01-shared-helpers.md), which also says which types stay coupled until their part goes. The config part is built too: [issue 03](issues/03-config-without-agent-types.md).
 3. **Let the service start with no registry and no executor** (coupling 3). Issues 06 and 07.
 4. **Give the browser and the phone a way to start a thread through the hub** (coupling 1). Built: [issue 02](issues/02-browser-thread-source.md).
 5. **Trim the queue** to the tasks that stay (coupling 4), and park the receive path (couplings 5 and 6). Issues 04 and 05.
@@ -169,7 +169,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 |---|---|---|---|---|---|
 | 1 | [01](issues/01-shared-helpers.md) | The shared helpers move out. Built in PR 1122 | built | | |
 | 1 | [02](issues/02-browser-thread-source.md) | The browser and the phone start a thread through the hub | built | | |
-| 2 | [03](issues/03-config-without-agent-types.md) | The config without the types of the agents | 60 lines | 01 | config folder |
+| 2 | [03](issues/03-config-without-agent-types.md) | The config without the types of the agents. Built in PR 1131 | built | 01 | config folder |
 | 2 | [04](issues/04-queue-takes-the-engine-tasks.md) | The queue takes the tasks of the engine as data | 350 | 01 | |
 | 2 | [05](issues/05-receive-path-ends-in-one-function.md) | The receive path ends in one function | 500 | 01 | |
 | 2 | [06](issues/06-engine-routes-in-one-list.md) | The routes of the engine come as one list | 1,000 | 01 | config folder, hidden names |

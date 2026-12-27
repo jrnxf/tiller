@@ -172,7 +172,7 @@ async function kill(db: Db, service: ServiceProcess): Promise<void> {
     const [row] = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM pg_stat_activity
        WHERE datname = current_database()
-         AND application_name = 'agents-queue-lock'`,
+         AND application_name = 'tiller-queue-lock'`,
     )
     return row?.n === 0 ? true : null
   })

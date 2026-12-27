@@ -22,6 +22,7 @@ import { join } from "node:path"
 import { loadConfig } from "@/platform/config"
 import { migrate } from "@/platform/db/migrate"
 import { createDb, type Db } from "@/platform/db/pool"
+import { engineRoutes } from "@/platform/http/engine-routes"
 import { startServer, type HttpServer } from "@/platform/http/server"
 import { loadRegistry } from "@/platform/registry"
 import { createExecutor, type Executor } from "@/platform/runs/executor"
@@ -67,7 +68,11 @@ beforeAll(async () => {
     runner: createFakeRunner({ recordings: "text" }),
     liveRunLimit: config.liveRunLimit,
   })
-  hub = startServer({ config, deps: { registry, db, executor }, port: 0 })
+  hub = startServer({
+    config,
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
+    port: 0,
+  })
 }, POSTGRES_START_TIMEOUT_MS)
 
 afterAll(async () => {

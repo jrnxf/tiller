@@ -19,6 +19,7 @@ import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { createRun, getRun, readEventsAfter, type RunRecord } from "../db/runs"
 import { getWorkspace, markWorkspaceRemoved } from "../db/workspaces"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer } from "../http/server"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
@@ -61,7 +62,7 @@ import type {
 
 const origin = "https://tiller.example.com"
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: origin,
 })
 
@@ -80,7 +81,7 @@ const chatAgent = defineAgent({
   prompt: ({ input }) => `Make the plan ${String(input ?? "")}.`.trim(),
   workspace: {
     repository: "example/repo",
-    image: "agents-sandbox:2",
+    image: "tiller-sandbox:2",
     egress: ["registry.npmjs.org"],
     models: ["claude-sonnet-5-5"],
   },
@@ -737,7 +738,16 @@ describe("the follow-up route", () => {
     const chat = chatSetup()
     const server = startServer({
       config,
-      deps: { registry, db, executor: chat.executor, sandbox: chat.sandbox },
+      deps: {
+        db,
+        engine: engineRoutes({
+          config,
+          registry,
+          db,
+          executor: chat.executor,
+          sandbox: chat.sandbox,
+        }),
+      },
       staticDir: "/nonexistent",
       port: 0,
     })

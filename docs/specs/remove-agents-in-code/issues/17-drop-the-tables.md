@@ -27,17 +27,17 @@ In this order. The worker stops after step 2 and reports.
 3. The owner takes a backup on the host, and tests its restore, with the commands of `docs/host.md`, section "Backups":
 
    ```sh
-   sudo install -d -o postgres -g postgres -m 0700 /var/backups/agents
-   sudo -u postgres pg_dump --format=custom --dbname=agents \
-     --file=/var/backups/agents/agents-$(date +%F).dump
-   sudo -u postgres createdb agents_restore --owner agents
-   sudo -u postgres pg_restore --no-owner --role=agents --dbname=agents_restore \
-     /var/backups/agents/agents-$(date +%F).dump
-   sudo -u postgres psql --dbname=agents_restore -c 'select count(*) from runs'
-   sudo -u postgres dropdb agents_restore
+   sudo install -d -o postgres -g postgres -m 0700 /var/backups/tiller
+   sudo -u postgres pg_dump --format=custom --dbname=tiller \
+     --file=/var/backups/tiller/tiller-$(date +%F).dump
+   sudo -u postgres createdb tiller_restore --owner tiller
+   sudo -u postgres pg_restore --no-owner --role=tiller --dbname=tiller_restore \
+     /var/backups/tiller/tiller-$(date +%F).dump
+   sudo -u postgres psql --dbname=tiller_restore -c 'select count(*) from runs'
+   sudo -u postgres dropdb tiller_restore
    ```
 
-   Read the names of the database, the role and the folder in `docs/host.md` on the day: the "hidden names" build may have changed them. The count of `runs` must be over 0. Keep the dump on another machine too.
+   Read the names of the database, the role and the folder in `docs/host.md` on the day: a host that has not moved to the new names still uses `agents`. The count of `runs` must be over 0. Keep the dump on another machine too.
 4. The owner says that the backup is tested. Then the pull request leaves the draft state and merges.
 
 ## Acceptance check

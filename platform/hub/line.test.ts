@@ -16,6 +16,7 @@ import { raiseSeen, readCopy } from "../db/copy"
 import { putHubFileRow } from "../db/hub-files"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
@@ -72,7 +73,11 @@ beforeAll(async () => {
   line = createLineServer({ db, versions: { min: 1, max: 2 }, log: () => {} })
   server = startServer({
     config,
-    deps: { registry, db, executor, line },
+    deps: {
+      db,
+      line,
+      engine: engineRoutes({ config, registry, db, executor }),
+    },
     port: 0,
   })
   url = `ws://127.0.0.1:${server.port}${LINE_PATH}`
@@ -147,10 +152,9 @@ function ownServer(options: Omit<LineServerOptions, "db">, lineDb: Db = db) {
   const own = startServer({
     config,
     deps: {
-      registry,
       db,
-      executor,
       line: createLineServer({ db: lineDb, log: () => {}, ...options }),
+      engine: engineRoutes({ config, registry, db, executor }),
     },
     port: 0,
   })
@@ -432,10 +436,9 @@ test("a stop of the hub ends each line with no code", async () => {
   const own = startServer({
     config,
     deps: {
-      registry,
       db,
-      executor,
       line: createLineServer({ db, log: () => {} }),
+      engine: engineRoutes({ config, registry, db, executor }),
     },
     port: 0,
   })

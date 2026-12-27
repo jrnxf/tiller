@@ -13,32 +13,14 @@
 // itself. The list is in memory: after a restart, the next beat of each page
 // reports again.
 
+import type { RunWatchers } from "./channel"
+
 /** How often a page that shows a run reports it. The web app uses this. */
 export const watchBeatMs = 15_000
 /** How long a report holds: two beats and some room for a slow network. */
 export const watchTtlMs = 40_000
 /** The most devices that the list keeps. The oldest report goes first. */
 const maxDevices = 200
-
-export type WatchReport = {
-  /** The push endpoint of the device that shows the page. */
-  endpoint: string
-  /** The run in view, or null when the page shows none now. */
-  runId: string | null
-  /**
-   * The order of the reports of one page. Two reports can arrive out of
-   * order, and an older one must not undo a newer one.
-   */
-  seq: number
-  /** The page load that sent it. Each page counts its own `seq`. */
-  page: string
-}
-
-export type RunWatchers = {
-  report(report: WatchReport): void
-  /** True while the device of this endpoint reports this run in view. */
-  watched(endpoint: string, runId: string): boolean
-}
 
 type Entry = { page: string; seq: number; runId: string | null; until: number }
 

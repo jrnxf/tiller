@@ -1,5 +1,5 @@
 {
-  "name": "agents-starter",
+  "name": "tiller-starter",
   "private": true,
   "type": "module",
   "scripts": {

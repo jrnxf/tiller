@@ -19,6 +19,7 @@ import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { createRun, getRun, moveRun } from "../db/runs"
 import { getWorkspace, insertWorkspace, keepWorkspace } from "../db/workspaces"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer } from "../http/server"
 import { createFakeRunner } from "../runtime/fake-runner"
 import {
@@ -240,12 +241,16 @@ describe("the memory total of all sandboxes", () => {
   // waited for memory never starts, or the owner cannot see why it waits.
   test("a run that does not fit stays queued with that reason, and starts when the memory is free", async () => {
     const s = setup()
+    const config = loadConfig({
+      DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
+      PUBLIC_ORIGIN: "https://tiller.example.com",
+    })
     const server = startServer({
-      config: loadConfig({
-        DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
-        PUBLIC_ORIGIN: "https://tiller.example.com",
-      }),
-      deps: { registry, db, executor: s.executor },
+      config,
+      deps: {
+        db,
+        engine: engineRoutes({ config, registry, db, executor: s.executor }),
+      },
       staticDir: "/nonexistent",
       port: 0,
     })
@@ -551,13 +556,13 @@ describe("the free disk", () => {
     await moveRun(db, ended.id, "running")
     await endRun(db, ended.id, "succeeded", {}, "running")
     await s.fake.create(ended.id, {
-      image: "agents-sandbox:1",
+      image: "tiller-sandbox:1",
       limits: { memoryMb: 512, cpus: 1, pids: 64, diskMb: 1024 },
     })
     await s.fake.removeContainer(ended.id)
     await insertWorkspace(db, {
       runId: ended.id,
-      volume: `agents-run-${ended.id}`,
+      volume: `tiller-run-${ended.id}`,
       branch: "agent/queue-small/1",
     })
     await keepWorkspace(db, ended.id, new Date(Date.now() + 3_600_000))

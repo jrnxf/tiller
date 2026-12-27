@@ -44,7 +44,7 @@ export type BuildDir = {
 export async function prepareBuildDir(
   containerfile: string,
 ): Promise<BuildDir> {
-  const dir = await mkdtemp(join(tmpdir(), "agents-profile-"))
+  const dir = await mkdtemp(join(tmpdir(), "tiller-profile-"))
   const containerfilePath = join(dir, "Containerfile")
   const contextDir = join(dir, "context")
   await writeFile(containerfilePath, containerfile)

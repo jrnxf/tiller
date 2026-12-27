@@ -1,8 +1,11 @@
+import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test"
 
+import { copyIndex } from "../db/copy"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { approveProfile } from "../db/profiles"
+import { repositoriesToCheck } from "../db/repository-marks"
 import { defaultImage } from "../define/agent"
 import {
   createProfileImages,
@@ -13,6 +16,7 @@ import { profileHash } from "../profile/load"
 import { createMarkLookup } from "../repo/marks"
 import { createExecutor, type Executor } from "../runs/executor"
 import { createFakeRunner } from "../runtime/fake-runner"
+import { engineRoutes } from "./engine-routes"
 import { startServer, type HttpServer } from "./server"
 import { loadConfig } from "@/platform/config"
 import {
@@ -21,6 +25,8 @@ import {
   type TestPostgres,
 } from "@/platform/testing/postgres"
 import { fetchAs, signIn } from "@/tests/support/sign-in"
+
+import type { ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
 import type {
   RepositoryImagesResponse,
@@ -31,7 +37,7 @@ import type { Registry } from "@/platform/registry"
 
 const origin = "https://tiller.example.com"
 const config = loadConfig({
-  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: origin,
 })
 
@@ -98,6 +104,10 @@ beforeAll(async () => {
   postgres = await startPostgres()
   await migrate(postgres.url)
   db = createDb(postgres.url)
+  await db.query(
+    "INSERT INTO hub_runners (id, name, version) VALUES ('mac', 'Mac', $1)",
+    [PROTOCOL_VERSION],
+  )
   executor = createExecutor({
     db,
     registry,
@@ -107,7 +117,10 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: { registry, db, executor, profileImages },
+    deps: {
+      db,
+      engine: engineRoutes({ config, registry, db, executor, profileImages }),
+    },
     staticDir: "/nonexistent",
     port: 0,
     hostname: "127.0.0.1",
@@ -159,6 +172,29 @@ test("repository images distinguish none, building and ready on the current base
     createdAt: "2026-12-01T10:00:00.000Z",
   })
 })
+
+/** Opens the hub copy of a new thread that works in this place. */
+async function copyThread(place: ThreadPlace): Promise<void> {
+  const thread = crypto.randomUUID()
+  await copyIndex(db, "mac", {
+    thread,
+    log: "log-1",
+    seq: 0,
+    summary: {
+      id: thread,
+      runner: "mac",
+      state: "idle",
+      needsYou: false,
+      place,
+      provider: "claude",
+      model: "model",
+      firstAt: null,
+      lastAt: null,
+      seq: 0,
+      archived: false,
+    },
+  })
+}
 
 /** A PNG that the sniff reads. */
 function png(): Uint8Array<ArrayBuffer> {
@@ -216,6 +252,20 @@ test("an icon file in the repository wins over an upload", async () => {
   ).toBe("upload")
 })
 
+// The bug: a repository that only threads of a runner use never gets its
+// icon, because the lookup reads the names of the runs. A thread in a folder
+// with no known repository must add no name.
+test("a repository that only threads use never gets its icon", async () => {
+  await copyThread({ folder: "/home/user/notes" })
+  await copyThread({ folder: "/home/user/app", repository: "Example/App" })
+  await copyThread({ folder: "/home/user/app-2", repository: "example/app" })
+
+  const now = new Date()
+  expect(
+    await repositoriesToCheck(db, { staleBefore: now, retryBefore: now }, 20),
+  ).toEqual(["Example/App"])
+})
+
 // The bug: twenty repositories that the GitHub App does not reach hold the
 // sweep window, so no other repository ever gets its mark.
 test("twenty unreachable repositories keep every other mark from loading", async () => {
@@ -224,14 +274,7 @@ test("twenty unreachable repositories keep every other mark from loading", async
     ...Array.from({ length: 20 }, (_, i) => `example-org/gone-${i}`),
     "example-org/later",
   ]
-  for (const [index, name] of names.entries()) {
-    await db.query(
-      `WITH id AS (SELECT gen_random_uuid() AS u)
-       INSERT INTO runs (id, chain, agent_id, number, trigger_kind, title, pool, repository)
-       SELECT u, u, 'seed', $2, 'manual', 'A seeded run', 'plan', $1 FROM id`,
-      [name, index + 1],
-    )
-  }
+  for (const name of names) await copyThread({ repository: name })
   const reaches: Pick<GitHubClient, "request"> = {
     request: async (repo, path) =>
       repo.includes("/gone-")

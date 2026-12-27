@@ -44,6 +44,7 @@ import { hubIdReader } from "@/platform/db/access"
 import { readCopy } from "@/platform/db/copy"
 import { migrate } from "@/platform/db/migrate"
 import { createDb, type Db } from "@/platform/db/pool"
+import { engineRoutes } from "@/platform/http/engine-routes"
 import { startServer, type HttpServer } from "@/platform/http/server"
 import { connectFakeRunner } from "@/platform/hub/fake-runner"
 import { createLineServer, type LineServer } from "@/platform/hub/line"
@@ -113,7 +114,11 @@ function startHub(port = 0): { server: HttpServer; line: LineServer } {
   const line = createLineServer({ db, log: () => {} })
   const server = startServer({
     config,
-    deps: { registry, db, executor, line },
+    deps: {
+      db,
+      line,
+      engine: engineRoutes({ config, registry, db, executor }),
+    },
     port,
   })
   return { server, line }

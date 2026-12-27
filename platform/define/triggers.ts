@@ -1,8 +1,8 @@
 import { cronProblem, isTimeZone } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
+import { agentIdPattern } from "../config-values"
 import { repositoryPattern } from "../repo/name"
-import { agentIdPattern } from "./ids"
 
 import type { Json } from "@jrnxf/tiller/chat/protocol"
 

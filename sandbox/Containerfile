@@ -167,7 +167,7 @@ ENV BUN_INSTALL_CACHE_DIR=/work/.cache/bun \
     UV_CACHE_DIR=/work/.cache/uv
 # No WORKDIR: a /work folder in the image would give the volume its owner.
 # The service reads this label for the list of installed tools.
-LABEL agents.tools="{\"git\":\"${GIT_VERSION}\",\"ripgrep\":\"${RIPGREP_VERSION}\",\"bun\":\"${BUN_VERSION}\",\"node\":\"${NODE_VERSION}\",\"uv\":\"${UV_VERSION}\",\"build-essential\":\"${BUILD_ESSENTIAL_VERSION}\",\"chromium-headless-shell\":\"${CHROMIUM_VERSION}\",\"agent-browser\":\"${AGENT_BROWSER_VERSION}\",\"python3\":\"${PYTHON3_VERSION}\",\"procps\":\"${PROCPS_VERSION}\",\"curl\":\"${CURL_VERSION}\"}"
+LABEL tiller.tools="{\"git\":\"${GIT_VERSION}\",\"ripgrep\":\"${RIPGREP_VERSION}\",\"bun\":\"${BUN_VERSION}\",\"node\":\"${NODE_VERSION}\",\"uv\":\"${UV_VERSION}\",\"build-essential\":\"${BUILD_ESSENTIAL_VERSION}\",\"chromium-headless-shell\":\"${CHROMIUM_VERSION}\",\"agent-browser\":\"${AGENT_BROWSER_VERSION}\",\"python3\":\"${PYTHON3_VERSION}\",\"procps\":\"${PROCPS_VERSION}\",\"curl\":\"${CURL_VERSION}\"}"
 
 # The `claude` binary, last, so a bump of the SDK rebuilds one layer. The
 # service compares the label with the version of its SDK at the start of a
@@ -180,7 +180,7 @@ RUN set -eu; \
     test -n "${CLAUDE_VERSION}"; \
     echo "${CLAUDE_SHA256}  /usr/local/bin/claude" | sha256sum -c -; \
     test "$(HOME=/tmp DISABLE_AUTOUPDATER=1 claude --version)" = "${CLAUDE_VERSION} (Claude Code)"
-LABEL agents.claude="${CLAUDE_VERSION}"
+LABEL tiller.claude="${CLAUDE_VERSION}"
 
 # The command prefix of the Bash tool of `claude`, which links the output of
 # a running command for the transcript (M4 8, E2). The service sets it with
@@ -188,7 +188,7 @@ LABEL agents.claude="${CLAUDE_VERSION}"
 # service reads the label with the label of `claude`, and refuses an image
 # that has no label.
 COPY --chmod=0755 live-output /usr/local/bin/live-output
-LABEL agents.live-output="1"
+LABEL tiller.live-output="1"
 
 # The hash of the build files: this file and each file that it copies.
 # `tiller sandbox build` passes it. The service and `tiller sandbox ensure`
@@ -196,4 +196,4 @@ LABEL agents.live-output="1"
 # file that changes no other label still makes the image stale.
 ARG TILLER_BUILD
 RUN test -n "${TILLER_BUILD}"
-LABEL agents.build="${TILLER_BUILD}"
+LABEL tiller.build="${TILLER_BUILD}"

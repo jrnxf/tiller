@@ -14,6 +14,7 @@ import { join } from "node:path"
 import { removeRunnerCredential } from "../db/access"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
+import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import { connectFakeRunner } from "../hub/fake-runner"
 import { LINE_PATH } from "../hub/line"
@@ -55,11 +56,7 @@ beforeAll(async () => {
   })
   server = startServer({
     config,
-    deps: {
-      registry,
-      db,
-      executor,
-    },
+    deps: { db, engine: engineRoutes({ config, registry, db, executor }) },
     port: 0,
   })
   base = `http://127.0.0.1:${server.port}`
@@ -152,7 +149,7 @@ test("a removed runner keeps its open line", async () => {
     await waitFor(async () => {
       const rows = await db.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM pg_stat_activity
-         WHERE application_name = 'agents-access-removals'
+         WHERE application_name = 'tiller-access-removals'
            AND query LIKE 'LISTEN%'`,
       )
       return (rows[0]?.n ?? 0) > 0
