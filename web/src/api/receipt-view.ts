@@ -37,14 +37,15 @@ export function triggerOf(fields: AutomationFields): AutomationTrigger | null {
 /** The zone of the trigger. With none, the zone of the device. */
 export function zoneOf(fields: AutomationFields): string {
   const trigger = triggerOf(fields)
-  return trigger?.kind === "time"
-    ? trigger.rule.timeZone
-    : Intl.DateTimeFormat().resolvedOptions().timeZone
+  return trigger?.kind === "time" ? trigger.rule.timeZone : ownZone()
 }
 
 /** False for an event, and for a kind that this app does not know. */
 export const hasTimes = ({ trigger }: AutomationFields): boolean =>
   trigger.kind === "time"
+
+/** The zone of the device. */
+export const ownZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
 /** The rule in words with no zone: the Next line names the zone. */
 export function whenWords(fields: AutomationFields): string {
@@ -79,7 +80,11 @@ function dayOf(at: number, timeZone: string): Day {
 }
 
 /** The days from one time to another on the calendar of the zone. */
-function daysBetween(from: number, to: number, timeZone: string): number {
+export function daysBetween(
+  from: number,
+  to: number,
+  timeZone: string,
+): number {
   const index = (at: number) => {
     const { year, month, day } = dayOf(at, timeZone)
     return Date.UTC(year, month - 1, day) / DAY
@@ -87,7 +92,7 @@ function daysBetween(from: number, to: number, timeZone: string): number {
   return index(to) - index(from)
 }
 
-function clockOf(at: number, timeZone: string): string {
+export function clockOf(at: number, timeZone: string): string {
   return new Date(at).toLocaleTimeString([], {
     timeZone,
     hour: "numeric",
@@ -95,20 +100,25 @@ function clockOf(at: number, timeZone: string): string {
   })
 }
 
-function dateOf(at: number, now: number, timeZone: string, weekday: boolean) {
+export function dateOf(
+  at: number,
+  now: number,
+  timeZone: string,
+  weekday: boolean,
+) {
   const far = dayOf(at, timeZone).year !== dayOf(now, timeZone).year
   return new Date(at).toLocaleDateString([], {
     timeZone,
     ...(weekday && { weekday: "short" }),
     month: "short",
     day: "numeric",
-    // A date of next month needs no year, also after New Year.
-    ...(far && at - now > 180 * DAY && { year: "numeric" }),
+    // A date of next month, or of last month, needs no year.
+    ...(far && Math.abs(at - now) > 180 * DAY && { year: "numeric" }),
   })
 }
 
 /** "Today", "Tomorrow" or "Mon, Dec 28", in the zone. */
-function longDay(at: number, now: number, timeZone: string): string {
+export function longDay(at: number, now: number, timeZone: string): string {
   const days = daysBetween(now, at, timeZone)
   if (days === 0) return "Today"
   if (days === 1) return "Tomorrow"
@@ -189,6 +199,14 @@ export function nextTimes(
     until: untilWords(first, now, timeZone),
     later: thenWords(first, later, now, timeZone),
   }
+}
+
+/** The age of a wait or of a run, in its largest unit: "18m", "2h", "3d". */
+export function ageWords(ms: number): string {
+  const minutes = Math.max(1, Math.floor(ms / MINUTE))
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
 
 /** The run that waits on the owner now, or null. */
@@ -317,6 +335,18 @@ const FACTS: readonly FactRow[] = [
         : `${dailyCap} ${dailyCap === 1 ? "run" : "runs"} a day`,
   },
 ]
+
+/**
+ * One fact of an automation, in the words of the card. Null when the
+ * automation has none.
+ */
+export function factValue(
+  key: string,
+  fields: AutomationFields,
+  names: ReceiptNames,
+): string | null {
+  return FACTS.find((fact) => fact.key === key)?.read(fields, names) ?? null
+}
 
 /**
  * The facts under When and Next. A fact that is no part of each card shows

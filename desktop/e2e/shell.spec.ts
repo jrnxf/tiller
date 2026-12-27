@@ -95,6 +95,7 @@ test("each screen loads with no refusal of the Content Security Policy", async (
     "/known-issues",
     "/tickets",
     "/schedule",
+    "/automations",
     "/machines",
     "/repositories",
     "/settings",
