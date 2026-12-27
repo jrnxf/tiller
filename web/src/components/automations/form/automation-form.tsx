@@ -1,7 +1,11 @@
 // The form of an automation, "Say it, then check it" (automations spec 5.15):
 // the sentence, what tiller understood, then each field in the groups of a
 // settings page. The route gives it loaded data.
-import { placeOf, providerLabelOf } from "@jrnxf/tiller/chat/client"
+import {
+  placeOf,
+  providerLabelOf,
+  repositoryLabel,
+} from "@jrnxf/tiller/chat/client"
 import {
   readsSentences,
   type Automation,
@@ -303,6 +307,10 @@ export function AutomationForm({
     base,
     values,
     capText: form.hand.cap,
+    lostPlace:
+      values.place === null
+        ? repositoryLabel(form.home?.place ?? undefined)
+        : null,
     problems,
     settings,
     now,

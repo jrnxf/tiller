@@ -29,6 +29,8 @@ export type FormFacts = {
   values: FormValues
   /** What the owner typed in the cap: it can be no number yet. */
   capText: string | undefined
+  /** The repository that the runner of now does not have, or null. */
+  lostPlace: string | null
   /** The problems that show now. */
   problems: Problems
   settings: AutomationSettings

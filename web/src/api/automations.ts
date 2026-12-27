@@ -70,7 +70,7 @@ export const automationSettingsQuery = queryOptions({
 
 /** The runners that ever opened a line to the hub, for "Runs on". */
 export const automationRunnersQuery = queryOptions({
-  queryKey: ["hub", "runners", "automations"],
+  queryKey: keys.automationRunners,
   queryFn: async ({ signal }): Promise<HubRunner[]> =>
     hubRunnerListSchema.parse(await hub.get("/v1/runners", signal)).runners,
   refetchInterval: 15_000,

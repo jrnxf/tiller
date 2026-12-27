@@ -611,9 +611,11 @@ export const GROUPS: readonly GroupDef[] = [
       {
         field: "place",
         title: () => "Repository or folder",
-        hint: ({ values }) =>
+        hint: ({ values, lostPlace, names }) =>
           values.place === null
-            ? "The run works in no repository."
+            ? lostPlace === null || values.runner === null
+              ? "The run works in no repository."
+              : `${names.runner(values.runner)} has no ${lostPlace} that tiller knows, so the run works in no repository.`
             : "The run opens this folder on the run place.",
         value: ({ values }) =>
           repositoryLabel(values.place ?? undefined) ?? "No repository",

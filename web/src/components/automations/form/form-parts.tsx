@@ -136,7 +136,7 @@ export function OptionCards<Value extends string>({
         pairs && "md:grid-cols-2",
       )}
     >
-      {options.map((option) => (
+      {options.map((option, index) => (
         <Radio.Root
           key={option.value}
           value={option.value}
@@ -146,9 +146,10 @@ export function OptionCards<Value extends string>({
           render={<OptionButton />}
           className={cn(
             "group/option flex min-h-11 min-w-0 items-start gap-2.5 px-3 py-2.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset data-checked:bg-muted/60",
-            pairs
-              ? "max-md:not-first:border-t md:odd:border-r md:nth-[n+3]:border-t"
-              : "not-first:border-t",
+            // By index: a hidden input stands beside each option.
+            index > 0 && (pairs ? "max-md:border-t" : "border-t"),
+            pairs && index > 1 && "md:border-t",
+            pairs && index % 2 === 0 && "md:border-r",
           )}
         >
           <span
