@@ -26,6 +26,12 @@ import {
   uuid,
 } from "drizzle-orm/pg-core"
 
+import type {
+  GitHubEvent,
+  GitHubReadState,
+  GitHubRepositoryState,
+} from "@jrnxf/tiller/chat/protocol"
+
 // The `pg` driver parses json and jsonb itself. The json columns of Drizzle
 // parse a string value again, so a stored JSON string "42" would come back as
 // the number 42. These columns keep the value that the driver gives. A null
@@ -1057,3 +1063,48 @@ export const automationRuns = pgTable("automation_runs", {
   command: uuid("command"),
   by: text("by").default("trigger").notNull(),
 })
+
+/** Each event that an automation took (event triggers spec 5.7). */
+export const automationEvents = pgTable(
+  "automation_events",
+  {
+    automationId: uuid("automation_id").notNull(),
+    key: text("key").notNull(),
+    event: json("event").$type<GitHubEvent>().notNull(),
+    at: timestamp("at", { withTimezone: true, mode: "date" }).notNull(),
+    reportedAt: timestamp("reported_at", {
+      withTimezone: true,
+      mode: "date",
+    }).notNull(),
+    source: text("source").notNull(),
+    run: uuid("run"),
+    state: text("state").default("waits").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.automationId, table.key] })],
+)
+
+/** The GitHub sign-in of a runner (event triggers spec 5.11). */
+export const runnerGithub = pgTable("runner_github", {
+  runner: text("runner").primaryKey(),
+  state: text("state").$type<GitHubReadState>().notNull(),
+  readAt: timestamp("read_at", { withTimezone: true, mode: "date" }).notNull(),
+  /** The owner has the push of this state. Only for one that has a push. */
+  pushed: boolean("pushed").default(false).notNull(),
+})
+
+/** Each repository that a runner reads for its automations. */
+export const runnerGithubRepositories = pgTable(
+  "runner_github_repositories",
+  {
+    runner: text("runner").notNull(),
+    repository: text("repository").notNull(),
+    state: text("state").$type<GitHubRepositoryState>().notNull(),
+    readAt: timestamp("read_at", {
+      withTimezone: true,
+      mode: "date",
+    }).notNull(),
+    /** As `pushed` of `runner_github`. */
+    pushed: boolean("pushed").default(false).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.runner, table.repository] })],
+)

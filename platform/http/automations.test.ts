@@ -307,6 +307,52 @@ test("a label trigger with no label name saves", async () => {
   }
 })
 
+test("a runner starts an automation of another Mac with its report", async () => {
+  const trigger = {
+    kind: "event",
+    source: "github",
+    event: "check.failed",
+    filter: { repository: "octo/shop" },
+  }
+  const { id } = await make(device, { trigger })
+  const key = "github:check.failed:octo/shop:main:1a2b3c4"
+  const report = {
+    readAt: Date.now(),
+    github: "ok",
+    repositories: { "octo/shop": "ok" },
+    events: [
+      {
+        event: "check.failed",
+        key,
+        at: Date.now(),
+        repository: "octo/shop",
+        branch: "main",
+        defaultBranch: true,
+        head: "1a2b3c4",
+        link: "https://github.com/octo/shop/commit/1a2b3c4",
+        private: false,
+      },
+    ],
+  }
+  const claims = () =>
+    db.query("SELECT state FROM automation_events WHERE automation_id = $1", [
+      id,
+    ])
+
+  // The answer names the key, or the runner would report it again for ever.
+  const other = await send(macB, "POST", "/events", report)
+  expect(await read(other)).toEqual({ taken: [key] })
+  expect(await refusal(await send(device, "POST", "/events", report))).toEqual([
+    403,
+    "forbidden",
+  ])
+  expect(await claims()).toEqual([])
+
+  const own = await send(macA, "POST", "/events", report)
+  expect(await read(own)).toEqual({ taken: [key] })
+  expect(await claims()).toEqual([{ state: "waits" }])
+})
+
 test("a restore brings back an automation with no job", async () => {
   const made = await make(device)
   await send(device, "DELETE", `/${made.id}`)

@@ -85,6 +85,20 @@ export async function readRunnerFeatures(
   return new Map(rows.map(({ id, features }) => [id, features]))
 }
 
+/** The name of a runner, or null for one that never opened a line. */
+export async function readRunnerName(
+  db: Db,
+  runner: string,
+): Promise<string | null> {
+  const [row] = await run(
+    db.orm
+      .select({ name: hubRunners.name })
+      .from(hubRunners)
+      .where(eq(hubRunners.id, runner)),
+  )
+  return row?.name ?? null
+}
+
 /**
  * Whether a runner that opened a line is removed (`runnerRemoved`), or null
  * for a runner that never did (hub copy spec 5.9).
