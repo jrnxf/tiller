@@ -14,6 +14,7 @@ import { join } from "node:path"
 import { scheduler } from "node:timers/promises"
 
 import { GithubError, makeGithubClient } from "./client"
+import { makeFakeGh } from "./fake-gh"
 
 const folders: string[] = []
 const leftovers: number[] = []
@@ -119,19 +120,21 @@ wait`,
 }, 10_000)
 
 // Bug: a `gh auth status` that passed its time limit read as signed out, so
-// the watch logged "gh is signed_out" and stopped all reads for 10m.
-test("a gh auth status that takes too long is a time-out, not a sign-out", async () => {
+// the watch logged "gh is signed_out" and stopped all reads for 10m. A wake
+// with no network did the same: `gh` then calls its token invalid.
+test("a gh auth status with no answer is a time-out, not a sign-out", async () => {
   const folder = mkdtempSync(join(tmpdir(), "runner-github-"))
   folders.push(folder)
   const slow = join(folder, "slow-gh")
   writeFileSync(slow, "#!/bin/sh\nexec sleep 30\n")
-  const out = join(folder, "signed-out-gh")
-  writeFileSync(out, "#!/bin/sh\nexit 1\n")
   chmodSync(slow, 0o755)
-  chmodSync(out, 0o755)
-
   const late = makeGithubClient({ gh: slow, limitMs: 300 })
   expect(await late.signIn()).toBe("timeout")
+
+  const gh = makeFakeGh(folder, { auth: "offline" })
+  const client = makeGithubClient({ gh: gh.path, env: gh.env })
+  expect(await client.signIn()).toBe("timeout")
   // A real answer of signed out stays signed out.
-  expect(await makeGithubClient({ gh: out }).signIn()).toBe("signed_out")
+  gh.set({ auth: "signed_out" })
+  expect(await client.signIn()).toBe("signed_out")
 })

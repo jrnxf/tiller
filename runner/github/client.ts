@@ -280,8 +280,7 @@ export type RepositoryRead = {
 export type GithubClient = {
   /**
    * The sign-in of `gh` for github.com. `missing`: no `gh` in the `PATH`.
-   * `timeout`: no answer in the time limit. It never throws: another
-   * failure reads as signed out.
+   * `timeout`: no answer, as with no network. It never throws.
    */
   signIn(signal?: AbortSignal): Promise<GithubSignInCheck>
   /** One read of a pull request. It throws a `GithubError`. */
@@ -1254,15 +1253,21 @@ export function makeGithubClient(
           "ignore",
           signal === undefined ? {} : { signal },
         )
-        return done.code === 0 ? "signed_in" : "signed_out"
+        if (done.code === 0) return "signed_in"
+        // With no network, the command says that the token is not valid. So
+        // only a refusal of a call proves it. This one costs no point.
+        const probe = await run(
+          ["api", "--hostname", HOST, "--silent", "--", "rate_limit"],
+          "pipe",
+          signal === undefined ? {} : { signal },
+        )
+        if (probe.code === 0) return "signed_in"
+        return failureOf(probe) === "signed_out" ? "signed_out" : "timeout"
       } catch (error) {
         if (error instanceof GithubError && error.kind === "missing") {
           return "missing"
         }
-        if (error instanceof GithubError && error.kind === "timeout") {
-          return "timeout"
-        }
-        return "signed_out"
+        return "timeout"
       }
     },
 
