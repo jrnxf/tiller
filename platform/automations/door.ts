@@ -102,7 +102,7 @@ export async function takeEvents(
     source,
     runner,
     events,
-    now = new Date(),
+    now: fixedNow,
   }: {
     source: EventSource
     runner: string
@@ -120,6 +120,9 @@ export async function takeEvents(
         // A pause or a change can come between the list and the lock.
         const automation = await lockAutomationIn(tx, listed.id)
         if (automation === null || !isActiveOn(automation, runner)) return
+        // After the lock: a claim must not look older than a change that
+        // held the lock before it.
+        const now = fixedNow ?? new Date()
         const wanted = wantedBy(automation, events)
         const claimed = await claimEventsIn(tx, automation.id, {
           source,
