@@ -3,16 +3,28 @@
 // and the hub server with Postgres. The pairing is a stub that gives the
 // runner credential that the hub made, so `hub.json` stays out of the test.
 import {
+  ENTRY_MAX_BYTES,
   PROTOCOL_VERSION,
+  REFUSAL,
+  PROTOCOL_VERSION_HEADER,
   type Command,
   type Entry,
   type Log,
+  type QueuedDraft,
+  type Receipt,
   type ResultEvent,
   type ThreadState,
   type ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
+import { Database } from "bun:sqlite"
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import {
   connect as tcpConnect,
   createServer,
@@ -43,6 +55,7 @@ import {
   type Runner,
   type RunnerOptions,
 } from "@/runner/core/core"
+import { makeThreadHome } from "@/runner/drivers/claude/thread-home"
 import {
   makeFakeDriver,
   stoppedResult,
@@ -116,8 +129,10 @@ function startCore(turn: {
   size: number
   models?: Parameters<typeof makeFakeDriver>[0]["models"]
   asks?: RunnerOptions["asks"]
+  /** The data folder of a core that stopped. A new one by default. */
+  folder?: string
 }): Runner {
-  const folder = mkdtempSync(join(tmpdir(), "hub-line-"))
+  const folder = turn.folder ?? mkdtempSync(join(tmpdir(), "hub-line-"))
   const core = startRunner({
     folder,
     makeDriver: ({ sink }) =>
@@ -275,12 +290,13 @@ function startLine(
   core: LineCore,
   pairing: HubPairing,
   timers?: Timers,
+  folder = tmpdir(),
 ): HubLine {
   const line = openHubLine({
     core,
     pairing,
     name: "Test Mac",
-    folder: tmpdir(),
+    folder,
     timers,
     log: () => {},
   })
@@ -582,6 +598,128 @@ test("a huge model list does not close the hub line again and again", async () =
   expect(welcomes).toBe(1)
 }, 30_000)
 
+/** The queue of the state that the hub keeps for a thread. */
+async function storedQueue(thread: string): Promise<QueuedDraft[] | null> {
+  const rows = await db.query<{ state: { queued: QueuedDraft[] } | null }>(
+    "SELECT state FROM thread_copies WHERE thread_id = $1",
+    [thread],
+  )
+  return rows[0]?.state?.queued ?? null
+}
+
+/** The largest text that `messageFits` takes, about 64 KiB. */
+const LARGE_TEXT = "x".repeat(ENTRY_MAX_BYTES - 1_200)
+
+/**
+ * A thread whose messages all wait, as new runs are paused: `count` sends of
+ * the largest message. Gives the receipts.
+ */
+async function fillQueue(core: Runner, thread: string, count: number) {
+  await core.ready
+  core.changeSettings({ paused: true })
+  const created = await core.command({
+    id: crypto.randomUUID(),
+    thread,
+    type: "thread.create",
+    runner: core.id,
+    place: {},
+    provider: "fake",
+    model: "m",
+    permissionMode: "default",
+    message: { id: crypto.randomUUID(), text: "Start" },
+  })
+  expect(created.state).toBe("accepted")
+  const receipts: Receipt[] = []
+  for (let sent = 0; sent < count; sent++) {
+    receipts.push(
+      await core.command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "message.send",
+        draft: { id: crypto.randomUUID(), text: LARGE_TEXT },
+        how: "auto",
+      }),
+    )
+  }
+  return receipts
+}
+
+/** Waits until the hub keeps a queue of `length`, all on the first line. */
+async function hubKeepsQueue(core: Runner, thread: string, length: number) {
+  const hub = startHub()
+  cleanups.push(() => hub.server.stop())
+  let welcomes = 0
+  hub.line.onReady((runner) => {
+    if (runner === core.id) welcomes += 1
+  })
+  startLine(core, await pairingFor(core, hub.server.url))
+  await waitFor(
+    async () => (await storedQueue(thread))?.length === length,
+    "the hub keeps the queue of the thread",
+    10_000,
+  ).catch((error: unknown) => {
+    throw new Error(`${String(error)}, after ${welcomes} welcomes`, {
+      cause: error,
+    })
+  })
+  expect(welcomes).toBe(1)
+}
+
+// Bug: 70 waiting messages of 64 KiB made a state frame over the 4 MB limit
+// of the hub. The line of the whole runner closed and opened without end.
+test("a full queue does not close the hub line", async () => {
+  const core = startCore({ pairs: 1, size: 10 })
+  const thread = crypto.randomUUID()
+  const receipts = await fillQueue(core, thread, 70)
+  const refused = receipts.flatMap((receipt) =>
+    receipt.state === "refused" ? [receipt.reason.code] : [],
+  )
+  // The first message of the create waits too.
+  const waiting = 1 + receipts.length - refused.length
+  await hubKeepsQueue(core, thread, waiting)
+  expect(new Set(refused)).toEqual(new Set([REFUSAL.queueFull]))
+  // Each accepted message waits whole.
+  const held = core.state(thread)?.queued ?? []
+  expect(held.slice(1).every((one) => one.text === LARGE_TEXT)).toBe(true)
+  expect(held).toHaveLength(waiting)
+}, 60_000)
+
+// Bug: a runner that gets the cap in an update already holds a queue over
+// it, so its line still closes again and again, or the queue loses messages.
+test("a queue from before the cap closes the hub line or loses a message", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "hub-line-"))
+  const old = startCore({ pairs: 1, size: 10, folder })
+  const thread = crypto.randomUUID()
+  await fillQueue(old, thread, 1)
+  await old.stop()
+  // The rows that a runner with no cap wrote: 70 large messages wait.
+  const store = new Database(join(folder, "store.db"))
+  const row = store
+    .query<{ message: string }, [string]>(
+      "SELECT message FROM queued WHERE thread = ? AND place = 2",
+    )
+    .get(thread)
+  const message = JSON.parse(row?.message ?? "null") as QueuedDraft
+  for (let place = 3; place <= 71; place++) {
+    store.run("INSERT INTO queued (thread, place, message) VALUES (?, ?, ?)", [
+      thread,
+      place,
+      JSON.stringify({ ...message, id: crypto.randomUUID() }),
+    ])
+  }
+  store.close()
+
+  const core = startCore({ pairs: 1, size: 10, folder })
+  await core.ready
+  await hubKeepsQueue(core, thread, 71)
+  core.changeSettings({ paused: false })
+  await waitFor(() => results(core, thread) === 71, "the queue drains")
+  const texts = (core.log(thread) ?? []).flatMap(({ event }) =>
+    event.type === "user.message" ? [event.text] : [],
+  )
+  expect(texts).toEqual(["Start", ...Array<string>(70).fill(LARGE_TEXT)])
+}, 60_000)
+
 // Bug: after `welcome` the runner sent a `state` and a batch for each thread
 // at once. The hub closes a line with 1013 when more than 32 frames wait to
 // be read, so a Mac with more than about 15 threads never got its copy
@@ -811,4 +949,75 @@ test("a sentence of a phone reaches the runner, and an away runner says so", asy
   await fake.next("welcome")
   expect(await ask(old, text)).toEqual(away)
   expect(fake.received.map(({ type }) => type)).not.toContain("draft.ask")
+}, 30_000)
+
+// No-folder threads issue 03: "Show folder" in a browser.
+//
+// The bugs: a browser never gets the folder of a chat, because the hub does
+// not pass the question on. A runner that is older than the hub gets a frame
+// that it does not know, and the app waits for its answer.
+test("a browser reads the folder of a chat, and an older runner has none", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "hub-home-")))
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+  const data = join(root, "data")
+  mkdirSync(data)
+  const core = startCore({ pairs: 1, size: 1 })
+  const thread = crypto.randomUUID()
+  const hub = startHub()
+  cleanups.push(() => hub.server.stop())
+  const browser = fetchAs(await signIn(db))
+  const home = async (id: string) => {
+    const answer = await browser(
+      new URL(`/v1/threads/${id}/home`, hub.server.url),
+      { headers: { [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION) } },
+    )
+    expect(answer.status).toBe(200)
+    return answer.json()
+  }
+  await runTurn(core, thread, "write a file", true)
+  const path = makeThreadHome(data, thread)
+  writeFileSync(join(path, "a.md"), "a")
+  const line = startLine(
+    core,
+    await pairingFor(core, hub.server.url),
+    undefined,
+    data,
+  )
+  await waitFor(() => copyEquals(core, thread), "the copy")
+  expect(await home(thread)).toEqual({ home: { path, files: 1 } })
+  await line.stop()
+  await waitFor(() => !hub.line.isOpen(core.id), "the line closes")
+  expect(await home(thread)).toEqual({ home: null })
+
+  const summary = core.thread(thread)
+  if (summary === null) throw new Error("The runner holds no such thread.")
+  const credential = await signIn(db, { runner: core.id })
+  const lineUrl = new URL("/v1/runner/line", hub.server.url)
+  lineUrl.protocol = "ws:"
+  const old = await connectFakeRunner(lineUrl.href, {
+    authorization: credential.authorization,
+    hello: {
+      type: "hello",
+      version: PROTOCOL_VERSION,
+      runner: core.id,
+      name: "Old Mac",
+      features: ["reminder.post"],
+    },
+  })
+  cleanups.push(() => old.close())
+  await old.next("welcome")
+  old.send({
+    type: "index",
+    threads: [
+      {
+        thread,
+        log: core.logAfter(thread, 0, 1)?.id,
+        seq: summary.seq,
+        summary,
+      },
+    ],
+  })
+  await old.next("ack")
+  expect(await home(thread)).toEqual({ home: null })
+  expect(old.received.map(({ type }) => type)).not.toContain("home.ask")
 }, 30_000)

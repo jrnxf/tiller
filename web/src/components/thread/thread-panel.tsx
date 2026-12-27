@@ -79,6 +79,12 @@ import { PanelPlaceContext, useThreadView } from "./thread-context"
 import { ownerOfState } from "@/api/hub-owner"
 import { Counts } from "@/components/review/parts"
 import { ChoiceControl } from "@/components/settings-row"
+import {
+  filesText,
+  SHOW_FOLDER,
+  useShowFolder,
+  useThreadHome,
+} from "@/components/thread-home"
 import { Button } from "@/components/ui/button"
 import {
   Collapsible,
@@ -101,6 +107,7 @@ import type {
   PlaceChanges,
   SourceInfo,
   TaskStoppedEvent,
+  ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
 import type { ProtocolClient } from "@/api/protocol-client"
@@ -1843,6 +1850,7 @@ function Details({
   place,
   branch,
   model,
+  folder,
 }: {
   log: ThreadLog
   /** The `spent` of the summary of the thread, when its source gives one. */
@@ -1850,6 +1858,8 @@ function Details({
   place: string
   branch: string | undefined
   model: string | null
+  /** The "Show folder" of a thread with no folder, or null. */
+  folder: React.ReactNode
 }) {
   const tail = log.before !== null
   const spent = React.useMemo(
@@ -1915,8 +1925,51 @@ function Details({
             {context.window !== null && ` / ${formatTokens(context.window)}`}
           </Detail>
         )}
+        {/* Last: it comes after the others, so none of them moves. */}
+        {folder}
       </dl>
     </section>
+  )
+}
+
+/**
+ * The own folder of a thread with no folder (no-folder threads spec 4.3).
+ * Each new state of the thread reads it again: a turn writes files.
+ */
+function FolderDetail({
+  client,
+  threadId,
+  place,
+  thisMac,
+  state,
+}: {
+  client: ProtocolClient
+  threadId: string
+  place: ThreadPlace | undefined
+  thisMac: boolean
+  state: string | undefined
+}) {
+  const { home } = useThreadHome({
+    thread: threadId,
+    place,
+    client: () => Promise.resolve(client),
+    part: "panel",
+    state,
+  })
+  const folder = useShowFolder({ thread: threadId, home, thisMac })
+  if (home === null) return null
+  return (
+    <Detail label="Folder" className="num">
+      <button
+        type="button"
+        data-slot={SHOW_FOLDER}
+        className="rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+        onClick={folder.show}
+      >
+        Show folder · {filesText(home)}
+      </button>
+      {folder.dialog}
+    </Detail>
   )
 }
 
@@ -2365,6 +2418,15 @@ export function ThreadPanel({
         place={place}
         branch={start?.place.branch ?? summary?.place.branch}
         model={model}
+        folder={
+          <FolderDetail
+            client={client}
+            threadId={threadId}
+            place={start?.place ?? summary?.place}
+            thisMac={place === "This Mac"}
+            state={log.state?.state}
+          />
+        }
       />
     </aside>
   )

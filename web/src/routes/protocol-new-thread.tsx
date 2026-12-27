@@ -9,6 +9,7 @@ import { RadioGroup } from "@base-ui/react/radio-group"
 import {
   NO_FOLDER,
   folderItem,
+  noFolderOff,
   newThreadModelPick,
   newThreadModePick,
   lastModel,
@@ -615,9 +616,12 @@ export function ProtocolNewThreadPage({
     opened.noFolder ? NO_FOLDER : (listed[0] ?? null),
   )
   if (picked === null && listed[0] !== undefined) setPicked(listed[0])
+  // "No project" was the pick, and it cannot start.
+  const [wentBack, setWentBack] = React.useState(false)
   const [openedKey, setOpenedKey] = React.useState(opened.key)
   if (opened.key !== openedKey) {
     setOpenedKey(opened.key)
+    setWentBack(false)
     if (opened.noFolder) setPicked(NO_FOLDER)
     else if (picked?.none === true) setPicked(listed[0] ?? null)
   }
@@ -634,7 +638,15 @@ export function ProtocolNewThreadPage({
   const [providerId, setProviderId] = React.useState<string | null>(null)
   const provider = providers.find((p) => p.id === providerId) ?? providers[0]
   const [pickedMode, setPickedMode] = React.useState<string | null>(null)
+  // "No project" where it cannot start goes back to the folder used last, and
+  // the line under the composer says why (no-folder threads spec 4.4).
+  const noFolder = noFolderOff(provider)
+  if (picked?.none === true && noFolder !== null) {
+    setPicked(listed[0] ?? null)
+    setWentBack(true)
+  }
   function pickProvider(id: string) {
+    setWentBack(false)
     setProviderId(id)
     setPickedMode(null)
   }
@@ -894,6 +906,7 @@ export function ProtocolNewThreadPage({
       setError(reasonOf(failure))
     }
     if (folder !== null) {
+      setWentBack(false)
       setPicked(folderItem(folder))
       setPickedPlace(null)
       setPickedMode(null)
@@ -960,7 +973,10 @@ export function ProtocolNewThreadPage({
     ) : (
       error
     )) ??
-    unreachable
+    unreachable ??
+    (wentBack && noFolder !== null
+      ? `${noFolder}, so “No project” is off.`
+      : null)
   // The next visit opens on the first folder of the list, the first
   // provider, and the default mode and place, so a hand pick of any of them
   // saves no box. The model pick is in the settings, so the next visit
@@ -1019,6 +1035,7 @@ export function ProtocolNewThreadPage({
                 onValueChange={(folder) => {
                   const choice = listed.find((one) => one.folder === folder)
                   if (choice === undefined) return
+                  setWentBack(false)
                   setPicked(choice)
                   setPickedPlace(null)
                   setPickedMode(null)
@@ -1156,7 +1173,9 @@ export function ProtocolNewThreadPage({
               <RepositoryChip
                 items={items}
                 value={item}
+                noFolderOff={noFolder}
                 onPick={(next) => {
+                  setWentBack(false)
                   setPicked(next)
                   setPickedPlace(null)
                   setPickedMode(null)

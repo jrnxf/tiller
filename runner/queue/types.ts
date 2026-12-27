@@ -85,6 +85,11 @@ export type Driver = {
   /** The permission modes of the provider (runner spec 5.3). */
   readonly modes: DriverModes
   /**
+   * The name of the agent for a log line, when it is not the id of the
+   * provider: an ACP thread has the id of the row of its agent.
+   */
+  readonly agent?: string
+  /**
    * The models that the driver takes, each with its name. The empty value
    * names no model: the agent picks its default.
    */

@@ -13,7 +13,7 @@ import { readRequestVersion } from "@jrnxf/tiller/chat/protocol"
 import { acpAgentsModule } from "./acp-agents"
 import { attachmentsModule, seedFile } from "./attachments"
 import { automationDraftModule } from "./automation-draft"
-import { filesModule } from "./files"
+import { filesModule, threadHomeModule } from "./files"
 import { asleep } from "./fixtures/asleep"
 import { automationRuns } from "./fixtures/automation-runs"
 import { cards } from "./fixtures/cards"
@@ -71,6 +71,8 @@ const modules: FakeModule[] = [
   searchModule,
   // The files of the @ list (thread screens issue 18).
   filesModule,
+  // The own folder of a thread with no folder (no-folder threads issue 03).
+  threadHomeModule,
   // The plan limits of the runner (more drivers issue 10).
   limitsModule,
   // The ACP agents of the owner (more drivers issue 11).

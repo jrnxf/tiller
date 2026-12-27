@@ -337,6 +337,11 @@ export type ShellApi = {
   listEditors(): Promise<Editor[]>
   /** Opens the folder of a thread, or one file in it, in an app. */
   openInEditor(request: OpenInEditorRequest): Promise<OpenInEditorResult>
+  /**
+   * Shows the own folder of a thread with no folder in Finder (no-folder
+   * threads spec 4.3). The main process takes the path from the runner.
+   */
+  showThreadHome(thread: string): Promise<OpenInEditorResult>
 
   // Issue 19: a machine over SSH (spec 5.26).
   /** The machines that the app added over SSH. */

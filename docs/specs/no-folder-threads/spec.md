@@ -1,6 +1,6 @@
 # Spec: threads with no folder
 
-Status: planned. Nothing is built.
+Status: built.
 Date: 2026-12-26.
 
 Each task has its own file in [issues/](issues/). The layout is in [the issue tracker note](../../agents/issue-tracker.md).
@@ -70,22 +70,22 @@ The owner picked each part in a mock review on 2026-12-26 (choice A in each of f
 
 ### 4.3 The folder of a chat (issues 03 and 04)
 
-- The row menu and the thread menu get "Show folder" for a thread with no folder whose `homes/<thread>` exists. In the desktop shell it shows the folder in Finder. A web view with no shell shows the path, with a copy button.
+- The row menu and the Details of the thread panel get "Show folder" for a thread with no folder whose `homes/<thread>` exists. In the desktop shell it shows the folder in Finder. A web view with no shell shows the path, with a copy button.
 - The item shows the number of files in the folder at its right (`1 file`, `12 files`).
 - The delete dialog of such a thread says how many files go with it: "This also deletes 3 files in the folder of this chat." With no file, the line does not show.
 - A Codex thread with no folder has no such folder (it runs read-only in the home folder), so it shows neither.
 
 ### 4.4 When the sandbox cannot start (issue 05)
 
-- The runner checks once at start, and again after a failed Claude start, whether the sandbox of Claude Code can start, and reports it with its providers.
-- When it cannot, and the picked agent is Claude, "No project" in the menu is off, with the cause under it: "Host has no sandbox (bwrap is missing)".
+- The runner checks once at start, again after a failed Claude start, and on a read of the providers while the last answer is "no sandbox" and older than 60s, whether the sandbox of Claude Code can start, and reports it with its providers.
+- When it cannot, and the picked agent is Claude, "No project" in the menu is off, with the cause under it: "Host has no sandbox (bwrap is missing)". The page turns it off for an ACP agent too, with "This agent has no sandbox" (open question 1).
 - When "No project" is picked and the owner then picks a runner or agent where it cannot start, the chip goes back to the folder used last, and the line under the composer says why.
 
 ## 5. Open questions
 
 Each one has a recommendation.
 
-1. **An ACP agent with no folder.** It runs with no system sandbox (fact 4). Options: (a) "No project" is off for an ACP agent, with "This agent has no sandbox"; (b) allow it, as today's runner does. Recommendation: (a), since the page promises "An empty sandboxed folder" and an ACP agent cannot keep that promise. No data on how often the owner picks an ACP agent.
+1. **An ACP agent with no folder.** It runs with no system sandbox (fact 4). Options: (a) "No project" is off for an ACP agent, with "This agent has no sandbox"; (b) allow it, as today's runner does. Recommendation: (a), since the page promises "An empty sandboxed folder" and an ACP agent cannot keep that promise. No data on how often the owner picks an ACP agent. The coordinator took (a) on 2026-12-27. The owner can change it: it is one line in `noFolderOff` (`chat/client/new-thread.ts`), and the runner still accepts such a thread.
 2. **The phone page.** It has no folder dialog. Recommendation: add "No project" as the first chip there too, in a later issue, after the owner uses it on the Mac. Not in this build.
 3. **Turn a chat into a coding thread.** Not in this build. The handoff dialog may cover it later.
 

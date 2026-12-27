@@ -23,6 +23,12 @@ export const providerInfoSchema = z.looseObject({
    * again until no provider is `checking`.
    */
   checking: z.boolean().optional(),
+  /**
+   * Why this provider starts no thread with no folder: its sandbox cannot
+   * start on the host (no-folder threads spec 4.4). Unset when it can, and
+   * from a runner before this field.
+   */
+  noSandbox: z.string().optional().catch(undefined),
   models: z.array(
     z.looseObject({
       value: z.string(),

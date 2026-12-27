@@ -21,6 +21,7 @@
 import {
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
+  threadHomeAnswerSchema,
 } from "@jrnxf/tiller/chat/protocol"
 import { app, shell } from "electron"
 import { execFile } from "node:child_process"
@@ -138,13 +139,13 @@ function readRequest(raw: unknown): OpenInEditorRequest | null {
   return { thread, editor, path, line, base }
 }
 
-/** `GET /v1/threads` on the socket of the runner of this Mac. */
-function runnerThreads(): Promise<unknown> {
+/** A `GET` on the socket of the runner of this Mac. */
+function readRunner(path: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const request = httpRequest({
       socketPath: runnerSocket(),
       method: "GET",
-      path: "/v1/threads",
+      path,
       headers: {
         [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION),
         accept: "application/json",
@@ -190,7 +191,7 @@ function runnerThreads(): Promise<unknown> {
 async function folderOf(thread: string): Promise<string | Refusal> {
   let body: unknown
   try {
-    body = await runnerThreads()
+    body = await readRunner("/v1/threads")
   } catch {
     return refuse("runner_unreachable")
   }
@@ -521,10 +522,36 @@ export async function openInEditor(raw: unknown): Promise<OpenInEditorResult> {
   return { ok: true }
 }
 
+/**
+ * Shows the own folder of a thread with no folder in Finder. The path comes
+ * from the runner, which gives none through a link.
+ */
+export async function showThreadHome(
+  thread: unknown,
+): Promise<OpenInEditorResult> {
+  if (typeof thread !== "string" || !UUID.test(thread)) {
+    return refuse("request_invalid")
+  }
+  let body: unknown
+  try {
+    body = await readRunner(`/v1/threads/${thread}/home`)
+  } catch {
+    return refuse("runner_unreachable")
+  }
+  const answer = threadHomeAnswerSchema.safeParse(body)
+  if (!answer.success) return refuse("runner_unreachable")
+  const path = answer.data.home?.path
+  if (path === undefined || !isAbsolute(path)) return refuse("folder_gone")
+  shell.showItemInFolder(path)
+  console.log("[editor] showed the folder of a thread in Finder")
+  return { ok: true }
+}
+
 export const editorFeature: Feature = {
   name: "editor",
   handlers: {
     listEditors: () => listEditors(),
     openInEditor: (_context, request) => openInEditor(request),
+    showThreadHome: (_context, thread) => showThreadHome(thread),
   },
 }
