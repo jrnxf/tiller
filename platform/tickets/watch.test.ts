@@ -25,6 +25,7 @@ import {
   startPostgres,
   type TestPostgres,
 } from "../testing/postgres"
+import { engineTasks } from "../triggers/engine-tasks"
 import { startTriggers } from "../triggers/queue"
 import { signBody } from "../triggers/webhook"
 import { receiveForAgents } from "../triggers/webhook-agents"
@@ -394,19 +395,23 @@ async function withQueue(
   const triggers = await startTriggers({
     databaseUrl: postgres.url,
     db,
-    registry: registryOf(agents),
-    executor: labelExecutor,
-    tickets: {
-      reader: createGitHubTicketReader(fakeGraphQL(github)),
-      executor,
-      ownerLogin: "owner",
-      channel: {
-        name: "test",
-        send: async (notification) => {
-          pushes.push(notification)
+    engine: engineTasks({
+      db,
+      registry: registryOf(agents),
+      executor: labelExecutor,
+      tickets: {
+        reader: createGitHubTicketReader(fakeGraphQL(github)),
+        executor,
+        ownerLogin: "owner",
+        channel: {
+          name: "test",
+          send: async (notification) => {
+            pushes.push(notification)
+          },
         },
       },
-    },
+      log: () => {},
+    }),
     pollIntervalMs: 100,
     log: () => {},
   })

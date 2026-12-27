@@ -81,6 +81,7 @@ import {
   createGitHubSpecClient,
   createGitHubTicketReader,
 } from "./tickets/github"
+import { engineTasks } from "./triggers/engine-tasks"
 import { startTriggers, type Triggers } from "./triggers/queue"
 import {
   relayOff,
@@ -88,7 +89,6 @@ import {
   type RelayPuller,
   type RelayState,
 } from "./triggers/relay"
-import { createWake } from "./triggers/reminder-wake"
 import { receiveForAgents } from "./triggers/webhook-agents"
 
 import type { query } from "@anthropic-ai/claude-agent-sdk"
@@ -406,13 +406,16 @@ export async function startService(options: ServiceOptions): Promise<Service> {
     triggers = await startTriggers({
       databaseUrl: config.databaseUrl,
       db,
-      registry,
-      executor,
-      tickets,
-      ...(ticketReader === undefined
-        ? {}
-        : { pullReader: pullReaderOf(ticketReader) }),
-      wake: createWake({ registry, executor }),
+      engine: engineTasks({
+        db,
+        registry,
+        executor,
+        tickets,
+        ...(ticketReader === undefined
+          ? {}
+          : { pullReader: pullReaderOf(ticketReader) }),
+        log,
+      }),
       channel,
       automations: {
         limits: () => readAutomationLimits(db),
