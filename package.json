@@ -24,7 +24,8 @@
     "dist/types/",
     "web/dist/",
     "schemas/",
-    "scripts/fake-service.ts"
+    "scripts/fake-service.ts",
+    ".env.example"
   ],
   "type": "module",
   "sideEffects": [

@@ -1,5 +1,7 @@
 # Spec: findings
 
+Removed with the agents in code (decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built. Each issue file names its pull request (PRs 326 to 333). Two parts left Home in the Overview redesign (PR 376): see issues 02 and 06.
 Date: 2026-12-12.
 

@@ -1,5 +1,7 @@
 # Spec: the failure data of a run
 
+Removed with the agents in code (decision [0022](../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built by the failure data task of the [interactive session build](interactive-session.md). The failure view task built the page on top of it (`web/src/components/run/failure-view.tsx`, with its view model in `web/src/api/failure-cause.ts`).
 Date: 2026-12-05.
 

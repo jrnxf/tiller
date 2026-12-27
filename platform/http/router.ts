@@ -11,14 +11,11 @@ export type RouteContext = {
   // For a route that must outlive the idle timeout of the server (SSE), and
   // for the upgrade of the line (platform/hub/line.ts).
   server: Bun.Server<unknown>
-  // True when the request proved itself with the ticket API token in place of
-  // the Origin check (ticket loop spec 8).
-  byTicketToken: boolean
   // True when the request proved itself with the runs token. Such a caller is
   // a peer, not the owner, so a route keeps owner-only fields from it.
   byRunsToken: boolean
   // The id of the device or runner credential that proved the request (sign-in
-  // spec 5.2), or null for a public path and a token of today. The id is
+  // spec 5.2), or null for a public path and the runs token. The id is
   // public. The secret never reaches a handler.
   credentialId: string | null
   // The checked credential itself: its id, kind and runner id. The line of a
@@ -47,14 +44,9 @@ export type Route = {
   // Skips the Origin check, for a route that proves itself in another way
   // (the webhook route, by its signature). Host and Content-Type stay.
   exemptOrigin?: boolean
-  // Takes the ticket API token in place of the Origin check (ticket loop spec
-  // 8). A route with no such mark refuses the token.
-  acceptsTicketToken?: boolean
-  // Takes the runs token in place of the Origin check, for `tiller runs` on
-  // a machine that is not a trusted peer (TRUSTED_PEERS). Such a peer reaches
-  // these routes alone. Never mark an owner control: an approval answer, a
-  // budget override, a ticket answer, a claim retry or release, or the
-  // network level of a repository.
+  // Takes the runs token in place of the Origin check, for `tiller reminders`
+  // on a machine that is not a trusted peer (TRUSTED_PEERS). Such a peer reaches
+  // these routes alone. Never mark an owner control.
   acceptsRunsToken?: boolean
   // Takes a body of any content type, for the upload of a file (interactive
   // session spec 4.3). Only the JSON rule of the guard skips it: the Host and

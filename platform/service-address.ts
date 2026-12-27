@@ -30,7 +30,7 @@ export const missingRunsToken =
   "Set RUNS_API_TOKEN in the env file of the host. The hub needs it since the sign-in."
 
 /**
- * A token of the service, from the environment. On the host, the command runs
+ * The runs token of the service, from the environment. On the host, the command runs
  * with the env file of the service, which bun reads with --env-file as
  * systemd reads it for the service (docs/host.md). So the command and the
  * service read the same value. An empty value counts as not set, as in the
@@ -38,8 +38,7 @@ export const missingRunsToken =
  */
 export function hostToken(
   env: Record<string, string | undefined>,
-  name: "RUNS_API_TOKEN" | "TICKETS_API_TOKEN",
 ): string | undefined {
-  const value = env[name] ?? ""
+  const value = env.RUNS_API_TOKEN ?? ""
   return value === "" ? undefined : value
 }

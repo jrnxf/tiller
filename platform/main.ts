@@ -121,7 +121,7 @@ export async function startService(options: ServiceOptions): Promise<Service> {
     const hubFiles = createHubFileStore({
       db,
       dataDir: resolve(config.dataDir),
-      minFreeDiskGb: config.sandbox.minFreeDiskGb,
+      minFreeDiskGb: config.minFreeDiskGb,
     })
     // The line of each runner (hub copy spec 5.2). The service makes it, so
     // the push of runner threads hears the writes of its copy.

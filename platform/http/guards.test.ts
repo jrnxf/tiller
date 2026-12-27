@@ -57,18 +57,18 @@ describe("guardPolicy", () => {
   })
 })
 
-// Bugs: a service with no token, or a wrong token, lets a machine answer a
-// ticket list. A service with no token also locks the console out.
-describe("the ticket API token", () => {
+// Bugs: a service with no token, or a wrong token, lets a machine set a
+// reminder. A service with no token also locks the console out.
+describe("the runs token", () => {
   const token = "0123456789abcdef".repeat(4)
   const base = {
     DATABASE_URL: "postgres://user:pw@127.0.0.1:5432/tiller",
     PUBLIC_ORIGIN: "https://tiller.example.com",
   }
-  const answer = (headers: Record<string, string>, ticketToken?: string) =>
+  const answer = (headers: Record<string, string>, runsToken?: string) =>
     statusOf(
       checkRequest(
-        new Request("https://tiller.example.com/api/ticket-lists/1/answer", {
+        new Request("https://tiller.example.com/api/reminders", {
           method: "POST",
           headers: {
             host: "tiller.example.com",
@@ -77,11 +77,8 @@ describe("the ticket API token", () => {
           },
           body: "{}",
         }),
-        guardPolicy(
-          loadConfig({ ...base, TICKETS_API_TOKEN: ticketToken }),
-          3000,
-        ),
-        { acceptsTicketToken: true },
+        guardPolicy(loadConfig({ ...base, RUNS_API_TOKEN: runsToken }), 3000),
+        { acceptsRunsToken: true },
         "127.0.0.1",
         credentials,
       ),

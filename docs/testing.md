@@ -15,12 +15,12 @@ A test is code that the next person must read, run and keep green. Each one must
 
 ## The question
 
-Before you add a test, write down the bug it catches. Use one sentence, in the words of a user or the owner: "a run that is killed during a write sends the mail two times". If you cannot write that sentence, do not add the test.
+Before you add a test, write down the bug it catches. Use one sentence, in the words of a user or the owner: "a message that I sent while the hub restarts reaches the agent two times". If you cannot write that sentence, do not add the test.
 
 ## A test earns its place when all five hold
 
 1. **It guards a behavior that someone relies on.** A plausible bug in the product makes it fail. The bug is one that no other test catches.
-2. **It asserts an outcome.** Assert rows in the database, an HTTP status or body, the events of a run, or what a user sees and can do. Do not assert a class name, a computed style, a pixel size, the text of a message that no caller reads, the call count of an internal helper, or the shape of a private object.
+2. **It asserts an outcome.** Assert rows in the database, an HTTP status or body, the entries of a thread, or what a user sees and can do. Do not assert a class name, a computed style, a pixel size, the text of a message that no caller reads, the call count of an internal helper, or the shape of a private object.
 3. **It sits at the lowest level that can prove it.** Use a pure unit test before an integration test, and an integration test before a browser test. Prove one rule in one place.
 4. **It can fail.** It does not compare a constant with itself, read back the input it passed in, test the type system, test a fake or a test helper, or loop over an empty list.
 5. **It is deterministic.** It waits for a state, not for a time. A test that fails some of the time is a defect (spec section 13).
@@ -46,12 +46,12 @@ Do not add a browser test for:
 
 ## What to test instead of the screen
 
-- A view model that turns API data into what a screen shows: a unit test, for each branch that has real logic (time zones, failure classes, budget states).
+- A view model that turns API data into what a screen shows: a unit test, for each branch that has real logic (time zones, failure classes, the states of a thread).
 - A formatter: one table test, with the edge cases only (zero, a unit boundary, a negative value). Not one test for each input.
 
 ## Copy
 
-Copy is not a contract. Assert copy only when it is a contract: a sentence the spec fixes ("started late at 07:04", criterion 3), a mail subject, or a web push payload.
+Copy is not a contract. Assert copy only when it is a contract: a sentence that a spec fixes, or a web push payload.
 
 ## A bug fix
 

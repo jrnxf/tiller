@@ -303,7 +303,7 @@ export function startServer(options: ServerOptions): HttpServer {
     createHubFileStore({
       db: deps.db,
       dataDir: config.dataDir,
-      minFreeDiskGb: config.sandbox.minFreeDiskGb,
+      minFreeDiskGb: config.minFreeDiskGb,
     })
   const router = new Router([
     ...defaultRoutes({ ...deps, line, hubFiles }, config, {
@@ -379,7 +379,6 @@ export function startServer(options: ServerOptions): HttpServer {
         url,
         params: match.params,
         server,
-        byTicketToken: proof.kind === "ticket-token",
         byRunsToken: proof.kind === "runs-token",
         credentialId: proof.kind === "credential" ? proof.credential.id : null,
         credential: proof.kind === "credential" ? proof.credential : null,

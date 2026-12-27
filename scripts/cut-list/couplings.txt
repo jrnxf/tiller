@@ -1,3 +1,0 @@
-# The files that stay and import a file of the agents in code, as
-# `bun scripts/cut-list.ts --write` found them. The removal ends with
-# none (docs/specs/remove-agents-in-code/spec.md).

@@ -1,11 +1,9 @@
 [test]
 # The browser specs run with Playwright (bun run test:e2e, and for the shell
-# bun run test:desktop). Each example is a project of its own: its tests run
-# against the installed package, in its own CI and in `bun run pack:check`.
+# bun run test:desktop).
 # The agent eval fixtures are repos that an agent fixes, some with a failing test.
 pathIgnorePatterns = [
   "e2e/**",
-  "examples/**",
   "desktop/e2e/**",
   "evals/agent/cases/*/fixture/**",
 ]

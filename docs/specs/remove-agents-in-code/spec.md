@@ -1,6 +1,6 @@
 # Spec: remove the agents in code
 
-Status: planned, and the build runs. Task 1 of section 5 is built: `bun scripts/cut-list.ts` proves the cut list from the import graph, and section 2 holds its result. Task 2 is built too ([issue 01](issues/01-shared-helpers.md)), so the files and the counts of section 2 are those from before it. Each later pull request has an issue file in [issues/](issues/), and section 5 holds the waves. The drop of the tables (issue 17) waits for the owner's word.
+Status: planned, and the build runs. Task 1 of section 5 was a script, `scripts/cut-list.ts`, that proved the cut list from the import graph. Section 2 holds its result. Issue 16 removed the script, because nothing was left to cut. Task 2 is built too ([issue 01](issues/01-shared-helpers.md)), so the files and the counts of section 2 are those from before it. Each later pull request has an issue file in [issues/](issues/), and section 5 holds the waves. The drop of the tables (issue 17) waits for the owner's word.
 Date: 2026-12-26. The plan: 2026-12-27, on `main` at `607ed723c`.
 
 The decision is in decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md), item 2. The layout of a build is in [the issue tracker note](../../agents/issue-tracker.md).
@@ -20,7 +20,9 @@ The change is a success when all of these are true:
 
 From the import graph on 2026-12-27, on `main` at `e46e8ec55`. Each number counts TypeScript without tests and test helpers. The first survey (2026-12-26, `d2afbb5ec`) read imports by hand. Section 2.6 lists what it had wrong.
 
-`bun scripts/cut-list.ts` prints these numbers again. `--files` lists each file with its product and its importers, `--couplings` lists each import from what stays to what goes, and a file name shows who imports that file. The top of the script says what it cannot see: URLs of routes, SQL, and the two halves of one file. `scripts/cut-list/products.ts` names the files that the agents in code own. That list is a judgement, made by reading. The script finds the rest from it.
+`bun scripts/cut-list.ts` printed these numbers. It could not see the URLs of routes, SQL, and the two halves of one file. `scripts/cut-list/products.ts` named the files that the agents in code own. That list was a judgement, made by reading. The script found the rest from it. Both are in the git history up to issue 15.
+
+The last numbers, on 2026-12-27 at `15cc6e341`, after issue 15 and before issue 16: `platform` 24,863 lines that stay and 0 that go. `web` 81,616 and 0. `chat` 28,674, `runner` 58,473, `desktop` 7,440 and `relay` 160, with 0 that go. `examples` 1,002 lines that go, and 5 test files, all in `examples`. 0 couplings in 0 files. The script counts the old reminders (issue 14) as "stays".
 
 On 2026-12-27, at `607ed723c`, the script counts: `platform` 18,366 lines that stay, 11,474 for both and 66,150 that go. `web` 58,228, 27,717 and 31,190. 128 test files go. 224 couplings in 49 files, and 181 in 29 files after issue 01. The automations and the event triggers merged between the two counts, so the numbers of what stays grew. The tables below keep the count of `e46e8ec55`.
 
@@ -152,7 +154,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 
 ### 5.1 The tasks
 
-1. **Prove the cut list.** Built: `scripts/cut-list.ts`. `bun preflight` runs it with `--check`, which fails on an import from what stays to what goes that `scripts/cut-list/couplings.txt` does not list. Each later task shortens that file with `--write`.
+1. **Prove the cut list.** Built as `scripts/cut-list.ts`, and removed by issue 16. `bun preflight` ran it with `--check`, which failed on an import from what stays to what goes that `scripts/cut-list/couplings.txt` did not list.
 2. **Move the shared helpers out** of the files of the agents in code (couplings 2, 9 and 10), with no change in behavior. Built for the most part: [issue 01](issues/01-shared-helpers.md), which also says which types stay coupled until their part goes. The config part is built too: [issue 03](issues/03-config-without-agent-types.md).
 3. **Let the service start with no registry and no executor** (coupling 3). Issues 06 and 07.
 4. **Give the browser and the phone a way to start a thread through the hub** (coupling 1). Built: [issue 02](issues/02-browser-thread-source.md).
@@ -182,7 +184,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 | 4 | [13](issues/13-the-engine-no-longer-starts.md) | The engine no longer starts. Built in PR 1141 | built | | |
 | 4 | [14](issues/14-the-old-reminders-go.md) | The old reminders go | 2,500 deleted | 13, the owner's pick | |
 | 5 | [15](issues/15-delete-the-engine-files.md) | Delete the files of the engine. Built in PR 1142 | built | | |
-| 5 | [16](issues/16-folders-keys-and-docs.md) | The folders, the keys and the docs | 3,000 deleted | 14, 15 | config folder, hidden names |
+| 5 | [16](issues/16-folders-keys-and-docs.md) | The folders, the keys and the docs. Built in PR 1143 | built | | |
 | 6 | [17](issues/17-drop-the-tables.md) | Drop the tables | 600 | 15, 16, one release on the host, the owner's word, a tested backup | |
 
 What runs at the same time, with no conflict beyond a call site in `platform/main.ts`:
@@ -199,7 +201,7 @@ The "config folder" build changes `platform/cli.ts`, `platform/registry.ts`, `pl
 2. **The delete rule.** A deleted test must not be the only test of a line that stays (`docs/testing.md`). The pull request gives `bun test --coverage` before and after for the files that stay, and for a deleted browser test it names the test that guards the same flow on a thread.
 3. **No data changes before issue 17.** No issue before it adds a migration that drops or changes a table, a column or a row of the agents in code, and none deletes a job from the queue. A table with no reader stays.
 4. **A rollback of one version works until issue 17.** The tables are as the older version left them. After issue 13, a rollback starts the engine again: it recovers each run in `running`, counts the schedule slots of the gap, and runs each job that waited. After issue 17, the way back is the backup.
-5. **The cut list falls.** Each issue runs `bun scripts/cut-list.ts --write` and updates `scripts/cut-list/products.ts` for a file that it moved or made. After issue 13, `couplings.txt` is empty. Issue 16 removes the script.
+5. **The cut list falls.** Each issue runs `bun scripts/cut-list.ts --write` and updates `scripts/cut-list/products.ts` for a file that it moved or made. After issue 13, `couplings.txt` was empty. Issue 16 removed the script, so this rule does not hold for a later issue.
 6. **The GitHub App at GitHub is never deleted.** Its webhook feeds a subscriber outside tiller.
 
 ## 6. Steps for the owner
@@ -212,11 +214,12 @@ Each step is in the issue after which, or before which, it is due.
 | Read the Tickets and the Known issues screens one last time, if a row there matters. Their data stays until issue 17 | Before the deploy of 0.1.0-pre.39 | [11](issues/11-the-list-screens-go.md) | None: the screens |
 | Remove the subscriber for the agents from the webhook Worker that fans GitHub deliveries out, which lives outside this repository. A subscriber that fails marks each delivery as failed there. The owner allowed this step at once on 2026-12-26 | Before the deploy of 0.1.0-pre.39, or today. A merge deploys nothing | [13](issues/13-the-engine-no-longer-starts.md) | None in this repository |
 | Look for a live run, and wait for it or cancel it | Before the deploy of 0.1.0-pre.39 | [13](issues/13-the-engine-no-longer-starts.md) | `tiller runs list --state running`, `tiller runs cancel <id>` |
-| Take `tiller check`, `tiller sandbox ensure` and a probe of `GET /api/agents` out of the deploy tooling. The two commands exit with 1 from this version on | Before the deploy of 0.1.0-pre.39 | [13](issues/13-the-engine-no-longer-starts.md) | None in this repository |
+| Take `tiller check`, `tiller sandbox ensure` and a probe of `GET /api/agents` out of the deploy tooling. The two commands exit with 1 from this version on. `docs/host.md`, "From a version with the agents in code", has the steps | Before the deploy of 0.1.0-pre.39 | [13](issues/13-the-engine-no-longer-starts.md) | None in this repository |
 | Make each pending old reminder again on the Automations page | Before issue 14 merges | [14](issues/14-the-old-reminders-go.md) | `tiller reminders list` |
 | Point the parked receive path at the queue `tiller-relay`, which the relay writes to since its rename (PR 1054), and delete the queue with the old name. Keep the `tiller-relay` Worker and its queue | At any time. It matters only when a later build reads the relay again | [05](issues/05-receive-path-ends-in-one-function.md) | `bunx wrangler queues list`, set `CLOUDFLARE_RELAY_QUEUE_ID` in the deploy vault, deploy, `bunx wrangler queues delete <name>` |
-| Remove the unused keys from the deploy vault, and deploy | After issue 16 | [16](issues/16-folders-keys-and-docs.md) | The deploy command lives outside this repository |
+| Remove the unused keys from the deploy vault, and deploy. The service starts with the old keys too. The list is in `docs/host.md`, "From a version with the agents in code" | After the deploy of issue 16, when no rollback past it is planned | [16](issues/16-folders-keys-and-docs.md) | The deploy command lives outside this repository |
 | Keep the GitHub App at GitHub while the webhook Worker has another subscriber. Set its Contents and Pull requests permissions to read-only, and give it a name that does not say "agents" | After issue 16 | [16](issues/16-folders-keys-and-docs.md) | None: the settings of the App at GitHub |
+| Remove the containers, volumes and images of the old runs, with the names `tiller-*` and `agents-*`. List first | After the deploy of issue 16, when no rollback past it is planned | [16](issues/16-folders-keys-and-docs.md) | The section "Remove the containers, volumes and images of the old runs" of `docs/host.md` |
 | The word to drop the tables, then a backup of the host database and a test of its restore | Before issue 17 merges | [17](issues/17-drop-the-tables.md) | The `pg_dump` and `pg_restore` lines of `docs/host.md`, in the issue |
 
 ## 7. Out of scope
