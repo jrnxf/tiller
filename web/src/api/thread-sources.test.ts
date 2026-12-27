@@ -10,18 +10,14 @@ const origin = "https://tiller.example.com"
 
 const kinds = (build: { dev: boolean; inShell: boolean; hub?: boolean }) =>
   threadSources(origin, { hub: false, http2: true, ...build }).map(
-    (source) =>
-      `${source.kind} ${source.baseUrl}${source.hostThreads === true ? " +host" : ""}`,
+    (source) => `${source.kind} ${source.baseUrl}`,
   )
 
-// Bug: the browser app loses the host threads, because the sidebar reads
-// only the runner list, which the service does not serve (decision 0008);
-// or it lists no hub, so the phone shows no thread of a Mac; or the shell
-// with no hub lists one, and the bridge answers 404 under a banner. The
-// host threads come in the list of the hub (hub copy issue 14), and only
-// the browser keeps them: the shell reads no host path.
-test("the browser reads its hub with the host threads, and the shell reads the hub only once paired", () => {
-  expect(kinds({ dev: false, inShell: false })).toEqual([`hub ${origin} +host`])
+// Bug: the browser app lists no hub, so the phone shows no thread of a Mac;
+// or the shell with no hub lists one, and the bridge answers 404 under a
+// banner.
+test("the browser reads its hub, and the shell reads the hub only once paired", () => {
+  expect(kinds({ dev: false, inShell: false })).toEqual([`hub ${origin}`])
   expect(kinds({ dev: false, inShell: true })).toEqual([
     "runner app://app/runner",
   ])
@@ -42,11 +38,11 @@ test("the browser reads its hub with the host threads, and the shell reads the h
 })
 
 // Bug: a dev build lists fake rows in the shell, whose thread view reads
-// only the bridge, so the row opens nothing; or it drops the host threads in
-// the browser.
+// only the bridge, so the row opens nothing; or it drops the hub in the
+// browser.
 test("a dev build adds the fake source in the browser only", () => {
   expect(kinds({ dev: true, inShell: false })).toEqual([
-    `hub ${origin} +host`,
+    `hub ${origin}`,
     `runner ${FAKE_BASE}`,
   ])
   expect(kinds({ dev: true, inShell: true })).toEqual([

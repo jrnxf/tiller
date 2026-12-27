@@ -559,7 +559,7 @@ platform/cli.ts      The `tiller` command
 relay/               Cloudflare Worker that takes webhooks from the internet
 web/                 The UI
 web/src/components/ui/   shadcn components
-web/src/components/run/  Transcript, steps, run view
+web/src/components/thread/  The thread view: turns, cards, composer
 tests/               Integration tests and fixture agents
 e2e/                 Playwright tests
 docs/                Decision records and operator notes

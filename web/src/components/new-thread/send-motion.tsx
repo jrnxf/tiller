@@ -1,15 +1,11 @@
 // The send of the new thread page, as one gesture (decided in the composer
-// review). All in one ease-out family, all under 200ms:
-//   0ms    the box glides from where it stood to the foot (180ms): the lead
-//   0ms    the empty state fades out where it stood (100ms), the title fades in
-//   40ms   the message rises in (180ms), while the box still moves
-//   200ms  the steps after it rise in (150ms)
+// review and the empty state review):
+//   0ms    the box glides from the middle of the page to the foot (420ms, a
+//          strong ease-in-out, because it travels far): the lead
+//   0ms    the empty state fades out where it stood (200ms), the title fades in
+//   140ms  the first turn rises in (200ms), while the box still moves
+//   200ms  the turns after it rise in (150ms)
 // Under reduced motion, everything only fades.
-//
-// The new thread page of the protocol source lifts its box to the middle of
-// the page, so its box travels far: it moves 420ms on a strong ease-in-out,
-// the empty state fades in 200ms, and the first turn rises at 140ms
-// (`THREAD_STAGE`, from the empty state review).
 //
 // The new thread page keeps a snapshot of its empty state and the place of
 // its box here before it opens the thread. The thread page plays the motion
@@ -21,39 +17,19 @@ import { reducedMotion } from "@/hooks/use-media-query"
 
 const ease = "cubic-bezier(0.23, 1, 0.32, 1)"
 
-/** Where the parts of a thread page are, and how its motion plays. */
-export type Stage = {
+/** Where the parts of the thread page are, and how its motion plays. */
+const stage = {
   /** The view that shows when the page has its data. */
-  view: string
-  /** The parts of its header, which rise in place. */
-  header: string
-  /** The messages or turns, which rise in. */
-  items: string
-  /** The glide of the box to the foot. */
-  box: { ms: number; easing: string }
-  /** The fade of the empty state. */
-  ghostMs: number
-  /** When the first item rises, and how long it takes. */
-  first: { delay: number; ms: number }
-}
-
-/** The run page of a chain (the legacy source). */
-export const RUN_STAGE: Stage = {
-  view: "[data-slot=run-view]",
-  header: "[data-slot=run-header] > *",
-  items: "[data-slot=message-scroller-item]",
-  box: { ms: 180, easing: ease },
-  ghostMs: 100,
-  first: { delay: 40, ms: 180 },
-}
-
-/** The thread page of the protocol source. */
-export const THREAD_STAGE: Stage = {
   view: "[data-slot=thread-view]",
+  /** The parts of its header, which rise in place. */
   header: "[data-slot=thread-top-bar] > *",
+  /** The turns, which rise in. */
   items: "[data-slot=thread-turn]",
+  /** The glide of the box to the foot. */
   box: { ms: 420, easing: "cubic-bezier(0.77, 0, 0.175, 1)" },
+  /** The fade of the empty state. */
   ghostMs: 200,
+  /** When the first item rises, and how long it takes. */
   first: { delay: 140, ms: 200 },
 }
 
@@ -117,17 +93,11 @@ const rise = (
   )
 
 /**
- * Plays the arrival of a send on the thread page. Its parent holds the run
- * view, and the top of the parent is the top of the main area, as on the new
- * thread page.
+ * Plays the arrival of a send on the thread page. Its parent holds the view
+ * of the thread, and the top of the parent is the top of the main area, as on
+ * the new thread page.
  */
-export function SendArrival({
-  threadId,
-  stage = RUN_STAGE,
-}: {
-  threadId: string
-  stage?: Stage
-}) {
+export function SendArrival({ threadId }: { threadId: string }) {
   const [found] = React.useState(() => arrive(threadId))
   const [ghost, setGhost] = React.useState(found?.ghost ?? null)
   const ghostRef = React.useRef<HTMLDivElement>(null)
@@ -184,7 +154,7 @@ export function SendArrival({
       play(view)
       return cancel
     }
-    // The run view can still wait on its data behind a skeleton. The ghost
+    // The view can still wait on its data behind a skeleton. The ghost
     // covers that, and the motion plays when the view shows. A view that
     // does not show soon gets no motion: the ghost goes.
     const observer = new MutationObserver(() => {
@@ -204,7 +174,7 @@ export function SendArrival({
       clearTimeout(late)
       cancel()
     }
-  }, [found, stage])
+  }, [found])
   if (ghost === null) return null
   return (
     <div

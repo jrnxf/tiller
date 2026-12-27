@@ -1,6 +1,6 @@
 import { afterEach, expect, jest, test } from "bun:test"
 
-import { PROTOCOL_VERSION } from "../../protocol"
+import { HOST_RUNNER, PROTOCOL_VERSION } from "../../protocol"
 import { ownerOf } from "../owner-label"
 import { makeAlertWatch, type ThreadAlert } from "./alerts"
 import { joinLists } from "./join"
@@ -681,8 +681,8 @@ test("a runner update that marks old threads failed gives no alert, and a new fa
 // Bug: a thread that waited for the owner (an approval or a question) and
 // then failed gave no alert. It was in the set already, so it was no new
 // "needs you", and it did not run, so it was no turn end. The owner heard
-// "needs you" and then nothing. A host thread fails with the same `seq`
-// (no new run), so the same rule must hold with the same `seq`.
+// "needs you" and then nothing. The same rule must hold for a failure with
+// the same `seq`.
 test("a thread that waits and then fails alerts Failed once", async () => {
   const waiting = gapSummary({ state: "waiting", seq: 12, lastResult: null })
   const { list, runner } = await liveList([waiting])
@@ -702,24 +702,44 @@ test("a thread that waits and then fails alerts Failed once", async () => {
     [["turn-end", waiting.id, "Failed"]],
   )
 
-  // The same failure with no new entry (a host thread: no new run).
-  const hostWaiting = gapSummary({
+  // The same failure with no new entry.
+  const sameSeq = gapSummary({
     state: "waiting",
     seq: 20,
     lastResult: null,
   })
-  const second = await liveList([hostWaiting])
+  const second = await liveList([sameSeq])
   const secondWatch = makeAlertWatch()
   const secondAlerts: ThreadAlert[] = []
   const secondTake = () =>
     secondAlerts.push(...secondWatch(second.list.snapshot()))
   secondTake()
   stops.push(second.list.subscribe(secondTake))
-  second.runner.put({ ...hostWaiting, state: "failed", needsYou: true })
+  second.runner.put({ ...sameSeq, state: "failed", needsYou: true })
   await until(second.list, (s) => s.threads[0]?.summary.state === "failed")
   expect(secondAlerts.map((alert) => [alert.kind, alert.line])).toEqual([
     ["turn-end", "Failed"],
   ])
+})
+
+// Bug: a host row of an older hub breaks the thread list. A hub of before
+// 0.1.0-pre.39 can list a run of an agent in code as a thread, and no page
+// opens it any longer.
+test("the list leaves out a host row of an older hub, in its page and in its stream", async () => {
+  const copy = summary({ title: "Copy" })
+  const run = summary({ runner: HOST_RUNNER, title: "Run", needsYou: true })
+  const { list, runner } = await liveList([copy, run])
+  const ids = () => list.snapshot().all.map((thread) => thread.summary.id)
+  expect(ids()).toEqual([copy.id])
+
+  // A change of the run on the open stream adds no row either.
+  runner.put({ ...run, seq: run.seq + 1 })
+  runner.put({ ...copy, title: "Copy, later" })
+  await until(list, (s) =>
+    s.all.some((thread) => thread.summary.title === "Copy, later"),
+  )
+  expect(ids()).toEqual([copy.id])
+  expect(list.snapshot().needsYou.size).toBe(0)
 })
 
 // Bug: a snoozed thread stayed in the count, or never came back.

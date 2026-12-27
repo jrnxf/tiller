@@ -218,7 +218,6 @@
       "description": "The transcript of a chat session: turns, steps, tool calls, messages, code, diff and terminal blocks, markers and the approval card. It takes the state of the chat client as props.",
       "dependencies": [
         "@jrnxf/tiller@https://github.com/jrnxf/tiller/releases/download/v0.1.0-pre.38/jrnxf-tiller-0.1.0-pre.38.tgz",
-        "@tanstack/react-pacer",
         "lucide-react"
       ],
       "registryDependencies": [

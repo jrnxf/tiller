@@ -17,7 +17,7 @@ import {
   type CredentialCheck,
   type RouteMarks,
 } from "./guards"
-import { pageReads, preloadHeader, type PageReader } from "./page-reads"
+import { pageReads, preloadHeader } from "./page-reads"
 import {
   errorResponse,
   HttpError,
@@ -57,8 +57,6 @@ import type { ApiRelay } from "./api-types"
 export type ServerEngine = {
   /** The routes that only the agents in code serve. */
   routes: readonly Route[]
-  /** The reads of the pages of the agents in code. */
-  pageReads: PageReader
   /** The host threads in the thread list of the hub. */
   host: HostFeed
   /** The frames of the runs in the live stream. */
@@ -373,11 +371,7 @@ export function startServer(options: ServerOptions): HttpServer {
     const reads = async () => {
       const credential = await credentials(session)
       return credential?.kind === "device"
-        ? pageReads(
-            { db: deps.db, more: deps.engine?.pageReads },
-            pathname,
-            search,
-          )
+        ? pageReads(deps.db, pathname, search)
         : []
     }
     let timer: ReturnType<typeof setTimeout> | undefined

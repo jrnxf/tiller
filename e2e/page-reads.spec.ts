@@ -14,6 +14,10 @@ const moved: Record<string, string> = {
   "/repositories/acme/web/settings": "/",
 }
 
+/** The routes of the agents in code. No page reads one. */
+const ENGINE =
+  /^\/api\/(agents|approvals|credentials|handoffs|runs|schedule|threads)\b/
+
 // The bug: a loader or a screen gets a new API read, and the list of
 // platform/http/page-reads.ts does not. The page then waits for that read
 // after the script on a slow network, and shows its skeleton again. A URL
@@ -21,33 +25,19 @@ const moved: Record<string, string> = {
 // second time.
 test("a cold load of each page reads only what its Link header names", async ({
   browser,
-  request,
 }) => {
   test.setTimeout(60_000)
-  const origin = new URL(baseURL ?? "").origin
-  // failing-tool ends in a second, so its run page makes no live reads.
-  const started = await request.post("/api/runs", {
-    data: { agentId: "failing-tool", input: "page reads" },
-    headers: { origin },
-  })
-  expect(started.status()).toBe(201)
-  const { run } = (await started.json()) as { run: { id: string } }
-  await expect
-    .poll(async () => {
-      const response = await request.get(`/api/runs/${run.id}`)
-      return ((await response.json()) as { run: { state: string } }).run.state
-    })
-    .toBe("failed")
-
   const paths = [
     "/",
     "/threads/new",
-    // The form of the agents in code.
+    // An old link to the form of the agents in code.
     "/?agent=echo",
-    `/runs/${run.id}`,
-    `/threads/${run.id}`,
+    // No thread has this id. The page makes the same reads for a thread.
+    "/threads/00000000-0000-4000-8000-000000000000",
     // The page of the removed screens (web/src/lib/removed-path.ts).
     "/agents",
+    "/runs/00000000-0000-4000-8000-000000000000",
+    "/approve/00000000-0000-4000-8000-000000000000",
     "/automations",
     "/automations/new",
     // No automation has this id, and the page makes the same reads for it.
@@ -68,6 +58,7 @@ test("a cold load of each page reads only what its Link header names", async ({
     ...Object.keys(moved),
   ]
   const unnamed: Record<string, string[]> = {}
+  const engine: string[] = []
   const landed: Record<string, string> = {}
   for (const path of paths) {
     // A new context has an empty cache, as a first load has.
@@ -76,11 +67,15 @@ test("a cold load of each page reads only what its Link header names", async ({
     const { reads, named } = await coldLoad(page, path)
     const extra = [...new Set(reads)].filter((url) => !named.includes(url))
     if (extra.length > 0) unnamed[path] = extra
+    engine.push(...[...reads, ...named].filter((url) => ENGINE.test(url)))
     if (path in moved) landed[path] = new URL(page.url()).pathname
     await context.close()
   }
   // Each page with a read that its header does not name.
   expect(unnamed).toEqual({})
+  // Bug: a page still asks for the agents in code, and an error line shows
+  // once the service stops them.
+  expect(engine).toEqual([])
   // Bug: an old link to a moved route breaks (desktop shell spec 5.15).
   expect(landed).toEqual(moved)
 })

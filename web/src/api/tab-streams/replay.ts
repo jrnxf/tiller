@@ -1,18 +1,16 @@
 // The replay caches of the stream hub: what a shared stream has said, so an
 // asker that joins late gets the state of now, in frames that its reader
 // already handles.
-// - live (`/api/events`): the live runs and the last `credentials` frame. A
-//   late asker gets one `snapshot`, then the `credentials` frame.
+// - live (`/api/events`): the `snapshot` that opened the request. A late
+//   asker gets it, so it takes the next one as the sign that the stream was
+//   down.
 // - list (`/v1/threads/events`): the last `thread` message of each thread
 //   and the cursor, as `chat/client/threads/list-stream.ts` keeps them. A
 //   replay goes to a side list until `live`. A late asker with the cursor of
 //   the cache gets nothing. Any other gets `reset`, each thread, then `live`.
 // - log (`/v1/threads/:id/events?tail=0`): each message since the last
 //   `reset`, up to `LOG_CAP`. A late asker gets `reset`, then the log.
-import { parseLiveFrame, reduceLiveRuns } from "../live-frames"
-
 import type { SseMessage } from "@jrnxf/tiller/chat/client"
-import type { ApiLiveRun } from "@platform/http/api-types"
 
 import type { StreamKind } from "./routes"
 
@@ -36,32 +34,17 @@ const reset: SseMessage = { event: "reset", id: null, data: '{"type":"reset"}' }
 const live: SseMessage = { event: "live", id: null, data: '{"type":"live"}' }
 
 function liveCache(): ReplayCache {
-  let runs: ApiLiveRun[] | null = null
-  let credentials: SseMessage | null = null
+  let snapshot: SseMessage | null = null
   return {
     cursor: null,
     whole: true,
     connect() {
-      // Each request starts with a snapshot, then the credentials.
-      runs = null
-      credentials = null
+      snapshot = null
     },
     take(message) {
-      const frame = parseLiveFrame(message.event, message.data)
-      if (frame === null) return
-      if (frame.type === "snapshot") runs = frame.runs
-      else if (runs !== null) runs = reduceLiveRuns(runs, frame)
-      if (frame.type === "credentials") credentials = message
+      if (message.event === "snapshot") snapshot = message
     },
-    catchUp() {
-      if (runs === null) return []
-      const snapshot: SseMessage = {
-        event: "snapshot",
-        id: null,
-        data: JSON.stringify({ type: "snapshot", runs }),
-      }
-      return credentials === null ? [snapshot] : [snapshot, credentials]
-    },
+    catchUp: () => (snapshot === null ? [] : [snapshot]),
   }
 }
 

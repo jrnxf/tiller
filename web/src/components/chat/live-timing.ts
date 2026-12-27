@@ -35,10 +35,3 @@ export const MIN_DISPLAY_MS = 600
  * With 750ms a reply in the first 1.35s after a call ends skips it.
  */
 export const FLIP_BACK_HOLD_MS = 750
-
-/**
- * The numbers in the header change at most once in this time. Sources:
- * 100–500ms (Rich uses 500ms for estimates, "to prevent jitter"). Kept: no
- * live number of the recording goes down or flickers.
- */
-export const HEADER_NUMBER_RATE_MS = 500

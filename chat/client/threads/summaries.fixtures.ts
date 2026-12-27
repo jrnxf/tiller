@@ -67,7 +67,6 @@ export function gapSummary(more: Partial<ThreadRow> = {}): ThreadRow {
     pullRequests: [],
     uncommitted: null,
     toPush: null,
-    snoozedUntil: null,
     ...more,
   })
 }

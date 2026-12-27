@@ -4,18 +4,11 @@
 // and holds the local marks. A screen reads `snapshot()` and listens with
 // `subscribe()`, so React can use it through `useSyncExternalStore`. No DOM
 // and no `EventSource` (desktop shell rule 5).
-import { HOST_RUNNER, type SearchHit } from "../../protocol"
 import { nextTask } from "../next-task"
 import { sleep } from "../sleep"
 import { isGoneStatus } from "../status"
 import { bandOf, type Band } from "./band"
 import { groupByPlace, type ThreadGroup } from "./groups"
-import {
-  writeHostSeen,
-  writeHostSettle,
-  writeHostSnooze,
-  writeHostTitle,
-} from "./host"
 import { archivedThreads, isVisible, joinLists, type ListThread } from "./join"
 import { listStream, pageRows } from "./list-stream"
 import {
@@ -60,6 +53,7 @@ import {
   type Fetch,
 } from "./wire"
 
+import type { SearchHit } from "../../protocol"
 import type { OpenCard } from "../open-card"
 import type { ThreadRow } from "./gaps"
 
@@ -159,14 +153,14 @@ export type ThreadList = {
   setInView(ids: readonly string[]): void
   /** The ids of the threads with an open tail stream. */
   tails(): ReadonlySet<string>
-  /** Names a thread: the host title, or `thread.update` with `title`. */
+  /** Names a thread: `thread.update` with `title`. */
   rename(thread: string, title: string): Promise<void>
   /**
    * Archives a thread, or brings it back with false: `thread.update` with
-   * `archived`. The host API has no archive, so a host thread throws.
+   * `archived`.
    */
   archive(thread: string, archived: boolean): Promise<void>
-  /** Deletes a thread: `thread.delete`. A host thread throws. */
+  /** Deletes a thread: `thread.delete`. */
   remove(thread: string): Promise<void>
   /**
    * Searches the log text of each protocol source (`GET /v1/search`,
@@ -175,8 +169,8 @@ export type ThreadList = {
    */
   searchLog(q: string, signal: AbortSignal): Promise<LogSearch | null>
   /**
-   * Dismisses a thread (spec 5.17): the host settle, or for a Mac thread
-   * `thread.update` with `archived`, as Archive does.
+   * Dismisses a thread (spec 5.17): `thread.update` with `archived`, as
+   * Archive does.
    */
   dismiss(thread: string): Promise<void>
 }
@@ -190,9 +184,6 @@ export type LogHit = SearchHit & { source: string }
  * a source has more than it gave.
  */
 export type LogSearch = { hits: LogHit[]; more: boolean }
-
-/** What a row action of a host thread cannot do: the host API has no path. */
-export const NO_HOST_PATH = "no_host_path"
 
 /** The band of a row of a snapshot, at a time. */
 export function bandIn(
@@ -259,7 +250,6 @@ function nextWakeAt(
 ): number | null {
   const ends = [
     ...Object.values(marks.snoozes).map((snooze) => snooze.until),
-    ...all.map((thread) => thread.summary.snoozedUntil ?? null),
     ...all.map((thread) => {
       const at = thread.summary.limit?.resetsAt
       return at == null ? null : at * 1000
@@ -314,16 +304,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
   /** The signal of the running list, and the stop of each follow. */
   let listSignal: AbortSignal | null = null
   const follows = new Map<string, AbortController>()
-  /**
-   * The rows of a source that the list shows: a source that lists host
-   * threads for an app that cannot open them leaves them out (the shell,
-   * desktop shell spec 5.4).
-   */
-  function rowsOf(config: SourceConfig): Iterable<ThreadRow> {
-    const rows = lists.get(config.key)?.values() ?? []
-    if (config.hostThreads === true) return rows
-    return [...rows].filter((row) => row.runner !== HOST_RUNNER)
-  }
 
   /**
    * The rows of the last snapshot, by thread id. A row whose source, place
@@ -357,8 +337,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       sources.map((state) => ({
         source: state.config.key,
         kind: state.config.kind,
-        hostThreads: state.config.hostThreads === true,
-        summaries: rowsOf(state.config),
+        summaries: lists.get(state.config.key)?.values() ?? [],
         loaded: state.loaded,
       })),
       ownRunner,
@@ -473,8 +452,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
   /**
    * Opens and closes the tail streams by the plan of spec 5.10: each
    * thread in the state `waiting`, at most 5 for each source with the open
-   * thread. A host thread has no thread stream on the hub (hub copy spec
-   * 5.14), so it gets none.
+   * thread.
    */
   let syncing = false
   let syncAgain = false
@@ -502,8 +480,8 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
             (state.config.tailCap ?? TAIL_CAP) - archivedPlace,
           ]),
         )
-        const candidates = snap.threads.filter(
-          (thread) => bases.has(thread.source) && thread.place !== "host",
+        const candidates = snap.threads.filter((thread) =>
+          bases.has(thread.source),
         )
         const openSource =
           openThread === null
@@ -635,7 +613,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
    */
   async function writeSourceSeen(thread: string): Promise<void> {
     const found = find(thread)
-    if (found === null || found.list.place === "host") return
+    if (found === null) return
     if (found.config.seenPath !== true) return
     const seq = marks.seen[thread] ?? 0
     if ((found.list.summary.seenSeq ?? 0) >= seq) return
@@ -672,7 +650,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     if (!running) return
     const snap = snapshot()
     for (const row of snap.all) {
-      if (row.place === "host") continue
       const id = row.summary.id
       const seq = marks.seen[id] ?? 0
       if (seq <= (row.summary.seenSeq ?? 0)) continue
@@ -751,20 +728,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     if (marksUnsaved) saveMarks((base) => base)
   }
 
-  /** A thread of a protocol source. A host thread throws: no host path. */
-  function mine(thread: string) {
-    const found = find(thread)
-    if (found?.list.place === "host") {
-      throw new SourceError(
-        0,
-        NO_HOST_PATH,
-        "The host cannot archive or delete a thread yet.",
-      )
-    }
-    return found
-  }
-
-  /** A summary that shows a new turn ends the snooze of a Mac thread. */
+  /** A summary that shows a new turn ends the snooze of its thread. */
   function endSnooze(summary: ThreadRow, catchUp: boolean) {
     const snooze = marks.snoozes[summary.id]
     if (snooze === undefined || !snoozeEndedBy(snooze, summary, catchUp)) {
@@ -837,13 +801,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
             return
           }
           setState(key, { ...answer, info, update: null })
-          const page = await readThreads(
-            fetch,
-            base,
-            "exclude",
-            signal,
-            config.hostThreads === true,
-          )
+          const page = await readThreads(fetch, base, "exclude", signal)
           if (signal.aborted) return
           lists.set(key, pageRows(page, "exclude"))
           setState(key, { loaded: true })
@@ -852,14 +810,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         stream.connect()
         // Each frame before `live` catches up on what the app missed.
         let catchUp = true
-        const frames = listFrames(
-          fetch,
-          base,
-          stream.cursor,
-          "exclude",
-          signal,
-          config.hostThreads === true,
-        )
+        const frames = listFrames(fetch, base, stream.cursor, "exclude", signal)
         for await (const frame of frames) {
           if (signal.aborted) return
           if (frame.type === "thread") endSnooze(frame.summary, catchUp)
@@ -1149,37 +1100,20 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       // pass an entry by that moment. The view draws it at once after.
       const { seq } = found.list.summary
       saveSeen(thread, seq)
-      if (found.list.place === "host") {
-        await writeHostSeen(fetch, found.config.baseUrl, thread)
-      } else {
-        // A mark that moved went out from `changed` already: this call
-        // only waits behind the same 2s.
-        await writeSourceSeen(thread)
-      }
+      // A mark that moved went out from `changed` already: this call only
+      // waits behind the same 2s.
+      await writeSourceSeen(thread)
     },
 
     async snooze(thread, until) {
       const found = find(thread)
       if (found === null) return
-      if (found.list.place === "host") {
-        await writeHostSnooze(fetch, found.config.baseUrl, thread, until)
-        patchRow(found.config.key, thread, { snoozedUntil: until })
-        changed()
-        return
-      }
       const snooze = snoozeOf(found.list.summary, until)
       saveMarks((base) => withSnooze(base, thread, snooze, now()))
     },
 
     async wake(thread) {
-      const found = find(thread)
-      if (found === null) return
-      if (found.list.place === "host") {
-        await writeHostSnooze(fetch, found.config.baseUrl, thread, null)
-        patchRow(found.config.key, thread, { snoozedUntil: null })
-        changed()
-        return
-      }
+      if (find(thread) === null) return
       saveMarks((base) => withSnooze(base, thread, null, now()))
     },
 
@@ -1217,20 +1151,16 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     async rename(thread, title) {
       const found = find(thread)
       if (found === null) return
-      if (found.list.place === "host") {
-        await writeHostTitle(fetch, found.config.baseUrl, thread, title)
-      } else {
-        await sendRowCommand(fetch, found.config.baseUrl, thread, {
-          type: "thread.update",
-          title,
-        })
-      }
+      await sendRowCommand(fetch, found.config.baseUrl, thread, {
+        type: "thread.update",
+        title,
+      })
       patchRow(found.config.key, thread, { title })
       changed()
     },
 
     async archive(thread, archived) {
-      const found = mine(thread)
+      const found = find(thread)
       if (found === null) return
       await sendRowCommand(fetch, found.config.baseUrl, thread, {
         type: "thread.update",
@@ -1249,7 +1179,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     },
 
     async remove(thread) {
-      const found = mine(thread)
+      const found = find(thread)
       if (found === null) return
       await sendRowCommand(fetch, found.config.baseUrl, thread, {
         type: "thread.delete",
@@ -1263,17 +1193,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     async dismiss(thread) {
       const found = find(thread)
       if (found === null) return
-      if (found.list.place === "host") {
-        await writeHostSettle(fetch, found.config.baseUrl, thread)
-        // The host settled it: the row changes now. The list stream of the
-        // hub then sends the row of the host.
-        patchRow(found.config.key, thread, {
-          needsYou: false,
-          seenSeq: found.list.summary.seq,
-        })
-        changed()
-        return
-      }
       await sendRowCommand(fetch, found.config.baseUrl, thread, {
         type: "thread.update",
         archived: true,
@@ -1300,8 +1219,7 @@ function sameConfig(a: SourceConfig, b: SourceConfig): boolean {
     a.kind === b.kind &&
     a.baseUrl === b.baseUrl &&
     a.seenPath === b.seenPath &&
-    a.tailCap === b.tailCap &&
-    a.hostThreads === b.hostThreads
+    a.tailCap === b.tailCap
   )
 }
 

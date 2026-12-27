@@ -111,8 +111,7 @@ export function makeAlertWatch(): (
           ((now.state === "idle" && summary.lastResult?.quiet !== true) ||
             now.state === "failed")) ||
         // The thread waited for you, so it was in the set already: no new
-        // "needs you". The failure is the news. It needs no new `seq`: a
-        // host thread fails with no new run.
+        // "needs you". The failure is the news. It needs no new `seq`.
         (before?.state === "waiting" && now.state === "failed")
       ) {
         events.push({

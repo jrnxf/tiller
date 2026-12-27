@@ -5,7 +5,6 @@
 export * from "./band"
 export * from "./gaps"
 export * from "./groups"
-export * from "./host"
 export * from "./join"
 export * from "./marks"
 export * from "./needs-you"

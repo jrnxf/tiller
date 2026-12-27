@@ -346,7 +346,7 @@ test("a cookie request from another origin changes state", async () => {
 
 test("a page with no cookie starts preloads that fail", async () => {
   const linkOf = async (headers: Record<string, string>) =>
-    (await send("GET", "/runs", headers)).headers.get("link")
+    (await send("GET", "/", headers)).headers.get("link")
   expect(await linkOf({})).toBeNull()
   expect(await linkOf({ cookie: `${SESSION_COOKIE}=agd_short` })).toBeNull()
   expect(await linkOf({ cookie: runner.cookie })).toBeNull()
@@ -355,5 +355,5 @@ test("a page with no cookie starts preloads that fail", async () => {
   expect(await linkOf({ authorization: device.authorization })).toBeNull()
 
   const link = await linkOf({ cookie: device.cookie })
-  expect(link).toContain("</api/agents>; rel=preload")
+  expect(link).toContain("</v1/info>; rel=preload")
 })

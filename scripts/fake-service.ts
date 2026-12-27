@@ -117,11 +117,12 @@ export type FakeServiceOptions = {
   agents?: boolean
   /**
    * A recording of tests/fixtures/sdk, played for each run of an agent with
-   * no recordings of its own (see the top of this file).
+   * no recordings of its own (see the top of this file). The default is
+   * `echo-read`.
    */
-  recording: string
-  /** Milliseconds between two messages of a recording. */
-  delayMs: number
+  recording?: string
+  /** Milliseconds between two messages of a recording. The default is 0. */
+  delayMs?: number
   /** Milliseconds before a text or thinking delta. The default is delayMs. */
   deltaDelayMs?: number
   /** The built UI. The default is web/dist. */
@@ -751,10 +752,10 @@ async function startFakeEngine(
         db,
         {
           fixtureDir,
-          delayMs: options.delayMs,
+          delayMs: options.delayMs ?? 0,
           deltaDelayMs: options.deltaDelayMs,
         },
-        options.recording,
+        options.recording ?? "echo-read",
         options.tape,
       ),
       liveRunLimit: config.liveRunLimit,

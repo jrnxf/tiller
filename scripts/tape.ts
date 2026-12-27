@@ -1,5 +1,6 @@
-// Takes tapes of real runs from a service, for the replay loop
-// (e2e/replay.ts, docs/replay.md). It only reads: GET /api/runs and the run streams.
+// Takes tapes of real runs from a service, which the fake service plays again
+// (platform/runtime/tape-runner.ts). It only reads: GET /api/runs and the run
+// streams.
 //
 //   bun run tape record <runId> [--out <file>]
 //       The tape of one run. A run that has ended gives its log, with the

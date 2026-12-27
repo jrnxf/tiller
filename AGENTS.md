@@ -1,7 +1,6 @@
 # agents
 
 - Tests: add one only for a critical flow or a bug you can name. Simple UI tests have a very high bar. Read `docs/testing.md` before you add or change a test.
-- Live run page: to see a flaw that only a real run shows, replay a tape of that run (`docs/replay.md`). Loop on the replay before a release.
 - Browser tests: score a new one from 1 to 100 for its value before you add it. Under 60, do not add it.
 - UI text: write an abbreviated time with no space between the number and the unit (`12s`, `18m`, `2d`).
 - Database: write each query with Drizzle, in `platform/db/` for the service (`db.orm`, awaited through `run()` of `platform/db/pool`) and in `runner/store/` for the runner (through `run()` of `runner/store/run`). A raw `.query()` call fails the `tiller/no-raw-sql` lint rule. A PRAGMA through `exec` does not. Keep raw SQL only where Drizzle cannot write the query, with an `oxlint-disable-next-line tiller/no-raw-sql -- <reason>` comment. Tests may use raw SQL.

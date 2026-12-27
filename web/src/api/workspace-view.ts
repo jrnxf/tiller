@@ -27,8 +27,6 @@ export type RunnerFolder = { folder: string; repository: string | null }
 export type HostRepositories = {
   /** The repositories with a mark (`/api/repository-marks`). */
   marks: readonly string[]
-  /** The repositories whose run profile waits for the owner. */
-  waits: readonly string[]
   /** The repositories with an approved run profile (the same read). */
   profiled: readonly string[]
   /** The folders of the runner's repository list. */
@@ -46,7 +44,7 @@ export function repositoryRows(
   groups: readonly ThreadGroup[],
   host: HostRepositories,
 ): RepositoryRow[] {
-  const hostRepositories = [...host.marks, ...host.waits, ...host.profiled]
+  const hostRepositories = [...host.marks, ...host.profiled]
   const rows: RepositoryRow[] = groups.map((group) => {
     const repository = group.place.repository?.trim() ?? ""
     return {

@@ -20,12 +20,6 @@ export type SummaryGaps = {
   uncommitted?: { files: number; added: number; removed: number } | null
   /** The commits that wait to be pushed. Null: none. */
   toPush?: { commits: number; branch: string } | null
-  /**
-   * The end of the snooze in ms, or null when the thread is not snoozed.
-   * Only a host thread in the list of the hub sets it (hub copy spec 5.14).
-   * A Mac thread keeps its snooze in the local marks.
-   */
-  snoozedUntil?: number | null
 }
 
 /** A summary of the wire, with the gap fields that its source has. */

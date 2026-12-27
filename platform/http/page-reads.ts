@@ -8,37 +8,18 @@
 //
 // The list lives here and not in the web app: some reads depend on data that
 // only the service has at the time of the page request, such as the
-// repositories that a thread names. The reads of the pages of the agents in
-// code are in ./engine-page-reads.ts.
+// repositories that a thread names.
 
 import { namesARepository } from "../db/repository-marks"
 import { uuidPattern } from "./request"
 
 import type { Db } from "../db/pool"
 
-/**
- * The reads of another part for the page at these segments of its path and
- * this query, with the reads that it adds to the shell. Null for a page with no shell, which
- * then names no read.
- */
-export type PageReader = (
-  segments: readonly string[],
-  search: string,
-) => Promise<string[] | null>
-
-export type PageReadDeps = {
-  db: Db
-  /** With none, only the pages of threads and automations name reads. */
-  more?: PageReader
-}
-
 // The shell of each page: the push setting, the info of the hub source of the
 // thread list (readInfo of chat/client/threads/wire.ts) and the runners, whose
 // last plan limits are the quota of the sidebar foot (hubRunnersQuery of
-// web/src/api/access.ts). The new thread page, with no agent in its URL,
-// reads the runners too (useHubFacts of web/src/api/new-thread-facts.ts). The
-// host threads of the list come with the list of the hub (hub copy issue 14),
-// which no preload can read.
+// web/src/api/access.ts). The new thread page reads the runners too
+// (useHubFacts of web/src/api/new-thread-facts.ts).
 const shellReads = [
   "/api/push/key",
   // Not `/v1/threads`: a preload sends no `Protocol-Version`, so the hub
@@ -53,8 +34,7 @@ const shellReads = [
 // first render while no thread names one.
 // The check counts each thread copy and automation that names one, also an
 // archived thread that the sidebar no longer shows. A miss there costs an
-// unused preload. The runs of the agents in code do not count, so a page
-// where only a run names a repository reads the marks after the script.
+// unused preload.
 const marksRead = "/api/repository-marks"
 
 // The machine of the host, the paired runners (runnersAccessQuery of
@@ -123,7 +103,7 @@ const knownSections = new Set([
 
 /** The reads of the page at this path. An unknown path gets the shell reads. */
 export async function pageReads(
-  deps: PageReadDeps,
+  db: Db,
   pathname: string,
   search = "",
 ): Promise<string[]> {
@@ -143,7 +123,7 @@ export async function pageReads(
   // read.
   const moved = first === undefined ? undefined : movedToSettings[first]
   if (moved !== undefined && second === undefined) {
-    return pageReads(deps, "/", `?${new URLSearchParams({ settings: moved })}`)
+    return pageReads(db, "/", `?${new URLSearchParams({ settings: moved })}`)
   }
   if (
     first === "repositories" &&
@@ -152,32 +132,19 @@ export async function pageReads(
     rest[1] === "settings"
   ) {
     const place = `repositories/${second}/${rest[0] ?? ""}`
-    return pageReads(deps, "/", `?${new URLSearchParams({ settings: place })}`)
+    return pageReads(db, "/", `?${new URLSearchParams({ settings: place })}`)
   }
   const dialog = settingsReadsOf(search)
-  const [more, named] = await Promise.all([
-    deps.more?.(segments, search) ?? [],
-    namesARepository(deps.db),
-  ])
-  if (more === null) return []
+  const named = await namesARepository(db)
   return [
     ...new Set([
       ...automationReads(first, second, rest.length),
       ...dialog,
-      ...more,
       ...shellReads,
       ...(named ? [marksRead] : []),
     ]),
   ]
 }
-
-/** True for the new thread page: / and /threads/new (the phone). */
-export const isNewThreadPage = (segments: readonly string[]): boolean =>
-  segments.length === 0 || segments.join("/") === "threads/new"
-
-/** The agent that the URL of the new thread page names, or null. */
-export const agentOf = (search: string): string | null =>
-  new URLSearchParams(search).get("agent") || null
 
 function automationReads(
   first: string | undefined,

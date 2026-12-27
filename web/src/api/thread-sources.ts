@@ -7,8 +7,6 @@
 // - in a dev build in the browser, the hub of the service that the Vite
 //   proxy reaches, plus the fake source in the page as the runner;
 // - else the hub of the service, at the page origin.
-// In the browser the list of the hub also holds the host threads (hub copy
-// issue 14), so no source reads the host thread API.
 // Each list of the app (the thin sidebar, the alerts, the Dock badge) reads
 // `appThreadList()`, so the window follows each source once.
 import {
@@ -82,7 +80,7 @@ export const toBridge = sendTo(`${APP_ORIGIN}${BRIDGE_PATH}`)
  * Which sources the window reads, by where it runs. `hub` says that the
  * shell holds a pairing. The browser always reads the hub of its origin.
  * `http2` says that the page came over HTTP/2 or later: over HTTP/1.1 the
- * hub shares the 6 connections of the origin with the host streams, so it
+ * hub shares the 6 connections of the origin with the event stream, so it
  * gets a lower cap of thread streams.
  */
 export function threadSources(
@@ -95,12 +93,12 @@ export function threadSources(
       build.hub ? `${APP_ORIGIN}${HUB_BRIDGE_PATH}` : undefined,
     )
   }
-  const host = browserSources(
+  const hub = browserSources(
     origin,
     build.http2 ? {} : { tailCap: HTTP1_SHARED_TAIL_CAP },
   )
-  if (!build.dev) return host
-  return [...host, { key: "runner", kind: "runner", baseUrl: FAKE_BASE }]
+  if (!build.dev) return hub
+  return [...hub, { key: "runner", kind: "runner", baseUrl: FAKE_BASE }]
 }
 
 /**

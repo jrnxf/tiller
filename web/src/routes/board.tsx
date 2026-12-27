@@ -15,6 +15,7 @@ import {
 } from "@jrnxf/tiller/chat/client"
 import { Link, useNavigate } from "@tanstack/react-router"
 import {
+  ChevronDownIcon,
   CircleCheckIcon,
   CircleHelpIcon,
   CircleXIcon,
@@ -43,7 +44,6 @@ import {
   useRowCommands,
   WorkRow,
 } from "@/components/full-list"
-import { Chevron } from "@/components/new-thread/pickers"
 import { PageHeader } from "@/components/page"
 import { PlaceLabel } from "@/components/place-chip"
 import { RepoMark } from "@/components/repo-mark"
@@ -207,7 +207,7 @@ export function BoardScreen() {
             render={<PromptInputButton size="pick" />}
           >
             {repo === ALL ? "All repositories" : repo}
-            <Chevron />
+            <ChevronDownIcon aria-hidden className="size-3.5 opacity-60" />
           </DropdownMenuTrigger>
           <DropdownMenuContent side="bottom" align="end" className="w-60">
             <DropdownMenuRadioGroup

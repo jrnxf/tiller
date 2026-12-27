@@ -21,7 +21,7 @@ describe("repositoryRows", () => {
         group({ repository: "acme/web", folder: "/home/user/web" }, 2),
         group({ folder: "/home/user/sketches" }, 1),
       ],
-      { marks: ["acme/web", "acme/api"], waits: [], profiled: [], folders: [] },
+      { marks: ["acme/web", "acme/api"], profiled: [], folders: [] },
     )
     expect(rows.map((row) => [row.label, row.repository, row.open])).toEqual([
       ["acme/web", "acme/web", 2],
@@ -30,16 +30,15 @@ describe("repositoryRows", () => {
     ])
   })
 
-  // Bug: the Repositories count leaves out a repository that only a waiting
-  // profile or an approved profile names (desktop shell issue 22).
-  test("a repository that only a waiting or an approved profile names gets a row", () => {
+  // Bug: the Repositories count leaves out a repository that only an approved
+  // profile names (desktop shell issue 22).
+  test("a repository that only an approved profile names gets a row", () => {
     const rows = repositoryRows([], {
       marks: [],
-      waits: ["acme/api"],
       profiled: ["acme/site"],
       folders: [],
     })
-    expect(rows.map((row) => row.repository)).toEqual(["acme/api", "acme/site"])
+    expect(rows.map((row) => row.repository)).toEqual(["acme/site"])
   })
 
   // Bug: a folder that "Add a repository" trusted shows no row, or a folder
@@ -53,7 +52,6 @@ describe("repositoryRows", () => {
     ]
     const rows = repositoryRows([web], {
       marks: ["acme/api"],
-      waits: [],
       profiled: [],
       folders: [
         { folder: "/home/user/web-2", repository: null },

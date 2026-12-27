@@ -3,13 +3,7 @@
 // no folder), Snooze, Dismiss, Archive and Delete. The menu is the same on both kinds of thread: what the host
 // API cannot do shows, off. The Archived view gives Unarchive in place of
 // Archive. The thin sidebar shows it in its `rowActions` slot.
-import {
-  isSnoozed,
-  NO_HOST_PATH,
-  SourceError,
-  titleOf,
-  type ListThread,
-} from "@jrnxf/tiller/chat/client"
+import { isSnoozed, titleOf, type ListThread } from "@jrnxf/tiller/chat/client"
 import { RENAME_MAX } from "@jrnxf/tiller/chat/protocol"
 import { useNavigate } from "@tanstack/react-router"
 import {
@@ -84,12 +78,7 @@ export function threadLink(thread: string): string {
 }
 
 function failed(what: string, error: unknown) {
-  const message =
-    error instanceof SourceError && error.code === NO_HOST_PATH
-      ? error.message
-      : error instanceof Error
-        ? error.message
-        : String(error)
+  const message = error instanceof Error ? error.message : String(error)
   toast.add({
     title: `Could not ${what}`,
     description: message,
@@ -291,13 +280,12 @@ function ArmedRowMenu({
   // so the buttons do not move when the count comes, or comes as none.
   const [countRoom, setCountRoom] = React.useState(false)
   const { summary } = thread
-  const host = thread.place === "host"
   const snoozed = useThreadListValue((snapshot) =>
     isSnoozed(thread, snapshot.marks, snapshot.now),
   )
   const archived = summary.archived
   const { home, settled, refresh } = useThreadHome({
-    thread: host ? undefined : summary.id,
+    thread: summary.id,
     place: summary.place,
     client: () => sourceClient(thread.sourceKind),
     part: "menu",
@@ -405,7 +393,6 @@ function ArmedRowMenu({
             Dismiss
           </DropdownMenuItem>
           <DropdownMenuItem
-            disabled={host}
             onClick={() => void actions.archive(thread, !archived)}
           >
             {archived ? (
@@ -418,7 +405,6 @@ function ArmedRowMenu({
           <DropdownMenuSeparator />
           <DropdownMenuItem
             variant="destructive"
-            disabled={host}
             onClick={() => {
               setCountRoom(!settled)
               refresh()
