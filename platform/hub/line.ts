@@ -23,6 +23,7 @@ import {
   type HubFrame,
   helloVersions,
   type IndexThread,
+  HUB_FEATURES,
   LINE_CLOSE,
   type LineDelta,
   MAX_FILES_IDS,
@@ -641,7 +642,12 @@ export function createLineServer(options: LineServerOptions): LineServer {
     // `owner.open: true`, after the map holds the line (issue 13).
     bus.publishLine(frame.runner)
     line.heardAt = at.getTime()
-    send(line, { type: "welcome", version, hub })
+    send(line, {
+      type: "welcome",
+      version,
+      hub,
+      features: Object.values(HUB_FEATURES),
+    })
     // The waiting commands go before the hub reads the next frame of the
     // line, as its `index` (spec 5.8, item 4).
     await mailbox.opened(frame.runner)
@@ -924,6 +930,10 @@ export function createLineServer(options: LineServerOptions): LineServer {
         for (const reply of result.reply) send(line, reply)
       } else if (result.kind === "stored") {
         bus.publish(each.thread)
+      } else if (result.kind === "no_list") {
+        // A `want` from 0 makes the runner send the state again, whole. The
+        // entries that come again are equal, so the copy ignores them.
+        send(line, { type: "want", thread: each.thread, seq: 0 })
       }
     }
   }

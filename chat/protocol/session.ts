@@ -186,9 +186,9 @@ export const ENTRY_MAX_BYTES = 65_536
 
 /**
  * The request header by which a reader of `GET /v1/threads/:thread/events`
- * asks a runner for the slash command list only when it changes, with the
- * value `COMMANDS_ON_CHANGE`. A reader that does not send it gets the list
- * in each session frame. The hub does not read it (runner issue 55).
+ * asks a runner or a hub for the slash command list only when it changes,
+ * with the value `COMMANDS_ON_CHANGE`. A reader that does not send it gets
+ * the list in each session frame (runner issue 55, protocol issue 18).
  */
 export const COMMANDS_HEADER = "Session-Commands"
 export const COMMANDS_ON_CHANGE = "changes"
@@ -716,9 +716,9 @@ export type SessionInfo = {
    */
   commands?: SlashCommand[]
   /**
-   * Set, with no `commands`, by a runner stream that a reader asked for
-   * the list only when it changes (`COMMANDS_HEADER`): the list is the one
-   * of the last frame, so the reader keeps it (runner issue 55).
+   * Set, with no `commands`, for a reader that asked for the list only when
+   * it changes (`COMMANDS_HEADER`, or `HUB_FEATURES` on the line of a
+   * runner): the list is the one of the last frame, so the reader keeps it.
    */
   commandsKept?: true
   /**

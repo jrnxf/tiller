@@ -7,12 +7,15 @@ import {
   PROTOCOL_VERSION,
   REFUSAL,
   PROTOCOL_VERSION_HEADER,
+  COMMANDS_HEADER,
+  COMMANDS_ON_CHANGE,
   type Command,
   type Entry,
   type Log,
   type QueuedDraft,
   type Receipt,
   type ResultEvent,
+  type SlashCommand,
   type ThreadState,
   type ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
@@ -129,14 +132,16 @@ function startCore(turn: {
   size: number
   models?: Parameters<typeof makeFakeDriver>[0]["models"]
   asks?: RunnerOptions["asks"]
+  /** The slash commands of the agent. */
+  commands?: SlashCommand[]
   /** The data folder of a core that stopped. A new one by default. */
   folder?: string
 }): Runner {
   const folder = turn.folder ?? mkdtempSync(join(tmpdir(), "hub-line-"))
   const core = startRunner({
     folder,
-    makeDriver: ({ sink }) =>
-      makeFakeDriver({
+    makeDriver: ({ sink }) => {
+      const driver = makeFakeDriver({
         ...(turn.models === undefined ? {} : { models: turn.models }),
         sink,
         script: ({ kind, text }) => {
@@ -177,7 +182,10 @@ function startCore(turn: {
           }
           return { steps, result: done }
         },
-      }),
+      })
+      if (turn.commands !== undefined) driver.reportCommands(turn.commands)
+      return driver
+    },
     processes: {
       startedAt: async () => null,
       bootedAt: async () => 0,
@@ -1020,4 +1028,92 @@ test("a browser reads the folder of a chat, and an older runner has none", async
   await old.next("ack")
   expect(await home(thread)).toEqual({ home: null })
   expect(old.received.map(({ type }) => type)).not.toContain("home.ask")
+}, 30_000)
+
+/** The `session` frames of the stream of a thread, as they come. */
+async function sessionsOf(
+  read: ReturnType<typeof fetchAs>,
+  url: URL,
+  headers: Record<string, string>,
+) {
+  const abort = new AbortController()
+  cleanups.push(() => abort.abort())
+  const response = await read(url, {
+    headers: {
+      [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION),
+      ...headers,
+    },
+    signal: abort.signal,
+  })
+  const { body } = response
+  if (body === null) throw new Error("The stream has no body.")
+  const frames: Pick<ThreadState, "state" | "commands" | "commandsKept">[] = []
+  void (async () => {
+    let text = ""
+    for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
+      const blocks = (text + chunk).split("\n\n")
+      text = blocks.pop() ?? ""
+      for (const block of blocks) {
+        if (!block.startsWith("event: session\n")) continue
+        frames.push(JSON.parse(block.slice(block.indexOf("data: ") + 6)))
+      }
+    }
+  })().catch(() => undefined)
+  return frames
+}
+
+// Thread protocol issue 18. The bugs: an app from before the rule gets a
+// state with no slash commands and empties its menu. An app that opens the
+// thread again, or a line that connects again, gets no list. Each state
+// carries the whole list to an app that holds it.
+test("an app loses the slash commands of a thread on the hub, or gets them with each state", async () => {
+  const commands: SlashCommand[] = [
+    { name: "plan", description: "Plan.", source: "agent" },
+  ]
+  const core = startCore({ pairs: 1, size: 1, commands })
+  const thread = crypto.randomUUID()
+  const hub = startHub()
+  cleanups.push(() => hub.server.stop())
+  const pairing = await pairingFor(core, hub.server.url)
+  await runTurn(core, thread, "one", true)
+  const first = startLine(core, pairing)
+  await waitFor(() => copyEquals(core, thread), "the copy")
+  const read = fetchAs(await signIn(db))
+  const url = new URL(`/v1/threads/${thread}/events?tail=0`, hub.server.url)
+  const asks = { [COMMANDS_HEADER]: COMMANDS_ON_CHANGE }
+  const app = await sessionsOf(read, url, asks)
+  const older = await sessionsOf(read, url, {})
+  await waitFor(() => app.length > 0 && older.length > 0, "the first state")
+
+  const turn = async (text: string) => {
+    const before = [app.length, older.length] as const
+    await runTurn(core, thread, text, false)
+    await waitFor(
+      () =>
+        app.length > before[0] &&
+        older.length > before[1] &&
+        app.at(-1)?.state === "idle" &&
+        older.at(-1)?.state === "idle",
+      "the states of the turn",
+    )
+  }
+  await turn("two")
+  await first.stop()
+  await waitFor(() => !hub.line.isOpen(core.id), "the line closes")
+  startLine(core, pairing)
+  await waitFor(() => hub.line.isOpen(core.id), "the line opens again")
+  await turn("three")
+
+  expect(app[0]?.commands).toEqual(commands)
+  for (const frame of app.slice(1)) {
+    expect(frame.commands).toBeUndefined()
+    expect(frame.commandsKept).toBe(true)
+  }
+  for (const frame of older) {
+    expect(frame.commands).toEqual(commands)
+    expect(frame.commandsKept).toBeUndefined()
+  }
+  const again = await sessionsOf(read, url, asks)
+  await waitFor(() => again.length > 0, "the state of a new stream")
+  expect(again[0]?.commands).toEqual(commands)
 }, 30_000)

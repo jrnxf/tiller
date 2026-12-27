@@ -320,7 +320,10 @@ test("a header or a path that a proxy may read as a redeem never reaches the hub
     const read = await hub.bridge(
       schemeRequest("/hub/v1/threads", {
         initiator: "app://app",
-        headers: { "X-Original-URL": "/v1/pair/redeem" },
+        headers: {
+          "X-Original-URL": "/v1/pair/redeem",
+          "Session-Commands": "changes",
+        },
       }),
     )
     expect(read.status).toBe(200)
@@ -333,6 +336,8 @@ test("a header or a path that a proxy may read as a redeem never reaches the hub
     expect(nul.status).toBe(400)
     expect(hub.seen.map(({ path }) => path)).toEqual(["/v1/threads"])
     expect(hub.seen[0]?.headers["x-original-url"]).toBeUndefined()
+    // Without it, the hub sends up to 64 KiB of slash commands in each state.
+    expect(hub.seen[0]?.headers["session-commands"]).toBe("changes")
   } finally {
     await hub.stop()
   }

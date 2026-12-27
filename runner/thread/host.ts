@@ -16,6 +16,7 @@ import {
   effortOption,
   quotedName,
   REFUSAL,
+  sameCommands,
   type AttachmentCapability,
   type AttachmentRef,
   type ApprovalEvent,
@@ -142,7 +143,7 @@ import {
   type CutPart,
 } from "./cut"
 import { endIfSame, type ProcessTable } from "./process"
-import { cleanCommands, sameCommands } from "./slash-commands"
+import { cleanCommands } from "./slash-commands"
 import { trackOpen } from "./snapshot"
 
 import type { AttachmentCopies } from "../attachments/copies"
