@@ -428,6 +428,7 @@ Each source serves the same paths. An app has one client code and a base URL for
 | `GET /v1/threads/:thread/events` | The stream of a thread | Yes | Yes, from the copy |
 | `GET /v1/threads/:thread/history` | A page of older entries | Yes | Yes, from the copy |
 | `GET /v1/threads/:thread/files?q=` | The files of the thread's folder for the @ list (section 5.25) | Yes | No (phone PR) |
+| `GET /v1/folder-files?folder=&q=`, `GET /v1/folder-commands?provider=&folder=` | The @ list and the slash commands of a folder with no thread yet (section 5.27) | Yes, on the socket only | No |
 | `GET /v1/threads/:thread/home` | The own folder of a thread with no folder (section 5.26) | Yes | Yes, asks the runner |
 | `POST /v1/threads/:thread/commands` | A command | Answers with the receipt | Answers with `waiting` |
 | `DELETE /v1/threads/:thread/mailbox/:command` | Takes a waiting command back | No | Yes |
@@ -757,6 +758,16 @@ Reversible: a new path ([threads with no folder](../no-folder-threads/spec.md), 
 - `files` counts the files in the folder and below it. The runner follows no link, and a link is no file. It stops at 10,000 files and says `more: true`.
 - A hub sends `home.ask` down the line of the runner, only to a runner that names the feature `thread.home` in its `hello`, and waits 5s at most. With no line, or an older runner, `home` is null.
 - A source that does not know the path answers 404. The app then shows no folder and no error.
+
+### 5.27 The composer of a thread that does not exist yet
+
+Reversible: two new paths and one optional field. The new thread page has no `session` frame, so it reads here what a thread reads from its state.
+
+- `attachments` of an entry of `GET /v1/providers` has the shape of `can.attachments`: the files that a thread of the provider takes, or `false`. An older runner leaves it out. The app then takes each file, and the runner checks it.
+- `GET /v1/folder-files?folder=&q=` answers as section 5.25, for a folder. An empty or missing `folder` answers 400 `query_invalid`.
+- `GET /v1/folder-commands?provider=&folder=` answers `{ commands }`: the last slash commands of the provider in the folder, from the memory of the runner. The list is empty until a thread of the provider ran there after the start of the runner. With no `folder`, it is the list of a thread with no folder.
+- A folder that the owner does not trust gives an empty list on both paths.
+- A source that does not know a path answers 404. The app then shows no file rows and no slash menu.
 
 ## 6. The owner's decisions
 

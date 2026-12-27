@@ -24,6 +24,7 @@ import {
   type Entry,
   type KeptCommand,
   type PlaceFold,
+  type SlashCommand,
   type ThreadPlace,
   type ThreadStartEvent,
   type ThreadState,
@@ -31,7 +32,7 @@ import {
   type UserMessageEvent,
 } from "@jrnxf/tiller/chat/protocol"
 
-import { fakeModels } from "./providers"
+import { fakeFiles, fakeModels } from "./providers"
 
 import type { SummaryGaps } from "@jrnxf/tiller/chat/client"
 
@@ -72,6 +73,42 @@ export type FakeThread = {
   gaps: FakeGaps
 }
 
+/** A short slash menu with each source, as the Claude driver gives it. */
+export const fakeCommands: SlashCommand[] = [
+  {
+    name: "clear",
+    description: "Start a new conversation",
+    source: "agent",
+  },
+  {
+    name: "compact",
+    description: "Summarize the conversation so far",
+    hint: "[instructions]",
+    source: "agent",
+  },
+  {
+    name: "review",
+    description: "Review the changes of this branch",
+    source: "repository",
+  },
+  {
+    name: "release-notes",
+    description: "Write the notes of a release",
+    hint: "<version>",
+    source: "user",
+  },
+  {
+    name: "docs:check",
+    description: "Check the links of the docs",
+    source: "plugin",
+  },
+  {
+    name: "frontend-design",
+    description: "Design a page that does not look generic",
+    source: "skill",
+  },
+]
+
 /** The state of a runner thread, as `ThreadHost.state()` gives it. */
 export function runnerState(
   state: ThreadState["state"],
@@ -87,7 +124,7 @@ export function runnerState(
       send: { whileBusy: "queue", interrupt: true },
       cancel: state === "running" || state === "waiting",
       approvals: true,
-      attachments: false,
+      attachments: fakeFiles,
     },
     options: [
       {
@@ -118,41 +155,7 @@ export function runnerState(
       ...(effort ? [effort] : []),
     ],
     queued: [],
-    // A short slash menu with each source, as the Claude driver gives it.
-    commands: [
-      {
-        name: "clear",
-        description: "Start a new conversation",
-        source: "agent",
-      },
-      {
-        name: "compact",
-        description: "Summarize the conversation so far",
-        hint: "[instructions]",
-        source: "agent",
-      },
-      {
-        name: "review",
-        description: "Review the changes of this branch",
-        source: "repository",
-      },
-      {
-        name: "release-notes",
-        description: "Write the notes of a release",
-        hint: "<version>",
-        source: "user",
-      },
-      {
-        name: "docs:check",
-        description: "Check the links of the docs",
-        source: "plugin",
-      },
-      {
-        name: "frontend-design",
-        description: "Design a page that does not look generic",
-        source: "skill",
-      },
-    ],
+    commands: fakeCommands,
   }
 }
 

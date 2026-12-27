@@ -109,6 +109,7 @@ async function command(request: Request, store: FakeStore): Promise<Response> {
         : {}),
       models: [{ value: "", label: "Default", efforts: [] }],
       defaultModel: "",
+      attachments: false,
       modes: [{ value: "", label: "Default" }],
       defaultMode: "",
       agent: {

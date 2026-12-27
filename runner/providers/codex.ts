@@ -36,6 +36,8 @@ const base = {
   label: "Codex",
   modes: [...codexModes.modes],
   defaultMode: codexModes.default,
+  // The driver refuses a message with files (runner/drivers/codex).
+  attachments: false as const,
 } satisfies Partial<ProviderInfo>
 
 type NotReady = NonNullable<ProviderInfo["notReady"]>

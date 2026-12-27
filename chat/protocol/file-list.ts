@@ -1,7 +1,8 @@
 // The file list of a thread for the @ list (thread protocol spec 5.25):
 // `GET /v1/threads/:thread/files?q=`. The runner lists the files of the
 // folder of the thread's place that git does not ignore, and gives the best
-// matches of `q`. A pick puts the path in the message as text, so no
+// matches of `q`. `GET /v1/folder-files?folder=&q=` gives the same answer for
+// a folder before a thread runs in it (section 5.27). A pick puts the path in the message as text, so no
 // message of the protocol changes.
 import { z } from "zod"
 

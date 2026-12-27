@@ -69,6 +69,13 @@ test("a Send after a failed send starts no second thread", () => {
     { ...draft, effort: "high" },
     { ...draft, mode: "plan" },
     { ...draft, provider: { ...draft.provider, id: "another" } },
+    // A file added after the failed send must not stay behind.
+    {
+      ...draft,
+      attachments: [
+        { id: "f1", name: "image.png", kind: "image" as const, bytes: 4 },
+      ],
+    },
   ]) {
     const next = createOrRetry(failed, changed, makeId)
     if (next === null) throw new Error("The new thread cannot start.")
