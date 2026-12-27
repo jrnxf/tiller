@@ -1,6 +1,6 @@
 # The GitHub states
 
-Status: in review. Added after the plan: the door stores the states, and no task gave them to the apps or sent the push.
+Status: built in PR 1094. Changed from the plan: this task is new, because the door stores the states and no task gave them to the apps or sent the push.
 
 Wave 2. Spec: [event triggers](../spec.md), sections 5.11 and 5.13.
 
