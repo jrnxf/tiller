@@ -306,7 +306,7 @@ test("a sentence in a thread on a UTC machine makes a UTC reminder", async () =>
   await nextTurn(s, thread, { timeZone: NEW_YORK })
   expect((await call(s, thread, "remind", weekdays)).error).toBeNull()
   const [made] = await s.automations()
-  expect(made?.trigger.rule.timeZone).toBe(NEW_YORK)
+  expect(made?.trigger).toMatchObject({ rule: { timeZone: NEW_YORK } })
   expect(hoursInNewYork(made?.next ?? [])).toEqual([9, 9, 9])
   expect(made?.thread).toBe(thread)
 })

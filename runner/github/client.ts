@@ -12,6 +12,12 @@
 // - keeps the output of `gh auth status` out of each log: it holds a masked
 //   token line, so the check reads only the exit code.
 
+import {
+  formatRepository,
+  isBranchName,
+  parseRepository,
+} from "@jrnxf/tiller/chat/protocol"
+
 import { ownerTool, refusedReason, trustedPath } from "../system/tools"
 import {
   RunAborted,
@@ -23,6 +29,7 @@ import {
 import type {
   GithubSignIn,
   PullRequestCheck,
+  RepositoryName,
 } from "@jrnxf/tiller/chat/protocol"
 
 /** The time limit of one `gh` call, in ms. */
@@ -31,50 +38,8 @@ export const GH_LIMIT_MS = 20_000
 /** The host of each call. `GH_HOST` of the owner's shell does not move it. */
 const HOST = "github.com"
 
-/** A repository on GitHub, as `owner/name`, checked by `parseRepository`. */
-export type Repository = { owner: string; name: string }
-
-// Owner: a GitHub login, at most 39 letters, digits and inner hyphens.
-// Name: letters, digits, `.`, `_` and `-`, with no `-` first, and not `.`
-// or `..`. Neither part can start with `-`, so neither can read as a flag.
-const REPOSITORY =
-  /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._][A-Za-z0-9._-]{0,99})$/
-
-/** The repository of a text `owner/name`, or null when the text is not one. */
-export function parseRepository(text: string): Repository | null {
-  const match = REPOSITORY.exec(text)
-  if (match === null) return null
-  const [, owner = "", name = ""] = match
-  if (name === "." || name === "..") return null
-  return { owner, name }
-}
-
-/**
- * The key of a repository in the runner settings: the trimmed `owner/name`
- * in lowercase, or null when the text is not one. GitHub names do not
- * depend on case, and a thread place keeps the case of its remote while the
- * host list is lowercase, so both must find the same override.
- */
-export function repositoryKey(text: string): string | null {
-  const repository = parseRepository(text.trim())
-  return repository === null ? null : formatRepository(repository).toLowerCase()
-}
-
-export function formatRepository(repository: Repository): string {
-  return `${repository.owner}/${repository.name}`
-}
-
-// A branch name that git allows, less the rare forms: no `-` first, no
-// space, no control character, no `..`, no `@{`, at most 255 bytes.
-const BRANCH = /^(?!-)(?!.*\.\.)(?!.*@\{)[A-Za-z0-9._/+-]{1,255}$/
-
-/** Whether a text is a branch name that the watch looks up. */
-export function isBranchName(text: string): boolean {
-  return BRANCH.test(text)
-}
-
 /** The repository of a git remote URL on GitHub, or null. */
-export function repositoryOfRemote(url: string): Repository | null {
+export function repositoryOfRemote(url: string): RepositoryName | null {
   const match =
     /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(
       url.trim(),
@@ -220,7 +185,7 @@ export type PullRequestComments = {
 /** A review thread by its id, as the check of an id reads it. */
 export type ThreadOwner = {
   id: string
-  repository: Repository
+  repository: RepositoryName
   number: number
   path: string
   line: number | null
@@ -261,7 +226,7 @@ export type GithubClient = {
   signIn(signal?: AbortSignal): Promise<GithubSignInCheck>
   /** One read of a pull request. It throws a `GithubError`. */
   read(
-    repository: Repository,
+    repository: RepositoryName,
     number: number,
     signal?: AbortSignal,
     options?: { threads?: boolean },
@@ -272,31 +237,31 @@ export type GithubClient = {
    * null. It throws a `GithubError`.
    */
   find(
-    repository: Repository,
+    repository: RepositoryName,
     branch: string,
     signal?: AbortSignal,
   ): Promise<FoundPullRequest | null>
   /** The default branch of a repository. It throws a `GithubError`. */
-  defaultBranch(repository: Repository): Promise<string>
+  defaultBranch(repository: RepositoryName): Promise<string>
   /**
    * Opens a pull request with `gh pr create`, for a head that is pushed
    * already. It throws a `GithubError`, with a sentence of its own when a
    * pull request of the head is open already or the head has no commit.
    */
   create(
-    repository: Repository,
+    repository: RepositoryName,
     pr: NewPullRequest,
     signal?: AbortSignal,
   ): Promise<PullRequestRef>
   /** Edits the title or the body. It throws a `GithubError`. */
   edit(
-    repository: Repository,
+    repository: RepositoryName,
     number: number,
     change: { title?: string; body?: string },
   ): Promise<void>
   /** The first merge method that the repository allows. */
   mergeMethod(
-    repository: Repository,
+    repository: RepositoryName,
     signal?: AbortSignal,
   ): Promise<MergeMethod>
   /**
@@ -304,7 +269,7 @@ export type GithubClient = {
    * throws a `GithubError`.
    */
   merge(
-    repository: Repository,
+    repository: RepositoryName,
     number: number,
     head: string,
     method: MergeMethod,
@@ -315,13 +280,13 @@ export type GithubClient = {
    * never turns it on (spec 5.9).
    */
   disableAuto(
-    repository: Repository,
+    repository: RepositoryName,
     number: number,
     signal?: AbortSignal,
   ): Promise<void>
   /** Marks a draft ready for review. It throws a `GithubError`. */
   ready(
-    repository: Repository,
+    repository: RepositoryName,
     number: number,
     signal?: AbortSignal,
   ): Promise<void>
@@ -332,7 +297,7 @@ export type GithubClient = {
    * own for a check that is not there, did not fail, or has no log.
    */
   failedLog(
-    repository: Repository,
+    repository: RepositoryName,
     number: number,
     check: string,
   ): Promise<{ text: string; cut: boolean }>
@@ -342,7 +307,7 @@ export type GithubClient = {
    * it. It throws a `GithubError`.
    */
   comments(
-    repository: Repository,
+    repository: RepositoryName,
     number: number,
     options: { after?: string },
     signal?: AbortSignal,
@@ -372,26 +337,26 @@ export type GithubClient = {
    * null when `gh` posted it and printed no link.
    */
   comment(
-    repository: Repository,
+    repository: RepositoryName,
     number: number,
     body: string,
     signal?: AbortSignal,
   ): Promise<string | null>
   /** The check runs of the head commit of a pull request. */
-  checkRuns(repository: Repository, number: number): Promise<CheckRunRef[]>
+  checkRuns(repository: RepositoryName, number: number): Promise<CheckRunRef[]>
   /** The attempt and the status of a workflow run. */
   runOf(
-    repository: Repository,
+    repository: RepositoryName,
     run: number,
   ): Promise<{ attempt: number; status: string }>
   /**
    * The jobs of the latest attempt of a workflow run, at most 100, each
    * with its conclusion and its runner labels.
    */
-  runJobs(repository: Repository, run: number): Promise<RunJob[]>
+  runJobs(repository: RepositoryName, run: number): Promise<RunJob[]>
   /** Runs the failed jobs of a workflow run again, or one job. */
   rerun(
-    repository: Repository,
+    repository: RepositoryName,
     target: { run: number } | { job: number },
   ): Promise<void>
 }
@@ -554,7 +519,7 @@ export const LOG_TAIL_BYTES = 1_048_576
 /** The pull request of a link `https://github.com/owner/name/pull/n`. */
 export function pullRequestOfUrl(
   url: string,
-): { repository: Repository; number: number } | null {
+): { repository: RepositoryName; number: number } | null {
   const match =
     /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/([1-9][0-9]{0,9})(?:[/?#][^\s]*)?$/.exec(
       url.trim(),
@@ -567,7 +532,7 @@ export function pullRequestOfUrl(
 }
 
 /** Two repositories are one: GitHub names them in any case. */
-export function sameRepository(a: Repository, b: Repository): boolean {
+export function sameRepository(a: RepositoryName, b: RepositoryName): boolean {
   return formatRepository(a).toLowerCase() === formatRepository(b).toLowerCase()
 }
 
@@ -885,7 +850,7 @@ export function foundOf(
 }
 
 /** `--repo` with the host, so `GH_HOST` of the shell does not move it. */
-const repoFlag = (repository: Repository) =>
+const repoFlag = (repository: RepositoryName) =>
   `--repo=${HOST}/${formatRepository(repository)}`
 
 function checkNumber(number: number) {
@@ -1011,7 +976,7 @@ export function makeGithubClient(
 
   /** The check runs of the head of a pull request, as `CHECKS_QUERY` gives. */
   async function checkNodes(
-    repository: Repository,
+    repository: RepositoryName,
     number: number,
   ): Promise<Node[]> {
     checkNumber(number)

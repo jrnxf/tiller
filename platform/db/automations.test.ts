@@ -4,9 +4,11 @@ import { runMigrations } from "graphile-worker"
 import {
   automationJobKey,
   changeAutomation,
+  deleteAutomation,
   listAutomations,
   makeAutomation,
   pauseAutomation,
+  restoreAutomation,
   resumeAutomation,
   type NewAutomation,
 } from "./automations"
@@ -135,6 +137,30 @@ test("a changed schedule fires at its old time", async () => {
   const { id } = await makeAutomation(db, runOf(cron("0 9 * * *")), { now })
   await changeAutomation(db, id, { trigger: cron("0 18 * * *") }, { now })
   expect(await jobsOf(id)).toEqual(["2027-01-11T23:00:00.000Z"])
+})
+
+test("a change from a time to an event leaves a job that fires at the old time", async () => {
+  const event: AutomationTrigger = {
+    kind: "event",
+    source: "github",
+    event: "check.failed",
+    filter: { repository: "octo/shop" },
+  }
+  const active = { state: "active", nextAt: null }
+  const { id } = await makeAutomation(db, runOf(cron("0 9 * * *")))
+  expect(await changeAutomation(db, id, { trigger: event })).toMatchObject(
+    active,
+  )
+  expect(await jobsOf(id)).toEqual([])
+
+  // An event has no next time, and that must not pause or end it.
+  await pauseAutomation(db, id)
+  expect(await resumeAutomation(db, id)).toMatchObject(active)
+  await deleteAutomation(db, id)
+  expect(await restoreAutomation(db, id)).toMatchObject(active)
+  expect(await jobsOf(id)).toEqual([])
+  await changeAutomation(db, id, { trigger: cron("0 9 * * *") })
+  expect(await jobsOf(id)).toHaveLength(1)
 })
 
 test("a rule of every 15 minutes passes the limit of one run an hour", async () => {

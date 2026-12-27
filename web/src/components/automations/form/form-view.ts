@@ -5,8 +5,8 @@ import * as React from "react"
 
 import type {
   AutomationSettings,
-  AutomationTrigger,
   ProviderInfo,
+  TimeTrigger,
 } from "@jrnxf/tiller/chat/protocol"
 
 import type {
@@ -51,7 +51,7 @@ export type FormView = FormFacts & {
   change: (hand: FormHand) => void
   pickRunner: (id: string) => void
   /** Puts a rule in the schedule, as the owner's own change. */
-  applyRule: (trigger: AutomationTrigger) => void
+  applyRule: (trigger: TimeTrigger) => void
   /** Shows a field and puts the focus in it. */
   goTo: (field: FormField) => void
   openSettings: () => void

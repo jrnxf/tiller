@@ -251,6 +251,61 @@ const hourly = {
   rule: { type: "cron", cron: "0 * * * *", timeZone: "Etc/UTC" },
 }
 
+test("a label trigger with no label name saves", async () => {
+  const repository = "Octo/Shop"
+  const github = (event: string, filter: Record<string, unknown> = {}) => ({
+    kind: "event",
+    source: "github",
+    event,
+    filter: { repository, ...filter },
+  })
+  for (const trigger of [
+    github("label.added"),
+    github("label.added", { label: " " }),
+    github("label.added", { label: "bug", mine: true }),
+    github("issue.opened", { branch: "main" }),
+    github("check.failed", { branch: "main", pullRequests: true }),
+    github("check.failed", { from: "anyone" }),
+    github("issue.opened", { repository: "octo" }),
+  ]) {
+    const body = runBody({ trigger })
+    expect(await refusal(await send(device, "POST", "", body))).toEqual([
+      400,
+      "invalid",
+    ])
+  }
+
+  // GitHub ignores the case of a name, so the service keeps one form.
+  for (const [trigger, words] of [
+    [github("pull_request.opened"), "When a pull request opens in octo/shop"],
+    [
+      github("issue.opened", { from: "anyone", mine: true }),
+      "When an issue opens in octo/shop",
+    ],
+    [
+      github("label.added", { label: "Bug" }),
+      "When the label bug is added in octo/shop",
+    ],
+    [
+      github("check.failed"),
+      "When a check fails on the default branch of octo/shop",
+    ],
+    [
+      github("check.failed", { branch: "Release" }),
+      "When a check fails on Release of octo/shop",
+    ],
+    [
+      github("check.failed", { pullRequests: true, from: "anyone" }),
+      "When a check fails on a pull request of octo/shop",
+    ],
+  ] as const) {
+    const { id } = await make(device, { trigger })
+    expect(
+      await read<Automation>(await send(device, "GET", `/${id}`)),
+    ).toMatchObject({ words, state: "active", nextAt: null, next: [] })
+  }
+})
+
 test("a restore brings back an automation with no job", async () => {
   const made = await make(device)
   await send(device, "DELETE", `/${made.id}`)

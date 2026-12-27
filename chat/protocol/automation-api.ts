@@ -159,7 +159,7 @@ export const automationSchema = z.looseObject({
   /** The trigger in words, with its zone. */
   words: z.string(),
   state: z.enum(["active", "paused", "ended"]),
-  /** The next due time. Null while paused, ended or deleted. */
+  /** The next due time. Null while it does not fire, and for an event. */
   nextAt: z.number().nullable(),
   /** The next three due times. Empty while `nextAt` is null. */
   next: z.array(z.number()),

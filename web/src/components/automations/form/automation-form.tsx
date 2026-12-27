@@ -6,7 +6,6 @@ import {
   readsSentences,
   type Automation,
   type AutomationDraft,
-  type AutomationTrigger,
   type ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 import { useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router"
@@ -387,7 +386,7 @@ export function AutomationForm({
       setRefused(null)
       setBack(false)
     },
-    applyRule: (trigger: AutomationTrigger) =>
+    applyRule: (trigger) =>
       change({
         schedule: formOfTrigger(
           trigger,

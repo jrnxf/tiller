@@ -1,6 +1,15 @@
 # The trigger shape
 
-Status: planned.
+Status: built in PR 1084. Changed from the plan:
+
+- The table needed a migration, with no change of a column. A check of 0089 refused an active automation with no `next_at`. Migration 0095 makes it hold for a time trigger only. So the door takes 0096, and fold and fire takes 0097.
+- The events, the report and its answer, the text cleaner, the key and the words of an event are here too (`chat/protocol/automation-events.ts`), because three tasks share them. The checks of a repository name and of a branch name are in `chat/protocol/repository-name.ts`.
+- The schemas write a repository name and a label in lowercase, in a trigger and in an event. The key and the filter then compare plain text. The cost: the words show `octo/shop` for a name that the owner wrote as `Octo/Shop`.
+- `check.failed` with `pullRequests` takes `from` too. Spec section 5.10 needs it for a pull request from a fork. With no `pullRequests`, `from` is refused.
+- The schema refuses an event that has no fact that its filter needs, such as `writer` for an opened issue. An absent `mine` would let an automation start itself.
+- An event has no time zone. The daily cap counts the 24h before the run, and the title of a run has the day in UTC.
+- The receipt shows the words of the trigger and no Next line. Its editor shows the words with no time controls, and a sentence with a time still changes the trigger. The form comes in its own task.
+- An older runner or an app that is still open cannot read a list that holds an event trigger. The line stays open, and a card shows its entry.
 
 Wave 2. Spec: [event triggers](../spec.md), sections 5.1 and 5.13.
 

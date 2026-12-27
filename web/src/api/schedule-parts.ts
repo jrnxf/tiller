@@ -3,9 +3,11 @@
 // window, and once a day. Each other cron rule is "custom": it shows as it
 // is, and only the sentence field changes it.
 import {
-  automationTriggerSchema,
   cronProblem,
+  timeTriggerSchema,
   type AutomationTrigger,
+  type EventTrigger,
+  type TimeTrigger,
 } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
@@ -88,7 +90,7 @@ export function daysLabel(days: string): string {
 const two = (value: number) => String(value).padStart(2, "0")
 const whole = (field: string) => (/^\d+$/.test(field) ? Number(field) : null)
 
-export function partsOf({ rule }: AutomationTrigger): ScheduleParts {
+export function partsOf({ rule }: TimeTrigger): ScheduleParts {
   const { timeZone } = rule
   if (rule.type === "once") {
     const [date = "", time = ""] = rule.at.split("T")
@@ -126,12 +128,12 @@ export function partsOf({ rule }: AutomationTrigger): ScheduleParts {
  * The trigger of the controls, or null while a date or a time is empty or
  * not valid. A date input takes a year of 6 digits.
  */
-export function triggerOfParts(parts: ScheduleParts): AutomationTrigger | null {
+export function triggerOfParts(parts: ScheduleParts): TimeTrigger | null {
   const { timeZone } = parts
   if (parts.repeat === "once") {
     if (parts.date === "" || parts.time === "") return null
     const at = `${parts.date}T${parts.time}`
-    const parsed = automationTriggerSchema.safeParse({
+    const parsed = timeTriggerSchema.safeParse({
       kind: "time",
       rule: { type: "once", at, timeZone },
     })
@@ -272,11 +274,15 @@ function presetOf(parts: ScheduleParts): Preset {
   return parts.days === "1-5" ? "weekdays" : "weekly"
 }
 
-/** The controls of a trigger. `tomorrow` as `2027-03-01`. */
+/**
+ * The controls of a trigger. `tomorrow` as `2027-03-01`. No control shows an
+ * event, so an event reads as no time.
+ */
 export function formOfTrigger(
-  trigger: AutomationTrigger | null,
+  from: AutomationTrigger | null,
   tomorrow: string,
 ): ScheduleForm {
+  const trigger = from?.kind === "time" ? from : null
   const parts: ScheduleParts =
     trigger === null
       ? { repeat: "daily", timeZone: "UTC", time: "09:00", days: "1-5" }
@@ -339,10 +345,10 @@ function partsOfForm(
 export function triggerOfForm(
   form: ScheduleForm,
   timeZone: string,
-): AutomationTrigger | null {
+): TimeTrigger | null {
   const parts = partsOfForm(form, timeZone)
   const trigger = parts === null ? null : triggerOfParts(parts)
-  const parsed = automationTriggerSchema.safeParse(trigger)
+  const parsed = timeTriggerSchema.safeParse(trigger)
   return parsed.success ? parsed.data : null
 }
 
@@ -396,12 +402,31 @@ export function withHours(
   return next
 }
 
-/** True when two triggers fire at the same times, in any form of the rule. */
+/** An event with its defaults written out, in one order of the fields. */
+function eventText({ event, filter }: EventTrigger): string {
+  const all = { from: "writers", mine: false, pullRequests: false, ...filter }
+  return JSON.stringify([
+    event,
+    Object.entries(all)
+      .filter(([, value]) => value !== undefined)
+      .toSorted(([a], [b]) => a.localeCompare(b)),
+  ])
+}
+
+/**
+ * True when two triggers fire at the same times, in any form of the rule, or
+ * on the same events.
+ */
 export function sameTrigger(
   a: AutomationTrigger | null,
   b: AutomationTrigger | null,
 ): boolean {
   if (a === null || b === null) return a === b
+  if (a.kind === "event" || b.kind === "event") {
+    return a.kind === "event" && b.kind === "event"
+      ? eventText(a) === eventText(b)
+      : false
+  }
   return JSON.stringify(partsOf(a)) === JSON.stringify(partsOf(b))
 }
 
@@ -412,14 +437,15 @@ export function sameTrigger(
  */
 export function slowerRules(
   trigger: AutomationTrigger,
-): { every: HourStep | null; trigger: AutomationTrigger }[] {
+): { every: HourStep | null; trigger: TimeTrigger }[] {
+  if (trigger.kind === "event") return []
   const { rule } = trigger
   if (rule.type !== "cron") return []
   const [minutes = "", hours = "", date = "", month = "", days = ""] =
     rule.cron.split(" ")
   const { timeZone } = rule
   const minute = Number(/^\d+/.exec(minutes)?.[0] ?? 0)
-  const once: AutomationTrigger = {
+  const once: TimeTrigger = {
     kind: "time",
     rule: {
       type: "cron",

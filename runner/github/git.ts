@@ -7,6 +7,7 @@
 //
 // Disable hooks and lazy fetches even for local reads. Never force a push.
 // Git output may contain credentials, so return only the runner's errors.
+import { isBranchName, type RepositoryName } from "@jrnxf/tiller/chat/protocol"
 import { constants } from "node:fs"
 import {
   copyFile,
@@ -22,7 +23,7 @@ import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, sep } from "node:path"
 
 import { MissingTool, ownerTool, trustedPath } from "../system/tools"
-import { isBranchName, repositoryOfRemote, type Repository } from "./client"
+import { repositoryOfRemote } from "./client"
 import {
   RunAborted,
   runLimited,
@@ -421,7 +422,7 @@ export async function currentBranch(folder: string): Promise<string | null> {
 /** Read the raw URL, before any rewrites. Never forward embedded credentials. */
 export async function originOf(
   folder: string,
-): Promise<{ url: string; repository: Repository } | null> {
+): Promise<{ url: string; repository: RepositoryName } | null> {
   const done = await git(folder, ["config", "--get", "remote.origin.url"])
   if (done.code !== 0) return null
   const url = done.out
