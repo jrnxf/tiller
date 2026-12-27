@@ -80,6 +80,7 @@ function item(
     title: `Change ${number}`,
     url: `https://github.com/${REPOSITORY}/pull/${number}`,
     createdAt,
+    updatedAt: createdAt,
     author: { login: "hubot" },
     authorAssociation: "MEMBER",
     timelineItems: { nodes: labels },
@@ -104,6 +105,7 @@ const read = (wanted: GitHubTriggers, minute: number) =>
     makeGithubClient({ gh: gh.path, env: gh.env }),
     wanted,
     START + minute * MINUTE,
+    START,
   )
 
 /** One read, and the keys that the service must get. */

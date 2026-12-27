@@ -170,7 +170,22 @@ async function graphqlOfInput(
     const { refs = {}, errors, ...repository } = found
     // Only the parts of the query, as GitHub does.
     for (const part of ["pullRequests", "issues"]) {
-      if (!query.includes(`${part}(`)) delete repository[part]
+      if (!query.includes(`${part}(`)) {
+        delete repository[part]
+        continue
+      }
+      const list = repository[part] as { nodes?: unknown[]; pageInfo?: object }
+      const size = part === "issues" ? 20 : 50
+      if (!Array.isArray(list?.nodes) || list.nodes.length <= size) continue
+      const start = Number(variables[part] ?? 0)
+      const end = start + size
+      repository[part] = {
+        nodes: list.nodes.slice(start, end),
+        pageInfo: {
+          hasNextPage: list.nodes.length > end,
+          endCursor: String(end),
+        },
+      }
     }
     for (const [key, ref] of Object.entries(variables)) {
       if (/^b\d+$/.test(key)) repository[key] = refs[String(ref)] ?? null

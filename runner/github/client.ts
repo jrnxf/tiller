@@ -227,6 +227,11 @@ export type RepositoryParts = {
   pullRequests: boolean
   /** The open issues that changed last. */
   issues: boolean
+  /**
+   * The newest change that the read before gave, in ms. When each item of a
+   * page changed since then, the next page can hold more of them.
+   */
+  since: number
 }
 
 /** A label event of an issue or a pull request. */
@@ -250,6 +255,7 @@ export type OpenItem = {
   title: string
   url: string
   createdAt: number
+  updatedAt: number
   /** The login of the author, or null for a deleted account. */
   author: string | null
   /** The author is an owner, a member or a collaborator. */
@@ -277,6 +283,8 @@ export type RepositoryRead = {
   /** More open pull requests follow after the first 50. */
   morePullRequests: boolean
   issues: OpenItem[]
+  /** More changed since `since` than `EVENT_PAGES` hold. */
+  cut: boolean
   /** The points that the sign-in has left, when GitHub gave them. */
   remaining: number | null
 }
@@ -495,16 +503,27 @@ const EVENT_PULL_REQUESTS = 50
  */
 const EVENT_ISSUES = 20
 
+/**
+ * The most pages of one read, 1 point each: 200 issues and 500 pull
+ * requests. The issues of the busiest repository of spec 2.2 give that many
+ * changes in about three days.
+ */
+const EVENT_PAGES = 10
+
 /** The fields of a head commit in `repositoryQuery`. */
 const EVENT_HEAD = "oid committedDate statusCheckRollup { state }"
 const EVENT_TARGET = `target { ... on Commit { ${EVENT_HEAD} } }`
 
 // The read of a repository for its events (event triggers spec 5.3). It
 // holds only the parts that are asked for. A branch name is the variable of
-// its alias, never a part of the query text.
+// its alias, never a part of the query text. So is the cursor of a page.
 export function repositoryQuery(parts: RepositoryParts): string {
-  const names = parts.branches.map((_, at) => `, $b${at}: String!`).join("")
-  const item = `number title url createdAt author { login } authorAssociation
+  const names = [
+    ...parts.branches.map((_, at) => `, $b${at}: String!`),
+    ...(parts.pullRequests ? [", $pullRequests: String"] : []),
+    ...(parts.issues ? [", $issues: String"] : []),
+  ].join("")
+  const item = `number title url createdAt updatedAt author { login } authorAssociation
         timelineItems(itemTypes: [LABELED_EVENT], last: 20) {
           nodes { ... on LabeledEvent { createdAt actor { login } label { name } } }
         }`
@@ -517,8 +536,8 @@ export function repositoryQuery(parts: RepositoryParts): string {
     ),
     ...(parts.pullRequests
       ? [
-          `pullRequests(states: OPEN, first: ${EVENT_PULL_REQUESTS}, ${newest}) {
-      pageInfo { hasNextPage }
+          `pullRequests(states: OPEN, first: ${EVENT_PULL_REQUESTS}, after: $pullRequests, ${newest}) {
+      pageInfo { hasNextPage endCursor }
       nodes {
         ${item}
         isDraft isCrossRepository
@@ -529,7 +548,8 @@ export function repositoryQuery(parts: RepositoryParts): string {
       : []),
     ...(parts.issues
       ? [
-          `issues(states: OPEN, first: ${EVENT_ISSUES}, ${newest}) {
+          `issues(states: OPEN, first: ${EVENT_ISSUES}, after: $issues, ${newest}) {
+      pageInfo { hasNextPage endCursor }
       nodes {
         ${item}
       }
@@ -1001,7 +1021,13 @@ function headOf(value: unknown): HeadRead | null {
 function openItemOf(node: Node): OpenItem | null {
   const number = lineOf(node.number)
   const createdAt = time(node.createdAt)
-  if (number === null || createdAt === null || typeof node.url !== "string") {
+  const updatedAt = time(node.updatedAt)
+  if (
+    number === null ||
+    createdAt === null ||
+    updatedAt === null ||
+    typeof node.url !== "string"
+  ) {
     return null
   }
   return {
@@ -1009,6 +1035,7 @@ function openItemOf(node: Node): OpenItem | null {
     title: typeof node.title === "string" ? node.title : "",
     url: node.url,
     createdAt,
+    updatedAt,
     author: loginOf(node.author),
     writer: TRUSTED.has(String(node.authorAssociation)),
     labels: nodesOf(node.timelineItems).flatMap((event): LabelRead[] => {
@@ -1078,8 +1105,29 @@ export function repositoryReadOf(
     issues: nodesOf(repository.issues).flatMap(
       (node) => openItemOf(node) ?? [],
     ),
+    cut: false,
     remaining: lineOf(asNode(data?.rateLimit)?.remaining),
   }
+}
+
+/**
+ * The cursor of the next page of a list, when that page can hold more of what
+ * changed since `since`: each item of this page did. A time of GitHub is in
+ * whole seconds, so an item at `since` can be a new one.
+ */
+function nextPageOf(
+  answer: unknown,
+  list: "pullRequests" | "issues",
+  items: readonly OpenItem[],
+  since: number,
+): string | null {
+  const repository = asNode(asNode(asNode(answer)?.data)?.repository)
+  const page = asNode(asNode(repository?.[list])?.pageInfo)
+  const goesOn =
+    page?.hasNextPage === true &&
+    items.every(({ updatedAt }) => updatedAt >= since) &&
+    items.some(({ updatedAt }) => updatedAt > since)
+  return goesOn && typeof page.endCursor === "string" ? page.endCursor : null
 }
 
 function errorsOf(answer: unknown): unknown[] {
@@ -1104,6 +1152,9 @@ function checkNumber(number: number) {
     throw new GithubError("not_found")
   }
 }
+
+/** The cursor of the page to read, for each list that goes on. */
+type PageCursors = { pullRequests?: string; issues?: string }
 
 /** More for one run of `gh`. */
 type RunMore = {
@@ -1220,6 +1271,52 @@ export function makeGithubClient(
     throw new GithubError(failureOf(done))
   }
 
+  /** One page of a read of a repository, and the cursors of the next one. */
+  async function repositoryPage(
+    repository: RepositoryName,
+    parts: RepositoryParts,
+    after: PageCursors,
+    signal: AbortSignal | undefined,
+  ): Promise<{ read: RepositoryRead; next: PageCursors }> {
+    const answer = await graphqlInput(
+      repositoryQuery(parts),
+      {
+        owner: repository.owner,
+        name: repository.name,
+        ...after,
+        ...Object.fromEntries(
+          parts.branches.map((name, at) => [`b${at}`, `refs/heads/${name}`]),
+        ),
+      },
+      { partial: true, ...(signal === undefined ? {} : { signal }) },
+    )
+    // GitHub can give a part and an error. A first read with a part gone
+    // misses what is there, so a later one would take it as new.
+    if (
+      asNode(asNode(asNode(answer)?.data)?.repository) === null ||
+      errorsOf(answer).length > 0
+    ) {
+      throw noAccess(answer)
+        ? new GithubError(
+            "not_found",
+            `The GitHub sign-in of this Mac cannot read ${formatRepository(repository)}.`,
+          )
+        : new GithubError("failed")
+    }
+    const read = repositoryReadOf(answer, parts)
+    if (read === null) throw new GithubError("failed")
+    const { pullRequests, issues } = read
+    const pulls = nextPageOf(answer, "pullRequests", pullRequests, parts.since)
+    const more = nextPageOf(answer, "issues", issues, parts.since)
+    return {
+      read,
+      next: {
+        ...(pulls === null ? {} : { pullRequests: pulls }),
+        ...(more === null ? {} : { issues: more }),
+      },
+    }
+  }
+
   /** The check runs of the head of a pull request, as `CHECKS_QUERY` gives. */
   async function checkNodes(
     repository: RepositoryName,
@@ -1308,32 +1405,27 @@ export function makeGithubClient(
       if (!parts.branches.every(isBranchName)) {
         throw new GithubError("failed", "The name of the branch is not valid.")
       }
-      const answer = await graphqlInput(
-        repositoryQuery(parts),
-        {
-          owner: repository.owner,
-          name: repository.name,
-          ...Object.fromEntries(
-            parts.branches.map((name, at) => [`b${at}`, `refs/heads/${name}`]),
-          ),
-        },
-        { partial: true, ...(signal === undefined ? {} : { signal }) },
-      )
-      // GitHub can give a part and an error. A first read with a part gone
-      // misses what is there, so a later one would take it as new.
-      if (
-        asNode(asNode(asNode(answer)?.data)?.repository) === null ||
-        errorsOf(answer).length > 0
-      ) {
-        throw noAccess(answer)
-          ? new GithubError(
-              "not_found",
-              `The GitHub sign-in of this Mac cannot read ${formatRepository(repository)}.`,
-            )
-          : new GithubError("failed")
+      let page = await repositoryPage(repository, parts, {}, signal)
+      const { read } = page
+      for (let pages = 1; Object.keys(page.next).length > 0; pages += 1) {
+        if (pages === EVENT_PAGES) return { ...read, cut: true }
+        const { next } = page
+        page = await repositoryPage(
+          repository,
+          {
+            defaultBranch: false,
+            branches: [],
+            pullRequests: next.pullRequests !== undefined,
+            issues: next.issues !== undefined,
+            since: parts.since,
+          },
+          next,
+          signal,
+        )
+        read.pullRequests.push(...page.read.pullRequests)
+        read.issues.push(...page.read.issues)
+        read.remaining = page.read.remaining
       }
-      const read = repositoryReadOf(answer, parts)
-      if (read === null) throw new GithubError("failed")
       return read
     },
 

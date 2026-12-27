@@ -30,7 +30,10 @@ const PULL_REQUESTS = "pull_requests"
 const branchPlace = (branch: string) => `branch:${branch}`
 
 /** The parts of a repository that its triggers need, and no other one. */
-export function partsOf({ events, checks }: GitHubTriggers): RepositoryParts {
+export function partsOf(
+  { events, checks }: GitHubTriggers,
+  since: number,
+): RepositoryParts {
   const labels = events.includes("label.added")
   return {
     defaultBranch: checks?.defaultBranch ?? false,
@@ -40,6 +43,7 @@ export function partsOf({ events, checks }: GitHubTriggers): RepositoryParts {
       events.includes("pull_request.opened") ||
       (checks?.pullRequests ?? false),
     issues: labels || events.includes("issue.opened"),
+    since,
   }
 }
 
@@ -204,12 +208,18 @@ export type RepositoryEvents = {
   state: GitHubRepositoryState
   events: GitHubEvent[]
   pullRequests: PullRequestTimes
+  /** The newest change of it, in ms: the `since` of the next read. */
+  newest: number
+  /** More changed than one read gives, so events are lost. */
+  cut: boolean
   /** The points that the sign-in has left, when GitHub gave them. */
   remaining: number | null
 }
 
 /**
- * Reads one repository. A repository that the sign-in cannot read is a
+ * Reads one repository. `since` is the newest change of the read before.
+ *
+ * A repository that the sign-in cannot read is a
  * state, `no_access`. It throws a `GithubError` for each other failure.
  *
  * Give the events to `unseen` of the store only with the state `ok` or
@@ -219,24 +229,30 @@ export async function readEvents(
   client: Pick<GithubClient, "repository">,
   wanted: GitHubTriggers,
   readAt: number,
+  since: number,
   signal?: AbortSignal,
 ): Promise<RepositoryEvents> {
   const name = parseRepository(wanted.repository)
   if (name === null) throw new GithubError("failed")
   let read: RepositoryRead
   try {
-    read = await client.repository(name, partsOf(wanted), signal)
+    read = await client.repository(name, partsOf(wanted, since), signal)
   } catch (error) {
     if (error instanceof GithubError && error.kind === "not_found") {
       return {
         state: "no_access",
         events: [],
         pullRequests: new Map(),
+        newest: since,
+        cut: false,
         remaining: null,
       }
     }
     throw error
   }
+  const items = [...read.pullRequests, ...read.issues].map(
+    ({ updatedAt }) => updatedAt,
+  )
   return {
     state: read.morePullRequests ? "partial" : "ok",
     events: eventsOf(wanted, read, readAt),
@@ -246,6 +262,8 @@ export async function readEvents(
         Math.max(createdAt, commit?.committedAt ?? createdAt),
       ]),
     ),
+    newest: items.length === 0 ? since : Math.max(...items),
+    cut: read.cut,
     remaining: read.remaining,
   }
 }

@@ -113,6 +113,9 @@ function issues(items: { number: number; labeledAt: number[] }[]) {
             title: `Issue ${number}`,
             url: `https://github.com/${REPOSITORY}/issues/${number}`,
             createdAt: "2026-12-01T08:00:00Z",
+            updatedAt: new Date(
+              Math.max(Date.parse("2026-12-01T08:00:00Z"), ...labeledAt),
+            ).toISOString(),
             author: { login: "octocat" },
             authorAssociation: "OWNER",
             timelineItems: {
@@ -146,6 +149,7 @@ const empty: RepositoryRead = {
   pullRequests: [],
   morePullRequests: false,
   issues: [],
+  cut: false,
   remaining: 4_000,
 }
 
@@ -266,4 +270,22 @@ test("a pull request from after the save is lost when the Mac slept until the fi
   expect(reports.flatMap(({ events }) => events.map(({ key }) => key))).toEqual(
     [keyOf(2, opened)],
   )
+})
+
+test("a label on 45 issues in one go starts for the last 20 only", async () => {
+  const all = Array.from({ length: 45 }, (_, at) => at + 1)
+  issues(all.map((number) => ({ number, labeledAt: [] })))
+  start()
+  triggers.set([labels])
+  await loop.tick()
+  issues(all.map((number) => ({ number, labeledAt: [START + 1_000] })))
+  await pass(MINUTE)
+  const keys = reports.flatMap(({ events }) => events.map(({ key }) => key))
+  expect(keys.toSorted()).toEqual(
+    all.map((number) => keyOf(number, START + 1_000)).toSorted(),
+  )
+  // The next read of what it knows is one call again.
+  const calls = gh.calls().length
+  await pass(MINUTE)
+  expect(gh.calls()).toHaveLength(calls + 1)
 })

@@ -22,13 +22,8 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 
 import { GithubError, type GithubClient } from "../github/client"
-import {
-  foundOf,
-  readEvents,
-  watchesOf,
-  type PullRequestTimes,
-  type RepositoryEvents,
-} from "./events"
+import { FIRST_READ_BACK_MS } from "../store/events"
+import { foundOf, readEvents, watchesOf, type RepositoryEvents } from "./events"
 
 import type { GitHubReportApi } from "../hub/automations"
 import type { EventRows } from "../store/events"
@@ -84,8 +79,8 @@ type Watched = {
   readAt: number | null
   /** The reads in a row that gave nothing of it. */
   failures: number
-  /** The pull requests of its last read. Null: no read yet. */
-  pullRequests: PullRequestTimes | null
+  /** Its last good read. Null: no read yet. */
+  last: Pick<RepositoryEvents, "pullRequests" | "newest"> | null
   /** What the hub took last. Null: the next read sends a report. */
   told: { state: GitHubRepositoryState; at: number } | null
 }
@@ -218,7 +213,13 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
     one.readAt = readAt
     let found: RepositoryEvents
     try {
-      found = await readEvents(github, one.wanted, readAt, calls.signal)
+      found = await readEvents(
+        github,
+        one.wanted,
+        readAt,
+        one.last?.newest ?? readAt - FIRST_READ_BACK_MS,
+        calls.signal,
+      )
     } catch (error) {
       if (!stopped) failed(one, error)
       return
@@ -233,15 +234,20 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
       if (one.failures > 0) log(`The events of ${repository} are read again.`)
       one.failures = 0
     }
+    if (found.cut) {
+      log(
+        `Too much changed in ${repository} since the last read, so some events are lost.`,
+      )
+    }
     let events: GitHubEvent[] = []
     if (found.state !== "no_access") {
       const fresh = store.unseen(
         repository,
         watchesOf(one.wanted),
-        foundOf(one.wanted, found, one.pullRequests),
+        foundOf(one.wanted, found, one.last?.pullRequests ?? null),
         readAt,
       )
-      one.pullRequests = found.pullRequests
+      one.last = { pullRequests: found.pullRequests, newest: found.newest }
       events = found.events.filter(({ key }) => fresh.has(key))
       store.prune(
         repository,
@@ -347,7 +353,7 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
         wanted: entry,
         readAt: null,
         failures: 0,
-        pullRequests: null,
+        last: null,
         told: null,
       })
     }
