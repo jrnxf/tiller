@@ -6,6 +6,7 @@
 // place. The phone has a push stack: each screen above this one has a back
 // button (`thread-phone.tsx`, `page.tsx`).
 import {
+  isQuiet,
   phoneCardActions,
   phoneCardKind,
   phoneGroupsOf,
@@ -41,6 +42,7 @@ import * as React from "react"
 import { useUsage } from "@/api/queries"
 import { planWindow, resetLabel, wholePercent } from "@/api/usage-view"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
+import { AutomationMark } from "@/components/automation-mark"
 import { OwnerButtons, useRowCommands } from "@/components/full-list"
 import { screens } from "@/components/nav"
 import { SidebarSheetContext } from "@/components/page"
@@ -199,6 +201,7 @@ function NeedCard({
         data-slot="phone-card-title"
         className="line-clamp-2 text-base/5 font-medium outline-none focus-visible:underline"
       >
+        <AutomationMark thread={thread} phone />
         {text}
       </Link>
       <div className="mt-1.5 flex flex-col items-start gap-1.5 [&_[data-slot=owner-actions]]:flex-wrap [&_[data-slot=owner-actions]>button]:h-8 [&_[data-slot=owner-actions]>button]:px-3 [&_[data-slot=owner-actions]>button]:text-sm">
@@ -334,9 +337,14 @@ function PhoneRow({
       <span
         className={cn(
           "truncate text-base/5.5",
-          soft ? "text-soft-foreground" : "text-foreground",
+          isQuiet(summary)
+            ? "text-muted-foreground"
+            : soft
+              ? "text-soft-foreground"
+              : "text-foreground",
         )}
       >
+        <AutomationMark thread={thread} phone />
         {titleOf(summary)}
       </span>
       <WorkOwnerLine thread={thread} snapshot={snapshot} now={now} />

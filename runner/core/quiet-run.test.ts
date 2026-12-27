@@ -74,6 +74,12 @@ function setUp() {
   const thread = crypto.randomUUID()
   let made = false
 
+  async function turnOf(command: Command) {
+    expect((await runner.command(command)).state).toBe("accepted")
+    await waitFor(() => runner.caller(thread) !== null, "the turn runs")
+    await driver?.held()
+  }
+
   return {
     /** Starts a turn of the automation, or of the owner with null. */
     async start(from: AutomationFrom | null) {
@@ -96,10 +102,19 @@ function setUp() {
             message,
           }
       made = true
-      expect((await runner.command(command)).state).toBe("accepted")
-      await waitFor(() => runner.caller(thread) !== null, "the turn runs")
-      await driver?.held()
+      await turnOf(command)
     },
+    /** The owner starts the last message again. */
+    retry: () =>
+      turnOf({ id: crypto.randomUUID(), thread, type: "turn.retry" }),
+    summary: () => runner.thread(thread),
+    archive: (archived: boolean) =>
+      runner.command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "thread.update",
+        archived,
+      }),
     /** The URL of the server of the automation tools, when the turn has it. */
     tools: () => access?.urls.run,
     /** The agent says that it has nothing to report. */
@@ -170,4 +185,59 @@ test("a thread of the owner gets the quiet tool", async () => {
   await s.finish()
   await s.start(null)
   expect(s.tools()).toBeUndefined()
+})
+
+// Bug: the owner retries a quiet run and never hears that it is done.
+test("a retry of the owner stays quiet", async () => {
+  const s = setUp()
+  await s.start(automation)
+  await s.quiet("No deploy since the last run.")
+  await s.finish()
+  await s.retry()
+  // The turn has no tool that ends it with no word to the owner.
+  expect(s.tools()).toEndWith("?tools=note")
+  const summary = await s.finish()
+  expect(unread(summary)).toBe(true)
+  expect(summary.lastResult?.quiet).toBeUndefined()
+})
+
+// Bug: a watch that runs each hour sits at the top of the list all day, with
+// nothing to say.
+test("a quiet run moves its thread to the top of the list", async () => {
+  const s = setUp()
+  await s.start(automation)
+  const { lastAt } = await s.finish()
+
+  await s.start(automation)
+  expect(s.summary()?.lastAt).toBe(lastAt)
+  await s.quiet("Nothing new.")
+  expect((await s.finish()).lastAt).toBe(lastAt)
+
+  // The automation takes its thread out of the archive before a run.
+  // Two devices can both archive it.
+  await s.archive(true)
+  await s.archive(true)
+  await s.archive(false)
+  expect(s.summary()?.lastAt).toBe(lastAt)
+
+  // The end of a run with news moves it.
+  await s.start(automation)
+  const loud = await s.finish()
+  expect(loud.lastAt).toBe(loud.lastResult?.at ?? null)
+})
+
+test("a thread of an automation looks like a thread of the owner", async () => {
+  const { automation: id, name } = automation
+  const s = setUp()
+  await s.start(automation)
+  await s.finish()
+  await s.start(null)
+  expect((await s.finish()).startedBy).toEqual({ id, name })
+
+  // The owner started this one, and the automation went on with it.
+  const own = setUp()
+  await own.start(null)
+  await own.finish()
+  await own.start(automation)
+  expect((await own.finish()).startedBy).toBeUndefined()
 })

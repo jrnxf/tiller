@@ -29,6 +29,7 @@ import { restrictToVerticalAxis } from "@dnd-kit/modifiers"
 import { getEventCoordinates } from "@dnd-kit/utilities"
 import {
   foldedAncestor,
+  isQuiet,
   modelLabel,
   capOrder,
   moveGroup,
@@ -66,6 +67,7 @@ import { flushSync } from "react-dom"
 
 import { useReportShown, useThreadListSnapshot } from "@/app/thread-list"
 import { AgentMark } from "@/components/agent-mark"
+import { AutomationMark } from "@/components/automation-mark"
 import {
   BandLead,
   bandsOpenMs,
@@ -486,10 +488,12 @@ const ThinRow = React.memo(function ThinRow({
               <KidsCount kids={kids} />
             </span>
           )}
+          <AutomationMark thread={thread} />
           <span
             data-slot="row-title"
             className={cn(
-              "truncate text-sm text-foreground",
+              "truncate text-sm",
+              isQuiet(summary) ? "text-muted-foreground" : "text-foreground",
               selected && "font-medium",
             )}
           >
