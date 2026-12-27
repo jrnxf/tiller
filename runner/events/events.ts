@@ -8,6 +8,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 
 import { GithubError } from "../github/client"
+import { DEFAULT_PLACE } from "../store/events"
 
 import type {
   GitHubEvent,
@@ -25,7 +26,10 @@ import type {
 } from "../github/client"
 import type { EventWatch, FoundEvent } from "../store/events"
 
-const DEFAULT_BRANCH = "default"
+// With its name, so a new default branch gets a first read of its own. It is
+// often the old one with a new name, and red at the same commit.
+const defaultPlace = (branch: string | null) =>
+  branch === null ? DEFAULT_PLACE : `${DEFAULT_PLACE}:${branch}`
 const PULL_REQUESTS = "pull_requests"
 const branchPlace = (branch: string) => `branch:${branch}`
 
@@ -47,27 +51,37 @@ export function partsOf(
   }
 }
 
-/** Each watch of a repository, as the store keeps it. */
-export function watchesOf({ events, checks }: GitHubTriggers): EventWatch[] {
+/**
+ * Each watch of a repository, as the store keeps it. `defaultBranch` is the
+ * one that a read gave. Null when it is not known.
+ */
+export function watchesOf(
+  { events, checks }: GitHubTriggers,
+  defaultBranch: string | null,
+): EventWatch[] {
   return events.flatMap((event): EventWatch[] => {
     if (event !== "check.failed") return [{ event, place: "" }]
     return [
-      ...(checks?.defaultBranch ? [DEFAULT_BRANCH] : []),
+      ...(checks?.defaultBranch ? [defaultPlace(defaultBranch)] : []),
       ...(checks?.branches ?? []).map(branchPlace),
       ...(checks?.pullRequests ? [PULL_REQUESTS] : []),
     ].map((place) => ({ event, place }))
   })
 }
 
-/** The watches of `wanted` that find this event. */
-function watchesFor(event: GitHubEvent, wanted: GitHubTriggers): EventWatch[] {
-  return watchesOf(wanted).filter((watch) => {
+/** The watches that find this event. */
+function watchesFor(
+  event: GitHubEvent,
+  watches: readonly EventWatch[],
+): EventWatch[] {
+  return watches.filter((watch) => {
     if (watch.event !== event.event) return false
     if (event.event !== "check.failed") return true
     if (event.branch === undefined) return watch.place === PULL_REQUESTS
     return (
       watch.place === branchPlace(event.branch) ||
-      (event.defaultBranch === true && watch.place === DEFAULT_BRANCH)
+      (event.defaultBranch === true &&
+        watch.place === defaultPlace(event.branch))
     )
   })
 }
@@ -185,7 +199,7 @@ export type PullRequestTimes = ReadonlyMap<number, number>
  * requests than one read holds can bring one in.
  */
 export function foundOf(
-  wanted: GitHubTriggers,
+  all: readonly EventWatch[],
   read: Pick<RepositoryEvents, "events" | "state" | "pullRequests">,
   before: PullRequestTimes | null,
 ): FoundEvent[] {
@@ -193,7 +207,7 @@ export function foundOf(
     before === null ? read.state === "partial" : !before.has(number)
   return read.events.map((event) => {
     const { key, number } = event
-    const watches = watchesFor(event, wanted)
+    const watches = watchesFor(event, all)
     if (event.event !== "check.failed") return { key, at: event.at, watches }
     const at =
       number !== undefined && isBack(number)
@@ -207,6 +221,7 @@ export function foundOf(
 export type RepositoryEvents = {
   state: GitHubRepositoryState
   events: GitHubEvent[]
+  defaultBranch: string | null
   pullRequests: PullRequestTimes
   /** The newest change of it, in ms: the `since` of the next read. */
   newest: number
@@ -242,6 +257,7 @@ export async function readEvents(
       return {
         state: "no_access",
         events: [],
+        defaultBranch: null,
         pullRequests: new Map(),
         newest: since,
         cut: false,
@@ -256,6 +272,7 @@ export async function readEvents(
   return {
     state: read.morePullRequests ? "partial" : "ok",
     events: eventsOf(wanted, read, readAt),
+    defaultBranch: read.defaultBranch,
     pullRequests: new Map(
       read.pullRequests.map(({ number, createdAt, commit }) => [
         number,

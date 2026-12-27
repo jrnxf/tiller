@@ -14,6 +14,9 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
  */
 export type EventWatch = { event: string; place: string }
 
+/** The place of the default branch. `:` and its name follow, when known. */
+export const DEFAULT_PLACE = "default"
+
 /** An event of a read, with each watch that finds it. */
 export type FoundEvent = {
   key: string
@@ -71,6 +74,13 @@ export type EventRows = {
 export const KEEP_KEYS_MS = 90 * 24 * 60 * 60_000
 
 const nameOf = ({ event, place }: EventWatch) => `${event}\n${place}`
+
+/** The name of a watch, less the name of the default branch. */
+const wantedName = ({ event, place }: EventWatch) =>
+  nameOf({
+    event,
+    place: place.startsWith(`${DEFAULT_PLACE}:`) ? DEFAULT_PLACE : place,
+  })
 
 export function eventRows(
   orm: BunSQLiteDatabase,
@@ -167,13 +177,13 @@ export function eventRows(
       const names = new Map(
         [...wanted].map(([repository, watches]) => [
           repository,
-          new Set(watches.map(nameOf)),
+          new Set(watches.map(wantedName)),
         ]),
       )
       orm.transaction(
         (tx) => {
           for (const row of run(() => tx.select().from(eventWatches).all())) {
-            if (names.get(row.repository)?.has(nameOf(row))) continue
+            if (names.get(row.repository)?.has(wantedName(row))) continue
             run(() =>
               tx
                 .delete(eventWatches)

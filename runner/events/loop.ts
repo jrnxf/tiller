@@ -241,10 +241,11 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
     }
     let events: GitHubEvent[] = []
     if (found.state !== "no_access") {
+      const watches = watchesOf(one.wanted, found.defaultBranch)
       const fresh = store.unseen(
         repository,
-        watchesOf(one.wanted),
-        foundOf(one.wanted, found, one.last?.pullRequests ?? null),
+        watches,
+        foundOf(watches, found, one.last?.pullRequests ?? null),
         readAt,
       )
       one.last = { pullRequests: found.pullRequests, newest: found.newest }
@@ -362,7 +363,9 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
       tried = null
     }
     try {
-      store.keep(new Map(list.map((one) => [one.repository, watchesOf(one)])))
+      store.keep(
+        new Map(list.map((one) => [one.repository, watchesOf(one, null)])),
+      )
     } catch (error) {
       log(
         `The old watches of the GitHub events stay: ${error instanceof Error ? error.name : "unknown"}.`,

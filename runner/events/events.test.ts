@@ -111,10 +111,11 @@ const read = (wanted: GitHubTriggers, minute: number) =>
 /** One read, and the keys that the service must get. */
 async function unseen(wanted: GitHubTriggers, minute: number) {
   const found = await read(wanted, minute)
+  const watches = watchesOf(wanted, found.defaultBranch)
   const fresh = store.events.unseen(
     REPOSITORY,
-    watchesOf(wanted),
-    foundOf(wanted, found, before),
+    watches,
+    foundOf(watches, found, before),
     START + minute * MINUTE,
   )
   before = found.pullRequests
