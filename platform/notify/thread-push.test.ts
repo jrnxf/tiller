@@ -17,6 +17,7 @@ import { join } from "node:path"
 
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
+import { setThreadEndPush } from "../db/push"
 import { startServer, type HttpServer } from "../http/server"
 import {
   connectFakeRunner,
@@ -305,7 +306,9 @@ test("the push texts of a runner thread", () => {
       stopSeq: more.seq ?? entries.length + 1,
       entries,
       now,
-      threadEnd: false,
+      seenSeq: 0,
+      threadEndSince: null,
+      childRuns: false,
       ...more,
     }
   }
@@ -330,6 +333,22 @@ test("the push texts of a runner thread", () => {
     state: "pending",
   }
   const waiting = { state: "waiting", needsYou: true } as const
+  const good = {
+    turn: "t1",
+    status: "success",
+    subtype: "success",
+    at: now - HOUR,
+  } as const
+  const task = { id: "b1", description: "bun dev", startedAt: now - HOUR }
+  const ended = (
+    summary: Partial<ThreadSummary> = {},
+    threadEndSince: number | null = now - 2 * HOUR,
+  ) =>
+    base(
+      [result("success")],
+      { lastResult: good, ...summary },
+      { threadEndSince },
+    )
   const cases: [string, ThreadPushInput, ThreadPush | null][] = [
     [
       "an approval: the tool name only",
@@ -681,29 +700,62 @@ test("the push texts of a runner thread", () => {
       }),
       { key: "entry:log-1:2", title: "New thread", body: "Failed" },
     ],
-    ["a done turn with the switch off", base([result("success")], {}), null],
+    ["a done turn with the switch off", ended({}, null), null],
     [
       "a done turn with the switch on",
-      base([result("success")], {}, { threadEnd: true }),
+      ended(),
       { key: "entry:log-1:2", title: "Fix the login", body: "Done" },
     ],
-    // Bug: a watch that runs each hour and finds nothing buzzes the phone.
+    // Bug: the owner turns the switch on, then renames an old thread, and the
+    // phone says that it is done.
     [
-      "a quiet run sends a Done push",
-      base(
-        [result("success")],
-        {
-          lastResult: {
-            turn: "t1",
-            status: "success",
-            subtype: "success",
-            at: now,
-            quiet: true,
-          },
-        },
-        { threadEnd: true },
-      ),
+      "a turn that ended before the switch was on",
+      ended({}, now - HOUR / 2),
       null,
+    ],
+    // Bug: a watch that runs each hour and finds nothing buzzes the phone.
+    ["a quiet run", ended({ lastResult: { ...good, quiet: true } }), null],
+    // Bug: one task with five children buzzes the phone six times.
+    ["a child thread", ended({ parent: crypto.randomUUID() }), null],
+    // Bug: the subagent ends, the agent wakes a moment later, and the phone
+    // buzzes for the old end and again for the new one.
+    [
+      "a subagent still runs in the background",
+      ended({ tasks: [{ ...task, kind: "agent" }] }),
+      {
+        key: "entry:log-1:2",
+        title: "Fix the login",
+        body: "Done",
+        silent: true,
+      },
+    ],
+    // Bug: a dev server in the background holds back each "Done".
+    [
+      "a shell still runs in the background",
+      ended({ tasks: [{ ...task, kind: "shell" }] }),
+      { key: "entry:log-1:2", title: "Fix the login", body: "Done" },
+    ],
+    // Bug: the owner stops a turn that had its result, and gets "Done".
+    [
+      "a stopped turn",
+      ended({ lastResult: { ...good, cancelled: true } }),
+      null,
+    ],
+    // Bug: a new turn stops with no result, and the old one says "Done".
+    ["a new turn with no result", ended({ lastResult: null }), null],
+    // Bug: a Mac that was away connects, and the phone buzzes for each
+    // thread that the owner read on it.
+    ["an end that the owner saw", { ...ended(), seenSeq: 2 }, null],
+    // Bug: a thread leaves the archive, and its old end buzzes the phone.
+    [
+      "an archived thread",
+      ended({ archived: true }),
+      {
+        key: "entry:log-1:2",
+        title: "Fix the login",
+        body: "Done",
+        silent: true,
+      },
     ],
     [
       "a copy behind its summary",
@@ -950,6 +1002,80 @@ test("a log that copies for the first time pushes each old approval", async () =
     ])
     runner.close()
   } finally {
+    await watch.stop()
+  }
+})
+
+/** The runner ends a good turn of `thread` and sends its summary. */
+function endTurn(runner: FakeLineRunner, thread: FakeThread): void {
+  const at = Date.now()
+  thread.summary.lastResult = {
+    turn: "turn-2",
+    status: "success",
+    subtype: "success",
+    at,
+  }
+  append(runner, thread, [result("success")], {
+    state: "idle",
+    needsYou: false,
+  })
+}
+
+// Bugs: a change of the switch needs a restart, or the ends from while it was
+// off go out when it turns on. A parent says "Done" while its child works.
+test("the switch sends Done from the next end on", async () => {
+  const fake = fakeChannel()
+  const idle = { state: "idle", needsYou: false } as const
+  const parent = threadOf("mac-done", "Parent", [], idle)
+  const child = threadOf("mac-done", "Child", [], {
+    state: "running",
+    needsYou: false,
+  })
+  const other = threadOf("mac-done", "Other", [], idle)
+  child.summary.parent = parent.summary.id
+  child.summary.turn = "turn-1"
+  const watch = startThreadPush({
+    db,
+    line,
+    channel: fake.channel,
+    log: () => {},
+  })
+  try {
+    const runner = await connect("mac-done", [parent, child, other])
+    const copied = (thread: FakeThread) =>
+      runner.next(
+        "ack",
+        (a) =>
+          a.thread === thread.summary.id && a.seq === thread.log.entries.length,
+      )
+    // The switch is off.
+    endTurn(runner, other)
+    await copied(other)
+    await Bun.sleep(5)
+    await setThreadEndPush(db, true, new Date())
+    // The old end comes again, with a rename.
+    append(runner, other, [{ type: "thread.update", title: "Other" }], idle)
+    await copied(other)
+    // The parent waits for its child, and the child tells only its parent.
+    endTurn(runner, parent)
+    await claimed(parent, parent.log.entries.length)
+    delete child.summary.turn
+    endTurn(runner, child)
+    await copied(child)
+    endTurn(runner, parent)
+    await fake.waitFor((n) => n.title === "Parent")
+    endTurn(runner, other)
+    await fake.waitFor((n) => n.title === "Other")
+    expect(fake.sent.map(pushOf)).toEqual(["Parent: Done", "Other: Done"])
+    const keys = await db.query(
+      "SELECT key FROM thread_push_claims WHERE thread_id = $1",
+      [parent.summary.id],
+    )
+    // The hub claimed the first end too, so it never goes.
+    expect(keys).toHaveLength(2)
+    runner.close()
+  } finally {
+    await setThreadEndPush(db, false, new Date())
     await watch.stop()
   }
 })

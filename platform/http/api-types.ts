@@ -1682,6 +1682,11 @@ export type PushUnsubscribeResponse = { removed: boolean }
 // push reaches nobody, so the console warns.
 export type PushDevicesResponse = { count: number }
 
+// GET and PUT /api/push/settings: what the hub pushes to each device.
+// `threadEnd` is "Push when a thread ends", off by default.
+export type PushSettingsRequest = { threadEnd: boolean }
+export type PushSettingsResponse = { threadEnd: boolean }
+
 // POST /api/push/watching: the run that a page has visible and focused, or
 // null when it has none, with the push endpoint of its device. A page reports
 // again while it keeps the run in view. That device gets no push about the

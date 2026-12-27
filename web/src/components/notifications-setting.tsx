@@ -4,7 +4,7 @@ import * as React from "react"
 
 import { api } from "@/api/client"
 import { refresh } from "@/api/refresh"
-import { SettingRow } from "@/components/settings-row"
+import { SettingRow, SwitchSkeleton } from "@/components/settings-row"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { recall, remember } from "@/lib/remember"
@@ -13,6 +13,8 @@ import { readsHost } from "@/lib/shell"
 import type {
   PushDevicesResponse,
   PushKeyResponse,
+  PushSettingsRequest,
+  PushSettingsResponse,
   PushSubscribeResponse,
   PushUnsubscribeResponse,
 } from "@platform/http/api-types"
@@ -142,10 +144,98 @@ function failed(title: string) {
 const NOTIFICATIONS_LINE = "settings-notifications-line"
 type Line = { blocked: string | null; warning: boolean; error: boolean }
 
+const PUSH_OFF = "Push is off on this service."
+
 const title = "Push notifications"
 const what = "An alert on this device when a run waits for you."
 const noDeviceText =
   "No device gets alerts. Turn them on here or on your phone."
+
+function NoDevice(props: { role?: "status" | undefined }) {
+  return (
+    <span
+      data-slot="notifications-no-device"
+      className="flex items-start gap-1.5 text-attn"
+      {...props}
+    >
+      <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+      {noDeviceText}
+    </span>
+  )
+}
+
+const settingsKey = ["push", "settings"] as const
+const threadEndTitle = "Push when a thread ends"
+
+/**
+ * "Push when a thread ends" (hub copy spec 5.11): one switch for each device
+ * that takes a push, kept on the hub. `off`: the service sends no push.
+ * `noDevice`: no device takes one now.
+ */
+function ThreadEndSetting({
+  off,
+  noDevice,
+}: {
+  off: boolean
+  noDevice: boolean
+}) {
+  const client = useQueryClient()
+  const { data, isError } = useQuery({
+    queryKey: settingsKey,
+    queryFn: ({ signal }) =>
+      api.get<PushSettingsResponse>("/api/push/settings", signal),
+  })
+  const save = useMutation({
+    // One after the other, so the last pick of the owner is the last write.
+    scope: { id: settingsKey.join("/") },
+    mutationFn: (body: PushSettingsRequest) =>
+      api.put<PushSettingsResponse>("/api/push/settings", body),
+    onSuccess: async (settings) => {
+      // A read that left before the write must not land after it.
+      await client.cancelQueries({ queryKey: settingsKey })
+      client.setQueryData(settingsKey, settings)
+    },
+    onError: () => {
+      failed("The setting did not change")
+      // The hub can hold the change when only its answer was lost.
+      void refresh(client, settingsKey)
+    },
+  })
+  const lost = isError && data === undefined
+  const on = save.isPending ? save.variables.threadEnd : data?.threadEnd
+  return (
+    <SettingRow
+      data-setting="push-thread-end"
+      title={threadEndTitle}
+      description={
+        off ? (
+          PUSH_OFF
+        ) : lost ? (
+          <span role="alert" className="text-destructive">
+            The setting did not load. Reload the page to try again.
+          </span>
+        ) : (
+          <>
+            Says “Done” when an agent finishes. Not for child threads, quiet
+            runs or a thread that you have open.
+            {noDevice && <NoDevice />}
+          </>
+        )
+      }
+    >
+      {!off && !lost && on === undefined ? (
+        <SwitchSkeleton />
+      ) : (
+        <Switch
+          aria-label={threadEndTitle}
+          checked={!off && on === true}
+          disabled={off || lost}
+          onCheckedChange={(threadEnd) => save.mutate({ threadEnd })}
+        />
+      )}
+    </SettingRow>
+  )
+}
 
 /**
  * The switch for the notifications of spec 5.12, a row of the settings page.
@@ -228,7 +318,7 @@ export function NotificationsSetting() {
   // Why the switch cannot act, if it cannot.
   const blocked =
     publicKey === null
-      ? "Push is off on this service."
+      ? PUSH_OFF
       : !supported
         ? "This browser cannot take them. On an iPhone, add the app to the Home Screen first."
         : denied
@@ -266,59 +356,58 @@ export function NotificationsSetting() {
       error,
     } satisfies Line)
   }, [settled, blocked, noDeviceNow, error, key.isError, devices.isError])
-  const noDevice = shown.warning
-  const warning = noDevice ? (
-    <span
-      role={settled ? "status" : undefined}
-      data-slot="notifications-no-device"
-      className="flex items-start gap-1.5 text-attn"
-    >
-      <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-      {noDeviceText}
-    </span>
+  const warning = shown.warning ? (
+    <NoDevice role={settled ? "status" : undefined} />
   ) : null
 
   // A failed read is "off": the owner can turn it on, which tries again.
   const on = subscription.data?.kind === "ready" && subscription.data.on
   return (
-    <SettingRow
-      data-slot="notifications-setting"
-      title={title}
-      description={
-        shown.blocked !== null ? (
-          // Why this browser cannot act, and the warning under it: the
-          // phone may still be the device that should take the alerts.
-          <>
-            {shown.blocked}
-            {warning}
-          </>
-        ) : shown.error ? (
-          <span
-            role={settled ? "alert" : undefined}
-            className="text-destructive"
-          >
-            The service did not take the subscription. Turn them on to try
-            again.
-          </span>
-        ) : (
-          // The warning takes the place of the line of what the switch
-          // does, so the row keeps its height when the count comes.
-          (warning ?? what)
-        )
-      }
-    >
-      <Switch
-        aria-label={title}
-        checked={blocked === null && on}
-        disabled={
-          loading || blocked !== null || turnOn.isPending || turnOff.isPending
+    <>
+      <SettingRow
+        data-slot="notifications-setting"
+        title={title}
+        description={
+          shown.blocked !== null ? (
+            // Why this browser cannot act, and the warning under it: the
+            // phone may still be the device that should take the alerts.
+            <>
+              {shown.blocked}
+              {warning}
+            </>
+          ) : shown.error ? (
+            <span
+              role={settled ? "alert" : undefined}
+              className="text-destructive"
+            >
+              The service did not take the subscription. Turn them on to try
+              again.
+            </span>
+          ) : (
+            // The warning takes the place of the line of what the switch
+            // does, so the row keeps its height when the count comes.
+            (warning ?? what)
+          )
         }
-        onCheckedChange={(next) => {
-          if (publicKey == null) return
-          if (next) turnOn.mutate(publicKey)
-          else turnOff.mutate()
-        }}
+      >
+        <Switch
+          aria-label={title}
+          checked={blocked === null && on}
+          disabled={
+            loading || blocked !== null || turnOn.isPending || turnOff.isPending
+          }
+          onCheckedChange={(next) => {
+            if (publicKey == null) return
+            if (next) turnOn.mutate(publicKey)
+            else turnOff.mutate()
+          }}
+        />
+      </SettingRow>
+      <ThreadEndSetting
+        // A reason of this browser alone does not stop the other devices.
+        off={shown.blocked === PUSH_OFF}
+        noDevice={shown.warning}
       />
-    </SettingRow>
+    </>
   )
 }

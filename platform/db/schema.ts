@@ -145,6 +145,15 @@ export const threadPushClaims = pgTable(
   (table) => [primaryKey({ columns: [table.threadId, table.key] })],
 )
 
+/** The push settings that the owner changed (hub copy spec 5.11). One row. */
+export const pushSettings = pgTable("push_settings", {
+  id: boolean("id").default(true).primaryKey(),
+  threadEndSince: timestamp("thread_end_since", {
+    withTimezone: true,
+    mode: "date",
+  }),
+})
+
 export const missedSlots = pgTable("missed_slots", {
   id: uuid("id").defaultRandom().primaryKey(),
   agentId: text("agent_id").notNull(),

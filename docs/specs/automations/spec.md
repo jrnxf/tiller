@@ -570,7 +570,7 @@ Each test guards a named bug (`docs/testing.md`). The issue file of each task na
 
 Checked against the code and the tests on 2026-12-27. No line was driven on a real Mac and a real phone for this check.
 
-- Lines 1 to 5 hold. For line 5, the "Done" push is off for each thread, so no run that went well sends one yet (hub copy spec 5.11).
+- Lines 1 to 5 hold. For line 5, the "Done" push of a run that went well is off by default, and a quiet run sends none with the switch on (hub copy spec 5.11).
 - Line 6 holds for a rule that came due in the last 12h of the absence, such as an hourly one. A daily rule that came due more than 12h before the runner is back starts no run: the history shows one "Missed" row, and the next due time starts a run as usual (section 5.5).
 - Line 7 does not hold as written. The screens differ from their mocks where the issue files of the receipt card, the page, the detail view and the form say so, with the reason.
 

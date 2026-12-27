@@ -3,7 +3,7 @@
 import { asc, eq, lt, max, sql } from "drizzle-orm"
 
 import { run, type Db, type Orm } from "./pool"
-import { pushSubscriptions, threadPushClaims } from "./schema"
+import { pushSettings, pushSubscriptions, threadPushClaims } from "./schema"
 
 export type PushSubscriptionRecord = {
   endpoint: string
@@ -76,6 +76,42 @@ export async function listPushSubscriptions(
     endpoint: row.endpoint,
     keys: { p256dh: row.p256dh, auth: row.auth },
   }))
+}
+
+/**
+ * When the owner turned on "Push when a thread ends", or null while it is
+ * off, as it is by default.
+ */
+export async function readThreadEndSince(db: Db): Promise<Date | null> {
+  const [row] = await run(
+    db.orm.select({ since: pushSettings.threadEndSince }).from(pushSettings),
+  )
+  return row?.since ?? null
+}
+
+/**
+ * Turns "Push when a thread ends" on from `at`, or off. A switch that is on
+ * already keeps its time, so a second write loses no push.
+ */
+export async function setThreadEndPush(
+  db: Db,
+  on: boolean,
+  at: Date,
+): Promise<void> {
+  const threadEndSince = on ? at : null
+  await run(
+    db.orm
+      .insert(pushSettings)
+      .values({ threadEndSince })
+      .onConflictDoUpdate({
+        target: pushSettings.id,
+        set: {
+          threadEndSince: on
+            ? sql`coalesce(${pushSettings.threadEndSince}, excluded.thread_end_since)`
+            : null,
+        },
+      }),
+  )
 }
 
 /**

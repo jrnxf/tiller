@@ -1,6 +1,6 @@
 # Push for runner threads
 
-Status: built. The "Done" push and three texts of needs-you wait on later issues (see "Not in this issue").
+Status: built. [Issue 23](23-push-when-a-thread-ends.md) adds the "Done" push and its switch. Three texts of needs-you wait on a later issue (see "Not in this issue").
 
 Wave 5. Spec: [the hub copy and the mailbox](../spec.md), section 5.11, decision 6.2 item 7, and "done when" item 6.
 
@@ -13,7 +13,7 @@ Wave 5. Spec: [the hub copy and the mailbox](../spec.md), section 5.11, decision
    | `needsYou` is true with an open approval | Title, then "Wants to <tool name>", or "Wants approval" when the name does not have the shape of a tool name | "Push to the phone" |
    | `needsYou` is true with an open question | Title, then "Asks a question" | "Push to the phone" |
    | The state became `failed` when no open card is newer than the last result: a failed turn, or a host stop (a failed restart check writes one `restart.failed` entry). A provider that is gone sends no push: the summary carries its `reason` | Title, then "Failed" | "Push to the phone" |
-   | A turn ended with `result` and no card waits | Title, then "Done" | "Push when a thread ends": off, see below |
+   | A turn ended with `result` and no card waits | Title, then "Done" | "Push when a thread ends": off by default (issue 23) |
    | A waiting command was refused | Title, then "The Mac refused your message" | "Push to the phone" |
 
    The approval push names the tool only, as the push of host runs does. The input of the tool stays out: it can hold a secret, and a push shows on the lock screen.
@@ -55,6 +55,6 @@ Issues 02, 03 and 05 (the open streams). Sign-in issue 07 (push rows per device)
 
 ## Not in this issue
 
-- The "Done" push. No stored "Push when a thread ends" switch exists yet, so the rule runs with the switch off. The switch is its own later issue, and it stays off by default.
+- The "Done" push and its switch: [issue 23](23-push-when-a-thread-ends.md).
 - "A cut turn waits", "A limit stopped the turn" and "A check failed" (spec 5.11, row 3). They wait on thread-protocol issue 11: the runner sets `needsYou` only for `waiting` and `failed` (`runner/core/core.ts`).
 - The tap opens `/threads/:thread`. The web app shows a hub thread there after hub copy issue 15.
