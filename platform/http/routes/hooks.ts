@@ -1,15 +1,16 @@
 import { RunRejectedError, type Executor } from "../../runs/executor"
 import {
-  receiveDelivery,
-  type ReceiveDeps,
-  type ReceiveOutcome,
-} from "../../triggers/webhook"
+  receiveForAgents,
+  type AgentReceiveDeps,
+} from "../../triggers/webhook-agents"
 import { readRawBody } from "../request"
 import { HttpError, json, type Route } from "../router"
 import { toApiRun } from "./runs"
 
 import type { Db } from "../../db/pool"
+import type { RunRecord } from "../../db/runs"
 import type { Registry } from "../../registry"
+import type { ReceiveOutcome } from "../../triggers/webhook"
 import type { IgnoredDeliveryResponse, RunResponse } from "../api-types"
 
 // A run that the executor rejects as not startable answers like an unknown
@@ -17,7 +18,7 @@ import type { IgnoredDeliveryResponse, RunResponse } from "../api-types"
 // the same delivery can pass later, and only a signed one gets this far.
 const notFound = () => new HttpError(404, "not_found", "Not found.")
 
-function answer(outcome: ReceiveOutcome): Response {
+function answer(outcome: ReceiveOutcome<RunRecord>): Response {
   switch (outcome.kind) {
     case "rejected":
       throw outcome.reason === "unauthorized"
@@ -51,7 +52,7 @@ export function hookRoutes(deps: {
   webhookSecrets: Readonly<Record<string, string>>
   ownerLogin?: string
   /** The ticket loop of the sub_issues event. With none, it is off. */
-  tickets?: ReceiveDeps["tickets"]
+  tickets?: AgentReceiveDeps["tickets"]
   log?: (message: string) => void
 }): Route[] {
   return [
@@ -67,7 +68,7 @@ export function hookRoutes(deps: {
         const body = await readRawBody(request)
         try {
           return answer(
-            await receiveDelivery(deps, {
+            await receiveForAgents(deps, {
               agentId: params.agent ?? "",
               headers: request.headers,
               body,
