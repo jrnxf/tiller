@@ -15,7 +15,6 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { runMigrations } from "graphile-worker"
-import { join } from "node:path"
 
 import { repairAutomationJobs } from "../db/automation-runs"
 import { changeAutomationSettings } from "../db/automation-settings"
@@ -30,7 +29,6 @@ import {
 import { readMailbox } from "../db/mailbox"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
-import { engineRoutes } from "../http/engine-routes"
 import { startServer, type HttpServer } from "../http/server"
 import {
   connectFakeRunner,
@@ -38,14 +36,11 @@ import {
   type FakeThread,
 } from "../hub/fake-runner"
 import { createLineServer, LINE_PATH, type LineServer } from "../hub/line"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import { handleAutomation, handleAutomationAsk } from "../triggers/automation"
 import { takeEvents } from "./door"
 import { handleAutomationEvents } from "./settle"
 import { startRunTracker, type RunTracker } from "./track"
 import { loadConfig } from "@/platform/config"
-import { loadRegistry } from "@/platform/registry"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
@@ -55,7 +50,6 @@ import { signIn } from "@/tests/support/sign-in"
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 let hub: LineServer
 let server: HttpServer
 let tracker: RunTracker
@@ -72,22 +66,12 @@ beforeAll(async () => {
     DATABASE_URL: postgres.url,
     PUBLIC_ORIGIN: "https://tiller.example.com",
   })
-  const registry = await loadRegistry(
-    join(import.meta.dir, "../../tests/fixtures/agents"),
-  )
-  executor = createExecutor({
-    db,
-    registry,
-    runner: createFakeRunner({ recordings: "text" }),
-    liveRunLimit: config.liveRunLimit,
-  })
   hub = createLineServer({ db, log: () => {} })
   server = startServer({
     config,
     deps: {
       db,
       line: hub,
-      engine: engineRoutes({ config, registry, db, executor }),
     },
     port: 0,
   })
@@ -98,7 +82,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await tracker?.stop()
   await server?.stop()
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })

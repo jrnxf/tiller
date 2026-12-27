@@ -43,6 +43,7 @@ export const GOES: readonly string[] = [
   "platform/tickets/",
   "platform/tools/",
   "platform/duration.ts",
+  "platform/engine.ts",
   "platform/registry.ts",
   "platform/remember.ts",
   // Parts of the engine in folders that also hold parts that stay. Only the
