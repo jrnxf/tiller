@@ -227,6 +227,11 @@ export type RepositoryParts = {
   pullRequests: boolean
   /** The open issues that changed last. */
   issues: boolean
+  /**
+   * The newest change that the read before gave, in ms. When each item of a
+   * page changed since then, the next page can hold more of them.
+   */
+  since: number
 }
 
 /** A label event of an issue or a pull request. */
@@ -238,7 +243,11 @@ export type LabelRead = {
 }
 
 /** A head commit, and whether its checks failed. */
-export type HeadRead = { head: string; failed: boolean }
+export type HeadRead = {
+  head: string
+  failed: boolean
+  committedAt: number
+}
 
 /** An open issue, or what an open pull request shares with one. */
 export type OpenItem = {
@@ -246,6 +255,7 @@ export type OpenItem = {
   title: string
   url: string
   createdAt: number
+  updatedAt: number
   /** The login of the author, or null for a deleted account. */
   author: string | null
   /** The author is an owner, a member or a collaborator. */
@@ -273,6 +283,8 @@ export type RepositoryRead = {
   /** More open pull requests follow after the first 50. */
   morePullRequests: boolean
   issues: OpenItem[]
+  /** More changed since `since` than `EVENT_PAGES` hold. */
+  cut: boolean
   /** The points that the sign-in has left, when GitHub gave them. */
   remaining: number | null
 }
@@ -280,8 +292,7 @@ export type RepositoryRead = {
 export type GithubClient = {
   /**
    * The sign-in of `gh` for github.com. `missing`: no `gh` in the `PATH`.
-   * `timeout`: no answer in the time limit. It never throws: another
-   * failure reads as signed out.
+   * `timeout`: no answer, as with no network. It never throws.
    */
   signIn(signal?: AbortSignal): Promise<GithubSignInCheck>
   /** One read of a pull request. It throws a `GithubError`. */
@@ -492,16 +503,27 @@ const EVENT_PULL_REQUESTS = 50
  */
 const EVENT_ISSUES = 20
 
+/**
+ * The most pages of one read, 1 point each: 200 issues and 500 pull
+ * requests. The issues of the busiest repository of spec 2.2 give that many
+ * changes in about three days.
+ */
+const EVENT_PAGES = 10
+
 /** The fields of a head commit in `repositoryQuery`. */
-const EVENT_HEAD = "oid statusCheckRollup { state }"
+const EVENT_HEAD = "oid committedDate statusCheckRollup { state }"
 const EVENT_TARGET = `target { ... on Commit { ${EVENT_HEAD} } }`
 
 // The read of a repository for its events (event triggers spec 5.3). It
 // holds only the parts that are asked for. A branch name is the variable of
-// its alias, never a part of the query text.
+// its alias, never a part of the query text. So is the cursor of a page.
 export function repositoryQuery(parts: RepositoryParts): string {
-  const names = parts.branches.map((_, at) => `, $b${at}: String!`).join("")
-  const item = `number title url createdAt author { login } authorAssociation
+  const names = [
+    ...parts.branches.map((_, at) => `, $b${at}: String!`),
+    ...(parts.pullRequests ? [", $pullRequests: String"] : []),
+    ...(parts.issues ? [", $issues: String"] : []),
+  ].join("")
+  const item = `number title url createdAt updatedAt author { login } authorAssociation
         timelineItems(itemTypes: [LABELED_EVENT], last: 20) {
           nodes { ... on LabeledEvent { createdAt actor { login } label { name } } }
         }`
@@ -514,8 +536,8 @@ export function repositoryQuery(parts: RepositoryParts): string {
     ),
     ...(parts.pullRequests
       ? [
-          `pullRequests(states: OPEN, first: ${EVENT_PULL_REQUESTS}, ${newest}) {
-      pageInfo { hasNextPage }
+          `pullRequests(states: OPEN, first: ${EVENT_PULL_REQUESTS}, after: $pullRequests, ${newest}) {
+      pageInfo { hasNextPage endCursor }
       nodes {
         ${item}
         isDraft isCrossRepository
@@ -526,7 +548,8 @@ export function repositoryQuery(parts: RepositoryParts): string {
       : []),
     ...(parts.issues
       ? [
-          `issues(states: OPEN, first: ${EVENT_ISSUES}, ${newest}) {
+          `issues(states: OPEN, first: ${EVENT_ISSUES}, after: $issues, ${newest}) {
+      pageInfo { hasNextPage endCursor }
       nodes {
         ${item}
       }
@@ -987,16 +1010,24 @@ function loginOf(value: unknown): string | null {
 /** The head of a commit node of `repositoryQuery`, or null with none. */
 function headOf(value: unknown): HeadRead | null {
   const commit = asNode(value)
-  if (typeof commit?.oid !== "string") return null
+  const committedAt = time(commit?.committedDate)
+  if (typeof commit?.oid !== "string" || committedAt === null) return null
   // A commit has no rollup in the first seconds after a push.
   const state = asNode(commit.statusCheckRollup)?.state
-  return { head: commit.oid, failed: state === "FAILURE" || state === "ERROR" }
+  const failed = state === "FAILURE" || state === "ERROR"
+  return { head: commit.oid, failed, committedAt }
 }
 
 function openItemOf(node: Node): OpenItem | null {
   const number = lineOf(node.number)
   const createdAt = time(node.createdAt)
-  if (number === null || createdAt === null || typeof node.url !== "string") {
+  const updatedAt = time(node.updatedAt)
+  if (
+    number === null ||
+    createdAt === null ||
+    updatedAt === null ||
+    typeof node.url !== "string"
+  ) {
     return null
   }
   return {
@@ -1004,6 +1035,7 @@ function openItemOf(node: Node): OpenItem | null {
     title: typeof node.title === "string" ? node.title : "",
     url: node.url,
     createdAt,
+    updatedAt,
     author: loginOf(node.author),
     writer: TRUSTED.has(String(node.authorAssociation)),
     labels: nodesOf(node.timelineItems).flatMap((event): LabelRead[] => {
@@ -1073,19 +1105,41 @@ export function repositoryReadOf(
     issues: nodesOf(repository.issues).flatMap(
       (node) => openItemOf(node) ?? [],
     ),
+    cut: false,
     remaining: lineOf(asNode(data?.rateLimit)?.remaining),
   }
 }
 
-/** The sign-in cannot read the repository of an answer with no data for it. */
-function noAccess(answer: unknown): boolean {
+/**
+ * The cursor of the next page of a list, when that page can hold more of what
+ * changed since `since`: each item of this page did. A time of GitHub is in
+ * whole seconds, so an item at `since` can be a new one.
+ */
+function nextPageOf(
+  answer: unknown,
+  list: "pullRequests" | "issues",
+  items: readonly OpenItem[],
+  since: number,
+): string | null {
+  const repository = asNode(asNode(asNode(answer)?.data)?.repository)
+  const page = asNode(asNode(repository?.[list])?.pageInfo)
+  const goesOn =
+    page?.hasNextPage === true &&
+    items.every(({ updatedAt }) => updatedAt >= since) &&
+    items.some(({ updatedAt }) => updatedAt > since)
+  return goesOn && typeof page.endCursor === "string" ? page.endCursor : null
+}
+
+function errorsOf(answer: unknown): unknown[] {
   const errors = asNode(answer)?.errors
-  return (
-    Array.isArray(errors) &&
-    errors.some((error) =>
-      // FORBIDDEN: an organization that asks for its own approval of `gh`.
-      ["NOT_FOUND", "FORBIDDEN"].includes(String(asNode(error)?.type)),
-    )
+  return Array.isArray(errors) ? errors : []
+}
+
+/** The sign-in cannot read the repository, or a part of it. */
+function noAccess(answer: unknown): boolean {
+  return errorsOf(answer).some((error) =>
+    // FORBIDDEN: an organization that asks for its own approval of `gh`.
+    ["NOT_FOUND", "FORBIDDEN"].includes(String(asNode(error)?.type)),
   )
 }
 
@@ -1098,6 +1152,9 @@ function checkNumber(number: number) {
     throw new GithubError("not_found")
   }
 }
+
+/** The cursor of the page to read, for each list that goes on. */
+type PageCursors = { pullRequests?: string; issues?: string }
 
 /** More for one run of `gh`. */
 type RunMore = {
@@ -1214,6 +1271,52 @@ export function makeGithubClient(
     throw new GithubError(failureOf(done))
   }
 
+  /** One page of a read of a repository, and the cursors of the next one. */
+  async function repositoryPage(
+    repository: RepositoryName,
+    parts: RepositoryParts,
+    after: PageCursors,
+    signal: AbortSignal | undefined,
+  ): Promise<{ read: RepositoryRead; next: PageCursors }> {
+    const answer = await graphqlInput(
+      repositoryQuery(parts),
+      {
+        owner: repository.owner,
+        name: repository.name,
+        ...after,
+        ...Object.fromEntries(
+          parts.branches.map((name, at) => [`b${at}`, `refs/heads/${name}`]),
+        ),
+      },
+      { partial: true, ...(signal === undefined ? {} : { signal }) },
+    )
+    // GitHub can give a part and an error. A first read with a part gone
+    // misses what is there, so a later one would take it as new.
+    if (
+      asNode(asNode(asNode(answer)?.data)?.repository) === null ||
+      errorsOf(answer).length > 0
+    ) {
+      throw noAccess(answer)
+        ? new GithubError(
+            "not_found",
+            `The GitHub sign-in of this Mac cannot read ${formatRepository(repository)}.`,
+          )
+        : new GithubError("failed")
+    }
+    const read = repositoryReadOf(answer, parts)
+    if (read === null) throw new GithubError("failed")
+    const { pullRequests, issues } = read
+    const pulls = nextPageOf(answer, "pullRequests", pullRequests, parts.since)
+    const more = nextPageOf(answer, "issues", issues, parts.since)
+    return {
+      read,
+      next: {
+        ...(pulls === null ? {} : { pullRequests: pulls }),
+        ...(more === null ? {} : { issues: more }),
+      },
+    }
+  }
+
   /** The check runs of the head of a pull request, as `CHECKS_QUERY` gives. */
   async function checkNodes(
     repository: RepositoryName,
@@ -1254,15 +1357,21 @@ export function makeGithubClient(
           "ignore",
           signal === undefined ? {} : { signal },
         )
-        return done.code === 0 ? "signed_in" : "signed_out"
+        if (done.code === 0) return "signed_in"
+        // With no network, the command says that the token is not valid. So
+        // only a refusal of a call proves it. This one costs no point.
+        const probe = await run(
+          ["api", "--hostname", HOST, "--silent", "--", "rate_limit"],
+          "pipe",
+          signal === undefined ? {} : { signal },
+        )
+        if (probe.code === 0) return "signed_in"
+        return failureOf(probe) === "signed_out" ? "signed_out" : "timeout"
       } catch (error) {
         if (error instanceof GithubError && error.kind === "missing") {
           return "missing"
         }
-        if (error instanceof GithubError && error.kind === "timeout") {
-          return "timeout"
-        }
-        return "signed_out"
+        return "timeout"
       }
     },
 
@@ -1296,27 +1405,27 @@ export function makeGithubClient(
       if (!parts.branches.every(isBranchName)) {
         throw new GithubError("failed", "The name of the branch is not valid.")
       }
-      const answer = await graphqlInput(
-        repositoryQuery(parts),
-        {
-          owner: repository.owner,
-          name: repository.name,
-          ...Object.fromEntries(
-            parts.branches.map((name, at) => [`b${at}`, `refs/heads/${name}`]),
-          ),
-        },
-        { partial: true, ...(signal === undefined ? {} : { signal }) },
-      )
-      if (asNode(asNode(asNode(answer)?.data)?.repository) === null) {
-        throw noAccess(answer)
-          ? new GithubError(
-              "not_found",
-              `The GitHub sign-in of this Mac cannot read ${formatRepository(repository)}.`,
-            )
-          : new GithubError("failed")
+      let page = await repositoryPage(repository, parts, {}, signal)
+      const { read } = page
+      for (let pages = 1; Object.keys(page.next).length > 0; pages += 1) {
+        if (pages === EVENT_PAGES) return { ...read, cut: true }
+        const { next } = page
+        page = await repositoryPage(
+          repository,
+          {
+            defaultBranch: false,
+            branches: [],
+            pullRequests: next.pullRequests !== undefined,
+            issues: next.issues !== undefined,
+            since: parts.since,
+          },
+          next,
+          signal,
+        )
+        read.pullRequests.push(...page.read.pullRequests)
+        read.issues.push(...page.read.issues)
+        read.remaining = page.read.remaining
       }
-      const read = repositoryReadOf(answer, parts)
-      if (read === null) throw new GithubError("failed")
       return read
     },
 

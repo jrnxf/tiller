@@ -39,9 +39,11 @@ Each automation reads one repository. What was there before you made the automat
 
 - **It stops while the machine sleeps** or while the runner is off. Nothing starts until it is back, and a push-only reminder does not come either.
 - **It sees the state of now.** A check that failed and passed again during a sleep is never seen. A pull request that opened and merged between two reads is never seen.
-- **It reads only the 20 open issues and the 50 open pull requests that changed last.** In a very busy repository, one past that is not seen until it changes again.
+- **It reads what changed last, in pages of 20 open issues and 50 open pull requests.** It takes a next page only when a whole page changed, up to 200 issues and 500 pull requests. In a very busy repository, or after a long sleep, the events past that are lost.
+- **It can miss a failed check in a large repository.** With more than 50 open pull requests, a check that fails on one outside the 50 that changed last is not seen until that pull request changes.
+- **It does not tell you that a branch does not exist.** An automation on a wrong branch name starts nothing and looks healthy. Only the log of the runner names the branch.
 - **It is late by up to one read:** 60s, or more above 20 repositories. Near the GitHub limit, tiller reads every 5m.
-- **It shares one limit.** GitHub gives your sign-in 5,000 points an hour, for tiller and for each other use of `gh`. One read costs 1 point. The reads for events use at most 1,250 an hour, a quarter of it.
+- **It shares one limit.** GitHub gives your sign-in 5,000 points an hour, for tiller and for each other use of `gh`. One page of a read costs 1 point. tiller sets its pace so that one page for each repository costs at most 1,250 an hour, a quarter of the limit.
 - **It reads only what your `gh` sign-in can read.** You get one push when `gh` is signed out or cannot read a repository.
 - **The time of the last read can be 5m old.** The runner reads more often than it reports, when nothing is new.
 
