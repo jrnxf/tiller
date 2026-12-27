@@ -280,10 +280,11 @@ export type LineServer = {
   /** The `websocket` part of `Bun.serve`. */
   readonly websocket: Bun.WebSocketHandler<Line>
   /**
-   * An app stream of a thread opens on the hub. The first one sends `watch`
-   * with `watched: true` to the runner of the thread. Its deltas and
-   * snapshots then reach `listener`. The hub stores none. The answer closes
-   * the stream: the last one sends `watched: false`.
+   * An app stream of a thread opens on the hub. Each one sends `watch` with
+   * `watched: true` to the runner of the thread, and a later one sends
+   * `watched: false` before it, so the runner sends what is open now to each
+   * stream. Its deltas and snapshots then reach `listener`. The hub stores
+   * none. The answer closes the stream: the last one sends `watched: false`.
    */
   watch(thread: string, listener: (frame: LiveFrame) => void): () => void
   /** True while an app stream of the thread is open on the hub. */
@@ -1246,9 +1247,14 @@ export function createLineServer(options: LineServerOptions): LineServer {
       const listeners = set
       const first = listeners.size === 0
       listeners.add(listener)
-      if (first) {
-        const line = lineOfThread(thread)
-        if (line !== null) send(line, { type: "watch", thread, watched: true })
+      const line = lineOfThread(thread)
+      if (line !== null) {
+        // The runner sends the `snapshot` of an open step only when a watch
+        // starts. So a later stream starts the watch again: without it, a
+        // stream that joins in the middle of a step never gets the words
+        // before it. The snapshot replaces the text of the other streams.
+        if (!first) send(line, { type: "watch", thread, watched: false })
+        send(line, { type: "watch", thread, watched: true })
       }
       return () => {
         if (!listeners.delete(listener) || listeners.size > 0) return

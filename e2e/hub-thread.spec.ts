@@ -22,16 +22,18 @@ let mac: Mac
 const half = "The login form drops the last"
 const whole = `${half} character of the password.`
 
-/** A reply that waits for the test before its text, and in the middle of it. */
-const reply: FakeStep[] = [
-  { kind: "event", event: { type: "step.start", step: 1, kind: "text" } },
-  { kind: "hold" },
+/**
+ * A reply that waits for the test in the middle of its text. Its first words
+ * come right after the start of the step, as those of a real agent.
+ */
+const reply = (step: number): FakeStep[] => [
+  { kind: "event", event: { type: "step.start", step, kind: "text" } },
   {
     kind: "live",
-    delta: { type: "text.delta", step: 1, text: half, stored: false },
+    delta: { type: "text.delta", step, text: half, stored: false },
   },
   { kind: "hold" },
-  ...textStep(1, whole).slice(1),
+  ...textStep(step, whole).slice(1),
 ]
 
 const approval: FakeStep[] = [
@@ -76,7 +78,8 @@ test.beforeAll(async () => {
         ? approval
         : text.includes("plan")
           ? textStep(1, plan)
-          : reply,
+          : // The steps of a thread never repeat a number.
+            reply(text.includes("signup") ? 2 : 1),
   })
 })
 
@@ -104,9 +107,10 @@ const asked = () => mac.driver().requests.map((request) => request.kind)
 // each control crosses them all. No lower test shows a live reply on a page.
 //
 // The bugs: a thread that starts in the browser shows no text while the agent
-// writes it. A reload in the middle of a turn loses the text. A message that
-// waits behind a turn is gone after Stop, or Stop loses the text of the turn.
-// The production build prints an error in the console.
+// writes it, or loses its first words until the step ends. A reload in the
+// middle of a turn loses the text. A message that waits behind a turn is gone
+// after Stop, or Stop loses the text of the turn. The production build prints
+// an error in the console.
 test("a new thread streams, survives a reload, and goes on with the queued message after Stop", async ({
   page,
 }) => {
@@ -119,8 +123,6 @@ test("a new thread streams, survives a reload, and goes on with the queued messa
   await page.getByRole("textbox").fill("Fix the login form")
   await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/\/threads\/[0-9a-f-]{36}$/)
-  await mac.driver().held()
-  mac.driver().release()
   const view = page.locator('[data-slot="thread-view"]')
   const messages = view.locator('[data-slot="thread-message"]')
   await expect(view).toContainText(half)
@@ -140,8 +142,6 @@ test("a new thread streams, survives a reload, and goes on with the queued messa
     "Check the signup form too",
   ])
 
-  await mac.driver().held()
-  mac.driver().release()
   // The text of the stopped turn stays, and the new turn writes its own.
   await expect(view.getByText(half)).toHaveCount(2)
   await mac.driver().held()

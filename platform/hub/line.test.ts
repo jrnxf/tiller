@@ -333,7 +333,9 @@ test("a message over 4 MB keeps the line open", async () => {
 })
 
 // Bug: an app stream of a watched thread gets no deltas, or gets the deltas
-// that another runner sends for that thread (spec 5.6).
+// that another runner sends for that thread (spec 5.6). A second stream that
+// opens in the middle of a step never gets the words before it, because the
+// runner sends its snapshot only at the start of a watch.
 test("a watched thread gets the deltas of another runner", async () => {
   const owner = await signIn(db, { runner: "mac-watched" })
   const other = await signIn(db, { runner: "mac-other" })
@@ -354,7 +356,6 @@ test("a watched thread gets the deltas of another runner", async () => {
   const got: LiveFrame[] = []
   const first = line.watch(id, (frame) => got.push(frame))
   const second = line.watch(id, () => {})
-  await runner.next("watch", (watch) => watch.thread === id && watch.watched)
   const delta = (text: string) => ({
     type: "delta",
     thread: id,
@@ -369,12 +370,15 @@ test("a watched thread gets the deltas of another runner", async () => {
     { type: "text.delta", step: 1, text: "from the owner", stored: false },
   ])
 
+  const watches = () =>
+    runner.received.flatMap((frame) =>
+      frame.type === "watch" ? [frame.watched] : [],
+    )
   first()
-  expect(
-    runner.received.filter((frame) => frame.type === "watch"),
-  ).toHaveLength(1)
   second()
-  await runner.next("watch", (watch) => watch.thread === id && !watch.watched)
+  await runner.next("watch", () => watches().length >= 4)
+  // One watch for each stream, and one end after the last one.
+  expect(watches()).toEqual([true, false, true, false])
   runner.close()
   stranger.close()
 })
