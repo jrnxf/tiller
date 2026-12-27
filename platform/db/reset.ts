@@ -84,7 +84,7 @@ async function resetHistory(db: Db): Promise<void> {
     // The slot and delivery rows stay, so a reset never fires them again.
     // Their foreign keys are ON DELETE RESTRICT, so the links go first. A slot
     // with no run and no matching run can be claimed again after 5 minutes,
-    // so each slot gets the `infinity` time that markSlotMissed uses.
+    // so each slot gets the `infinity` time of a missed slot.
     await run(
       tx
         .update(schema.scheduleSlots)

@@ -1,8 +1,7 @@
 // The trigger of an automation (automations spec 5.2). The service, the
 // runner and the web app read the same shape and refuse the same things.
 //
-// The checks of a cron rule and of a time zone are here too. The schedules
-// of the agents in code use the same two (platform/define/triggers.ts).
+// The checks of a cron rule and of a time zone are here too.
 import { z } from "zod"
 
 import { eventTriggerSchema } from "./automation-events"

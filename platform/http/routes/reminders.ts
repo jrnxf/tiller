@@ -26,8 +26,9 @@ import {
 import { parseBody, readBody, uuidPattern } from "../request"
 import { HttpError, json, type Route } from "../router"
 
+import type { Json } from "@jrnxf/tiller/chat/protocol"
+
 import type { Db } from "../../db/pool"
-import type { Json } from "../../define"
 import type { NotificationChannel } from "../../notify/channel"
 import type {
   ApiReminder,
@@ -73,7 +74,7 @@ async function toApi(
   })
 }
 
-/** Who set a reminder, as the run page says it (platform/reminders/note.ts). */
+/** Who set a reminder. */
 function sourceOf(
   reminder: ReminderRecord,
   numbers: ReadonlyMap<string, number>,

@@ -1,8 +1,9 @@
 // The puller (M2 spec 5.2, 8) against the queue API server of
 // tests/support/fake-queue.ts, with the real receive steps on Postgres and the
-// fake runner. The queue and the puller share a test clock, so 15 minutes of
-// queue time take no wall time. Each test waits for the puller to sleep, which
-// is the end of a pull, its messages and its acknowledge call.
+// receiver of tests/support/hook-receiver.ts. The queue and the puller share a
+// test clock, so 15 minutes of queue time take no wall time. Each test waits
+// for the puller to sleep, which is the end of a pull, its messages and its
+// acknowledge call.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { createHmac, randomUUID } from "node:crypto"
@@ -10,22 +11,17 @@ import { createHmac, randomUUID } from "node:crypto"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
 import { claimDelivery, deliveryClaimExpiryMs } from "../db/triggers"
-import { createExecutor, type Executor } from "../runs/executor"
-import { createFakeRunner } from "../runtime/fake-runner"
 import {
   refusedNoticeMs,
   startRelayPuller,
   type RelayDelivery,
   type RelayPuller,
 } from "./relay"
-import { receiveForAgents } from "./webhook-agents"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import selectAgent from "@/tests/fixtures/agents/select-agent/agent"
-import webhookAgent from "@/tests/fixtures/agents/webhook-agent/agent"
 import {
   createTestClock,
   startFakeQueue,
@@ -33,49 +29,32 @@ import {
   type TestClock,
 } from "@/tests/support/fake-queue"
 import { hookedDb } from "@/tests/support/faulty-db"
+import { receiveHooks } from "@/tests/support/hook-receiver"
 
 import type { Notification } from "../notify/channel"
-import type { Registry } from "../registry"
-import type { Agent } from "@/platform/define"
+import type { ReceiveOutcome } from "./webhook"
 import type { RelayMessage } from "@/relay/src/index"
 
-const agents: Agent[] = [webhookAgent, selectAgent]
-const registry: Registry = {
-  list: () => agents,
-  agents: () => agents,
-  get: (id) => agents.find((agent) => agent.id === id),
-  getAgent: (id) => agents.find((agent) => agent.id === id),
-  source: () => undefined,
-}
 const secrets: Record<string, string> = {
-  "webhook-agent": "relay-test-secret",
-  "select-agent": "relay-select-secret",
+  shop: "relay-test-secret",
+  stock: "relay-select-secret",
 }
 
 let postgres: TestPostgres
 let db: Db
-let executor: Executor
 
 beforeAll(async () => {
   postgres = await startPostgres()
   await migrate(postgres.url)
   db = createDb(postgres.url)
-  executor = createExecutor({
-    db,
-    registry,
-    liveRunLimit: 4,
-    log: () => undefined,
-    runner: createFakeRunner({ recordings: () => ({ start: "text" }) }),
-  })
 }, POSTGRES_START_TIMEOUT_MS)
 
 afterAll(async () => {
-  await executor?.close()
   await db?.close()
   await postgres?.stop()
 })
 
-/** A message as the relay writes it: signed with the secret of the agent. */
+/** A message as the relay writes it: signed with the secret of the route. */
 function relayMessage(
   options: {
     agentId?: string
@@ -86,7 +65,7 @@ function relayMessage(
     headers?: Record<string, string>
   } = {},
 ): RelayMessage {
-  const agentId = options.agentId ?? "webhook-agent"
+  const agentId = options.agentId ?? "shop"
   const body = options.body ?? JSON.stringify({ event: "pushed" })
   const signature = createHmac("sha256", options.key ?? secrets[agentId] ?? "")
     .update(body)
@@ -134,11 +113,9 @@ afterAll(async () => {
 
 function realReceive(over: { db?: Db; log?: (line: string) => void } = {}) {
   return (delivery: RelayDelivery) =>
-    receiveForAgents(
+    receiveHooks(
       {
-        registry,
         db: over.db ?? db,
-        executor,
         webhookSecrets: secrets,
         log: over.log ?? (() => undefined),
       },
@@ -151,7 +128,7 @@ function startHarness(
   over: {
     queue?: FakeQueue
     clock?: TestClock
-    receive?: (delivery: RelayDelivery) => ReturnType<typeof receiveForAgents>
+    receive?: (delivery: RelayDelivery) => Promise<ReceiveOutcome>
     ready?: () => Promise<unknown>
     maxAttempts?: number
   } = {},
@@ -199,7 +176,7 @@ describe("the puller", () => {
     const marker = "a-field-that-no-log-may-hold"
     const started = relayMessage()
     const ignored = relayMessage({
-      agentId: "select-agent",
+      agentId: "stock",
       event: "push",
       body: JSON.stringify({ action: "completed" }),
     })
@@ -208,7 +185,7 @@ describe("the puller", () => {
       body: JSON.stringify({ event: marker }),
     })
     const busyId = `held-${randomUUID()}`
-    await claimDelivery(db, "webhook-agent", busyId)
+    await claimDelivery(db, "shop", busyId)
     const ids: Record<string, string[]> = {}
     const harness = startHarness((queue) => {
       ids.started = queue.sendRelay(started)
@@ -253,16 +230,16 @@ describe("the puller", () => {
     expect(rejectedLines.some((line) => line.includes("unauthorized"))).toBe(
       true,
     )
-    // One line for each delivery that reached the receive steps: the agent,
+    // One line for each delivery that reached the receive steps: the route,
     // the delivery id and the outcome.
     const lines = (...parts: string[]) =>
       harness.log.filter((line) => parts.every((part) => line.includes(part)))
     const idOf = (message: typeof started) => message.headers["x-delivery-id"]!
-    expect(lines("webhook-agent", idOf(started), "started")).toHaveLength(1)
-    expect(lines("webhook-agent", idOf(started), "repeat")).toHaveLength(1)
-    expect(lines("select-agent", idOf(ignored), "ignored")).toHaveLength(1)
-    expect(lines("webhook-agent", idOf(wrongKey), "rejected")).toHaveLength(1)
-    expect(lines("webhook-agent", busyId, "busy")).toHaveLength(1)
+    expect(lines("shop", idOf(started), "started")).toHaveLength(1)
+    expect(lines("shop", idOf(started), "repeat")).toHaveLength(1)
+    expect(lines("stock", idOf(ignored), "ignored")).toHaveLength(1)
+    expect(lines("shop", idOf(wrongKey), "rejected")).toHaveLength(1)
+    expect(lines("shop", busyId, "busy")).toHaveLength(1)
     // No body and no signature.
     expect(harness.log.join("\n")).not.toContain(marker)
     expect(harness.log.join("\n")).not.toContain("sha256=")
@@ -318,7 +295,7 @@ describe("the puller", () => {
     const message = relayMessage()
     const deliveryId = message.headers["x-delivery-id"]!
     const clock = createTestClock()
-    await claimDelivery(db, "webhook-agent", deliveryId)
+    await claimDelivery(db, "shop", deliveryId)
     const claimedAt = clock.now()
     const receive = realReceive()
     const harness = startHarness((queue) => queue.sendRelay(message), {
@@ -503,7 +480,7 @@ describe("the puller", () => {
 
       expect(harness.sent).toHaveLength(1)
       const note = `${harness.sent[0]?.title} ${harness.sent[0]?.body}`
-      expect(note).toContain("webhook-agent")
+      expect(note).toContain("shop")
       expect(note).toContain(id)
       expect(note).not.toContain(marker)
       expect(
@@ -647,5 +624,26 @@ describe("the puller", () => {
     await wakeUntil(harness, () => harness.sent.length === 2)
     await harness.clock.sleeping()
     expect(harness.sent).toHaveLength(2)
+  })
+  test("a stop of the service waits for the end of the pause between two pulls", async () => {
+    // The clock of the host, and a pause that is longer than the test.
+    const queue = startFakeQueue({ clock: createTestClock() })
+    const puller = startRelayPuller({
+      relay: { ...queue.relay, pollSeconds: 3600 },
+      apiBase: queue.apiBase,
+      receive: realReceive(),
+      log: () => undefined,
+    })
+    try {
+      const pulled = () => {
+        const state = puller.state()
+        return state.status === "on" && state.lastGoodPullAt !== null
+      }
+      while (!pulled()) await Bun.sleep(5)
+    } finally {
+      await puller.stop()
+      await queue.stop()
+    }
+    expect(queue.pulls).toHaveLength(1)
   })
 })

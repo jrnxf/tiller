@@ -607,3 +607,31 @@ test("an open app keeps the old list after a save", async () => {
     stop.abort()
   }
 })
+
+// Bug: a body with no declared length fills the memory of the hub, or a bad
+// request answers 500.
+test("a body that is too large or no JSON, and a limit that is no number, reach the hub", async () => {
+  const post = async (body: ReadableStream | string) =>
+    refusal(
+      await fetch(`http://127.0.0.1:${server.port}/v1/automations`, {
+        method: "POST",
+        headers: {
+          authorization: device.authorization,
+          "content-type": "application/json",
+        },
+        body,
+      }),
+    )
+  const large = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(70 * 1024).fill(32))
+      controller.close()
+    },
+  })
+  expect(await post(large)).toEqual([413, "payload_too_large"])
+  expect(await post("{")).toEqual([400, "bad_request"])
+  const { id } = await make(device)
+  expect(
+    await refusal(await send(device, "GET", `/${id}/runs?limit=ten`)),
+  ).toEqual([400, "bad_request"])
+})

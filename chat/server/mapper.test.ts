@@ -610,6 +610,67 @@ describe("structured output", () => {
   })
 })
 
+// Bug: a step with a price of its own takes an equal part of the cost.
+test("the cost of a query goes to its steps by their weight", () => {
+  const mapper = createEventMapper({
+    now: () => 0,
+    costWeight: (tokens) => tokens.outputTokens,
+  })
+  const events = load("tool-call").flatMap((message) => mapper.map(message))
+  const usage = ofType(events, "step.usage")
+  const output = usage.reduce((sum, step) => sum + step.outputTokens, 0)
+  const total = finalResult(events).totalCostUsd ?? 0
+  const costs = ofType(events, "cost").flatMap((event) => event.steps)
+  expect(costs).toHaveLength(usage.length)
+  for (const [index, { costUsd }] of costs.entries()) {
+    const part = (usage[index]?.outputTokens ?? 0) / output
+    expect(costUsd).toBeCloseTo(total * part, 10)
+  }
+})
+
+// Bug: a result with an HTTP status of the model API loses it, and the app
+// cannot say why the turn failed.
+test("the status of an error of the model API is lost", () => {
+  const frames = load("text").map((message) =>
+    message.type === "result" && message.subtype === "success"
+      ? { ...message, is_error: true, api_error_status: 401 }
+      : message,
+  )
+  const mapper = createEventMapper({ now: () => 0 })
+  const events = frames.flatMap((message) => mapper.map(message))
+  expect(finalResult(events)).toMatchObject({
+    status: "error",
+    apiErrorStatus: 401,
+  })
+})
+
+// Bug: a session that stopped on a failure shows steps after the failure.
+test("a model call after the seal opens a step", () => {
+  const mapper = createEventMapper({ now: () => 0 })
+  const messages = load("tool-call")
+  const cut = messages.findIndex((message) => message.type === "user")
+  const before = messages
+    .slice(0, cut)
+    .flatMap((message) => mapper.map(message))
+  const open = starts(before).find((step) => step.kind === "tool")
+  if (open?.toolUseId === undefined) throw new Error("no tool call is open")
+
+  // The live output of the call goes to its step while it is open.
+  expect(mapper.toolOutput(open.toolUseId, "line", true)).toEqual({
+    type: "tool.output",
+    step: open.step,
+    toolUseId: open.toolUseId,
+    text: "line",
+    cut: true,
+    stored: false,
+  })
+  mapper.seal()
+  const after = messages.slice(cut).flatMap((message) => mapper.map(message))
+  expect(starts(after)).toEqual([])
+  expect(ends(after).map((end) => end.step)).toContain(open.step)
+  expect(mapper.toolOutput(open.toolUseId, "late")).toBeNull()
+})
+
 // Bug: the stream of a sandbox run comes from the sandbox, and its claimed
 // cost and plan windows went into the cost, the budget and the pause of
 // the run (M4 6.11). The model proxy gives them.
@@ -888,8 +949,8 @@ describe("a subagent in the sandbox", () => {
     return ends(fresh.map(end)).find((e) => e.step === child?.step)?.status
   }
 
-  // The frame of `claude` 2.1.332 at the end of a background task, as the
-  // live check recorded it (tests/live/background-subagent.live.ts).
+  // The frame of `claude` 2.1.332 at the end of a background task, as a real
+  // run gave it.
   function notification(toolUseId: string): SDKMessage {
     return {
       type: "system",

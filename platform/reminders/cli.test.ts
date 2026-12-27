@@ -144,3 +144,17 @@ async function setInNewYork() {
     err: expect.stringContaining("is not pending"),
   })
 }
+
+test("a reminder that never fires says that it is set", async () => {
+  const past = await run("add", "--at", "2020-01-01T09:00", "--text", "Late")
+  expect(past).toMatchObject({
+    code: 1,
+    err: expect.stringContaining("at least 1 minute from now"),
+  })
+  // No part starts a wake after the removal of the agents in code.
+  const wake = ["--text", "Check it", "--agent", "daily", "--note", "PR #12"]
+  expect(await run("add", "--at", "1h", ...wake)).toMatchObject({
+    code: 1,
+    err: expect.stringContaining("The agents in code are removed."),
+  })
+})

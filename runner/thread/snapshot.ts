@@ -4,8 +4,7 @@
 // delta has no cursor and the store does not hold it, so the host keeps
 // this in memory, from the frames that it shows to its readers. After a
 // restart it is empty: the resumed turn writes its text again, and the
-// result of a call holds its output. It follows `platform/runs/live-buffer.ts`
-// of the service, which gives the same frame.
+// result of a call holds its output.
 import type {
   OpenBlock,
   OpenState,

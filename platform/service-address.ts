@@ -1,7 +1,7 @@
-// The address of the service that the client commands (`tiller runs`,
-// `tiller tickets`) call. It imports no npm package: a machine that is not the
-// service host runs these commands from a copy of the source with no
-// node_modules (platform/runs/no-packages.test.ts).
+// The address of the service that the client command (`tiller reminders`)
+// calls. It imports no npm package: a machine that is not the service host
+// runs the command from a copy of the source with no node_modules
+// (platform/reminders/no-packages.test.ts).
 
 /**
  * The origin of the service, from the environment: TILLER_URL, else the
@@ -28,10 +28,6 @@ export function serviceUrl(
 /** The line when the host has no runs token (sign-in spec 5.13). */
 export const missingRunsToken =
   "Set RUNS_API_TOKEN in the env file of the host. The hub needs it since the sign-in."
-
-/** The line when the host has no ticket token, for a route that takes only it. */
-export const missingTicketsToken =
-  "Set TICKETS_API_TOKEN in the env file of the host. The hub needs it since the sign-in."
 
 /**
  * A token of the service, from the environment. On the host, the command runs

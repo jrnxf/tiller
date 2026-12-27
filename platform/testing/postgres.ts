@@ -95,14 +95,6 @@ function binary(name: string): string {
   return dir ? join(dir, name) : name
 }
 
-/**
- * Whether this machine has the Postgres programs that `startPostgres` runs.
- * A host that uses a Postgres on another machine has none of them.
- */
-export function hasPostgresPrograms(): boolean {
-  return Bun.which(binary("initdb")) !== null
-}
-
 // Homebrew builds stop at start-up on macOS unless the locale is valid.
 const env = { ...process.env, LC_ALL: "C.UTF-8" }
 

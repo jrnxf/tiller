@@ -98,28 +98,6 @@ const KEPT: Record<string, readonly string[]> = {
     '| "agents" for good | It is the plural of the thing the app runs, so the name of the screen "Agents" and the name of the app read the same. The `bunx agents` command already runs a different package (README) |',
     "- The npm package `@jrnxf/agents` gets no new version. The owner picked its replacement on 2026-12-23: the app installs from the GitHub release file, and reads the agents and skills from `~/.config/tiller` (identifiers spec, section 4).",
   ],
-  // The message that tells an owner to move a profile out of the old folder, and its tests.
-  "platform/profile/load.ts": [
-    "export const MOVE_PROFILE_ERROR = `A profile file or folder is in ${OLD_PROFILE_DIR}/, and tiller reads only ${PROFILE_DIR}/: move the profile files to ${PROFILE_DIR}/. For a profile with an image file, also change \\`AGENTS_BASE\\` to \\`TILLER_BASE\\` in the \\`ARG\\` and \\`FROM\\` lines, then approve it again`",
-  ],
-  "platform/profile/load.test.ts": [
-    '    expect(await reasons({ [`.agents/${name}`]: "{}" })).toEqual([',
-    "// limit, so a read of such an entry in .agents/ made a valid profile invalid.",
-    'test("a valid profile in .tiller/ stays valid when .agents/ holds an entry that the mirror cannot read", async () => {',
-    '    ".agents/profile.json": "a folder",',
-    '    ".agents/Containerfile": "a link",',
-    '    const old = paths.find((path) => path.startsWith(".agents/"))',
-    'test("with a profile file in both folders, .tiller/ counts and .agents/ does not", async () => {',
-    '      ".agents/profile.jsonc": "{}",',
-  ],
-  "platform/repo/mirror.test.ts": [
-    '  // Bug: "a link or a folder in .agents/ makes a valid .tiller/ profile',
-    '    await Bun.write(join(work, ".agents/profile.json/x"), "x")',
-    '      join(work, ".agents/Containerfile"),',
-    '        ".agents/profile.json",',
-    '        ".agents/Containerfile",',
-    '        ".agents/profile.jsonc",',
-  ],
 }
 
 /** Each line of `text` with an old name, as `path:line: text`. */

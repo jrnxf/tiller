@@ -1,5 +1,5 @@
 // The disk that holds a folder, for the machine card (spec 5.12) and for the
-// free disk of the sandbox volumes (M4 6.6).
+// files of the hub.
 
 import { statfs } from "node:fs/promises"
 import { dirname } from "node:path"

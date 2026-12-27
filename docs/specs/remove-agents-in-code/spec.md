@@ -181,7 +181,7 @@ Each line of section 5.1 is the plan of 2026-12-26, and each issue of section 5.
 | 3 | [12](issues/12-the-run-page-and-host-threads-go.md) | The run page goes, and host threads leave the list. Built in PR 1140 | built | | |
 | 4 | [13](issues/13-the-engine-no-longer-starts.md) | The engine no longer starts. Built in PR 1141 | built | | |
 | 4 | [14](issues/14-the-old-reminders-go.md) | The old reminders go | 2,500 deleted | 13, the owner's pick | |
-| 5 | [15](issues/15-delete-the-engine-files.md) | Delete the files of the engine | 67,000 deleted | 13, and 14 or its files stay out | config folder, hidden names |
+| 5 | [15](issues/15-delete-the-engine-files.md) | Delete the files of the engine. Built in PR 1142 | built | | |
 | 5 | [16](issues/16-folders-keys-and-docs.md) | The folders, the keys and the docs | 3,000 deleted | 14, 15 | config folder, hidden names |
 | 6 | [17](issues/17-drop-the-tables.md) | Drop the tables | 600 | 15, 16, one release on the host, the owner's word, a tested backup | |
 
