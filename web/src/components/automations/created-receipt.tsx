@@ -9,7 +9,6 @@ import { Link } from "@tanstack/react-router"
 import {
   BellIcon,
   CheckIcon,
-  CalendarClockIcon,
   PauseIcon,
   PencilIcon,
   PlayIcon,
@@ -18,6 +17,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { ChecksRow } from "./github-state"
 import {
   Acts,
   FACTS,
@@ -28,8 +28,17 @@ import {
   ReceiptHead,
   ReceiptRow,
 } from "./receipt-parts"
+import { triggerIcon } from "./trigger-icon"
 import { runLabel, runOff } from "@/api/automation-rows"
-import { factsOf, nextTimes, whenWords, zoneOf } from "@/api/receipt-view"
+import {
+  factsOf,
+  hasTimes,
+  isEvent,
+  nextTimes,
+  whenValue,
+  whenWords,
+  zoneOf,
+} from "@/api/receipt-view"
 import { Button } from "@/components/ui/button"
 import { useMinute } from "@/hooks/use-minute"
 import { cn } from "@/lib/utils"
@@ -118,7 +127,9 @@ export function CreatedReceipt({
     >
       <ReceiptFrame loading={false}>
         <ReceiptHead
-          icon={paused ? PauseIcon : reminder ? BellIcon : CalendarClockIcon}
+          icon={
+            paused ? PauseIcon : reminder ? BellIcon : triggerIcon(automation)
+          }
           name={name}
           kind={automation.kind}
           repository={place?.repository}
@@ -154,36 +165,41 @@ export function CreatedReceipt({
         />
         <dl className={FACTS}>
           <ReceiptRow label="When" part="when">
-            {whenWords(automation)}
+            {whenValue(whenWords(automation))}
           </ReceiptRow>
-          <ReceiptRow label="Next" part="next">
-            {next === null ? (
-              paused ? (
-                "None while paused"
-              ) : state === "ended" ? (
-                "None. It was set for one time."
+          {isEvent(automation) && (
+            <ChecksRow shown={automation} runner={runnerName} />
+          )}
+          {hasTimes(automation) && (
+            <ReceiptRow label="Next" part="next">
+              {next === null ? (
+                paused ? (
+                  "None while paused"
+                ) : state === "ended" ? (
+                  "None. It was set for one time."
+                ) : (
+                  "Now"
+                )
               ) : (
-                "Now"
-              )
-            ) : (
-              <>
-                <time
-                  className="mr-0.5 font-medium"
-                  dateTime={new Date(next.at).toISOString()}
-                >
-                  {next.time}, {next.zone}
-                </time>{" "}
-                <span className="whitespace-nowrap text-muted-foreground">
-                  {next.until}
-                </span>
-                {next.later !== null && (
-                  <span className="mt-0.5 block text-xs text-muted-foreground num">
-                    {next.later}
+                <>
+                  <time
+                    className="mr-0.5 font-medium"
+                    dateTime={new Date(next.at).toISOString()}
+                  >
+                    {next.time}, {next.zone}
+                  </time>{" "}
+                  <span className="whitespace-nowrap text-muted-foreground">
+                    {next.until}
                   </span>
-                )}
-              </>
-            )}
-          </ReceiptRow>
+                  {next.later !== null && (
+                    <span className="mt-0.5 block text-xs text-muted-foreground num">
+                      {next.later}
+                    </span>
+                  )}
+                </>
+              )}
+            </ReceiptRow>
+          )}
           {facts.map(({ key, label, value }) => (
             <ReceiptRow key={key} label={label} part={key}>
               {value}

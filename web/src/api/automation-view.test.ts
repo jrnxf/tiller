@@ -165,3 +165,28 @@ test("a line of an agent keeps its words around a code span", () => {
   )
   expect(shown("**Run `git push`?**")).toBe("Run [git push]?")
 })
+
+// The bug: the limit of the day looks free after midnight, but the service
+// counts the 24h before the next event (platform/triggers/automation.ts).
+test("the runs of an event automation before midnight still count", () => {
+  const automation = {
+    dailyCap: 24,
+    trigger: {
+      kind: "event",
+      source: "github",
+      event: "issue.opened",
+      filter: { repository: "acme/web" },
+    },
+  } as Automation
+  const settings = {
+    limits: { minGapMs: 3_600_000, runsPerDay: 24, active: 20 },
+  }
+  const thread = "d9c1c1de-4b0f-4a71-9f0c-2f1f3a3f0a11"
+  const runs = [
+    run({ thread, dueAt: NOW - 23 * 3_600_000 }),
+    run({ thread, dueAt: NOW - 25 * 3_600_000 }),
+  ]
+  expect(todayWords(automation, settings, { runs, whole: true }, NOW)).toBe(
+    "1 of 24 in the last 24h",
+  )
+})

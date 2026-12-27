@@ -55,6 +55,8 @@ export type DraftPreview = {
   name: string | null
   /** What the agent does, or the text of the reminder. */
   prompt: string | null
+  /** What starts it, for its icon. Null while the sentence does not say. */
+  trigger: AutomationTrigger | null
   /** When, and where. Null with no trigger. */
   summary: string | null
   /** The next three times, in the zone of the trigger. */
@@ -319,6 +321,7 @@ export function previewOf(
     kind,
     name: fields.name ?? null,
     prompt: fields.prompt ?? null,
+    trigger: trigger ?? null,
     summary: told === null ? null : `${told.words}${where}`,
     next:
       trigger?.kind !== "time" || told === null

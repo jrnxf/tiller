@@ -339,7 +339,11 @@ export function AutomationForm({
       const first = row?.querySelector<HTMLElement>(
         "input:not([type=hidden]):not([aria-hidden]), textarea, button:not(:disabled)",
       )
-      const next = wrong ?? first
+      // Space on a radio that is not checked would change the value.
+      const checked = row?.querySelector<HTMLElement>(
+        "[role=radio][aria-checked=true]",
+      )
+      const next = wrong ?? checked ?? first
       next?.focus({ preventScroll: true })
     })
   }

@@ -1,6 +1,6 @@
 // The receipts of automations (automations spec 5.12): a thread that made an
-// automation, and a thread that made a reminder and then changed it. The
-// fake source has no automations, so a card reads the hub of the page.
+// automation, one whose automation starts on a GitHub event, and a thread that
+// made a reminder and then changed it. The fake source has no automations, so a card reads the hub of the page.
 import { describeTrigger } from "@platform/automations/trigger"
 
 import {
@@ -15,19 +15,23 @@ import {
   type Line,
 } from "./lines"
 
-import type { AutomationTrigger } from "@jrnxf/tiller/chat/protocol"
+import type {
+  AutomationTrigger,
+  EventTrigger,
+} from "@jrnxf/tiller/chat/protocol"
 
 export const AUTOMATION_RECEIPT_ID = "d4b1c7e2-5a90-4f36-9c8d-2e7f6a1b3c54"
+export const EVENT_RECEIPT_ID = "b8f5fbc6-9ed4-437a-81c1-6cbdae5f7098"
 export const REMINDER_RECEIPT_ID = "e5c2d8f3-6ba1-4047-8d9e-3f8a7b2c4d65"
 
 const ZONE = "America/New_York"
 
 /** The fields of an automation, as the runner keeps them in an entry. */
-function fields(cron: string, more: Record<string, unknown>) {
-  const trigger: AutomationTrigger = {
-    kind: "time",
-    rule: { type: "cron", cron, timeZone: ZONE },
-  }
+function fields(rule: string | EventTrigger, more: Record<string, unknown>) {
+  const trigger: AutomationTrigger =
+    typeof rule === "string"
+      ? { kind: "time", rule: { type: "cron", cron: rule, timeZone: ZONE } }
+      : rule
   const { words, next } = describeTrigger(trigger, new Date())
   return {
     trigger,
@@ -132,6 +136,51 @@ const automation: FakeFixture = {
   }),
 }
 
+const onEvent: FakeFixture = {
+  id: EVENT_RECEIPT_ID,
+  start: {
+    title: "Pull request reviews",
+    place: { repository: "acme/web", branch: "main" },
+    provider: "claude",
+    model: MODEL,
+    permissionMode: "acceptEdits",
+  },
+  state: "idle",
+  lines: turn({
+    id: "c1",
+    at: 3,
+    ask: "when a pull request opens in acme/web, review it",
+    tool: "mcp__automations__automate",
+    answer: "I made an automation. It reviews each new pull request here.",
+    automation: "c9a6acd7-afe5-448b-92d2-7dceb06a81a9",
+    event: {
+      act: "made",
+      after: fields(
+        {
+          kind: "event",
+          source: "github",
+          event: "pull_request.opened",
+          filter: { repository: "acme/web" },
+        },
+        {
+          kind: "run",
+          name: "Review new pull requests",
+          prompt: "Review the pull request.",
+          runner: "runner-fake-01",
+          place: { repository: "acme/web", branch: "main" },
+          result: "fresh_session",
+          thread: EVENT_RECEIPT_ID,
+          provider: "claude",
+          model: MODEL,
+          permissionMode: "acceptEdits",
+          quiet: false,
+          dailyCap: 24,
+        },
+      ),
+    },
+  }),
+}
+
 const deploy = {
   kind: "reminder",
   name: "Check the deploy",
@@ -177,4 +226,4 @@ const reminder: FakeFixture = {
   ],
 }
 
-export const receiptThreads = [automation, reminder]
+export const receiptThreads = [automation, onEvent, reminder]

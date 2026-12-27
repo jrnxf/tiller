@@ -5,7 +5,6 @@ import { repositoryLabel } from "@jrnxf/tiller/chat/client"
 import { Link } from "@tanstack/react-router"
 import {
   BellIcon,
-  CalendarClockIcon,
   EllipsisIcon,
   MessageSquareIcon,
   PauseIcon,
@@ -17,6 +16,7 @@ import * as React from "react"
 
 import { KindTile } from "./kind-tile"
 import { LABEL, LIST, ROW } from "./page-layout"
+import { triggerIcon } from "./trigger-icon"
 import {
   activeCount,
   automationRows,
@@ -156,7 +156,7 @@ function Row({
       )}
     >
       <KindTile
-        icon={reminder ? BellIcon : CalendarClockIcon}
+        icon={reminder ? BellIcon : triggerIcon(automation)}
         look={reminder ? "bare" : "tile"}
         className={cn(quiet && "opacity-55")}
       />
@@ -305,6 +305,8 @@ function StateWords({ state }: { state: AutomationRow["state"] }) {
       return <span className="text-live">Working</span>
     case "next":
       return <span className="text-soft-foreground">{state.text}</span>
+    case "event":
+      return <span className="text-soft-foreground">On event</span>
     case "paused":
       return <span className="text-muted-foreground">Paused</span>
     case "ended":
