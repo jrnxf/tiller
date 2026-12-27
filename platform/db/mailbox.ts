@@ -314,30 +314,34 @@ export async function readHeldCommand(
   return { ...row, reason: (row.reason as Refusal | null) ?? null }
 }
 
+/** A `thread.create` that the mailbox holds. */
+export type HeldCreate = {
+  command: Extract<Command, { type: "thread.create" }>
+  runner: string
+  /** When the hub stored it, in ms. */
+  at: number
+}
+
 /**
- * The runner of a `thread.create` of `thread` that the mailbox holds, or
- * null. A thread that its runner has not made yet has no copy, so a second
- * command of it finds its runner here.
+ * The `thread.create` of `thread` that the mailbox holds, or null. A thread
+ * that its runner has not made yet has no copy, so a second command of it
+ * finds its runner here, and an app finds the thread.
  */
 export async function readHeldCreate(
   db: Db,
   thread: string,
-): Promise<string | null> {
+): Promise<HeldCreate | null> {
   const rows = await run(
     db.orm
-      .select({
-        runner: mailboxCommands.runnerId,
-        command: mailboxCommands.command,
-      })
+      .select()
       .from(mailboxCommands)
       .where(eq(mailboxCommands.threadId, thread))
       .orderBy(asc(mailboxCommands.position)),
   )
-  const create = rows.find((row) => {
-    const command = row.command as { type?: unknown } | null
-    return command?.type === "thread.create"
-  })
-  return create?.runner ?? null
+  for (const { command, runner, at } of rows.map(heldOf)) {
+    if (command.type === "thread.create") return { command, runner, at }
+  }
+  return null
 }
 
 /** Each runner with a command that the hub sent and that has no receipt. */

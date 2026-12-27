@@ -12,6 +12,8 @@ import {
   type Command,
   type Entry,
   type Log,
+  newThreadAnswerSchema,
+  type ProviderInfo,
   type QueuedDraft,
   type Receipt,
   type ResultEvent,
@@ -34,7 +36,7 @@ import {
   type Server,
   type Socket,
 } from "node:net"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { loadConfig, type Config } from "@/platform/config"
@@ -299,6 +301,7 @@ function startLine(
   pairing: HubPairing,
   timers?: Timers,
   folder = tmpdir(),
+  providers?: () => Promise<ProviderInfo[]>,
 ): HubLine {
   const line = openHubLine({
     core,
@@ -306,6 +309,7 @@ function startLine(
     name: "Test Mac",
     folder,
     timers,
+    ...(providers === undefined ? {} : { providers }),
     log: () => {},
   })
   line.start()
@@ -1029,6 +1033,195 @@ test("a browser reads the folder of a chat, and an older runner has none", async
   expect(await home(thread)).toEqual({ home: null })
   expect(old.received.map(({ type }) => type)).not.toContain("home.ask")
 }, 30_000)
+
+// Remove the agents in code issue 02: a thread that starts on the phone.
+//
+// The bugs: the page of a phone does not know which folders the owner trusts
+// on the Mac, nor its models and modes. The answer carries the command line of
+// an agent, which can hold a key, off the Mac. A runner that is older than the
+// hub gets a frame that it does not know, and the page waits for its answer.
+test("a phone reads what a new thread on a Mac can take, and an older runner says nothing", async () => {
+  const cache = join(homedir(), ".cache")
+  mkdirSync(cache, { recursive: true })
+  const root = realpathSync(mkdtempSync(join(cache, "hub-new-")))
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+  const trusted = join(root, "trusted")
+  const other = join(root, "other")
+  mkdirSync(trusted)
+  mkdirSync(other)
+  const core = startCore({ pairs: 1, size: 1 })
+  await core.repositories.add(trusted, true)
+  await core.repositories.add(other, false)
+  const hub = startHub()
+  cleanups.push(() => hub.server.stop())
+  const phone = fetchAs(await signIn(db))
+  const facts = async (runner: string) => {
+    const answer = await phone(
+      new URL(`/v1/runners/${runner}/new-thread`, hub.server.url),
+      { headers: { [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION) } },
+    )
+    expect(answer.status).toBe(200)
+    return newThreadAnswerSchema.parse(await answer.json()).facts
+  }
+  const provider: ProviderInfo = {
+    id: "acp-1",
+    label: "Agent",
+    kind: "acp",
+    ready: true,
+    models: [{ value: "m", label: "M", efforts: [] }],
+    defaultModel: "m",
+    modes: [{ value: "ask", label: "Ask" }],
+    defaultMode: "ask",
+    agent: { command: "agent", args: ["--key", "k-123"], env: [] },
+  }
+  const line = startLine(
+    core,
+    await pairingFor(core, hub.server.url),
+    undefined,
+    undefined,
+    async () => [provider],
+  )
+  await waitFor(() => hub.line.isOpen(core.id), "the line opens")
+  const read = await facts(core.id)
+  const { agent: _, ...sent } = provider
+  expect(read?.providers).toEqual([sent])
+  expect(
+    new Map(read?.repositories.map((one) => [one.folder, one.trusted])),
+  ).toEqual(
+    new Map([
+      [trusted, true],
+      [other, false],
+    ]),
+  )
+  await line.stop()
+  await waitFor(() => !hub.line.isOpen(core.id), "the line closes")
+  expect(await facts(core.id)).toBeNull()
+
+  const credential = await signIn(db, { runner: core.id })
+  const lineUrl = new URL("/v1/runner/line", hub.server.url)
+  lineUrl.protocol = "ws:"
+  const old = await connectFakeRunner(lineUrl.href, {
+    authorization: credential.authorization,
+    hello: {
+      type: "hello",
+      version: PROTOCOL_VERSION,
+      runner: core.id,
+      name: "Old Mac",
+      features: ["thread.home"],
+    },
+  })
+  cleanups.push(() => old.close())
+  await old.next("welcome")
+  expect(await facts(core.id)).toBeNull()
+  expect(old.received.map(({ type }) => type)).not.toContain("new.ask")
+}, 30_000)
+
+// Remove the agents in code issue 02. The bugs: a new thread from the phone
+// never reaches the Mac. The hub answers the phone before it holds the copy,
+// so the page of the new thread says that no thread has this id. A thread that
+// waits for a Mac that is off has no page at all, also after a reload, and an
+// open page never shows the turn when the Mac comes back.
+test("a new thread from the phone reaches the Mac, now or when the Mac is back", async () => {
+  const core = startCore({ pairs: 1, size: 1 })
+  const hub = startHub()
+  cleanups.push(() => hub.server.stop())
+  const pairing = await pairingFor(core, hub.server.url)
+  const phone = fetchAs(await signIn(db))
+  const headers = { [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION) }
+  const at = (path: string) => new URL(path, hub.server.url)
+  const create = async (thread: string) => {
+    const answer = await phone(at(`/v1/threads/${thread}/commands`), {
+      method: "POST",
+      headers: {
+        ...headers,
+        origin: new URL(hub.server.url).origin,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        id: crypto.randomUUID(),
+        thread,
+        type: "thread.create",
+        runner: core.id,
+        place: {},
+        provider: "fake",
+        model: "m",
+        permissionMode: "default",
+        message: { id: crypto.randomUUID(), text: "Fix the login." },
+      }),
+    })
+    expect(answer.status).toBe(200)
+    return ((await answer.json()) as { state: string }).state
+  }
+  const line = startLine(core, pairing)
+  await waitFor(() => hub.line.isOpen(core.id), "the line opens")
+
+  const now = crypto.randomUUID()
+  expect(await create(now)).toBe("accepted")
+  // At once, as the page does it.
+  const opened = await phone(at(`/v1/threads/${now}`), { headers })
+  expect(opened.status).toBe(200)
+  await waitFor(() => results(core, now) === 1, "the turn on the Mac")
+
+  await line.stop()
+  await waitFor(() => !hub.line.isOpen(core.id), "the line closes")
+  const later = crypto.randomUUID()
+  expect(await create(later)).toBe("waiting")
+  const summary = await phone(at(`/v1/threads/${later}`), { headers })
+  expect(await summary.json()).toMatchObject({
+    thread: {
+      id: later,
+      runner: core.id,
+      mailboxWaiting: 1,
+      owner: { name: "Test Mac", open: false },
+    },
+  })
+  const page = await framesOf(phone, at(`/v1/threads/${later}/events`), headers)
+  await waitFor(() => page.some((f) => f.name === "live"), "the open page")
+  expect(page.map((f) => f.name)).toEqual(["clock", "session", "live"])
+  expect(page[1]?.data).toMatchObject({
+    state: "idle",
+    mailbox: [{ state: "waiting", command: { type: "thread.create" } }],
+  })
+
+  startLine(core, pairing)
+  await waitFor(
+    () => page.some((f) => (f.data as { type?: unknown }).type === "result"),
+    "the turn on the open page",
+  )
+  expect(page.map((f) => f.name)).toContain("reset")
+
+  const nobody = await phone(at(`/v1/threads/${crypto.randomUUID()}`), {
+    headers,
+  })
+  expect(nobody.status).toBe(404)
+}, 30_000)
+
+/** The frames of the stream of a thread, as they come. */
+async function framesOf(
+  read: ReturnType<typeof fetchAs>,
+  url: URL,
+  headers: Record<string, string>,
+) {
+  const abort = new AbortController()
+  cleanups.push(() => abort.abort())
+  const { body } = await read(url, { headers, signal: abort.signal })
+  if (body === null) throw new Error("The stream has no body.")
+  const frames: { name: string; data: unknown }[] = []
+  void (async () => {
+    let text = ""
+    for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
+      const blocks = (text + chunk).split("\n\n")
+      text = blocks.pop() ?? ""
+      for (const block of blocks) {
+        const name = /^event: (.*)$/m.exec(block)?.[1]
+        const data = /^data: (.*)$/m.exec(block)?.[1]
+        if (data === undefined) continue
+        frames.push({ name: name ?? "message", data: JSON.parse(data) })
+      }
+    }
+  })().catch(() => undefined)
+  return frames
+}
 
 /** The `session` frames of the stream of a thread, as they come. */
 async function sessionsOf(
