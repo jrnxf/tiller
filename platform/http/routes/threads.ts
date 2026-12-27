@@ -1680,6 +1680,21 @@ function copyRoutes(
       },
     },
     {
+      // The own folder of a thread with no folder: the hub asks its runner
+      // (no-folder threads spec 4.3).
+      method: "GET",
+      path: "/v1/threads/:thread/home",
+      handler: async (context) => {
+        const refused = versionRefusal(context)
+        if (refused !== null) return refused
+        const thread = context.params.thread ?? ""
+        if (!uuidPattern.test(thread)) return threadUnknown()
+        const row = await readCopyRow(db, thread)
+        if (row === null || row.copy.goneAt !== null) return threadUnknown()
+        return json(await line.askHome(thread))
+      },
+    },
+    {
       method: "PUT",
       path: "/v1/threads/:thread/seen",
       handler: async (context) => {

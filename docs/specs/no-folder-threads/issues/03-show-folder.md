@@ -1,6 +1,12 @@
 # Show the folder of a chat
 
-Status: planned.
+Status: built in PR 1104. Changed from the plan:
+
+- The thread page has no menu. "Show folder" is a row in the Details of the thread panel, which the phone shows in its more sheet.
+- A browser has no way to the runner, so the hub asks it down the line (`home.ask` and `home.answer`, only for a runner that names the feature `thread.home`). A runner that is away or older gives no folder, and the item stays away.
+- A read stops at 10,000 files and says "10,000+ files", because a chat can install packages.
+- The menu waits at most 150 ms for the first read, so no item comes into an open menu and moves Delete.
+- In the shell, a thread of another Mac shows the path too: its folder is not on this Mac.
 
 Wave 2. Spec: [threads with no folder](../spec.md), section 4.3.
 

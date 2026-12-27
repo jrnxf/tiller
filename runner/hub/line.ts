@@ -20,6 +20,7 @@ import {
   type IndexThread,
   LINE_CLOSE,
   type LineDraftAsk,
+  type LineHomeAsk,
   type LineEntries,
   type LineMachine,
   type Log,
@@ -39,6 +40,7 @@ import { statfs } from "node:fs/promises"
 import { cpus, freemem, totalmem } from "node:os"
 import { join } from "node:path"
 
+import { threadHomeAnswer } from "../drivers/claude/thread-home"
 import { fitState } from "../queue/size"
 import {
   checkClose,
@@ -363,6 +365,7 @@ const URGENT: ReadonlySet<RunnerFrame["type"]> = new Set([
   "snapshot",
   "receipt",
   "draft.answer",
+  "home.answer",
   "ping",
   "pong",
 ])
@@ -1025,6 +1028,10 @@ export function openHubLine(options: HubLineOptions): HubLine {
         // Not awaited: the frames after it do not wait for a model.
         void readDraft(line, each)
         return
+      case "home.ask":
+        // Not awaited: the frames after it do not wait for the disk.
+        void readHome(line, each)
+        return
       case "draft.cancel":
         line.drafts.get(each.id)?.abort()
         return
@@ -1078,6 +1085,18 @@ export function openHubLine(options: HubLineOptions): HubLine {
     if (!stop.signal.aborted) {
       send(line, { type: "draft.answer", id: ask.id, answer })
     }
+  }
+
+  /** Reads the own folder of a thread (no-folder threads spec 4.3). */
+  async function readHome(line: Connection, ask: LineHomeAsk): Promise<void> {
+    const answer = await threadHomeAnswer(
+      options.folder,
+      core.thread(ask.thread),
+    ).catch((error: unknown) => {
+      console.error("The own folder of a thread could not be read.", error)
+      return { home: null }
+    })
+    send(line, { type: "home.answer", id: ask.id, answer })
   }
 
   function runCommand(line: Connection, command: Command): void {

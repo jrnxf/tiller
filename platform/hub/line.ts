@@ -37,6 +37,8 @@ import {
   frameBytes,
   type RunnerFrame,
   runnerFrameSchema,
+  type ThreadHomeAnswer,
+  threadHomeAnswerSchema,
   unknownCommandsOf,
   type VersionRange,
 } from "@jrnxf/tiller/chat/protocol"
@@ -306,6 +308,12 @@ export type LineServer = {
     request: AutomationDraftRequest,
     signal: AbortSignal,
   ): Promise<AutomationDraftAnswer>
+  /**
+   * Asks the runner of a thread for the own folder of the thread (no-folder
+   * threads spec 4.3). None with no welcomed line, for a runner that is too
+   * old to say, and after `HOME_ASK_MS`.
+   */
+  askHome(thread: string): Promise<ThreadHomeAnswer>
   /** The versions that the hub speaks on a line (spec 5.4). */
   readonly versions: VersionRange
   /** Wakes the copy streams after each write of the copy that a frame made. */
@@ -330,6 +338,9 @@ export type LineServerOptions = {
 
 // How long the hub waits for a draft past the limit of the runner.
 const DRAFT_LINE_SLACK_MS = 3_000
+
+// How long the hub waits for the own folder of a thread.
+const HOME_ASK_MS = 5_000
 
 // How long a stop waits for the close of each line.
 const CLOSE_WAIT_MS = 1_000
@@ -368,6 +379,11 @@ export function createLineServer(options: LineServerOptions): LineServer {
   const drafts = new Map<
     string,
     { line: Line; end: (answer: AutomationDraftAnswer) => void }
+  >()
+  // The questions of `askHome` that wait for their answer, by their id.
+  const homes = new Map<
+    string,
+    { line: Line; end: (answer: ThreadHomeAnswer) => void }
   >()
   let closedAll: (() => void) | null = null
   // True from the start of `close()`: an upgrade then gets a 503.
@@ -434,8 +450,31 @@ export function createLineServer(options: LineServerOptions): LineServer {
     })
   }
 
+  function askHome(thread: string): Promise<ThreadHomeAnswer> {
+    const line = lineOfThread(thread)
+    if (line === null || !line.features.includes(RUNNER_FEATURES.threadHome)) {
+      return Promise.resolve({ home: null })
+    }
+    const id = crypto.randomUUID()
+    return new Promise((resolve) => {
+      const end = (answer: ThreadHomeAnswer) => {
+        if (!homes.delete(id)) return
+        clearTimeout(timer)
+        resolve(answer)
+      }
+      const timer = setTimeout(() => end({ home: null }), HOME_ASK_MS)
+      homes.set(id, { line, end })
+      if (send(line, { type: "home.ask", id, thread }) === 0) {
+        end({ home: null })
+      }
+    })
+  }
+
   /** The line is gone, and its answers with it. */
-  function endDrafts(line: Line): void {
+  function endAsks(line: Line): void {
+    for (const home of homes.values()) {
+      if (home.line === line) home.end({ home: null })
+    }
     for (const draft of drafts.values()) {
       if (draft.line === line) draft.end(noDraft("away"))
     }
@@ -530,7 +569,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
   function closeLine(line: Line, close: LineClose): void {
     if (line.closed) return
     line.closed = true
-    endDrafts(line)
+    endAsks(line)
     line.socket?.close(close.code, close.reason)
   }
 
@@ -827,6 +866,13 @@ export function createLineServer(options: LineServerOptions): LineServer {
         draft.end(answer.success ? answer.data : noDraft("failed"))
         return
       }
+      case "home.answer": {
+        const home = homes.get(each.id)
+        if (home?.line !== line) return
+        const answer = threadHomeAnswerSchema.safeParse(each.answer)
+        home.end(answer.success ? answer.data : { home: null })
+        return
+      }
       default:
         // Only a second `hello` is left: one `hello` for each line.
         closeLine(line, LINE_CLOSE.frameInvalid)
@@ -1028,7 +1074,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
     close(socket) {
       const line = socket.data
       line.closed = true
-      endDrafts(line)
+      endAsks(line)
       stopHelloTimer(line)
       sockets.delete(line)
       line.leave()
@@ -1132,6 +1178,7 @@ export function createLineServer(options: LineServerOptions): LineServer {
     },
     sendCommand,
     askDraft,
+    askHome,
     onReady(listener) {
       readyListeners.add(listener)
       return () => readyListeners.delete(listener)
