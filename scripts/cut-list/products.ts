@@ -12,6 +12,10 @@ export const STAY_ROOTS: readonly string[] = [
   "desktop/main/index.ts",
   "desktop/preload/index.ts",
   "platform/cli.ts",
+  // The parked receive path (spec section 4, item 5): nothing starts it, and
+  // it stays.
+  "platform/triggers/relay.ts",
+  "platform/triggers/webhook.ts",
   "registry.json",
   "relay/src/index.ts",
   "runner/main.ts",
@@ -46,8 +50,7 @@ export const GOES: readonly string[] = [
   "platform/engine.ts",
   "platform/registry.ts",
   "platform/remember.ts",
-  // Parts of the engine in folders that also hold parts that stay. Only the
-  // start of the service and its queue still import them from outside.
+  // Parts of the engine in folders that also hold parts that stay.
   "platform/attachments/service.ts",
   "platform/attachments/store.ts",
   "platform/attachments/sweep.ts",
@@ -55,7 +58,6 @@ export const GOES: readonly string[] = [
   "platform/notify/budget-push.ts",
   "platform/notify/credential-push.ts",
   "platform/notify/notifier.ts",
-  "platform/notify/watchers.ts",
   "platform/reminders/check-wake.ts",
   "platform/repo/intake.ts",
   "platform/repo/mirror.ts",

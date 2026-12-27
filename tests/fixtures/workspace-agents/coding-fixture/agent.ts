@@ -1,5 +1,5 @@
-import { defineAgent, manual } from "@jrnxf/tiller/define"
-import { prOpen } from "@jrnxf/tiller/tools"
+import { defineAgent, manual } from "@/platform/define"
+import { prOpen } from "@/platform/tools"
 
 // A coding agent with a workspace, for the whole-run test
 // (tests/coding-run.test.ts). It is one file in a folder of agents and

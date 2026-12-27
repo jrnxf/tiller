@@ -1,5 +1,5 @@
 // The built-in tools of the platform (spec 6). An agent file imports them
-// from here: `import { fetchPage, kv, prOpen } from "@jrnxf/tiller/tools"`.
+// from here: `import { fetchPage, kv, prOpen } from "@/platform/tools"`.
 
 import { createCheckTools, githubChecks } from "./github/checks"
 import {

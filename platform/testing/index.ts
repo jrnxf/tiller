@@ -1,5 +1,5 @@
 // The test helpers of the package. A test of an agent imports them from here:
-// `import { startPostgres } from "@jrnxf/tiller/testing"`.
+// `import { startPostgres } from "@/platform/testing"`.
 
 export {
   createToolCaller,

@@ -56,19 +56,12 @@ export const repositoryMarksQuery = queryOptions({
   staleTime: 60_000,
 })
 
-/**
- * The repositories that the marks read names: each one with a mark, then
- * each one with an approved run profile. The same read as
- * repositoryMarksQuery, so it needs no Podman (desktop shell issue 22).
- */
+/** The repositories that have a mark, from the read of repositoryMarksQuery. */
 export const repositoryNamesQuery = queryOptions({
   queryKey: keys.repositoryMarks,
   queryFn: ({ signal }) =>
     api.get<RepositoryMarksResponse>("/api/repository-marks", signal),
-  select: (data) => ({
-    marks: data.marks.map((mark) => mark.repository),
-    profiled: data.profiled,
-  }),
+  select: (data) => data.marks.map((mark) => mark.repository),
   staleTime: 60_000,
 })
 

@@ -63,7 +63,8 @@ function read(path: string, signal?: AbortSignal): Promise<Response> {
 // JSON answer it would take a hung read or the page of the app for its data.
 test("a route of the agents in code still answers", async () => {
   const id = crypto.randomUUID()
-  const statuses: Record<string, number> = {}
+  const kept: string[] = []
+  const gone: string[] = []
   for (const path of [
     "/v1/info",
     "/v1/threads",
@@ -88,21 +89,18 @@ test("a route of the agents in code still answers", async () => {
     "/hooks/daily",
   ]) {
     const response = await read(path)
-    statuses[path] = response.status
+    if (response.status === 200) kept.push(path)
+    else gone.push(`${response.status}`)
     await response.body?.cancel()
   }
-  const { true: kept, false: gone } = Object.groupBy(
-    Object.entries(statuses),
-    ([, status]) => `${status === 200}`,
-  )
-  expect(kept?.map(([path]) => path)).toEqual([
+  expect(kept).toEqual([
     "/v1/info",
     "/v1/threads",
     "/v1/automations",
     "/api/machine",
     "/api/repository-marks",
   ])
-  expect([...new Set(gone?.map(([, status]) => status))]).toEqual([404])
+  expect(new Set(gone)).toEqual(new Set(["404"]))
 })
 
 test("a change of an automation or a mark on one device shows on another only after a reload", async () => {

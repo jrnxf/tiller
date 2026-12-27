@@ -10,7 +10,7 @@ export type RepositoryRow = {
   key: string
   /** The repository, else the last part of the folder path. */
   label: string
-  /** `owner/name`, for the run profile page. Null for a bare folder. */
+  /** `owner/name`, for the settings of the repository. Null for a bare folder. */
   repository: string | null
   /** The open threads of the summaries. */
   open: number
@@ -27,8 +27,6 @@ export type RunnerFolder = { folder: string; repository: string | null }
 export type HostRepositories = {
   /** The repositories with a mark (`/api/repository-marks`). */
   marks: readonly string[]
-  /** The repositories with an approved run profile (the same read). */
-  profiled: readonly string[]
   /** The folders of the runner's repository list. */
   folders: readonly RunnerFolder[]
 }
@@ -44,7 +42,6 @@ export function repositoryRows(
   groups: readonly ThreadGroup[],
   host: HostRepositories,
 ): RepositoryRow[] {
-  const hostRepositories = [...host.marks, ...host.profiled]
   const rows: RepositoryRow[] = groups.map((group) => {
     const repository = group.place.repository?.trim() ?? ""
     return {
@@ -54,8 +51,8 @@ export function repositoryRows(
       open: group.count,
     }
   })
-  // The host stores lowercase profile keys. Keep the spelling of the thread
-  // or mark when the two sources name the same GitHub repository.
+  // Keep the spelling of the thread when a mark names the same GitHub
+  // repository.
   const seen = new Set(
     rows.map((row) => row.repository?.toLowerCase() ?? row.key),
   )
@@ -85,7 +82,7 @@ export function repositoryRows(
       return true
     })
     .toSorted((a, b) => a.label.localeCompare(b.label))
-  const extra = hostRepositories
+  const extra = host.marks
     .filter((repository) => {
       const key = repository.toLowerCase()
       if (seen.has(key)) return false

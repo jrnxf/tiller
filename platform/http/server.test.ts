@@ -125,7 +125,7 @@ describe("routing", () => {
   })
 
   test("a known path with the wrong method gives 405 and Allow", async () => {
-    const response = await api(`${base}/api/agents`, post)
+    const response = await api(`${base}/api/machine`, post)
     expect(response.status).toBe(405)
     expect(response.headers.get("allow")).toBe("GET")
     expect((await errorOf(response)).error.code).toBe("method_not_allowed")
@@ -159,7 +159,7 @@ describe("routing", () => {
 
 describe("guards", () => {
   test("a Host that is not the public origin or a local address gets 403", async () => {
-    const response = await api(`${base}/api/agents`, {
+    const response = await api(`${base}/api/machine`, {
       headers: { host: "evil.example.net" },
     })
     expect(response.status).toBe(403)
@@ -174,15 +174,15 @@ describe("guards", () => {
   })
 
   test("the host of the public origin and the listen address with the bound port pass, another port does not", async () => {
-    const publicHost = await api(`${base}/api/agents`, {
+    const publicHost = await api(`${base}/api/machine`, {
       headers: hostHeader,
     })
     expect(publicHost.status).toBe(200)
-    const good = await api(`${base}/api/agents`, {
+    const good = await api(`${base}/api/machine`, {
       headers: { host: `localhost:${server.port}` },
     })
     expect(good.status).toBe(200)
-    const bad = await api(`${base}/api/agents`, {
+    const bad = await api(`${base}/api/machine`, {
       headers: { host: `localhost:${server.port + 1}` },
     })
     expect(bad.status).toBe(403)
@@ -357,11 +357,11 @@ describe("UI files", () => {
 
 describe("security headers", () => {
   test("a response carries them, a guard rejection too", async () => {
-    const rejected = await api(`${base}/api/agents`, {
+    const rejected = await api(`${base}/api/machine`, {
       headers: { host: "evil.example.net" },
     })
     expect(rejected.status).toBe(403)
-    for (const response of [await api(`${base}/api/agents`), rejected]) {
+    for (const response of [await api(`${base}/api/machine`), rejected]) {
       expect(response.headers.get("x-content-type-options")).toBe("nosniff")
       expect(response.headers.get("referrer-policy")).toBe("no-referrer")
       expect(response.headers.get("x-frame-options")).toBe("DENY")
@@ -373,7 +373,7 @@ describe("security headers", () => {
   })
 
   test("an API response is not cached", async () => {
-    const response = await api(`${base}/api/agents`)
+    const response = await api(`${base}/api/machine`)
     expect(response.headers.get("cache-control")).toBe("no-store")
   })
 })

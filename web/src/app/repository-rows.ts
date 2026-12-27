@@ -38,8 +38,7 @@ export function useRepositoryRows(): RepositoryRowsView {
   const rows = React.useMemo(
     () =>
       repositoryRows(snapshot.groups, {
-        marks: names.data?.marks ?? [],
-        profiled: names.data?.profiled ?? [],
+        marks: names.data ?? [],
         folders: runnerFolders ?? NO_FOLDERS,
       }),
     [snapshot.groups, names.data, runnerFolders],

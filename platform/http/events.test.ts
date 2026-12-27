@@ -1007,14 +1007,6 @@ describe("GET /api/runs/:id/events", () => {
       await (await connect(base, `/api/runs/${run.id}/events`)).rest()
       await waitFor(() => hub.listenerCount() === before, "listener removed")
     }
-    {
-      const before = hub.listenerCount()
-      const client = await connect(base, "/api/events")
-      await client.next()
-      expect(hub.listenerCount()).toBe(before + 1)
-      client.close()
-      await waitFor(() => hub.listenerCount() === before, "listener removed")
-    }
   })
 })
 

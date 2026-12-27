@@ -1,6 +1,5 @@
-import { defineAgent, manual } from "@jrnxf/tiller/define"
-
 import { askTools } from "../ask-agent/agent"
+import { defineAgent, manual } from "@/platform/define"
 
 // An agent whose budget asks before its call, for the guard of a budget
 // approval (e2e/waiting-state.spec.ts). Its budget is below the cost of one

@@ -1,4 +1,4 @@
-import { definePlaceholder } from "@jrnxf/tiller/define"
+import { definePlaceholder } from "@/platform/define"
 
 export default definePlaceholder({
   id: "other-id",

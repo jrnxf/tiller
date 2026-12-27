@@ -1,5 +1,6 @@
-import { defineAgent, manual } from "@jrnxf/tiller/define"
 import { z } from "zod"
+
+import { defineAgent, manual } from "@/platform/define"
 
 // An agent whose passed run offers a handoff to pr-agent, for a UI check of
 // the open offers. The fake service plays a recording that gives the result

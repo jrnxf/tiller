@@ -113,8 +113,9 @@ test("a run that was live at the update starts again on a service with no agents
   const ownDb = createDb(env.DATABASE_URL)
   try {
     await ownDb.query(
-      `INSERT INTO runs (id, agent_id, number, title, state, trigger_kind, pool)
-       VALUES (gen_random_uuid(), 'daily', 1, 'Daily', 'running', 'manual', 'plan')`,
+      `INSERT INTO runs (id, chain, agent_id, number, title, state, trigger_kind, pool)
+       SELECT id, id, 'daily', 1, 'Daily', 'running', 'manual', 'plan'
+       FROM (SELECT gen_random_uuid() AS id) AS run`,
     )
     const rows = () => ownDb.query("SELECT * FROM runs")
     const before = await rows()
