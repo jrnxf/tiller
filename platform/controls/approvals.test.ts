@@ -19,6 +19,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -120,6 +121,8 @@ beforeAll(async () => {
   postgres = await startPostgres()
   await migrate(postgres.url)
   db = createDb(postgres.url)
+  // The first start of the executable, outside the waits of the tests.
+  await Bun.spawn([fakeClaude]).exited
 }, POSTGRES_START_TIMEOUT_MS)
 
 afterAll(async () => {
@@ -366,6 +369,18 @@ function writeSameVariant(): void {
 
 type LogEntry = { kind: string; [key: string]: unknown }
 
+// One executable for all launches. macOS scans each new executable at its
+// first start, one at a time for the whole machine: 0.3s alone and 2s with 8
+// processes that each start new ones. With a new executable for each launch,
+// a launch waited past the 3s of waitFor while other tests ran. Each launch
+// has its own link, whose folder holds its script.
+const fakeClaude = join(root, "claude")
+writeFileSync(
+  fakeClaude,
+  `#!/bin/sh\nscript="$(dirname "$0")/script.json"\n[ -f "$script" ] || exit 0\nexec "${process.execPath}" "${join(supportDir, "fake-claude.ts")}" "$script" "$@"\n`,
+)
+chmodSync(fakeClaude, 0o755)
+
 type Fake = { executable: string; dataDir: string; log(): LogEntry[] }
 
 let fakes = 0
@@ -373,16 +388,11 @@ let fakes = 0
 function fake(steps: FakeStep[]): Fake {
   const dir = join(root, `fake-${++fakes}`)
   const logPath = join(dir, "log.jsonl")
-  const scriptPath = join(dir, "script.json")
   const executable = join(dir, "claude")
   const script: FakeScript = { steps, log: logPath, fixtureDir }
   mkdirSync(dir, { recursive: true })
-  writeFileSync(scriptPath, JSON.stringify(script))
-  writeFileSync(
-    executable,
-    `#!/bin/sh\nexec "${process.execPath}" "${join(supportDir, "fake-claude.ts")}" "${scriptPath}" "$@"\n`,
-  )
-  chmodSync(executable, 0o755)
+  writeFileSync(join(dir, "script.json"), JSON.stringify(script))
+  symlinkSync(fakeClaude, executable)
   return {
     executable,
     dataDir: join(dir, "data"),

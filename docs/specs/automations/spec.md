@@ -1,6 +1,6 @@
 # Spec: automations
 
-Status: in progress. The automation store, the fire task, the API, the service as a sender, the run on a runner, the reminder line, the note between runs, the asks with nobody present, the sentence draft, the thread tools, the receipt card, the quiet runs, the detail view, the form, the Automations page, the Automations section of Settings, the entry points, the automation icon with the quiet row and the suggestions are built.
+Status: built. The twenty tasks of section 6 and the lock of thread worktrees are done. Version 0.1.0-pre.36 has all of it but the lock and the docs page, which came after its tag. Section 8 says which lines hold.
 Date: 2026-12-26.
 
 This is a delta spec on [the thread protocol spec](../thread-protocol/spec.md), [the hub copy spec](../hub-copy/spec.md), [the runner spec](../runner/spec.md), [the tools for threads spec](../thread-tools/spec.md) and [the desktop shell spec](../desktop-shell/spec.md). It changes only what it names. Where it is silent, those specs hold.
@@ -462,7 +462,7 @@ Each one uses only tools that a thread has today: the pull request tools, the th
 
 1. It removes a worktree only when all of these are true: its branch is merged into the default branch, or its pull request is merged. It has no changed file and no untracked file. It has no commit that the remote does not have: the head commit of a merged pull request counts as there, because a squash merge deletes the branch. Its last `HEAD` reflog entry is more than 24h old. It has no ignored env or key file of its own (`.env*`, `.dev.vars*`, `secrets.*`, `*.pem`, `*.key`, `*.p12`, at any depth outside `node_modules`, `.venv` and `venv`), unless the main checkout has the same bytes at the same path. The run compares with `cmp -s` only and never reads or prints such a file. The report names the path. A git repository inside the worktree, in an ignored folder, keeps the worktree too: git would remove it with no word, and its files are not in the list.
 2. It removes with `git worktree remove` and no `--force`, so git refuses a worktree with changes. Then it runs `git worktree prune --expire 30.days.ago`. With no `--expire`, git would forget a worktree on a disk that is not mounted at that time. The branch stays.
-3. It never removes the worktree of a tiller thread. An archive of the thread does that, with a snapshot first (runner spec, section 5.12). A removal by hand takes no snapshot and leaves the thread with the refusal `worktree_gone`. It lists such a thread by name instead. The tool `thread.list` gives the folder of each thread for this check. The run is a thread too, so a list without it is the wrong one, and the run then removes nothing. The same holds with no answer. The run also keeps each worktree under `.tiller/worktrees`, whatever the list says: tiller made it.
+3. It never removes the worktree of a tiller thread. An archive of the thread does that, with a snapshot first (runner spec, section 5.12). A removal by hand takes no snapshot and leaves the thread with the refusal `worktree_gone`. It lists such a thread by name instead. The tool `thread.list` gives the folder of each thread for this check. The run is a thread too, so a list without it is the wrong one, and the run then removes nothing. The same holds with no answer. The run also keeps each worktree under `.tiller/worktrees`, whatever the list says: tiller made it. git holds this rule too: tiller locks each worktree that it makes for a thread, so `git worktree remove` refuses it (runner spec, section 5.12, "The lock"). The rules of the prompt stay as the second guard. They also hold for a worktree that the owner made by hand and opened as the folder of a thread, which has no lock.
 4. It never removes the main checkout or the worktree that it runs in.
 5. Its result lists each worktree that it removed, and each one that it kept with the reason. With nothing to remove and nothing new to report, the run is quiet.
 
@@ -567,6 +567,12 @@ Each test guards a named bug (`docs/testing.md`). The issue file of each task na
 5. An automation with a quiet run leaves its thread with no unread dot and sends no push.
 6. A runner that was away for a day starts one late run, and the history shows one "Missed" row.
 7. The Automations page, the form, the detail view and the receipt match their mocks at desktop and phone width, light and dark.
+
+Checked against the code and the tests on 2026-12-27. No line was driven on a real Mac and a real phone for this check.
+
+- Lines 1 to 5 hold. For line 5, the "Done" push is off for each thread, so no run that went well sends one yet (hub copy spec 5.11).
+- Line 6 holds for a rule that came due in the last 12h of the absence, such as an hourly one. A daily rule that came due more than 12h before the runner is back starts no run: the history shows one "Missed" row, and the next due time starts a run as usual (section 5.5).
+- Line 7 does not hold as written. The screens differ from their mocks where the issue files of the receipt card, the page, the detail view and the form say so, with the reason.
 
 ## 9. Out of scope
 
