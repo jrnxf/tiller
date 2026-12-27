@@ -24,7 +24,7 @@ import { CredentialBanner } from "@/components/credential-banner"
 import { bandsOpenMs, useFullList } from "@/components/full-list"
 import { HandoffDialog } from "@/components/handoff-dialog"
 import { KeyList } from "@/components/key-list"
-import { newThreadTo } from "@/components/nav"
+import { newThreadTo, screens } from "@/components/nav"
 import { usePushState } from "@/components/notifications-setting"
 import { SidebarHiddenContext, SidebarSheetContext } from "@/components/page"
 import { Palette, type PaletteActions } from "@/components/palette"
@@ -331,6 +331,12 @@ function ShellBody() {
           if (needsOnly) setNeedsOnly(false)
           else showNeedsYou()
           return
+        case "automations":
+          // The page can be open already, under the full list or the sheet.
+          fullList.shrink()
+          closeSheet()
+          void navigate({ to: screens.automations.to })
+          return
         case "next-thread":
         case "previous-thread": {
           const id = threadAfter(
@@ -370,6 +376,7 @@ function ShellBody() {
       sidebar,
       needsOnly,
       showNeedsYou,
+      closeSheet,
     ],
   )
 

@@ -45,6 +45,12 @@ export const screens = {
     label: "Repositories",
     icon: BlocksIcon,
   },
+  automations: {
+    id: "automations",
+    to: "/automations",
+    label: "Automations",
+    icon: CalendarClockIcon,
+  },
   runs: { id: "runs", to: "/runs", label: "Runs", icon: ListIcon },
   tickets: {
     id: "tickets",

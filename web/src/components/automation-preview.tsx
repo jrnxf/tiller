@@ -1,6 +1,7 @@
 // The preview of a sentence (automations spec 5.13): what the runner read,
-// before Enter creates it. The Automations page, the form and the palette
-// show it under their field, with the state of `useSentenceDraft`.
+// before Enter creates it. The Automations page shows it under its field, with
+// the state of `useSentenceDraft`. The palette shows the same data as one row
+// (`automations/palette-sentence.tsx`).
 //
 // The first draw loads the words of the schedules (cronstrue), so a screen
 // loads this file with its own chunk and not with the shell.
@@ -23,21 +24,17 @@ const TOUCH = "max-md:h-11 pointer-coarse:h-11"
 export function AutomationPreview({
   field,
   onChange,
-  still = false,
   className,
 }: {
   field: Pick<SentenceField, "state" | "preview" | "submit">
   /** Opens the form at a field. Null: at its top. */
   onChange: (field: AutomationDraftField | null) => void
-  /** No motion, for the palette. */
-  still?: boolean
   className?: string
 }) {
   const { state, preview, submit } = field
   if (state.phase === "idle") return null
   const appear = cn(
-    !still &&
-      "animate-in duration-200 ease-out-strong fade-in-0 slide-in-from-bottom-1 motion-reduce:slide-in-from-bottom-0",
+    "animate-in duration-200 ease-out-strong fade-in-0 slide-in-from-bottom-1 motion-reduce:slide-in-from-bottom-0",
     className,
   )
   if (state.phase === "none") {
@@ -83,12 +80,7 @@ export function AutomationPreview({
           <PreviewSkeleton />
         ) : (
           <CardContent>
-            <div
-              className={cn(
-                "flex flex-col gap-3",
-                !still && "animate-in duration-150 fade-in-0",
-              )}
-            >
+            <div className="flex animate-in flex-col gap-3 duration-150 fade-in-0">
               <Summary preview={preview} />
               <Notes notes={preview.notes} onChange={onChange} />
               {(state.error ?? preview.refusal) !== null && (

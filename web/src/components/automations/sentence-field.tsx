@@ -2,22 +2,19 @@
 // 5.15): the text, the preview under it, and what the owner does with both.
 // The screen loads with its own chunk, because the reader brings the words
 // of the schedules (cronstrue).
-import { noDraft } from "@jrnxf/tiller/chat/protocol"
 import { ArrowUpIcon, XIcon } from "lucide-react"
 import * as React from "react"
 
 import { FIELD_BOX, HELP } from "./page-layout"
-import { useAutomationActs } from "@/api/automation-acts"
+import { useNewAutomationDraft } from "./use-new-automation-draft"
 import {
   isFromSuggestion,
   suggestedName,
   suggestionSentence,
   type AutomationSuggestion,
 } from "@/api/automation-suggestions"
-import { readSentence, useSentenceDraft } from "@/api/use-sentence-draft"
 import { AutomationPreview } from "@/components/automation-preview"
 import { Button } from "@/components/ui/button"
-import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 
 import type { Automation, AutomationDraft } from "@jrnxf/tiller/chat/protocol"
@@ -25,8 +22,6 @@ import type { AutomationLimits } from "@platform/automations/limits"
 
 import type { NewAutomationDefaults } from "@/api/automation-defaults"
 import type { AutomationFormStart } from "@/api/automation-form-start"
-
-const NO_MAC = "No Mac is paired with this hub. Fill in the fields."
 
 const notOfName = ({ field }: { field?: string }) => field !== "name"
 
@@ -72,13 +67,6 @@ export function SentenceField({
   onCreated: (automation: Automation, next: boolean) => void
   openForm: (start: AutomationFormStart) => void
 }) {
-  const { create } = useAutomationActs()
-  // A thread that works can change which place the owner used last. The place
-  // of a text stays from its read on, so Enter saves what the preview shows.
-  const [held, setHeld] = React.useState<NewAutomationDefaults | null>(null)
-  const { defaults, source, noMac } = held ?? made
-  // Before the threads came, the form picks better ones.
-  const shown = held !== null || made.settled ? defaults : null
   const id = React.useId()
   const box = React.useRef<HTMLTextAreaElement>(null)
   const [text, setText] = React.useState("")
@@ -89,62 +77,19 @@ export function SentenceField({
   // A save that failed after the owner typed on. No preview shows it.
   const [failure, setFailure] = React.useState<string | null>(null)
 
-  // A save goes on after the owner left the page. A toast then says a refusal.
-  const here = React.useRef(true)
-  React.useEffect(() => {
-    here.current = true
-    return () => {
-      here.current = false
-    }
-  }, [])
-
   const empty = text.trim() === ""
-  const field = useSentenceDraft({
-    defaults: {
-      runner: "",
-      runnerName: "",
-      provider: "",
-      model: "",
-      ...defaults,
-      madeBy: { kind: suggested === null ? "page" : "suggestion" },
-    },
+  const field = useNewAutomationDraft({
+    made,
     limits,
-    read: async (said, signal) => {
-      if (defaults === null) return noDraft("away", noMac ? NO_MAC : undefined)
-      // Before the threads came, the place is not known yet.
-      setHeld(made.settled ? made : null)
-      const answer = await readSentence(source, defaults, said, signal)
-      if (answer.state === "none") {
-        // Another Mac can answer by now. A newer read has a place of its own.
-        if (!signal.aborted) setHeld(null)
-        return answer
-      }
-      return suggested === null
-        ? answer
-        : { ...answer, draft: namedDraft(answer.draft, suggested) }
-    },
-    create: async (body) => {
-      try {
-        return await create(body)
-      } catch (error) {
-        if (!here.current) {
-          toast.add({
-            title: `Could not create ${body.name}`,
-            description: error instanceof Error ? error.message : String(error),
-            timeout: 8000,
-          })
-        }
-        throw error
-      }
-    },
-    openForm: (said, draft) =>
-      openForm({ text: said, draft, field: null, defaults: shown }),
+    madeBy: { kind: suggested === null ? "page" : "suggestion" },
+    withDraft: (draft) =>
+      suggested === null ? draft : namedDraft(draft, suggested),
+    openForm,
     created: (automation, clear) => {
       if (clear) {
         setText("")
         onHolds(false)
         setSuggested(null)
-        setHeld(null)
         box.current?.focus()
       }
       setFailure(null)
@@ -157,8 +102,6 @@ export function SentenceField({
   const change = (next: string, from = suggested) => {
     setText(next)
     onHolds(next !== "")
-    // The hook reads no text again that differs only in its spaces.
-    if (next.trim() !== text.trim()) setHeld(null)
     setSuggested(from !== null && isFromSuggestion(next, from) ? from : null)
     if (next.trim() !== "") onText()
     read(next)
@@ -267,7 +210,7 @@ export function SentenceField({
             text: text.trim(),
             draft: field.draft,
             field: at,
-            defaults: shown,
+            defaults: field.defaults,
           })
         }
       />

@@ -136,6 +136,14 @@ export const keyTable = [
     places: ["anywhere"],
     menu: "needs-you",
   },
+  // Beside ⌘⌥A, as its row is beside Needs you (automations spec 5.15).
+  {
+    id: "automations",
+    chord: { key: "s", mod: true, alt: true },
+    action: "Open Automations",
+    places: ["anywhere"],
+    menu: "automations",
+  },
   {
     id: "key-list",
     chord: { key: "/", mod: true },

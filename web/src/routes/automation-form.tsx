@@ -19,6 +19,7 @@ import {
   runnerOptions,
 } from "@/api/automation-options"
 import {
+  automationHubQuery,
   automationQuery,
   automationRunnersQuery,
   automationSettingsQuery,
@@ -28,7 +29,6 @@ import { ApiRequestError } from "@/api/client"
 import { appSettings } from "@/api/new-thread-ports"
 import {
   hasProtocolSource,
-  hubBase,
   protocolInfoQuery,
   protocolProvidersQuery,
   protocolRepositoriesQuery,
@@ -76,10 +76,7 @@ export function AutomationFormScreen({
   /** What the screen before it hands over. Null: a link, or a blank form. */
   start: AutomationFormStart | null
 }) {
-  const hub = useQuery({
-    queryKey: ["automations", "hub"],
-    queryFn: async () => (await hubBase()) !== null,
-  })
+  const hub = useQuery(automationHubQuery)
   const on = hub.data === true
   const settings = useQuery({
     ...automationSettingsQuery,
