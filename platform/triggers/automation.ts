@@ -21,6 +21,7 @@ import {
   ASK_AGAIN_MS,
   AUTOMATION_ASK_TASK,
   AUTOMATION_EXPIRE_TASK,
+  wakeEventsIn,
 } from "../db/automation-jobs"
 import {
   addPassedIn,
@@ -52,6 +53,8 @@ import { automationUrl, threadUrl } from "../notify/urls"
 import { lateWords } from "./reminder"
 import { localDay } from "./slots"
 
+import type { GitHubEvent } from "@jrnxf/tiller/chat/protocol"
+
 import type { Db, Orm } from "../db/pool"
 import type { Notification, NotificationChannel } from "../notify/channel"
 
@@ -81,6 +84,18 @@ export type AutomationFire = {
   by: AutomationRunBy
   /** The time of the fire. */
   now: Date
+  /** What an event trigger fires on. Absent for a due time and "Run now". */
+  events?: FiredEvents
+}
+
+/** The GitHub events of one run (event triggers spec 5.8 and 5.9). */
+export type FiredEvents = {
+  /** Oldest first, and at least one. */
+  list: readonly GitHubEvent[]
+  /** When the newest report of them came. */
+  readAt: Date
+  /** The events in one line, as the history shows them. */
+  words: string
 }
 
 export type AutomationActed =
@@ -166,11 +181,14 @@ type Effects = {
   /** The history changed, whatever the work says. */
   changed?: boolean
   mailbox: { runner: string; thread: string }[]
-  /** At most one: a fire can find two misses of one outage. */
+  /** What was missed. At most one: a fire can find two misses of one outage. */
+  missed?: Notification
+  /** What the work itself says. */
   push?: Notification
 }
 
-type Work = {
+/** A piece of work under the lock of its automation. */
+export type Work = {
   tx: Orm
   now: Date
   automation: AutomationRecord
@@ -187,18 +205,32 @@ export async function handleAutomation(
   rawPayload: unknown,
 ): Promise<void> {
   const payload = firePayload.parse(rawPayload)
+  await withLastTry(deps, payload.id, (limits, act) =>
+    fire(deps, payload, limits, act),
+  )
+}
+
+/**
+ * Runs a fire with its limits and its act. On the last try of the queue, a
+ * fire that throws runs once more with an act that writes the failure.
+ */
+export async function withLastTry(
+  deps: AutomationDeps,
+  id: string,
+  fireWith: (limits: AutomationLimits, act: AutomationAct) => Promise<void>,
+): Promise<void> {
   try {
     const limits = (await deps.limits?.()) ?? defaultLimits
-    await fire(deps, payload, limits, deps.act ?? actOfKind)
+    await fireWith(limits, deps.act ?? actOfKind)
   } catch (error) {
     if (!deps.lastAttempt) throw error
     // The queue gives up after this try. Without this, the automation would
     // have no job, and it would never fire again.
     const message = error instanceof Error ? error.message : String(error)
-    deps.log(`The automation ${payload.id} failed on each try: ${message}`)
+    deps.log(`The automation ${id} failed on each try: ${message}`)
     // No limit of a day here: a cap would hide the error.
     const limits = { ...defaultLimits, runsPerDay: Infinity }
-    await fire(deps, payload, limits, () =>
+    await fireWith(limits, () =>
       Promise.resolve({ kind: "refused", code: "fire_failed", message }),
     )
   }
@@ -272,7 +304,7 @@ export async function handleAutomationAsk(
  * Runs `work` under the lock of the automation, then its effects. `work` says
  * whether the automation or its history changed.
  */
-async function inWork(
+export async function inWork(
   deps: AutomationDeps,
   id: string,
   work: (work: Work) => Promise<boolean>,
@@ -296,10 +328,12 @@ async function inWork(
   for (const { runner, thread } of effects.mailbox) {
     deps.onMailboxChange?.(runner, thread)
   }
-  if (effects.push === undefined) return
-  await deps.channel?.send(effects.push).catch((error: unknown) => {
-    deps.log(`The push of an automation failed: ${String(error)}`)
-  })
+  for (const push of [effects.missed, effects.push]) {
+    if (push === undefined) continue
+    await deps.channel?.send(push).catch((error: unknown) => {
+      deps.log(`The push of an automation failed: ${String(error)}`)
+    })
+  }
 }
 
 function fire(
@@ -354,28 +388,52 @@ function fire(
       return true
     }
 
-    const claimed = await claimRunIn(tx, {
-      id: due.run,
-      automationId: automation.id,
-      by: due.by,
-      dueAt: newest.at,
-      slotKey: newest.key,
-    })
-    if (!claimed) return true
-    const acted = await act(
-      tx,
-      {
-        automation,
-        run: due.run,
-        dueAt: newest.at,
-        by: due.by,
-        now: work.now,
-      },
-      deps.log,
-    )
-    await store(work, due.run, newest.at, acted)
+    const { by, run } = due
+    const { at: dueAt, key: slotKey } = newest
+    await startRun(work, { run, by, dueAt, slotKey }, act, deps.log)
     return true
   })
+}
+
+/**
+ * Claims a run, does its act and stores what came of it. Nothing happens when
+ * a row holds its due time already.
+ */
+export async function startRun(
+  work: Work,
+  {
+    slotKey,
+    catchUp,
+    ...start
+  }: Pick<AutomationFire, "run" | "by" | "dueAt" | "events"> & {
+    slotKey: string | null
+    catchUp?: boolean
+  },
+  act: AutomationAct,
+  log: (message: string) => void,
+): Promise<boolean> {
+  const { tx, now, automation } = work
+  const { run, by, dueAt, events } = start
+  const claimed = await claimRunIn(tx, {
+    id: run,
+    automationId: automation.id,
+    by,
+    dueAt,
+    slotKey,
+    events: events?.list.length,
+    eventWords: events?.words,
+    catchUp,
+  })
+  if (!claimed) return false
+  // The check of the last run can end it, and store its note for this one.
+  const fresh = (await lockAutomationIn(tx, automation.id)) ?? automation
+  await store(
+    work,
+    run,
+    dueAt,
+    await act(tx, { ...start, automation: fresh, now }, log),
+  )
+  return true
 }
 
 async function store(
@@ -498,29 +556,40 @@ async function stopOf(
 
   const late = now.getTime() - newest.at.getTime()
   if (late >= CATCH_UP_MS) {
-    effects.push ??= missedPush(
+    effects.missed ??= missedPush(
       automation,
       `It was due ${lateWords(late)} ago, while the hub was away.`,
     )
     return { outcome: "missed", reason: "hub_away" }
   }
 
+  return (await isCapped(work, newest.at, limits))
+    ? { outcome: "skipped", reason: "daily_cap" }
+    : null
+}
+
+/** Whether the runs of the day reached the limit at a due time. */
+export async function isCapped(
+  { tx, automation }: Work,
+  dueAt: Date,
+  limits: AutomationLimits,
+): Promise<boolean> {
   // A run counts on the local day of its due time. No local day is longer
   // than two days. An event has no zone, so its day is the 24h before now.
   const { trigger } = automation
   const sameDay = (at: Date) =>
     trigger.kind === "event"
-      ? newest.at.getTime() - at.getTime() < DAY
+      ? dueAt.getTime() - at.getTime() < DAY
       : localDay(trigger.rule.timeZone, at.getTime()) ===
-        localDay(trigger.rule.timeZone, newest.at.getTime())
-  const since = new Date(newest.at.getTime() - 2 * DAY)
+        localDay(trigger.rule.timeZone, dueAt.getTime())
+  const since = new Date(dueAt.getTime() - 2 * DAY)
   const times = await readRunTimesIn(tx, automation.id, since)
   const today = times.filter(sameDay).length
   const cap = Math.min(
     automation.dailyCap ?? limits.runsPerDay,
     limits.runsPerDay,
   )
-  return today >= cap ? { outcome: "skipped", reason: "daily_cap" } : null
+  return today >= cap
 }
 
 /**
@@ -528,7 +597,7 @@ async function stopOf(
  * start. A command that waited for more than 12h comes back here, and its run
  * becomes a missed due time.
  */
-async function settleCommand(
+export async function settleCommand(
   work: Work,
   row: AutomationRunRow,
 ): Promise<Tracked["state"]> {
@@ -547,11 +616,13 @@ async function settleCommand(
   const { runner } = command
   const why = await awayWords(work, runner, row.dueAt)
   if (!(await takeBackRunIn(tx, row, why))) return "held"
+  // The events that came after it get a run of their own.
+  await wakeEventsIn(tx, automation.id, now)
   if (row.thread !== null) {
     effects.mailbox.push({ runner, thread: row.thread })
   }
   if (automation.deletedAt === null) {
-    effects.push ??= missedPush(automation, why)
+    effects.missed ??= missedPush(automation, why)
   }
   return "ended"
 }
@@ -573,7 +644,10 @@ async function awayWords(
   return `${found.name} was offline for ${lateWords(now.getTime() - since)}.`
 }
 
-function missedPush(automation: AutomationRecord, why: string): Notification {
+export function missedPush(
+  automation: AutomationRecord,
+  why: string,
+): Notification {
   return {
     title: automation.name,
     body: `Missed. ${why}`,

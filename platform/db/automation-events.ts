@@ -68,7 +68,8 @@ export async function claimEventsIn(
           automationId,
           key: event.key,
           event,
-          at: new Date(event.at),
+          // The clock of the runner can be ahead.
+          at: new Date(Math.min(event.at, now.getTime())),
           reportedAt: now,
           source,
         })),
@@ -77,6 +78,74 @@ export async function claimEventsIn(
       .returning({ key: automationEvents.key }),
   )
   return claimed.length
+}
+
+/** An event that an automation took. */
+export type TakenEvent = Pick<
+  typeof automationEvents.$inferSelect,
+  "key" | "event" | "at" | "reportedAt"
+>
+
+const taken = {
+  key: automationEvents.key,
+  event: automationEvents.event,
+  at: automationEvents.at,
+  reportedAt: automationEvents.reportedAt,
+}
+
+/** The events of an automation that wait, oldest first. */
+export async function readWaitingEventsIn(
+  tx: Orm,
+  automationId: string,
+): Promise<TakenEvent[]> {
+  return run(
+    tx
+      .select(taken)
+      .from(automationEvents)
+      .where(
+        and(
+          eq(automationEvents.automationId, automationId),
+          eq(automationEvents.state, "waits"),
+        ),
+      )
+      .orderBy(automationEvents.at, automationEvents.key),
+  )
+}
+
+/** The events of a row of the history, oldest first. */
+export async function readRunEventsIn(
+  tx: Orm,
+  runId: string,
+): Promise<TakenEvent[]> {
+  return run(
+    tx
+      .select(taken)
+      .from(automationEvents)
+      .where(eq(automationEvents.run, runId))
+      .orderBy(automationEvents.at, automationEvents.key),
+  )
+}
+
+/** Puts events in a row of the history: they wait no more. */
+export async function setEventsRunIn(
+  tx: Orm,
+  automationId: string,
+  events: readonly TakenEvent[],
+  to: { run: string; state: "sent" | "missed" | "skipped" },
+): Promise<void> {
+  if (events.length === 0) return
+  const keys = events.map(({ key }) => key)
+  await run(
+    tx
+      .update(automationEvents)
+      .set(to)
+      .where(
+        and(
+          eq(automationEvents.automationId, automationId),
+          inArray(automationEvents.key, keys),
+        ),
+      ),
+  )
 }
 
 /** What the reports of a runner say of its reads. */

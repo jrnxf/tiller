@@ -237,6 +237,38 @@ export function gitHubEventWords(event: GitHubEvent): string {
   }
 }
 
+/** The most names in the words of several events. */
+const NAMED_EVENTS = 3
+
+/**
+ * Several events of one trigger in words, oldest first: "3 events: #428, #429
+ * and #430 opened". One event has the words of `gitHubEventWords`.
+ */
+export function gitHubEventsWords(events: readonly GitHubEvent[]): string {
+  const [first] = events
+  if (first === undefined) return ""
+  if (events.length === 1) return gitHubEventWords(first)
+  const names = events.map(({ event, number, branch, head }) =>
+    event === "check.failed"
+      ? `${cleanGitHubText(branch ?? `#${number}`)} at ${head?.slice(0, 7)}`
+      : `#${number}`,
+  )
+  const more = names.length - NAMED_EVENTS
+  const parts =
+    more > 0 ? [...names.slice(0, NAMED_EVENTS), `${more} more`] : names
+  const list = `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`
+  const count = `${events.length} events:`
+  switch (first.event) {
+    case "pull_request.opened":
+    case "issue.opened":
+      return `${count} ${list} opened`
+    case "label.added":
+      return `${count} ${list} labeled ${cleanGitHubText(first.label ?? "")}`
+    case "check.failed":
+      return `${count} checks failed on ${list}`
+  }
+}
+
 // --- The report --------------------------------------------------------------
 
 /** The most events in one report. The runner sends the rest in the next. */

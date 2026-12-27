@@ -92,6 +92,7 @@ import type {
   SecretAccess,
   ShowAccess,
   ThreadMode,
+  ToolRunner,
 } from "../tools/tool"
 
 export type RunnerOptions = {
@@ -322,6 +323,8 @@ export type Runner = {
   readonly shows: ShowAccess
   /** The automations for their tools, or null with no hub client. */
   readonly automations: AutomationAccess | null
+  /** Writes the note of a run for the next one (automations spec 5.8). */
+  readonly note: ToolRunner["note"]
   /** The secret cards for `chat.request_secret` (secret prompt spec 5.3). */
   readonly secrets: SecretAccess
   /** Writes that a run of an automation found nothing (spec 5.7). */
@@ -1356,6 +1359,11 @@ export function startRunner(options: RunnerOptions): Runner {
     repositories,
     shows,
     automations,
+    async note(thread, turn, event) {
+      const host = hosts.get(thread)
+      if (host === undefined || host.closed || host.deleting) return false
+      return host.note(turn, event)
+    },
     async quiet(thread, turn, event) {
       const host = hosts.get(thread)
       if (host === undefined || host.closed || host.deleting) return false

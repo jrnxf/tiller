@@ -3,19 +3,22 @@
 // is here and not in the runner, so one place says who can start a run.
 
 import { claimEventsIn, listEventAutomations } from "../db/automation-events"
+import { wakeEventsIn } from "../db/automation-jobs"
 import { lockAutomationIn } from "../db/automation-runs"
 import { inTransaction, ormOf } from "../db/runs"
-import { settleEventsIn, type SettleEvents } from "./settle"
 
-import type {
-  AutomationTrigger,
-  EventTrigger,
-  GitHubEvent,
-} from "@jrnxf/tiller/chat/protocol"
+import type { EventTrigger, GitHubEvent } from "@jrnxf/tiller/chat/protocol"
 
 import type { EventSource } from "../db/automation-events"
 import type { AutomationRecord } from "../db/automations"
-import type { Db } from "../db/pool"
+import type { Db, Orm } from "../db/pool"
+
+/**
+ * Makes sure that the events that wait get settled. The caller holds the lock
+ * of the automation in `tx`. A throw takes the claim back too, so the runner
+ * reports the events again.
+ */
+export type WakeEvents = (tx: Orm, id: string, now: Date) => Promise<void>
 
 /** Whether the filter of a trigger lets an event through (spec 5.1). */
 function passes(trigger: EventTrigger, event: GitHubEvent): boolean {
@@ -55,23 +58,29 @@ function passes(trigger: EventTrigger, event: GitHubEvent): boolean {
 }
 
 /**
- * Whether an event is older than the automation. A Mac that slept can report
- * it for another automation of the same repository. A failed check has the
- * time of its read: it says what is red now.
+ * Whether an event is older than the automation, or than its last resume or
+ * its trigger. A Mac that slept can report one for another automation of the
+ * same repository, and it never saw a pause of that time. A failed check has
+ * the time of its read: it says what is red now.
  */
-function isBefore(event: GitHubEvent, createdAt: Date): boolean {
+function isBefore(event: GitHubEvent, since: Date): boolean {
   if (event.event === "check.failed") return false
   // GitHub writes a time in whole seconds.
-  return event.at < Math.floor(createdAt.getTime() / 1000) * 1000
+  return event.at < Math.floor(since.getTime() / 1000) * 1000
 }
 
 function wantedBy(
-  { trigger, createdAt }: { trigger: AutomationTrigger; createdAt: Date },
+  {
+    trigger,
+    createdAt,
+    eventsSince,
+  }: Pick<AutomationRecord, "trigger" | "createdAt" | "eventsSince">,
   events: readonly GitHubEvent[],
 ): GitHubEvent[] {
   if (trigger.kind !== "event") return []
+  const since = eventsSince ?? createdAt
   return events.filter(
-    (event) => passes(trigger, event) && !isBefore(event, createdAt),
+    (event) => passes(trigger, event) && !isBefore(event, since),
   )
 }
 
@@ -82,13 +91,13 @@ const isActiveOn = (automation: AutomationRecord, runner: string) =>
 
 /**
  * Takes events for the automations of one runner. Each automation claims its
- * events and settles them once, in one transaction, so one report starts at
- * most one run of it. An error of one automation does not hold up the others.
+ * events and wakes its settle once (./settle.ts), in one transaction, so one
+ * report starts at most one run of it. An error of one automation does not hold up the others.
  * It throws at the end, so the source reports the events again: the claims
  * that hold then change nothing.
  */
 export async function takeEvents(
-  { db, settle = settleEventsIn }: { db: Db; settle?: SettleEvents },
+  { db, wake = wakeEventsIn }: { db: Db; wake?: WakeEvents },
   {
     source,
     runner,
@@ -106,20 +115,19 @@ export async function takeEvents(
   for (const listed of await listEventAutomations(db, runner)) {
     if (wantedBy(listed, events).length === 0) continue
     try {
-      const after = await inTransaction(db, async (client) => {
+      await inTransaction(db, async (client) => {
         const tx = ormOf(client)
         // A pause or a change can come between the list and the lock.
         const automation = await lockAutomationIn(tx, listed.id)
-        if (automation === null || !isActiveOn(automation, runner)) return null
+        if (automation === null || !isActiveOn(automation, runner)) return
         const wanted = wantedBy(automation, events)
         const claimed = await claimEventsIn(tx, automation.id, {
           source,
           events: wanted,
           now,
         })
-        return claimed === 0 ? null : settle(tx, automation.id, now)
+        if (claimed > 0) await wake(tx, automation.id, now)
       })
-      await after?.()
     } catch (error) {
       errors.push(error)
     }

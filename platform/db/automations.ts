@@ -13,6 +13,7 @@ import {
   gte,
   isNotNull,
   isNull,
+  lt,
   or,
   sql,
 } from "drizzle-orm"
@@ -25,7 +26,11 @@ import {
   type AutomationLimits,
 } from "../automations/limits"
 import { nextDueTimes } from "../automations/trigger"
-import { AUTOMATION_MAX_ATTEMPTS, syncAskJobsIn } from "./automation-jobs"
+import {
+  AUTOMATION_MAX_ATTEMPTS,
+  syncAskJobsIn,
+  wakeEventsIn,
+} from "./automation-jobs"
 import { run, type Db, type Orm } from "./pool"
 import { inTransaction, ormOf } from "./runs"
 import { automations } from "./schema"
@@ -79,10 +84,14 @@ export type AutomationRecord = {
   createdAt: Date
   updatedAt: Date
   deletedAt: Date | null
+  /** The last resume or change of the trigger. No older event starts it. */
+  eventsSince: Date | null
 }
 
 type NewReminder = {
   kind: "reminder"
+  /** The runner that reads GitHub for an event trigger with no line. */
+  runner?: string
   /** The thread that gets the line, with its runner. Null: a push only. */
   line: { thread: string; runner: string } | null
 }
@@ -162,8 +171,10 @@ type Fields = Partial<typeof automations.$inferInsert>
 
 // The CHECKs of the table hold each text to its type.
 export function toRecord(row: Row): AutomationRecord {
+  // Only the write of a note reads the time of the last clear.
+  const { noteClearedAt: _, ...fields } = row
   return {
-    ...row,
+    ...fields,
     kind: row.kind as AutomationKind,
     trigger: row.trigger as AutomationTrigger,
     state: row.state as AutomationState,
@@ -276,7 +287,10 @@ export async function makeAutomation(
   const nextAt = dueAfter(trigger, now)
   let fields: Fields
   if (input.kind === "reminder") {
-    fields = { runner: input.line?.runner, thread: input.line?.thread }
+    fields = {
+      runner: input.line?.runner ?? input.runner,
+      thread: input.line?.thread,
+    }
   } else {
     checkRunRule(trigger, limits, now)
     const dailyCap = input.dailyCap ?? limits.runsPerDay
@@ -362,6 +376,8 @@ async function write(
     // A change of the name or of the prompt leaves the job alone: its time
     // can be now, and the fire that holds it goes on.
     if (fields.nextAt !== undefined) await syncJob(tx, written)
+    // A pause ends the wait of its events, and a restore goes on with it.
+    await wakeEventsIn(tx, id, now)
     return toRecord(written)
   })
 }
@@ -390,11 +406,11 @@ export async function changeAutomation(
     }
     const nextAt = dueAfter(trigger, now)
     if (row.kind === "run") checkRunRule(trigger, limits, now)
-    if (row.state === "paused") return change
+    if (row.state === "paused") return { ...change, eventsSince: now }
     if (row.kind === "run" && row.state === "ended") {
       await checkActiveCount(tx, limits)
     }
-    return { ...change, state: "active", nextAt }
+    return { ...change, state: "active", nextAt, eventsSince: now }
   })
 }
 
@@ -435,7 +451,7 @@ export async function resumeAutomation(
     if (row.state === "active") return null
     const nextAt = dueAfter(row.trigger as AutomationTrigger, now)
     if (row.kind === "run") await checkActiveCount(tx, limits)
-    return { state: "active", nextAt }
+    return { state: "active", nextAt, eventsSince: now }
   })
 }
 
@@ -486,15 +502,47 @@ export async function restoreAutomation(
   )
 }
 
-/** Clears the note that a run wrote for the next one. Null for an unknown id. */
+/**
+ * Clears the note that a run wrote for the next one. The time of the clear
+ * stays, also with no note: a Mac that was away can still hold an older one
+ * (`setAutomationNoteIn`). Null for an unknown id.
+ */
 export async function clearAutomationNote(
   db: Db,
   id: string,
   options: AutomationWriteOptions = {},
 ): Promise<AutomationRecord | null> {
   const { now = new Date() } = options
-  return write(db, id, { ...options, now }, (row) =>
-    row.note === null ? null : { note: null, noteAt: null },
+  return write(db, id, { ...options, now }, () => ({
+    note: null,
+    noteAt: null,
+    noteClearedAt: now,
+  }))
+}
+
+/**
+ * Stores the note of a run that ends, in the transaction that ends the run.
+ * A note from before the last clear of the owner stays away. It is no change
+ * of the owner, so `updated_at` stays.
+ */
+export async function setAutomationNoteIn(
+  tx: Orm,
+  id: string,
+  { text, at }: { text: string; at: Date },
+): Promise<void> {
+  await run(
+    tx
+      .update(automations)
+      .set({ note: text, noteAt: at })
+      .where(
+        and(
+          eq(automations.id, id),
+          or(
+            isNull(automations.noteClearedAt),
+            lt(automations.noteClearedAt, at),
+          ),
+        ),
+      ),
   )
 }
 

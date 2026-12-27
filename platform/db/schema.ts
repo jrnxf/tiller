@@ -1022,6 +1022,11 @@ export const automations = pgTable("automations", {
   dailyCap: integer("daily_cap"),
   note: text("note"),
   noteAt: timestamp("note_at", { withTimezone: true, mode: "date" }),
+  /** When the owner last cleared the note. No older note comes back. */
+  noteClearedAt: timestamp("note_cleared_at", {
+    withTimezone: true,
+    mode: "date",
+  }),
   madeBy: json("made_by").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
     .defaultNow()
@@ -1030,6 +1035,8 @@ export const automations = pgTable("automations", {
     .defaultNow()
     .notNull(),
   deletedAt: timestamp("deleted_at", { withTimezone: true, mode: "date" }),
+  /** The last resume or change of the trigger. No older event starts it. */
+  eventsSince: timestamp("events_since", { withTimezone: true, mode: "date" }),
 })
 
 /** What the owner changed of the settings of automations. One row. */
@@ -1062,6 +1069,10 @@ export const automationRuns = pgTable("automation_runs", {
   thread: uuid("thread"),
   command: uuid("command"),
   by: text("by").default("trigger").notNull(),
+  /** How many events the row holds. Null for a due time and a "Run now". */
+  events: integer("events"),
+  eventWords: text("event_words"),
+  catchUp: boolean("catch_up").default(false).notNull(),
 })
 
 /** Each event that an automation took (event triggers spec 5.7). */

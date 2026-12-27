@@ -197,7 +197,7 @@ type Trigger =
     }
 ```
 
-- The record of an automation gets no new column. `next_at` is empty for an event trigger, and no job sits in the queue. A check of the table refuses an active automation with no `next_at`. Migration 0095 makes it hold for a time trigger only.
+- The record of an automation gets one new column, `events_since` (section 5.6). `next_at` is empty for an event trigger, and no job sits in the queue. A check of the table refuses an active automation with no `next_at`. Migration 0095 makes it hold for a time trigger only.
 - A filter takes only the fields of its event. Another field is refused.
 - GitHub ignores the case of a repository name and of a label. The schemas of the trigger and of the event write both in lowercase, in the service and in the runner (`chat/protocol/automation-events.ts`). So the door compares the two texts as they are, and a key cannot differ by case. A branch name keeps its case, because git does.
 - The words of a trigger: "When a pull request opens in owner/name", "When an issue opens in owner/name", "When the label bug is added in owner/name", "When a check fails on main of owner/name", "When a check fails on a pull request of owner/name". With no branch: "When a check fails on the default branch of owner/name".
@@ -328,6 +328,9 @@ Rules:
 2. A later read reports each key that is not in `event_seen`. An event whose time is more than 5m before the first read is old, and its key goes to `event_seen` with no report. The read holds only what changed last (section 5.3), so a comment can bring an old pull request or a label of last week into a later read, and so can a reopen. The 5m allow for a clock of the machine that is ahead of GitHub's. A `check.failed` has the time of its read, so this rule does not hold for it.
 3. The runner writes a key to `event_seen` only after the service took it. With no answer, the next read finds the key again and reports it again.
 4. A pause removes the row of `event_watches`. A resume is a first read again, so events during a pause start nothing. The same holds for a change of the repository, the event or the branch.
+   - The service holds the same rule for a runner that was away and never saw the pause. It stores the time of the last resume and of the last change of the trigger (`events_since`), and an event from before that time starts nothing. A `check.failed` has the time of its read, so this does not hold for it.
+   - A pause or a change of the trigger also ends the wait of the events that the service took before it. They join one `skipped` row with the reason `changed`. A resume does not start them.
+   - A delete keeps the events that wait. A restore goes on with them, and one that is then more than 12h old is missed. So an undo of a delete loses nothing in silence.
 5. The runner removes a key that is older than 90 days and that the last read did not give.
 6. A read whose entry of the list changed while it ran counts for nothing. The new entry gets a read at once, not at the next pace, so what happens right after a save counts.
 
@@ -345,12 +348,12 @@ Rules:
 // 200: { taken: string[] }
 ```
 
-The door is one function of the service. It takes events and their source, and does these steps in one transaction for each automation:
+The door is one function of the service. It takes events and their source, and does the first three steps and the wake of step 4 in one transaction for each automation:
 
 1. Find each active automation of that runner whose trigger names the event and the repository.
 2. Apply the filter: `from`, `mine`, `label`, `branch` and `pullRequests`.
 3. Claim the pair of the automation and the key in a new table, `automation_events`. A pair that exists is a repeat and changes nothing.
-4. Settle the automation (section 5.8), once for all the events that this report claimed.
+4. Wake the settle of the automation (section 5.8), once for all the events that this report claimed. The settle is a job of the queue, and the claim and the job are written together.
 
 An event that is older than the automation starts nothing: a Mac that slept can report it for another automation of the same repository. `check.failed` has the time of its read, so this rule does not hold for it.
 
@@ -364,9 +367,9 @@ So an event has two guards against a second run: the memory of the runner, and t
 
 ### 5.8 Fold, catch-up and the limits
 
-The service settles an automation after the claims of a report, and after each run of it ends. In this order, the first that holds decides:
+The service settles an automation after the claims of a report, after each run of it ends, and when the first event that waits gets 12h old. The settle is one job of the queue for each automation, so it has the retries, the push and the mailbox of each other fire. What wakes it adds the job in its own transaction, so a stop of the service loses no event. The door, the run tracker, the settle and each write of the owner take the lock of the automation row first, so two of them never act at one time. In this order, the first that holds decides:
 
-1. **Too old.** Each event whose time is more than 12h before now joins one `missed` row, with the reason `runner_away` and a count. The owner gets one push. 12h is the catch-up window of a time trigger.
+1. **Too old.** Each event whose time is more than 12h before now joins one `missed` row with a count. The owner gets one push. 12h is the catch-up window of a time trigger. The reason is `runner_away` when the runner told of the event 12h late or did not take the last command, `waits_on_you` or `still_working` when the event waited for the last run, and `hub_away` when the service was off.
 2. **A run works or waits on the owner, or its command waits in the mailbox.** The events stay. Nothing starts.
 3. **The daily cap is reached.** The events join one `skipped` row with the reason `daily_cap` and a count.
 4. **Else: one run starts with each event that waits.**
@@ -378,9 +381,11 @@ So:
 - An automation never has two runs at one time.
 - The limit of 1h between two due times does not hold for events (section 11, pick 6). The limit of 24 runs a day for each automation and the limit of 20 active automations hold. An event has no time zone, so its day is the 24h before the run.
 - "Run now" starts a run with no event.
-- A reminder with an event trigger sends one push for each settle, and adds one line. No model runs. Its text gets one line for the events: "#421 opened by octocat", or "3 events" with the first one.
+- A run that cannot start (a refused command, or a fire that failed on each try) is a `failed` row that holds its events. They do not start another run, as a due time does not.
+- A reminder with an event trigger sends one push for each settle, and adds one line. No model runs. Its text gets one line for the events: "#421 opened by octocat", or "3 events: #428, #429 and #430 opened".
+- An event trigger needs a runner that reads GitHub, also for a reminder with no thread. Such a reminder names it in `runner`. The API refuses one with no runner.
 
-A `check.failed` event has the time of its read, so it is never too old: it says that the head is red now.
+A `check.failed` event has the time of its read, so it is never too old when the runner reports it: it says that the head is red now. It can get too old while it waits for a run.
 
 ### 5.9 The run
 
@@ -430,9 +435,9 @@ When two states hold, the first of this order shows: the runner is too old, `gh`
 
 ### 5.12 The run history
 
-- `automation_runs` gets one column, `events`: the count of events of the run. `detail` holds the first event in words: "#431 opened by octocat", or "3 events: #428, #429 and #430 opened".
-- A run of several events that follows an absence gets the mark "catch-up".
-- A `missed` row and a `skipped` row count events: "Missed, 5 events".
+- `automation_runs` gets three columns. `events` is the count of events of the row. `event_words` holds them in words: "#431 opened by octocat", or "3 events: #428, #429 and #430 opened". `catch_up` is the mark below. `detail` stays the answer of the run: the end of a run writes it, so it cannot hold the events too.
+- A run of two or more events gets the mark "catch-up" when the runner told of one of them 10m or more after it happened. The slowest pace is 5m, so the runner was then away.
+- A `missed` row and a `skipped` row count events: "Missed, 5 events". The times of such a row are those of its first and its last event. The due time of a run of events is the time of its settle.
 - `automation_events` holds each claim: the automation, the key, the event, its time, and the run that got it.
 
 ### 5.13 The API and the line
@@ -442,7 +447,7 @@ When two states hold, the first of this order shows: the runner is too old, `gh`
 | `POST /v1/automations/events` | The report (section 5.7). Only a runner credential opens it |
 | The frame `triggers`, from the hub to the runner | The repositories and events that the runner must read. The hub sends it after `welcome` and at each change. It goes through the protocol spec (decision 0014, item 5) |
 | The feature `triggers.github` in `hello` | The hub sends the frame only to a runner that names it |
-| `POST` and `PATCH /v1/automations` | They take an event trigger, and check its shape and the repository name |
+| `POST` and `PATCH /v1/automations` | They take an event trigger, and check its shape and the repository name. An event trigger needs a `runner`, also in a reminder with no `line` |
 | `GET /v1/automations` and `/:id` | They give the words of the trigger, the states of section 5.11 and the time of the last read |
 
 The list of the frame, in the field `github`:
