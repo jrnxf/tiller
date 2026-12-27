@@ -261,7 +261,7 @@ test("a list written on another connection reaches the change listener", async (
       const rows = await db.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM pg_stat_activity
          WHERE datname = current_database()
-           AND application_name = 'agents-ticket-changes'
+           AND application_name = 'tiller-ticket-changes'
            AND query LIKE 'LISTEN%'`,
       )
       if ((rows[0]?.n ?? 0) > 0) break

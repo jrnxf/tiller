@@ -300,7 +300,7 @@ describe("the delivery", () => {
     const service = createAttachments({ db, store, registry, sandbox })
     const run = await newRun("coder")
     await sandbox.create(run.id, {
-      image: "agents-sandbox:test",
+      image: "tiller-sandbox:test",
       limits: { memoryMb: 512, cpus: 1, pids: 64, diskMb: 1024 },
     })
     const mine = utf8("The notes of the agent.")

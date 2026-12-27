@@ -43,7 +43,7 @@ export const ENVOY_IMAGE =
   "docker.io/envoyproxy/envoy@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb"
 
 /** The prefix of the name of the Envoy container of a run. */
-export const EGRESS_PREFIX = "agents-egress-"
+export const EGRESS_PREFIX = "tiller-egress-"
 
 // The folder of a run, as Envoy sees it.
 const INSIDE = "/egress"

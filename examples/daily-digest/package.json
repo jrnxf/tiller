@@ -1,5 +1,5 @@
 {
-  "name": "agents-daily-digest",
+  "name": "tiller-daily-digest",
   "private": true,
   "type": "module",
   "scripts": {

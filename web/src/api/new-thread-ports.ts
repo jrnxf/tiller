@@ -32,22 +32,6 @@ export const RUNS_ON_LABELS: Readonly<Record<RunsOn, string>> = {
  */
 export const HOST_SPEAKS = false
 
-/**
- * The key of the trust marks that the window kept before the runner kept
- * them (issue 12, item 6). The page no longer reads it. The first start of
- * the runner marked the folder of each old thread, so nothing moves.
- */
-const OLD_TRUST_KEY = "agents.trusted-folders.v1"
-
-/** Removes the old trust marks of the window, once at start. */
-export function dropOldTrustMarks(): void {
-  try {
-    window.localStorage.removeItem(OLD_TRUST_KEY)
-  } catch {
-    // A private window or a store that refuses: the page reads it no more.
-  }
-}
-
 /** Opens the native folder dialog. Null on cancel. */
 export type ChooseFolder = () => Promise<string | null>
 

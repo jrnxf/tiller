@@ -5,7 +5,7 @@
 // by its image id, as the build argument TILLER_BASE, so the profile cannot
 // name another base, and a new base makes a new build.
 //
-// The tag is `agents-profile:<first 16 characters of the build key>`. The
+// The tag is `tiller-profile:<first 16 characters of the build key>`. The
 // build key is the SHA-256 of the profile hash, the image id of the base and
 // the service instance. The image has the label of the instance too, so the
 // sweep of one service lists and removes only its own images, and two
@@ -30,7 +30,7 @@ import { containerfileProblems } from "./containerfile"
 import type { ImageLabels } from "../sandbox/types"
 
 /** The repository of each profile image, as Podman lists it. */
-export const PROFILE_IMAGE_REPOSITORY = "localhost/agents-profile"
+export const PROFILE_IMAGE_REPOSITORY = "localhost/tiller-profile"
 
 /** The length of the build key in the tag. */
 const TAG_LENGTH = 16
@@ -293,7 +293,7 @@ export function createProfileImages(deps: ProfileImageDeps): ProfileImages {
         output,
       }
     }
-    // The checks of the image file refuse `LABEL agents.*`, so the labels of
+    // The checks of the image file refuse `LABEL tiller.*`, so the labels of
     // the base reach the image. A check after the build makes sure of it.
     const built = await fits(tag)
     if (built !== undefined) {

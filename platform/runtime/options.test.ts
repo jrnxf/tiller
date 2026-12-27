@@ -96,7 +96,7 @@ const source = {
   HOME: "/home/user",
   CLAUDE_CONFIG_DIR: "/home/user/.claude",
   ANTHROPIC_BASE_URL: "https://example.com",
-  DATABASE_URL: "postgres://user:secret@192.0.2.1/agents",
+  DATABASE_URL: "postgres://user:secret@192.0.2.1/tiller",
 }
 
 function input(overrides: Partial<QueryOptionsInput> = {}): QueryOptionsInput {

@@ -319,7 +319,7 @@ describe("defineAgent workspace", () => {
     // The defaults of M4 6.8.
     expect(defineAgent({ ...base, workspace }).workspace).toEqual({
       repository: "example/project",
-      image: "agents-sandbox:2",
+      image: "tiller-sandbox:2",
       egress: [],
       maxNetwork: "limited",
       models: [],

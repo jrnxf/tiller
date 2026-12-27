@@ -74,7 +74,7 @@ const coder: Agent = {
     prompt: () => "Make the plan.",
     workspace: {
       repository: "acme/shop",
-      image: "agents-sandbox:2",
+      image: "tiller-sandbox:2",
     },
   }),
   triggers: [

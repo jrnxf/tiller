@@ -4,7 +4,7 @@ import { createDb } from "./pool"
 
 test("an error on an idle client is reported and does not crash", async () => {
   const seen: Error[] = []
-  const db = createDb("postgres://user:pw-secret@192.0.2.1:5432/agents", {
+  const db = createDb("postgres://user:pw-secret@192.0.2.1:5432/tiller", {
     onError: (error) => seen.push(error),
   })
   try {
@@ -16,7 +16,7 @@ test("an error on an idle client is reported and does not crash", async () => {
 })
 
 test("without a callback the error is logged without the connection string", async () => {
-  const db = createDb("postgres://user:pw-secret@192.0.2.1:5432/agents")
+  const db = createDb("postgres://user:pw-secret@192.0.2.1:5432/tiller")
   const logged: unknown[][] = []
   const original = console.error
   console.error = (...args: unknown[]) => void logged.push(args)

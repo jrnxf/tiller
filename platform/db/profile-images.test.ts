@@ -39,7 +39,7 @@ test("a kept workspace keeps the image of its older profile in use", async () =>
   })
   await insertWorkspace(db, {
     runId,
-    volume: "agents-ws-kept",
+    volume: "tiller-ws-kept",
     branch: "agents/kept",
     repository: "example/app",
     profileHash: older,

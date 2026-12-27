@@ -34,11 +34,11 @@ Each fact has a plain name. Each fact held on 2026-12-10, before the tasks of se
 | Run 17 | The builder run on ticket 216 died after 11m, at 4.19 USD, with exit code 137. The memory peak of its container was 2G, at a limit of 2048 MB. Its last command was `bun preflight` | The host journal, 2026-12-10 |
 | Parallel checks | `bun preflight` starts five checks at once: lint, format, typecheck, tests and the registry build | `scripts/preflight.ts:8-14` |
 | Custom image | The agent file can already name another image (`workspace.image`). Its labels come from the default image that it is built from. A run fails at its start when the labels do not match the service | `platform/define/agent.ts:103`, `platform/runs/workspace.ts:459-476` |
-| Image hash | The build of the default image writes a hash of every file of `sandbox/` into the label `agents.build` | `platform/sandbox/image-fit.ts:55-96` |
+| Image hash | The build of the default image writes a hash of every file of `sandbox/` into the label `tiller.build` | `platform/sandbox/image-fit.ts:55-96` |
 | Limit bounds | The platform default and maximum of each limit (before PR 418, 2026-12-18): memory 2048 MB (max 8192), processors 2 (max 9), processes 512 (max 512), disk 4 GB (max 9), command 120 s (max 600) | `platform/define/agent.ts:150-160` at `77cd0c9ea`. PR 407 moved the bounds to `platform/profile/limits.ts`. |
 | Admission | Admission adds the memory limits of the live sandboxes and holds a run when the sum is over `SANDBOX_MEMORY_TOTAL_MB` (default 8192). It reads the limit from the agent | `platform/runs/admission.ts:153-198`, `platform/sandbox/defaults.ts:6` |
 | A repository setting | The network level is already a setting of the repository, kept in `repository_networks` and set only by the owner in the web app | M4 6.15, migration 0051 |
-| Postgres layer | A layer that installs `postgresql-17` on top of `agents-sandbox:2` built in 15 s, and in 1 s from the cache. It added 313 MB (1.196 GB to 1.509 GB). The labels of the base stayed | Measured on the development machine, 2026-12-10, rootless Podman |
+| Postgres layer | A layer that installs `postgresql-17` on top of `tiller-sandbox:2` built in 15 s, and in 1 s from the cache. It added 313 MB (1.196 GB to 1.509 GB). The labels of the base stayed | Measured on the development machine, 2026-12-10, rootless Podman |
 | Change rate | In the 30 days before 2026-12-10, the head of the default branch moved 203 times (first-parent history), about 7 times a day. 7 of these 203 head moves touched `sandbox/Containerfile` or `scripts/preflight.ts` (3.4%). Counted over the non-merge commits, not head moves, 9 of 1098 non-merge commits touched these files (0.8%) | `git log --first-parent`, `git log --no-merges` |
 | Postgres in tests | The test helper needs `initdb` and `pg_ctl` on `PATH`, or their folder in `PG_BIN`. Debian puts them in `/usr/lib/postgresql/17/bin` | `platform/testing/postgres.ts:58`, `docs/agents.md:342` |
 | Host measurement | The checks of `bun preflight` ran in a container with the flags of a run, a limit of 8 GiB and 2 processors. No memory kill. With `/tmp` in RAM, the peak was 2124 MiB (862 MiB of processes, 1077 MiB of file cache, 506 MiB of `/tmp`). With `/tmp` on disk, the peak was 1727 MiB (841 MiB of processes). The tests took 285 s. Not measured: the pack check, the browser tests, the `claude` process and a Postgres download | The service host, 2026-12-10 |
@@ -93,7 +93,7 @@ The image file:
 
 - Its first two instructions are `ARG TILLER_BASE` and `FROM ${TILLER_BASE}`. An argument in `FROM` must be declared before it, or it expands to nothing. The service passes the base image by its image id as the build argument `TILLER_BASE`. So the profile cannot name another base, and a new base makes a new build.
 - It has one stage, and no `COPY` and no `ADD`. The build gets an empty folder as its context. So the two files of the profile are all that the approval must cover. A profile that needs a file in its image downloads it in a `RUN` step with a checksum, as `sandbox/Containerfile` does for Bun and Node.
-- It may not set `LABEL agents.*`, `USER`, `ENTRYPOINT` or `CMD`. The service checks the text before the build. The labels of the base must reach the run untouched (fact "Custom image").
+- It may not set `LABEL tiller.*`, `USER`, `ENTRYPOINT` or `CMD`. The service checks the text before the build. The labels of the base must reach the run untouched (fact "Custom image").
 
 ### 3.2 The approval
 
@@ -166,7 +166,7 @@ A run that reaches its time limit or its spend cap in the check fails with that 
 
 The service builds the image of a profile when the owner approves it, and again at the start of a run when the image is missing (choice 4).
 
-- The tag is `agents-profile:<first 16 characters of the build key>`. The repository name is not in the tag: an image name must be lower case, and a repository name may hold upper case or start with a dot. The build key is the SHA-256 of the profile hash and the image id of the base.
+- The tag is `tiller-profile:<first 16 characters of the build key>`. The repository name is not in the tag: an image name must be lower case, and a repository name may hold upper case or start with a dot. The build key is the SHA-256 of the profile hash and the image id of the base.
 - The build runs rootless Podman on the host, like `tiller sandbox build`, with the empty context of 3.1.
 - The build has the network of Podman by default. It needs it to download packages. The runs never get it: a run keeps the network level of its repository (M4 6.15). The `RUN` lines are approved content, so the build runs only text that the owner read.
 - A build at the start of a run shows a "Building the image of the profile" step in the transcript. A failed build fails the run with kind `start`, with the last lines of the build output as the detail of the failure. The **Build again** button is not built: a retry of the run builds again.
@@ -226,7 +226,7 @@ RUN apt-get -o APT::Sandbox::User=root update \
 ENV PG_BIN=/usr/lib/postgresql/17/bin
 ```
 
-17.12-0+deb13u1 is the candidate of the Debian snapshot of the base image on 2026-12-10 (`apt-cache policy postgresql-17` in `agents-sandbox:2`). A move of the snapshot needs a new version here.
+17.12-0+deb13u1 is the candidate of the Debian snapshot of the base image on 2026-12-10 (`apt-cache policy postgresql-17` in `tiller-sandbox:2`). A move of the snapshot needs a new version here.
 
 The reasons for each value:
 
@@ -348,7 +348,7 @@ Reason for A: the approved profile is content that the owner read, so it stays s
 - **4096 MB is not measured for the serial check.** The host measurement covers the checks of `bun preflight` at once: peak 2124 MiB with `/tmp` in RAM, 1727 MiB on disk. It does not cover the serial check, the pack check or the `claude` process.
 - **The time of the serial check in the container is not measured.** With a command time of 600 s and a run time of 60 minutes, 3 checks of the pack step could fill much of a run.
 - **The build has the default network.** An approved `RUN` line can reach any host at build time. A build through the egress proxy at the level of the repository would close it. Not in this spec.
-- **One base image.** All profiles build on `agents-sandbox:2`. A repository in another language still gets Bun, Node and the compiler tool chain. No data on a repository that needs a smaller base.
+- **One base image.** All profiles build on `tiller-sandbox:2`. A repository in another language still gets Bun, Node and the compiler tool chain. No data on a repository that needs a smaller base.
 
 ## 9. Out of scope
 

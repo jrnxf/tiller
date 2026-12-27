@@ -251,7 +251,7 @@ type Shared = {
 // The folder of the cluster of this process. The pid in the name lets a test
 // file that `bun test --isolate` loads with fresh modules find the cluster.
 // Each worker of `bun test --parallel` is a process, so each has its own.
-const FOLDER_PREFIX = `agents-pg-${process.pid}-`
+const FOLDER_PREFIX = `tiller-pg-${process.pid}-`
 // Holds the port, once the server runs.
 const PORT_FILE = "port"
 

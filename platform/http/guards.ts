@@ -120,7 +120,7 @@ function isJson(contentType: string | null): boolean {
 }
 
 /** The cookie of a browser that holds its device credential (sign-in spec 5.5). */
-export const SESSION_COOKIE = "__Host-agents_session"
+export const SESSION_COOKIE = "__Host-tiller_session"
 
 /** The credential in the session cookie of a request, or null for none. */
 export function sessionOf(request: Request): string | null {

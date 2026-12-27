@@ -43,7 +43,7 @@ export async function startHiddenApp(
     beforeWindow?: (app: ElectronApplication) => Promise<void>
   } = {},
 ): Promise<HiddenApp> {
-  const dataDir = await mkdtemp(join(tmpdir(), "agents-desktop-"))
+  const dataDir = await mkdtemp(join(tmpdir(), "tiller-desktop-"))
   const packaged = process.env.TILLER_DESKTOP_APP
   const app = await _electron.launch({
     ...(packaged === undefined || packaged === ""

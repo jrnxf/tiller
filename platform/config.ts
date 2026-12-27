@@ -288,7 +288,7 @@ export function databaseInstance(databaseUrl: string): string {
     url.hostname,
     url.port,
     url.pathname,
-    // A Unix socket of libpq: postgres:///agents?host=/run/postgresql
+    // A Unix socket of libpq: postgres:///tiller?host=/run/postgresql
     url.searchParams.get("host") ?? "",
   ].join("\n")
   const hash = createHash("sha256").update(place).digest("hex")

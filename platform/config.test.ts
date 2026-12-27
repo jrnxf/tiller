@@ -4,7 +4,7 @@ import { generateKeyPairSync, sign, verify } from "node:crypto"
 import { ConfigError, loadConfig } from "./config"
 
 const base = {
-  DATABASE_URL: "postgres://user:pw-secret@127.0.0.1:5432/agents",
+  DATABASE_URL: "postgres://user:pw-secret@127.0.0.1:5432/tiller",
   PUBLIC_ORIGIN: "https://tiller.example.com",
 }
 

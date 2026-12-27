@@ -152,7 +152,7 @@ test("a removed runner keeps its open line", async () => {
     await waitFor(async () => {
       const rows = await db.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM pg_stat_activity
-         WHERE application_name = 'agents-access-removals'
+         WHERE application_name = 'tiller-access-removals'
            AND query LIKE 'LISTEN%'`,
       )
       return (rows[0]?.n ?? 0) > 0

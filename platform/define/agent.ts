@@ -133,7 +133,7 @@ export type Workspace = Readonly<{
 }>
 
 // The image that `tiller sandbox build` and `tiller sandbox ensure` make.
-export const defaultImage = "agents-sandbox:2"
+export const defaultImage = "tiller-sandbox:2"
 
 // The limits of the sandbox left the agent file: they come from the run
 // profile of the repository (docs/specs/run-profile/spec.md 3.4).

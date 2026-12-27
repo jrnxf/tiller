@@ -46,7 +46,7 @@ test("a read for a screen fails in its time and leaves no process", async () => 
   })
 
   await Promise.all([
-    expect(sandbox.imageTools("agents-sandbox:1")).rejects.toThrow(
+    expect(sandbox.imageTools("tiller-sandbox:1")).rejects.toThrow(
       "podman image did not answer",
     ),
     expect(sandbox.storage()).rejects.toThrow("did not answer"),

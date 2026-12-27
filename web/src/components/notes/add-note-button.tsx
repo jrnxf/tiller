@@ -35,7 +35,7 @@ import { cn } from "@/lib/utils"
 // target. Tailwind reads the class names as written, so they spell out
 // NOTE_MARK and PENDING_MARK.
 const markStyles =
-  "[&_*::highlight(agents-note)]:bg-note [&_*::highlight(agents-note-pending)]:bg-note"
+  "[&_*::highlight(tiller-note)]:bg-note [&_*::highlight(tiller-note-pending)]:bg-note"
 
 export type NoteTargetProps = {
   /** The seq of the entry whose stored text this shows. */

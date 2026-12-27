@@ -64,19 +64,19 @@ export const MODEL_PORT = 3129
  * The image label that holds the version of the `claude` binary in the image
  * (M4 6.12). The service compares it with the version of its SDK.
  */
-export const CLAUDE_LABEL = "agents.claude"
+export const CLAUDE_LABEL = "tiller.claude"
 /**
  * The label of an image that holds the command prefix of the Bash tool
  * (sandbox/live-output). The service sets the prefix, so an image without it
  * fails every Bash call.
  */
-export const LIVE_OUTPUT_LABEL = "agents.live-output"
+export const LIVE_OUTPUT_LABEL = "tiller.live-output"
 /**
  * The label of an image that holds the hash of its build files: the
  * Containerfile and each file that it copies (image-fit.ts). The service
  * refuses an image whose hash is not the hash of its own build files.
  */
-export const BUILD_LABEL = "agents.build"
+export const BUILD_LABEL = "tiller.build"
 
 /** The labels of an image that the fit check (image-fit.ts) reads. */
 export type ImageLabels = {
@@ -385,7 +385,7 @@ export type SandboxStorage = {
  * The image label with the installed tools: a JSON object of each tool and
  * its version. `sandbox/Containerfile` writes it.
  */
-export const TOOLS_LABEL = "agents.tools"
+export const TOOLS_LABEL = "tiller.tools"
 
 /** The tool names of a tools label, or undefined when it is not one. */
 export function toolsOfLabel(label: string): string[] | undefined {
@@ -402,7 +402,7 @@ export function toolsOfLabel(label: string): string[] | undefined {
 }
 
 /** The prefix that the sweeper finds orphans by (M4 6.6). */
-export const SANDBOX_PREFIX = "agents-run-"
+export const SANDBOX_PREFIX = "tiller-run-"
 
 /**
  * The label that names the service instance of each container, volume and
@@ -411,7 +411,7 @@ export const SANDBOX_PREFIX = "agents-run-"
  * the objects with the label of its own instance, so an object with no such
  * label is never removed as an orphan.
  */
-export const INSTANCE_LABEL = "agents.instance"
+export const INSTANCE_LABEL = "tiller.instance"
 
 const INSTANCE = /^[a-z0-9][a-z0-9_.-]{0,62}$/
 
@@ -443,7 +443,7 @@ export function sandboxName(runId: string): string {
  * `/tmp` (M4 6.1). It differs from `SANDBOX_PREFIX`, so a scratch volume is
  * never taken for the volume of another run.
  */
-export const SCRATCH_PREFIX = "agents-scratch-"
+export const SCRATCH_PREFIX = "tiller-scratch-"
 
 /** The name of the scratch volume of a run. */
 export function scratchName(runId: string): string {

@@ -39,7 +39,7 @@
 // the wrapper in a second container that joins the processes of the run and
 // has a limit of its own.
 //
-// /tmp of a run is the scratch volume `agents-scratch-<runId>` on the disk,
+// /tmp of a run is the scratch volume `tiller-scratch-<runId>` on the disk,
 // not a tmpfs: a file on a tmpfs is memory of the cgroup, and the limit has
 // no swap, so a large download or a test database in /tmp killed the run.
 // The volume lives as long as the container: a stop keeps it, and each
@@ -100,7 +100,7 @@ import {
  * the container of the run is gone. A copied volume names the image of the
  * run that it was copied for.
  */
-const IMAGE_LABEL = "agents.image"
+const IMAGE_LABEL = "tiller.image"
 
 const LOGS = `${WORK}/logs`
 
