@@ -1,0 +1,332 @@
+# Spec: tiller with no server
+
+Status: approved by the owner on 2026-12-27, to build in one run with the removal of the hub as the last wave. Nothing is built. The coordinator writes the issue files, in the layout of [the issue tracker note](../../agents/issue-tracker.md).
+Date: 2026-12-27.
+
+## 1. Objective
+
+Today the phone, the browser and the automations need a hub: a Linux server that is always on, with PostgreSQL and HTTPS. A person who downloads tiller and owns no server gets the Mac app only (`README.md:45`).
+
+The goal: each feature works with the machines that the person already has. The runner on the Mac, or on a machine added over SSH, serves the phone, sends the pushes and keeps the clock of the automations. A person who owns an always-on machine adds it as one more runner. No separate server product exists.
+
+### From download to a thread on the phone
+
+Today:
+
+1. Build and install the Mac app.
+2. Get a Linux server that is always on, on a private network.
+3. Install PostgreSQL 17 and Bun, and create an account, a database and a role (`docs/host.md:41-70`).
+4. Install the app from the release file, write the env file and the systemd unit.
+5. Put a certificate that the phone trusts in front of it (`docs/host.md:32`).
+6. Run `tiller pair` on the server and open the link on the phone.
+7. Run `tiller pair --runner` and pair the Mac with the hub.
+8. Add the page to the Home Screen and allow notifications.
+
+After:
+
+1. Build and install the Mac app.
+2. Install Tailscale on the Mac and on the phone, with HTTPS certificates on.
+3. In Settings, turn on "Phone". The app shows a code to scan.
+4. Scan it on the phone, add the page to the Home Screen and allow notifications.
+
+## 2. Facts
+
+Verified on 2026-12-27, on `main` at `62c6fb25`.
+
+### 2.1 This repository
+
+| Fact | Source |
+|---|---|
+| The runner listens on a Unix socket only, with no token. "The file mode of the socket is the check of the owner" | `runner/server/server.ts:355-357`, `:1029` |
+| The runner already serves the thread paths: the list, the streams, commands, search, settings | `runner/server/server.ts:872-958` |
+| The terminals are "on the socket only: no hub frame names them" | `runner/server/server.ts:980-981` |
+| The page reads the runner and the hub through one protocol client | `web/src/api/thread-sources.ts:1-10`, `:60-76` |
+| A browser page outside the shell reads only "the hub of the service, at the page origin" | `web/src/api/thread-sources.ts:9` |
+| The origin of the service must use HTTPS, unless it is a loopback name | `platform/config.ts:49` |
+| The session cookie has the `__Host-` prefix, which a browser takes only over HTTPS | `platform/http/guards.ts:104` |
+| A credential is 32 random bytes, stored as a SHA-256 hash | `platform/access/credential.ts:29-36` |
+| The service signs each push with a VAPID key pair and the `web-push` library | `platform/notify/web-push.ts:1-5`, `platform/config.ts:86-88` |
+| The service worker handles `install`, `activate`, `push` and `notificationclick`. It has no `fetch` handler, so it caches no page | `web/public/sw.js` |
+| An iPhone accepts a service worker and a push subscription on an origin of a private network, and the phone check of Web Push passed on 2026-11-30. The sender was a server, not a Mac | `SPEC.md:308`, `:791` |
+| The slot engine imports one library, `croner`, and no database code | `platform/triggers/slots.ts:18` |
+| A late run starts within 12h (`CATCH_UP_MS`) | `platform/triggers/automation.ts:68` |
+| The default limits: 1h between runs, 24 runs a day, 20 active automations | `platform/automations/limits.ts:22-26` |
+| The GitHub read loop is in the runner. It "hands each new event to the hub", and a machine that wakes reads each repository that is due | `runner/events/loop.ts:1-14` |
+| The hub uses PostgreSQL features: a job queue (graphile-worker), LISTEN and NOTIFY, advisory locks | `package.json`, `platform/db/listen.ts`, `platform/db/copy.ts:129` |
+| The schema of the service holds 63 tables | `platform/db/schema.ts` |
+| The mailbox holds up to 1,000 commands for each runner | `platform/hub/mailbox.ts:66` |
+| The keep-awake holds the Mac only while a turn runs | `runner/awake/decide.ts:27-32` |
+| A machine added over SSH runs a plain process that the app starts at each connect. A machine "that must bring its runner back after a reboot with no connect" can reverse that | `docs/decisions/0020-runners-on-other-machines.md:35`, `:61` |
+| "An app with no hub has no automations" | `docs/decisions/0021-automations.md:70` |
+| Decision 0007 says of a full server on each machine: "For a product with many users who own no server, this is the right choice" | `docs/decisions/0007-the-runner-owns-its-threads.md:49` |
+| Decision 0013 picked no hosted relay, and names the cost: "another person needs a server that is always on" | `docs/decisions/0013-product-scope.md:25` |
+| The drop of the old tables waits for the owner's word and a tested backup | `docs/specs/remove-agents-in-code/spec.md:165`, `:188` |
+| The receive path for webhooks is parked: no part of the service reads it | `docs/host.md:340` |
+
+### 2.2 T3 Code
+
+Read at `main` of `pingdotgg/t3code` on 2026-12-27.
+
+| Fact | Source |
+|---|---|
+| The phone connects to the machine directly over a LAN or Tailscale. The hosted web app needs an HTTPS endpoint, such as Tailscale HTTPS | [remote-access.md](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md) |
+| The machine stores its scheduled tasks, keeps the clock and runs the agent. A recurring fixed-time run that is more than 10 minutes late is skipped | `apps/server/src/scheduledTasks/Schedule.ts:121-130` |
+| Background push on the phone needs its hosted relay. A direct or Tailscale connection alone does not deliver it | `docs/user/mobile-notifications.md:7` |
+| Its phone app saves opened threads on the device and queues messages there | `docs/internals/09_connection-runtime.md:51`, `docs/user/composer.md:54-56` |
+
+### 2.3 The owner's own use
+
+Said by the owner on 2026-12-27. No measurement stands behind these lines.
+
+- The owner is the only user of tiller today, and wants a design for a wider audience.
+- The owner does not use the hub server in a meaningful way. On 2026-12-27 the service was stopped, to remove its server.
+- The owner's Mac almost never sleeps.
+- The automations of T3 Code, which run on the machine, work well for the owner.
+
+### 2.4 Guesses
+
+Each line is a guess until the gate or a task proves it.
+
+- Tailscale Serve gives a certificate that iOS trusts, and passes a long stream with no buffer.
+- The push services of Apple, Google and Mozilla take a push from any sender with a valid VAPID signature, so a runner on a Mac can send one. A self-hosted server already does (section 2.1).
+- iOS keeps the storage of a Home Screen web app, and removes the storage of a plain Safari tab after some days without use.
+- iOS runs no code of a web app in the background, so a queued message leaves the phone only while the app is open.
+- The size of the web build inside the runner binary is small next to the binary. Not measured.
+- No data exists on how many people who download tiller own a server.
+
+## 3. Rules
+
+1. Only the machine that runs a thread writes its log. This rule of decision 0007 stays.
+2. The runner opens no port to the network by itself. Its door listens on a loopback address, and the person's own HTTPS front reaches it.
+3. No hosted relay, no account with the project and no telemetry. Decision 0013, item 6, stays.
+4. A remote device reaches only an allowed list of paths. Each new path is closed until a task opens it.
+5. One route in the end. A second permanent route needs a reason with data.
+
+## 4. The gate: a first throwaway test
+
+The gate is a spike on a branch that never merges. It answers five questions before any design work. Its results go into section 2 of this spec.
+
+### 4.1 What the spike builds
+
+- A loopback TCP listener in the runner, behind one fixed bearer and one cookie.
+- The built web UI, served from that listener, with the runner at the page origin as its source.
+- A VAPID key pair in the data folder, a path that stores a push subscription, and a send through `web-push`.
+- A service worker that reports each push it gets back to the runner.
+
+### 4.2 The checks
+
+| # | Question | Pass | On a fail |
+|---|---|---|---|
+| 1 | Does an HTTPS front give a trusted origin for the listener? | A request gets 200 through the front with no certificate warning. Any HTTPS front counts. Tailscale Serve is one more check, when a tailnet is there | Try another front. If none works without a server, stop: the direct route needs a native app (decision 0009), and this spec goes back to the owner |
+| 2 | Does a thread stream pass? | An entry reaches the page within 2s. A quiet stream stays open for 10 minutes. 8 streams run at once | Read the stream settings of the front. If it buffers, test a WebSocket. If neither works, stop as in check 1 |
+| 3 | Does the service worker register on that origin? | The registration is active in Chromium and in WebKit | Stop as in check 1 |
+| 4 | Does a push that the runner sends arrive? | The vendor answers 201, and the service worker reports the push | Read the vendor answer. If the vendors refuse a sender on a Mac, push needs a relay: ask the owner whether decision 0013, item 6, changes, or whether push stays out |
+| 5 | Does a thread read and a sent message work through the door? | The page shows the thread, and a message starts a turn once | A bug of the spike. Fix it, and run the check again |
+
+### 4.3 What a machine can check, and what needs a real iPhone
+
+Automated here, with no phone:
+
+- Checks 1, 2, 3 and 5, with Playwright in Chromium and WebKit, through any HTTPS front that the test machine has. Tailscale Serve needs a sign-in of the owner. Without it, that check stays open and blocks nothing else.
+- Check 4 for Chromium and Firefox: a subscription from a desktop browser, a send from the runner, and the report of the service worker.
+- The iOS Simulator on a Mac: the Home Screen install and the service worker in real iOS WebKit. The agent asks before it opens a window on the owner's Mac.
+
+Needs a real iPhone:
+
+- The delivery of a push that a Mac sends. The delivery of a push from a self-hosted server to a Home Screen web app on a private origin is proven (section 2.1).
+- The trust of the certificate of Tailscale Serve on a real device.
+- Whether iOS keeps the saved copy for weeks.
+
+How the gap is handled: the repository rule forbids a phone task for the owner, so the gate does not wait for one. The service worker of the product reports each push to the runner, and the runner logs each report. The first time the owner pairs a phone in normal use, the log proves or disproves the delivery. The Settings screen shows "last push received" for each device, so a failure is visible with no test pass.
+
+The risk that remains is small. The phone, the private origin and the push service of Apple already worked together, and only the sender changes. If a push from a Mac fails all the same, that shows in wave 2, at the first push task. The fallback then is the question of check 4. The hub stays in the repository until the last wave, so no way back is lost before that.
+
+WebKit removes a subscription after some pushes that show no alert. So the service worker shows an alert for each push, also for one that it reports.
+
+## 5. Design
+
+Each part is proposed. The gate can change it.
+
+### 5.1 The door of the runner
+
+- A second listener on `127.0.0.1` with a port from the settings. It is off until the person turns "Phone" on.
+- The person's HTTPS front reaches it. The documented front is Tailscale Serve. The runner stores the public origin, and refuses a write whose `Origin` header differs.
+- The door wraps the handler of the socket with three checks: the credential, the allowed list and the stream bounds of today's hub (32 streams for each credential, a keepalive each 15s).
+- The socket stays as it is, with no token, for the Mac app.
+
+### 5.2 Pairing, tokens and removal
+
+- The rules of the sign-in spec carry over: a one-time pairing with a short life, a credential of 32 random bytes, and only its hash in the store.
+- The tables move to the SQLite store of the runner. The pure code of `platform/access/` moves to a shared folder.
+- The Mac app shows the pairing as a code to scan. A machine with no screen prints the link with `tiller-runner pair`.
+- A browser holds the credential in the `__Host-` cookie. A source on another origin sends it as a bearer (section 5.7).
+- Settings lists each device with its name, its last use and its last push. "Remove" deletes the credential and closes its streams in the same process.
+- The identity headers of Tailscale are not a sign-in. The credential is the check.
+
+### 5.3 What a remote device may reach
+
+A device credential can already send a message to an agent, and the agent runs commands as the owner (decision 0007, consequences). So the list limits the surface. It does not make the device harmless.
+
+| Paths | Remote device |
+|---|---|
+| The thread list, the streams, one thread, history, seen | Yes |
+| Commands: a message, an approval, an answer, a stop, a new thread | Yes |
+| Automations and reminders | Yes |
+| Search, the providers, the limits, the info | Yes |
+| The files of a thread and uploads, by the rules of today's hub (`platform/hub/files.ts`, `uploads.ts`) | Yes |
+| The push subscription and the device list of the own credential | Yes |
+| The terminals (decision 0018) | No. Socket only, as today |
+| Pairing a new device, removing another device | No. Socket only |
+| A change of settings, the commands of a repository, the files of a folder | No at first. A task opens each one with its own check |
+
+### 5.4 The web UI from the runner
+
+- The runner serves the built web UI at the door. The Mac app carries the build. The release asset of the runner carries it too, for a machine added over SSH.
+- The page picks its source by where it runs: in the shell the bridge, else the runner at the page origin. The hub source goes in the last wave.
+- The runner and the page it serves are one version, so no version check runs between them at the door.
+
+### 5.5 The saved copy and the outbox on the phone
+
+- The page keeps a copy of each thread that the owner opened, and of the thread list, in IndexedDB. It follows a log by the pure copy rules of `chat/protocol/copy.ts`, which the hub uses today.
+- The service worker caches the page files, so the installed app opens with no connection.
+- A thread from the copy shows when it was last in step.
+- A message sent with no connection waits in an outbox on the device. The page shows it as waiting, and the owner can take it back. Each command keeps its receipt key, so a repeat sends it once.
+- The outbox sends when the page is open and the machine answers. This replaces the mailbox of the hub.
+- The copy and the outbox live in one module with a small interface: read a thread, follow it, queue a command, take it back.
+
+### 5.6 Push
+
+- The runner makes a VAPID key pair on the first use and keeps it in its data folder with mode 0600.
+- The subscriptions move to the SQLite store. The rules of `platform/notify/` that decide when a thread needs the owner move to a shared folder.
+- The runner sends with `web-push`. It needs HTTPS out to the push services.
+- A push that fails with "gone" removes its subscription, as today.
+
+### 5.7 Several machines on one phone
+
+A web app belongs to one origin, and each machine has its own origin. Three options are in open question 3. The proposed one:
+
+- The phone installs the app from one machine, its home.
+- Each other machine is a source that the page reads across origins, with a bearer from its own pairing. The door of that machine allows the home origin by name.
+- The page joins the lists, as the desktop app joins sources today.
+- For push, the owner's machines share one VAPID key pair, which the pairing of a second machine copies. Whether one subscription can serve several senders this way is a guess. The task proves it before it builds on it.
+
+### 5.8 The automation clock in the runner
+
+- The slot engine and the pure rules of automations move from `platform/` to a shared folder, with their tests. No behavior changes in that step.
+- The runner stores automations, their runs and their limits in SQLite. One timer ticks each minute and compares the last tick with now, as the GitHub loop does. So a machine that wakes finds each slot that it missed.
+- Late runs follow today's rule: missed times fold into one run, and it starts if it is at most 12h late. An older one is recorded as missed, with no run.
+- A run does not start while the last run of the same automation works. An ask with nobody present waits.
+- The limits and their defaults stay. The owner changes them in Settings of that machine.
+- A rule keeps its IANA time zone. The zone of the machine plays no part.
+- A reminder sends a push and adds a line with no model, as today. It fires only while its machine is awake.
+- Each automation lives on the machine that runs it. The Automations page joins the machines. A change needs that machine, or waits in the outbox.
+- A machine added over SSH that holds an active automation gets the runner service (runner issue 32), so the clock survives a reboot. This is the case that decision 0020 names as its own reversal.
+
+### 5.9 GitHub triggers
+
+The read loop stays in the runner. It hands each new event to the local clock, not to the hub. The runner writes the seen key and the run in one transaction.
+
+## 6. Decisions
+
+### 6.1 Decided by the owner on 2026-12-27
+
+1. tiller needs no server. The runner on the Mac, or on an added machine, keeps the clock and runs the automations.
+2. The phone connects straight to a machine and keeps saved copies of threads on the device.
+3. A late run still starts within 12h.
+4. The owner's server goes. Its removal is the work of another build, and nothing here waits for it.
+
+### 6.2 Decided: the hub code goes
+
+| Option | For | Against |
+|---|---|---|
+| **Remove it in the last wave (decided)** | One route to keep correct. PostgreSQL, the job queue, the copy, the mailbox, 63 tables and the relay leave the repository. A person with an always-on machine runs a runner there, which gives the same benefit with one kind of part | No thread is readable while each machine is off, beyond the saved copy. No way back after the removal, except from git history |
+| Keep it as an optional part | A message waits on a server while the Mac sleeps. A browser with no saved copy reads a thread of a sleeping Mac | Two routes for each feature: two stores for automations, two senders of push, two sign-ins. The owner does not use it, so nobody finds its bugs |
+
+The reason is rule 5: no data shows a user of the second route, and the saved copy with the outbox covers its two cases for a person at the phone. The removal has no waiting period, because the owner is the only user. It starts when the test with no server passes: with no hub in reach, a browser at the door opens a thread, sends a message and gets a push, and an automation fires.
+
+## 7. The path away from the hub
+
+- **The automations of today.** No move is needed. The server is stopped, and it ran a release from before the automations.
+- **The host rename.** The host steps of the [identifiers spec](../tiller-identifiers/spec.md) close as "not done: the host is gone". The spec gets one status line.
+- **The drop of the old tables** (issue 17 of [remove the agents in code](../remove-agents-in-code/spec.md)). The whole database goes, so the issue and its pull request close as replaced by the last wave.
+- **The parked webhook path.** `relay/`, the queue reader and the `CLOUDFLARE_*` keys leave with the hub. This covers the code of this repository only.
+- **The owner's server.** It is outside this repository, and so is its deploy tooling.
+
+Decisions that a new record amends:
+
+| Decision | What changes |
+|---|---|
+| 0007 | The hub, the copy and the mailbox go. The phone talks to the runner. One writer for each thread stays |
+| 0009 | The phone is still the installed web app. The saved copy and the outbox are new parts of it |
+| 0013, item 6 | No change of the rule. The cost line changes: no server, but an HTTPS front such as Tailscale |
+| 0020 | A machine with an active automation gets a service |
+| 0021, item 1 and its last consequence | The runner decides when, and runs the work |
+| 0022, item 3, and 0023 | The parked webhook path goes. Events go to the local clock |
+
+Decision 0014 orders the earlier builds. Its hub copy goes with the hub. Its host runner (items 2 and 4) is not needed: an always-on machine runs the normal runner.
+
+## 8. What users lose
+
+- A thread is readable on the phone while the machine is off only if the phone saved it before.
+- A message for a machine that sleeps waits on the phone. It leaves only when the app is open and the machine is back.
+- No push comes while the machine sleeps or has no network. A reminder is late then.
+- An automation on a Mac that sleeps is late. After 12h it is skipped.
+- The phone needs Tailscale, or another HTTPS front that the person runs. A plain LAN address does not work.
+- A browser on a computer outside that private network reaches nothing.
+- With several machines, the phone sees a machine only while that machine is on.
+
+## 9. Waves
+
+Each task is one pull request. The checks follow [the testing note](../../testing.md): one test for a named bug or a critical flow.
+
+| Wave | Task | Why | Acceptance check | Needs |
+|---|---|---|---|---|
+| 0 | The gate of section 4 | It settles the guesses. Work that no guess touches (the shared folder, the clock) can start beside it | Each check has a recorded result in section 2 | - |
+| 1 | Credentials and pairing in the runner store | The door needs a sign-in | A pairing works once. A removed credential gets 401 | The gate |
+| 1 | The door: the loopback listener, the allowed list, the origin check, the stream bounds | The network route | A terminal path through the door gets 404. A write from another origin is refused. The socket behaves as before | The task above |
+| 1 | The web UI from the runner, and the source at the page origin | The phone needs the page | A production build loads from the door with no console error and shows a thread | The door |
+| 1 | "Phone" in Settings: turn on, the code to scan, the devices, remove, and a check of the origin | A person can set it up with no command line | A removed device loses its open stream | The door |
+| 2 | Push from the runner, with the report of each push | The phone learns that a thread needs the owner | An ask sends one push. A "gone" answer removes the subscription | Wave 1 |
+| 2 | The page files in the service worker | The app opens with no connection | The installed page opens while the door is closed | Wave 1 |
+| 2 | The saved copy on the device | A thread is readable while the machine is off | An opened thread shows its entries with the door closed, and catches up with no gap or repeat | The task above |
+| 2 | The outbox on the device | It replaces the mailbox | A message sent with no connection arrives once, in order. A message taken back never arrives | The saved copy |
+| 3 | The slot engine and the automation rules in a shared folder | The runner needs them | The tests of the engine pass in the new place with no change | - |
+| 3 | The store and the clock of automations in the runner, with late runs and limits | Automations with no server | A slot fires once. Missed slots fold into one run. A slot more than 12h late starts nothing | The task above |
+| 3 | Reminders in the runner | The light kind of automation | A reminder sends one push and adds one line, with no model turn | The clock, push |
+| 3 | GitHub events to the local clock | Event triggers with no server | An event starts one run, also after a restart between the read and the run | The clock |
+| 3 | The Automations screens on the runner source | The owner makes and reads automations | The page lists the automations of each connected machine | The clock |
+| 3 | The runner service for an added machine with an automation | The clock must survive a reboot | After a reboot with no connect, a due slot fires | The clock |
+| 4 | Other machines as sources on the phone | One list on one phone | Threads of two machines show in one list. A push from the second machine arrives | Wave 2 |
+| 5 | The test with no server | It proves that each replacement works before the hub goes | With no hub in reach: a thread opens at the door, a message starts one turn, a push arrives in a desktop browser, an automation fires | Waves 2 and 3 |
+| 5 | Remove the hub line from the runner and the hub source from the apps | One route | The Mac app and the phone work with no hub. No request goes to one | The test with no server |
+| 5 | Remove the hub: `platform/`, the database code, `relay/`, the host page | The parts have no reader | The checks pass. The README names no server | The task above |
+| 5 | The decision record, and the status lines of the amended specs | The records must match the code | Each record of section 7 has its line | The task above |
+
+## 10. The picks
+
+The owner approved the plan with these picks. A pick that can change later may change when a task finds a better answer, with its reason written here.
+
+1. **Does the hub code stay?** Decided: remove it, in the last wave. Reason: section 6.2.
+2. **Which HTTPS front does the product document?** Options: Tailscale Serve only, or any front with Tailscale as the example. Pick: any front, with Tailscale as the one that the app checks and explains. Reason: the door is a loopback listener, so each front works, and T3 Code documents Tailscale HTTPS for the same case.
+3. **Several machines on one phone.** Options: one installed app for each machine; a home machine with the others as sources across origins; a home machine that passes the others through itself. Pick: the home machine with sources. Reason: the first gives one icon and one list for each machine, and the third makes one machine a hub again. The push part of the pick is a guess (section 5.7).
+4. **Which threads does the phone save?** Options: each opened thread; the opened ones and the newest 50 of the list. Pick: the opened ones and the newest 50. Reason: a thread that needs the owner is often one that the phone never opened. No data stands behind 50.
+5. **When does the hub code go?** Decided: as soon as the test with no server passes, with no waiting period.
+
+## 11. Done when
+
+- A new user reaches a thread on the phone with the four steps of section 1.
+- The phone reads a thread, sends a message and answers an approval through the door.
+- A remote device cannot reach a terminal or pair a device.
+- A removed device loses access at once.
+- A push arrives on the phone, and Settings shows its last receipt.
+- An opened thread is readable with the machine off, and a queued message arrives once.
+- An automation, a reminder and a GitHub trigger fire on a machine with no hub. A late run follows the 12h rule.
+- The README, the host page and the decisions describe one route.
+- The repository holds no hub, no database code of the service and no relay.
+
+## 12. Out of scope
+
+- A hosted relay and an account.
+- A native phone app (decision 0009).
+- Waking a Mac that sleeps for a due run.
+- Team use.
