@@ -24,4 +24,4 @@ It proves each replacement before the hub goes.
 
 ## Dependencies
 
-06, 09, 13, 14, 15.
+All of waves 1 to 3: 02 to 16.

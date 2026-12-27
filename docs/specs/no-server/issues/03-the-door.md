@@ -10,7 +10,8 @@ Wave 1. Spec: [tiller with no server](../spec.md), section 5.1 and 5.3.
 2. It wraps the handler of the socket. The order of the checks: the host and the path on the allowed list, the credential (the `__Host-` cookie or a bearer), then the origin of each write. Each path that no line of the list names gets 404.
 3. The stream bounds of the hub: 32 streams for each credential, a keepalive each 15s, and a stream that ends when its device is removed.
 4. The redeem path, with the failure limit. It is the one write that needs no credential.
-5. The files of a thread and the uploads, by the rules of `platform/hub/files.ts` and `uploads.ts`.
+5. A device reads its own row of the device list, and no other row.
+6. The files of a thread and the uploads, by the rules of `platform/hub/files.ts` and `uploads.ts`.
 
 ## Why
 

@@ -8,7 +8,7 @@ Wave 3. Spec: [tiller with no server](../spec.md), section 5.9.
 
 1. The loop of `runner/events/loop.ts` takes its list of wanted triggers from the local automations and hands each new event to the clock.
 2. The runner writes the seen key and the run in one transaction.
-3. The filter of `shared/automations/` decides which automations an event starts. The daily limit and the state of the read behave as in the hub.
+3. The filter of `shared/automations/` decides which automations an event starts. The daily limit and the state of the read behave as in the hub, with the push that tells the owner that the reads stopped.
 
 ## Why
 
@@ -27,4 +27,4 @@ Event triggers work with no server.
 
 ## Dependencies
 
-11.
+11, 06.
