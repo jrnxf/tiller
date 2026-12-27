@@ -9,26 +9,24 @@ import { afterAll, beforeAll, expect, spyOn, test } from "bun:test"
 import { ensureHubId } from "../db/access"
 import { migrate } from "../db/migrate"
 import { createDb, type Db } from "../db/pool"
-import {
-  CREDENTIAL_IDLE_LIMIT_MS,
-  checkCredential,
-  makeCredential,
-  secretDigest,
-} from "./credential"
-import {
-  PAIRING_LIFETIME_MS,
-  createPairing,
-  createRedeemLimiter,
-  formatPairingCode,
-  readPairingCode,
-  redeemPairing,
-  type RedeemInput,
-} from "./pairing"
+import { checkCredential } from "./credential"
+import { createPairing, redeemPairing, type RedeemInput } from "./pairing"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
+import {
+  CREDENTIAL_IDLE_LIMIT_MS,
+  makeCredential,
+  secretDigest,
+} from "@/shared/access/credential"
+import {
+  createRedeemLimiter,
+  formatPairingCode,
+  PAIRING_LIFETIME_MS,
+  readPairingCode,
+} from "@/shared/access/pairing"
 
 let postgres: TestPostgres
 let db: Db

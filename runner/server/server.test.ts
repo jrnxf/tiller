@@ -14,6 +14,7 @@ import {
   type TerminalFrame,
   COMMANDS_HEADER,
   COMMANDS_ON_CHANGE,
+  deviceListSchema,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, describe, expect, test } from "bun:test"
 import {
@@ -32,6 +33,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { runPair } from "../access/cli"
 import { keepAwakeOnPower } from "../awake/fake"
 import { startRunner, type Runner, type RunnerOptions } from "../core/core"
 import {
@@ -1669,4 +1671,40 @@ describe("a sentence into a draft of an automation", () => {
     await read("run the tests every morning")
     expect(asked).toHaveLength(1)
   })
+})
+
+// The bug: the link that `tiller-runner pair` prints on a machine with no
+// screen pairs no phone, or the owner cannot remove the phone again.
+test("the link of the pair command pairs a phone, and the owner removes it", async () => {
+  const h = harness()
+  const printed: string[] = []
+  const pair = (...args: string[]) =>
+    runPair(args, {
+      socket: h.server.path,
+      print: (line) => printed.push(line),
+    })
+  expect(await pair("--origin", "https://tiller.example.com/")).toBe(0)
+  const code = /https:\/\/tiller\.example\.com\/pair#(\w{12})/.exec(
+    printed.join("\n"),
+  )?.[1]
+  const made = h.core.access.redeem({
+    code: code ?? "",
+    name: "Safari on iPhone",
+    client: "browser",
+  })
+  if (!made.ok) throw new Error(made.error)
+
+  const list = await h.get("/v1/devices")
+  expect(deviceListSchema.parse(await list.json()).devices).toMatchObject([
+    { id: made.device, name: "Safari on iPhone", expired: false },
+  ])
+  const remove = () => h.get(`/v1/devices/${made.device}`, { method: "DELETE" })
+  expect((await remove()).status).toBe(204)
+  expect(h.core.access.check(made.credential)).toBeNull()
+  expect((await remove()).status).toBe(404)
+
+  // A link over plain http would send the code and the credential in clear.
+  printed.length = 0
+  expect(await pair("--origin", "http://tiller.example.com")).toBe(2)
+  expect(printed.join("\n")).not.toContain("pair#")
 })

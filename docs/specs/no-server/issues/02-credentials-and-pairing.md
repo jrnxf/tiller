@@ -1,6 +1,11 @@
 # Credentials and pairing in the runner
 
-Status: not started.
+Status: built in PR 1155. Changed from the plan:
+
+- A removal deletes the row of the device, as the spec says ("Remove" deletes the credential), so the table has no "removed at". No part reads a removed row.
+- A device row holds its client too (browser, Mac app, phone app), so `GET /v1/devices` answers in the form that the devices screen of the hub reads today.
+- `POST /v1/pairings` on the socket takes an optional `origin` and answers the link for it. With none, the link is null. The door task gives the origin of the settings.
+- A credential with no use for 30 days stops working, as in the sign-in spec 5.2.
 
 Wave 1. Spec: [tiller with no server](../spec.md), section 5.2.
 

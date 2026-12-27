@@ -20,11 +20,12 @@ import {
   type RunnerAccessRow,
 } from "@jrnxf/tiller/chat/protocol"
 
+import { secretDigest } from "../../../shared/access/credential"
+import { createRedeemLimiter } from "../../../shared/access/pairing"
 import { connections } from "../../access/connections"
-import { isIdle, secretDigest } from "../../access/credential"
+import { isIdle } from "../../access/credential"
 import {
   createPairing,
-  createRedeemLimiter,
   redeemPairing,
   type RedeemInput,
 } from "../../access/pairing"

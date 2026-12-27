@@ -11,7 +11,7 @@ import type { Database } from "bun:sqlite"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
 /** The schema version that this code reads and writes. */
-export const SCHEMA_VERSION = 18
+export const SCHEMA_VERSION = 19
 
 /**
  * The oldest SQLite that the steps run on: version 1 makes `STRICT` tables
@@ -410,6 +410,29 @@ CREATE TABLE IF NOT EXISTS event_seen (
 ) STRICT, WITHOUT ROWID;
 `
 
+// Version 19: the pairings and the paired devices (no server spec 5.2). Each
+// row holds the SHA-256 digest of its secret, never the secret. To go back to
+// version 18: `DROP TABLE pairings; DROP TABLE devices; PRAGMA user_version =
+// 18;`, and each device pairs again. A step runs by its place in STEPS, so a
+// dev store from an earlier build of this branch, when this step had another
+// number, skipped the step of main that took that number. Delete such a
+// store: it opens, but it is broken.
+const VERSION_19 = `
+CREATE TABLE IF NOT EXISTS pairings (
+  digest TEXT PRIMARY KEY NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  client TEXT NOT NULL,
+  digest TEXT NOT NULL UNIQUE,
+  made_at INTEGER NOT NULL,
+  last_used_at INTEGER
+) STRICT;
+`
+
 /**
  * The `repositories` table as version 14 made it. A step writes the columns
  * of its own version: Drizzle names each column of a table in an insert, and
@@ -494,6 +517,7 @@ const STEPS: Step[][] = [
   [VERSION_16],
   [VERSION_17],
   [VERSION_18],
+  [VERSION_19],
 ]
 
 /**

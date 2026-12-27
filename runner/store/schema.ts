@@ -401,3 +401,34 @@ export const eventSeen = sqliteTable("event_seen", {
   /** When the runner wrote the key, in ms. */
   seenAt: integer("seen_at").notNull(),
 })
+
+/**
+ * The open pairings, and the used ones until they end (no server spec 5.2).
+ * A row holds the digest of the code, never the code.
+ */
+export const pairings = sqliteTable("pairings", {
+  /** The SHA-256 digest of the code, in hex. */
+  digest: text("digest").primaryKey(),
+  /** When the pairing ends, in ms. */
+  expiresAt: integer("expires_at").notNull(),
+  /** When a device used it, in ms, or null. */
+  usedAt: integer("used_at"),
+})
+
+/**
+ * The paired devices (no server spec 5.2). A row holds the digest of the
+ * credential, never the credential. A removal deletes the row.
+ */
+export const devices = sqliteTable("devices", {
+  id: text("id").primaryKey(),
+  /** Such as "Safari on iPhone". The device gives it. */
+  name: text("name").notNull(),
+  /** One of `DEVICE_CLIENTS` of chat/protocol. */
+  client: text("client").notNull(),
+  /** The SHA-256 digest of the credential, in hex. */
+  digest: text("digest").notNull().unique(),
+  /** When the device paired, in ms. */
+  madeAt: integer("made_at").notNull(),
+  /** The last use, in ms, or null before one. At most one write a minute. */
+  lastUsedAt: integer("last_used_at"),
+})

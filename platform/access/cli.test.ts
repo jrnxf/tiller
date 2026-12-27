@@ -17,13 +17,14 @@ import {
   pushSubscriptions,
 } from "../db/schema"
 import { runDevicesCommand, runPairCommand } from "./cli"
-import { secretDigest } from "./credential"
-import { createRedeemLimiter, redeemPairing } from "./pairing"
+import { redeemPairing } from "./pairing"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
+import { secretDigest } from "@/shared/access/credential"
+import { createRedeemLimiter } from "@/shared/access/pairing"
 
 let postgres: TestPostgres
 let db: Db

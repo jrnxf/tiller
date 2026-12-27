@@ -32,6 +32,7 @@ import { drizzle } from "drizzle-orm/bun-sqlite"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 
+import { accessRows, type AccessRows } from "./access"
 import { acpAgentRows, type AcpAgentRows } from "./acp-agents"
 import {
   approvedCommandRows,
@@ -455,6 +456,8 @@ export type Store = {
   readonly approvedCommands: ApprovedCommandRows
   /** What the runner remembers of its reads of GitHub (event triggers 5.6). */
   readonly events: EventRows
+  /** The pairings and the paired devices (no server spec 5.2). */
+  readonly access: AccessRows
   close(): void
 }
 
@@ -1170,6 +1173,7 @@ export function openStore(options: StoreOptions): Store {
     attachments: files,
     approvedCommands: approvedCommandRows(orm, now),
     events: eventRows(orm, now),
+    access: accessRows(orm),
     acpAgents: acpAgentRows(orm, {
       receiptKey: key,
       checkpoint: () => {
