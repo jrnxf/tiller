@@ -1,7 +1,7 @@
 // The reminder commands, for the owner and for a Claude session that wants a
 // push or a wake later (reminders spec 4.8). They call the HTTP API of the
 // service that runs now, as `tiller runs` does, and import no npm package
-// (platform/runs/no-packages.test.ts).
+// (platform/reminders/no-packages.test.ts).
 //
 //   tiller reminders add --at <time> --text <text> [--link <url>]
 //   tiller reminders add --at <time> --text <text> --agent <id> [--repository <owner/name>] [--input <json>] [--note <text>]

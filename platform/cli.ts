@@ -199,7 +199,7 @@ async function dev(): Promise<void> {
 
 // reminders is the client command. It calls the service over HTTP and imports
 // no npm package, so it works from an install with no node_modules
-// (platform/runs/no-packages.test.ts). Every other command is a host command:
+// (platform/reminders/no-packages.test.ts). Every other command is a host command:
 // it needs the npm packages of the service's own install.
 
 // Every host command imports zod (through config.ts or dev), so an install

@@ -1,7 +1,7 @@
 // The address of the service that the client command (`tiller reminders`)
-// calls. It imports no npm package: a machine that is not the
-// service host runs these commands from a copy of the source with no
-// node_modules (platform/reminders/no-packages.test.ts).
+// calls. It imports no npm package: a machine that is not the service host
+// runs the command from a copy of the source with no node_modules
+// (platform/reminders/no-packages.test.ts).
 
 /**
  * The origin of the service, from the environment: TILLER_URL, else the
