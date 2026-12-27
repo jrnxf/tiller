@@ -9,7 +9,15 @@ import {
   gitCommitSchema,
   type Command,
 } from "@jrnxf/tiller/chat/protocol"
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -528,6 +536,21 @@ describe("the owner commit", () => {
       ownerTool: (name: string) =>
         name === "git" ? old : tools.ownerTool(name),
     }))
+    // A git that does not tell its version in 2s passes, and the call then
+    // fails with a general text. On a busy machine this script can take that
+    // long, so its version is read with no time limit.
+    const spawnSync = Bun.spawnSync.bind(Bun) as (
+      cmd: string[],
+      options: object,
+    ) => unknown
+    const spawn = spyOn(Bun, "spawnSync").mockImplementation(((
+      cmd: string[],
+      options: object,
+    ) =>
+      spawnSync(
+        cmd,
+        cmd[0] === old ? { ...options, timeout: undefined } : options,
+      )) as typeof Bun.spawnSync)
     try {
       const needs = "needs git 2.45 or later"
       expect(await commit(folder, ["b.txt"])).toMatchObject({
@@ -536,6 +559,7 @@ describe("the owner commit", () => {
       })
       await expect(readChanges(folder)).rejects.toThrow(needs)
     } finally {
+      spawn.mockRestore()
       mock.module("../system/tools", () => tools)
     }
   })

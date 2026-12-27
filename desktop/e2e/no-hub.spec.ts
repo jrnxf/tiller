@@ -64,6 +64,7 @@ test("no screen of the shell reads the hub", async () => {
     "/?settings=machines/this-mac",
     "/?settings=repositories/owner/name",
     "/?settings=usage",
+    "/?settings=automations",
   ]) {
     await page.goto(`app://app${route}`)
     await page.waitForLoadState("load")

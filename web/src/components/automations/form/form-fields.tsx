@@ -3,7 +3,6 @@ import {
   effortOption,
   rankedModesOf,
   zoneWords,
-  type AutomationResult,
 } from "@jrnxf/tiller/chat/protocol"
 // The fields of the automation form, by group (automations spec 5.15). One
 // table serves both layouts: a wide form shows each control in its row, and a
@@ -21,7 +20,7 @@ import {
   type RunnerOption,
 } from "@/api/automation-options"
 import { startWords } from "@/api/automation-summary"
-import { gapWords } from "@/api/automation-view"
+import { gapWords, RESULTS } from "@/api/automation-view"
 import { RepoMark } from "@/components/repo-mark"
 import { ChoiceControl } from "@/components/settings-row"
 import { clashHints } from "@/components/thread/new-thread-chips"
@@ -401,28 +400,6 @@ function shortModel(
   const words = modelWords(providers, provider, model)
   return model === "" ? words.replace(/^the d/, "D") : words
 }
-
-const RESULTS: readonly {
-  value: AutomationResult
-  title: string
-  line: string
-}[] = [
-  {
-    value: "new_thread",
-    title: "A new thread each run",
-    line: "Each run starts its own thread, with no memory of the last run.",
-  },
-  {
-    value: "continue",
-    title: "One thread that continues",
-    line: "Each run adds a turn to the same thread and session. The agent remembers the last runs.",
-  },
-  {
-    value: "fresh_session",
-    title: "One thread, a fresh session each run",
-    line: "All runs post in one thread. Each run starts a new session and reads only the note.",
-  },
-]
 
 function ResultControl() {
   const { values, change } = useForm()

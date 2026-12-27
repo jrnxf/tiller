@@ -10,6 +10,8 @@ import {
   type Automation,
   type AutomationCreate,
   type AutomationPatch,
+  type AutomationSettings,
+  type AutomationSettingsPatch,
 } from "@jrnxf/tiller/chat/protocol"
 import {
   infiniteQueryOptions,
@@ -180,5 +182,14 @@ export function putAutomation(client: QueryClient, automation: Automation) {
         ? [...list, automation]
         : list.map((held) => (held.id === automation.id ? automation : held))
     },
+  )
+}
+
+/** Changes the settings that the patch names, and gives all of them. */
+export async function patchAutomationSettings(
+  patch: AutomationSettingsPatch,
+): Promise<AutomationSettings> {
+  return automationSettingsSchema.parse(
+    await hub.patch(`${PATH}/settings`, patch),
   )
 }
