@@ -1016,6 +1016,11 @@ export const automations = pgTable("automations", {
   dailyCap: integer("daily_cap"),
   note: text("note"),
   noteAt: timestamp("note_at", { withTimezone: true, mode: "date" }),
+  /** When the owner last cleared the note. No older note comes back. */
+  noteClearedAt: timestamp("note_cleared_at", {
+    withTimezone: true,
+    mode: "date",
+  }),
   madeBy: json("made_by").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
     .defaultNow()
