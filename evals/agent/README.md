@@ -53,7 +53,7 @@ The `tiller-*` cases grade an agent in a tiller thread: how it picks the runner'
 
 To score a change of the tool text, run these cases before and after it:
 
-- `bun evals/agent/run.ts --case tiller-pr-babysit,tiller-parallel-threads,tiller-thread-reference,tiller-show-chart --trials 5`
+- `bun evals/agent/run.ts --case tiller-pr-babysit,tiller-parallel-threads,tiller-thread-reference,tiller-show-chart,tiller-review-comments --trials 5`
 
 On a Mac host with no bubblewrap, run it on a Linux host. With Nix: `nix shell nixpkgs#bubblewrap -c bun evals/agent/run.ts ...`. These cases cover the Claude driver only. Codex and ACP threads get the same tools through their own drivers, and no case runs them yet.
 
