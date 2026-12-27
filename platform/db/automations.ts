@@ -14,7 +14,11 @@ import {
   type AutomationLimits,
 } from "../automations/limits"
 import { nextDueTimes } from "../automations/trigger"
-import { AUTOMATION_MAX_ATTEMPTS, syncAskJobsIn } from "./automation-jobs"
+import {
+  AUTOMATION_MAX_ATTEMPTS,
+  syncAskJobsIn,
+  wakeEventsIn,
+} from "./automation-jobs"
 import { run, type Db, type Orm } from "./pool"
 import { inTransaction, ormOf } from "./runs"
 import { automations } from "./schema"
@@ -67,10 +71,14 @@ export type AutomationRecord = {
   createdAt: Date
   updatedAt: Date
   deletedAt: Date | null
+  /** The last resume or change of the trigger. No older event starts it. */
+  eventsSince: Date | null
 }
 
 type NewReminder = {
   kind: "reminder"
+  /** The runner that reads GitHub for an event trigger with no line. */
+  runner?: string
   /** The thread that gets the line, with its runner. Null: a push only. */
   line: { thread: string; runner: string } | null
 }
@@ -264,7 +272,10 @@ export async function makeAutomation(
   const nextAt = dueAfter(trigger, now)
   let fields: Fields
   if (input.kind === "reminder") {
-    fields = { runner: input.line?.runner, thread: input.line?.thread }
+    fields = {
+      runner: input.line?.runner ?? input.runner,
+      thread: input.line?.thread,
+    }
   } else {
     checkRunRule(trigger, limits, now)
     const dailyCap = input.dailyCap ?? limits.runsPerDay
@@ -350,6 +361,8 @@ async function write(
     // A change of the name or of the prompt leaves the job alone: its time
     // can be now, and the fire that holds it goes on.
     if (fields.nextAt !== undefined) await syncJob(tx, written)
+    // A pause ends the wait of its events, and a restore goes on with it.
+    await wakeEventsIn(tx, id, now)
     return toRecord(written)
   })
 }
@@ -378,11 +391,11 @@ export async function changeAutomation(
     }
     const nextAt = dueAfter(trigger, now)
     if (row.kind === "run") checkRunRule(trigger, limits, now)
-    if (row.state === "paused") return change
+    if (row.state === "paused") return { ...change, eventsSince: now }
     if (row.kind === "run" && row.state === "ended") {
       await checkActiveCount(tx, limits)
     }
-    return { ...change, state: "active", nextAt }
+    return { ...change, state: "active", nextAt, eventsSince: now }
   })
 }
 
@@ -423,7 +436,7 @@ export async function resumeAutomation(
     if (row.state === "active") return null
     const nextAt = dueAfter(row.trigger as AutomationTrigger, now)
     if (row.kind === "run") await checkActiveCount(tx, limits)
-    return { state: "active", nextAt }
+    return { state: "active", nextAt, eventsSince: now }
   })
 }
 

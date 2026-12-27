@@ -139,6 +139,9 @@ function runAnswer(row: AutomationRunRow): AutomationRun {
     waitedMs: row.waitedMs,
     thread: row.thread,
     by: row.by === "owner" ? "owner" : "trigger",
+    events: row.events,
+    eventWords: row.eventWords,
+    catchUp: row.catchUp,
   }
 }
 
@@ -148,8 +151,10 @@ function answerOf(
   now: Date,
 ): Automation {
   const { words, next } = describeTrigger(record.trigger, now)
+  // Only the door and the settle read this time.
+  const { eventsSince: _, ...fields } = record
   return {
-    ...record,
+    ...fields,
     words,
     nextAt: record.nextAt?.getTime() ?? null,
     next: record.nextAt === null ? [] : next.map((slot) => slot.at),
@@ -258,6 +263,29 @@ function movedPatch(
 }
 
 /**
+ * Refuses a reminder whose runner does not fit. On a GitHub event it needs
+ * one: nobody else reads GitHub for it, so it would never fire (event triggers
+ * spec 5.8). At a time, only a thread gives it one.
+ */
+function checkReminderRunner({
+  trigger,
+  runner,
+  thread,
+}: Pick<AutomationRecord, "trigger" | "runner" | "thread">): void {
+  if (trigger.kind === "event" && runner === null) {
+    throw invalid(
+      "A reminder on a GitHub event needs a Mac that reads GitHub. Choose a Mac.",
+    )
+  }
+  const alone = thread === null && trigger.kind === "time"
+  if (alone ? runner !== null : runner === null) {
+    throw invalid(
+      "A reminder names a thread together with its runner, or neither.",
+    )
+  }
+}
+
+/**
  * Refuses a change whose row does not fit its kind (the CHECK constraints of
  * the table, spec 5.1). A create has this from its schema.
  */
@@ -279,11 +307,23 @@ function checkShape(after: AutomationRecord): void {
       `The text of a reminder has at most ${REMINDER_TEXT_MAX} characters.`,
     )
   }
-  if ((after.runner === null) !== (after.thread === null)) {
-    throw invalid(
-      "A reminder names a thread together with its runner, or neither.",
-    )
+  checkReminderRunner(after)
+}
+
+/** The runner of a new automation, and the thread that it writes in. */
+function targetOf(body: AutomationCreate): {
+  runner: string | null
+  thread: string | null
+} {
+  if (body.kind === "run") {
+    return { runner: body.runner, thread: body.thread ?? null }
   }
+  const { line, runner } = body
+  if (line === undefined) return { runner: runner ?? null, thread: null }
+  if (runner !== undefined && runner !== line.runner) {
+    throw invalid("A reminder with a thread takes the runner of that thread.")
+  }
+  return line
 }
 
 function newAutomation(
@@ -421,10 +461,10 @@ export function automationRoutes({
     const caller = runnerOf(context)
     const body = await bodyOf(context, automationCreateSchema)
     const thread = body.madeBy.kind === "thread" ? body.madeBy.thread : null
-    const target = body.kind === "run" ? body : (body.line ?? null)
+    const target = targetOf(body)
     let threadMode: ModeOfProvider | null = null
     if (caller !== null) {
-      checkOwnRunner(caller, target?.runner ?? null)
+      checkOwnRunner(caller, target.runner)
       // The maker is what keeps a thread from a twin (spec 5.12).
       if (thread === null) {
         throw invalid("An automation that a runner makes names its thread.")
@@ -433,7 +473,10 @@ export function automationRoutes({
       if (maker !== null) checkOwnRunner(caller, maker.runner)
       threadMode = maker?.mode ?? null
     }
-    await checkTarget(db, target?.thread, target?.runner)
+    await checkTarget(db, target.thread, target.runner)
+    if (body.kind === "reminder") {
+      checkReminderRunner({ trigger: body.trigger, ...target })
+    }
     const settings = await readAutomationSettings(db)
     const input = newAutomation(body, settings)
     if (input.kind === "run") {

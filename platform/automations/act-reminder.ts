@@ -5,6 +5,8 @@
 // The push is the reminder. So nothing about the line stops it: a runner
 // that is away or removed, a full mailbox, or an error of the store.
 
+import { REMINDER_TEXT_MAX } from "@jrnxf/tiller/chat/protocol"
+
 import { readCopyRow } from "../db/copy-reads"
 import { inSavepoint } from "../db/runs"
 import { storeFromServiceIn } from "../hub/mailbox"
@@ -21,19 +23,33 @@ export const actReminder: AutomationAct = async (tx, fire, log) => {
   const thread = await threadOf(tx, automation)
   const stored = thread !== null && (await storeLine(tx, fire, thread, log))
   const late = now.getTime() - dueAt.getTime()
+  const text = textOf(fire)
   return {
     kind: "done",
     ...(stored ? { thread: thread.id } : {}),
     push: {
       title: automation.name,
       body:
-        late > LATE_AFTER_MS
-          ? `${automation.prompt} (late by ${lateWords(late)})`
-          : automation.prompt,
+        late > LATE_AFTER_MS ? `${text} (late by ${lateWords(late)})` : text,
       url:
         thread === null ? automationUrl(automation.id) : threadUrl(thread.id),
     },
   }
+}
+
+/** The text of the owner, with one more line for the events. */
+function textOf(
+  { automation, events }: AutomationFire,
+  max = Infinity,
+): string {
+  const { prompt } = automation
+  if (events === undefined) return prompt
+  const line = `\n${events.words}`
+  if (prompt.length + line.length <= max) return prompt + line
+  // The events are the news, so the text gives way.
+  const room = Math.max(0, max - line.length - 1)
+  const start = prompt.slice(0, room).replace(/[\uD800-\uDBFF]$/, "")
+  return `${start}…${line}`.slice(0, max)
 }
 
 type LineThread = { id: string; runner: string }
@@ -57,11 +73,12 @@ async function threadOf(
  */
 async function storeLine(
   tx: Orm,
-  { automation, run, dueAt, now }: AutomationFire,
+  fire: AutomationFire,
   { id: thread, runner }: LineThread,
   log: (message: string) => void,
 ): Promise<boolean> {
-  const { id, name, prompt } = automation
+  const { automation, run, dueAt, now } = fire
+  const { id, name } = automation
   const failed = (why: string) => {
     log(`The line of the reminder ${id} is not in the mailbox: ${why}`)
     return false
@@ -73,7 +90,7 @@ async function storeLine(
           id: run,
           thread,
           type: "reminder.post",
-          text: prompt,
+          text: textOf(fire, REMINDER_TEXT_MAX),
           dueAt: dueAt.getTime(),
           automation: { id, name },
         },

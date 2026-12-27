@@ -29,6 +29,7 @@ import {
   addExpireJobIn,
   ASK_AGAIN_MS,
   endAskJobIn,
+  wakeEventsIn,
 } from "../db/automation-jobs"
 import {
   detailOf,
@@ -132,6 +133,8 @@ export async function trackRunIn(
     if (row.outcome === "waits") await endAskJobIn(tx, id)
     // The runner can refuse the unarchive and take the message.
     if (await removeCommandsIn(tx, id)) removed = true
+    // The events that came during the run get the next one.
+    await wakeEventsIn(tx, row.automationId, now)
     return { state: "ended", changed: true, removed }
   }
   // An open ask waited until `at`.
