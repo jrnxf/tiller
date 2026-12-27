@@ -16,7 +16,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { electronBinary } from "../scripts/electron-binary"
+import { hiddenElectronBinary } from "../scripts/electron-binary"
 
 const desktop = join(import.meta.dirname, "..")
 
@@ -47,7 +47,7 @@ export async function startHiddenApp(
   const packaged = process.env.TILLER_DESKTOP_APP
   const app = await _electron.launch({
     ...(packaged === undefined || packaged === ""
-      ? { executablePath: await electronBinary(), args: [desktop] }
+      ? { executablePath: await hiddenElectronBinary(), args: [desktop] }
       : { executablePath: packaged, args: [] }),
     env: {
       ...process.env,
