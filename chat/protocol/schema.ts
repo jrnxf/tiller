@@ -1065,6 +1065,15 @@ export const slashCommandSchema = z.looseObject({
     ),
 })
 
+/**
+ * The answer of `GET /v1/folder-commands?provider=&folder=` (thread protocol
+ * 5.27): the last slash commands of a provider in a folder, for a composer
+ * that has no thread yet.
+ */
+export const folderCommandsAnswerSchema = z.looseObject({
+  commands: z.array(slashCommandSchema),
+})
+
 export const gitDraftSchema = z.looseObject({
   kind: z.enum(["commit", "pr"]),
   command: z.uuid(),

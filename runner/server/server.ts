@@ -612,6 +612,47 @@ export function startServer(options: ServerOptions): RunnerServer {
     return Response.json(found.answer)
   }
 
+  /**
+   * What the composer of the new thread page needs of a folder before a
+   * thread runs in it (thread protocol 5.27): the files of the @ list and
+   * the slash commands. On the socket only. A folder that the owner does not
+   * trust gives none, as no thread can run there.
+   */
+  async function folderPaths(
+    request: Request,
+    url: URL,
+  ): Promise<Response | null> {
+    const files = url.pathname === "/v1/folder-files"
+    if (!files && url.pathname !== "/v1/folder-commands") return null
+    if (request.method !== "GET") return null
+    const asked = url.searchParams.get("folder")
+    if (asked === "" || (files && asked === null)) {
+      return problem(400, "query_invalid", "folder must not be empty.")
+    }
+    const trust = asked === null ? null : core.repositories.trusted(asked)
+    const folder = trust?.kind === "trusted" ? trust.folder : null
+    if (files) {
+      const found = await fileLists.findIn(folder, url.searchParams.get("q"))
+      if (found.kind !== "list") {
+        return problem(
+          400,
+          "query_invalid",
+          found.kind === "invalid" ? found.message : "q is not valid.",
+        )
+      }
+      return Response.json(found.answer)
+    }
+    const provider = url.searchParams.get("provider")
+    if (provider === null || provider === "") {
+      return problem(400, "query_invalid", "provider must not be empty.")
+    }
+    const commands =
+      asked !== null && folder === null
+        ? []
+        : core.slashCommands(provider, folder ?? undefined)
+    return Response.json({ commands })
+  }
+
   /** The own folder of a thread (no-folder threads spec 4.3). */
   async function home(thread: string): Promise<Response> {
     const summary = core.thread(thread)
@@ -930,6 +971,8 @@ export function startServer(options: ServerOptions): RunnerServer {
     if (repositories !== null) return repositories
     const commands = await commandPaths(request, url)
     if (commands !== null) return commands
+    const folderAnswer = await folderPaths(request, url)
+    if (folderAnswer !== null) return folderAnswer
     const attachment = attachmentPath(core, request, url)
     if (attachment !== null) return attachment
     const paired = await hubPath(hub, request, url)

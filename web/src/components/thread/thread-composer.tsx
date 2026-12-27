@@ -61,6 +61,12 @@ import {
   PHONE_BOX,
   PHONE_COMPOSER,
 } from "./composer-frame"
+import {
+  DraftFileRow,
+  LargeDraftError,
+  PlanLimitLine,
+  useDraftFiles,
+} from "./draft-files"
 import { NoticeRow, QueueSender, useSummaries } from "./notice-row"
 import {
   forgetSent,
@@ -76,12 +82,10 @@ import { DeliveryLine, type DeliveryAction } from "./thread-lines"
 import { PlusSheet, plusSheetHasRows } from "./thread-phone"
 import { ThreadMessage } from "./thread-reference"
 import { useThreadView } from "./thread-view"
-import { attachmentKind, sizeLabel } from "@/api/attachments"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import { ProtocolError, type ProtocolClient } from "@/api/protocol-client"
 import { appDrafts } from "@/api/thread-drafts"
-import { PromptInputAttachment } from "@/components/ai/prompt-input"
 import {
   ComposerShell,
   type ComposerShellProps,
@@ -112,40 +116,7 @@ import { useIsPhone } from "@/hooks/use-media-query"
 import { useMinute } from "@/hooks/use-minute"
 import { cn } from "@/lib/utils"
 
-import type {
-  AttachmentRef,
-  Command,
-  SendHow,
-} from "@jrnxf/tiller/chat/protocol"
-
-/** A file of the draft, from the pick to its reference. */
-type DraftFile = {
-  key: string
-  name: string
-  kind: "image" | "file"
-  bytes: number
-  /** A local URL of an image, for its thumbnail. */
-  preview: string | null
-  /** The reference of the source, once the upload is in. */
-  ref: AttachmentRef | null
-  abort: AbortController
-  /** The bytes, for a put again before a send. */
-  file: File
-}
-
-/**
- * A file whose last put is older than this goes up again before a send
- * (hub copy issue 11). The hub keeps a file 24h after its last put, so a
- * draft that waits a day still sends a file that the hub holds. A younger
- * put needs no second one: the command reaches the hub well inside the 24h.
- */
-const PUT_AGAIN_AFTER_MS = 60 * 60 * 1000
-
-/** Stops the upload of a file and frees its thumbnail. */
-function freeFile(file: DraftFile) {
-  file.abort.abort()
-  if (file.preview !== null) URL.revokeObjectURL(file.preview)
-}
+import type { Command, SendHow } from "@jrnxf/tiller/chat/protocol"
 
 /**
  * The first message of a thread that the new thread page started, by thread
@@ -562,36 +533,18 @@ export function ThreadComposer({
     })
   }, [stopId, client, threadId])
   const [removing, setRemoving] = React.useState<string | null>(null)
-  const [files, setFiles] = React.useState<readonly DraftFile[]>([])
-  // The thumbnails hold memory until they are freed: free the ones left
-  // when the thread closes.
-  const filesNow = React.useRef(files)
-  React.useEffect(() => {
-    filesNow.current = files
-  }, [files])
+  const draftFiles = useDraftFiles({
+    client,
+    limits: controls.attachments,
+    onError: setError,
+  })
+  const { files, refs, uploading } = draftFiles
   // The draft now, for "Send as a file": the upload takes time, and an
   // edit in that time must not go lost.
   const draftNow = React.useRef({ text, files, notes })
-  // The time of the last put of each file, by its key: from the render
-  // that shows its upload in.
-  const putAt = React.useRef(new Map<string, number>())
-  React.useEffect(() => {
-    const now = Date.now()
-    for (const f of files) {
-      if (f.ref !== null && !putAt.current.has(f.key)) {
-        putAt.current.set(f.key, now)
-      }
-    }
-  }, [files])
   React.useEffect(() => {
     draftNow.current = { text, files, notes }
   }, [text, files, notes])
-  React.useEffect(
-    () => () => {
-      for (const f of filesNow.current) freeFile(f)
-    },
-    [],
-  )
 
   /**
    * Sends a command, and gives the reason of a refusal or a failure. A
@@ -658,7 +611,6 @@ export function ThreadComposer({
     )
   }
 
-  const uploading = files.some((f) => f.ref === null)
   // A draft with notes and no text can send (notes spec 5.7).
   const empty = text.trim() === "" && files.length === 0 && notes.length === 0
 
@@ -669,32 +621,13 @@ export function ThreadComposer({
    * draft in the field.
    */
   function putAgainFirst(how: SendHow, go: (how: SendHow) => void): boolean {
-    const now = Date.now()
-    const old = files.filter(
-      (f) =>
-        f.ref !== null &&
-        now - (putAt.current.get(f.key) ?? now) > PUT_AGAIN_AFTER_MS,
-    )
-    if (old.length === 0) return false
+    if (!draftFiles.old()) return false
     const upload = new AbortController()
     filingNow.current = upload
     setFiling(true)
     const before = draftNow.current
     void (async () => {
-      let failed: string | null = null
-      for (const f of old) {
-        try {
-          const ref = await client.upload(f.file, f.name, upload.signal)
-          if (ref.id !== f.ref?.id) {
-            failed = `${f.name}: the file changed on this device. Add it again.`
-            break
-          }
-          putAt.current.set(f.key, Date.now())
-        } catch (failure: unknown) {
-          failed = `${f.name}: ${reasonOf(failure)}`
-          break
-        }
-      }
+      const failed = await draftFiles.putAgain(upload.signal)
       // The owner left the thread: nothing goes, and the draft stays.
       if (upload.signal.aborted) return
       filingNow.current = null
@@ -720,7 +653,6 @@ export function ThreadComposer({
   function submit(how: SendHow) {
     if (empty || uploading || filingNow.current !== null || controls.off) return
     if (putAgainFirst(how, submit)) return
-    const refs = files.flatMap((f) => (f.ref === null ? [] : [f.ref]))
     const draft = draftOf({ text, attachments: refs, notes })
     // The entry limit, before the send: the runner refuses the same drafts.
     // The draft stays.
@@ -754,7 +686,6 @@ export function ThreadComposer({
     }
     if (putAgainFirst(how, (next) => void sendAsFile(next))) return
     const before = { text, files, notes }
-    const refs = files.flatMap((f) => (f.ref === null ? [] : [f.ref]))
     const draft = draftOf({ text, attachments: refs, notes })
     // The draft can have changed since the line came: its files, its notes.
     const over = largeDraft(draft, controls.attachments)
@@ -806,9 +737,7 @@ export function ThreadComposer({
     setTextState("")
     setLarge(null)
     appDrafts.write(threadId, { text: "", notes: [] })
-    for (const f of files) freeFile(f)
-    putAt.current.clear()
-    setFiles([])
+    draftFiles.clear()
     setError(null)
     void dispatch({
       command: sendCommand(threadId, draft, how),
@@ -929,49 +858,6 @@ export function ThreadComposer({
     setError(reason)
   }
 
-  function addFiles(picked: File[]) {
-    const limits = controls.attachments
-    if (limits === false) return
-    setError(null)
-    for (const file of picked) {
-      const kind = attachmentKind(file.type)
-      if (!limits.kinds.includes(kind)) {
-        setError(`${file.name}: this thread takes no ${kind}s.`)
-        continue
-      }
-      if (file.size > limits.maxBytes) {
-        setError(
-          `${file.name} is ${sizeLabel(file.size)}. The limit is ${sizeLabel(limits.maxBytes)}.`,
-        )
-        continue
-      }
-      const entry: DraftFile = {
-        key: crypto.randomUUID(),
-        name: file.name,
-        kind,
-        bytes: file.size,
-        preview: kind === "image" ? URL.createObjectURL(file) : null,
-        ref: null,
-        abort: new AbortController(),
-        file,
-      }
-      setFiles((all) => [...all, entry])
-      client.upload(file, file.name, entry.abort.signal).then(
-        (ref) =>
-          setFiles((all) =>
-            all.map((f) => (f.key === entry.key ? { ...f, ref } : f)),
-          ),
-        (failure: unknown) => {
-          // A removed file aborts its upload: that is no failure to show.
-          const removed = entry.abort.signal.aborted
-          freeFile(entry)
-          setFiles((all) => all.filter((f) => f.key !== entry.key))
-          if (!removed) setError(`${file.name}: ${reasonOf(failure)}`)
-        },
-      )
-    }
-  }
-
   // While a turn runs, Send does what `can.send` says. With Send off and
   // "Send now" on, Send is "Send now" (spec 5.6).
   const primary: { how: SendHow; label: string } | null =
@@ -1036,7 +922,7 @@ export function ThreadComposer({
   // `takesFiles` turns off the menu row of the desktop). A sheet with no row
   // has no plus button.
   const phoneFiles =
-    controls.attachments === false || controls.off ? null : addFiles
+    controls.attachments === false || controls.off ? null : draftFiles.add
   const plusRows = plusSheetHasRows({ mode, model, addFiles: phoneFiles })
 
   const renderField: NonNullable<ComposerShellProps["field"]> = (shell) => (
@@ -1051,7 +937,7 @@ export function ThreadComposer({
         client.files(threadId, q, signal).then((answer) => answer.files)
       }
       phone={phone}
-      addFiles={addFiles}
+      addFiles={draftFiles.add}
       label="Message"
       placeholder={phone ? "Message" : PLACEHOLDER}
     />
@@ -1131,7 +1017,7 @@ export function ThreadComposer({
             : {})}
           {...(controls.attachments === false || (phone && !plusRows)
             ? {}
-            : { files: { add: addFiles } })}
+            : { files: { add: draftFiles.add } })}
           {...(phone && plusRows
             ? { plus: () => setPlusOpen(true), plusRef: plusButton }
             : {})}
@@ -1171,23 +1057,13 @@ export function ThreadComposer({
           }
           attachments={
             files.length > 0 && (
-              <>
-                {files.map((f) => (
-                  <PromptInputAttachment
-                    key={f.key}
-                    name={f.name}
-                    url={f.preview}
-                    progress={f.ref === null ? 0 : 1}
-                    note={sizeLabel(f.bytes)}
-                    onRemove={() => {
-                      freeFile(f)
-                      putAt.current.delete(f.key)
-                      setFiles((all) => all.filter((x) => x.key !== f.key))
-                      field.current?.focus()
-                    }}
-                  />
-                ))}
-              </>
+              <DraftFileRow
+                files={files}
+                onRemove={(key) => {
+                  draftFiles.remove(key)
+                  field.current?.focus()
+                }}
+              />
             )
           }
           options={
@@ -1221,30 +1097,19 @@ export function ThreadComposer({
             large === null ? (
               error
             ) : (
-              <>
-                <span>{large.message}</span>
-                {large.asFile && (
-                  <span className="text-foreground">
-                    <Button
-                      data-slot="send-as-file"
-                      size="xs"
-                      variant="outline"
-                      disabled={filing}
-                      // The turn can start or end while the line shows: the
-                      // send takes the mode of now. "Send now" stays.
-                      onClick={() =>
-                        void sendAsFile(
-                          large.how === "interrupt"
-                            ? large.how
-                            : (primary?.how ?? large.how),
-                        )
-                      }
-                    >
-                      Send as a file
-                    </Button>
-                  </span>
-                )}
-              </>
+              <LargeDraftError
+                large={large}
+                pending={filing}
+                // The turn can start or end while the line shows: the send
+                // takes the mode of now. "Send now" stays.
+                onSendAsFile={() =>
+                  void sendAsFile(
+                    large.how === "interrupt"
+                      ? large.how
+                      : (primary?.how ?? large.how),
+                  )
+                }
+              />
             )
           }
           note={
@@ -1257,17 +1122,7 @@ export function ThreadComposer({
                   {waits}
                 </p>
               )}
-              {limit !== null && (
-                <p
-                  data-slot="composer-limit"
-                  className={cn(
-                    "px-3 text-xs text-muted-foreground num",
-                    limit.reached && "text-attn",
-                  )}
-                >
-                  {limit.text}
-                </p>
-              )}
+              {limit !== null && <PlanLimitLine limit={limit} />}
             </>
           }
         />

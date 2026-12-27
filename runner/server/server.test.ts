@@ -1529,6 +1529,49 @@ describe("the terminals of a thread", () => {
   }, 20_000)
 })
 
+// The risk: the new thread page asks for a folder that no thread runs in. A
+// folder with no trust mark must give nothing, and a trusted one gives what
+// the first message there can name.
+describe("the composer of a folder with no thread yet", () => {
+  test("only a trusted folder gives its files and its slash commands", async () => {
+    const h = harness()
+    const place = mkdtempSync(join(markableTempdir(), "runner-server-place-"))
+    cleanups.push(() => rmSync(place, { recursive: true, force: true }))
+    writeFileSync(join(place, "notes.md"), "n")
+    const folder = encodeURIComponent(place)
+    const files = async () =>
+      (await h.get(`/v1/folder-files?folder=${folder}&q=no`)).json()
+    const commands = async () =>
+      (
+        await h.get(`/v1/folder-commands?provider=claude&folder=${folder}`)
+      ).json()
+    expect(await files()).toEqual({ files: [], truncated: false })
+
+    await h.core.repositories.add(place, true)
+    expect(await files()).toEqual({
+      files: [{ path: "notes.md", kind: "file" }],
+      truncated: false,
+    })
+
+    const thread = crypto.randomUUID()
+    await h.post(`/v1/threads/${thread}/commands`, {
+      ...create(thread, "a"),
+      provider: "claude",
+      place: { folder: place },
+    })
+    const list = [
+      { name: "review", description: "Review.", source: "repository" as const },
+    ]
+    h.drivers[0]?.reportCommands(list)
+    expect(await commands()).toEqual({ commands: list })
+
+    const [row] = h.core.repositories.list()
+    if (row === undefined) throw new Error("The list holds no folder.")
+    h.core.repositories.trust(row.id, false)
+    expect(await commands()).toEqual({ commands: [] })
+  })
+})
+
 describe("the file list", () => {
   test("a thread lists the files of its folder that git does not ignore", async () => {
     const h = harness()

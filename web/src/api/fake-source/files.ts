@@ -11,8 +11,12 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 
 import { problem, type FakeModule } from "./http"
+import { fakeCommands } from "./store"
 
 const FILES_PATH = /^\/v1\/threads\/([^/]+)\/files$/
+
+/** The same list for a folder that has no thread yet (protocol 5.27). */
+const FOLDER_FILES_PATH = "/v1/folder-files"
 
 /** The folder of each fake thread, in path order. */
 const ROWS: readonly FileRow[] = [
@@ -64,11 +68,33 @@ export const threadHomeModule: FakeModule = {
   },
 }
 
+/** The answer of a file list for the `q` of the URL. */
+function list(url: URL): Response {
+  const q = fileQuerySchema.safeParse(url.searchParams.get("q") ?? "")
+  if (!q.success) {
+    return problem(
+      400,
+      "query_invalid",
+      q.error.issues[0]?.message ?? "q is not valid.",
+    )
+  }
+  const files = ROWS.filter((row) => matches(row.path, q.data))
+  return Response.json({
+    files: files.slice(0, FILE_ROWS_MAX),
+    truncated: false,
+  })
+}
+
 export const filesModule: FakeModule = {
   name: "files",
   handle(request, url, store) {
+    if (request.method !== "GET") return null
+    if (url.pathname === FOLDER_FILES_PATH) return list(url)
+    if (url.pathname === "/v1/folder-commands") {
+      return Response.json({ commands: fakeCommands })
+    }
     const match = FILES_PATH.exec(url.pathname)
-    if (match === null || request.method !== "GET") return null
+    if (match === null) return null
     let thread: string
     try {
       thread = decodeURIComponent(match[1] ?? "")
@@ -79,18 +105,6 @@ export const filesModule: FakeModule = {
     if (store.thread(thread) === undefined) {
       return problem(404, "thread_unknown", "This runner holds no such thread.")
     }
-    const q = fileQuerySchema.safeParse(url.searchParams.get("q") ?? "")
-    if (!q.success) {
-      return problem(
-        400,
-        "query_invalid",
-        q.error.issues[0]?.message ?? "q is not valid.",
-      )
-    }
-    const files = ROWS.filter((row) => matches(row.path, q.data))
-    return Response.json({
-      files: files.slice(0, FILE_ROWS_MAX),
-      truncated: false,
-    })
+    return list(url)
   },
 }

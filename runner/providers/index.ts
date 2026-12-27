@@ -1,3 +1,4 @@
+import { attachmentsCan } from "../attachments/limits"
 import { claudeModes } from "../drivers/claude/choices"
 import { claudeModelChoices } from "../drivers/claude/default-model"
 import { findOwnerTool } from "../system/tools"
@@ -45,6 +46,7 @@ export function claudeProvider(noSandbox: string | null = null): ProviderInfo {
           notReady: "not_installed" as const,
         }),
     ...(noSandbox === null ? {} : { noSandbox }),
+    attachments: attachmentsCan,
     // The default row names the model that Claude Code runs, as "Opus 5.5".
     models: claudeModelChoices(),
     defaultModel: "",

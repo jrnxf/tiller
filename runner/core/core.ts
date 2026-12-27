@@ -212,6 +212,15 @@ export type Runner = {
    * `command` gives the same refusal.
    */
   refuseFirst(command: Command): Receipt | null
+  /**
+   * The last slash commands of a provider in a folder, for a composer that
+   * has no thread yet. Empty until a thread of that provider ran there since
+   * the start of the runner. No folder: a thread with no folder.
+   */
+  slashCommands(
+    provider: string,
+    folder: string | undefined,
+  ): readonly SlashCommand[]
   /** Reads a sentence into a draft of an automation. It saves nothing. */
   readonly drafts: AutomationReader
   /** The state of a thread, or null. */
@@ -1377,6 +1386,8 @@ export function startRunner(options: RunnerOptions): Runner {
     drafts,
     command,
     refuseFirst,
+    slashCommands: (provider, folder) =>
+      commandLists.get(commandKey(provider, folder)) ?? [],
     threads: (filter) => list.summaries(filter),
     thread: (thread) => list.summary(thread),
     followThreads: (cursor, filter) => list.follow(cursor, filter),

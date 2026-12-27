@@ -585,6 +585,9 @@ function create(
   const entry = startTurn(store, thread, command.message.text, {
     draftId: command.message.id,
     command: command.id,
+    ...(command.message.attachments === undefined
+      ? {}
+      : { attachments: command.message.attachments }),
   })
   return { thread, receipt: accepted(command, entry.seq) }
 }
@@ -650,17 +653,6 @@ async function commands(
     if (command.type !== "thread.create") {
       return Response.json(
         refused(command, THREAD_UNKNOWN, "This runner holds no such thread."),
-      )
-    }
-    // As `runner/thread/host.ts`: the runner sends no attachments to the
-    // agent yet, so a create with one makes no thread.
-    if ((command.message.attachments?.length ?? 0) > 0) {
-      return Response.json(
-        refused(
-          command,
-          "attachments_unsupported",
-          "This runner sends no attachments to the agent yet.",
-        ),
       )
     }
     // As `runner/thread/host.ts`: no thread in a folder with no mark.

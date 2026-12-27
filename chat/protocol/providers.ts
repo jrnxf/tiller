@@ -1,5 +1,7 @@
 import { z } from "zod"
 
+import { capabilitiesSchema } from "./schema"
+
 /** One entry of GET /v1/providers (more drivers, section 5.7). */
 export const providerInfoSchema = z.looseObject({
   id: z.string(),
@@ -29,6 +31,12 @@ export const providerInfoSchema = z.looseObject({
    * from a runner before this field.
    */
   noSandbox: z.string().optional().catch(undefined),
+  /**
+   * The files that a thread of this provider takes, as `can.attachments` of
+   * its state, for a composer that has no thread yet. Unset from a runner
+   * before this field, and any other value reads as undefined.
+   */
+  attachments: capabilitiesSchema.shape.attachments.optional().catch(undefined),
   models: z.array(
     z.looseObject({
       value: z.string(),

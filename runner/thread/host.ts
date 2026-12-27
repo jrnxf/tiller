@@ -17,7 +17,6 @@ import {
   quotedName,
   REFUSAL,
   sameCommands,
-  type AttachmentCapability,
   type AttachmentRef,
   type ApprovalEvent,
   type ApprovalUpdateEvent,
@@ -82,7 +81,12 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { existsSync } from "node:fs"
 
-import { attachmentLimits, MIB, nameIsValid } from "../attachments/limits"
+import {
+  attachmentLimits,
+  attachmentsCan,
+  MIB,
+  nameIsValid,
+} from "../attachments/limits"
 import { notePlaces, withNotes } from "../notes/prompt"
 import { providerModes } from "../providers"
 import { makeQueue, setupOf } from "../queue/queue"
@@ -1251,15 +1255,6 @@ function worktreeResult(line: string): ResultEvent {
 /** The cause of a start whose worktree folder was removed after a run. */
 function worktreeGone(row: Pick<NewWorktree, "folder">): string {
   return `the folder ${row.folder} is gone. Unarchive the thread to make it again on its branch.`
-}
-
-/** The files that a thread takes when its driver takes files (spec 5.9). */
-const attachmentsCan: AttachmentCapability = {
-  kinds: ["image", "file"],
-  maxBytes: attachmentLimits.fileBytes,
-  maxImageBytes: attachmentLimits.imageBytes,
-  maxMessageBytes: attachmentLimits.messageBytes,
-  maxFiles: attachmentLimits.messageFiles,
 }
 
 const attachmentsRefusal: Refusal = {

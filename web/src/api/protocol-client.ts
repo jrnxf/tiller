@@ -18,6 +18,7 @@ import {
   PROTOCOL_VERSION_HEADER,
   REFUSAL,
   commandAnswerSchema,
+  folderCommandsAnswerSchema,
   fileAnswerSchema,
   SessionGoneError,
   automationDraftAnswerSchema,
@@ -45,6 +46,7 @@ import {
   type SessionFrame,
   type ArchivedFilter,
   type SessionSource,
+  type SlashCommand,
   type SourceInfo,
   type ThreadSummary,
   terminalCreatedSchema,
@@ -155,6 +157,25 @@ export type ProtocolClient = {
    * no such path gives no files.
    */
   files(thread: string, q: string, signal?: AbortSignal): Promise<FileAnswer>
+  /**
+   * The same list for a folder that has no thread yet, for the new thread
+   * page (`GET /v1/folder-files`, thread protocol 5.27).
+   */
+  folderFiles(
+    folder: string,
+    q: string,
+    signal?: AbortSignal,
+  ): Promise<FileAnswer>
+  /**
+   * The last slash commands of a provider in a folder (`GET
+   * /v1/folder-commands`, thread protocol 5.27). Null: a thread with no
+   * folder. A source with no such path gives none.
+   */
+  folderCommands(
+    provider: string,
+    folder: string | null,
+    signal?: AbortSignal,
+  ): Promise<SlashCommand[]>
   /**
    * The own folder of a thread with no folder, with its count of files
    * (`GET /v1/threads/:thread/home`, no-folder threads spec 4.3). Null for a
@@ -298,6 +319,17 @@ export function makeProtocolClient(
     return response.json()
   }
 
+  /** A file list. An older runner or a hub has no such path: no files. */
+  async function fileList(
+    path: string,
+    signal: AbortSignal | undefined,
+  ): Promise<FileAnswer> {
+    const response = await request(path, signal === undefined ? {} : { signal })
+    if (response.status === 404) return { files: [], truncated: false }
+    if (!response.ok) throw await failure(response)
+    return fileAnswerSchema.parse(await response.json())
+  }
+
   return {
     async info() {
       return sourceInfoSchema.parse(await json("/v1/info"))
@@ -365,15 +397,28 @@ export function makeProtocolClient(
       )
       return historyPageSchema.parse(page)
     },
-    async files(thread, q, signal) {
-      const response = await request(
+    files: (thread, q, signal) =>
+      fileList(
         `/v1/threads/${encodeURIComponent(thread)}/files?q=${encodeURIComponent(q)}`,
+        signal,
+      ),
+    folderFiles: (folder, q, signal) =>
+      fileList(
+        `/v1/folder-files?${new URLSearchParams({ folder, q }).toString()}`,
+        signal,
+      ),
+    async folderCommands(provider, folder, signal) {
+      const query = new URLSearchParams({
+        provider,
+        ...(folder === null ? {} : { folder }),
+      })
+      const response = await request(
+        `/v1/folder-commands?${query.toString()}`,
         signal === undefined ? {} : { signal },
       )
-      // An old runner or a hub with no such path: no files, only threads.
-      if (response.status === 404) return { files: [], truncated: false }
+      if (response.status === 404) return []
       if (!response.ok) throw await failure(response)
-      return fileAnswerSchema.parse(await response.json())
+      return folderCommandsAnswerSchema.parse(await response.json()).commands
     },
     async threadHome(thread, signal) {
       const response = await request(

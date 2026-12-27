@@ -2,7 +2,10 @@
 // owner's picks of 2026-12-21, item 2). The host has limits of its own
 // (platform/attachments/limits.ts). These follow T3 Code.
 
-import { fileLimits } from "@jrnxf/tiller/chat/protocol"
+import {
+  fileLimits,
+  type AttachmentCapability,
+} from "@jrnxf/tiller/chat/protocol"
 import { nameBreaksLine, nameHasSeparator } from "@jrnxf/tiller/chat/server"
 
 /** One mebibyte, the unit of each limit. */
@@ -29,6 +32,15 @@ export const attachmentLimits = {
   /** The time between two sweeps. */
   sweepMs: 60 * 60 * 1000,
 } as const
+
+/** The files that a thread takes when its driver takes files (spec 5.9). */
+export const attachmentsCan: AttachmentCapability = {
+  kinds: ["image", "file"],
+  maxBytes: attachmentLimits.fileBytes,
+  maxImageBytes: attachmentLimits.imageBytes,
+  maxMessageBytes: attachmentLimits.messageBytes,
+  maxFiles: attachmentLimits.messageFiles,
+}
 
 /**
  * Whether the runner takes a name from the app: 1 to 255 characters, no

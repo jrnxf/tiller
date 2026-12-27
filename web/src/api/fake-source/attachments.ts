@@ -1,9 +1,5 @@
 // `POST /v1/attachments` and `GET /v1/attachments/:id` (protocol 5.9): the
-// bytes of a file, kept in the memory of the page. The real runner serves no
-// attachments yet (runner issue 08), and its threads send
-// `can.attachments: false`, so the plus button of the composer hides there.
-// A fake thread whose state sets `can.attachments` takes a file here. The
-// body is the raw bytes, with the name in `?name=`, as the host route takes
+// bytes of a file, kept in the memory of the page. The body is the raw bytes, with the name in `?name=`, as the host route takes
 // it. The answer is `201 {attachment}`, with the reference that a draft
 // holds.
 import { attachmentRefSchema } from "@jrnxf/tiller/chat/protocol"

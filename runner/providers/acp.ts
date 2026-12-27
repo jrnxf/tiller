@@ -353,6 +353,8 @@ export function makeAcpAgents(options: AcpAgentsOptions): AcpAgents {
         efforts: [],
       })),
       defaultModel: "",
+      // The driver refuses a message with files (runner/drivers/acp).
+      attachments: false,
       modes: withDefault(
         cleanChoices(row.modes ?? [], { agent: row.name, list: "mode" }),
       ),

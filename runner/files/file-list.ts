@@ -60,6 +60,12 @@ export type FileLists = {
    * place folder, or whose folder is gone, gets an empty list.
    */
   find(thread: string, q: string | null): Promise<FileFind>
+  /**
+   * The best rows of the file list of a folder for `q`, before a thread runs
+   * in it. The caller checks the trust of the folder and gives its real
+   * path. Null: no folder that may be listed, so an empty list.
+   */
+  findIn(folder: string | null, q: string | null): Promise<FileFind>
 }
 
 type Listed = {
@@ -163,30 +169,36 @@ export function openFileLists(options: {
     return listed
   }
 
+  async function findIn(
+    folder: string | null,
+    q: string | null,
+  ): Promise<FileFind> {
+    const query = fileQuerySchema.safeParse(q ?? "")
+    if (!query.success) {
+      return {
+        kind: "invalid",
+        message: query.error.issues[0]?.message ?? "q is not valid.",
+      }
+    }
+    if (folder === null) return { kind: "list", answer: EMPTY }
+    const listed = await listOf(folder)
+    const files =
+      query.data === ""
+        ? listed.rows.slice(0, FILE_ROWS_MAX)
+        : go(query.data, listed.snap, { limit: FILE_ROWS_MAX }).map(
+            (result) => result.obj,
+          )
+    return { kind: "list", answer: { files, truncated: listed.truncated } }
+  }
+
   return {
     async find(thread, q) {
       if (core.state(thread) === null) return { kind: "unknown" }
-      const query = fileQuerySchema.safeParse(q ?? "")
-      if (!query.success) {
-        return {
-          kind: "invalid",
-          message: query.error.issues[0]?.message ?? "q is not valid.",
-        }
-      }
       const { cwd, roots } = await core.shows.folders(thread)
       // The home folder of a thread with no place is no root.
-      if (!roots.includes(cwd)) return { kind: "list", answer: EMPTY }
-      const folder = realFolder(cwd)
-      if (folder === null) return { kind: "list", answer: EMPTY }
-      const listed = await listOf(folder)
-      const files =
-        query.data === ""
-          ? listed.rows.slice(0, FILE_ROWS_MAX)
-          : go(query.data, listed.snap, { limit: FILE_ROWS_MAX }).map(
-              (result) => result.obj,
-            )
-      return { kind: "list", answer: { files, truncated: listed.truncated } }
+      return findIn(roots.includes(cwd) ? realFolder(cwd) : null, q)
     },
+    findIn,
   }
 }
 

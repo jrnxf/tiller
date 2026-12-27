@@ -7,7 +7,11 @@ import { RadioGroup } from "@base-ui/react/radio-group"
 // `thread.create`, after the trust step for a folder that the owner has not
 // trusted, and opens the new thread with its first message as pending.
 import {
+  MESSAGE_FILE,
   NO_FOLDER,
+  draftOf,
+  fileDraft,
+  largeDraft,
   folderItem,
   noFolderOff,
   newThreadModelPick,
@@ -36,6 +40,8 @@ import {
 } from "@jrnxf/tiller/chat/client"
 import {
   REFUSAL,
+  type AttachmentRef,
+  type Draft,
   type Repository,
   type RepositorySetup,
 } from "@jrnxf/tiller/chat/protocol"
@@ -51,6 +57,8 @@ import {
 import * as React from "react"
 
 import { whileChecking } from "@/api/acp-agents"
+import { usePlanLimits } from "@/api/limits"
+import { limitLine } from "@/api/limits-view"
 import { HOST_SPEAKS, type ChooseFolder } from "@/api/new-thread-ports"
 import {
   protocolInfoQuery,
@@ -72,6 +80,13 @@ import { depart } from "@/components/new-thread/send-motion"
 import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
 import { PHONE_BOX, PHONE_COMPOSER } from "@/components/thread/composer-frame"
+import {
+  DraftFileRow,
+  LargeDraftError,
+  PUT_AGAIN_AFTER_MS,
+  PlanLimitLine,
+  useDraftFiles,
+} from "@/components/thread/draft-files"
 import { PlaceChip, RepositoryChip } from "@/components/thread/new-thread-chips"
 import {
   Pick,
@@ -98,6 +113,7 @@ import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useIsPhone } from "@/hooks/use-media-query"
+import { useMinute } from "@/hooks/use-minute"
 import { savedHeight, useSavedBox } from "@/hooks/use-saved-box"
 import { useClockValue } from "@/lib/clock"
 import { recall, remember } from "@/lib/remember"
@@ -107,6 +123,18 @@ import type { ProtocolClient } from "@/api/protocol-client"
 
 /** The draft of the page. It stays when the owner leaves and comes back. */
 let draft = ""
+
+/**
+ * The files of a provider that does not say what it takes: it still loads,
+ * or its runner is older than the field. The runner then checks each file.
+ */
+const UNKNOWN_FILES = {
+  kinds: ["image", "file"] as ("image" | "file")[],
+  maxBytes: Number.POSITIVE_INFINITY,
+}
+
+/** The words of a message over the entry limit, up at the runner as a file. */
+type WordsFile = { text: string; ref: AttachmentRef; at: number }
 
 const composerColumn =
   "mx-auto flex w-full max-w-2xl flex-col gap-2 px-5 pb-4.5"
@@ -255,7 +283,7 @@ function KeyHints() {
         <Kbd>⇧⏎</Kbd> new line
       </span>
       <span className="flex items-center gap-1">
-        <Kbd>@</Kbd> thread
+        <Kbd>@</Kbd> thread or file
       </span>
     </p>
   )
@@ -269,6 +297,9 @@ const PICK_BARS = ["w-16 rounded-md", "w-16 rounded-md", "w-20 rounded-md"]
 
 /** The picks and Send, as bars. */
 const OPTION_BARS = [...PICK_BARS, "w-7 rounded-full"]
+
+/** The plus button, as a bar. */
+const PLUS_BARS = ["w-7 rounded-md"]
 
 /** The chip bars, from a 28px bar in the 32px row. */
 const TOOL_BAR_ROW = "flex items-center gap-2 py-0.5"
@@ -340,13 +371,17 @@ function DesktopNewThreadSkeleton() {
                 so the box keeps 12px under the bars. */}
             {twoRows ? (
               <div className="flex flex-col gap-2">
-                <div className="h-8" />
+                <div className="flex h-8 items-center">
+                  <Bars bars={PLUS_BARS} />
+                </div>
                 <div className="flex items-center justify-end gap-2">
                   <Bars bars={OPTION_BARS} />
                 </div>
               </div>
             ) : (
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex items-center gap-2">
+                <Bars bars={PLUS_BARS} />
+                <span className="flex-1" />
                 <Bars bars={OPTION_BARS} />
               </div>
             )}
@@ -578,9 +613,16 @@ export function ProtocolNewThreadPage({
   const saved = React.useSyncExternalStore(settings.subscribe, settings.read)
 
   const [text, setTextState] = React.useState(draft)
+  // A draft over the entry limit, with "Send as a file". A new word in the
+  // field takes it away.
+  const [large, setLarge] = React.useState<{
+    message: string
+    asFile: boolean
+  } | null>(null)
   const setText = (next: string) => {
     draft = next
     setTextState(next)
+    setLarge(null)
   }
   const rows = repositoriesQuery.data
   const listed = React.useMemo(
@@ -724,14 +766,113 @@ export function ProtocolNewThreadPage({
   // runner, so a Send of the same draft sends it again.
   const kept = React.useRef<ThreadCreate | null>(null)
 
-  const runner = info?.id ?? null
-  const empty = text.trim() === ""
-  const ready =
-    item !== null && runner !== null && provider?.ready === true && !sending
+  // The files of the first message, as in the composer of a thread.
+  const fileLimits = provider?.attachments ?? UNKNOWN_FILES
+  const draftFiles = useDraftFiles({
+    client,
+    limits: fileLimits,
+    onError: setError,
+  })
+  const { files } = draftFiles
+  // A provider that takes no files, picked after the files.
+  const filesOff =
+    files.length > 0 && provider !== undefined && fileLimits === false
+      ? `${provider.label} takes no files. Remove them, or pick another provider.`
+      : null
+  // The words that "Send as a file" put up. They stay for the steps between
+  // Send and the start (the trust and the setup dialog), and for a retry.
+  const [words, setWords] = React.useState<WordsFile | null>(null)
+  // An upload before a send takes time, and an edit in that time must not
+  // go lost. A page that closes stops it.
+  const draftNow = React.useRef({ text, files })
+  React.useEffect(() => {
+    draftNow.current = { text, files }
+  }, [text, files])
+  const upload = React.useRef<AbortController | null>(null)
+  React.useEffect(() => () => upload.current?.abort(), [])
 
-  async function start() {
+  /** The first message of now. Its long words are a file, once one is up. */
+  function firstMessage(up: WordsFile | null): Draft {
+    const message = draftOf({ text, attachments: draftFiles.refs, notes: [] })
+    return up !== null &&
+      up.text === message.text &&
+      Date.now() - up.at < PUT_AGAIN_AFTER_MS
+      ? fileDraft(message, up.ref)
+      : message
+  }
+
+  /** True when the message is over the entry limit: the line says so. */
+  function tooLarge(message: Draft): boolean {
+    const over = largeDraft(message, fileLimits)
+    if (over !== null) setError(null)
+    setLarge(over)
+    return over !== null
+  }
+
+  /**
+   * Runs an upload before a send, with Send in its sending state. False: it
+   * failed, the draft changed meanwhile, or the page closed.
+   */
+  async function putFirst(
+    put: (signal: AbortSignal) => Promise<string | null>,
+  ): Promise<boolean> {
+    const abort = new AbortController()
+    upload.current = abort
+    const before = draftNow.current
+    setSending(true)
+    setError(null)
+    const failed = await put(abort.signal)
+    if (abort.signal.aborted) return false
+    setSending(false)
+    const after = draftNow.current
+    const reason =
+      failed ??
+      (after.text !== before.text || after.files !== before.files
+        ? "The message changed during the upload. Send it again."
+        : null)
+    if (reason !== null) setError(reason)
+    return reason === null
+  }
+
+  /** "Send as a file": the words go up as a text file, then the send. */
+  async function sendAsFile() {
+    if (sending) return
+    const message = firstMessage(null)
+    const made: { words: WordsFile | null } = { words: null }
+    setLarge(null)
+    const went = await putFirst(async (signal) => {
+      try {
+        const file = new File([message.text], MESSAGE_FILE, {
+          type: "text/plain",
+        })
+        const ref = await client.upload(file, MESSAGE_FILE, signal)
+        made.words = { text: message.text, ref, at: Date.now() }
+        return null
+      } catch (failure) {
+        return `${MESSAGE_FILE}: ${reasonOf(failure)}`
+      }
+    })
+    if (!went) return
+    setWords(made.words)
+    submit(made.words)
+  }
+
+  const runner = info?.id ?? null
+  const empty = text.trim() === "" && files.length === 0
+  const ready =
+    item !== null &&
+    runner !== null &&
+    provider?.ready === true &&
+    !draftFiles.uploading &&
+    filesOff === null &&
+    !sending
+
+  async function start(up: WordsFile | null = words) {
     if (item === null || runner === null || !provider || empty || sending)
       return
+    if (draftFiles.old() && !(await putFirst(draftFiles.putAgain))) return
+    const message = firstMessage(up)
+    if (tooLarge(message)) return
     // TODO(desktop shell issue 10): send the place chip with the command.
     // Each thread runs on this Mac until a host runner speaks the protocol.
     const command = createOrRetry(kept.current, {
@@ -741,7 +882,8 @@ export function ProtocolNewThreadPage({
       model: chosenModel ?? provider.defaultModel,
       ...(modelPick?.effort?.value ? { effort: modelPick.effort.value } : {}),
       mode,
-      text,
+      text: message.text,
+      attachments: message.attachments ?? [],
     })
     if (command === null) return
     setSending(true)
@@ -800,6 +942,7 @@ export function ProtocolNewThreadPage({
       place: "turn",
     })
     setText("")
+    draftFiles.clear()
     // The thread page glides the box from here to its foot (send-motion).
     if (!phone && pageRoot.current !== null) {
       depart(pageRoot.current, command.thread)
@@ -810,8 +953,10 @@ export function ProtocolNewThreadPage({
     })
   }
 
-  function submit() {
+  function submit(up: WordsFile | null = words) {
     if (item === null || empty || !ready) return
+    // Before the dialogs, so none asks for a message that cannot go.
+    if (tooLarge(firstMessage(up))) return
     const step = sendStep(item, trusted, setup)
     if (step === "trust") {
       setTrustError(null)
@@ -823,7 +968,7 @@ export function ProtocolNewThreadPage({
       setSettingUp(setup)
       return
     }
-    void start()
+    void start(up)
   }
 
   /** "Approve and start": the hash that the dialog showed, then the thread. */
@@ -955,6 +1100,14 @@ export function ProtocolNewThreadPage({
   const errorLine =
     reason ??
     noProviders ??
+    filesOff ??
+    (large !== null ? (
+      <LargeDraftError
+        large={large}
+        pending={sending}
+        onSendAsFile={() => void sendAsFile()}
+      />
+    ) : null) ??
     (error !== null && canReview ? (
       <>
         <span className="min-w-0 flex-1 basis-64">{error}</span>
@@ -978,6 +1131,13 @@ export function ProtocolNewThreadPage({
     (wentBack && noFolder !== null
       ? `${noFolder}, so “No project” is off.`
       : null)
+  // A plan limit of the provider that is close or reached.
+  const planLimits = usePlanLimits()
+  const minute = useMinute()
+  const limit =
+    provider === undefined || planLimits === undefined
+      ? null
+      : limitLine(planLimits, provider.id, minute)
   // The next visit opens on the first folder of the list, the first
   // provider, and the default mode and place, so a hand pick of any of them
   // saves no box. The model pick is in the settings, so the next visit
@@ -991,10 +1151,42 @@ export function ProtocolNewThreadPage({
     DESKTOP_BOX,
     () =>
       composerSlot.current?.querySelector<HTMLElement>("[data-slot=composer]"),
-    !phone && !missing && !handPicked && errorLine === null && text === "",
+    !phone &&
+      !missing &&
+      !handPicked &&
+      errorLine === null &&
+      text === "" &&
+      files.length === 0 &&
+      limit === null,
   )
   const [plusOpen, setPlusOpen] = React.useState(false)
   const plusButton = React.useRef<HTMLButtonElement>(null)
+  // The slash commands and the files of the picked folder, which a thread
+  // gets from its own state (thread protocol 5.27).
+  const folder = item === null || item.none === true ? null : item.folder
+  const providerKey = provider?.id
+  const { data: commands } = useQuery({
+    queryKey: ["protocol", "folder-commands", providerKey ?? null, folder],
+    queryFn: ({ signal }) =>
+      providerKey === undefined
+        ? []
+        : client.folderCommands(providerKey, folder, signal),
+    enabled: providerKey !== undefined && item !== null,
+    refetchOnMount: "always",
+  })
+  const composerFiles = {
+    ...(fileLimits === false ? {} : { files: { add: draftFiles.add } }),
+    attachments: files.length > 0 && (
+      <DraftFileRow
+        files={files}
+        onRemove={(key) => {
+          draftFiles.remove(key)
+          field.current?.focus()
+        }}
+      />
+    ),
+    note: limit !== null && <PlanLimitLine limit={limit} />,
+  }
   const renderField: NonNullable<ComposerShellProps["field"]> = (shell) => (
     <ThreadEditor
       {...shell}
@@ -1003,6 +1195,17 @@ export function ProtocolNewThreadPage({
       onChange={setText}
       phone={phone}
       autoFocus={!phone}
+      addFiles={draftFiles.add}
+      {...(commands === undefined ? {} : { commands })}
+      {...(folder === null
+        ? {}
+        : {
+            filesFolder: folder,
+            findFiles: (q: string, signal: AbortSignal) =>
+              client
+                .folderFiles(folder, q, signal)
+                .then((answer) => answer.files),
+          })}
       label="Task"
       placeholder={phone ? "What should the agent do?" : "Describe the task"}
     />
@@ -1100,6 +1303,7 @@ export function ProtocolNewThreadPage({
             plus={() => setPlusOpen(true)}
             plusRef={plusButton}
             className={PHONE_BOX}
+            {...composerFiles}
             error={errorLine}
           />
           <PlusSheet
@@ -1113,7 +1317,7 @@ export function ProtocolNewThreadPage({
               else if (option === modePick?.option) setPickedMode(value)
               else pickModel(value, option)
             }}
-            addFiles={null}
+            addFiles={fileLimits === false ? null : draftFiles.add}
             opener={plusButton}
           />
         </div>
@@ -1134,12 +1338,13 @@ export function ProtocolNewThreadPage({
           <div ref={composerSlot} data-slot="new-thread-composer">
             <ComposerShell
               field={renderField}
-              onSubmit={submit}
+              onSubmit={() => submit()}
               placeholder="Describe the task"
               label="Task"
               empty={empty}
               send={{ pending: sending, ready }}
               className={LIFTED_BOX}
+              {...composerFiles}
               options={
                 providersLoading ? (
                   // The picks as bars while the providers load, so the foot

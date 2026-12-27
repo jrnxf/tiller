@@ -8,6 +8,7 @@ import { deviceZone } from "./time-zone"
 import { needsTrust } from "./trust"
 
 import type {
+  AttachmentRef,
   Command,
   ProviderInfo,
   Repository,
@@ -186,6 +187,8 @@ export type NewThreadDraft = {
   /** The picked mode, or the mode of the repository. Null: neither. */
   mode: string | null
   text: string
+  /** The files of the first message, once they are at the runner. */
+  attachments?: readonly AttachmentRef[]
 }
 
 export type ThreadCreate = Extract<Command, { type: "thread.create" }>
@@ -202,7 +205,7 @@ export function createCommand(
   draft: NewThreadDraft,
   makeId: MakeId = uuid,
 ): ThreadCreate {
-  const { provider } = draft
+  const { provider, attachments = [] } = draft
   return {
     type: "thread.create",
     id: makeId(),
@@ -213,13 +216,19 @@ export function createCommand(
     model: draft.model,
     ...(draft.effort ? { effort: draft.effort } : {}),
     permissionMode: draft.mode ?? provider.defaultMode,
-    message: { id: makeId(), text: draft.text.trim(), ...deviceZone() },
+    message: {
+      id: makeId(),
+      text: draft.text.trim(),
+      ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+      ...deviceZone(),
+    },
   }
 }
 
 /** True when a kept `thread.create` holds the same draft. */
 function sameDraft(kept: ThreadCreate, draft: NewThreadDraft): boolean {
-  const { provider } = draft
+  const { provider, attachments = [] } = draft
+  const files = kept.message.attachments ?? []
   return (
     kept.runner === draft.runner &&
     kept.place.folder === draft.place.folder &&
@@ -228,7 +237,12 @@ function sameDraft(kept: ThreadCreate, draft: NewThreadDraft): boolean {
     kept.model === draft.model &&
     kept.effort === draft.effort &&
     kept.permissionMode === (draft.mode ?? provider.defaultMode) &&
-    kept.message.text === draft.text.trim()
+    kept.message.text === draft.text.trim() &&
+    files.length === attachments.length &&
+    files.every((file, at) => {
+      const other = attachments[at]
+      return file.id === other?.id && file.name === other.name
+    })
   )
 }
 
