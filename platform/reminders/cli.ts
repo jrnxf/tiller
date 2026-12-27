@@ -13,8 +13,8 @@
 
 import { parseArgs } from "node:util"
 
-import { createClient, ServiceError } from "../runs/service-client"
 import { hostToken, missingRunsToken } from "../service-address"
+import { createClient, ServiceError } from "../service-client"
 import { isDuration, parseAt } from "./at"
 
 import type {

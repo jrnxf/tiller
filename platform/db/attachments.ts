@@ -18,8 +18,9 @@ import {
 
 import { isFollowUpKind, isStepRetry } from "../runs/chain"
 import { run, type Db, type Orm } from "./pool"
-import { ormOf, type TriggerKind } from "./runs"
+import { type TriggerKind } from "./runs"
 import { attachments, runEvents, runs, workspaces } from "./schema"
+import { ormOf } from "./transaction"
 
 import type {
   AttachmentRef,

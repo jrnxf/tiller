@@ -7,7 +7,8 @@
 import { priceOf, resolveModel } from "../budget/prices"
 import { insertModelPick, type PickSource } from "../db/model-picks"
 import { DEFAULT_ROUTER_MODEL } from "../define/agent"
-import { efforts, runModels, type Effort } from "../define/run-model"
+import { runModels } from "../define/run-model"
+import { efforts, type Effort } from "../effort"
 
 import type { Db } from "../db/pool"
 import type { TriggerKind } from "../db/runs"

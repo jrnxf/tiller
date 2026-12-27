@@ -18,8 +18,8 @@ import {
 import { and, asc, count, eq, inArray, or, sql, type SQL } from "drizzle-orm"
 
 import { run, type Db, type Orm } from "./pool"
-import { inTransaction, ormOf } from "./runs"
 import { mailboxCommands } from "./schema"
+import { inTransaction, ormOf } from "./transaction"
 
 /**
  * A command that changed state, with its thread and the id of the device

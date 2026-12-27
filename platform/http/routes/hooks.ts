@@ -4,8 +4,9 @@ import {
   type ReceiveDeps,
   type ReceiveOutcome,
 } from "../../triggers/webhook"
+import { readRawBody } from "../request"
 import { HttpError, json, type Route } from "../router"
-import { readRawBody, toApiRun } from "./runs"
+import { toApiRun } from "./runs"
 
 import type { Db } from "../../db/pool"
 import type { Registry } from "../../registry"

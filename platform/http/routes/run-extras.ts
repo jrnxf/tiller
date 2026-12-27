@@ -19,7 +19,7 @@ import { remember } from "../../remember"
 import { handoffOfferState } from "../../runs/handoff-offer"
 import { isTerminalState } from "../../runs/lifecycle"
 import { MEASURE_LIMIT_MS, SandboxError, type Sandbox } from "../../sandbox"
-import { toApiAttachment } from "./attachments"
+import { toApiAttachment } from "./run-attachments"
 import { toApiCause, toApiRun } from "./runs"
 
 import type { Db } from "../../db/pool"

@@ -15,9 +15,9 @@ import {
   findingStates,
   type FindingState,
 } from "../../findings/check"
+import { parseBody, readBody, uuidPattern } from "../request"
 import { HttpError, json, type Route } from "../router"
 import { handoffOf } from "./run-extras"
-import { parseBody, readBody, uuidPattern } from "./runs"
 
 import type {
   FindingRecord,

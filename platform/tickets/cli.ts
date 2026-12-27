@@ -15,12 +15,12 @@
 
 import { parseArgs } from "node:util"
 
-import { createClient, ServiceError } from "../runs/service-client"
 import {
   hostToken,
   missingRunsToken,
   missingTicketsToken,
 } from "../service-address"
+import { createClient, ServiceError } from "../service-client"
 
 import type {
   ApiTicketList,

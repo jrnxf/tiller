@@ -13,7 +13,7 @@ import {
   REMINDER_TASK,
   type ReminderRecord,
 } from "../db/reminders"
-import { inTransaction } from "../db/runs"
+import { inTransaction } from "../db/transaction"
 import {
   checkWakeInput,
   checkWakeRepository,
