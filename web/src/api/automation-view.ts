@@ -320,7 +320,8 @@ export function historyRow(
           ...base,
           state: "Working",
           tone: "plain",
-          took: ageWords(now - startedAt),
+          // The page clock is slow, and the shortest age is a minute.
+          took: now - startedAt < MINUTE ? null : ageWords(now - startedAt),
           detail: "The agent works on it now.",
         }
   }
