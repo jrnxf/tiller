@@ -58,7 +58,7 @@ About 22,000 lines deleted (the cut list counts 6,452 lines in `components/run/`
 
 - Issues 02 and 11.
 - The "hidden names" build is merged.
-- It can run at the same time as issues 03 to 07, 09 and 10. Issue 06 moves the host feed of `platform/http/routes/threads.ts`: this issue does not change that file.
+- It can run at the same time as issues 03 to 07, 09 and 10. This issue does not change `platform/http/routes/threads.ts`: the hub side of the host threads goes in issue 13.
 
 ## Rollback
 

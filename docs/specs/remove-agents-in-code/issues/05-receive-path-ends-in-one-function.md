@@ -17,7 +17,7 @@ The old reminder task:
 
 5. `lateWords` moves from `platform/triggers/reminder.ts` to a file that stays (`platform/automations/late.ts`), and `act-reminder.ts` and `triggers/automation.ts` import it from there.
 6. `handleReminder` takes its wake as an option: a function that starts run B. The engine passes `fireWake`, which moves to a file of the agents in code with `RunRejectedError`, `checkWakeInput` and `checkWakeRepository`. With no wake option, a wake reminder that is due ends as `failed` with the reason "The agents in code are removed.", and a push reminder fires as today.
-7. `platform/reminders/check.ts` takes `repositoryPattern` and the reminder trigger read from files that stay, or its wake checks move with item 6. `platform/reminders/cli.ts` takes its HTTP client from a file that stays: move `platform/runs/service-client.ts` to `platform/service-client.ts` and export it again from the old path.
+7. `platform/reminders/check.ts` still takes `Agent` and `reminderTriggerOf` from `define` for the check of a wake (issue 01, "What stays coupled"). Those checks move with item 6. Issue 01 already moved `repositoryPattern` and the HTTP client of the CLI.
 
 ## Why
 
@@ -27,11 +27,11 @@ The path has no user after the removal: the event triggers of automations read G
 
 ## Files
 
-`platform/triggers/webhook.ts`, `platform/triggers/webhook-agents.ts` (new), `platform/triggers/reminder.ts`, `platform/triggers/reminder-wake.ts` (new), `platform/automations/late.ts` (new), `platform/automations/act-reminder.ts`, `platform/triggers/automation.ts`, `platform/reminders/check.ts`, `platform/reminders/cli.ts`, `platform/service-client.ts` (moved), `platform/http/routes/hooks.ts`, `platform/main.ts` (the two call sites), their tests, `scripts/cut-list/products.ts`, `scripts/cut-list/couplings.txt`.
+`platform/triggers/webhook.ts`, `platform/triggers/webhook-agents.ts` (new), `platform/triggers/reminder.ts`, `platform/triggers/reminder-wake.ts` (new), `platform/automations/late.ts` (new), `platform/automations/act-reminder.ts`, `platform/triggers/automation.ts`, `platform/reminders/check.ts`, `platform/http/routes/hooks.ts`, `platform/main.ts` (the two call sites), their tests, `scripts/cut-list/products.ts`, `scripts/cut-list/couplings.txt`.
 
 ## Acceptance check
 
-- `couplings.txt` has no line for `platform/triggers/webhook.ts`, `platform/triggers/reminder.ts`, `platform/reminders/check.ts`, `platform/reminders/cli.ts`, and no `lateWords` line.
+- `couplings.txt` has no line for `platform/triggers/webhook.ts`, `platform/triggers/reminder.ts` and `platform/reminders/check.ts`.
 - A signed delivery to an agent with a webhook trigger starts one run, and a repeat of its id starts none: the tests of today pass with no change of their asserts.
 - `bun preflight` passes.
 

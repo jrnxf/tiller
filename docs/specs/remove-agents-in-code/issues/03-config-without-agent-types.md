@@ -6,13 +6,13 @@ Wave 2. Spec: [remove the agents in code](../spec.md), section 3, coupling 9, th
 
 ## What
 
-1. `agentIdPattern` moves from `platform/define/ids.ts` to a file that stays, with no change of the pattern. `platform/config.ts` and `relay/src/index.ts` import it from there. `platform/define/ids.ts` exports it again from the new file, so no file of the agents in code changes.
-2. The three sandbox defaults that `platform/config.ts` reads (`memoryTotalMb`, `keepDays`, `minFreeDiskGb`) move the same way. `platform/sandbox/defaults.ts` exports them again.
+1. `agentIdPattern` moves from `platform/define/ids.ts` to a file that stays, with no change of the pattern. `platform/config.ts` and `relay/src/index.ts` import it from there. Each other caller imports it from the new place too, as in issue 01.
+2. The three sandbox defaults that `platform/config.ts` reads (`memoryTotalMb`, `keepDays`, `minFreeDiskGb`) move the same way.
 3. `scripts/cut-list/couplings.txt` loses the two lines of `platform/config.ts` and the line of `relay/src/index.ts`.
 
 ## Why
 
-The config and the relay Worker stay. With these imports, a delete of `platform/define/` or `platform/sandbox/` breaks the start of the service and the build of the relay. Issue 01 moved the other shared types and left these out, because the "config folder" build changes `platform/config.ts`.
+The config and the relay Worker stay. With these imports, a delete of `platform/define/` or `platform/sandbox/` breaks the start of the service and the build of the relay. [Issue 01](01-shared-helpers.md) moved the other shared helpers and left these out, because the "config folder" build changes `platform/config.ts`.
 
 ## Files
 
@@ -31,7 +31,7 @@ None is new: the change moves code. None is deleted.
 
 ## Size
 
-About 60 lines.
+About 100 lines.
 
 ## Dependencies
 
