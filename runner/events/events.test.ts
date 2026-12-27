@@ -116,7 +116,7 @@ test("a new automation runs for no pull request that was open before it", async 
     repository: REPOSITORY,
     events: ["pull_request.opened"],
   }
-  const before = item(7, "2026-12-26T11:59:00Z")
+  const before = item(7, "2026-12-25T23:59:00Z")
   github(pullRequests(before))
   expect(await unseen(wanted, 0)).toEqual([])
 

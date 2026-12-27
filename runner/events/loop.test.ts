@@ -28,6 +28,7 @@ import type { GitHubReportResult } from "../hub/automations"
 const REPOSITORY = "acme/widgets"
 const START = Date.parse("2026-12-26T12:00:00Z")
 const MINUTE = 60_000
+const HOUR = 60 * MINUTE
 
 let folder: string
 let gh: FakeGh
@@ -249,24 +250,20 @@ test("a Mac that is signed out tells nobody", async () => {
   ])
 })
 
-test("an event of a pause starts a run at the resume", async () => {
-  issues([])
+test("a pull request from after the save is lost when the Mac slept until the first read", async () => {
   start()
+  // Saved on the phone at 04:00. The Mac wakes and gets the list at 12:00.
+  // The door drops what is older than the save (platform/automations/door.ts).
+  const opened = START - 7 * HOUR
+  const night = [{ number: 2, labeledAt: [START - 13 * HOUR, opened] }]
+  issues(night)
+  hub = () => ({ ok: false, lost: true, reason: "no answer" })
   triggers.set([labels])
   await loop.tick()
-  triggers.set([])
-  clock += 10 * MINUTE
-  issues([{ number: 1, labeledAt: [clock - MINUTE] }])
+  hub = takes
   reports = []
-  triggers.set([labels])
-  await loop.tick()
-  // No event, and still a report: the hub has an old state.
-  expect(reports).toMatchObject([
-    { repositories: { [REPOSITORY]: "ok" }, events: [] },
-  ])
-  issues([{ number: 1, labeledAt: [clock - MINUTE, clock + 1_000] }])
-  await pass(MINUTE)
+  await pass(2 * MINUTE)
   expect(reports.flatMap(({ events }) => events.map(({ key }) => key))).toEqual(
-    [keyOf(1, START + 10 * MINUTE + 1_000)],
+    [keyOf(2, opened)],
   )
 })

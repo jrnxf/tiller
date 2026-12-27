@@ -23,22 +23,26 @@ export type FoundEvent = {
 }
 
 /**
- * How far the clock of this machine can be ahead of GitHub's. An event of
- * this long before the first read still counts as new when that read did not
- * give it.
+ * How far back the first read of a watch counts. The Mac can sleep between
+ * the save of an automation and this read, and an event of that time must
+ * start a run. The service drops the ones from before the save, and an event
+ * of 12h ago is too old to start a run (event triggers spec 5.8).
  */
-export const CLOCK_SLACK_MS = 5 * 60_000
+export const FIRST_READ_BACK_MS = 12 * 60 * 60_000
 
 export type EventRows = {
   /**
    * The keys of `found` that the service must get. `watches` is each watch of
    * the repository, and `readAt` is when the read started.
    *
-   * A watch with no row gets one, and this is its first read: what it finds
-   * was there before, so its keys are written as seen. A later read can find
-   * an event from before the first one too. A read holds only what changed
-   * last, so an old pull request with a new comment comes in late, and so
-   * does one that opens again. Its time gives it away, and it is seen too.
+   * A watch with no row gets one, and this is its first read. An event from
+   * more than `FIRST_READ_BACK_MS` before the first read is old, so its key
+   * is written as seen, also when a later read finds it: a read holds only
+   * what changed last, so an old pull request with a new comment comes in
+   * late, and so does one that opens again.
+   *
+   * GitHub gives no time for a failed check, only that it is red now. So
+   * what the first read finds red was red before.
    */
   unseen(
     repository: string,
@@ -133,7 +137,8 @@ export function eventRows(
             if (known.has(event.key)) continue
             const isNew = event.watches.some((watch) => {
               const first = since.get(nameOf(watch))
-              return first !== undefined && event.at >= first - CLOCK_SLACK_MS
+              if (watch.event === "check.failed") return first !== undefined
+              return event.at >= (first ?? readAt) - FIRST_READ_BACK_MS
             })
             ;(isNew ? fresh : old).add(event.key)
           }
