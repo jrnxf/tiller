@@ -268,6 +268,12 @@ test("a Mac that is signed out sends a push at each report", async () => {
   await mac.report("ok", { "octo/shop": "ok" })
   await mac.report("signed_out")
   expect(pushes).toEqual([push, push])
+
+  // A new automation starts nothing either, and its owner has not heard so.
+  await make("mac-signed-out", "pull_request.opened")
+  await mac.report("signed_out")
+  await mac.report("signed_out")
+  expect(pushes).toHaveLength(3)
   mac.close()
 })
 
@@ -302,6 +308,13 @@ test("a repository that is readable again still shows trouble", async () => {
     expect(await shown()).toEqual({ eventTrouble: null, eventReadAt: read })
     expect(changes).toBe(1)
     expect(pushes).toHaveLength(1)
+
+    // It is lost again, and then a second automation needs it.
+    await mac.report("ok", { "octo/shop": "no_access" })
+    await make("mac-no-access", "pull_request.opened")
+    await mac.report("ok", { "octo/shop": "no_access" })
+    await mac.report("ok", { "octo/shop": "no_access" })
+    expect(pushes).toHaveLength(3)
   } finally {
     stop()
     mac.close()

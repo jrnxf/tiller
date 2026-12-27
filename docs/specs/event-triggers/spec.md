@@ -365,7 +365,7 @@ So an event has two guards against a second run: the memory of the runner, and t
 
 The service settles an automation after the claims of a report, after each run of it ends, and when the first event that waits gets 12h old. The settle is one job of the queue for each automation, so it has the retries, the push and the mailbox of each other fire. What wakes it adds the job in its own transaction, so a stop of the service loses no event. The door, the run tracker, the settle and each write of the owner take the lock of the automation row first, so two of them never act at one time. In this order, the first that holds decides:
 
-1. **Too old.** Each event whose time is more than 12h before now joins one `missed` row with a count. The owner gets one push. 12h is the catch-up window of a time trigger. The reason is `runner_away` when the runner told of the event 12h late or did not take the last command, `waits_on_you` or `still_working` when the event waited for the last run, and `hub_away` when the service was off.
+1. **Too old.** Each event whose time is more than 12h before now joins one `missed` row with a count. The owner gets one push. 12h is the catch-up window of a time trigger. The reason is `runner_away` when the runner told of the event 12h late or did not take the last command, `waits_on_you` or `still_working` when the event waited for the last run, and `hub_away` when the service was off. Events that get too old one after the other join the row, and the owner gets one push for them, or one each 12h. An event that a deleted automation held until it was too old joins a `skipped` row with the reason `changed`, with no push.
 2. **A run works or waits on the owner, or its command waits in the mailbox.** The events stay. Nothing starts.
 3. **The daily cap is reached.** The events join one `skipped` row with the reason `daily_cap` and a count.
 4. **Else: one run starts with each event that waits.**
@@ -427,7 +427,7 @@ Each state shows in the detail view and on the receipt. A state that ends shows 
 
 When two states hold, the first of this order shows: the runner is too old, `gh` is signed out or missing, the sign-in cannot read the repository, the runner is offline, the limit is near, more than 50 open pull requests. A paused automation shows only the first one: the runner reads nothing for it, so the others can be old.
 
-"One push, once" holds until the state ends and starts again. A state that no active automation is about sends no push.
+"One push, once" holds until the state ends and starts again. A state that no active automation is about sends no push. An automation that is newer than the last report gets one push of its own.
 
 ### 5.12 The run history
 

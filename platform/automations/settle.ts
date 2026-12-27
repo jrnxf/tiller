@@ -98,7 +98,9 @@ async function settle(
   const isOld = ({ at }: TakenEvent) =>
     now.getTime() - at.getTime() >= CATCH_UP_MS
   const old = kept.filter(isOld)
-  await miss(work, old, state)
+  // They waited behind a run that this settle found to be over.
+  const isOverNow = open !== null && state === "ended"
+  await miss(work, old, isOverNow ? "works" : state, skip)
   const fresh = kept.filter((event) => !isOld(event))
 
   const [first] = fresh
@@ -158,27 +160,45 @@ const MISSED_WORDS = {
 function missedReason(
   event: TakenEvent,
   state: Tracked["state"],
-): keyof typeof MISSED_WORDS {
+  upSince: Date | undefined,
+): keyof typeof MISSED_WORDS | "changed" {
   if (toldAfter(event) >= CATCH_UP_MS || state === "held") return "runner_away"
   if (state === "waits") return "waits_on_you"
-  return state === "works" ? "still_working" : "hub_away"
+  if (state === "works") return "still_working"
+  // With no run and a hub that was up, a deleted automation held the event.
+  return upSince !== undefined && upSince > event.at ? "hub_away" : "changed"
 }
 
-/** Moves events that are too old to missed rows, with one push for them all. */
+/**
+ * Moves events that are too old to missed rows, with one push for them all.
+ * Events that get too old one after the other, behind one long run, join one
+ * row. Only the first of them pushes, and then one each 12h at most.
+ */
 async function miss(
-  { tx, automation, effects }: Work,
+  { tx, automation, effects, upSince }: Work,
   old: readonly TakenEvent[],
   state: Tracked["state"],
+  skip: (reason: AutomationPassReason, events: TakenEvent[]) => unknown,
 ): Promise<void> {
-  const reasonOf = (event: TakenEvent) => missedReason(event, state)
+  const reasonOf = (event: TakenEvent) => missedReason(event, state, upSince)
   for (const reason of new Set(old.map(reasonOf))) {
-    const detail = MISSED_WORDS[reason]
     const events = old.filter((event) => reasonOf(event) === reason)
-    await addPassedEventsIn(
+    if (reason === "changed") {
+      await skip(reason, events)
+      continue
+    }
+    const detail = MISSED_WORDS[reason]
+    const before = await addPassedEventsIn(
       tx,
       { automationId: automation.id, outcome: "missed", reason, detail },
       events,
     )
+    const [first] = events
+    const told =
+      before !== null &&
+      first !== undefined &&
+      first.at.getTime() - before.getTime() < CATCH_UP_MS
+    if (told) continue
     effects.missed ??= missedPush(
       automation,
       `${eventWordsOf(old) ?? "An event"}. ${detail}`,
