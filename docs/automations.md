@@ -3,7 +3,7 @@
 Tell tiller what to do and when, and it does it without you. There are two kinds:
 
 - **An automation** starts an agent with a prompt that you saved, such as "every weekday at 9, write my standup".
-- **A reminder** sends you a push, such as "remind me to check the deploy tomorrow at 9". No agent runs, so it uses no tokens.
+- **A reminder** sends you a push, such as "remind me to check the deploy tomorrow at 9". No agent runs when it is due.
 
 Each one starts at a time or on a GitHub event.
 
