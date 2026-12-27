@@ -1,6 +1,6 @@
 # The receipt, the list and the detail view
 
-Status: built in PR NNNN. Changed from the plan:
+Status: built in PR 1100. Changed from the plan:
 
 - The line of the last read stands in the head of the history, in the place of "Newest first". So the page does not move when it shows. A state of spec section 5.11 gets a line of its own there.
 - A row shows the events first and then the answer of the run, as the mock does for a wait. A row of events that started no run shows the cause first, then the events.
