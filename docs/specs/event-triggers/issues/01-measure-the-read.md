@@ -1,6 +1,6 @@
 # Measure the read
 
-Status: built in PR NNNN. Changed from the plan:
+Status: built in PR 1085. Changed from the plan:
 
 - A label changes `updatedAt`, so the plan of the read holds. The labels do not come from `/issues/events`, and item 4 below was not needed.
 - The read takes `last: 20` label events, not 5. One call can add many labels, and `last: 5` lost two of seven. The cost stays 1 point.
