@@ -46,12 +46,16 @@ export type FakeGhState = {
   >
   /**
    * `owner/name`: the repository node that the read for the events gives.
-   * `refs` holds the node of each branch by its full name. A repository
+   * `refs` holds the node of each branch by its full name, and `errors` is
+   * what GitHub says of the parts that it could not read. A repository
    * that is not here is one that the sign-in cannot read.
    */
   repositories?: Record<
     string,
-    { refs?: Record<string, unknown> } & Record<string, unknown>
+    { refs?: Record<string, unknown>; errors?: unknown[] } & Record<
+      string,
+      unknown
+    >
   >
   /** The login of the sign-in. */
   viewer?: string
@@ -163,7 +167,7 @@ async function graphqlOfInput(
       process.stderr.write(`gh: ${message}\n`)
       return 1
     }
-    const { refs = {}, ...repository } = found
+    const { refs = {}, errors, ...repository } = found
     // Only the parts of the query, as GitHub does.
     for (const part of ["pullRequests", "issues"]) {
       if (!query.includes(`${part}(`)) delete repository[part]
@@ -173,9 +177,9 @@ async function graphqlOfInput(
     }
     await Bun.write(
       Bun.stdout,
-      JSON.stringify({ data: { ...head, repository } }),
+      JSON.stringify({ data: { ...head, repository }, errors }),
     )
-    return 0
+    return errors === undefined ? 0 : 1
   }
   if (typeof variables.number === "number") {
     const key = `${String(variables.owner)}/${String(variables.name)}#${variables.number}`

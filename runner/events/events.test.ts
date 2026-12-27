@@ -237,3 +237,20 @@ test("a repository that the sign-in cannot read stops no other read", async () =
   }
   expect(await read(gone, 0)).toMatchObject({ state: "no_access", events: [] })
 })
+
+test("an answer with a part gone makes an old red check look new", async () => {
+  const wanted: GitHubTriggers = {
+    repository: REPOSITORY,
+    events: ["check.failed"],
+    checks: { defaultBranch: true, branches: [], pullRequests: false },
+  }
+  const checks = (state: string | null, errors?: unknown[]) =>
+    github({
+      defaultBranchRef: { name: "main", target: commit("a1", state) },
+      ...(errors === undefined ? {} : { errors }),
+    })
+  checks(null, [{ type: "RESOURCE_LIMITS_EXCEEDED", path: ["repository"] }])
+  await expect(unseen(wanted, 0)).rejects.toThrow()
+  checks("FAILURE")
+  expect(await unseen(wanted, 1)).toEqual([])
+})

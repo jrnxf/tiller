@@ -1076,15 +1076,16 @@ export function repositoryReadOf(
   }
 }
 
-/** The sign-in cannot read the repository of an answer with no data for it. */
-function noAccess(answer: unknown): boolean {
+function errorsOf(answer: unknown): unknown[] {
   const errors = asNode(answer)?.errors
-  return (
-    Array.isArray(errors) &&
-    errors.some((error) =>
-      // FORBIDDEN: an organization that asks for its own approval of `gh`.
-      ["NOT_FOUND", "FORBIDDEN"].includes(String(asNode(error)?.type)),
-    )
+  return Array.isArray(errors) ? errors : []
+}
+
+/** The sign-in cannot read the repository, or a part of it. */
+function noAccess(answer: unknown): boolean {
+  return errorsOf(answer).some((error) =>
+    // FORBIDDEN: an organization that asks for its own approval of `gh`.
+    ["NOT_FOUND", "FORBIDDEN"].includes(String(asNode(error)?.type)),
   )
 }
 
@@ -1312,7 +1313,12 @@ export function makeGithubClient(
         },
         { partial: true, ...(signal === undefined ? {} : { signal }) },
       )
-      if (asNode(asNode(asNode(answer)?.data)?.repository) === null) {
+      // GitHub can give a part and an error. A first read with a part gone
+      // misses what is there, so a later one would take it as new.
+      if (
+        asNode(asNode(asNode(answer)?.data)?.repository) === null ||
+        errorsOf(answer).length > 0
+      ) {
         throw noAccess(answer)
           ? new GithubError(
               "not_found",
