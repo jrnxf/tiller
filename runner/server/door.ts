@@ -11,8 +11,8 @@
 // 3. The credential, in the cookie of a browser or as a bearer. Only a redeem
 //    needs none.
 // 4. The `Origin` of a write. It is compared with the stored origin only:
-//    behind two proxies `X-Forwarded-Proto` said http (the gate, spec 2.5),
-//    and any client can write such a header.
+//    behind two proxies `X-Forwarded-Proto` said http (measured by the gate
+//    of the spec), and any client can write such a header.
 //
 // The handler of the socket trusts its caller. So the door gives it a new
 // request with a few named headers, never the one of the device, and its
@@ -590,11 +590,11 @@ export function openDoor(options: DoorOptions): RunnerDoor {
       console.error(`The door failed to answer: ${textOf(error)}`)
       response = problem(500, "runner_failed", "The runner failed to answer.")
     }
-    const headers = new Headers(response.headers)
+    // On the answer itself: a new one would lose the length of a file.
     for (const [name, value] of Object.entries(HEADERS)) {
-      if (!headers.has(name)) headers.set(name, value)
+      if (!response.headers.has(name)) response.headers.set(name, value)
     }
-    return new Response(response.body, { status: response.status, headers })
+    return response
   }
 
   /** Listens, when the settings say so. A port that is taken gets more tries. */
