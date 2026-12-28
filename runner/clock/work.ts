@@ -61,7 +61,7 @@ export type Work = {
   changed: string[]
   news: AutomationNews[]
   /**
-   * The rows of the reminders that fired. The clock reads each row again after
+   * The rows of the reminders that fired, or whose line ended. The clock reads each row again after
    * the commit, so one that was taken back tells nothing.
    */
   reminders: string[]

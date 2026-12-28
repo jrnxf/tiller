@@ -1,0 +1,429 @@
+// The push of a runner (no server spec 5.6): a real runner with a fake driver,
+// its door, and phones that pair through it. Only the call to the push
+// service is a fake: it notes each payload, and answers as the test says.
+import {
+  PROTOCOL_VERSION,
+  pushStateSchema,
+  runnerPairingSchema,
+} from "@jrnxf/tiller/chat/protocol"
+import { afterEach, expect, test } from "bun:test"
+import { createECDH, randomBytes } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { generateVAPIDKeys } from "web-push"
+
+import { sendPush } from "../../shared/notify/web-push"
+import { startRunner } from "../core/core"
+import { makeFakeDriver, stoppedResult } from "../drivers/fake"
+import { startServer } from "../server/server"
+import { isPublicAddress, isPushEndpoint, makePushAgent } from "./address"
+import { startPush } from "./push"
+
+import type { PushOutcome, PushTarget } from "../../shared/notify/web-push"
+import type { AutomationNews } from "../clock/clock"
+import type { ApprovalAsk } from "../queue/types"
+
+const ORIGIN = "https://tiller.example.com"
+
+const cleanups: (() => void | Promise<void>)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).toReversed()) await cleanup()
+})
+
+async function waitFor(check: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 10_000
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`Timed out: ${what}`)
+    await Bun.sleep(5)
+  }
+}
+
+/** The approval of a tool, whose name the push shows. */
+const ask = (toolName: string): ApprovalAsk => ({
+  step: null,
+  toolName,
+  toolUseId: `use-${toolName}`,
+  input: {},
+  reason: null,
+  question: "Run it?",
+  effect: "Runs a command.",
+  fields: [],
+  body: null,
+  calls: 1,
+})
+
+/** The keys that a browser makes for a subscription. */
+function browserKeys() {
+  const curve = createECDH("prime256v1")
+  curve.generateKeys()
+  return {
+    p256dh: curve.getPublicKey().toString("base64url"),
+    auth: randomBytes(16).toString("base64url"),
+  }
+}
+
+function freePort(): number {
+  const probe = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(),
+  })
+  const { port } = probe
+  void probe.stop(true)
+  if (port === undefined) throw new Error("No free port.")
+  return port
+}
+
+/** One data folder. Each message to a thread asks to run a tool of its text. */
+async function setup() {
+  const folder = mkdtempSync(join(tmpdir(), "runner-push-"))
+  cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+  const port = freePort()
+  /** Each send, as `<name of the phone>: <title>, <body>`. */
+  const sent: string[] = []
+  const pages: string[] = []
+  /** What the push service answers to each phone that is not here: sent. */
+  const answers = new Map<string, PushOutcome>()
+
+  const send = (target: PushTarget, payload: string) => {
+    const phone = target.endpoint.split("/").pop() ?? ""
+    const { notification } = JSON.parse(payload) as {
+      notification: { title: string; body: string; navigate: string }
+    }
+    sent.push(`${phone}: ${notification.body}`)
+    pages.push(notification.navigate)
+    return Promise.resolve<PushOutcome>(answers.get(phone) ?? { state: "sent" })
+  }
+
+  const open = async () => {
+    const core = startRunner({
+      folder,
+      makeDriver: ({ sink }) =>
+        makeFakeDriver({
+          sink,
+          script: ({ text }) => ({
+            steps:
+              text === "idle" || text === "fail"
+                ? []
+                : [{ kind: "approval", request: ask(text) }],
+            result:
+              text === "fail"
+                ? { ...stoppedResult, status: "error", subtype: "broken" }
+                : { ...stoppedResult, status: "success", subtype: "success" },
+          }),
+        }),
+      keepAwake: { setTurns() {}, stop() {} },
+    })
+    const server = startServer({
+      folder,
+      core,
+      name: "test mac",
+      push: { lookMs: 50, send },
+    })
+    await core.ready
+    return { core, server }
+  }
+  let live = await open()
+  const close = async () => {
+    await live.server.stop()
+    await live.core.stop()
+  }
+  cleanups.push(close)
+
+  const headers = {
+    "Protocol-Version": String(PROTOCOL_VERSION),
+    "content-type": "application/json",
+  }
+  const socket = (method: string, path: string, body: unknown) =>
+    fetch(`http://runner${path}`, {
+      method,
+      headers,
+      body: JSON.stringify(body),
+      unix: live.server.path,
+    } as RequestInit)
+  await socket("PATCH", "/v1/door", { on: true, port, origin: ORIGIN })
+
+  return {
+    folder,
+    send,
+    sent,
+    pages,
+    answers,
+    core: () => live.core,
+    async restart() {
+      await close()
+      live = await open()
+    },
+    /** Starts a thread that asks to run `tool`. */
+    async thread(tool: string): Promise<string> {
+      const thread = crypto.randomUUID()
+      await live.core.command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "thread.create",
+        runner: "mac-1",
+        place: {},
+        provider: "fake",
+        model: "m",
+        permissionMode: "default",
+        message: { id: crypto.randomUUID(), text: tool },
+      })
+      return thread
+    },
+    /** Pairs a phone that turns its notifications on. */
+    async phone(name: string) {
+      const made = await socket("POST", "/v1/pairings", {})
+      const { code } = runnerPairingSchema.parse(await made.json())
+      const call = (
+        method: string,
+        path: string,
+        body?: unknown,
+        cookie?: string,
+      ) =>
+        fetch(`http://127.0.0.1:${port}${path}`, {
+          method,
+          headers: {
+            ...headers,
+            host: "tiller.example.com",
+            origin: ORIGIN,
+            ...(cookie === undefined ? {} : { cookie }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        })
+      const paired = await call("POST", "/v1/pair/redeem", {
+        code,
+        kind: "device",
+        client: "browser",
+        name,
+      })
+      const { id } = (await paired.json()) as { id: string }
+      const cookie = paired.headers.get("set-cookie")?.split(";")[0]
+      const push = (method: string, path = "", body?: unknown) =>
+        call(method, `/v1/push${path}`, body, cookie)
+      const subscription = {
+        endpoint: `https://push.example.com/${name}`,
+        keys: browserKeys(),
+      }
+      expect((await push("PUT", "", subscription)).status).toBe(200)
+      return {
+        id,
+        push,
+        subscription,
+        state: async () =>
+          pushStateSchema.parse(await (await push("GET")).json()),
+      }
+    },
+  }
+}
+
+// "I get two alerts for one question after the runner restarts." A failed turn
+// takes the place of the question: a stop of the fake closes its question.
+test("one fact sends one alert, also after a restart", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  const first = await h.thread("fail")
+  await waitFor(() => h.sent.length > 0, "the first push")
+  expect(h.pages).toEqual([`${ORIGIN}/threads/${first}`])
+
+  await h.restart()
+  expect(h.core().thread(first)).toMatchObject({
+    needsYou: true,
+    state: "failed",
+  })
+  // A write that is no new fact.
+  h.core().markSeen(first, 1)
+  await h.thread("Edit")
+  await waitFor(() => h.sent.length > 1, "the push of the second thread")
+  expect(h.pages.filter((page) => page.endsWith(first))).toHaveLength(1)
+  expect(h.sent).toHaveLength(2)
+})
+
+// "My phone shows one reminder again and again while my laptop is away."
+test("a reminder that comes again goes only to the device that missed it", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  await h.phone("laptop")
+  let tell: ((news: AutomationNews) => unknown) | undefined
+  const push = startPush({
+    folder: h.folder,
+    core: {
+      ...h.core(),
+      clock: {
+        ...h.core().clock,
+        onNews(listener) {
+          tell = listener
+          return () => undefined
+        },
+      },
+    },
+    isOn: () => true,
+    send: h.send,
+  })
+  cleanups.push(() => push.stop())
+  const reminder = () =>
+    tell?.({
+      kind: "reminder",
+      automation: "a",
+      run: "run-1",
+      thread: null,
+      push: { title: "Reminder", body: "Call the bank", url: "/" },
+    })
+
+  h.answers.set("laptop", { state: "failed", message: "503", again: true })
+  await expect(Promise.resolve(reminder())).rejects.toThrow()
+  h.sent.length = 0
+  h.answers.delete("laptop")
+  await reminder()
+  await reminder()
+  expect(h.sent).toEqual(["laptop: Call the bank"])
+})
+
+// "The runner keeps sending to a phone that removed the app."
+test("a phone that removed the app gets no more pushes", async () => {
+  const h = await setup()
+  const gone = await h.phone("gone")
+  await h.phone("kept")
+  h.sent.length = 0
+  h.answers.set("gone", { state: "gone", status: 410 })
+  await h.thread("Bash")
+  await waitFor(() => h.sent.length === 2, "the first pushes")
+  expect((await gone.state()).subscription).toBeNull()
+  h.sent.length = 0
+  await h.thread("Edit")
+  await waitFor(() => h.sent.length > 0, "the second push")
+  expect(h.sent).toEqual(["kept: Wants to Edit"])
+})
+
+// "One device reads or removes the subscription of another", and "a phone that
+// I removed still shows the titles of my threads".
+test("a device reaches only its own subscription, and its removal ends it", async () => {
+  const h = await setup()
+  const mine = await h.phone("mine")
+  const other = await h.phone("other")
+  // A pairing that the owner did not start shows on each other device.
+  expect(h.sent).toEqual([
+    "mine: Not you? Remove it in Settings → Phone on your computer.",
+  ])
+  h.sent.length = 0
+
+  expect((await other.state()).subscription?.endpoint).toBe(
+    other.subscription.endpoint,
+  )
+  expect((await other.push("DELETE")).status).toBe(200)
+  await other.push("PATCH", "", { threadEnds: true })
+  await other.push("POST", "/report", { id: crypto.randomUUID() })
+  expect(await mine.state()).toMatchObject({
+    subscription: {
+      endpoint: mine.subscription.endpoint,
+      threadEnds: false,
+    },
+    lastPushAt: null,
+  })
+  await mine.push("POST", "/report", { id: crypto.randomUUID() })
+  expect((await mine.state()).lastPushAt).toBeNumber()
+
+  await other.push("PUT", "", other.subscription)
+  h.core().access.remove(mine.id)
+  await h.thread("Bash")
+  await waitFor(() => h.sent.length > 0, "the push")
+  expect(h.sent).toEqual(["other: Wants to Bash"])
+})
+
+// "I left tiller open on my desk, and my phone says nothing", and "my phone
+// buzzes for what I read right now".
+test("an open window holds the alert back only while the owner reads it", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  /** A thread with a window on it, which then asks to run `tool`. */
+  const open = async (tool: string) => {
+    const thread = await h.thread("idle")
+    await waitFor(
+      () => h.core().thread(thread)?.state === "idle",
+      "the end of the first turn",
+    )
+    const follow = h.core().follow(thread, null)
+    if (follow === null) throw new Error("No stream.")
+    cleanups.push(() => follow.close())
+    await h.core().command({
+      id: crypto.randomUUID(),
+      thread,
+      type: "message.send",
+      draft: { id: crypto.randomUUID(), text: tool },
+      how: "auto",
+    })
+    await waitFor(
+      () => h.core().thread(thread)?.needsYou === true,
+      "the question",
+    )
+    return thread
+  }
+  const read = await open("Read")
+  h.core().markSeen(read, h.core().thread(read)?.seq ?? 0)
+  await Bun.sleep(200)
+  await h.thread("Fence")
+  await waitFor(() => h.sent.length > 0, "the push of another thread")
+  expect(h.sent).toEqual(["phone: Wants to Fence"])
+  h.sent.length = 0
+
+  await open("Left")
+  await waitFor(() => h.sent.length > 0, "the push of the open thread")
+  expect(h.sent).toEqual(["phone: Wants to Left"])
+})
+
+// "A stolen phone makes the runner call my router."
+test("a push goes to a public address only", async () => {
+  for (const url of [
+    "http://push.example.com/a",
+    "https://push.example.com:8443/a",
+    "https://user@push.example.com/a",
+    "https://192.168.1.1/a",
+    "https://2130706433/a",
+    "https://[::1]/a",
+    "https://localhost/a",
+    "https://router.local/a",
+  ]) {
+    expect([url, isPushEndpoint(url)]).toEqual([url, false])
+  }
+  expect(isPushEndpoint("https://web.push.apple.com/abc")).toBe(true)
+  for (const address of [
+    "10.0.0.1",
+    "100.100.1.1",
+    "127.0.0.1",
+    "169.254.169.254",
+    "192.168.1.1",
+    "::1",
+    "::ffff:192.168.1.1",
+    "64:ff9b::c0a8:101",
+    "fd00::1",
+    "fe80::1",
+  ]) {
+    expect([address, isPublicAddress(address)]).toEqual([address, false])
+  }
+  expect(isPublicAddress("17.57.144.1")).toBe(true)
+  expect(isPublicAddress("2a03:2880::1")).toBe(true)
+
+  // A name that leads to this machine: the address of the connection counts.
+  let calls = 0
+  const listener = createServer((socket) => {
+    calls += 1
+    socket.destroy()
+  })
+  await new Promise<void>((resolve) => {
+    listener.listen(0, "127.0.0.1", resolve)
+  })
+  cleanups.push(() => void listener.close())
+  const address = listener.address()
+  const port = typeof address === "object" ? address?.port : undefined
+  const outcome = await sendPush(
+    { endpoint: `https://localhost:${port}/a`, keys: browserKeys() },
+    "{}",
+    {
+      vapid: { ...generateVAPIDKeys(), subject: "https://example.com" },
+      agent: makePushAgent(),
+    },
+  )
+  expect(outcome).toMatchObject({ state: "failed", message: "PRIVATE_ADDRESS" })
+  expect(calls).toBe(0)
+})

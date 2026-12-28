@@ -66,6 +66,7 @@ import { boundStream, DOOR_STREAM, type DoorStreamBounds } from "./door-stream"
 import { readTailscale } from "./tailscale"
 
 import type { Access } from "../access/access"
+import type { PushRequest } from "../push/paths"
 
 /** The settings of the door, in the data folder of the runner. */
 export const DOOR_FILE = "door.json"
@@ -89,8 +90,9 @@ const BODY_MS = 10_000
 /**
  * The redeem bodies that the door reads at one time. A redeem needs no
  * credential, so without a cap a stranger could hold any number of them open.
+ * The bodies hold at most 1 MiB together.
  */
-export const DOOR_REDEEMS = 8
+export const DOOR_REDEEMS = 256
 
 /** The free disk that an upload keeps, as the hub does. */
 const MIN_FREE_BYTES = 4 * 1024 ** 3
@@ -168,6 +170,8 @@ export type DoorOptions = {
   access: Access
   /** The handler of the socket. */
   handle: (request: Request) => Promise<Response>
+  /** The answer of a push path, for the device that asks (runner/push). */
+  push: (request: PushRequest) => Response
   /** The folder of the web build, for a test. */
   web?: string
   /** Shorter bounds, for a test. */
@@ -351,11 +355,11 @@ function endableBody(body: ReadableStream<Uint8Array>): {
 }
 
 export function openDoor(options: DoorOptions): RunnerDoor {
-  const { folder, access, handle } = options
+  const { folder, access, handle, push } = options
   const file = join(folder, DOOR_FILE)
   const bounds = { ...DOOR_STREAM, retryMs: RETRY_MS, ...options.bounds }
-  const page = openDoorPage(options.web)
   const checks = doorChecks({ ca: options.ca })
+  const page = openDoorPage(options.web)
   let settings = readSettings(file)
   let state: DoorState = "off"
   let server: Bun.Server<undefined> | null = null
@@ -674,6 +678,23 @@ export function openDoor(options: DoorOptions): RunnerDoor {
             .map((row) => deviceRow(row, true)),
         }
         return Response.json(list)
+      }
+      case "push": {
+        let body: unknown = null
+        if (line.maxBody !== undefined) {
+          const json = await readJson(request, line)
+          if (json instanceof Response) return json
+          body = json.value
+        }
+        const refusal = standing(from, device, credential)
+        if (refusal !== null) return refusal
+        return push({
+          method: request.method,
+          pathname: url.pathname,
+          device,
+          origin,
+          body,
+        })
       }
       default: {
         if (request.method === "GET") return forward(request, url)

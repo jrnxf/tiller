@@ -568,6 +568,27 @@ CREATE TABLE IF NOT EXISTS event_sign_in (
 ) STRICT;
 `
 
+// Version 23: the push of this runner (no server spec 5.6), the subscription of
+// each device and the facts that it sent already. To go back to version 22:
+// `DROP TABLE push_subscriptions; DROP TABLE push_claims; PRAGMA user_version
+// = 22;`, and each device turns its notifications on again.
+const VERSION_23 = `
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  device TEXT PRIMARY KEY NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  made_at INTEGER NOT NULL,
+  reported_at INTEGER,
+  thread_ends_since INTEGER
+) STRICT;
+CREATE TABLE IF NOT EXISTS push_claims (
+  key TEXT PRIMARY KEY NOT NULL,
+  at INTEGER NOT NULL
+) STRICT;
+`
+
 /**
  * The `repositories` table as version 14 made it. A step writes the columns
  * of its own version: Drizzle names each column of a table in an insert, and
@@ -656,6 +677,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_20],
   [VERSION_21],
   [VERSION_22],
+  [VERSION_23],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

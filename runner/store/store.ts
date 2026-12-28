@@ -48,6 +48,7 @@ import { automationRows, type AutomationRows } from "./automations"
 import { eventReadRows, type EventReadRows } from "./event-reads"
 import { eventRows, type EventRows } from "./events"
 import { migrate } from "./migrate"
+import { pushRows, type PushRows } from "./push"
 import { receiptKey } from "./receipt-key"
 import { run } from "./run"
 import { runLogReads, type RunLogReads } from "./run-log"
@@ -468,6 +469,8 @@ export type Store = {
   readonly eventReads: EventReadRows
   /** The pairings and the paired devices (no server spec 5.2). */
   readonly access: AccessRows
+  /** The push subscriptions and claims (no server spec 5.6). */
+  readonly push: PushRows
   /** The automations, their settings and the last tick (no server 5.8). */
   readonly automations: AutomationRows
   /** The history of the automations. */
@@ -1200,6 +1203,7 @@ export function openStore(options: StoreOptions): Store {
     events: eventRows(orm, now),
     eventReads: eventReadRows(orm),
     access: accessRows(orm),
+    push: pushRows(orm),
     automations: automationRows(orm, id),
     automationRuns: automationRunRows(orm, automationEvents),
     automationEvents,

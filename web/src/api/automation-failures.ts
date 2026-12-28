@@ -88,8 +88,8 @@ const FAILURES = new Map<string, Row>([
   [
     "push_not_set_up",
     [
-      "Push is not set up on the hub.",
-      "Set up push on the hub, or give the reminder a thread.",
+      "The reminder reached no device.",
+      "Turn on push notifications on your phone, or give the reminder a thread.",
     ],
   ],
   [

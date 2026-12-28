@@ -1,10 +1,10 @@
 // The rows of the pairings and the paired devices (no server spec 5.2).
 // runner/access makes the secrets and their digests, and owns the rules. This
-// file reads and writes only the two tables, and it never gets a secret.
+// file never gets a secret.
 import { and, desc, eq, gt, isNull, lte, sql } from "drizzle-orm"
 
 import { run } from "./run"
-import { devices, pairings } from "./schema"
+import { devices, pairings, pushSubscriptions } from "./schema"
 
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
@@ -31,7 +31,10 @@ export type AccessRows = {
   setLastUse(id: string, at: number): void
   /** Each device, the newest first. */
   listDevices(): DeviceRow[]
-  /** Deletes a device with its digest. False when no device has the id. */
+  /**
+   * Deletes a device with its digest and its push subscription. False when no
+   * device has the id.
+   */
   deleteDevice(id: string): boolean
 }
 
@@ -125,14 +128,25 @@ export function accessRows(orm: BunSQLiteDatabase): AccessRows {
     },
 
     deleteDevice(id) {
-      const gone = run(() =>
-        orm
-          .delete(devices)
-          .where(eq(devices.id, id))
-          .returning({ id: devices.id })
-          .all(),
+      return orm.transaction(
+        (tx) => {
+          run(() =>
+            tx
+              .delete(pushSubscriptions)
+              .where(eq(pushSubscriptions.device, id))
+              .run(),
+          )
+          const gone = run(() =>
+            tx
+              .delete(devices)
+              .where(eq(devices.id, id))
+              .returning({ id: devices.id })
+              .all(),
+          )
+          return gone.length === 1
+        },
+        { behavior: "immediate" },
       )
-      return gone.length === 1
     },
   }
 }

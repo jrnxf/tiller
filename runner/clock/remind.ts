@@ -41,11 +41,16 @@ export function reminderNews(
   }
 }
 
-/** A listener took the push of a reminder, so it comes no more. */
+/**
+ * A listener took the push of a reminder, so it comes no more. When no device
+ * gets it, the end of the reminder waits for its line: the push comes again
+ * once the line landed or was refused.
+ */
 export function takeReminder(work: Work, id: string, taken: Taken): void {
   const { automationRuns } = work.store
   const row = automationRuns.get(id)
   if (row === null) return
+  if (taken === "nobody" && row.sends !== null) return
   automationRuns.set(id, { tells: null })
   if (taken !== "nobody" || row.thread !== null) return
   // It reached nobody, so the history must not say that it was sent.
