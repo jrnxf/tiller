@@ -113,6 +113,7 @@ Measured on 2026-12-27 on Linux, with the spike of section 4.1. It is on the bra
 - The front closed its connection to the door within 100ms after the browser closed a stream.
 - With two proxies, `X-Forwarded-Proto` said `http` at the door while the browser used HTTPS. So the door compares the `Origin` header with the stored public origin (section 5.1), and never with the forwarded headers.
 - The web build is 3.7 MB, or 0.9 MB in its Brotli files. The Linux binary of the runner is about 200 MB (decision 0020). So the build is small next to the binary.
+- The runner with the page inside is 0.99 MB larger than without it, or 0.4% (Linux x64, 2026-12-28: 258,947,248 bytes against 257,956,016). It holds the Brotli copy of each file, in one archive.
 
 ## 3. Rules
 
@@ -191,7 +192,7 @@ A device credential can already send a message to an agent, and the agent runs c
 | Paths | Remote device |
 |---|---|
 | The thread list, the streams, one thread, history, seen | Yes |
-| Commands: a message, an approval, an answer, a stop, a new thread | Yes |
+| Commands: a message, an approval, an answer, a stop, a new thread, the options of a thread, a rename, an archive, a delete, git and the pull request | Yes. Each handler checks its own input |
 | Automations and reminders | Yes. The default permission mode of a run changes on the socket only |
 | Search, the providers, the limits, the info | Yes |
 | The files of a thread and uploads, by the rules of today's hub (`platform/hub/files.ts`, `uploads.ts`) | Yes |
@@ -205,6 +206,9 @@ A device credential can already send a message to an agent, and the agent runs c
 - The runner serves the built web UI at the door. The Mac app carries the build. The release asset of the runner carries it too, for a machine added over SSH.
 - The page picks its source by where it runs: in the shell the bridge, else the runner at the page origin. The hub source goes in the last wave.
 - The runner and the page it serves are one version, so no version check runs between them at the door.
+- The door adds one tag to the page, `tiller-source`, so the page knows its source before its first request. The page and its files need no credential, and hold no data of the machine.
+- `GET /v1/new-thread` gives the folders and the providers for a new thread. The door does not serve `/v1/providers`, because it names the arguments of an ACP agent, and those can hold a key.
+- The page shows the name of the machine where the Mac app says "This Mac". It hides each control that has no path at the door.
 
 ### 5.5 The saved copy and the outbox on the phone
 

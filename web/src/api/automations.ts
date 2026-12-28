@@ -19,7 +19,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query"
 
-import { readsHost } from "../lib/shell"
+import { atDoor, readsHost } from "../lib/shell"
 import { ApiRequestError, createClient } from "./client"
 import { readHubClock } from "./hub-clock"
 import { keys } from "./keys"
@@ -38,9 +38,10 @@ export const automationHubQuery = queryOptions({
   ...(readsHost && { initialData: true }),
 })
 
-/** What a screen says in a shell with no hub. */
-export const NEEDS_HUB =
-  "Automations need a hub. The hub keeps the clock while this Mac sleeps."
+/** What a screen says in a shell with no hub, or at the door of a runner. */
+export const NEEDS_HUB = atDoor
+  ? "This page has no automations yet."
+  : "Automations need a hub. The hub keeps the clock while this Mac sleeps."
 
 const hub = createClient(async (path, init) => {
   const base = await hubBase()

@@ -55,8 +55,8 @@ async function load(): Promise<ProtocolClient | null> {
 
 /**
  * True when the page has a protocol source: the shell, the door of a runner,
- * or a dev build. It answers at once, so a pending page can take the shape of the page that
- * will open.
+ * or a dev build. It answers at once, so a pending page can take the shape of
+ * the page that will open.
  */
 export function hasProtocolSource(): boolean {
   return Boolean(shell) || atDoor || import.meta.env.DEV
@@ -186,17 +186,16 @@ async function runnerHolds(
       ? "held"
       : "missing"
   } catch {
-    // In the shell and at the door, a runner that is down shows its state in the thread
-    // view, which reads the thread again when it answers, not "No such
-    // thread" (desktop shell spec 5.5).
+    // In the shell and at the door, a runner that is down shows its state in
+    // the thread view, which reads the thread again when it answers, not "No
+    // such thread" (desktop shell spec 5.5).
     return shell || atDoor ? "down" : "missing"
   }
 }
 
 /**
  * The base URL of the hub source, or null in a shell with no pairing and in
- * a page from the door of a runner. The
- * same base as the hub source of the thread list (`./thread-sources.ts`).
+ * a page from the door of a runner. The same base as the hub source of the thread list (`./thread-sources.ts`).
  */
 export async function hubBase(): Promise<string | null> {
   if (atDoor) return null
