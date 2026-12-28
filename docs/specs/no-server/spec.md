@@ -244,7 +244,9 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 
 ### 5.9 GitHub triggers
 
-The read loop stays in the runner. It hands each new event to the local clock, not to the hub. The runner writes the seen key and the run in one transaction.
+The read loop stays in the runner. It hands each new event to the local clock, not to the hub. The runner writes the seen key and the run in one transaction. The loop takes what it reads from the active automations of the clock, and follows each change with no restart. An event that the clock did not take comes again at the next read.
+
+The runner keeps how the last read of each repository went, and when the owner heard that the reads stopped. So a restart does not tell the owner twice. The runner no longer reads GitHub for an automation of the hub: that one shows the state "too old" until the hub goes.
 
 ## 6. Decisions
 
