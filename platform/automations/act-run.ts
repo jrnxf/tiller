@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto"
 import { firstMessageOf } from "../../shared/automations/first-message"
 import { AutomationError } from "../../shared/automations/limits"
 import { checkAutomationMode } from "../../shared/automations/modes"
+import { runTitle } from "../../shared/automations/run"
 import { readRunnerIn, unarchiveIdOf } from "../db/automation-runs"
 import { readAutomationSettings } from "../db/automation-settings"
 import { setAutomationThreadIn } from "../db/automations"
@@ -24,7 +25,7 @@ import { storeFromServiceIn } from "../hub/mailbox"
 
 import type { AutomationRecord } from "../../shared/automations/record"
 import type { Orm } from "../db/pool"
-import type { AutomationAct, AutomationFire } from "../triggers/automation"
+import type { AutomationAct } from "../triggers/automation"
 
 /** The columns that a run has, and a reminder does not. */
 type RunTarget = {
@@ -41,20 +42,6 @@ function targetOf(automation: AutomationRecord): RunTarget {
     throw new Error(`The run ${automation.id} has no place to run in.`)
   }
   return { runner, provider, model, mode }
-}
-
-/**
- * "Check the deploy, Dec 26": the day of the due time, in its own zone. An
- * event has no zone, and the service knows none of the owner, so it is UTC.
- */
-function titleOf({ automation, dueAt }: AutomationFire): string {
-  const { trigger } = automation
-  const day = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: trigger.kind === "time" ? trigger.rule.timeZone : "UTC",
-  }).format(dueAt)
-  return `${automation.name}, ${day}`
 }
 
 /**
@@ -128,7 +115,7 @@ export const actRun: AutomationAct = async (tx, fire) => {
       provider,
       ...options,
       model,
-      title: titleOf(fire),
+      title: runTitle(automation, fire.dueAt),
       message,
     })
     if (stored.kind === "refused") return { ...stored, ...stored.reason }
