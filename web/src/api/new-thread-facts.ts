@@ -160,7 +160,9 @@ export function useRunnerFacts(
   if (gone && self !== null) {
     return {
       runner: { id: self.id, name, away: true },
-      runners: [{ id: self.id, name, own: true, state: "offline" }],
+      runners: [
+        { id: self.id, name, own: true, state: "offline", takes: true },
+      ],
       pickRunner: () => {},
       summariesOf: () => summaries,
       providers: providers.data ?? providerOptions(summaries, null),
@@ -176,7 +178,7 @@ export function useRunnerFacts(
     // At the door, the place chip names the machine. It has one choice.
     runners:
       atDoor && self !== null
-        ? [{ id: self.id, name, own: true, state: "online" }]
+        ? [{ id: self.id, name, own: true, state: "online", takes: true }]
         : NO_RUNNERS,
     pickRunner: () => {},
     summariesOf: () => summaries,

@@ -32,6 +32,7 @@ import {
   protocolThreadsQuery,
 } from "@/api/protocol-source"
 import { queryClient } from "@/api/queries"
+import { loadSavedAutomations, savedAutomations } from "@/api/saved-automations"
 import { savedList, savedThreads } from "@/api/saved-threads"
 import { AutomationsSkeleton } from "@/components/automations/page-frame"
 import { PageHeader, ScreenError } from "@/components/page"
@@ -353,6 +354,10 @@ const automationsRoute = createRoute({
   path: "/automations",
   // The page says a failed read by itself, so the loader never throws.
   loader: async () => {
+    await loadSavedAutomations()
+    // The copy of the device shows at once. A machine that is off can leave
+    // each read below with no answer.
+    if (savedAutomations() !== null && doorAway()) return
     const machines = Promise.all(
       automationMachines
         .keys()
@@ -381,6 +386,7 @@ const automationsRoute = createRoute({
 const automationRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/automations/$id",
+  loader: loadSavedAutomations,
   component: function AutomationRoute() {
     const { id } = automationRoute.useParams()
     return <AutomationScreen key={id} id={id} />
@@ -397,6 +403,7 @@ const useFormStart = () =>
 const newAutomationRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/automations/new",
+  loader: loadSavedAutomations,
   component: function NewAutomationRoute() {
     return <AutomationFormScreen id={null} start={useFormStart()} />
   },
@@ -405,6 +412,7 @@ const newAutomationRoute = createRoute({
 const editAutomationRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/automations/$id/edit",
+  loader: loadSavedAutomations,
   component: function EditAutomationRoute() {
     const { id } = editAutomationRoute.useParams()
     return <AutomationFormScreen key={id} id={id} start={useFormStart()} />

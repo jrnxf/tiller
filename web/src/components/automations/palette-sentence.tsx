@@ -86,7 +86,7 @@ export function PaletteSentence({
   /** What Enter does now, for the foot of the palette. */
   onFoot: (foot: SentenceFoot) => void
   /** `done`: the field still holds the saved text, so the palette can close. */
-  onCreated: (automation: Automation, done: boolean) => void
+  onCreated: (automation: Automation | null, done: boolean) => void
   onFailed: (message: string) => void
   openForm: (start: AutomationFormStart) => void
 }) {

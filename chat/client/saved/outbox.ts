@@ -114,7 +114,7 @@ export class CannotWait extends Error {
   readonly code = "cannot_wait"
   constructor() {
     super(
-      "The machine does not answer, and this browser cannot keep the message until it does. Send it again later.",
+      "The machine does not answer, and this browser cannot keep this until it does. Try again later.",
     )
     this.name = "CannotWait"
   }

@@ -198,7 +198,7 @@ test("an old tab deletes the messages that wait in a newer one", async () => {
   const mac = machineOf("versions")
   const old = openSavedThreads(mac)
   await old.saveList(mac.info, [mac.row])
-  const newer = await openDB("tiller-saved", 2, {
+  const newer = await openDB("tiller-saved", 3, {
     upgrade: (db) => void db.createObjectStore("commands"),
   })
   await newer.put("commands", "hello", "one")
@@ -210,7 +210,7 @@ test("an old tab deletes the messages that wait in a newer one", async () => {
     expect(await old.readList()).toBeNull()
   }
 
-  const again = await openDB("tiller-saved", 2)
+  const again = await openDB("tiller-saved", 3)
   expect(await again.get("commands", "one")).toBe("hello")
   again.close()
   await deleteDB("tiller-saved")
