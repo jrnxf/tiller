@@ -1,6 +1,6 @@
 # The decision record and the status lines
 
-Status: not started.
+Status: built. The record is decision [0024](../../../decisions/0024-tiller-needs-no-server.md).
 
 Wave 5. Spec: [tiller with no server](../spec.md), section 7.
 
