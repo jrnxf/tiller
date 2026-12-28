@@ -22,6 +22,8 @@ import {
   loadNewAutomationDefaults,
   useNewAutomationDefaults,
 } from "@/api/automation-defaults"
+import { useAutomationMachines } from "@/api/automation-machines"
+import { macInSentence } from "@/api/automation-summary"
 import { automationSettingsQuery } from "@/api/automations"
 import { nextTimes } from "@/api/receipt-view"
 import { useIsCut } from "@/hooks/use-is-cut"
@@ -33,8 +35,8 @@ import type { Automation } from "@jrnxf/tiller/chat/protocol"
 import type { DraftPreview } from "@/api/automation-draft-view"
 import type { AutomationFormStart } from "@/api/automation-form-start"
 
-const NO_READER =
-  "The agent of this Mac does not read a sentence, so a form has each field."
+const noReader = (machine: string) =>
+  `The agent of ${machine} does not read a sentence, so a form has each field.`
 
 /** What the owner asked of the row: Enter or ⌘Enter. */
 export type SentencePress = "enter" | "customize"
@@ -90,7 +92,13 @@ export function PaletteSentence({
 }) {
   const ready = useReady()
   const made = useNewAutomationDefaults()
-  const { data: settings } = useQuery(automationSettingsQuery)
+  const machine = useAutomationMachines().find(
+    ({ runner }) => runner !== null && runner === made.defaults?.runner,
+  )
+  const { data: settings } = useQuery({
+    ...automationSettingsQuery(machine?.key ?? ""),
+    enabled: machine !== undefined,
+  })
   // A save goes on after the palette closed. Then only its toast is left.
   const here = React.useRef(true)
   React.useEffect(() => {
@@ -127,7 +135,7 @@ export function PaletteSentence({
   const message = !ready
     ? null
     : !reads
-      ? NO_READER
+      ? noReader(macInSentence(made.defaults?.runnerName ?? "the machine"))
       : state.phase === "none"
         ? state.message
         : null

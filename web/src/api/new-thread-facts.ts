@@ -9,14 +9,14 @@ import * as React from "react"
 
 import { atDoor } from "../lib/shell"
 import { whileChecking } from "./acp-agents"
-import { lastFirst, pickRunner, RUNNERS_POLL_MS } from "./automation-defaults"
+import { lastFirst, pickRunner } from "./automation-defaults"
 import {
   atHome,
   providerOptions,
   runnerOptions,
   type RunnerOption,
 } from "./automation-options"
-import { automationRunnersQuery } from "./automations"
+import { hubRunnersQuery, RUNNERS_POLL_MS } from "./hub-runners"
 import { ownMachine } from "./own-machine"
 import {
   hubClient,
@@ -184,7 +184,7 @@ const MAC_WAIT_MS = 1000
 export async function loadHubFacts(queries: QueryClient): Promise<boolean> {
   try {
     const [runners, threads] = await Promise.all([
-      queries.fetchQuery(automationRunnersQuery),
+      queries.fetchQuery(hubRunnersQuery),
       queries.fetchQuery(hubThreadsQuery),
     ])
     const runner = openingRunner(runners, threads)
@@ -206,7 +206,7 @@ export async function loadHubFacts(queries: QueryClient): Promise<boolean> {
  */
 export function useHubFacts(down: boolean, opensOn?: string): RunnerFacts {
   const list = useQuery({
-    ...automationRunnersQuery,
+    ...hubRunnersQuery,
     refetchInterval: (query) => retryDown(query) || RUNNERS_POLL_MS,
   })
   const threads = useQuery({ ...hubThreadsQuery, refetchInterval: retryDown })
@@ -250,10 +250,9 @@ export function useHubFacts(down: boolean, opensOn?: string): RunnerFacts {
       mac === null ? null : { id: mac.id, name: mac.name, away: !mac.open },
     runners: runnerOptions({
       runners: live ?? [],
-      machines: [],
       own: null,
       current: null,
-      nameOf: (id) => id,
+      nameOf: (id) => live?.find((one) => one.id === id)?.name ?? id,
     }),
     pickRunner: setPicked,
     summariesOf,

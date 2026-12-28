@@ -26,6 +26,7 @@ import {
 import * as React from "react"
 
 import {
+  atStart,
   headLine,
   historyRow,
   inSentence,
@@ -34,7 +35,6 @@ import {
   waitingRun,
   type HistoryRow,
 } from "@/api/automation-view"
-import { NEEDS_HUB } from "@/api/automations"
 import {
   ageWords,
   dateOf,
@@ -90,8 +90,6 @@ import { cn } from "@/lib/utils"
 /** The view draws again at this step, so no age is far behind. */
 const STEP_MS = 10_000
 
-const HUB_AWAY = "The hub does not answer"
-
 export function AutomationScreen({ id }: { id: string }) {
   const found = useAutomationDetail(id)
   const phone = useIsPhone()
@@ -124,10 +122,9 @@ export function AutomationScreen({ id }: { id: string }) {
 }
 
 const NO_DETAIL = {
-  no_hub: NEEDS_HUB,
   missing:
     "No automation has this id, or it was deleted more than 30 days ago.",
-  error: "The hub does not answer. This page tries again.",
+  error: "The machine does not answer. This page tries again.",
 }
 
 function NoDetail({
@@ -203,7 +200,7 @@ type LayoutProps = {
   wait: AutomationRun | null
   note: NoteProps
   history: DetailHistoryProps
-  /** What the owner must read about an act, or about the hub. */
+  /** What the owner must read about an act, or about the machine. */
   line: { text: string; failed: boolean } | null
 }
 
@@ -226,10 +223,11 @@ function Detail({
   const works =
     openRun(automation) !== null ||
     history.runs?.some(({ outcome }) => outcome === null) === true
+  const noAnswer = `${atStart(detail.runner)} does not answer`
   const button = (what: Pressed): DetailButton => ({
     command: COMMANDS[what],
     off: away
-      ? HUB_AWAY
+      ? noAnswer
       : what !== "run"
         ? false
         : starting
@@ -284,7 +282,7 @@ function Detail({
     note: {
       automation,
       now,
-      off: away ? HUB_AWAY : false,
+      off: away ? noAnswer : false,
       onClear: async () => {
         await act("clear-note")
       },
@@ -318,12 +316,12 @@ function Detail({
         ? { text: detail.problem, failed: true }
         : away
           ? {
-              text: `${HUB_AWAY}, so these buttons do not work. This page shows the last state that it gave.`,
+              text: `${noAnswer}, so these buttons do not work. This page shows the last state that it gave.`,
               failed: false,
             }
           : detail.late
             ? {
-                text: `The ${reminder ? "push" : "run"} did not start yet. The hub starts it when it can, and it then shows in the history.`,
+                text: `The ${reminder ? "push" : "run"} did not start yet. It starts when the machine can start it, and then shows in the history.`,
                 failed: false,
               }
             : null,

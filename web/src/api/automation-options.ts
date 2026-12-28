@@ -16,34 +16,31 @@ import {
 import { defaultModeOf, rankedModesOf } from "@jrnxf/tiller/chat/protocol"
 
 import type {
-  HubRunner,
   ProviderInfo,
   Repository,
   ThreadPlace,
   ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 
-/** A Mac or a host that can run an automation. */
+import type { RunnerFact } from "./automation-defaults"
+
+/** A machine that can run an automation. */
 export type RunnerOption = {
   id: string
   name: string
   own: boolean
-  state: "online" | "offline" | "unpaired" | "removed"
+  /** `removed`: the app is not connected to it. */
+  state: "online" | "offline" | "removed"
 }
-
-/** An SSH machine of the shell (`remoteMachinesQuery`). */
-type Machine = { id: string; host: string; runnerId: string | null }
 
 export function runnerOptions({
   runners,
-  machines,
   own,
   current,
   nameOf,
 }: {
-  runners: readonly HubRunner[]
-  machines: readonly Machine[]
-  /** The runner of this Mac, or null in a browser. */
+  runners: readonly RunnerFact[]
+  /** The runner of the page, or null while it is not known. */
   own: string | null
   /** The runner of the automation. It always shows. */
   current: string | null
@@ -53,7 +50,7 @@ export function runnerOptions({
   const options = live
     .map((runner): RunnerOption => ({
       id: runner.id,
-      name: runner.id === own ? "This Mac" : runner.name,
+      name: nameOf(runner.id),
       own: runner.id === own,
       state: runner.open ? "online" : "offline",
     }))
@@ -63,12 +60,6 @@ export function runnerOptions({
         Number(b.state === "online") - Number(a.state === "online"),
     )
   const listed = new Set(options.map(({ id }) => id))
-  for (const { id, host, runnerId } of machines) {
-    const key = runnerId ?? id
-    if (listed.has(key)) continue
-    listed.add(key)
-    options.push({ id: key, name: host, own: false, state: "unpaired" })
-  }
   if (current !== null && !listed.has(current)) {
     options.push({
       id: current,
@@ -157,7 +148,7 @@ export function samePlaceOn(
 }
 
 /**
- * Why a move to another Mac left the place behind. `folder`: a folder with no
+ * Why a move to another machine left the place behind. `folder`: a folder with no
  * repository belongs to one Mac. `untrusted`: the Mac has the repository, and
  * the runner refuses a run in it. `unknown`: tiller knows none there.
  */

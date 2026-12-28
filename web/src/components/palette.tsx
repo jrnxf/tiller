@@ -17,7 +17,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router"
 import { BellIcon, BotIcon, PlayIcon } from "lucide-react"
 import * as React from "react"
 
-import { automationHubQuery, automationsQuery } from "@/api/automations"
+import { useAutomations } from "@/api/automations"
 import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
 import {
   READING,
@@ -215,11 +215,8 @@ function PaletteBody({
   openForm: (start: AutomationFormStart) => void
 }) {
   const snapshot = useThreadListSnapshot()
-  const automationHub = useQuery(automationHubQuery).data === true
-  const automations = useQuery({
-    ...automationsQuery(),
-    enabled: automationHub,
-  }).data
+  const { parts, automations } = useAutomations()
+  const hasMachine = parts.length > 0
   const [query, setQuery] = React.useState("")
   const sentence = React.useRef<PaletteSentenceHandle>(null)
   // A key that came before the row was there. The row takes it on its mount.
@@ -252,8 +249,8 @@ function PaletteBody({
         actions: handled,
         now,
         logSearch,
-        hasAutomations: automationHub,
-        automations: automations ?? undefined,
+        hasAutomations: hasMachine,
+        automations,
       }),
     [
       query,
@@ -262,7 +259,7 @@ function PaletteBody({
       handled,
       now,
       logSearch,
-      automationHub,
+      hasMachine,
       automations,
     ],
   )

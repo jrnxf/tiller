@@ -23,8 +23,11 @@ import type {
 } from "@jrnxf/tiller/chat/protocol"
 
 export type AutomationActs = {
-  /** Makes one, and gives it. It rejects with the words for the owner. */
-  create: (body: AutomationCreate) => Promise<Automation>
+  /**
+   * Makes one, and gives it. It rejects with the words for the owner.
+   * `runner` keeps a reminder whose body names no machine.
+   */
+  create: (body: AutomationCreate, runner: string | null) => Promise<Automation>
   /** Does an act. It rejects with the words for the owner. */
   act: (id: string, act: AutomationAct) => Promise<void>
   change: (id: string, patch: AutomationPatch) => Promise<Automation>
@@ -44,13 +47,12 @@ export function useAutomationActs(): AutomationActs {
       } catch (error) {
         throw new Error(wordsOf(error), { cause: error })
       } finally {
-        // The shell gets no frame of the change. A refusal can mean that
-        // another device changed it first.
+        // A refusal can mean that another device changed it first.
         void refresh(client, keys.automations)
       }
     }
     return {
-      create: (body) => write(() => makeAutomation(body)),
+      create: (body, runner) => write(() => makeAutomation(body, runner)),
       act: async (id, act) => {
         await write(
           () => actOnAutomation(id, act),

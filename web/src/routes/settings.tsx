@@ -444,7 +444,7 @@ export const sectionShows = {
   notifications: () => !atDoor,
   approvals: () => !atDoor,
   machines: () => !atDoor,
-  automations: () => !atDoor,
+  automations: () => true,
   shortcut: () => shell !== undefined,
   providers: () => readsMacRunner,
   devices: () => readsHub || readsHost,

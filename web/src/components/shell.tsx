@@ -8,6 +8,7 @@ import {
 import * as React from "react"
 
 import { type MenuCommand } from "../../../desktop/contract"
+import { useAutomationChanges } from "@/api/automations"
 import { useLiveChanges } from "@/api/live-changes"
 import { hasProtocolSource } from "@/api/protocol-source"
 import {
@@ -256,7 +257,6 @@ function layerOpen(): boolean {
 function menuCommandOf(event: KeyboardEvent): MenuCommand | null {
   for (const row of keyTable as readonly KeyRow[]) {
     if (row.shellOnly === true && !shell) continue
-    if (row.hubOnly === true && atDoor) continue
     if (row.menu !== undefined && matchesChord(event, row.chord)) {
       return row.menu
     }
@@ -288,6 +288,7 @@ function ShellBody() {
   // the row of the service stays the one of this browser.
   usePushState()
   useLiveChanges()
+  useAutomationChanges()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const openId = openThreadId(pathname)
   const sidebar = useSidebarHidden()

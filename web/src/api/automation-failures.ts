@@ -48,20 +48,23 @@ const FAILURES = new Map<string, Row>([
   [
     "runner_too_old",
     [
-      "The Mac has an older tiller.",
+      "The machine has an older tiller.",
       ({ runner }) => `Update tiller on ${runner}. Then start the run again.`,
     ],
   ],
   [
     "runner_removed",
     [
-      "You removed the Mac from the hub.",
-      "Pair the Mac again, or pick another one with Edit.",
+      "The machine of this automation was removed.",
+      "Make the automation again on another machine.",
     ],
   ],
   [
     "runner_unknown",
-    ["The hub does not know the Mac.", "Pick another Mac with Edit."],
+    [
+      "The machine of this automation is not known.",
+      "Make the automation again on another machine.",
+    ],
   ],
   [
     "thread_gone",
@@ -81,21 +84,19 @@ const FAILURES = new Map<string, Row>([
   [
     "fire_failed",
     [
-      "The hub could not start the run.",
-      "The next run tries again. The log of the hub has the cause.",
+      "The machine could not start the run.",
+      ({ runner }) =>
+        `The next run tries again. The log of tiller on ${runner} has the cause.`,
     ],
   ],
   [
     "push_not_set_up",
-    [
-      "Push is not set up on the hub.",
-      "Set up push on the hub, or give the reminder a thread.",
-    ],
+    ["No device takes a push.", "Turn on push for a device in Notifications."],
   ],
   [
     "mailbox_full",
     [
-      "Too many messages wait for the Mac.",
+      "Too many messages wait for the machine.",
       ({ runner }) =>
         `Open tiller on ${runner}, so that it takes the messages that wait.`,
     ],
@@ -104,7 +105,7 @@ const FAILURES = new Map<string, Row>([
   [
     "command_unknown",
     [
-      "The Mac has an older tiller.",
+      "The machine has an older tiller.",
       ({ runner }) => `Update tiller on ${runner}. Then start the run again.`,
     ],
   ],
@@ -155,7 +156,7 @@ const FAILURES = new Map<string, Row>([
   [
     "provider_unavailable",
     [
-      "The agent is not ready on the Mac.",
+      "The agent is not ready on the machine.",
       ({ provider, runner }) =>
         `Install ${provider} on ${runner} and sign in to it. Then start the run again.`,
     ],
@@ -163,7 +164,7 @@ const FAILURES = new Map<string, Row>([
   [
     "agent_unknown",
     [
-      "The Mac does not have this agent.",
+      "The machine does not have this agent.",
       ({ runner }) =>
         `Add the agent on ${runner}, or pick another one with Edit.`,
     ],
@@ -236,8 +237,8 @@ export function failureOf(reason: string | null, names: FailureNames): Failure {
     (row === undefined || reason === "fire_failed")
   ) {
     return {
-      what: "The hub could not send the reminder.",
-      todo: "Press Send now to send it. The log of the hub has the cause.",
+      what: "The machine could not send the reminder.",
+      todo: `Press Send now to send it. The log of tiller on ${names.runner} has the cause.`,
     }
   }
   if (row === undefined) {
