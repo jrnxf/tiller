@@ -1,8 +1,9 @@
 // What the new thread page knows of the runner that a thread starts on. In the
 // shell, at the door of a runner and in a dev build, the runner of the page
-// answers for itself. In another browser, the hub names its Macs and asks the picked one (thread protocol
-// 5.28). A Mac that is off, or that is too old to answer, gets the folders and
-// the models of the threads that it ran, as on the form of an automation.
+// answers for itself. In another browser, the hub names its Macs and asks the
+// picked one (thread protocol 5.28). A Mac that is off, or that is too old to
+// answer, gets the folders and the models of the threads that it ran, as on the
+// form of an automation.
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
