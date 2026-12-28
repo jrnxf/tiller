@@ -1,6 +1,6 @@
 # Reminders in the runner
 
-Status: built in PR <n>. Changed from the plan: the clock hands the push to a listener (`Clock.onNews`) and sends nothing itself, so the push task connects the sender. The row of the run holds the line and the push until each one was taken, in a new column of the store (version 21). A reminder that reached no device and no thread is recorded as failed, as on the hub.
+Status: built in PR 1163. Changed from the plan: the clock hands the push to a listener (`Clock.onNews`) and sends nothing itself, so the push task connects the sender. The row of the run holds the line and the push until each one was taken, in a new column of the store (version 21). A reminder that reached no device and no thread is recorded as failed, as on the hub.
 
 What the sender must do:
 
