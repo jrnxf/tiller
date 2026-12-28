@@ -12,6 +12,7 @@ import { useAutomationChanges } from "@/api/automations"
 import { useDevicePush } from "@/api/device-push"
 import { keepAutomations } from "@/api/keep-automations"
 import { useLiveChanges } from "@/api/live-changes"
+import { useOutboxWake } from "@/api/outbox"
 import { hasProtocolSource } from "@/api/protocol-source"
 import {
   ThreadListProvider,
@@ -293,6 +294,7 @@ function ShellBody() {
   useDevicePush()
   useLiveChanges()
   useAutomationChanges(keepAutomations)
+  useOutboxWake()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const openId = openThreadId(pathname)
   const sidebar = useSidebarHidden()

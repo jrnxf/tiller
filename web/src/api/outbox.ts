@@ -13,6 +13,7 @@ import * as React from "react"
 import { atDoor } from "../lib/shell"
 import { requireSignin, signinGate } from "./client"
 import { appThreadList, windowFetch } from "./thread-sources"
+import { useThreadListValue } from "@/app/thread-list"
 
 import type { CommandAnswer, Receipt } from "@jrnxf/tiller/chat/protocol"
 
@@ -33,18 +34,21 @@ function startOutbox(): Outbox {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") wake()
   })
-  void box.ready.then(() => {
-    const list = appThreadList()
-    const isOpen = () =>
-      list.snapshot().sources.some(({ connection }) => connection === "open")
-    let open = isOpen()
-    list.subscribe(() => {
-      const was = open
-      open = isOpen()
-      if (open && !was) wake()
-    })
-  })
   return box
+}
+
+/**
+ * Sends what waits when the machine answers again. One call for the app, at
+ * its root: the sign-in page must ask the machine for nothing before the
+ * pairing, because a 401 there takes the place of the page.
+ */
+export function useOutboxWake(): void {
+  const open = useThreadListValue(({ sources }) =>
+    sources.some(({ connection }) => connection === "open"),
+  )
+  React.useEffect(() => {
+    if (open) outbox?.wake()
+  }, [open])
 }
 
 /** The id of the runner of this page, or null before its first answer. */
