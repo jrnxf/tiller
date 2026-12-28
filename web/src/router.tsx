@@ -24,7 +24,7 @@ import {
 import { ApiRequestError, signinGate } from "@/api/client"
 import { loadHubFacts, readPhoneShape } from "@/api/new-thread-facts"
 import { appChooseFolder, appSettings } from "@/api/new-thread-ports"
-import { HOME, otherMachines } from "@/api/other-machines"
+import { HOME, otherMachines, useOtherMachines } from "@/api/other-machines"
 import { awayAt, outboxesReady, waitingThread } from "@/api/outbox"
 import {
   hubClient,
@@ -228,7 +228,7 @@ function NoMachine({ name }: { name: string | null }) {
         <p className="text-pretty text-muted-foreground">
           {name === null
             ? "This thread is on a machine that this device does not follow. It was removed here, or never added."
-            : `This thread is on ${name}, which removed this device. Pair again to open it.`}
+            : `This thread is on ${name}, which does not know this device any more. Pair again to open it.`}
         </p>
         <Button
           variant="outline"
@@ -335,7 +335,16 @@ const threadRoute = createRoute({
   component: function ThreadRoute() {
     const { threadId } = threadRoute.useParams()
     const data = threadRoute.useLoaderData()
+    const others = useOtherMachines()
     if (data.kind === "no-machine") return <NoMachine name={data.name} />
+    // The machine can go while its thread is open: the owner removed it, or it
+    // does not know this device any more.
+    if (data.kind !== "hub" && data.machine !== HOME) {
+      const own = others.find(({ key }) => key === data.machine)
+      if (own === undefined || own.signedOut) {
+        return <NoMachine name={own?.name ?? null} />
+      }
+    }
     if (data.kind === "waiting") {
       return (
         <WaitingThreadPage

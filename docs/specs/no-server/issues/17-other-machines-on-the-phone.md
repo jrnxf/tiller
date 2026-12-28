@@ -1,12 +1,16 @@
 # Other machines as sources on the phone
 
-Status: items 1, 2, 3 and 5 are built in PR 1173. Items 4 and 6 (the phone side) are not started. Changed from the plan:
+Status: items 1, 2, 3 and 5 are built in PR 1173. Items 4 and 6 (the phone side) are built in PR @@PR@@. Changed from the plan:
 
 - The home and the list of machines are settings of the door that only the socket changes. The Mac app sets them over SSH together with the key, and `tiller-runner home` and `tiller-runner machine` set them on a host with no Mac app.
 - A runner keeps a subscription that gets "gone" in its first 60s, because the push service of Google sends a false one (spec section 2.6).
 - A push of a second machine links to the page of the home, with `?machine=<runner id>`.
 - A removal tells the machine to forget its home, and the Mac app says when the machine did not confirm it.
 - The page sends the key of its subscription with it, and the report of a push names the runner that sent it.
+- The page asks `GET /v1/pair/versions` before the pairing, because `GET /v1/info` needs a credential.
+- The page ends its own pairing with `DELETE /v1/devices/current`. No device can remove another one.
+- A machine that refuses the bearer loses its copy and its outbox on the device. The runner cannot tell a removed device from one of another machine at the same address.
+- The phone can start a thread with no project, and it reads the folder of such a thread and the plan limits of each machine.
 
 Wave 4. Spec: [tiller with no server](../spec.md), section 5.7.
 
@@ -62,12 +66,14 @@ At the home, with its cookie as today:
 |---|---|
 | `GET /v1/door/machines` | `{ machines: string[] }`: the origins that the page may connect to (`machineOriginsSchema`). The page can show a machine only when its origin is here |
 
-At a second machine, the page reads `GET /v1/info` first, before the pairing and after each start. That path takes each version, and `versions: { min, max }` says which ones the machine speaks. When the version of the page is not between them, the page does not pair and reads no list. It names the side to update. `POST /v1/pair/redeem` and the paths of `/v1/push`, `/v1/devices` and `/v1/door/machines` do not check the version, so a pairing can work with a machine whose lists then all fail.
+At a second machine, the page reads `GET /v1/pair/versions` before the pairing. It needs no credential and no version, and its answer `{ versions: { min, max } }` says nothing else of the machine. After the pairing, and after each start, the page reads `GET /v1/info`, which has the same `versions` and the runner id. When the version of the page is not between them, the page does not pair and reads no list. It names the side to update. `POST /v1/pair/redeem` and the paths of `/v1/push`, `/v1/devices` and `/v1/door/machines` do not check the version, so a pairing can work with a machine whose lists then all fail.
 
 Each path of the door as at the home (`DOOR_PATHS` in `runner/server/door-paths.ts`), with `Authorization: Bearer <credential>`, `Protocol-Version` and `credentials: "omit"`:
 
-- **Pairing.** `POST /v1/pair/redeem` with `{ code, kind: "device", client: "browser", name }`. The answer is `{ id, kind: "device", credential }` and no cookie. When the page has an old bearer of this machine, it sends it in `Authorization`, and the runner removes that old device.
-- **Request headers** that the page may send: `authorization`, `content-type`, `last-event-id`, `Protocol-Version` and the commands header (`HOME_HEADERS` in `runner/server/door.ts`). Another header that a browser does not always allow fails the preflight.
+- **Pairing.** `POST /v1/pair/redeem` with `{ code, kind: "device", client: "browser", name }`. The answer is `{ id, kind: "device", credential }` and no cookie. The page sends no old bearer with it: another runner can have the address now. So a machine that the device pairs with again can show the device two times, until the owner removes the old one there.
+- **Removal.** `DELETE /v1/devices/current` with `content-type: application/json` and no body removes the device that asks, ends its streams and drops its push subscription. The answer is 204.
+- **The runner id.** Before a write, the page asks `GET /v1/info` when the last answer is not fresh. Another id: the page sends that address nothing more.
+- **Request headers** that the page may send: `authorization`, `content-type`, `last-event-id`, `Idempotency-Key`, `Protocol-Version` and the commands header (`HOME_HEADERS` in `runner/server/door.ts`). Another header that a browser does not always allow fails the preflight.
 - **Answer headers** that the page can read, beside the ones that a browser always shows: `Automations-Version` and `Retry-After`.
 - **Streams** need `fetch`, as `EventSource` sends no bearer.
 - **Attachments.** An `<img>` sends no bearer. The page fetches the file and shows a `blob:` URL, which the policy allows.
@@ -95,7 +101,7 @@ Each path of the door as at the home (`DOOR_PATHS` in `runner/server/door-paths.
 
 ### The page and its policy
 
-The `connect-src` is in the header of `index.html`, from the moment of the load. After the owner adds a machine, an open page and the saved page of the service worker still have the old policy. The page must compare `GET /v1/door/machines` with what it can reach, save the page again and reload.
+The `connect-src` is in the header of `index.html`, from the moment of the load. After the owner adds a machine, an open page and the saved page of the service worker still have the old policy. The browser tells the page of a blocked request with a `securitypolicyviolation` event. The page then reads `GET /v1/door/machines`. When the origin is there, the service worker saves the page again, and the page loads one time. It does this at most once in 10m for an origin, so there is no loop. The pairing link waits in `sessionStorage` over that load.
 
 ### Why this way
 

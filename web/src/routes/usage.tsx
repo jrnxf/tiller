@@ -44,7 +44,7 @@ const wordsOf = (machine: OwnMachine, others: boolean) =>
         // With more machines, the meters are the newest of all of them.
         label: others ? "Plan limits" : machine.label,
         failed: "The runner did not give its limits. The app asks again soon.",
-        none: `No plan limits yet. Claude gives its limits after its first turn on ${machine.inline}.`,
+        none: `No plan limits yet. Claude gives its limits after its first turn${others ? "" : ` on ${machine.inline}`}.`,
       }
     : {
         label: "Plan limits",

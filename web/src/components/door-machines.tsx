@@ -41,7 +41,7 @@ function troubleOf(
   home: string,
 ): string | null {
   if (machine.signedOut) {
-    return "It removed this device. Add it again with a new pairing link."
+    return "It does not know this device any more. Add it again with a new pairing link."
   }
   if (machine.replaced) {
     return "Another machine answers at this address. Remove this one, then add the new one."

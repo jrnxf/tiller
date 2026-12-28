@@ -153,7 +153,7 @@ function LostMachine({ name, replaced }: { name: string; replaced: boolean }) {
     >
       {replaced
         ? `Another machine answers at the address of ${name}.`
-        : `${name} removed this device.`}{" "}
+        : `${name} does not know this device.`}{" "}
       <Link
         to="."
         search={(search) => ({ ...search, settings: "machines" })}
