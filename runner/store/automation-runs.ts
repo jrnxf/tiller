@@ -98,6 +98,8 @@ const isOpen = or(
   eq(automationRuns.outcome, "waits"),
 )
 
+const ofAutomation = (id: string) => eq(automationRuns.automationId, id)
+
 /** The last due time of a row. */
 const lastDue = sql`coalesce(${automationRuns.dueTo}, ${automationRuns.dueAt})`
 
@@ -105,8 +107,6 @@ export function automationRunRows(
   orm: BunSQLiteDatabase,
   events: AutomationEventRows,
 ): AutomationRunRows {
-  const ofAutomation = (id: string) => eq(automationRuns.automationId, id)
-
   function add(row: Parameters<AutomationRunRows["add"]>[0]): void {
     run(() =>
       orm
