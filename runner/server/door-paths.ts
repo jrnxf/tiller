@@ -30,6 +30,7 @@ const KIB = 1024
 export const DOOR_PATHS: readonly DoorPath[] = [
   { method: "GET", path: "/v1/info" },
   { method: "GET", path: "/v1/providers" },
+  { method: "GET", path: "/v1/new-thread" },
   { method: "GET", path: "/v1/limits" },
   { method: "GET", path: "/v1/search" },
   { method: "GET", path: "/v1/threads" },
@@ -58,9 +59,9 @@ export const DOOR_PATHS: readonly DoorPath[] = [
 ]
 
 /**
- * The commands that a device may send: a message, an approval, an answer, a
- * stop and a new thread. The others (the options, a rename, a delete, git and
- * the pull request) stay closed, as a path does, until a task adds them.
+ * The commands that a device may send: what a phone could send through the
+ * hub. The handler of each one checks its input by itself. A command with no
+ * line here is refused, so a new one stays closed until a task adds it.
  */
 export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "thread.create",
@@ -72,6 +73,22 @@ export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "turn.cancel",
   "turn.retry",
   "task.stop",
+  // Only a known value of the effort, the permission mode or the model.
+  "option.set",
+  // The title and the archive mark, on its own thread only.
+  "thread.update",
+  "thread.delete",
+  // The four git commands run only in a trusted folder, with no turn in
+  // flight, and on the commit and the branch that the device saw.
+  "git.draft",
+  "git.commit",
+  "git.push",
+  "pr.create",
+  // Only a pull request that is linked to the thread. A merge also names the
+  // head commit that the device saw.
+  "pr.ready",
+  "pr.merge",
+  "pr.fix",
 ])
 
 const lines = DOOR_PATHS.map((line) => ({

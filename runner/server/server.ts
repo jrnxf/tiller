@@ -43,6 +43,7 @@ import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
 import { threadHomeAnswer } from "../drivers/claude/thread-home"
 import { openFileLists } from "../files/file-list"
+import { newThreadAnswer } from "../hub/new-thread"
 import {
   HUB_FILE,
   HubPairingError,
@@ -96,6 +97,8 @@ export type ServerOptions = {
    * the core of this server. A test gives its own.
    */
   terminals?: Terminals
+  /** The folder of the web build, for a test of the door. */
+  web?: string
 }
 
 export type RunnerServer = {
@@ -898,6 +901,16 @@ export function startServer(options: ServerOptions): RunnerServer {
         ),
       })
     }
+    // The same facts as a phone gets through the hub: no command of an ACP
+    // agent and no step of a setup script.
+    if (url.pathname === "/v1/new-thread" && method === "GET") {
+      return Response.json(
+        newThreadAnswer(
+          await providers(core.acpAgents, options.sandbox?.reason() ?? null),
+          core.repositories.list(),
+        ),
+      )
+    }
     if (url.pathname === "/v1/commands" && method === "POST") {
       return runnerCommand(core.acpAgents, request)
     }
@@ -1052,7 +1065,12 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
   // The second listener, for the paired devices. It is off until the owner
   // turns it on, and it passes only the paths of its own list to `handle`.
-  const door = openDoor({ folder, access: core.access, handle })
+  const door = openDoor({
+    folder,
+    access: core.access,
+    handle,
+    web: options.web,
+  })
 
   return {
     path,
