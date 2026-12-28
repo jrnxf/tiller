@@ -1,6 +1,6 @@
 # The test with no server
 
-Status: not started.
+Status: item 1 built in PR 1172. Items 2 and 3 are open. Changed from the plan: the tests that only the hub has run apart (`bun run test:e2e:hub`), and only that run starts PostgreSQL. Issue 20 deletes that run. `e2e/shape.ts` starts no hub now.
 
 Wave 5. Spec: [tiller with no server](../spec.md), section 6.2.
 

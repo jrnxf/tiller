@@ -7,15 +7,17 @@
 //
 // The bug: a tap on a diff row of a phone picks nothing.
 //
-// The fake service has no thread with a diff step, so the test builds a page
-// of the real components (support/diff-notes-harness.tsx) and mounts it in a
-// page of the service, at the size of a phone.
+// The runner of the global setup has no thread with a diff step, so the test
+// builds a page of the real components (support/diff-notes-harness.tsx) and
+// mounts it in a page of the service, at the size of a phone.
 
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { join } from "node:path"
 
 test.use({
   baseURL: process.env.E2E_BASE_URL,
+  // A route of a page does not see what a service worker asks for.
+  serviceWorkers: "block",
   viewport: { width: 390, height: 844 },
   hasTouch: true,
   isMobile: true,
