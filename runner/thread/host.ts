@@ -255,7 +255,8 @@ export const HOST_REFUSAL = {
  * new runs" (runner spec 5.14). It is text for the owner, as the reason of a
  * thread that cannot run is.
  */
-export const PAUSED_REASON = "New runs are paused on this Mac."
+export const PAUSED_REASON =
+  "New runs are paused on the machine that runs the agents."
 
 export type ThreadHost = {
   readonly thread: string
@@ -1038,12 +1039,14 @@ const optionRefusal: Refusal = {
 
 const untrustedRefusal: Refusal = {
   code: REFUSAL.folderUntrusted,
-  message: "This folder is not trusted. Trust it on the Mac.",
+  message:
+    "This folder is not trusted. Trust it on the machine that runs the agents.",
 }
 
 const missingRefusal: Refusal = {
   code: REFUSAL.folderMissing,
-  message: "The folder of this thread is not on this Mac.",
+  message:
+    "The folder of this thread is not on the machine that runs the agents.",
 }
 
 /** The words joined as a list: "a", "a and b", "a, b and c". */
@@ -1154,8 +1157,8 @@ function trustRefusal(trust: Exclude<Trust, { kind: "trusted" }>): Refusal {
       state === "blocked"
         ? `The ${named} of this repository cannot be approved. Remove ${remove}.`
         : state === "changed"
-          ? `A file that the ${named} of this repository ${one ? "runs" : "run"} changed after your approval. Approve it again on the Mac, or remove ${remove}.`
-          : `The ${named} of this repository ${one ? "runs a shell command that needs" : "run shell commands that need"} your approval. Approve ${one ? "it" : "them"} on the Mac, or remove ${remove}.`
+          ? `A file that the ${named} of this repository ${one ? "runs" : "run"} changed after your approval. Approve it again on the machine that runs the agents, or remove ${remove}.`
+          : `The ${named} of this repository ${one ? "runs a shell command that needs" : "run shell commands that need"} your approval. Approve ${one ? "it" : "them"} on the machine that runs the agents, or remove ${remove}.`
     return { code: REFUSAL.gitCommandUnapproved, message: `${what}${more}` }
   }
   const { settings, file } = trust
@@ -1834,7 +1837,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           ? null
           : approval.kind === "invalid"
             ? approval.error
-            : "The owner has not approved this setup script on the Mac."
+            : "The owner has not approved this setup script on the machine that runs the agents."
       if (why !== null)
         logSetupLine(options.setupLogs, thread, `# skipped: ${why}`)
       setSetup("skipped")
@@ -3328,7 +3331,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       if (secret.state === "open") return null
       const receipt = refused(command, {
         code: REFUSAL.secretClosed,
-        message: "The card closed before the Mac got your answer.",
+        message: "The card closed before your answer arrived.",
       })
       keepReceipt(command, receipt)
       return receipt

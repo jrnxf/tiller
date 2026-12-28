@@ -592,7 +592,10 @@ test("a failed run shows as ran", async () => {
     receipt: {
       command: refused,
       state: "refused",
-      reason: { code: "folder_untrusted", message: "Trust it on the Mac." },
+      reason: {
+        code: "folder_untrusted",
+        message: "Trust it on the machine that runs the agents.",
+      },
     },
   })
   expect(await mac.ended(refused)).toMatchObject({
