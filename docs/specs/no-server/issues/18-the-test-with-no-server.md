@@ -28,11 +28,14 @@ All of waves 1 to 3: 02 to 16.
 
 ## Not replaced
 
-These parts work only with the hub today, and no built task replaces them. Issues 19 and 20 remove them.
+These parts work only with the hub today, and no merged task replaces them. Issues 19 and 20 remove them.
 
 - **The threads and the automations of another machine in the Mac app.** The app adds a machine over SSH and starts its runner, but opens no connection to it (`desktop/main/remote.ts:5-7`). Its threads come through the hub only (`shellSources` in `chat/client/threads/sources.ts`). Without the hub, a browser on the Mac at the door of that machine shows them.
 - **The icons of repositories.** The runner reads them (`runner/repositories/icon.ts`) and sends them only to the hub (`runner/hub/icons.ts`). The page reads them only from the hub (`web/src/components/repo-mark.tsx`). At the door and in an app with no hub, two letters show.
+- **The setting that uploads or changes the icon of a repository** (`web/src/routes/repositories.tsx:377-386`, `web/src/components/repository-marks-setting.tsx`). Only a page of the hub shows it.
+- **The sign-out of a phone** (`web/src/routes/settings.tsx:319-335`, `DELETE /v1/devices/current`). The door of `main` has no such path, so only the machine can remove a phone. The branch `feat/web-other-machines` builds it at the door now.
 - **The Machines view on the phone**, with the numbers of each machine (`web/src/routes/settings.tsx:457`, `web/src/routes/machines.tsx`).
+- **The plan limits of several machines on one screen** (`web/src/api/limits.ts:137-146`). The door gives the limits of its own machine.
 - **The folder of a thread with no repository, on the phone** (`web/src/components/thread-home.tsx:58-63`). The door has no path for it.
 - **The backend of `bun run dev` in a browser and of `tiller dev`** (`scripts/fake-service.ts`). It imports `platform/`.
 

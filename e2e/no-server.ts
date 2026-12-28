@@ -37,6 +37,7 @@ import type {
   Automation,
   AutomationRun,
   Entry,
+  ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 
 const MINUTE = 60_000
@@ -378,10 +379,16 @@ type Pushes = Awaited<ReturnType<typeof watchPushes>>
 async function checkPush(
   page: Page,
   pushes: Pushes,
-  { body, opens }: { body: string; opens: () => string },
+  { body, opens }: { body: string; opens: string },
 ) {
   const came = await until(
-    () => pushes.came().find((push) => push.body === body),
+    () =>
+      pushes
+        .came()
+        .find(
+          (push) =>
+            push.body === body && new URL(push.navigate).pathname === opens,
+        ),
     (push) => push !== undefined,
     60_000,
   )
@@ -403,10 +410,31 @@ async function checkPush(
   check("Chromium recorded a tap on it", pushes.clicks() === clicks + 1)
   const path = await until(
     () => new URL(page.url()).pathname,
-    (now) => now === opens(),
+    (now) => now === opens,
     10_000,
   )
-  check("the tap opened the right page", path === opens(), path)
+  check("the tap opened the right page", path === opens, path)
+}
+
+/**
+ * Waits until the runner knows that the owner saw the end of a thread. A page
+ * that leaves before that gets a push of the thread, and its notification can
+ * lie over the one that a check taps.
+ */
+async function untilSeen(runner: DoorRunner, thread: string) {
+  const read = async () => {
+    const { threads } = (await runner.request("GET", "/v1/threads")) as {
+      threads: ThreadSummary[]
+    }
+    return threads.find(({ id }) => id === thread)
+  }
+  const summary = await until(
+    read,
+    (one) => one !== undefined && (one.seenSeq ?? 0) >= one.seq,
+  )
+  if (summary === undefined || (summary.seenSeq ?? 0) < summary.seq) {
+    throw new Error("The page did not tell the runner that it was seen.")
+  }
 }
 
 /** A write of the page at the door, with the cookie of its pairing. */
@@ -530,6 +558,7 @@ async function run(runner: DoorRunner, browser: string) {
     await expect(state).toHaveText("Done")
     const thread = page.url().split("/").at(-1) ?? ""
     check("the page shows the reply", true, reply)
+    await untilSeen(runner, thread)
 
     begin(4, "A push of a thread that needs the owner")
     await page.goto(`${runner.url}/`)
@@ -544,11 +573,12 @@ async function run(runner: DoorRunner, browser: string) {
     await runner.release()
     await checkPush(page, pushes, {
       body: "Wants to run Bash",
-      opens: () => `/threads/${asks}`,
+      opens: `/threads/${asks}`,
     })
     await page.getByRole("button", { name: "Approve" }).click()
     await expect(state).toHaveText("Done")
     check("the answer at the door ended the turn", true)
+    await untilSeen(runner, asks)
 
     begin(5, "An automation at its time")
     await page.goto(`${runner.url}/automations`)
@@ -580,10 +610,11 @@ async function run(runner: DoorRunner, browser: string) {
     )
     await checkPush(page, pushes, {
       body: "Done",
-      opens: () => `/threads/${first?.thread}`,
+      opens: `/threads/${first?.thread}`,
     })
     await expect(view).toContainText("Write the morning report")
     check("its thread is on the page", true)
+    await untilSeen(runner, first?.thread ?? "")
 
     begin(6, "The runner stops, and a message waits")
     await page.goto(`${runner.url}/threads/${thread}`)
@@ -626,6 +657,7 @@ async function run(runner: DoorRunner, browser: string) {
     })
     await expect(pending).toHaveCount(0, { timeout: 90_000 })
     await expect(state).toHaveText("Done", { timeout: 60_000 })
+    await untilSeen(runner, thread)
 
     begin(7, "Due times that pass while no runner is there")
     await page.goto(`${runner.url}/automations`)

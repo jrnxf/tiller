@@ -302,15 +302,16 @@ The reason is rule 5: no data shows a user of the second route, and the saved co
 
 | Step | Result | Evidence |
 |---|---|---|
-| No hub in reach | Pass | No process and no setting of a hub or a database. The runner asked DNS only for the push service. The page asked only the door, and no path of the hub |
+| No hub in reach | Pass | No process of the runner is a hub or a database. The script first clears the hub settings of its own environment, and the runner got none. The runner and its children reached the DNS server and addresses that a DNS answer gave for the push service, and nothing else, also on the machine itself. The page asked only the door, and no path of the hub |
 | The door and the pairing | Pass | The pairing link worked, and the page turned the push on |
 | A thread at the door | Pass | The store holds one message, one turn and one result |
 | A push | Pass | It went through the push service of Google. Chromium recorded the push event, the notification and a real click, and the click opened the thread |
 | An automation at its time | Pass | It started once, 22ms after its time. Its push opened its thread |
-| The runner stops | Pass | After a reload the page opened and the thread was readable. A message waited, and arrived once after the start |
-| Times that passed with no runner | Pass | 1m late: one run. Three times of an hourly rule: one run and one missed row of two. 13h late: no run, and a "Missed" push. A second restart started nothing again |
+| The runner stops | Pass | With no connection at all, a reload opened the page, the thread was readable and a message waited. The same was true behind a front with no runner. The message arrived once after the start |
+| Times that passed with no runner | Pass | 1m late: one run. Three times of an hourly rule: one run and one missed row of two. 13h late: no run, and a "Missed" push. A late reminder came. Each of the four sent its own push once. A crash of the runner (SIGKILL) and a start began nothing again |
+| The store after the last stop | Pass | It holds the five threads of the run and no other one. Each message and each run made exactly one turn |
 
-Two of the late times went back by a write in the throwaway store, because the run cannot wait for hours. Not tested: a real phone, Safari, the push services of Apple and Mozilla, a public certificate, a real agent, a real sleep of the machine, the Mac app with no hub. What the hub does with no replacement is in [the issue](issues/18-the-test-with-no-server.md#not-replaced).
+Two of the late times went back by a write in the throwaway store, because the run cannot wait for hours. Not tested: a real phone, Safari, the push services of Apple and Mozilla, a public certificate, a real agent, a real sleep of the machine, the compiled runner (it ran from source), the automation form (the script makes the automations with a request of the page), GitHub events, a second machine on the phone, the Mac app with no hub. What the hub does with no replacement is in [the issue](issues/18-the-test-with-no-server.md#not-replaced).
 
 ## 7. The path away from the hub
 
