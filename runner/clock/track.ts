@@ -68,11 +68,28 @@ export function trackRun(
 ): Tracked {
   const row = work.store.automationRuns.get(run)
   if (row === null || row.thread === null) return "ended"
+  if (row.sends?.type === "reminder.post") return trackLine(work, row, receipt)
   if (row.outcome !== null && row.outcome !== "waits") return "ended"
   return (
     (row.sends === null ? null : trackSend(work, row, receipt)) ??
     trackTurns(work, row, row.thread)
   )
+}
+
+/** A reminder is over from the start. Only its line can still be on its way. */
+function trackLine(
+  { store }: Work,
+  { id, thread }: AutomationRunRow,
+  given: Receipt | null,
+): "ended" {
+  const receipt = given ?? (thread === null ? null : store.receipt(thread, id))
+  if (receipt !== null) store.automationRuns.set(id, { sends: null })
+  if (receipt?.state === "refused") {
+    console.error(
+      `The line of the reminder ${id} was refused: ${receipt.reason.code}`,
+    )
+  }
+  return "ended"
 }
 
 /** The state of a run whose command the core may not have, or null. */
@@ -116,11 +133,16 @@ function trackSend(
   return "ended"
 }
 
-/** Whether a run that did not start yet is too old to start (spec 5.5). */
+/**
+ * Whether a run that did not start yet is too old to start (spec 5.5). The
+ * line of a reminder never is.
+ */
 export const isTooLate = (
-  { dueAt }: Pick<AutomationRunRow, "dueAt">,
+  { dueAt, sends }: Pick<AutomationRunRow, "dueAt" | "sends">,
   now: Date,
-): boolean => now.getTime() - dueAt.getTime() >= CATCH_UP_MS
+): boolean =>
+  sends?.type !== "reminder.post" &&
+  now.getTime() - dueAt.getTime() >= CATCH_UP_MS
 
 /** Why a due time of `late` ms ago started no run. */
 export const missedWords = (late: number) =>
@@ -281,6 +303,19 @@ function setAsk(
     },
   })
   return "waits"
+}
+
+/** Ends a run whose command the core never answered. */
+export function giveUp(work: Work, row: AutomationRunRow): void {
+  // The push of a reminder does not wait for its line.
+  if (row.sends?.type === "reminder.post") {
+    work.store.automationRuns.set(row.id, { sends: null })
+    return
+  }
+  failRun(work, row, {
+    code: "fire_failed",
+    message: "The runner could not start the run.",
+  })
 }
 
 /** Ends a run as failed, with a code and a sentence. */

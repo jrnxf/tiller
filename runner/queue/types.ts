@@ -348,12 +348,7 @@ export type ToolServerAccess = {
     readonly thread: string
     readonly pr: string
     readonly chat: string
-    /**
-     * Only while the runner is paired with a hub (automations spec 5.12). A
-     * driver reads it at each start of its agent, so a pairing after the
-     * start of the runner counts too.
-     */
-    readonly automations?: string | undefined
+    readonly automations: string
     /**
      * Only in a turn that an automation started, with a tool for it
      * (automations spec 5.7). A driver reads it at the start of each turn.

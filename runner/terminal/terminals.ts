@@ -24,7 +24,7 @@ import { constants, homedir, userInfo } from "node:os"
 type ListFrame =
   | { type: "thread"; summary: Pick<ThreadSummary, "id" | "archived"> }
   | { type: "gone"; thread: string }
-  | { type: "reset" | "live" | "info" }
+  | { type: "reset" | "live" | "info" | "automations" }
 
 /** The runner core as the terminals read it. */
 export type TerminalCore = {

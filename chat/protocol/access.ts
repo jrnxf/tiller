@@ -385,3 +385,50 @@ export const runnerPairingSchema = z.looseObject({
   expiresAt: time,
 })
 export type RunnerPairing = z.infer<typeof runnerPairingSchema>
+
+// --- The door of a runner, on its socket --------------------------------------
+
+/** The port of the door until the owner picks another one. */
+export const DOOR_PORT = 7717
+
+/**
+ * The states of the door of a runner (no server spec 5.1).
+ * - off: the owner did not turn it on. Nothing listens.
+ * - on: it listens on 127.0.0.1.
+ * - port_taken: it is turned on, and another program holds its port. The
+ *   runner tries again until the port is free.
+ * - failed: it is turned on, and cannot listen for another reason. The runner
+ *   tries again too.
+ */
+export const DOOR_STATES = ["off", "on", "port_taken", "failed"] as const
+export type DoorState = (typeof DOOR_STATES)[number]
+
+/** The answer of `GET /v1/door` and `PATCH /v1/door` on the socket. */
+export const doorSchema = z.object({
+  /** What the owner set. `state` says what the door does. */
+  on: z.boolean(),
+  port: z.number().int(),
+  /**
+   * The public origin of the HTTPS front, such as
+   * `https://mac.example.com`, or null when the owner gave none.
+   */
+  origin: z.string().nullable(),
+  state: z.enum(DOOR_STATES),
+})
+export type Door = z.infer<typeof doorSchema>
+
+/**
+ * The body of `PATCH /v1/door`. A field that is absent stays. The door needs
+ * an origin to be on. `origin` is `https:`, or `http:` on a loopback host,
+ * and parses as its origin.
+ */
+export const doorPatchSchema = z.object({
+  on: z.boolean().optional(),
+  // Under 1024 needs root.
+  port: z.number().int().min(1024).max(65_535).optional(),
+  origin: hubLink
+    .transform((value) => new URL(value).origin)
+    .nullable()
+    .optional(),
+})
+export type DoorPatch = z.infer<typeof doorPatchSchema>

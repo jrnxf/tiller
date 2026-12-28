@@ -20,9 +20,9 @@ import type {
 import type { z } from "zod"
 
 import type { StoredAttachment } from "../attachments/store"
+import type { ClockApi } from "../clock/clock"
 import type { Children } from "../core/children"
 import type { GithubClient, PullRequestRead } from "../github/client"
-import type { AutomationApi } from "../hub/automations"
 import type {
   ApprovalAsk,
   ApprovalReply,
@@ -47,9 +47,8 @@ export const TOOL_SERVERS = [
 export type ToolServerName = (typeof TOOL_SERVERS)[number]
 
 /**
- * The servers that the agent of a thread gets now, each with its URL. The
- * `automations` server is one of them only while the runner is paired with a
- * hub (automations spec 5.12), and `run` only in a turn of an automation. An
+ * The servers that the agent of a thread gets now, each with its URL. `run`
+ * is one of them only in a turn of an automation (automations spec 5.7). An
  * agent lists its tools at the start of its session, so the Claude Code and
  * Codex drivers compare this list at each turn with the one that the session
  * started with. An ACP agent keeps the list of its live process. The URL of
@@ -162,11 +161,14 @@ export type ShowAccess = {
 
 /** What the `automations` tools need of the runner (automations spec 5.12). */
 export type AutomationAccess = {
-  /** The automations of the hub, with the credential of this runner. */
-  api: AutomationApi
+  /** The clock of this runner, with no act that only the owner does. */
+  api: Pick<
+    ClockApi,
+    "list" | "read" | "settings" | "create" | "change" | "act" | "remove"
+  >
   /**
    * Writes the `automation.link` entry of a call in its turn, also when that
-   * turn ended while the hub answered. False when the thread is gone.
+   * turn ended during the call. False when the thread is gone.
    */
   record(
     thread: string,
@@ -217,8 +219,8 @@ export type ToolRunner = {
   pulls: PullRequestAccess | null
   /** The files that a thread shows to the owner. */
   shows: ShowAccess
-  /** The automations, or null for a runner that can have no hub. */
-  automations: AutomationAccess | null
+  /** The automations of this runner. */
+  automations: AutomationAccess
   /**
    * Writes the `automation.note` entry of a run (automations spec 5.8).
    * False when the run ended or the thread is gone.

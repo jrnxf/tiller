@@ -810,7 +810,18 @@ async function recordThreadList(): Promise<void> {
       discard: refused,
       record: refused,
     },
-    automations: null,
+    automations: {
+      api: {
+        list: refused,
+        read: refused,
+        settings: refused,
+        create: refused,
+        change: refused,
+        act: refused,
+        remove: refused,
+      },
+      record: refused,
+    },
     note: async () => false,
     quiet: async () => false,
     repositories: {
