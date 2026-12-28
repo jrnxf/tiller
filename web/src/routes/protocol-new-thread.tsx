@@ -578,16 +578,19 @@ const SECTION =
  */
 const PRIME_TIMEOUT_MS = 1500
 
-const NO_REPOSITORY = "No repository yet. Start the first thread on the Mac."
+/** The machine of the runner. From its door it can be any machine. */
+const MACHINE = atDoor ? "that machine" : "the Mac"
+
+const NO_REPOSITORY = `No repository yet. Start the first thread on ${MACHINE}.`
 
 /** The phone has no trust dialog: the Mac trusts a folder first. */
-const TRUST_ON_MAC = "Trust it on the Mac first"
+const TRUST_ON_MAC = `Trust it on ${MACHINE} first`
 
 /**
  * The phone has no setup dialog: a thread starts with no setup, and the
  * Mac approves the script (runner issue 30).
  */
-const SETUP_ON_MAC = "Approve the setup script on the Mac first"
+const SETUP_ON_MAC = `Approve the setup script on ${MACHINE} first`
 
 /** The text of a refusal or a failed request. */
 function reasonOf(error: unknown): string {

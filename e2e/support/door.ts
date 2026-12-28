@@ -18,7 +18,10 @@ import { SOCKET_FILE } from "../../runner/launchd/paths"
 
 const root = join(import.meta.dirname, "../..")
 
-/** What the agent does in the first turn of a thread, and in a later one. */
+/**
+ * What the agent does in a turn, and in the turn that goes on after a restart
+ * of the runner.
+ */
 export type DoorScript = { start: FakeStep[]; resume: FakeStep[] }
 
 export type DoorRunner = {

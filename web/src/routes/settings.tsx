@@ -16,7 +16,6 @@ import {
   appSettings,
   useAppSettings,
 } from "@/api/new-thread-ports"
-import { useOwnMachine } from "@/api/own-machine"
 import { readsMacRunner } from "@/api/runner-settings"
 import { DevicesGroup } from "@/components/access/devices-group"
 import { AcpAgentsSetting } from "@/components/acp-agents-setting"
@@ -130,7 +129,6 @@ function ChatWidthSetting() {
 
 function RunsOnSetting() {
   const settings = useAppSettings()
-  const machine = useOwnMachine()
   const choices = runsOnChoices(HOST_SPEAKS).map((value) => ({
     value,
     label: RUNS_ON_LABELS[value],
@@ -144,7 +142,7 @@ function RunsOnSetting() {
         title="Where a new thread runs"
         description="The host runs no threads yet."
       >
-        <PlainValue>{machine.label}</PlainValue>
+        <PlainValue>{RUNS_ON_LABELS.mac}</PlainValue>
       </SettingRow>
     )
   }
@@ -369,9 +367,12 @@ export function GeneralSection() {
           <OpenAtLoginSetting api={shell} />
         </SettingsGroup>
       )}
-      <SettingsGroup label="New threads" data-slot="new-threads">
-        <RunsOnSetting />
-      </SettingsGroup>
+      {/* The door serves one machine: there is nothing to choose. */}
+      {!atDoor && (
+        <SettingsGroup label="New threads" data-slot="new-threads">
+          <RunsOnSetting />
+        </SettingsGroup>
+      )}
     </>
   )
 }

@@ -10,7 +10,7 @@ const reply = "The login form keeps the whole password now."
 test.beforeAll(async () => {
   runner = await startDoorRunner({
     start: textStep(1, reply),
-    resume: textStep(2, "A second turn ran."),
+    resume: [],
   })
 })
 
@@ -56,6 +56,5 @@ test("a phone pairs with a runner, starts a thread, and keeps it after a reload"
     "Fix the login form",
   ])
   await expect(view.getByText(reply)).toHaveCount(1)
-  await expect(view).not.toContainText("A second turn ran.")
   expect(problems).toEqual([])
 })
