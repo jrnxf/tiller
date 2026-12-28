@@ -11,6 +11,24 @@ import { threadPlaceSchema } from "./schema"
 
 const MINUTE = 60_000
 
+/**
+ * The version of the automations from before the read of an answer, as `live`
+ * of the list stream names it (thread protocol 5.8): `<start>:<count>`.
+ */
+export const AUTOMATIONS_VERSION_HEADER = "Automations-Version"
+
+function versionParts(version: string): [start: string, count: number] {
+  const colon = version.lastIndexOf(":")
+  return [version.slice(0, colon), Number(version.slice(colon + 1))]
+}
+
+/** True when a version is as new as another one of the same start. */
+export function isAutomationsVersionFrom(version: string, other: string) {
+  const [start, count] = versionParts(version)
+  const [otherStart, otherCount] = versionParts(other)
+  return start === otherStart && count >= otherCount
+}
+
 /** A text that Postgres can hold: it has no NUL. */
 function text(what: string, max: number) {
   return z

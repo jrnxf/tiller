@@ -1,5 +1,5 @@
 // The shape check of a skeleton (docs/skeleton-shape.md). A dev web build
-// reads the fake thread source in the page, and the fake service serves it.
+// reads the fake thread source in the page, and a plain file server serves it.
 // The check holds the data of the page a few seconds, so the skeleton shows,
 // then lets it load.
 // It opens the page twice: a first visit with an empty browser store, and a
@@ -44,9 +44,6 @@ import { $ } from "bun"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
-
-import { startFakeService } from "../scripts/fake-service"
-import { signedInState } from "./support/session"
 
 const root = join(import.meta.dir, "..")
 // Out of web/dist: the package check fails on a build with the fake source.
@@ -308,6 +305,29 @@ function watchErrors(page: Page): {
   }
 }
 
+/**
+ * Serves the dev web build. The fake thread source is in the page, so each
+ * data path answers 404.
+ */
+function serveBuild() {
+  return Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const { pathname } = new URL(request.url)
+      if (/^\/(api|v1)\//.test(pathname)) {
+        return new Response(null, { status: 404 })
+      }
+      const file = Bun.file(join(devDist, pathname))
+      if (await file.exists()) return new Response(file)
+      // A page of the app. A missing file is no page.
+      return pathname.includes(".")
+        ? new Response(null, { status: 404 })
+        : new Response(Bun.file(join(devDist, "index.html")))
+    },
+  })
+}
+
 type Visit = {
   name: string
   /** True on a repeat visit: a move of a saved part counts too. */
@@ -406,18 +426,13 @@ async function main(): Promise<number> {
       .env({ ...process.env, NODE_ENV: "development" })
       .quiet()
   }
-  const service = await startFakeService({
-    port: 0,
-    staticDir: devDist,
-  })
+  const server = serveBuild()
   let browser: Browser | undefined
   try {
     browser = await chromium.launch()
-    const origin = new URL(service.url).origin
     const context = await browser.newContext({
       viewport,
       deviceScaleFactor: DEVICE_SCALE,
-      storageState: signedInState(service.session),
     })
     await context.addInitScript(watchParts(screen))
     if (values.trusted) await context.addInitScript(TRUST_ALL)
@@ -434,7 +449,7 @@ async function main(): Promise<number> {
       const body = (await response.text()).replaceAll(SHORT_NAME, LONG_NAME)
       await route.fulfill({ response, body })
     })
-    await page.goto(`${origin}/threads/new`)
+    await page.goto(`${server.url.origin}/threads/new`)
     const first = await visit(page, "first", false, out, until)
     await page.reload()
     const repeat = await visit(page, "repeat", true, out, until)
@@ -518,7 +533,7 @@ async function main(): Promise<number> {
     return findings > 0 ? 1 : 0
   } finally {
     await browser?.close()
-    await service.stop()
+    await server.stop(true)
   }
 }
 

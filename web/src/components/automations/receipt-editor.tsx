@@ -122,7 +122,10 @@ export function ReceiptEditor({
   // a change of another device must not move the controls under the owner.
   const [base] = React.useState(automation)
   const run = base.kind === "run"
-  const { data: settings, isPending } = useQuery(automationSettingsQuery)
+  const { data: settings, isPending } = useQuery({
+    ...automationSettingsQuery(automations.machine.key ?? ""),
+    enabled: automations.machine.key !== null,
+  })
   // The trigger stays as it is until a control or a sentence gives another
   // one: the controls can write the same days in another form.
   const [{ parts, trigger }, setSchedule] = React.useState<{
@@ -179,7 +182,7 @@ export function ReceiptEditor({
     return base
   }
 
-  const { reader, ownRunner } = automations
+  const { reader } = automations
   const provider = base.provider ?? reader.provider ?? ""
   const runner = base.runner ?? reader.runner ?? ""
   const field = useSentenceDraft({
@@ -196,7 +199,6 @@ export function ReceiptEditor({
       overBase(
         base,
         await readSentence(
-          runner === ownRunner ? "runner" : "hub",
           // A time with no zone keeps the zone of the automation.
           // An event with no repository keeps the one of the trigger.
           {

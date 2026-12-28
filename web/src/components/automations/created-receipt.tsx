@@ -60,14 +60,14 @@ const entryOf = (automation: Automation): AutomationReceipt => ({
 
 export function CreatedReceipt({
   automation,
-  runnerName,
+  machine,
   acts,
   away,
   onDismiss,
 }: {
   automation: Automation
-  /** The name of the Mac that runs it. */
-  runnerName: string
+  /** The name of the machine that keeps it and runs it. */
+  machine: string
   acts: PageActs
   away: boolean
   onDismiss: () => void
@@ -82,7 +82,7 @@ export function CreatedReceipt({
   const made = { ...automation, thread: null }
   const facts = factsOf(entryOf(made), made, {
     thread: undefined,
-    runner: () => runnerName,
+    runner: () => machine,
   })
   const error = acts.errors.get(id)
   // Pause leaves with its answer, and Resume comes at another place. The focus
@@ -100,7 +100,7 @@ export function CreatedReceipt({
   const note =
     error ??
     (away
-      ? "The hub does not answer, so these buttons do not work."
+      ? `${machine} does not answer, so these buttons do not work.`
       : off !== null
         ? off
         : paused
@@ -168,7 +168,7 @@ export function CreatedReceipt({
             {whenValue(whenWords(automation))}
           </ReceiptRow>
           {isEvent(automation) && (
-            <ChecksRow shown={automation} runner={runnerName} />
+            <ChecksRow shown={automation} runner={machine} />
           )}
           {hasTimes(automation) && (
             <ReceiptRow label="Next" part="next">

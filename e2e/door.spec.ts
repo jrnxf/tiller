@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test"
 
-import { textStep } from "../tests/support/mac-script"
-import { startDoorRunner, type DoorRunner } from "./support/door"
+import { startDoorRunner, textStep, type DoorRunner } from "./support/door"
 
 let runner: DoorRunner
 
@@ -16,13 +15,6 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await runner?.stop()
-})
-
-// The door of the test has its own certificate. The first option does not cover
-// the script of the service worker, and the second one does.
-test.use({
-  ignoreHTTPSErrors: true,
-  launchOptions: { args: ["--ignore-certificate-errors"] },
 })
 
 // Value 95: the core promise of the app with no server. The production build,

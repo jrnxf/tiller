@@ -8,18 +8,18 @@ export const keys = {
   agentHtml: (path: string) => ["runner", "agent-html", path] as const,
   machine: ["machine"] as const,
   // The prefix of each read of `/v1/automations`. An `automations` frame of
-  // the live stream reads them again.
+  // the list stream of a machine reads them again.
   automations: ["automations"] as const,
-  // The prefix of each read of the list. `after` names the newest receipt of
-  // the open thread: a new receipt reads a list that holds its automation.
+  // The prefix of each read of a list. `machine` is the key of its source, and
+  // `after` names the newest receipt of the open thread: a new receipt reads a
+  // list that holds its automation.
   automationLists: ["automations", "list"] as const,
-  automationList: (after: string | null) =>
-    ["automations", "list", after] as const,
-  // Whether the app has a hub, which keeps the automations.
-  automationHub: ["automations", "hub"] as const,
-  automationSettings: ["automations", "settings"] as const,
-  // The Macs of the hub, for their names.
-  automationRunners: ["automations", "runners"] as const,
+  automationListsOf: (machine: string) =>
+    ["automations", "list", machine] as const,
+  automationList: (machine: string, after: string | null) =>
+    ["automations", "list", machine, after] as const,
+  automationSettings: (machine: string) =>
+    ["automations", "settings", machine] as const,
   // One automation, also a deleted one that can come back, and its history.
   automation: (id: string) => ["automations", "detail", id] as const,
   automationRuns: (id: string) => ["automations", "runs", id] as const,

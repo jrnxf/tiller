@@ -201,7 +201,7 @@ function EventControl() {
               title="Anyone"
               line={
                 kind === "run"
-                  ? `On a public repository, a stranger can then start a run on ${name === null ? "your Mac" : macInSentence(name)}.`
+                  ? `On a public repository, a stranger can then start a run on ${name === null ? "your machine" : macInSentence(name)}.`
                   : "On a public repository, a stranger can then send you a push."
               }
             />
