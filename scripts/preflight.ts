@@ -53,12 +53,6 @@ const allSerial: Check[] = [
     group: "browser",
     summary: "playwright",
   },
-  {
-    label: "hub browser tests",
-    cmd: ["bun", "run", "test:e2e:hub"],
-    group: "browser",
-    summary: "playwright",
-  },
 ]
 
 const { values } = parseArgs({ options: { group: { type: "string" } } })

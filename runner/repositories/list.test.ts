@@ -2,8 +2,8 @@
 // an MCP server of a folder runs code on the Mac on the first turn, so the
 // thread host refuses `thread.create` in a folder that the owner did not
 // trust. Each test runs the core with the fake driver, and sends commands as
-// the app does (the socket) and as the line to the hub will (`command` of
-// the core).
+// the app does (the socket) and as the runner itself does (`command` of the
+// core).
 import {
   PROTOCOL_VERSION,
   holdsHidden,
@@ -264,18 +264,18 @@ describe("the trust mark", () => {
     }
   })
 
-  test("a thread from the hub starts in a folder that the owner never trusted", async () => {
+  test("a thread that starts past the socket starts in a folder that the owner never trusted", async () => {
     const h = harness()
     const folder = tempFolder("runner-trust-place-")
     const fromApp = create(h.core, folder)
-    const fromHub = create(h.core, folder)
+    const direct = create(h.core, folder)
 
     expect(refusal(await sendOnSocket(h, fromApp))).toBe(
       REFUSAL.folderUntrusted,
     )
-    const receipt = await h.core.command(fromHub)
+    const receipt = await h.core.command(direct)
     expect(receipt).toEqual({
-      command: fromHub.id,
+      command: direct.id,
       state: "refused",
       reason: {
         code: REFUSAL.folderUntrusted,
@@ -285,11 +285,11 @@ describe("the trust mark", () => {
     })
     expect(h.core.threads()).toEqual([])
     expect(h.core.log(fromApp.thread)).toBeNull()
-    expect(h.core.log(fromHub.thread)).toBeNull()
+    expect(h.core.log(direct.thread)).toBeNull()
 
     // A mark through the socket lets the same command start.
     await trust(h, folder)
-    expect((await h.core.command(fromHub)).state).toBe("accepted")
+    expect((await h.core.command(direct)).state).toBe("accepted")
   })
 
   test("a command sets a trust mark", async () => {

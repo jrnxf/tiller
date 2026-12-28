@@ -1,7 +1,6 @@
 // The paths of the terminals of a thread (runner spec 5.17, thread screens
 // issue 17). Only the socket serves them: the file mode of the socket is the
-// check of the owner, and no hub frame names a terminal. The version header
-// check of `/v1/` ran before this.
+// check of the owner. The version header check of `/v1/` ran before this.
 import {
   TERMINAL_INPUT_MAX,
   terminalInputSchema,

@@ -910,8 +910,8 @@ const LIST_BYTES_MAX = 128 * 1024
 const points = (text: string) => [...text].length
 
 // Bug: an OpenCode with a 5 MB model name in a repository `opencode.json`
-// gave a list that went whole into the store and into the state, and the
-// state frame closed the hub line with 1009 again and again.
+// gave a list that went whole into the store and into each
+// state frame.
 test("an ACP agent with a 5 MB model name gives a clean list", async () => {
   const record = recordingSink()
   const told: unknown[] = []

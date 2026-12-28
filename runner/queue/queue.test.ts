@@ -541,8 +541,7 @@ test("a thread title fakes the end of the heading of an agent message", () => {
 })
 
 test("a message from the owner's phone reaches the driver as a message not from the owner", async () => {
-  // The hub writes this `from` on a command of a device of the owner (hub
-  // copy spec 6.1.4).
+  // The door writes this `from` on a command of a device of the owner.
   const from = {
     kind: "device" as const,
     device: crypto.randomUUID(),
