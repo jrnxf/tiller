@@ -1,6 +1,16 @@
 # Push from the runner
 
-Status: not started.
+Status: built in PR NNNN. Changed from the plan:
+
+- The id of a push is in the `data` of its notification, not beside it. Safari reads the message by itself and gives the service worker the notification alone, so an id beside it would never come back.
+- An open thread holds its push back for 3s, and then the seen mark decides. The rule of the hub (an open thread gets no push) would let a window that stays open on a desk mute the phone.
+- "Push when a thread ends" is a switch of each device, not one for all.
+- A new device tells each other device "A new device paired: <name>" (sign-in spec 5.2).
+- The page renews a subscription that the runner lost, with no question to the owner. The switch for a thread that ends is then off again.
+- A device whose sign-in expired gets no push, and nobody gets one while the door is off. The fact counts as told, so an old alert does not come later.
+- The runner sends only to a public https host. It checks the address of each connection, and it has no list of vendors.
+- The Mac app gets no push. Its Notifications screen shows the way to the list of phones.
+- A real push went from a test runner through the push service of Google to a desktop Chromium. No push to an iPhone or to Safari was tested, because it needs a real Apple device. No push to a real Firefox was tested either.
 
 Wave 2. Spec: [tiller with no server](../spec.md), section 5.6.
 
