@@ -241,7 +241,7 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 - A rule keeps its IANA time zone. The zone of the machine plays no part.
 - A reminder sends a push and adds a line with no model, as today. It fires only while its machine is awake.
 - Each automation lives on the machine that runs it. The Automations page joins the machines. A change needs that machine, or waits in the outbox.
-- A machine added over SSH that holds an active automation gets the runner service (runner issue 32), so the clock survives a reboot. This is the case that decision 0020 names as its own reversal.
+- A machine added over SSH that holds an active automation gets a runner service (runner spec 5.20), so the clock survives a reboot. A Mac, or a Linux host where linger cannot be turned on, keeps the plain process, and the app says that its automations stop at a reboot. This is the case that decision 0020 names as its own reversal.
 
 ### 5.9 GitHub triggers
 
