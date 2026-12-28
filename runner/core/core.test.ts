@@ -3681,6 +3681,39 @@ test("a thread inside the folder of another thread is inside for its driver", as
   expect(await open(outer)).toBe(false)
 })
 
+// Bug: a thread in a folder of the dialog has no repository, so its row shows
+// no icon. A thread that got no name at its start never gets one.
+test("a thread takes the repository of its folder, at its start or at the next start of the runner", async () => {
+  const h = harness()
+  const folder = mkdtempSync(join(markableTempdir(), "runner-core-name-"))
+  folders.push(folder)
+  const git = (...args: string[]) =>
+    Bun.spawnSync(["git", ...args], { cwd: folder })
+  git("init", "-q")
+  const runner = await h.start()
+  await runner.repositories.add(folder, true)
+  const open = async (thread: string) => {
+    const receipt = await runner.command({
+      ...create({ thread }, "Hi."),
+      place: { folder },
+    })
+    expect(receipt.state).toBe("accepted")
+  }
+  const named = (thread: string) =>
+    h.runner.threads().find((one) => one.id === thread)?.place.repository
+
+  const older = crypto.randomUUID()
+  await open(older)
+  git("remote", "add", "origin", "https://github.com/acme/widgets.git")
+  const newer = crypto.randomUUID()
+  await open(newer)
+  expect(named(newer)).toBe("acme/widgets")
+  expect(named(older)).toBeUndefined()
+
+  await h.start()
+  await waitFor(() => named(older) === "acme/widgets", "the name of the thread")
+})
+
 describe("the task turn", () => {
   // Bug: a message of the owner during a turn that the agent started by
   // itself at the end of a task went into that turn, so two answers mixed
