@@ -55,6 +55,7 @@ import {
 } from "./thread-phone"
 import { ThreadTurnView } from "./thread-turn"
 import { ownerOfState, waitsForItsMac } from "@/api/hub-owner"
+import { ownMachine } from "@/api/own-machine"
 import {
   hubArchivedThreadsQuery,
   hubThreadsQuery,
@@ -602,7 +603,8 @@ function setupOf(
 }
 
 /**
- * "This Mac" for a thread of the own runner, else "Mac" (spec 5.2). A copy
+ * "This Mac" for a thread of the own runner (its name in a page from its
+ * door), else "Mac" (spec 5.2). A copy
  * of the hub names its Mac, such as "Studio Mac" (hub copy spec 5.12). Null
  * until the info of the source loads, so the pill does not change its word.
  */
@@ -612,7 +614,7 @@ function placeOf(
   ownerName?: string,
 ): string | null {
   if (info === null) return null
-  if (runner === info.id) return "This Mac"
+  if (runner === info.id) return ownMachine(info.name).label
   return ownerName ?? "Mac"
 }
 

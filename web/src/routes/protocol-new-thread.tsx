@@ -125,6 +125,7 @@ import { useMinute } from "@/hooks/use-minute"
 import { savedHeight, useSavedBox } from "@/hooks/use-saved-box"
 import { useClockValue } from "@/lib/clock"
 import { recall, remember } from "@/lib/remember"
+import { atDoor } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 import type { RunnerOption } from "@/api/automation-options"
@@ -577,16 +578,19 @@ const SECTION =
  */
 const PRIME_TIMEOUT_MS = 1500
 
-const NO_REPOSITORY = "No repository yet. Start the first thread on the Mac."
+/** The machine of the runner. From its door it can be any machine. */
+const MACHINE = atDoor ? "that machine" : "the Mac"
+
+const NO_REPOSITORY = `No repository yet. Start the first thread on ${MACHINE}.`
 
 /** The phone has no trust dialog: the Mac trusts a folder first. */
-const TRUST_ON_MAC = "Trust it on the Mac first"
+const TRUST_ON_MAC = `Trust it on ${MACHINE} first`
 
 /**
  * The phone has no setup dialog: a thread starts with no setup, and the
  * Mac approves the script (runner issue 30).
  */
-const SETUP_ON_MAC = "Approve the setup script on the Mac first"
+const SETUP_ON_MAC = `Approve the setup script on ${MACHINE} first`
 
 /** The text of a refusal or a failed request. */
 function reasonOf(error: unknown): string {
@@ -667,8 +671,9 @@ type PageProps = {
 }
 
 /**
- * The new thread page. `runner`: the runner of the page answers, on this Mac.
- * `hub`: a browser starts the thread on a Mac of the hub.
+ * The new thread page. `runner`: the runner of the page answers.
+ * The page can be at its door, on another device. `hub`: a browser starts the
+ * thread on a Mac of the hub.
  */
 export function ProtocolNewThreadPage({
   kind,
@@ -678,13 +683,14 @@ export function ProtocolNewThreadPage({
 }
 
 function OnRunner({ down, ...page }: PageProps) {
-  return <NewThreadPage {...page} facts={useRunnerFacts(page.client, down)} />
+  const facts = useRunnerFacts(page.client, down)
+  return <NewThreadPage {...page} remote={atDoor} facts={facts} />
 }
 
 function OnHub({ down, ...page }: PageProps) {
   const startsIn = useRouterState({ select: (s) => s.location.state.startsIn })
   const facts = useHubFacts(down, startsIn?.runner)
-  return <NewThreadPage {...page} onHub facts={facts} />
+  return <NewThreadPage {...page} remote facts={facts} />
 }
 
 function NewThreadPage({
@@ -692,14 +698,15 @@ function NewThreadPage({
   settings,
   chooseFolder,
   facts,
-  onHub = false,
+  remote = false,
 }: Omit<PageProps, "down"> & {
   facts: RunnerFacts
   /**
-   * The thread starts on a Mac of the hub. Only the Mac itself trusts a
+   * The thread starts on a Mac that this page is not on: one of the hub, or
+   * the runner whose door serves the page. Only the Mac itself trusts a
    * folder and approves a script (runner rule 9), so no dialog opens here.
    */
-  onHub?: boolean
+  remote?: boolean
 }) {
   const { missing, providersFailed, rows } = facts
   const queries = useQueryClient()
@@ -743,8 +750,8 @@ function NewThreadPage({
   // The phone page has no "No project" yet (no-folder threads spec, open
   // question 2).
   const phone = useIsPhone()
-  // The phone page and the hub have no trust, setup or approval dialog.
-  const noDialogs = phone || onHub
+  // The phone page and a remote page have no trust, setup or approval dialog.
+  const noDialogs = phone || remote
   const opened = {
     key: useRouterState({ select: (s) => s.location.state.key }),
     startFocus: useRouterState({
@@ -1089,7 +1096,7 @@ function NewThreadPage({
     if (item === null || empty || !ready) return
     // Before the dialogs, so none asks for a message that cannot go.
     if (tooLarge(firstMessage(up))) return
-    if (onHub) {
+    if (remote) {
       if (!untrusted) void start(up)
       return
     }
@@ -1327,7 +1334,7 @@ function NewThreadPage({
       providerKey === undefined
         ? []
         : client.folderCommands(providerKey, folder, signal),
-    enabled: !onHub && providerKey !== undefined && item !== null,
+    enabled: !remote && providerKey !== undefined && item !== null,
     refetchOnMount: "always",
   })
   const composerFiles = {
@@ -1353,7 +1360,7 @@ function NewThreadPage({
       autoFocus={!phone}
       addFiles={draftFiles.add}
       {...(commands === undefined ? {} : { commands })}
-      {...(folder === null || onHub
+      {...(folder === null || remote
         ? {}
         : {
             filesFolder: folder,
@@ -1372,7 +1379,7 @@ function NewThreadPage({
       listed.length === 0 &&
       facts.problem === null &&
       // The Mac can still name folders that no thread ran in.
-      !(onHub && missing)
+      !(remote && missing)
     return (
       <div data-screen="new-thread" className="flex h-full min-h-0 flex-col">
         <PhoneHeader
@@ -1514,7 +1521,10 @@ function NewThreadPage({
               placeholder="Describe the task"
               label="Task"
               empty={empty}
-              send={{ pending: sending, ready: ready && !(onHub && untrusted) }}
+              send={{
+                pending: sending,
+                ready: ready && !(remote && untrusted),
+              }}
               className={LIFTED_BOX}
               {...composerFiles}
               options={
@@ -1562,7 +1572,7 @@ function NewThreadPage({
                 onChoose={chooseFolder === null ? null : () => void choose()}
               />
               <ChipRule />
-              {onHub ? (
+              {remote ? (
                 <PlaceChip
                   value={runner}
                   choices={facts.runners.map(macChoice)}
@@ -1575,10 +1585,10 @@ function NewThreadPage({
                   onPick={(next) => setPickedPlace(next as RunsOn)}
                 />
               )}
-              {onHub && (macLine ?? awayLine) !== null && (
+              {remote && (macLine ?? awayLine) !== null && (
                 <MacNote line={macLine ?? awayLine} />
               )}
-              <KeyHints files={!onHub} />
+              <KeyHints files={!remote} />
             </div>
             <NewThreadStarters item={item} />
           </div>

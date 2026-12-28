@@ -38,7 +38,7 @@ import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { PairHubLine } from "@/components/workspace/parts"
 import { setChatWidth, useChatWidth, type ChatWidth } from "@/lib/chat-width"
-import { readsHost, shell } from "@/lib/shell"
+import { atDoor, readsHost, shell } from "@/lib/shell"
 import {
   setDarkTheme,
   setTheme,
@@ -368,9 +368,12 @@ export function GeneralSection() {
           <OpenAtLoginSetting api={shell} />
         </SettingsGroup>
       )}
-      <SettingsGroup label="New threads" data-slot="new-threads">
-        <RunsOnSetting />
-      </SettingsGroup>
+      {/* The door serves one machine: there is nothing to choose. */}
+      {!atDoor && (
+        <SettingsGroup label="New threads" data-slot="new-threads">
+          <RunsOnSetting />
+        </SettingsGroup>
+      )}
     </>
   )
 }
@@ -443,6 +446,11 @@ export function PhoneSection() {
 
 /** Which sections have content in this build (spec, section 4). */
 export const sectionShows = {
+  // A page from a runner has none of these yet.
+  notifications: () => !atDoor,
+  approvals: () => !atDoor,
+  machines: () => !atDoor,
+  automations: () => !atDoor,
   shortcut: () => shell !== undefined,
   providers: () => readsMacRunner,
   phone: () => readsMacRunner,
