@@ -53,9 +53,6 @@ const FAILURE = {
   },
 } satisfies Record<string, Refusal>
 
-/** Where a run is. */
-export type Tracked = Exclude<RunState, "held">
-
 /**
  * Brings the row of a run up to date with its command and its thread.
  * `receipt` is what the core just answered: it keeps none of a command to a
@@ -65,7 +62,7 @@ export function trackRun(
   work: Work,
   run: string,
   receipt: Receipt | null = null,
-): Tracked {
+): RunState {
   const row = work.store.automationRuns.get(run)
   if (row === null || row.thread === null) return "ended"
   if (row.sends?.type === "reminder.post") return trackLine(work, row, receipt)
@@ -116,7 +113,7 @@ function trackSend(
   work: Work,
   row: AutomationRunRow,
   given: Receipt | null,
-): Tracked | null {
+): RunState | null {
   const { store, now } = work
   const { id, sends } = row
   if (sends === null) return null
@@ -192,7 +189,7 @@ function trackTurns(
   work: Work,
   row: AutomationRunRow,
   thread: string,
-): Tracked {
+): RunState {
   const { store, now } = work
   const { id, dueAt } = row
   // A delete of the thread takes its log too, so only the row says how long
@@ -274,7 +271,7 @@ function setAsk(
   { id, automationId, outcome, waitsSince, detail, toldAt }: AutomationRunRow,
   thread: string,
   { open, waitedMs }: RunAsks,
-): Tracked {
+): RunState {
   const { store, now, changed } = work
   if (open === null) {
     if (outcome === null) return "works"

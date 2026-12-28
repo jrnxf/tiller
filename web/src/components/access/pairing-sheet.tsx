@@ -13,14 +13,13 @@ import {
   deviceClientOf,
   pairingStateOf,
   type PairedBy,
-  type Pairing,
 } from "@jrnxf/tiller/chat/protocol"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { CircleCheckIcon, CopyIcon, TimerOffIcon } from "lucide-react"
 import * as React from "react"
 import { encode } from "uqr"
 
-import { CLIENT_LABEL, type PairingSource } from "@/api/access"
+import { CLIENT_LABEL, type Pairing, type PairingSource } from "@/api/access"
 import { ApiRequestError } from "@/api/client"
 import { Button } from "@/components/ui/button"
 import {
@@ -57,9 +56,7 @@ export function timeLeft(ms: number): string {
 
 /** The client after the name, so a name that draws blank still reads. */
 function pairedLabel(by: PairedBy): string {
-  const client =
-    by.client === "runner" ? "Runner" : CLIENT_LABEL[deviceClientOf(by.client)]
-  return `${by.name} · ${client}`
+  return `${by.name} · ${CLIENT_LABEL[deviceClientOf(by.client)]}`
 }
 
 /** The QR code of the link, drawn as one path. Dark on white, for a camera. */

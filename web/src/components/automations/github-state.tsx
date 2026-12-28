@@ -44,7 +44,7 @@ export function ChecksRow({
   shown: ShownFields
   runner: string
 }) {
-  const trouble = useClockValue((now) => troubleWords(shown, runner, now))
+  const trouble = troubleWords(shown, runner)
   const { main, sub } = checksOf(shown, runner, trouble)
   return (
     <ReceiptRow label="Checks" part="checks">

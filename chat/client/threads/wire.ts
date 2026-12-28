@@ -7,7 +7,7 @@
 import {
   ACCESS_REFUSAL,
   PROTOCOL_VERSION,
-  commandAnswerSchema,
+  receiptSchema,
   PROTOCOL_VERSION_HEADER,
   runnerReasonOf,
   searchHitSchema,
@@ -352,7 +352,7 @@ export async function sendRowCommand(
     },
   )
   if (!response.ok) throw await refusal(response)
-  const answer = commandAnswerSchema.safeParse(await response.json())
+  const answer = receiptSchema.safeParse(await response.json())
   if (!answer.success) {
     throw new SourceError(200, "receipt_invalid", "The source gave no receipt.")
   }

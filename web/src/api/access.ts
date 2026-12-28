@@ -2,8 +2,8 @@
 // devices show them (sign-in spec 5.10 and 5.11).
 import type {
   DeviceClient,
-  Pairing,
   PairingStatus,
+  RunnerPairing,
 } from "@jrnxf/tiller/chat/protocol"
 import type { QueryClient } from "@tanstack/react-query"
 
@@ -24,6 +24,12 @@ export function isPairingLink(link: string, code: string): boolean {
   return (
     url.pathname === "/pair" && url.search === "" && url.hash === `#${code}`
   )
+}
+
+/** A pairing with a link to show. */
+export type Pairing = Pick<RunnerPairing, "id" | "code" | "expiresAt"> & {
+  /** `<origin>/pair#<code>` */
+  link: string
 }
 
 /** Where the pairings of a sheet come from, and its words. */

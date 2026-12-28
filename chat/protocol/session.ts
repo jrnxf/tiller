@@ -186,7 +186,7 @@ export const ENTRY_MAX_BYTES = 65_536
 
 /**
  * The request header by which a reader of `GET /v1/threads/:thread/events`
- * asks a runner or a hub for the slash command list only when it changes,
+ * asks a runner for the slash command list only when it changes,
  * with the value `COMMANDS_ON_CHANGE`. A reader that does not send it gets
  * the list in each session frame (runner issue 55, protocol issue 18).
  */
@@ -415,12 +415,12 @@ export type QueuedDraft = {
  * `command` is the id of the command that sent the message (thread protocol
  * spec 5.2). A host run has none.
  *
- * `from` says who sent a message that is not the owner's words: another
- * thread or the watch of a pull request (tools for threads spec 5.8), or an
- * automation (automations spec 5.4). A message with `from` shows as a notice, never as a message of the owner.
- * One kind is the owner's words: `device`, a message that the owner sent
- * through the hub from one of their devices (hub copy spec 6.1.4). A screen
- * shows it as the owner's message, with the device ("From your phone").
+ * `from` says who sent a message that is not the owner's words: another thread
+ * or the watch of a pull request (tools for threads spec 5.8), or an automation
+ * (automations spec 5.4). A message with `from` shows as a notice, never as a
+ * message of the owner. One kind is the owner's words: `device`, a message that
+ * the owner sent through the door from one of their devices. A screen shows it
+ * as the owner's message, with the device ("From your phone").
  *
  * `session` and `options` are those of the command, so a retry and a restart
  * start the turn the same way.
@@ -455,14 +455,14 @@ export type WatchFrom = {
 }
 
 /**
- * A message of the owner that came through the hub from one of their
- * devices (hub copy spec 6.1.4). The hub writes it from the credential of
+ * A message of the owner that came through the door from one of their
+ * devices. The door writes it from the credential of
  * the command, so a client cannot claim another device. A command that
  * comes to the runner on its own socket has none: it came from the Mac.
  */
 export type DeviceFrom = {
   kind: "device"
-  /** The id of the credential of the device on the hub. */
+  /** The id of the credential of the device. */
   device: string
   /** The name of the device, such as "Safari on iPhone". */
   name: string
@@ -474,7 +474,7 @@ export type DeviceFrom = {
 }
 
 /**
- * A message that the service sent for a run of an automation (automations
+ * A message that the runner sent for a run of an automation (automations
  * spec 5.4). No person sent it, so it is not the owner's words.
  */
 export type AutomationFrom = {
@@ -502,7 +502,7 @@ export type OtherFrom = { kind: string }
 
 /**
  * Who sent a message that is not the owner's words. The one exception is
- * `DeviceFrom`: the owner's words, sent from a device through the hub.
+ * `DeviceFrom`: the owner's words, sent from a device through the door.
  */
 export type MessageFrom =
   | ThreadFrom
@@ -689,9 +689,9 @@ export type GitDraft = {
 export type SessionInfo = {
   state: SessionState
   /**
-   * Why the session failed or ended, or why a control is off now. A thread
-   * with a queued message, no turn and "Pause new runs" on gets
-   * `PAUSED_REASON` of the runner ("New runs are paused on the machine that runs the agents.").
+   * Why the session failed or ended, or why a control is off now. A thread with
+   * a queued message, no turn and "Pause new runs" on gets `PAUSED_REASON` of
+   * the runner ("New runs are paused on the machine that runs the agents.").
    */
   reason?: string
   can: Capabilities
@@ -716,9 +716,9 @@ export type SessionInfo = {
    */
   commands?: SlashCommand[]
   /**
-   * Set, with no `commands`, for a reader that asked for the list only when
-   * it changes (`COMMANDS_HEADER`, or `HUB_FEATURES` on the line of a
-   * runner): the list is the one of the last frame, so the reader keeps it.
+   * Set, with no `commands`, for a reader that asked for the list only when it
+   * changes (`COMMANDS_HEADER`): the list is the one of the last frame, so the
+   * reader keeps it.
    */
   commandsKept?: true
   /**

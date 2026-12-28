@@ -733,7 +733,7 @@ describe("the server on the Unix socket", () => {
         })
       ).status,
     ).toBe(403)
-    // The line of a reminder comes from the service only.
+    // The line of a reminder comes from the clock only.
     expect(
       (
         await h.post(`/v1/threads/${forged}/commands`, {

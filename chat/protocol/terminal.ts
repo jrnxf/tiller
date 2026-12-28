@@ -1,8 +1,7 @@
 // The terminals of a thread (runner spec 5.17, thread screens 5.16). A
 // terminal is a login shell of the owner in a PTY of the runner, in the
 // folder of the thread's place. Only the socket of the runner serves these
-// paths, under the version header: no hub frame names them, so no phone
-// and no hub reaches a shell.
+// paths, under the version header, so no phone reaches a shell.
 //
 //   GET    /v1/terminals/:thread      the list
 //   POST   /v1/terminals/:thread      a new terminal, with its size
@@ -38,7 +37,6 @@ export type TerminalSize = z.infer<typeof terminalSizeSchema>
 export const terminalInputSchema = z.looseObject({
   data: z.string().min(1).max(TERMINAL_INPUT_MAX),
 })
-export type TerminalInput = z.infer<typeof terminalInputSchema>
 
 /**
  * One terminal of a thread. `exit` is the exit code once the shell ended
@@ -54,11 +52,9 @@ export type TerminalRow = z.infer<typeof terminalRowSchema>
 export const terminalListSchema = z.looseObject({
   terminals: z.array(terminalRowSchema),
 })
-export type TerminalList = z.infer<typeof terminalListSchema>
 
 /** The answer of `POST /v1/terminals/:thread`. */
 export const terminalCreatedSchema = z.looseObject({ id: z.string() })
-export type TerminalCreated = z.infer<typeof terminalCreatedSchema>
 
 /**
  * A frame of `GET /v1/terminals/:thread/:id`. The SSE event name is its

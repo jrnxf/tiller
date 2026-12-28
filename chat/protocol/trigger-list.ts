@@ -1,6 +1,5 @@
 // The list of what a runner must read on GitHub (event triggers spec 5.13).
-// The clock of the runner makes it from the active automations, and the hub
-// from its own ones for the frame `triggers` (line.ts). It names
+// The clock of the runner makes it from the active automations. It names
 // repositories, events and branches, and nothing of an automation: no id, no
 // name and no prompt.
 import type { EventTrigger, GitHubEventName } from "./automation-events"

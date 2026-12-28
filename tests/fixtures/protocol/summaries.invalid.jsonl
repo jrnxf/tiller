@@ -1,4 +1,3 @@
 {"id":"0b9f5c1e-8c0e-4f43-9a51-3f1f1d6c2a10","runner":"mac-1","state":"running","needsYou":false,"place":{},"provider":"claude","model":"claude-opus-5-5","firstAt":1000,"lastAt":1090,"seq":12}
 {"id":"0b9f5c1e-8c0e-4f43-9a51-3f1f1d6c2a10","runner":"mac-1","state":"busy","needsYou":false,"place":{},"provider":"claude","model":"claude-opus-5-5","firstAt":1000,"lastAt":1090,"seq":12,"archived":false}
 {"id":"thread-1","runner":"mac-1","state":"idle","needsYou":false,"place":{},"provider":"claude","model":"claude-opus-5-5","firstAt":1000,"lastAt":1090,"seq":12,"archived":false}
-{"id":"0b9f5c1e-8c0e-4f43-9a51-3f1f1d6c2a10","runner":"mac-1","state":"idle","needsYou":false,"place":{},"provider":"claude","model":"claude-opus-5-5","firstAt":1000,"lastAt":1090,"seq":12,"archived":false,"mailboxWaiting":-1}

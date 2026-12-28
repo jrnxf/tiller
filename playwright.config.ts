@@ -11,10 +11,9 @@ import { availableParallelism, loadavg } from "node:os"
 const free = availableParallelism() - (loadavg()[0] ?? 0)
 const workers = Math.min(4, Math.max(1, Math.floor(free / 2)))
 
-// The tests run on real runners at their doors, with a scripted agent. No
-// Postgres starts. The global setup starts the runner of the tests that need
-// only a page, on a free port, and publishes its address in E2E_BASE_URL (see
-// e2e/support/runner.ts).
+// The tests run on real runners at their doors, with a scripted agent. The
+// global setup starts the runner of the tests that need only a page, on a free
+// port, and publishes its address in E2E_BASE_URL (see e2e/support/runner.ts).
 export default defineConfig({
   testDir: "./e2e",
   globalSetup: "./e2e/support/runner.ts",

@@ -165,7 +165,7 @@ export const phonePairing: PairingSource = {
     if (link === null || !isPairingLink(link, code)) {
       throw new Error("The runner gave no link for the pairing.")
     }
-    return { id, kind: "device", code, link, expiresAt }
+    return { id, code, link, expiresAt }
   },
   read: async (id, signal) =>
     pairingStatusSchema.parse(await ask("GET", pairingPath(id), { signal })),

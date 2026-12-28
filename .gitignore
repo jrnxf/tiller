@@ -4,7 +4,6 @@ build/
 web/dist/
 coverage/
 .env*
-!.env.example
 playwright-report/
 test-results/
 blob-report/

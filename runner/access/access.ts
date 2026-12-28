@@ -216,7 +216,7 @@ export function openAccess(options: {
         return wrong()
       }
       const device = crypto.randomUUID()
-      const credential = makeCredential("device")
+      const credential = makeCredential()
       const made = rows.usePairing(digest, {
         id: device,
         name,

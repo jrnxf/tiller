@@ -97,13 +97,10 @@ function move(
   }
   const put: Entry[] = []
   let copy: CopyLog = from
-  // A device reads a thread only from the machine that owns it, so the owner
-  // rule of a copy always holds here.
-  const line = { runner: thread, owner: thread }
   for (let after = start; ; after = lastSeq(copy)) {
     const batch = nextBatch(thread, source, after)
     if (batch === null) break
-    const step = followEntries(copy, batch, line)
+    const step = followEntries(copy, batch)
     if (step.kind === "refused" || step.copy === null) return null
     if (step.dropped) return replace ? null : "differs"
     if (step.added.length === 0 && after !== start) return null

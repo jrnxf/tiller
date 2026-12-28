@@ -13,6 +13,7 @@ import { outboxAt, sendLater } from "./outbox"
 import {
   makeProtocolClient,
   ProtocolError,
+  type CommandAnswer,
   type ProtocolClient,
 } from "./protocol-client"
 import { shellMachines } from "./shell-machines"
@@ -25,11 +26,7 @@ import {
 } from "./thread-sources"
 
 import type { ListThread } from "@jrnxf/tiller/chat/client"
-import type {
-  Command,
-  CommandAnswer,
-  ThreadSummary,
-} from "@jrnxf/tiller/chat/protocol"
+import type { Command, ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 
 import type { RunnerFolder } from "./workspace-view"
 
