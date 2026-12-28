@@ -52,10 +52,20 @@ export type DoorRunner = {
   /**
    * Stops the runner and starts it again on the same data and port. An open
    * stream of the page ends in the middle, and Bun prints an ECONNRESET of
-   * the front for it. `away` runs while no runner is there.
+   * the front for it. `away` runs while no runner is there. With `crash` the
+   * runner gets a SIGKILL in place of a stop.
    */
-  restart(away?: () => Promise<void>): Promise<void>
-  stop(): Promise<void>
+  restart(
+    away?: () => Promise<void>,
+    options?: { crash: boolean },
+  ): Promise<void>
+  /**
+   * Closes the front while `work` runs, so the page gets no connection at all.
+   * It opens again on the same port.
+   */
+  offline(work: () => Promise<void>): Promise<void>
+  /** `last` runs after the runner stopped, while its folder is still there. */
+  stop(last?: () => void): Promise<void>
   /** Holds `data/` and `logs/` of the runner. The stop removes it. */
   folder: string
 }
@@ -101,14 +111,18 @@ export async function makeCertificate(folder: string) {
   return { cert: Bun.file(cert), key: Bun.file(key) }
 }
 
-/** The HTTPS front of the door. `to` gives the port of the door. */
+/**
+ * The HTTPS front of the door. `to` gives the port of the door. `port` is the
+ * port of the front: 0 takes a free one.
+ */
 function startFront(
   tls: { cert: Bun.BunFile; key: Bun.BunFile },
   to: () => number,
+  port = 0,
 ) {
   return Bun.serve({
     hostname: "127.0.0.1",
-    port: 0,
+    port,
     tls,
     http2: true,
     // A stream of a thread can be quiet for a long time.
@@ -272,21 +286,22 @@ export async function startDoorRunner(
   }
   try {
     const port = await freePort()
-    const front = startFront(await makeCertificate(folder), () => port)
+    const certificate = await makeCertificate(folder)
+    let front = startFront(certificate, () => port)
     cleanups.push(() => front.stop(true))
     const origin = `https://localhost:${front.port}`
 
     const released = join(folder, "released")
     await writeSetup(folder, script, released)
     let child = startRunner(folder, below)
-    const stopRunner = async () => {
+    const stopRunner = async (word = "stop") => {
       if (child.exitCode === null) {
-        child.stdin.write("stop\n")
+        child.stdin.write(`${word}\n`)
         await child.stdin.end()
       }
       return child.exited
     }
-    cleanups.push(stopRunner)
+    cleanups.push(() => stopRunner())
     await serves(child)
     const socket = join(folder, "data", SOCKET_FILE)
     const send = async (method: string, path: string, body?: unknown) => {
@@ -348,9 +363,11 @@ export async function startDoorRunner(
         readLog(await send("GET", `/v1/threads/${thread}/events`)),
       release: () => writeFile(released, ""),
       folder,
-      restart: async (away) => {
-        const code = await stopRunner()
-        if (code !== 0) throw new Error(`The runner stopped with ${code}.`)
+      restart: async (away, { crash } = { crash: false }) => {
+        const code = await stopRunner(crash ? "kill" : "stop")
+        // 128 and the number of SIGKILL.
+        if (code !== (crash ? 137 : 0))
+          throw new Error(`The runner stopped with ${code}.`)
         await away?.()
         child = startRunner(folder, below)
         await serves(child)
@@ -359,7 +376,25 @@ export async function startDoorRunner(
         }
         if (state !== "on") throw new Error(`The door is ${state}.`)
       },
-      stop,
+      offline: async (work) => {
+        const at = front.port
+        await front.stop(true)
+        try {
+          await work()
+        } finally {
+          front = startFront(certificate, () => port, at)
+        }
+      },
+      stop: async (last) => {
+        try {
+          if (last !== undefined) {
+            await stopRunner()
+            last()
+          }
+        } finally {
+          await stop()
+        }
+      },
     }
   } catch (error) {
     await stop()
