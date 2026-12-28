@@ -271,6 +271,8 @@ export function ThreadComposer({
   const kept = useOutbox(machineKey)
   const away = isAway(useRunnerView(), machineKey)
   const machine = useOwnMachine().inline
+  // Nothing on this device keeps a message for it, so Send waits for it.
+  const off = away && outbox === null
   const withKept =
     outbox === null
       ? outgoing
@@ -496,7 +498,8 @@ export function ThreadComposer({
   }
 
   function submit(how: SendHow) {
-    if (empty || uploading || filingNow.current !== null || controls.off) return
+    if (empty || uploading || filingNow.current !== null) return
+    if (controls.off || off) return
     if (putAgainFirst(how, submit)) return
     const draft = draftOf({ text, attachments: refs, notes })
     // The entry limit, before the send: the runner refuses the same drafts.
@@ -524,7 +527,7 @@ export function ThreadComposer({
    * edit in that time keeps the draft in the field.
    */
   async function sendAsFile(how: SendHow) {
-    if (filingNow.current !== null || controls.off) return
+    if (filingNow.current !== null || controls.off || off) return
     if (uploading) {
       setError("Wait for the files to upload.")
       return
@@ -795,7 +798,7 @@ export function ThreadComposer({
           send={{
             // The upload of "Send as a file" shows on Send.
             pending: filing,
-            ready: primary !== null && !uploading,
+            ready: primary !== null && !uploading && !off,
             ...(primary === null ? {} : { label: primary.label }),
           }}
           {...(controls.stop && turn !== null
@@ -864,6 +867,8 @@ export function ThreadComposer({
               {sendNow && (
                 <InputGroupButton
                   size="pick"
+                  aria-disabled={off}
+                  className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
                   onClick={() => submit("interrupt")}
                 >
                   Send now
@@ -907,6 +912,16 @@ export function ThreadComposer({
           }
           note={
             <>
+              {/* In the padding under the box, so nothing moves. */}
+              {off && (
+                <p
+                  role="status"
+                  data-slot="composer-away"
+                  className="absolute inset-x-0 top-full truncate px-3 text-xs leading-4.5 text-muted-foreground"
+                >
+                  {machine} does not answer.
+                </p>
+              )}
               {waits !== null && (
                 <p
                   data-slot="composer-pending"

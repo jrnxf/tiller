@@ -2,7 +2,9 @@
 // shell reads its runner through the bridge. A dev or test build serves the
 // fake source in the page as the runner (`./thread-sources.ts` picks, for
 // the list too). A page from the door of a runner reads that runner at its
-// own origin. Another production build in the browser has no source. Each machine that the owner added has a client of its own.
+// own origin. Another production build in the browser has no source. Each
+// machine that the owner added has a client of its own.
+import { NoAnswer } from "@jrnxf/tiller/chat/client"
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
 
 import { atDoor, shell } from "../lib/shell"
@@ -37,6 +39,34 @@ const NOW_MS = 15_000
 const AWAY_MS = 3000
 
 /**
+ * Sends a command once. A message or a new thread that got no answer can be on
+ * the machine: the bridge gives the same 503 for a connection that dropped
+ * before the send and after it. `NoAnswer` then tells the sender to keep the
+ * id, because the runner takes each id once.
+ */
+export async function sendOnce(
+  client: Pick<ProtocolClient, "command">,
+  command: Command,
+): Promise<CommandAnswer> {
+  try {
+    return await client.command(command)
+  } catch (error) {
+    if (command.type !== "message.send" && command.type !== "thread.create") {
+      throw error
+    }
+    // The machine said no. A 499 is a request that ended with no answer.
+    if (
+      error instanceof ProtocolError &&
+      error.status < 500 &&
+      error.status !== 499
+    ) {
+      throw error
+    }
+    throw new NoAnswer()
+  }
+}
+
+/**
  * Sends a command that is true only now: a Stop, an answer to a card, a pick,
  * a git step. Hours late, it would act on something else. So it never waits,
  * and the owner hears at once that the machine does not answer.
@@ -53,11 +83,12 @@ async function sendNow(
   // The end of the time ends the request too, so it does not land later.
   const signal = AbortSignal.timeout(ms)
   try {
-    return await makeProtocolClient((request) =>
+    const client = makeProtocolClient((request) =>
       send(new Request(request, { signal })),
-    ).command(command)
+    )
+    return await sendOnce(client, command)
   } catch (error) {
-    if (error instanceof ProtocolError) throw error
+    if (error instanceof ProtocolError || error instanceof NoAnswer) throw error
     const name = source?.info?.name ?? "The machine"
     throw new Error(`${name} did not answer. Try again when it is back.`, {
       cause: error,
@@ -94,7 +125,10 @@ function doorClient(
 let loading: Promise<ProtocolClient | null> | null = null
 
 async function load(): Promise<ProtocolClient | null> {
-  if (shell) return makeProtocolClient(toBridge)
+  if (shell) {
+    const client = makeProtocolClient(toBridge)
+    return { ...client, command: (command) => sendOnce(client, command) }
+  }
   if (atDoor) return doorClient(HOME, toDoor)
   // Vite makes this false in a production build, so the import and the fake
   // source leave the bundle (the package check proves it).
@@ -280,8 +314,11 @@ export async function machineSource(key: string): Promise<ThreadSource | null> {
   return client === null ? null : { machine: key, client }
 }
 
-/** A machine that is on says in this time whether it holds a thread. */
-const HOLDS_MS = 10_000
+/**
+ * A machine that is on says in this time whether it holds a thread. A silent
+ * one holds the page back for no longer, as on the new thread page.
+ */
+const HOLDS_MS = 1000
 
 async function otherHolds(
   client: ProtocolClient,

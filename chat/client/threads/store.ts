@@ -293,6 +293,17 @@ function nextWakeAt(
   return ends.length === 0 ? null : Math.min(...ends)
 }
 
+/** The rows of a source. An added machine speaks only for its own. */
+function rowsOf(
+  { key, runner }: SourceConfig,
+  held: ReadonlyMap<string, ReadonlyMap<string, ThreadRow>>,
+): ThreadRow[] {
+  const rows = [...(held.get(key)?.values() ?? [])]
+  return runner === undefined
+    ? rows
+    : rows.filter((row) => row.runner === runner)
+}
+
 export function createThreadList(options: ThreadListOptions): ThreadList {
   const fetch: Fetch =
     options.fetch ?? ((input, init) => globalThis.fetch(input, init))
@@ -371,7 +382,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     const joined = joinLists(
       sources.map((state) => ({
         source: state.config.key,
-        summaries: lists.get(state.config.key)?.values() ?? [],
+        summaries: rowsOf(state.config, lists),
       })),
       ownRunner,
     )
@@ -381,7 +392,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       joinLists(
         configs.map((config) => ({
           source: config.key,
-          summaries: archivedLists.get(config.key)?.values() ?? [],
+          summaries: rowsOf(config, archivedLists),
         })),
         ownRunner,
       ),
@@ -408,12 +419,18 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         (archivedSettled.size > 0 &&
           sources.every(
             (state) =>
+              state.config.runner !== undefined ||
               archivedSettled.has(state.config.key) ||
               state.connection === "retrying" ||
               state.connection === "refused",
           )) ||
         configs.length === 0,
-      loaded: threads.length > 0 || sources.every(isSettled),
+      // An added machine can take long to connect, so it holds no skeleton.
+      loaded:
+        threads.length > 0 ||
+        sources.every(
+          (state) => state.config.runner !== undefined || isSettled(state),
+        ),
       now: at,
     }
   }
@@ -818,10 +835,31 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         automationVersion: version,
         automationChanges: (states.get(key)?.automationChanges ?? 0) + 1,
       })
+    /** The info. Another machine that answers for this one is refused. */
+    const infoOf = async (until: AbortSignal) => {
+      const info = await readInfo(fetch, base, until)
+      if (config.runner !== undefined && info.id !== config.runner) {
+        throw new SourceError(
+          410,
+          "machine_replaced",
+          "Another machine answers for this one.",
+        )
+      }
+      return info
+    }
+    const refuse = (error: SourceError) => {
+      setState(key, {
+        connection: "refused",
+        problem: error.message,
+        update: error.isVersion ? updateOfCode(error.code) : null,
+        signinRequired: error.isSigninRequired,
+      })
+      changed()
+    }
     /** Reads the info again while the stream goes on. */
     const refreshInfo = () => {
       const ask = (infoAsked += 1)
-      void readInfo(fetch, base, signal).then(
+      void infoOf(signal).then(
         (info) => {
           if (signal.aborted || ask !== infoAsked) return
           const problem = versionProblem(info)
@@ -838,13 +876,19 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
           }
           changed()
         },
-        () => undefined,
+        (error: unknown) => {
+          if (signal.aborted || ask !== infoAsked) return
+          if (!(error instanceof SourceError)) return
+          if (error.code !== "machine_replaced") return
+          refused = true
+          refuse(error)
+        },
       )
     }
     while (!signal.aborted) {
       try {
         if (stream.cursor === null) {
-          const info = await readInfo(fetch, base, within(INFO_MS, signal))
+          const info = await infoOf(within(INFO_MS, signal))
           // A source that left the list writes nothing more.
           if (signal.aborted) return
           const answer = { answered: true, reason: null, downSince: null }
@@ -930,13 +974,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       } catch (error) {
         if (signal.aborted) return
         if (error instanceof SourceError && isFinal(error)) {
-          setState(key, {
-            connection: "refused",
-            problem: error.message,
-            update: error.isVersion ? updateOfCode(error.code) : null,
-            signinRequired: error.isSigninRequired,
-          })
-          changed()
+          refuse(error)
           return
         }
         setState(key, { problem: messageOf(error) })
@@ -1300,6 +1338,7 @@ function childOf(parent: AbortSignal): AbortController {
 function sameConfig(a: SourceConfig, b: SourceConfig): boolean {
   return (
     a.baseUrl === b.baseUrl &&
+    a.runner === b.runner &&
     a.seenPath === b.seenPath &&
     a.tailCap === b.tailCap
   )

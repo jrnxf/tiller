@@ -944,6 +944,17 @@ function NewThreadPage({
           Icon: WifiOffIcon,
         }
       : null
+  // Only the machine itself trusts a folder, so "No project" is all it offers.
+  const folderLine: MacLine | null =
+    isOther(machine) && !missing && !away && rows && listed.length === 0
+      ? {
+          slot: "new-thread-no-folder",
+          text: "It has no trusted folder yet.",
+          Icon: ShieldAlertIcon,
+        }
+      : null
+  const phoneLine = macLine ?? folderLine
+  const remoteLine = macLine ?? awayLine ?? folderLine
   const [sending, setSending] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   // A refusal for a git shell setting with no approval (runner spec 5.11):
@@ -1305,7 +1316,7 @@ function NewThreadPage({
   // the row, so the chips do not jump.
   const firstLine =
     first === undefined
-      ? null
+      ? (folderLine?.text ?? null)
       : (macLineOf(
           first,
           trusted,
@@ -1408,7 +1419,13 @@ function NewThreadPage({
   const folder = item === null || item.none === true ? null : item.folder
   const providerKey = provider?.id
   const { data: commands } = useQuery({
-    queryKey: ["protocol", "folder-commands", providerKey ?? null, folder],
+    queryKey: [
+      "protocol",
+      "folder-commands",
+      machine,
+      providerKey ?? null,
+      folder,
+    ],
     queryFn: ({ signal }) =>
       providerKey === undefined
         ? []
@@ -1551,7 +1568,7 @@ function NewThreadPage({
                   </Radio.Root>
                 ))}
               </RadioGroup>
-              {macLine !== null && <MacRow line={macLine} />}
+              {phoneLine !== null && <MacRow line={phoneLine} />}
             </>
           )}
         </div>
@@ -1674,9 +1691,7 @@ function NewThreadPage({
                   onPick={() => undefined}
                 />
               )}
-              {remote && (macLine ?? awayLine) !== null && (
-                <MacNote line={macLine ?? awayLine} />
-              )}
+              {remote && <MacNote line={remoteLine} />}
               <KeyHints files={!remote} />
             </div>
             <NewThreadStarters item={item} />
