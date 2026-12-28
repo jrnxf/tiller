@@ -599,6 +599,19 @@ CREATE TABLE IF NOT EXISTS push_retries (
 ) STRICT;
 `
 
+// Version 24: the keys of the writes of automations that a device sent (no
+// server spec 5.5), so a repeat of a lost answer has no second effect. To go
+// back to version 23: `DROP TABLE automation_receipts; PRAGMA user_version =
+// 23;`. A store from an earlier build of the branch of this step can miss a
+// step of main: delete that store.
+const VERSION_24 = `
+CREATE TABLE IF NOT EXISTS automation_receipts (
+  key TEXT PRIMARY KEY NOT NULL,
+  automation TEXT NOT NULL,
+  at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+`
+
 /**
  * The `repositories` table as version 14 made it. A step writes the columns
  * of its own version: Drizzle names each column of a table in an insert, and
@@ -688,6 +701,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_21],
   [VERSION_22],
   [VERSION_23],
+  [VERSION_24],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

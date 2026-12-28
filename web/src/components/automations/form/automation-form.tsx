@@ -1,7 +1,7 @@
 // The form of an automation, "Say it, then check it" (automations spec 5.15):
 // the sentence, what tiller understood, then each field in the groups of a
 // settings page. The route gives it loaded data.
-import { placeOf, providerLabelOf } from "@jrnxf/tiller/chat/client"
+import { CannotWait, placeOf, providerLabelOf } from "@jrnxf/tiller/chat/client"
 import {
   readsSentences,
   withEventRepository,
@@ -432,7 +432,7 @@ export function AutomationForm({
   }
 
   /** Saves what the summary shows. It rejects with words for the owner. */
-  const save = async (): Promise<Automation> => {
+  const save = async (): Promise<Automation | null> => {
     // Enter in the sentence comes here too, with the Save button off.
     if (live?.deletedAt != null) throw new Error("Restore it to change it.")
     setTried(true)
@@ -460,7 +460,7 @@ export function AutomationForm({
       done.current = true
       keepForm(id, null)
       // The owner can be on another page when the answer comes.
-      if (mounted.current) leave(saved.id)
+      if (mounted.current) leave(saved?.id ?? id)
       return saved
     } catch (error) {
       const cause = error instanceof Error ? error.cause : null
@@ -469,7 +469,7 @@ export function AutomationForm({
         refusal !== null && refusal.status >= 400 && refusal.status < 500
       const field = sent ? fieldOfRefusal(refusal.code) : null
       const text =
-        sent || edit
+        sent || edit || cause instanceof CannotWait
           ? wordsOf(error)
           : "The machine did not answer. The automation can be there already, so look at the list before you try again."
       setRefused({ field, text })
@@ -480,9 +480,14 @@ export function AutomationForm({
     }
   }
 
-  /** To the automation after a save, with no way back into the form. */
-  const leave = (saved: string) => {
+  /**
+   * To the automation after a save, with no way back into the form. Null: a
+   * new one that waits for the machine. The list shows it.
+   */
+  const leave = (saved: string | null) => {
     if (edit && canGoBack) router.history.back()
+    else if (saved === null)
+      void navigate({ to: "/automations", replace: true })
     else {
       void navigate({
         to: "/automations/$id",
@@ -529,8 +534,9 @@ export function AutomationForm({
     if (id === null || busy !== null) return
     setBusy("delete")
     setRefused(null)
+    let deleted: boolean
     try {
-      await acts.act(id, "delete")
+      deleted = await acts.act(id, "delete")
     } catch (error) {
       setRefused({ field: null, text: wordsOf(error) })
       setBusy(null)
@@ -539,6 +545,8 @@ export function AutomationForm({
     done.current = true
     keepForm(id, null)
     void navigate({ to: "/automations", replace: true })
+    // The list shows a delete that waits.
+    if (!deleted) return
     toast.add({
       id: `automation-deleted-${id}`,
       title: `Deleted “${base.name}”`,

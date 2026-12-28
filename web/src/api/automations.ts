@@ -3,9 +3,16 @@
 // machine of each call.
 //
 // Each machine gives its own list and its own settings, and a screen joins
-// them. So a machine that is off takes nothing from the others. The read of
-// one list is also the place where a saved copy of it goes later, and the write
-// to one machine is the place for a change that waits.
+// them. So a machine that is off takes nothing from the others. At the door of
+// a machine, the reads start from the saved copy of this device
+// (`./saved-automations`), and a change goes through the outbox (`./outbox`),
+// so it waits there while the machine is off.
+import {
+  CannotWait,
+  NoAnswer,
+  shortAge,
+  type QueuedChange,
+} from "@jrnxf/tiller/chat/client"
 import {
   automationListSchema,
   automationRunPageSchema,
@@ -34,9 +41,11 @@ import {
   useAutomationMachines,
   type AutomationMachine,
 } from "./automation-machines"
-import { ApiRequestError } from "./client"
+import { ApiRequestError, type ApiRequestErrorCode } from "./client"
 import { keys } from "./keys"
+import { doorRunner, outbox } from "./outbox"
 import { refresh } from "./refresh"
+import { savedAutomations } from "./saved-automations"
 import { useThreadListValue } from "@/app/thread-list"
 
 /** The words for a machine that gives no answer. */
@@ -48,6 +57,9 @@ export const NO_ANSWER = "The machine did not answer. Try again."
  * down.
  */
 export function actProblem(error: unknown): string {
+  if (error instanceof CannotWait || error instanceof NoAnswer) {
+    return error.message
+  }
   return error instanceof ApiRequestError &&
     (error.code === "not_connected" ||
       (error.status >= 400 && error.status < 500))
@@ -73,6 +85,14 @@ export async function readAutomations(
   return automations
 }
 
+/** What the device kept of a machine, or null for another machine. */
+function savedOf(machine: string) {
+  const saved = savedAutomations()
+  if (saved === null || machine !== automationMachines.keys()[0]) return null
+  automationMachines.learn(machine, saved.automations)
+  return saved
+}
+
 /** The list of one machine. `after`: see `keys.automationList`. */
 export const automationsQuery = (
   machine: string,
@@ -81,6 +101,10 @@ export const automationsQuery = (
   queryOptions({
     queryKey: keys.automationList(machine, after),
     queryFn: ({ signal }) => readAutomations(machine, signal),
+    // A card asks for a list that is newer than its entry.
+    initialData: () =>
+      after === null ? savedOf(machine)?.automations.slice() : undefined,
+    initialDataUpdatedAt: () => savedOf(machine)?.at,
     // The card falls back to its entry, so it says soon that nothing answers.
     retry: 1,
     retryDelay: 500,
@@ -96,19 +120,36 @@ export type MachineAutomations = {
   machine: AutomationMachine
   /** Undefined until its first answer. A machine that is off keeps them. */
   automations: readonly Automation[] | undefined
-  /** It did not answer the last read, so no act on one of them works. */
+  /**
+   * It did not answer the last read. An act on one of them works only when a
+   * change can wait for it (`machine.keeps`).
+   */
   away: boolean
+  /** When the list was last in step with the machine. */
+  inStepAt: number
 }
 
 /** It gives no list, or not the list of now. */
 export const isSilent = ({ automations, away }: MachineAutomations) =>
   away || automations === undefined
 
+/** "This is the copy on this device, last in step 2h ago." */
+export function copyWords(inStepAt: number, now: number): string {
+  const ms = now - inStepAt
+  const age = ms < 60_000 ? "less than 1m" : shortAge(ms)
+  return `This is the copy on this device, last in step ${age} ago.`
+}
+
 /** One line for each machine that gives no list now. */
-export const awayWords = ({ machine, automations }: MachineAutomations) =>
+export const awayWords = (
+  { machine, automations, inStepAt }: MachineAutomations,
+  now: number,
+) =>
   automations === undefined
     ? `${machine.name} does not answer, so its automations do not show. The page tries again.`
-    : `${machine.name} does not answer, so its buttons do not work. The page tries again.`
+    : machine.keeps
+      ? `${machine.name} does not answer. ${copyWords(inStepAt, now)} A change waits for it.`
+      : `${machine.name} does not answer, so its buttons do not work. The page tries again.`
 
 /** The words of an app that follows no machine. */
 export const NO_MACHINE =
@@ -132,8 +173,18 @@ export function useAutomations(): JoinedAutomations {
         const result = results[index]
         if (result === undefined) return []
         // `isError` falls back while the next try runs. This one stays.
-        const away = result.errorUpdatedAt > result.dataUpdatedAt
-        return [{ machine, automations: result.data, away }]
+        // The list stream of the door knows it before a read of the copy ends.
+        const away =
+          result.errorUpdatedAt > result.dataUpdatedAt ||
+          (machine.keeps && machine.lost)
+        return [
+          {
+            machine,
+            automations: result.data,
+            away,
+            inStepAt: inStepAt(machine.key, result.dataUpdatedAt),
+          },
+        ]
       })
       return {
         parts,
@@ -150,6 +201,10 @@ export function useAutomations(): JoinedAutomations {
     combine,
   })
 }
+
+/** The copy is in step after the read too, while no change came. */
+export const inStepAt = (machine: string, readAt: number): number =>
+  Math.max(readAt, savedOf(machine)?.at ?? 0)
 
 /** The part of the machine that holds an automation, or null. */
 export const partOf = (
@@ -170,8 +225,11 @@ type SourceChanges = {
  * Reads the automations again after each change that a machine tells of, and
  * when a machine goes or comes back. One call for the app, at its root. The
  * first `live` of a stream is no change when each read is as new as it is.
+ * `keep` takes each sign that the machine answers, or that it changed one.
  */
-export function useAutomationChanges(): void {
+export function useAutomationChanges(
+  keep: (client: QueryClient, key: string, holds: boolean) => void,
+): void {
   const client = useQueryClient()
   const facts = useThreadListValue(({ sources }) =>
     JSON.stringify(
@@ -202,14 +260,17 @@ export function useAutomationChanges(): void {
       const before = seen.current.get(now.key)
       seen.current.set(now.key, now)
       // A read after a lost connection finds out whether the machine is off.
-      if (now.lost !== (before?.lost ?? false)) again()
-      else if (now.changes !== (before?.changes ?? 0)) {
+      if (now.lost !== (before?.lost ?? false)) {
+        again()
+        if (!now.lost) keep(client, now.key, false)
+      } else if (now.changes !== (before?.changes ?? 0)) {
         void automationMachines.hold(now.key, now.version).then((holds) => {
           if (!holds) again()
+          keep(client, now.key, holds)
         })
       }
     }
-  }, [client, facts])
+  }, [client, facts, keep])
 }
 
 export const automationSettingsQuery = (machine: string) =>
@@ -221,6 +282,8 @@ export const automationSettingsQuery = (machine: string) =>
           .at(machine)
           .get(`${AUTOMATIONS_PATH}/settings`, signal),
       ),
+    initialData: () => savedOf(machine)?.settings ?? undefined,
+    initialDataUpdatedAt: () => savedOf(machine)?.at,
     refetchInterval: ({ state }) =>
       state.status === "error" ? AWAY_POLL_MS : false,
   })
@@ -238,6 +301,13 @@ function heldBy(key: string, answer: unknown): Automation {
   return automation
 }
 
+/** One automation as the device kept it. */
+function savedOne(id: string): Automation | undefined {
+  const [own] = automationMachines.keys()
+  if (own === undefined) return undefined
+  return savedOf(own)?.automations.find((one) => one.id === id)
+}
+
 /** One automation. Also a deleted one, while a restore can take it back. */
 export const automationQuery = (id: string) =>
   queryOptions({
@@ -246,6 +316,8 @@ export const automationQuery = (id: string) =>
       const { key, client } = await homeOf(id, signal)
       return heldBy(key, await client.get(automationPath(id), signal))
     },
+    initialData: () => savedOne(id),
+    initialDataUpdatedAt: () => savedAutomations()?.at,
     refetchInterval: ({ state }) =>
       state.status === "error"
         ? AWAY_POLL_MS
@@ -274,15 +346,53 @@ export const automationRunsQuery = (id: string) =>
   })
 
 /**
+ * Makes one change on a machine. Null: the change waits on this device, and
+ * goes when the machine answers. Only the machine of a door has an outbox.
+ */
+async function write(
+  key: string,
+  change: QueuedChange,
+): Promise<Automation | null> {
+  if (outbox === null || key !== automationMachines.keys()[0]) {
+    const client = automationMachines.at(key)
+    const { method, path, body } = change
+    return heldBy(
+      key,
+      method === "POST"
+        ? await client.post(path, body)
+        : method === "PATCH"
+          ? await client.patch(path, body)
+          : await client.delete(path),
+    )
+  }
+  const sent = await outbox.send({ kind: "change", change }, doorRunner())
+  switch (sent.state) {
+    case "accepted":
+      return heldBy(key, sent.answer)
+    case "waiting":
+      return null
+    case "refused": {
+      const { code, message } = sent.reason
+      // As `toError`: the code of a runner is one that the app knows.
+      throw new ApiRequestError(
+        code as ApiRequestErrorCode,
+        message,
+        code === "not_found" ? 404 : 400,
+      )
+    }
+  }
+}
+
+/**
  * Makes an automation on the machine of its folder or its thread, which the
  * body names. A reminder with a push alone names none, so `runner` says which
  * machine keeps it. A machine with no connection refuses, and no other one
- * takes it.
+ * takes it. Null: it waits (`write`).
  */
 export async function makeAutomation(
   body: AutomationCreate,
   runner: string | null,
-): Promise<Automation> {
+): Promise<Automation | null> {
   const of =
     (body.kind === "reminder" ? body.line?.runner : undefined) ??
     body.runner ??
@@ -295,10 +405,13 @@ export async function makeAutomation(
     )
   }
   const key = await automationMachines.ofRunner(of)
-  return heldBy(
-    key,
-    await automationMachines.at(key).post(AUTOMATIONS_PATH, body),
-  )
+  return write(key, {
+    automation: null,
+    method: "POST",
+    path: AUTOMATIONS_PATH,
+    body,
+    does: "create",
+  })
 }
 
 export type AutomationAct =
@@ -312,30 +425,39 @@ export type AutomationAct =
 
 /**
  * Does one act of the owner, and gives the automation after it. "run" answers
- * before the run starts, so its history row comes later.
+ * before the run starts, so its history row comes later. It never waits: a run
+ * that starts hours late can do harm. Null: another act waits (`write`).
  */
 export async function actOnAutomation(
   id: string,
   act: AutomationAct,
-): Promise<Automation> {
+): Promise<Automation | null> {
   const { key, client } = await homeOf(id)
   const path = automationPath(id)
-  return heldBy(
-    key,
-    act === "delete"
-      ? await client.delete(path)
+  if (act === "run") return heldBy(key, await client.post(`${path}/run`))
+  return write(key, {
+    automation: id,
+    does: act,
+    ...(act === "delete"
+      ? { method: "DELETE", path }
       : act === "clear-note"
-        ? await client.delete(`${path}/note`)
-        : await client.post(`${path}/${act}`),
-  )
+        ? { method: "DELETE", path: `${path}/note` }
+        : { method: "POST", path: `${path}/${act}` }),
+  })
 }
 
 export async function changeAutomation(
   id: string,
   patch: AutomationPatch,
-): Promise<Automation> {
-  const { key, client } = await homeOf(id)
-  return heldBy(key, await client.patch(automationPath(id), patch))
+): Promise<Automation | null> {
+  const { key } = await homeOf(id)
+  return write(key, {
+    automation: id,
+    method: "PATCH",
+    path: automationPath(id),
+    body: patch,
+    does: "change",
+  })
 }
 
 /**

@@ -620,6 +620,14 @@ export const automationSettings = sqliteTable("automation_settings", {
     .notNull(),
 })
 
+/** The writes of a device that a repeat must not do again, by their key. */
+export const automationReceipts = sqliteTable("automation_receipts", {
+  key: text("key").primaryKey(),
+  /** The automation that the write made or changed. */
+  automation: text("automation").notNull(),
+  at: time("at").notNull(),
+})
+
 /** The last tick of the clock of the automations. One row. */
 export const automationClock = sqliteTable("automation_clock", {
   id: integer("id").primaryKey(),

@@ -34,6 +34,8 @@ export type RunnerOption = {
    * the app is not connected to it.
    */
   state: "online" | "silent" | "offline" | "removed"
+  /** A save works: the machine answers, or the save waits for it. */
+  takes: boolean
 }
 
 export function runnerOptions({
@@ -42,6 +44,7 @@ export function runnerOptions({
   current,
   nameOf,
   isSilent = () => false,
+  keeps = () => false,
 }: {
   runners: readonly RunnerFact[]
   /** The runner of the page, or null while it is not known. */
@@ -51,19 +54,25 @@ export function runnerOptions({
   nameOf: (id: string) => string
   /** The settings of a runner did not come yet. */
   isSilent?: (id: string) => boolean
+  /** A change for a runner waits on this device while it is offline. */
+  keeps?: (id: string) => boolean
 }): RunnerOption[] {
   const live = runners.filter(({ removed }) => !removed)
   const options = live
-    .map((runner): RunnerOption => ({
-      id: runner.id,
-      name: nameOf(runner.id),
-      own: runner.id === own,
-      state: !runner.open
+    .map((runner): RunnerOption => {
+      const state = !runner.open
         ? "offline"
         : isSilent(runner.id)
           ? "silent"
-          : "online",
-    }))
+          : "online"
+      return {
+        id: runner.id,
+        name: nameOf(runner.id),
+        own: runner.id === own,
+        state,
+        takes: state === "online" || (state === "offline" && keeps(runner.id)),
+      }
+    })
     .toSorted(
       (a, b) =>
         Number(b.own) - Number(a.own) ||
@@ -76,6 +85,7 @@ export function runnerOptions({
       name: nameOf(current),
       own: current === own,
       state: "removed",
+      takes: false,
     })
   }
   return options

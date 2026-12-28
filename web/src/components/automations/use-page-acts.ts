@@ -71,7 +71,9 @@ export function usePageActs(
       })
     write(id, what)
       .then(
-        () => {
+        (done) => {
+          // The row says what waits. Nothing is deleted yet.
+          if (!done) return
           if (what === "run") {
             toast.add({
               title:

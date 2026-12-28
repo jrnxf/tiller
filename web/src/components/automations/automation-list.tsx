@@ -18,6 +18,12 @@ import { KindTile } from "./kind-tile"
 import { LABEL, LIST, ROW } from "./page-layout"
 import { triggerIcon } from "./trigger-icon"
 import {
+  useHeldAutomations,
+  useWaitingChanges,
+  WaitingAutomations,
+  WaitingChanges,
+} from "./waiting-changes"
+import {
   activeCount,
   automationRows,
   runLabel,
@@ -84,6 +90,11 @@ export function AutomationList({
     [parts],
   )
   const away = parts.filter(isSilent)
+  const keeper = parts.find(({ machine }) => machine.keeps)
+  const held = useHeldAutomations()
+  const newWaits = useWaitingChanges().some(
+    ({ change }) => change.automation === null,
+  )
   const rows = React.useMemo(
     () => automationRows(automations, now),
     [automations, now],
@@ -106,17 +117,26 @@ export function AutomationList({
       {away.length > 0 && (
         <div role="status" className="mt-1 text-xs leading-4.5 text-attn">
           {away.map((part) => (
-            <p key={part.machine.key}>{awayWords(part)}</p>
+            <p key={part.machine.key}>{awayWords(part, now)}</p>
           ))}
         </div>
       )}
+      {keeper !== undefined && (
+        <WaitingAutomations
+          machine={keeper.machine.name}
+          away={keeper.away}
+          className={LIST}
+        />
+      )}
       {rows.length === 0 ? (
-        <p className="mt-1.5 rounded-xl border border-dashed border-border-strong px-4 py-3.5 text-ui leading-5 text-pretty text-muted-foreground">
-          Nothing yet. You can also say it in any thread:{" "}
-          <code className="rounded-sm bg-muted box-decoration-clone px-1 py-0.5 font-mono text-xs text-foreground">
-            remind me to check the deploy every weekday at 9
-          </code>
-        </p>
+        newWaits ? null : (
+          <p className="mt-1.5 rounded-xl border border-dashed border-border-strong px-4 py-3.5 text-ui leading-5 text-pretty text-muted-foreground">
+            Nothing yet. You can also say it in any thread:{" "}
+            <code className="rounded-sm bg-muted box-decoration-clone px-1 py-0.5 font-mono text-xs text-foreground">
+              remind me to check the deploy every weekday at 9
+            </code>
+          </p>
+        )
       ) : (
         <ul className={LIST}>
           {rows.map((row) => (
@@ -125,6 +145,7 @@ export function AutomationList({
               row={row}
               isNew={fresh.has(row.automation.id)}
               acts={acts}
+              held={held.has(row.automation.id)}
               home={homes.get(row.automation.id)}
               named={parts.length > 1}
             />
@@ -145,18 +166,23 @@ function Row({
   row: { automation, state, when, ask, failedAge },
   isNew,
   acts,
+  held,
   home,
   named,
 }: {
   row: AutomationRow
   isNew: boolean
   acts: PageActs
+  /** A change of it waits for the machine. */
+  held: boolean
   /** The machine that keeps it. */
   home: MachineAutomations | undefined
   /** The list has two machines or more, so the row names its own. */
   named: boolean
 }) {
   const away = home?.away ?? true
+  // No second change goes over one that waits.
+  const noChange = (away && home?.machine.keeps !== true) || held
   const { id, name, place, thread } = automation
   const reminder = automation.kind === "reminder"
   const quiet = state.kind === "paused" || state.kind === "ended"
@@ -260,6 +286,13 @@ function Row({
             {error}
           </span>
         )}
+        {home?.machine.keeps === true && (
+          <WaitingChanges
+            automation={id}
+            machine={home.machine.name}
+            away={away}
+          />
+        )}
       </div>
       <div className="flex flex-col items-end text-ui leading-5 whitespace-nowrap num @xl/automations:flex-row @xl/automations:text-xs">
         {failedAge !== null && (
@@ -293,7 +326,7 @@ function Row({
             variant="outline"
             data-command="resume-automation"
             aria-label={`Resume ${name}`}
-            disabled={away || acts.busy.has(id)}
+            disabled={noChange || acts.busy.has(id)}
             focusableWhenDisabled
             onClick={() => {
               // The button leaves with the answer. The menu stays.
@@ -312,6 +345,7 @@ function Row({
         waits={state.kind === "waits" ? state.thread : null}
         acts={acts}
         away={away}
+        noChange={noChange}
       />
     </li>
   )
@@ -349,16 +383,19 @@ function RowMenu({
   waits,
   acts,
   away,
+  noChange,
 }: {
   ref: React.Ref<HTMLButtonElement>
   automation: Automation
   /** The thread of the run that waits on the owner. */
   waits: string | null
   acts: PageActs
+  /** Its machine does not answer, so no run starts. */
   away: boolean
+  noChange: boolean
 }) {
   const { id, name, state } = automation
-  const off = away || acts.busy.has(id)
+  const off = noChange || acts.busy.has(id)
   const noRun = runOff(automation)
   const item = "max-md:min-h-11 pointer-coarse:min-h-11"
   return (
@@ -396,7 +433,9 @@ function RowMenu({
         <DropdownMenuItem
           className={item}
           data-command="run-automation"
-          disabled={off || acts.starting.has(id) || noRun !== null}
+          disabled={
+            away || acts.busy.has(id) || acts.starting.has(id) || noRun !== null
+          }
           onClick={() => acts.act(automation, "run")}
         >
           <PlayIcon />

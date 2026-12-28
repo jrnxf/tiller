@@ -47,7 +47,7 @@ export function SentenceField({
   /** The owner starts the next sentence. */
   onText: () => void
   /** `next`: the owner typed the next sentence during the save. */
-  onCreated: (automation: Automation, next: boolean) => void
+  onCreated: (automation: Automation | null, next: boolean) => void
   openForm: (start: AutomationFormStart) => void
 }) {
   const id = React.useId()

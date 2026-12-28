@@ -1,7 +1,8 @@
 // The saved copy of the threads of a machine on this device (no server spec
 // 5.5), so a thread is readable while the machine is off. IndexedDB holds the
 // list of the machine, each thread that the owner opened, and the newest
-// threads of the list (`./keep.ts`).
+// threads of the list (`./keep.ts`). It holds the automations of the machine
+// too (no server spec 5.8).
 //
 // - A copy never leads. The log of the machine wins (`./follow-log.ts`).
 // - Each record has the id of its machine in its key. A machine whose store
@@ -19,6 +20,8 @@ import {
 } from "idb"
 
 import {
+  automationListSchema,
+  automationSettingsSchema,
   firstGap,
   formatCursor,
   frameBytes,
@@ -26,6 +29,8 @@ import {
   sessionInfoSchema,
   sourceInfoSchema,
   threadSummarySchema,
+  type Automation,
+  type AutomationSettings,
   type Entry,
   type SessionInfo,
   type SourceInfo,
@@ -42,7 +47,7 @@ const NAME = "tiller-saved"
  * the copy (`COPY_STORES`) then go, and the page reads them again from the
  * machine. Each other store stays, because it exists only on this device.
  */
-const VERSION = 1
+const VERSION = 2
 
 /**
  * The most bytes of entries on the device. A choice, not a measurement: a
@@ -87,6 +92,15 @@ type ThreadRecord = KeptLog & {
   bytes: number
 }
 
+/** The automations of a machine, as it gave them. */
+export type SavedAutomations = {
+  automations: readonly Automation[]
+  /** Null when the machine did not give them yet. */
+  settings: AutomationSettings | null
+  /** When both were last in step with the machine. */
+  at: number
+}
+
 type SavedSchema = DBSchema & {
   /** The machine behind each base URL. */
   machines: { key: string; value: MachineRecord }
@@ -96,6 +110,8 @@ type SavedSchema = DBSchema & {
   /** The last `session` frame of each thread. */
   states: { key: [string, string]; value: SessionInfo }
   entries: { key: [string, string, number]; value: Entry }
+  /** The automations of each machine. */
+  automations: { key: string; value: SavedAutomations }
   /** The count of clears of each base URL. */
   clears: { key: string; value: number }
 }
@@ -106,6 +122,7 @@ const COPY_STORES = [
   "threads",
   "states",
   "entries",
+  "automations",
 ] as const
 const STORES = [...COPY_STORES, "clears"] as const
 type Write = IDBPTransaction<SavedSchema, typeof STORES, "readwrite">
@@ -158,6 +175,7 @@ async function dropMachine(tx: Write, machine: string) {
     tx.objectStore("threads").delete(range),
     tx.objectStore("states").delete(range),
     tx.objectStore("entries").delete(range),
+    tx.objectStore("automations").delete(machine),
   ])
 }
 
@@ -193,6 +211,14 @@ export type SavedThreads = {
   follows(thread: string): boolean
   /** The last kept `seq` of each thread, or null with no copy to read. */
   heads(): Promise<ReadonlyMap<string, number> | null>
+  /** The automations as the device kept them, or null. */
+  readAutomations(): Promise<SavedAutomations | null>
+  /**
+   * Keeps the automations that a runner gave. False: the device did not keep
+   * them. The list of the machine comes first, so a copy with no list keeps
+   * none.
+   */
+  saveAutomations(runner: string, kept: SavedAutomations): Promise<boolean>
   /**
    * Drops the copy of one thread: the machine has it no more. Each follow of
    * it ends.
@@ -619,6 +645,34 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
         const rows = list.rows.filter((row) => row.id !== thread)
         await lists.put({ rows, ids }, machine)
       })
+    },
+    readAutomations: () =>
+      read(async (tx) => {
+        const machine = await tx.objectStore("machines").get(base)
+        if (machine === undefined) return null
+        const kept = await tx.objectStore("automations").get(machine.id)
+        const list = automationListSchema.safeParse(kept)
+        if (kept === undefined || !list.success) return null
+        const settings = automationSettingsSchema.safeParse(kept.settings)
+        return {
+          automations: list.data.automations,
+          settings: settings.success ? settings.data : null,
+          at: kept.at,
+        }
+      }),
+    async saveAutomations(runner, kept) {
+      let done = false
+      await change(async (tx) => {
+        const machine = await tx.objectStore("machines").get(base)
+        if (machine?.id !== runner) return
+        const store = tx.objectStore("automations")
+        // Two tabs write. A read that started earlier is older.
+        if (((await store.get(runner))?.at ?? 0) <= kept.at) {
+          await store.put(kept, runner)
+        }
+        done = true
+      })
+      return done
     },
     async clear() {
       if (cleared) return
