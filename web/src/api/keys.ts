@@ -1,12 +1,12 @@
 /** The keys of the query caches. A shorter key is the prefix of a family. */
 export const keys = {
-  // The marks of the repositories that threads name (needs-you sidebar,
-  // issue 06). A `marks` frame of the live stream reads it again.
-  repositoryMarks: ["repository-marks"] as const,
+  // The icon of a repository, from the machine of its thread. A name has no
+  // case.
+  repositoryIcon: (machine: string, repository: string) =>
+    ["repository-icon", machine, repository.toLowerCase()] as const,
   // One page of agent HTML through the bridge to the runner (desktop shell
   // spec 5.3). An attachment does not change, so it is read once.
   agentHtml: (path: string) => ["runner", "agent-html", path] as const,
-  machine: ["machine"] as const,
   // The prefix of each read of `/v1/automations`. An `automations` frame of
   // the list stream of a machine reads them again.
   automations: ["automations"] as const,

@@ -180,7 +180,6 @@ export function withRepositorySettings(
     ...change,
   }
   const kept: RepositorySettings = {
-    ...(next.runsOn === undefined ? {} : { runsOn: next.runsOn }),
     ...(next.mode === undefined ? {} : { mode: next.mode }),
   }
   const others = Object.fromEntries(

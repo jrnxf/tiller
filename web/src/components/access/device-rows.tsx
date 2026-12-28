@@ -1,10 +1,7 @@
 // The parts that a list of paired devices shares: the icon of a client, the
 // words of the last use, and the skeleton of the rows.
 import { shortAge } from "@jrnxf/tiller/chat/client"
-import {
-  type DeviceClient,
-  type DeviceRow,
-} from "@jrnxf/tiller/chat/protocol"
+import { type DeviceClient, type DeviceRow } from "@jrnxf/tiller/chat/protocol"
 import {
   GlobeIcon,
   LaptopIcon,

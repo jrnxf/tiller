@@ -17,7 +17,6 @@ import {
   newThreadModelPick,
   newThreadModePick,
   lastModel,
-  placeDefault,
   placeOf,
   newThreadProviderPick,
   repositoryItems,
@@ -100,7 +99,6 @@ import {
   type PlaceChoice,
 } from "@/components/thread/new-thread-chips"
 import { newThreadDraft } from "@/components/thread/new-thread-draft"
-import { keepSent } from "@/components/thread/sent-commands"
 import {
   Pick,
   handOffFirstMessage,
@@ -1294,7 +1292,6 @@ function NewThreadPage({
     if (folder !== null) {
       setWentBack(false)
       setPicked(folderItem(folder))
-      setPickedPlace(null)
       setPickedMode(null)
     }
     field.current?.focus()
@@ -1387,14 +1384,13 @@ function NewThreadPage({
       ? `${noFolder}, so “No project” is off.`
       : null)
   // The next visit opens on the first folder of the list, the first
-  // provider, and the default mode and place, so a hand pick of any of them
+  // provider, and the default mode, so a hand pick of any of them
   // saves no box. The model pick is in the settings, so the next visit
   // opens with it.
   const handPicked =
     (picked !== null && picked.folder !== first?.folder) ||
     (providerId !== null && providerId !== providers[0]?.id) ||
-    pickedMode !== null ||
-    pickedPlace !== null
+    pickedMode !== null
   useSavedBox(
     DESKTOP_BOX,
     () =>

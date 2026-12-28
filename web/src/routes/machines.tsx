@@ -173,11 +173,14 @@ function RunLine({
   thread,
   title,
   mark,
+  machine,
 }: {
   /** The id of the thread. */
   thread: string
   title: string
   mark: { label: string; repository: string | undefined } | null
+  /** The key of the machine that runs it. */
+  machine: string
 }) {
   return (
     <Link
@@ -188,10 +191,14 @@ function RunLine({
     >
       <span
         aria-hidden
-        className="size-2.5 shrink-0 animate-spin-slow rounded-full status-ring text-live motion-reduce:animate-none"
+        className="size-2.5 shrink-0 animate-spin-slow status-ring rounded-full text-live motion-reduce:animate-none"
       />
       {mark !== null && (
-        <RepoMark label={mark.label} repository={mark.repository} />
+        <RepoMark
+          label={mark.label}
+          repository={mark.repository}
+          machine={machine}
+        />
       )}
       <span className="min-w-0 flex-1 truncate text-ui">{title}</span>
       {/* The summary has no start of the turn, so no time shows. */}
@@ -242,6 +249,7 @@ export function ThisMacCard() {
                 key={thread.summary.id}
                 thread={thread.summary.id}
                 title={thread.summary.title ?? "New thread"}
+                machine={thread.source}
                 mark={
                   label === ""
                     ? null

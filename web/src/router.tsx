@@ -143,11 +143,7 @@ const newThreadLoader = async () => {
 
 type NewThreadData = Awaited<ReturnType<typeof newThreadLoader>>
 
-function NewThreadBody({
-  data: { client, down },
-}: {
-  data: NewThreadData
-}) {
+function NewThreadBody({ data: { client, down } }: { data: NewThreadData }) {
   return (
     <ProtocolNewThreadPage
       client={client}

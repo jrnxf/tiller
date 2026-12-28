@@ -16,7 +16,7 @@ import {
 import {
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
-  REFUSAL,
+  ICON_MAX_BYTES,
   commandAnswerSchema,
   folderCommandsAnswerSchema,
   fileAnswerSchema,
@@ -203,6 +203,12 @@ export type ProtocolClient = {
     signal?: AbortSignal,
   ): Promise<AttachmentFile>
   /**
+   * The icon of a repository, an SVG (`GET /v1/repository-icon`). Null when
+   * the machine has none, or one that is too large. The machine is not
+   * trusted: only an `<img>` may show it.
+   */
+  repositoryIcon(repository: string, signal: AbortSignal): Promise<Blob | null>
+  /**
    * The terminals of a thread (runner spec 5.17). Only the socket of a
    * runner serves them: a door answers 404.
    */
@@ -230,9 +236,7 @@ export type TerminalClient = {
 }
 
 /** What `attachmentFile` found. `blob` is null when no bytes were asked. */
-export type AttachmentFile =
-  | { state: "held"; blob: Blob | null }
-  | { state: "pending" }
+export type AttachmentFile = { blob: Blob | null }
 
 /** An error answer of the source: `{code, message}`. */
 export class ProtocolError extends Error {
@@ -262,6 +266,23 @@ async function failure(response: Response): Promise<ProtocolError> {
         "unknown",
         `The source answered ${response.status}.`,
       )
+}
+
+/** The bytes of a body, or null for more than `limit`. */
+async function readUpTo(
+  response: Response,
+  limit: number,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (response.body === null) return new Uint8Array()
+  const parts: Uint8Array<ArrayBuffer>[] = []
+  let size = 0
+  for await (const part of response.body) {
+    size += part.byteLength
+    // The break of the loop ends the body.
+    if (size > limit) return null
+    parts.push(part)
+  }
+  return new Uint8Array(await new Blob(parts).arrayBuffer())
 }
 
 /**
@@ -456,14 +477,26 @@ export function makeProtocolClient(
         `/v1/attachments/${encodeURIComponent(id)}`,
         signal === undefined ? {} : { signal },
       )
-      if (!response.ok) {
-        const error = await failure(response)
-        if (error.code === REFUSAL.filePending) return { state: "pending" }
-        throw error
-      }
-      if (bytes) return { state: "held", blob: await response.blob() }
+      if (!response.ok) throw await failure(response)
+      if (bytes) return { blob: await response.blob() }
       await response.body?.cancel().catch(() => undefined)
-      return { state: "held", blob: null }
+      return { blob: null }
+    },
+    async repositoryIcon(repository, signal) {
+      const response = await request(
+        `/v1/repository-icon?repository=${encodeURIComponent(repository)}`,
+        { signal },
+      )
+      if (response.status === 404) {
+        await response.body?.cancel().catch(() => undefined)
+        return null
+      }
+      if (!response.ok) throw await failure(response)
+      const bytes = await readUpTo(response, ICON_MAX_BYTES)
+      // The type is not the one of the answer: the page draws it as an image.
+      return bytes === null
+        ? null
+        : new Blob([bytes], { type: "image/svg+xml" })
     },
     thread(id) {
       return {

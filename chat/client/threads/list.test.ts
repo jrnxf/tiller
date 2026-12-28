@@ -13,7 +13,6 @@ import {
   writeMarks,
 } from "./marks"
 import { needsYouSet, ownerInputOf } from "./needs-you"
-import type { SourceConfig } from "./sources"
 import {
   createThreadList,
   MARKS_SAVE_MS,
@@ -32,6 +31,7 @@ import {
 } from "./summaries.fixtures"
 
 import type { ThreadRow } from "./gaps"
+import type { SourceConfig } from "./sources"
 import type { Fetch } from "./wire"
 
 const HOUR = 60 * 60_000
@@ -283,9 +283,7 @@ async function liveSeenList(
   now: () => number,
 ) {
   const list = createThreadList({
-    sources: [
-      { key: "runner", baseUrl: RUNNER_BASE, seenPath: true },
-    ],
+    sources: [{ key: "runner", baseUrl: RUNNER_BASE, seenPath: true }],
     storage,
     fetch: runner.fetch,
     now,
@@ -313,7 +311,12 @@ function shownIdsOf(snapshot: ThreadListSnapshot, order: readonly ThreadRow[]) {
 // thread, so the next message of the owner goes to that machine.
 test("a thread id that two machines list stays with the first one", () => {
   const mine = summary({ title: "Mine", seq: 12 })
-  const claimed = { ...mine, title: "Claimed", runner: OTHER_RUNNER_ID, seq: 30 }
+  const claimed = {
+    ...mine,
+    title: "Claimed",
+    runner: OTHER_RUNNER_ID,
+    seq: 30,
+  }
   const other = summary({ runner: OTHER_RUNNER_ID, title: "On the other Mac" })
   const joined = joinLists(
     [
@@ -1012,9 +1015,7 @@ test("a sign-in change while the list stream is down reaches the panel", async (
     return Response.json({ code: "not_found" }, { status: 404 })
   }
   const list = createThreadList({
-    sources: [
-      { key: "runner", baseUrl: "http://app.test/runner" },
-    ],
+    sources: [{ key: "runner", baseUrl: "http://app.test/runner" }],
     storage: memoryStorage(),
     fetch,
     now: () => NOW,

@@ -59,14 +59,6 @@ import {
   useDraftFiles,
 } from "./draft-files"
 import { QueueSender } from "./notice-row"
-import {
-  forgetSent,
-  keepSent,
-  markHanded,
-  markListed,
-  markQueued,
-  useSentCommands,
-} from "./sent-commands"
 import { useThreadActions } from "./thread-actions"
 import { ThreadEditor } from "./thread-editor"
 import { DeliveryLine, type DeliveryAction } from "./thread-lines"
@@ -296,8 +288,7 @@ export function ThreadComposer({
   // in the queue. One that failed, or that waits for a machine that is
   // away, shows over the composer with its line and its actions.
   const placed = shown.filter(
-    (o) =>
-      o.place !== undefined && o.state !== "refused" && o.state !== "held",
+    (o) => o.place !== undefined && o.state !== "refused" && o.state !== "held",
   )
   const early = placed.findLast((o) => o.place === "turn") ?? null
   const joining = placed.filter((o) => o.place === "queue")

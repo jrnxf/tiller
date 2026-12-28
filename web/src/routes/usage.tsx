@@ -1,20 +1,16 @@
 // The Usage section of the settings dialog (desktop shell spec 5.13): each
 // plan window of each provider, with its use and its reset time (more drivers
-// spec 5.8). The shell reads the runner of this Mac. A browser or a phone
-// reads the last numbers that each Mac sent to the hub. The meters are the
-// last part of the screen: the read can give more or fewer windows than the
+// spec 5.8). The page reads each machine that it follows. The meters are the last part of the screen: the read can give more or fewer windows than the
 // skeleton has, and then nothing on the screen moves.
 import { useMacProviders, usePlanUsageRead } from "@/api/limits"
 import { codexSignInLine, limitMeters, skeletonMeters } from "@/api/limits-view"
 import { useOtherMachines } from "@/api/other-machines"
 import { useOwnMachine, type OwnMachine } from "@/api/own-machine"
-import { readsMacRunner } from "@/api/runner-settings"
 import { Meter } from "@/components/chat/meter"
 import { PageHeader, SectionLabel } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
 import { WorkspaceColumn } from "@/components/workspace/parts"
 import { useMinute } from "@/hooks/use-minute"
-import { atDoor } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 /** The parts of a meter card. The skeleton uses them too. */
@@ -37,20 +33,13 @@ const inset = "px-3.75"
 
 const line = cn(inset, "mt-1 text-ui leading-5 text-muted-foreground")
 
-/** The words that differ between the runner of the page and the hub. */
-const wordsOf = (machine: OwnMachine, others: boolean) =>
-  readsMacRunner || atDoor
-    ? {
-        // With more machines, the meters are the newest of all of them.
-        label: others ? "Plan limits" : machine.label,
-        failed: "The runner did not give its limits. The app asks again soon.",
-        none: `No plan limits yet. Claude gives its limits after its first turn${others ? "" : ` on ${machine.inline}`}.`,
-      }
-    : {
-        label: "Plan limits",
-        failed: "The hub did not give the limits. The app asks again soon.",
-        none: "No current plan limits. A paired Mac sends them after its next turn.",
-      }
+/** The words of the section. */
+const wordsOf = (machine: OwnMachine, others: boolean) => ({
+  // With more machines, the meters are the newest of all of them.
+  label: others ? "Plan limits" : machine.label,
+  failed: "The runner did not give its limits. The app asks again soon.",
+  none: `No plan limits yet. Claude gives its limits after its first turn${others ? "" : ` on ${machine.inline}`}.`,
+})
 
 /**
  * The meters while the first read runs: two cards for each ready provider

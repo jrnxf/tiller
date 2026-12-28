@@ -176,11 +176,10 @@ export const TERMINAL_RETRY_MAX_MS = 5000
 
 /**
  * The wait before try number `attempt` (0 for the first try after a break)
- * of the terminal stream: 1s, then double, at most 5s, as the runner line
- * client backs off (`runner/hub/liveness.ts`). Its jitter takes up to a
+ * of the terminal stream: 1s, then double, at most 5s. Its jitter takes up to a
  * fifth off each wait, from `random` (0 up to 1), so the drawers that broke
- * at once do not try at once. The full jitter of the line client is left
- * out: it can wait near 0ms, and the drawer shows the wait as a count.
+ * at once do not try at once. A full jitter is left out: it can wait near 0ms,
+ * and the drawer shows the wait as a count.
  */
 export function terminalRetryMs(attempt: number, random: number): number {
   const cap = Math.min(

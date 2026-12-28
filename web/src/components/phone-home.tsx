@@ -145,6 +145,7 @@ function RepoLabel({ thread }: { thread: ListThread }) {
       <RepoMark
         label={label}
         repository={place.repository}
+        machine={thread.source}
         className="size-3.5"
       />
       <span className="truncate">{label}</span>

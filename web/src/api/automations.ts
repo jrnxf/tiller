@@ -41,7 +41,7 @@ import {
   useAutomationMachines,
   type AutomationMachine,
 } from "./automation-machines"
-import { ApiRequestError, type ApiRequestErrorCode } from "./client"
+import { ApiRequestError } from "./client"
 import { keys } from "./keys"
 import { outboxAt, runnerAt } from "./outbox"
 import { refresh } from "./refresh"
@@ -233,21 +233,19 @@ export function useAutomationChanges(
   const client = useQueryClient()
   const facts = useThreadListValue(({ sources }) =>
     JSON.stringify(
-      sources
-        .filter(({ config }) => config.kind === "runner")
-        .map(
-          ({
-            config,
-            connection,
-            automationChanges,
-            automationVersion,
-          }): SourceChanges => ({
-            key: config.key,
-            changes: automationChanges,
-            version: automationVersion,
-            lost: connection === "retrying" || connection === "refused",
-          }),
-        ),
+      sources.map(
+        ({
+          config,
+          connection,
+          automationChanges,
+          automationVersion,
+        }): SourceChanges => ({
+          key: config.key,
+          changes: automationChanges,
+          version: automationVersion,
+          lost: connection === "retrying" || connection === "refused",
+        }),
+      ),
     ),
   )
   const seen = React.useRef(new Map<string, SourceChanges>())
@@ -377,12 +375,7 @@ async function write(
       return null
     case "refused": {
       const { code, message } = sent.reason
-      // As `toError`: the code of a runner is one that the app knows.
-      throw new ApiRequestError(
-        code as ApiRequestErrorCode,
-        message,
-        code === "not_found" ? 404 : 400,
-      )
+      throw new ApiRequestError(code, message, code === "not_found" ? 404 : 400)
     }
   }
 }

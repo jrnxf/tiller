@@ -63,7 +63,6 @@ import { NoticeRow, useSummaries } from "./notice-row"
 import { PullRequestRow } from "./pull-request-row"
 import { AnsweredQuestionCard } from "./question-card"
 import { ReminderRow } from "./reminder-row"
-import { useThreadActions } from "./thread-actions"
 import { ChildCard } from "./thread-cards"
 import { ThreadFiles } from "./thread-files"
 import { CutTurnLine, FailedTurnLine } from "./thread-lines"
@@ -657,11 +656,7 @@ function LiveStep({ draw, close }: { draw: LiveDraw; close: boolean }) {
  * device shows it, the Mac too. A message of the Mac has no `from`, so it
  * shows none.
  */
-function DeviceLine({
-  message,
-}: {
-  message: { from?: unknown }
-}) {
+function DeviceLine({ message }: { message: { from?: unknown } }) {
   const device = deviceOf(message)
   if (device === null) return null
   return (

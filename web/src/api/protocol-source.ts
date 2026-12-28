@@ -302,9 +302,7 @@ async function otherHolds(
 type Held = ThreadSource | "down" | null
 
 /** Asks each other machine for a thread, all at once. */
-const askOthers = (
-  threadId: string,
-): { key: string; ask: Promise<Held> }[] => {
+const askOthers = (threadId: string): { key: string; ask: Promise<Held> }[] => {
   const ask = async (key: string): Promise<Held> => {
     const source = await machineSource(key)
     if (source === null) return null
@@ -315,9 +313,7 @@ const askOthers = (
       return "down"
     }
   }
-  return otherMachines
-    .open()
-    .map(({ key }) => ({ key, ask: ask(key) }))
+  return otherMachines.open().map(({ key }) => ({ key, ask: ask(key) }))
 }
 
 /** The first one that holds the thread. No other one holds it back. */
@@ -358,7 +354,11 @@ export async function threadSourceOf(
   }
   const home = async (): Promise<Held> => {
     const holds = await homeHolds(queries, threadId)
-    return holds === "held" ? machineSource(HOME) : holds === "down" ? holds : null
+    return holds === "held"
+      ? machineSource(HOME)
+      : holds === "down"
+        ? holds
+        : null
   }
   const asks = [{ key: HOME, ask: home() }, ...askOthers(threadId)]
   const found = await firstHolder(asks.map(({ ask }) => ask))

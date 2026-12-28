@@ -1,11 +1,8 @@
-import { afterEach, expect, jest, test } from "bun:test"
+import { afterEach, jest, test } from "bun:test"
 
-import { keys } from "./keys"
-import { liveChanges } from "./live-changes"
 import { followLive } from "./live-stream"
 
 import type { Fetch } from "@jrnxf/tiller/chat/client"
-import type { QueryKey } from "@tanstack/react-query"
 
 afterEach(() => {
   jest.useRealTimers()
@@ -19,56 +16,38 @@ async function until(check: () => boolean, what: string): Promise<void> {
   throw new Error(`Never reached: ${what}`)
 }
 
-// The bug: after one dropped connection, such as a restart of the service,
-// an open page never shows the changes of an automation again, and it misses
-// the changes of the time that the stream was down.
-test("the page follows the changes again after the service restarts, and reads what it missed", async () => {
+// The bug: after one dropped connection, such as a restart of the runner, the
+// open Phone page never shows a change of the devices again.
+test("the page follows the stream again after the runner restarts", async () => {
   jest.useFakeTimers()
-  const encoder = new TextEncoder()
   const bodies: ReadableStreamDefaultController<Uint8Array>[] = []
-  const fetch: Fetch = async () => {
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        bodies.push(controller)
-      },
-    })
-    return new Response(body, {
-      headers: { "content-type": "text/event-stream" },
-    })
-  }
-  const frame = (type: string) =>
-    encoder.encode(`event: ${type}\ndata: ${JSON.stringify({ type })}\n\n`)
+  const fetch: Fetch = async () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          bodies.push(controller)
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    )
+  const devices = new TextEncoder().encode("event: devices\ndata: {}\n\n")
 
-  const read: QueryKey[] = []
-  let frames = 0
-  const oldAfter = liveChanges()
+  const frames: string[] = []
   const stop = followLive({
     fetch,
-    url: "/api/events",
-    onFrame: (name) => {
-      frames += 1
-      read.push(...oldAfter(name))
-    },
+    url: "/v1/devices/events",
+    onFrame: (name) => frames.push(name),
   })
-
   await until(() => bodies.length === 1, "the first request")
-  bodies[0]?.enqueue(frame("snapshot"))
-  bodies[0]?.enqueue(frame("marks"))
-  await until(() => frames === 2, "the first frames")
-  // The page loaded its reads a moment ago: the first snapshot reads none.
-  expect(read.splice(0)).toEqual([keys.repositoryMarks])
+  bodies[0]?.enqueue(devices)
+  await until(() => frames.length === 1, "the first frame")
 
-  // The service restarts: the body fails, and the next try waits 1s.
+  // The runner restarts: the body fails, and the next try waits 1s.
   bodies[0]?.error(new TypeError("network error"))
   await until(() => jest.getTimerCount() === 1, "the wait")
   jest.advanceTimersByTime(1000)
   await until(() => bodies.length === 2, "the second request")
-  bodies[1]?.enqueue(frame("snapshot"))
-  await until(() => frames === 3, "the second snapshot")
-  expect(read.splice(0)).toEqual([keys.automations, keys.repositoryMarks])
-
-  bodies[1]?.enqueue(frame("automations"))
-  await until(() => frames === 4, "the change")
-  expect(read).toEqual([keys.automations])
+  bodies[1]?.enqueue(devices)
+  await until(() => frames.length === 2, "the frame after the restart")
   stop()
 })

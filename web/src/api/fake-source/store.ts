@@ -252,13 +252,8 @@ export function makeFakeStore(options: { runner: string }) {
       state === "running" || state === "waiting"
         ? runningTurnOf(thread.entries)
         : null
-    // As a hub counts them (hub copy spec 5.6): the commands that wait.
-    const waiting = (thread.state.mailbox ?? []).filter(
-      (held) => held.state === "waiting",
-    ).length
     const summary = threadSummarySchema.parse({
       ...thread.gaps,
-      ...(waiting === 0 ? {} : { mailboxWaiting: waiting }),
       ...logFacts,
       id: thread.id,
       runner: options.runner,

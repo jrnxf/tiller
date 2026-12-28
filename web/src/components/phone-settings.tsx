@@ -29,7 +29,7 @@ import {
   CLIENT_ICON,
   DeviceRowsSkeleton,
   lastUsedWords,
-} from "@/components/access/devices-group"
+} from "@/components/access/device-rows"
 import { PairingSheet } from "@/components/access/pairing-sheet"
 import {
   SettingRow,

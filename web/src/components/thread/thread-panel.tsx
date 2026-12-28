@@ -73,7 +73,7 @@ import {
 import * as React from "react"
 
 import { ChildMark, childStateWords } from "./child-mark"
-import { CommitDialog, PullRequestDialog, type SentState } from "./git-dialogs"
+import { CommitDialog, PullRequestDialog } from "./git-dialogs"
 import { PanelPlaceContext, useThreadView } from "./thread-context"
 import { HOME } from "@/api/other-machines"
 import { ownMachine, useOwnMachine } from "@/api/own-machine"
@@ -962,8 +962,8 @@ const RETRY_WAIT_MS = 5_000
 /**
  * The ms left until `at`, on the clock of the runner, read from `Date.now()`
  * at each change of `at` and at each whole second left, so "5s" shows for a
- * 5s wait. Null once `at` is more than one wait in the past: a hub copy of a
- * runner that is offline, which tries nothing.
+ * 5s wait. Null once `at` is more than one wait in the past: the runner
+ * is offline and tries nothing.
  */
 function useLeftMs(at: number, offsetMs: number): number | null {
   const left = React.useCallback(
@@ -2229,7 +2229,6 @@ export function ThreadPanel({
       // "Ask to fix" is a send, so it shows at the end, as one from the
       // composer does (spec 5.3). A refused or failed send gets no message
       // there, so the place the owner read comes back (thread-screens 31).
-      // A send that waits at the hub keeps the end: the composer shows it.
       const back = command.type === "message.send" ? toEnd?.() : undefined
       ;(fixOff === null ? Promise.resolve(null) : client.command(fixOff))
         // A refused turn-off shows as the refusal, and the fix turn runs
@@ -2351,11 +2350,10 @@ export function ThreadPanel({
       ? optionModel.value
       : (start?.model ?? summary?.model ?? null)
   const runner = start?.runner ?? summary?.runner
-  // A copy of the hub names its Mac, as the place pill does.
   const place =
     runner !== undefined && info !== null && runner === info.id
       ? ownMachine(info.name, machineKey).label
-      : (summary?.owner?.name ?? ownerOfState(log.state)?.name ?? "Mac")
+      : "Mac"
   // "Open PR" names the pull request of the open card, the one in view.
   const reviewPr = panel.open ?? panel.items[0] ?? panel.merged.at(-1) ?? null
   const reviewUrl =

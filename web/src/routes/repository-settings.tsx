@@ -149,7 +149,6 @@ export function RepositorySettingsGroups({
 }) {
   return (
     <SettingsGroup label="New threads" data-slot="repository-new-threads">
-      <RunsOnRow repository={repository} />
       <ModeRow repository={repository} />
       <ResumeRow repository={repository} />
     </SettingsGroup>

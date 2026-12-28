@@ -53,13 +53,6 @@ const FAILURES = new Map<string, Row>([
     ],
   ],
   [
-    "runner_removed",
-    [
-      "The machine of this automation was removed.",
-      "Make the automation again on another machine.",
-    ],
-  ],
-  [
     "runner_unknown",
     [
       "The machine of this automation is not known.",
@@ -94,14 +87,6 @@ const FAILURES = new Map<string, Row>([
     [
       "The reminder reached no device.",
       "Turn on push notifications on your phone, or give the reminder a thread.",
-    ],
-  ],
-  [
-    "mailbox_full",
-    [
-      "Too many messages wait for the machine.",
-      ({ runner }) =>
-        `Open tiller on ${runner}, so that it takes the messages that wait.`,
     ],
   ],
   // The runner, when it refuses the run.

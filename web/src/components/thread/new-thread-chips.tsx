@@ -8,7 +8,6 @@ import {
   FolderOpenIcon,
   LaptopIcon,
   SquareDashedIcon,
-  ServerIcon,
 } from "lucide-react"
 import * as React from "react"
 

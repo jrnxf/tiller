@@ -11,7 +11,7 @@ import {
   codexSignInLine,
   limitLine,
   limitMeters,
-  limitsOfRunners,
+  newestLimits,
   planLimitsReadOf,
   quotaOfLimits,
 } from "./limits-view"
@@ -90,7 +90,7 @@ test("Usage asks to sign in only to a signed-out Codex", () => {
   expect(codexSignInLine(codex(undefined), [])).toBe(false)
 })
 
-/** A Mac on the hub, whose weekly reading of a provider is `age` minutes old. */
+/** A reading of another machine, whose weekly reading of a provider is `age` minutes old. */
 function mac(open: boolean, provider: string, used: number, age: number) {
   const limits: PlanLimits = {
     provider,
@@ -105,29 +105,21 @@ function mac(open: boolean, provider: string, used: number, age: number) {
       },
     ],
   }
-  const machine = {
-    type: "machine" as const,
-    turns: 0,
-    cpu: 0,
-    memory: { used: 0, total: 0 },
-    disk: { free: 0 },
-    limits: [limits],
-  }
-  return { open, removed: false, machine }
+  return { ...limits, online: open }
 }
 
 // The bugs: "the phone shows the last number of a Mac that is off as a live
 // one", and "it still shows it after the week reset".
-test("a reading from the hub says its age once it is not live", () => {
-  const live = limitsOfRunners([mac(true, "codex", 0.41, 2)])
+test("a reading of another machine says its age once it is not live", () => {
+  const live = newestLimits([mac(true, "codex", 0.41, 2)])
   expect(quotaOfLimits(live, now)).toMatchObject({ percent: 41, age: null })
 
-  const off = limitsOfRunners([mac(false, "codex", 0.41, 2)])
+  const off = newestLimits([mac(false, "codex", 0.41, 2)])
   expect(quotaOfLimits(off, now)?.age).toBe("2m ago")
   expect(limitMeters(off, now)[0]?.age).toBe("2m ago")
   // The Mac is online, but gave no new reading for hours. A phone with no
   // network also holds such an answer.
-  const idle = limitsOfRunners([mac(true, "claude", 0.41, 180)])
+  const idle = newestLimits([mac(true, "claude", 0.41, 180)])
   expect(quotaOfLimits(idle, now)?.age).toBe("3h ago")
 
   const reset = now + 25 * 60 * 60_000
@@ -138,12 +130,10 @@ test("a reading from the hub says its age once it is not live", () => {
 // The bug: "the phone shows the plan of one account two times, or the older
 // number, when two Macs use it".
 test("with two Macs, the newest reading of each provider counts", () => {
-  const limits = limitsOfRunners([
+  const limits = newestLimits([
     mac(true, "claude", 0.3, 90),
     mac(false, "claude", 0.5, 5),
     mac(true, "codex", 0.2, 1),
-    { ...mac(true, "codex", 0.9, 0), removed: true },
-    { open: true, removed: false, machine: null },
   ])
   expect(
     limitMeters(limits, now).map(({ key, percent, age }) => [

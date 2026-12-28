@@ -72,16 +72,12 @@ export const ownerGit: FakeFixture = {
   }),
 }
 
-export const OWNER_GIT_ASLEEP_ID = "a3c85e19-6d2f-4b70-9e41-8f2b7c0d5e63"
+export const OWNER_GIT_ZONE_ID = "a3c85e19-6d2f-4b70-9e41-8f2b7c0d5e63"
 
-/**
- * The same changes on a Mac that sleeps (owner git issue 06): each command
- * waits in the mailbox of the fake hub, so the step shows that it waits,
- * then moves on when the fake Mac wakes.
- */
-export const ownerGitAsleep: FakeFixture = {
+/** The same changes on another branch. */
+export const ownerGitZone: FakeFixture = {
   ...ownerGit,
-  id: OWNER_GIT_ASLEEP_ID,
+  id: OWNER_GIT_ZONE_ID,
   start: {
     ...ownerGit.start,
     title: "Show each start time in the rider's zone",
