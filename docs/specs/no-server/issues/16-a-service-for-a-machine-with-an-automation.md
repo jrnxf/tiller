@@ -1,6 +1,6 @@
 # The runner service for an added machine with an automation
 
-Status: built in PR PRNUM. Changed from the plan:
+Status: built in PR 1166. Changed from the plan:
 
 - The runner on the host installs the service itself, so it needs no connected app. It does not use `tiller-runner service install`: the unit runs the binary in its versions folder with no copy, and a mark tells it from a service of the owner (runner spec 5.20).
 - The service needs linger, and the runner turns it on when the host lets it do so with no password. With no linger, the last logout ends a service, so such a host keeps the plain process.
