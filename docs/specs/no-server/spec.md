@@ -214,6 +214,8 @@ A device credential can already send a message to an agent, and the agent runs c
 | The push subscription and the device list of the own credential | Yes |
 | The terminals (decision 0018) | No. Socket only, as today |
 | Pairing a new device, removing another device | No. Socket only |
+| Removing the device that asks | Yes |
+| The path of the own folder of a chat with no project, and the count of its files | Yes |
 | A change of settings, the commands of a repository, the files of a folder | No at first. A task opens each one with its own check |
 
 ### 5.4 The web UI from the runner
@@ -259,6 +261,7 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 - The phone installs the app from one machine, its home.
 - Each other machine is a source that the page reads across origins, with a bearer from its own pairing. The door of that machine allows the home origin by name.
 - The page joins the lists, as the desktop app joins sources today.
+- The bearer stays on the device, in the storage of the page of the home. A script in that page could read it, and act at that machine as this device until the owner removes the device there.
 - For push, the owner's machines share one VAPID key pair (section 2.6). The Mac app copies it from socket to socket when it adds a machine, and never the pairing: the private key does not go through the door or the phone.
 - The page of the home may connect only to the machines that the owner added. The home keeps that list, and only its socket changes it. A removed machine forgets the home, its push key and its subscriptions, when it answers. Only a new key pair ends the access of a host that somebody else controls. [Issue 17](issues/17-other-machines-on-the-phone.md) has the contract.
 

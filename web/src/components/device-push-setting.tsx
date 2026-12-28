@@ -4,7 +4,13 @@
 import { shortAge } from "@jrnxf/tiller/chat/client"
 import * as React from "react"
 
-import { useDevicePush, usePatchPush, useSwitchPush } from "@/api/device-push"
+import {
+  useDevicePush,
+  useMachinePushes,
+  usePatchPush,
+  useSwitchPush,
+} from "@/api/device-push"
+import { useOtherMachines } from "@/api/other-machines"
 import {
   PlainValue,
   SettingRow,
@@ -26,6 +32,24 @@ function failed(title: string) {
 
 const isDenied = () =>
   "Notification" in window && Notification.permission === "denied"
+
+/** Each machine whose pushes cannot reach this device. */
+function OtherKeyRows() {
+  const pushes = useMachinePushes()
+  return useOtherMachines()
+    .filter(({ key }) => pushes.get(key) === "other_key")
+    .map(({ key, name }) => (
+      <SettingRow
+        key={key}
+        data-slot="push-other-key"
+        data-machine={key}
+        title={`No notifications from ${name}`}
+        description="It has a push key of its own. In the tiller app on the Mac, open Machines and reconnect it. That shares the key."
+      >
+        {null}
+      </SettingRow>
+    ))
+}
 
 /** The push of this device, from the runner that serves the page. */
 export function DevicePushSetting() {
@@ -127,6 +151,7 @@ export function DevicePushSetting() {
           </PlainValue>
         )}
       </SettingRow>
+      <OtherKeyRows />
     </>
   )
 }

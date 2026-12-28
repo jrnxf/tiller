@@ -85,16 +85,18 @@ export function mutesRunnerRows(view: RunnerView): boolean {
 }
 
 /**
- * The time at which the view changes with no new event: the start of
+ * The time at which the view of a runner changes with no new event: the start of
  * "Reconnecting…". Null when no timer is needed.
  */
 export function nextRunnerChange(
   snapshot: ThreadListSnapshot,
   now: number,
 ): number | null {
-  const source = runnerSourceOf(snapshot)
-  if (source === undefined || source.downSince === null) return null
-  const view = runnerViewOf(source, now)
-  if (view.state !== "restarting" || view.reconnecting) return null
-  return source.downSince + RECONNECTING_AFTER_MS
+  const changes = snapshot.sources.flatMap((source) => {
+    if (source.downSince === null) return []
+    const view = runnerViewOf(source, now)
+    if (view.state !== "restarting" || view.reconnecting) return []
+    return [source.downSince + RECONNECTING_AFTER_MS]
+  })
+  return changes.length === 0 ? null : Math.min(...changes)
 }

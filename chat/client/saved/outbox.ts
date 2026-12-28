@@ -11,6 +11,9 @@
 // - A take back is true: it works only for a command that never left. A probe
 //   goes before each send, so a machine that is off costs no command that.
 // - A command that is not in the store never "waits": `send` rejects.
+// - Only the code `signin_required` says that the machine removed this device,
+//   and ends the outbox. A proxy at the address can answer a plain 401: the
+//   machine is then away, and each command waits.
 import {
   openDB,
   type DBSchema,
@@ -19,6 +22,7 @@ import {
 } from "idb"
 
 import {
+  ACCESS_REFUSAL,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
   REFUSAL,
@@ -173,6 +177,11 @@ export type Outbox = {
    * sign-in, and must ask the machine for nothing.
    */
   wake(): void
+  /**
+   * Takes the commands that wait for the same machine at its old address. It
+   * is one write, so each command is at one of the two at any time.
+   */
+  take(from: string, machine: string): Promise<void>
   /** Drops all commands of the machine: it removed this device. */
   clear(): Promise<void>
   /** Ends the work of this page. The commands stay. */
@@ -395,7 +404,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
       return id
     } catch (error) {
       probed = null
-      return error instanceof SourceError && error.status === 401
+      return error instanceof SourceError && error.isSigninRequired
         ? "signed_out"
         : "away"
     }
@@ -429,7 +438,12 @@ export function openOutbox(options: OutboxOptions): Outbox {
       return { kind: "unsure", answered: null }
     }
     const { status } = response
-    if (status === 401) return { kind: "signed_out" }
+    const reason = reasonOf(answer)
+    if (status === 401) {
+      return reason?.code === ACCESS_REFUSAL.signinRequired
+        ? { kind: "signed_out" }
+        : { kind: "not_taken" }
+    }
     // The door is closed, the runner stops, or too many requests came.
     if (status === 503 || status === 429) return { kind: "not_taken" }
     if (response.ok && body.kind === "change") {
@@ -444,7 +458,6 @@ export function openOutbox(options: OutboxOptions): Outbox {
         ? { kind: "refused", reason: receipt.data.reason }
         : { kind: "accepted", answer: receipt.data }
     }
-    const reason = reasonOf(answer)
     return reason !== null && status < 500
       ? { kind: "refused", reason }
       : { kind: "unsure", answered: reason }
@@ -818,6 +831,19 @@ export function openOutbox(options: OutboxOptions): Outbox {
       retryMs = RETRY_MS
       // The snapshot can miss a command, so the store decides.
       drain()
+    },
+    async take(from, machine) {
+      await write(async (store) => {
+        // A clear came first, and its delete does not see a later row.
+        if (closed) return
+        for (const row of await store.index("base").getAll(from)) {
+          if (row.machine !== null && row.machine !== machine) continue
+          // The same id and the same place in the queue.
+          await store.put({ ...row, base, machine })
+        }
+      })
+      await publish()
+      later()
     },
     clear,
     close() {

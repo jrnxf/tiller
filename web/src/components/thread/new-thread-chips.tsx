@@ -56,7 +56,7 @@ const GROUP_LABELS: Record<MenuGroup["value"], string> = {
 }
 
 /** The mark of a thread with no folder: a dashed square, as T3 Code. */
-function NoFolderMark() {
+export function NoFolderMark() {
   return <SquareDashedIcon aria-hidden className="size-4 shrink-0" />
 }
 

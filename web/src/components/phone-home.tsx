@@ -40,6 +40,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { useOtherMachines } from "@/api/other-machines"
 import { useOwnMachine } from "@/api/own-machine"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
 import { AutomationMark } from "@/components/automation-mark"
@@ -49,7 +50,12 @@ import { screens } from "@/components/nav"
 import { SidebarSheetContext } from "@/components/page"
 import { PlaceLabel } from "@/components/place-chip"
 import { RepoMark } from "@/components/repo-mark"
-import { isAway, RunnerBanner, useRunnerView } from "@/components/runner-state"
+import {
+  isAway,
+  RunnerBanner,
+  useRunnerView,
+  useRunnerViews,
+} from "@/components/runner-state"
 import { useSettings } from "@/components/settings/use-settings"
 import { TaskMark } from "@/components/task-mark"
 import { RowStatus } from "@/components/thin-sidebar"
@@ -560,6 +566,11 @@ export function PhoneHome() {
   const snapshot = useThreadListSnapshot()
   const now = useClock()
   const runner = useRunnerView()
+  const views = useRunnerViews()
+  // With one machine, an empty list says in its place that it is away. With
+  // more, the lines above name each one.
+  const alone = useOtherMachines().length === 0
+  const settled = [...views.values()].every(({ state }) => state === "ok")
   const groups = phoneGroupsOf(snapshot.threads, snapshot.needsYou)
   const scroller = React.useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = React.useState(false)
@@ -575,8 +586,7 @@ export function PhoneHome() {
       className="relative flex h-full min-h-0 flex-col"
     >
       <HomeHeader scrolled={scrolled} />
-      {/* An empty list says it in the place of the rows. */}
-      {!(empty && isAway(runner)) && <RunnerBanner />}
+      {!(alone && empty && isAway(runner)) && <RunnerBanner />}
       <div
         ref={scroller}
         onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
@@ -590,7 +600,7 @@ export function PhoneHome() {
         {!snapshot.loaded ? (
           <ListSkeleton />
         ) : empty ? (
-          <EmptyHome view={runner} />
+          (alone || settled) && <EmptyHome view={runner} />
         ) : (
           <>
             {groups.needsYou.length > 0 && (

@@ -6,6 +6,7 @@
 // skeleton has, and then nothing on the screen moves.
 import { useMacProviders, usePlanUsageRead } from "@/api/limits"
 import { codexSignInLine, limitMeters, skeletonMeters } from "@/api/limits-view"
+import { useOtherMachines } from "@/api/other-machines"
 import { useOwnMachine, type OwnMachine } from "@/api/own-machine"
 import { readsMacRunner } from "@/api/runner-settings"
 import { Meter } from "@/components/chat/meter"
@@ -37,12 +38,13 @@ const inset = "px-3.75"
 const line = cn(inset, "mt-1 text-ui leading-5 text-muted-foreground")
 
 /** The words that differ between the runner of the page and the hub. */
-const wordsOf = (machine: OwnMachine) =>
+const wordsOf = (machine: OwnMachine, others: boolean) =>
   readsMacRunner || atDoor
     ? {
-        label: machine.label,
+        // With more machines, the meters are the newest of all of them.
+        label: others ? "Plan limits" : machine.label,
         failed: "The runner did not give its limits. The app asks again soon.",
-        none: `No plan limits yet. Claude gives its limits after its first turn on ${machine.inline}.`,
+        none: `No plan limits yet. Claude gives its limits after its first turn${others ? "" : ` on ${machine.inline}`}.`,
       }
     : {
         label: "Plan limits",
@@ -86,7 +88,7 @@ function MetersSkeleton() {
 function PlanLimitsSection() {
   const { limits, failed } = usePlanUsageRead()
   const providers = useMacProviders()
-  const words = wordsOf(useOwnMachine())
+  const words = wordsOf(useOwnMachine(), useOtherMachines().length > 0)
   const now = useMinute()
   const meters = limits === undefined ? null : limitMeters(limits, now)
   const signIn =

@@ -16,7 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { toast } from "@/components/ui/toast"
-import { atDoor, shell } from "@/lib/shell"
+import { shell } from "@/lib/shell"
 
 import type { ThreadHome, ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
@@ -55,12 +55,8 @@ export function useThreadHome({
   /** A new value reads the folder again, and the last answer stays. */
   state?: string | undefined
 }) {
-  // The door of a runner has no path for the folder of a chat.
   const asks =
-    !atDoor &&
-    thread !== undefined &&
-    place !== undefined &&
-    place.folder === undefined
+    thread !== undefined && place !== undefined && place.folder === undefined
   const { data, isPending, refetch } = useQuery({
     queryKey: ["thread-home", thread, part, state],
     queryFn: async ({ signal }) =>
@@ -125,7 +121,7 @@ export function useShowFolder({
           <DialogHeader>
             <DialogTitle>Folder of this chat</DialogTitle>
             <DialogDescription>
-              {filesText(home)}, on the Mac that runs the chat.
+              {filesText(home)}, on the machine that runs the chat.
             </DialogDescription>
           </DialogHeader>
           <code className="rounded-md bg-muted px-3 py-2 font-mono text-xs leading-5 wrap-anywhere select-all">

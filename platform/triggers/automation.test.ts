@@ -625,7 +625,7 @@ test("a night of sleep starts one run for each event", async () => {
     "open catch-up 3: 2,3,4",
   ])
   expect(automation.pushes).toEqual([
-    "Missed. #1 opened by octocat. The Mac was away.",
+    "Missed. #1 opened by octocat. The machine was away.",
   ])
 })
 

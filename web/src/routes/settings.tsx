@@ -452,9 +452,9 @@ export function PhoneSection() {
 /** Which sections have content in this build (spec, section 4). */
 export const sectionShows = {
   notifications: () => true,
-  // A page from a runner has none of these yet.
+  // A page from a runner has none yet.
   approvals: () => !atDoor,
-  machines: () => !atDoor,
+  machines: () => true,
   automations: () => true,
   shortcut: () => shell !== undefined,
   providers: () => readsMacRunner,

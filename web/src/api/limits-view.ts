@@ -17,8 +17,8 @@ import type {
 const NO_LIMITS: readonly PlanLimits[] = []
 
 /**
- * The limits of one provider. `online` is there only for a reading that came
- * through the hub: the line of the Mac that gave it is open.
+ * The limits of one provider. `online` is there only for a reading of
+ * another machine, or one that came through the hub: that machine answers.
  */
 export type LimitsReading = PlanLimits & { online?: boolean }
 
@@ -30,15 +30,27 @@ export type LimitsReading = PlanLimits & { online?: boolean }
 export function limitsOfRunners(
   runners: readonly Pick<HubRunner, "machine" | "open" | "removed">[],
 ): LimitsReading[] {
+  return newestLimits(
+    runners.flatMap(({ machine, open, removed }) =>
+      removed
+        ? []
+        : readPlanLimits(machine?.limits).map((limits) => ({
+            ...limits,
+            online: open,
+          })),
+    ),
+  )
+}
+
+/** The newest reading of each provider, from the readings of all machines. */
+export function newestLimits(
+  readings: readonly LimitsReading[],
+): LimitsReading[] {
   const newest = new Map<string, LimitsReading>()
-  for (const { machine, open, removed } of runners) {
-    if (removed) continue
-    for (const limits of readPlanLimits(machine?.limits)) {
-      const held = newest.get(limits.provider)
-      if (held === undefined || limits.at > held.at) {
-        newest.set(limits.provider, { ...limits, online: open })
-      }
-    }
+  for (const reading of readings) {
+    const held = newest.get(reading.provider)
+    if (held === undefined || reading.at > held.at)
+      newest.set(reading.provider, reading)
   }
   return [...newest.values()]
 }

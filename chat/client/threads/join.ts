@@ -52,6 +52,9 @@ function wins(next: ListThread, held: ListThread): boolean {
   const own = (thread: ListThread) =>
     thread.sourceKind === "runner" && thread.place === "mac"
   if (own(next) !== own(held)) return own(next)
+  // A thread lives on one runner. A second runner that names the same id gets
+  // no message for the first one, so the first source keeps it.
+  if (next.sourceKind === "runner" && held.sourceKind === "runner") return false
   return next.summary.seq > held.summary.seq
 }
 
