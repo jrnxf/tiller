@@ -17,17 +17,19 @@ import {
   type AutomationList,
   type AutomationPatch,
   automationPatchSchema,
-  type AutomationRun,
   type AutomationRunPage,
   type AutomationSettings,
   automationSettingsPatchSchema,
   type GitHubReportAnswer,
   gitHubReportSchema,
   type ModeOfProvider,
-  REMINDER_TEXT_MAX,
   sessionInfoSchema,
 } from "@jrnxf/tiller/chat/protocol"
 
+import {
+  automationAnswer,
+  runAnswer,
+} from "../../../shared/automations/answers"
 import {
   eventTroubleOf,
   gitHubPush,
@@ -39,7 +41,13 @@ import {
   checkKnownMode,
   ownerModeOf,
 } from "../../../shared/automations/modes"
-import { describeTrigger } from "../../../shared/automations/trigger"
+import {
+  badBody,
+  checkReminderRunner,
+  checkShape,
+  movedPatch,
+  targetOf,
+} from "../../../shared/automations/shape"
 import { publishAutomationChange } from "../../automations/changes"
 import { takeEvents } from "../../automations/door"
 import { readGitHubStates, storeGitHubStates } from "../../db/automation-events"
@@ -126,39 +134,7 @@ async function bodyOf<T>(
 ): Promise<T> {
   const parsed = schema.safeParse(await readBody(request, limit))
   if (parsed.success) return parsed.data
-  const issue = parsed.error.issues[0]
-  const message = issue?.message ?? "check the fields"
-  const field = issue?.path.length ? `field "${issue.path.join(".")}"` : "body"
-  // A message of the schemas is a sentence. A message of zod is not.
-  throw invalid(
-    message.endsWith(".") ? message : `The ${field} is not valid: ${message}.`,
-  )
-}
-
-function runAnswer(row: AutomationRunRow): AutomationRun {
-  return {
-    id: row.id,
-    dueAt: row.dueAt.getTime(),
-    dueTo: row.dueTo?.getTime() ?? null,
-    count: row.count,
-    outcome: row.outcome,
-    reason: row.reason,
-    detail: row.detail,
-    startedAt: row.startedAt?.getTime() ?? null,
-    endedAt: row.endedAt?.getTime() ?? null,
-    lateMs: row.lateMs,
-    // The clock of the Mac can be ahead.
-    waitsSince:
-      row.waitsSince === null
-        ? null
-        : Math.min(row.waitsSince.getTime(), Date.now()),
-    waitedMs: row.waitedMs,
-    thread: row.thread,
-    by: row.by === "owner" ? "owner" : "trigger",
-    events: row.events,
-    eventWords: row.eventWords,
-    catchUp: row.catchUp,
-  }
+  throw badBody(parsed.error)
 }
 
 /** The lines to the runners, as these routes use them. */
@@ -173,27 +149,16 @@ function answerOf(
   facts: RunnerFacts,
   now: Date,
 ): Automation {
-  // Only the door and the settle read this time.
-  const { eventsSince: _, ...fields } = record
   const { trigger } = record
-  const { words, next } = describeTrigger(trigger, now)
   const read =
     trigger.kind === "event"
       ? facts.github?.repositories.get(trigger.filter.repository)
       : undefined
-  return {
-    ...fields,
-    words,
-    nextAt: record.nextAt?.getTime() ?? null,
-    next: record.nextAt === null ? [] : next.map((slot) => slot.at),
-    noteAt: record.noteAt?.getTime() ?? null,
-    createdAt: record.createdAt.getTime(),
-    updatedAt: record.updatedAt.getTime(),
-    deletedAt: record.deletedAt?.getTime() ?? null,
+  const github = {
     eventTrouble: eventTroubleOf(record, facts),
     eventReadAt: read?.readAt.getTime() ?? null,
-    lastRun: lastRun === undefined ? null : runAnswer(lastRun),
   }
+  return automationAnswer(record, lastRun, github, now)
 }
 
 async function answersOf(
@@ -284,89 +249,6 @@ async function checkTarget(
   if (target !== null && target.runner !== runner) {
     throw invalid("This thread is not on the runner of the automation.")
   }
-}
-
-/**
- * The patch of an automation that moves to another runner or folder. The
- * thread of a run stays in the old one, so the next run starts a new thread.
- */
-function movedPatch(
-  before: AutomationRecord,
-  patch: AutomationPatch,
-): AutomationPatch {
-  const { runner, place, thread } = patch
-  const moves =
-    (runner !== undefined && runner !== before.runner) ||
-    (place !== undefined && !Bun.deepEquals(place, before.place))
-  // A form sends each field, also the thread that stays.
-  const names = thread !== undefined && thread !== before.thread
-  if (!moves || names || before.thread === null) return patch
-  if (before.kind === "run") return { ...patch, thread: null }
-  throw invalid("A reminder moves to another runner together with its thread.")
-}
-
-/**
- * Refuses a reminder whose runner does not fit. On a GitHub event it needs
- * one: nobody else reads GitHub for it, so it would never fire (event triggers
- * spec 5.8). At a time, only a thread gives it one.
- */
-function checkReminderRunner({
-  trigger,
-  runner,
-  thread,
-}: Pick<AutomationRecord, "trigger" | "runner" | "thread">): void {
-  if (trigger.kind === "event" && runner === null) {
-    throw invalid(
-      "A reminder on a GitHub event needs a Mac that reads GitHub. Choose a Mac.",
-    )
-  }
-  const alone = thread === null && trigger.kind === "time"
-  if (alone ? runner !== null : runner === null) {
-    throw invalid(
-      "A reminder names a thread together with its runner, or neither.",
-    )
-  }
-}
-
-/**
- * Refuses a change whose row does not fit its kind (the CHECK constraints of
- * the table, spec 5.1). A create has this from its schema.
- */
-function checkShape(after: AutomationRecord): void {
-  if (after.kind === "run") {
-    if (after.runner === null) throw invalid("An automation needs a runner.")
-    return
-  }
-  const { place, result, provider, model, effort, permissionMode } = after
-  const ofRun = [place, result, provider, model, effort, permissionMode]
-  const { quiet, dailyCap } = after
-  if ([...ofRun, quiet, dailyCap].some((value) => value !== null)) {
-    throw invalid(
-      "A reminder runs no agent, so it takes only a name, a text, a trigger and a thread.",
-    )
-  }
-  if (after.prompt.length > REMINDER_TEXT_MAX) {
-    throw invalid(
-      `The text of a reminder has at most ${REMINDER_TEXT_MAX} characters.`,
-    )
-  }
-  checkReminderRunner(after)
-}
-
-/** The runner of a new automation, and the thread that it writes in. */
-function targetOf(body: AutomationCreate): {
-  runner: string | null
-  thread: string | null
-} {
-  if (body.kind === "run") {
-    return { runner: body.runner, thread: body.thread ?? null }
-  }
-  const { line, runner } = body
-  if (line === undefined) return { runner: runner ?? null, thread: null }
-  if (runner !== undefined && runner !== line.runner) {
-    throw invalid("A reminder with a thread takes the runner of that thread.")
-  }
-  return line
 }
 
 function newAutomation(
@@ -695,7 +577,7 @@ export function automationRoutes({
       )
       const body: AutomationRunPage = {
         runs: runs.map((row) => ({
-          ...runAnswer(row),
+          ...runAnswer(row, new Date()),
           threadOpens: row.thread !== null && live.has(row.thread),
         })),
         next,
