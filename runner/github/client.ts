@@ -58,11 +58,12 @@ export type GithubFailure =
 
 const SENTENCES: Record<GithubFailure, string> = {
   missing: refusedReason("The GitHub CLI (`gh`)"),
-  signed_out: "Sign in to GitHub with `gh auth login` on this Mac.",
+  signed_out:
+    "Sign in to GitHub with `gh auth login` on the machine that runs the agents.",
   not_found:
-    "GitHub has no such pull request, or the sign-in of this Mac cannot see it.",
+    "GitHub has no such pull request, or the sign-in of the machine that runs the agents cannot see it.",
   rate_limit:
-    "The GitHub rate limit of the sign-in of this Mac is used up. The watch reads again later.",
+    "The GitHub rate limit of the sign-in of the machine that runs the agents is used up. The watch reads again later.",
   timeout: "GitHub took too long to answer.",
   failed: "The GitHub CLI failed.",
 }
@@ -1299,7 +1300,7 @@ export function makeGithubClient(
       throw noAccess(answer)
         ? new GithubError(
             "not_found",
-            `The GitHub sign-in of this Mac cannot read ${formatRepository(repository)}.`,
+            `The GitHub sign-in of the machine that runs the agents cannot read ${formatRepository(repository)}.`,
           )
         : new GithubError("failed")
     }
@@ -1440,7 +1441,7 @@ export function makeGithubClient(
       if (typeof name !== "string" || name === "") {
         throw new GithubError(
           "not_found",
-          "GitHub has no such repository, or the sign-in of this Mac cannot see it.",
+          "GitHub has no such repository, or the sign-in of the machine that runs the agents cannot see it.",
         )
       }
       return name

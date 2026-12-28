@@ -142,7 +142,7 @@ export function unapprovedCreate(
     state: "refused",
     reason: {
       code: REFUSAL.gitCommandUnapproved,
-      message: `The git setting ${keys} of this repository runs a shell command that needs your approval. Approve it on the Mac, or remove it from ${file}.`,
+      message: `The git setting ${keys} of this repository runs a shell command that needs your approval. Approve it on the machine that runs the agents, or remove it from ${file}.`,
     },
   }
 }

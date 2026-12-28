@@ -716,7 +716,7 @@ export function refuseForState(
     if (secret !== "open") {
       return refuse(command, {
         code: REFUSAL.secretClosed,
-        message: "The card closed before the Mac got your answer.",
+        message: "The card closed before your answer arrived.",
       })
     }
   }
