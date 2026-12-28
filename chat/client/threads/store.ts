@@ -758,6 +758,10 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     let infoAsked = 0
     /** A read of the info found a version problem: stop following. */
     let refused = false
+    const automationsChanged = () =>
+      setState(key, {
+        automationChanges: (states.get(key)?.automationChanges ?? 0) + 1,
+      })
     /** Reads the info again while the stream goes on. */
     const refreshInfo = () => {
       const ask = (infoAsked += 1)
@@ -824,6 +828,9 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
               // The stream goes on while the info is read again.
               refreshInfo()
               break
+            case "automations":
+              automationsChanged()
+              break
             case "live":
               catchUp = false
               delay = FIRST_RETRY_MS
@@ -831,6 +838,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
               // change while this stream was down reaches no reader, so each
               // connect reads the info again.
               refreshInfo()
+              automationsChanged()
               setState(key, {
                 connection: "open",
                 loaded: true,
