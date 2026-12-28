@@ -14,7 +14,8 @@ import { join } from "node:path"
 
 import type { AutomationCreate } from "@jrnxf/tiller/chat/protocol"
 
-test.use({ baseURL: process.env.E2E_BASE_URL })
+// A route of a page does not see what a service worker asks for.
+test.use({ baseURL: process.env.E2E_BASE_URL, serviceWorkers: "block" })
 
 const HARNESS = "/__automation-preview"
 
