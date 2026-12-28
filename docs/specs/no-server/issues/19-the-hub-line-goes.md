@@ -1,6 +1,6 @@
 # The hub line and the hub source go
 
-Status: the runner half is built in PR 1176. The apps' half (`web/`, `chat/client/` and `desktop/`) is built in PR NNNN.
+Status: the runner half is built in PR 1176. The apps' half (`web/`, `chat/client/` and `desktop/`) is built in PR 1180.
 
 Changed from the plan:
 
