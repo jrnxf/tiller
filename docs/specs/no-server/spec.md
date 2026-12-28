@@ -88,7 +88,7 @@ Said by the owner on 2026-12-27. No measurement stands behind these lines.
 Each line is a guess until the gate or a task proves it.
 
 - Tailscale Serve gives a certificate that iOS trusts, and passes a long stream with no buffer. The gate proved the stream through another front (section 2.5).
-- The push service of Apple takes a push from a runner on a Mac. Google and Mozilla take one from a runner on Linux (section 2.5), and Apple takes one from a self-hosted server (section 2.1).
+- The push services of Apple, Google and Mozilla take a push from a runner on a Mac. Google and Mozilla take one from a runner on Linux (section 2.5), and Apple takes one from a self-hosted server (section 2.1).
 - iOS keeps the storage of a Home Screen web app, and removes the storage of a plain Safari tab after some days without use.
 - iOS runs no code of a web app in the background, so a queued message leaves the phone only while the app is open.
 - No data exists on how many people who download tiller own a server.
@@ -105,10 +105,10 @@ Measured on 2026-12-27 on Linux, with the spike of section 4.1. It is on the bra
 | 4 | A push from the runner | Pass: the push service of Google answered 201 for 9 of 9 pushes, and the service worker reported each one, 8 within 0.6s and one after 8.7s | Pass: the push service of Mozilla answered 201 for 6 of 6, each reported within 0.4s | Not planned |
 | 5 | A thread read and a sent message | Pass: the page shows the thread. Each of 3 messages is one time in the log, with one result | Pass: the same for 4 messages | Not run |
 
-- WebKit did not run: its system libraries are missing on the test machine, and their install needs a password. The check of WebKit stays open.
+- WebKit did not run: its system libraries are missing on the test machine, and their install needs a password. So check 3 passed in Chromium and Firefox only. The check of WebKit stays open for the test with no server (section 6.2). It does not block the door, because the owner's iPhone already took pushes from a page on a private origin (section 2.1).
 - Tailscale Serve did not run: it needs a sign-in of the owner. No front with a public certificate ran either, because the test machine cannot reach one. Both stay open and block nothing.
-- A quiet stream through both proxies stayed open for 610s with no keepalive, and the next entry then arrived. A second one with a keepalive each 15s did the same. The proxies had no stream settings, so they need none.
-- With the default idle timeout of Bun, the door cut a quiet stream after 12s. A keepalive each 15s did not save it. With `idleTimeout: 0` on the server, or `server.timeout(request, 0)` on the request, the stream stayed open.
+- A quiet stream through both proxies stayed open for 610s with no keepalive (measured with a script, not with a browser), and the next entry then arrived. A second one with a keepalive each 15s did the same. The proxies had no stream settings, so they need none.
+- With the default idle timeout of Bun, the door cut a quiet stream after 12s. A keepalive each 15s did not save it, because the cut comes first. One each 5s did. With `idleTimeout: 0` on the server, or `server.timeout(request, 0)` on the request, the stream stayed open.
 - Over an HTTP/1.1 front, Chromium opened only 5 of the 8 streams beside the list stream, and a read then got no answer in 3s. The front must speak HTTP/2, or the page must keep the lower cap of streams.
 - The front closed its connection to the door within 100ms after the browser closed a stream.
 - With two proxies, `X-Forwarded-Proto` said `http` at the door while the browser used HTTPS. So the door compares the `Origin` header with the stored public origin (section 5.1), and never with the forwarded headers.
