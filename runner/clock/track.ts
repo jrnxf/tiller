@@ -92,8 +92,8 @@ function trackSend(
   if (receipt?.state === "refused") {
     return failRun(work, row, receipt.reason)
   }
+  if (work.isSending(id) || !isTooLate(row, now)) return "works"
   const waited = now.getTime() - row.dueAt.getTime()
-  if (work.isSending(id) || waited < CATCH_UP_MS) return "works"
 
   // A crash came between the row and the start, and the runner stayed off.
   // The run becomes a missed due time.
@@ -115,6 +115,12 @@ function trackSend(
   }
   return "ended"
 }
+
+/** Whether a run that did not start yet is too old to start (spec 5.5). */
+export const isTooLate = (
+  { dueAt }: Pick<AutomationRunRow, "dueAt">,
+  now: Date,
+): boolean => now.getTime() - dueAt.getTime() >= CATCH_UP_MS
 
 /** Why a due time of `late` ms ago started no run. */
 export const missedWords = (late: number) =>

@@ -15,7 +15,7 @@ import { act } from "./act"
 import { makeClockApi, type ClockApi } from "./api"
 import { settleEvents, takeEvents } from "./events"
 import { failDue, fireDue } from "./fire"
-import { failRun, takeSend, trackRun } from "./track"
+import { failRun, isTooLate, takeSend, trackRun } from "./track"
 
 import type { Command, GitHubEvent, Receipt } from "@jrnxf/tiller/chat/protocol"
 
@@ -153,6 +153,8 @@ export function startClock({
     if (!started || stopped) return
     for (const row of store.automationRuns.allOpen()) {
       const { id, sends } = row
+      // The next check of the run ends it as missed.
+      if (isTooLate(row, new Date(time()))) continue
       if (sends === null || sending.has(id)) continue
       // A send that got no answer waits for the next tick.
       if (!again && tries.has(id)) continue
