@@ -1,6 +1,6 @@
 # The hub goes
 
-Status: the first half is built in PR 1178. The second half is built on `feat/the-hub-goes`, and its pull request waits for the end of issue 19.
+Status: the first half is built in PR 1178. The second half is built in PR 1181.
 
 Changed from the plan of the second half:
 
@@ -191,5 +191,6 @@ A search with the TypeScript checker found each export with no reader outside it
 
 ### Left for later
 
+- Cloudflare still builds `relay/` on each push to `main`, so that check fails after the merge until the owner disconnects the build. The deployed Worker does not change. The GitHub App stays: software outside tiller reads it.
 - `dependencies` of `package.json` holds the packages of the app too, not only those of the chat doors. An app that installs the `.tgz` file gets them all. A move to `devDependencies` is possible, but CI and the release workflow read the version of the Agent SDK there.
 - Some run events of `chat/protocol/events.ts` come from the agents in code, which ran on the server: `model.spend`, the states of the sandbox and the run profile. Nothing writes them now, but `chat/client/` still folds them. A removal changes the fold of the thread, so it is a task of its own.
