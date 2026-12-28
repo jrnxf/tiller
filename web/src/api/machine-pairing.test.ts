@@ -28,6 +28,9 @@ type Machine = {
 }
 const at = new Map<string, Machine>()
 const sent: string[] = []
+/** The address that gave each bearer, and each request that took one elsewhere. */
+const givenBy = new Map<string, string>()
+const strayed: string[] = []
 
 function machine(host: string, id: string): Machine {
   const one: Machine = { id, devices: new Set(), other: () => null }
@@ -39,6 +42,11 @@ async function answer(input: string, init: RequestInit = {}) {
   const { origin, pathname } = new URL(input)
   const method = init.method ?? "GET"
   sent.push(`${method} ${origin}${pathname}`)
+  const bearer = new Headers(init.headers).get("authorization")
+  const device = bearer?.replace("Bearer ", "") ?? ""
+  if (bearer !== null && givenBy.get(device) !== origin) {
+    strayed.push(`${device} to ${method} ${origin}${pathname}`)
+  }
   const one = at.get(origin)
   if (one === undefined) throw new TypeError("Failed to fetch")
   const other = one.other(pathname)
@@ -50,12 +58,11 @@ async function answer(input: string, init: RequestInit = {}) {
   if (other !== null) return other
   if (pathname === "/v1/pair/versions") return Response.json({ versions })
   if (pathname === "/v1/pair/redeem") {
-    const credential = `bearer-of-${one.id}-${one.devices.size}`
+    const credential = `bearer-${crypto.randomUUID()}`
+    givenBy.set(credential, origin)
     one.devices.add(credential)
     return Response.json({ id: "device", credential })
   }
-  const bearer = new Headers(init.headers).get("authorization")
-  const device = bearer?.replace("Bearer ", "") ?? ""
   if (!one.devices.has(device)) {
     const code = "signin_required"
     return Response.json({ code, message: "Pair." }, { status: 401 })
@@ -120,6 +127,8 @@ afterEach(async () => {
   for (const one of otherMachines.all()) await removeMachine(one)
   at.clear()
   sent.length = 0
+  givenBy.clear()
+  strayed.length = 0
 })
 
 // The bugs: the page lists the home two times, one machine two times, or gives
@@ -150,6 +159,7 @@ test("a pairing keeps no machine that is the home, is here already, or redirects
     expect(moved.devices.size).toBe(0)
   }
   expect(sent.filter((one) => one.includes("trap."))).toEqual([])
+  expect(strayed).toEqual([])
   expect(otherMachines.all().map(({ origin }) => origin)).toEqual([
     "https://build.example.com",
   ])
@@ -205,5 +215,7 @@ test.each(["removal", "signin_required"])(
     }
     await until(async () => (await onDevice()).copies.length === 0)
     expect(await onDevice()).toEqual({ waiting: [], copies: [] })
+    // The runner id is a claim: a new address must not get the old bearer.
+    expect(strayed).toEqual([])
   },
 )

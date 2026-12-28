@@ -105,6 +105,8 @@ Each path of the door as at the home (`DOOR_PATHS` in `runner/server/door-paths.
 
 The owner pairs the machine again with a link of its new address. When the runner id is the same and the old address does not answer as that machine, the record takes the new address, and the messages that wait move with it in one write. The record names the old address until the write is done, so a page that ends in the middle goes on at the next load. The saved copy does not move: the page reads it again. When the runner id differs, what waited at that address goes.
 
+The old device stays in the device list of that machine, and the owner can remove it there. The page does not end it: the runner id is only a claim, so another machine at the new address could take the old bearer and use it at the real one. A bearer goes only to the address that gave it.
+
 ### The page and its policy
 
 The `connect-src` is in the header of `index.html`, from the moment of the load. After the owner adds a machine, an open page and the saved page of the service worker still have the old policy. The browser tells the page of a blocked request with a `securitypolicyviolation` event. The page then reads `GET /v1/door/machines`. When the origin is there, the service worker saves the page again, and the page loads one time. It does this at most once in 10m for an origin, so there is no loop. The pairing link waits in `sessionStorage` over that load.

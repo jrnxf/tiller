@@ -474,16 +474,9 @@ export async function keepMachine(record: MachineRecord): Promise<boolean> {
     { ...record, ...(from.length > 0 && { from }) },
   ])
   if (!kept || from.length === 0) return kept
+  // The old device stays in the list of that machine. The runner id is only a
+  // claim, so the old bearer never goes to the new address to end it.
   await soon(moveMessages(record.runner))
-  // The machine has this device two times now. The old one has no use.
-  if (before !== undefined && before.credential !== null) {
-    void withBearer(
-      record.origin,
-      before.credential,
-      `${record.origin}/v1/devices/current`,
-      { method: "DELETE", headers: { "content-type": "application/json" } },
-    ).catch(() => undefined)
-  }
   return kept
 }
 
