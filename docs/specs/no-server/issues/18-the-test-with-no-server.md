@@ -1,6 +1,6 @@
 # The test with no server
 
-Status: item 1 built in PR 1172. Items 2 and 3 are open. Changed from the plan: the tests that only the hub has run apart (`bun run test:e2e:hub`), and only that run starts PostgreSQL. Issue 20 deletes that run. `e2e/shape.ts` starts no hub now.
+Status: item 1 built in PR 1172. Items 2 and 3 built in PR 1175: the run passed on `main` at `2328bb0ecf3c4bcb7e991c9659aaccef967d8094`, and [the result](../spec.md#62-decided-the-hub-code-goes) is in the spec. Changed from the plan: the tests that only the hub has run apart (`bun run test:e2e:hub`), and only that run starts PostgreSQL. Issue 20 deletes that run. `e2e/shape.ts` starts no hub now.
 
 Wave 5. Spec: [tiller with no server](../spec.md), section 6.2.
 
@@ -25,3 +25,15 @@ It proves each replacement before the hub goes.
 ## Dependencies
 
 All of waves 1 to 3: 02 to 16.
+
+## Not replaced
+
+These parts work only with the hub today, and no built task replaces them. Issues 19 and 20 remove them.
+
+- **The threads and the automations of another machine in the Mac app.** The app adds a machine over SSH and starts its runner, but opens no connection to it (`desktop/main/remote.ts:5-7`). Its threads come through the hub only (`shellSources` in `chat/client/threads/sources.ts`). Without the hub, a browser on the Mac at the door of that machine shows them.
+- **The icons of repositories.** The runner reads them (`runner/repositories/icon.ts`) and sends them only to the hub (`runner/hub/icons.ts`). The page reads them only from the hub (`web/src/components/repo-mark.tsx`). At the door and in an app with no hub, two letters show.
+- **The Machines view on the phone**, with the numbers of each machine (`web/src/routes/settings.tsx:457`, `web/src/routes/machines.tsx`).
+- **The folder of a thread with no repository, on the phone** (`web/src/components/thread-home.tsx:58-63`). The door has no path for it.
+- **The backend of `bun run dev` in a browser and of `tiller dev`** (`scripts/fake-service.ts`). It imports `platform/`.
+
+`e2e/no-server.ts` asks the runner for `/v1/hub` and reads `HUB_FILE` of `runner/hub/pairing.ts`. Issue 19 removes that one check. The checks of the connections stay.

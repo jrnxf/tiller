@@ -298,6 +298,20 @@ The runner keeps how the last read of each repository went, and when the owner h
 
 The reason is rule 5: no data shows a user of the second route, and the saved copy with the outbox covers its two cases for a person at the phone. The removal has no waiting period, because the owner is the only user. It starts when the test with no server passes: with no hub in reach, a browser at the door opens a thread, sends a message and gets a push, and an automation fires.
 
+**Result: passed on 2026-12-28.** The run is `bun run no-server` (`e2e/no-server.ts`), on `main` at `2328bb0ecf3c4bcb7e991c9659aaccef967d8094` plus the files of the run. One runner with a scripted agent, its door, and a Chromium that is paired with it. Each of the 36 checks passed.
+
+| Step | Result | Evidence |
+|---|---|---|
+| No hub in reach | Pass | No process and no setting of a hub or a database. The runner asked DNS only for the push service. The page asked only the door, and no path of the hub |
+| The door and the pairing | Pass | The pairing link worked, and the page turned the push on |
+| A thread at the door | Pass | The store holds one message, one turn and one result |
+| A push | Pass | It went through the push service of Google. Chromium recorded the push event, the notification and a real click, and the click opened the thread |
+| An automation at its time | Pass | It started once, 22ms after its time. Its push opened its thread |
+| The runner stops | Pass | After a reload the page opened and the thread was readable. A message waited, and arrived once after the start |
+| Times that passed with no runner | Pass | 1m late: one run. Three times of an hourly rule: one run and one missed row of two. 13h late: no run, and a "Missed" push. A second restart started nothing again |
+
+Two of the late times went back by a write in the throwaway store, because the run cannot wait for hours. Not tested: a real phone, Safari, the push services of Apple and Mozilla, a public certificate, a real agent, a real sleep of the machine, the Mac app with no hub. What the hub does with no replacement is in [the issue](issues/18-the-test-with-no-server.md#not-replaced).
+
 ## 7. The path away from the hub
 
 - **The automations of today.** No move is needed. The server is stopped, and it ran a release from before the automations.
