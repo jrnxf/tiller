@@ -1,19 +1,20 @@
 // The automation tools: `automations.remind`, `automate`, `change`, `pause`,
 // `resume`, `delete` and `list` (automations spec 5.12). With them, the owner
 // makes a reminder or an automation with a plain sentence in a thread, and
-// changes it with a later one. The hub keeps the clock, so each tool calls
-// its API with the runner credential (`runner/hub/automations.ts`).
+// changes it with a later one. The clock of this runner keeps them
+// (`runner/clock/`), so each tool calls it in the same process, with or
+// without a hub.
 //
-// The rules that only the runner can check are here:
+// The rules of a call from a thread are here:
 // - The time zone is that of the device that sent the message of the owner.
 //   No tool reads the zone of this machine.
 // - A turn that an automation, the watch or another thread started has no
 //   words of the owner. It can list and pause, and it makes and changes
 //   nothing, so no automation makes more of them by itself.
-// - A thread acts only on the automations that it made. The API lets a runner
-//   reach each automation of its own.
+// - A thread acts only on the automations that it made. The clock reaches
+//   each automation of this runner.
 // - No automation runs in a wider mode than the live mode of this thread. The
-//   hub may have no copy of a new thread yet.
+//   clock knows only the limits of the owner.
 //
 // Each change writes one `automation.link` entry: the receipt of the owner.
 
@@ -41,7 +42,6 @@ import { z } from "zod"
 
 import { mayChange } from "./modes"
 import {
-  type AutomationAccess,
   type Caller,
   defineTool,
   fail,
@@ -51,7 +51,7 @@ import {
   type ToolResult,
 } from "./tool"
 
-import type { AutomationAnswer } from "../hub/automations"
+import type { ClockAnswer } from "../clock/clock"
 
 /** The sentence of a message with no time zone (automations spec 5.12). */
 export const NO_ZONE =
@@ -74,12 +74,6 @@ async function guarded(work: () => Promise<ToolResult>): Promise<ToolResult> {
   }
 }
 
-function accessOf({ runner }: ToolContext): AutomationAccess {
-  return (
-    runner.automations ?? refuse("This runner has no hub to keep automations.")
-  )
-}
-
 /** Refuses a turn that the owner did not start (see the head of the file). */
 function checkAsked({ caller, signal }: ToolContext): void {
   if (signal.aborted) refuse("The calling turn ended.")
@@ -91,9 +85,9 @@ function checkAsked({ caller, signal }: ToolContext): void {
 }
 
 /**
- * The context as it is now. A read of the hub takes up to 15s, and the owner
- * can stop the turn or narrow the mode in that time. So each tool takes this
- * after its last read, and writes with no wait in between.
+ * The context as it is now. The owner can stop the turn or narrow the mode
+ * after the call came. So each tool takes this after its last read, and writes
+ * with no wait in between.
  */
 function live(context: ToolContext): ToolContext {
   const { caller, runner, signal } = context
@@ -431,10 +425,11 @@ function viewOf(automation: Automation) {
   }
 }
 
-/** The answer of the hub, or its refusal with the first automation. */
-function valueOf<T>(answer: AutomationAnswer<T>): T {
+/** The answer of the clock, or its refusal with the first automation. */
+function valueOf<T>(answer: ClockAnswer<T>): T {
   if (answer.ok) return answer.value
-  const { message, twin } = answer
+  const { code, message, twin } = answer
+  if (code === "not_found") refuse(`${message} Call list.`)
   return refuse(
     twin === undefined
       ? message
@@ -477,14 +472,18 @@ async function receipt(
   before?: Automation,
 ): Promise<ToolResult> {
   const { caller, toolUseId } = context
-  const written = await accessOf(context).record(caller.thread, caller.turn, {
-    type: "automation.link",
-    automation: after.id,
-    act,
-    after: fieldsOf(after),
-    ...(before === undefined ? {} : { before: fieldsOf(before) }),
-    ...(toolUseId === null ? {} : { toolUseId }),
-  })
+  const written = await context.runner.automations.record(
+    caller.thread,
+    caller.turn,
+    {
+      type: "automation.link",
+      automation: after.id,
+      act,
+      after: fieldsOf(after),
+      ...(before === undefined ? {} : { before: fieldsOf(before) }),
+      ...(toolUseId === null ? {} : { toolUseId }),
+    },
+  )
   return ok({
     act,
     ...viewOf(after),
@@ -502,7 +501,7 @@ async function ownAutomation(
   context: ToolContext,
   id: string,
 ): Promise<Automation> {
-  const { api } = accessOf(context)
+  const { api } = context.runner.automations
   const automation = valueOf(await api.read(id))
   const { madeBy } = automation
   if (madeBy.kind !== "thread" || madeBy.thread !== context.caller.thread) {
@@ -519,7 +518,7 @@ async function ownAutomation(
 // agent. Zod drops one with no word, and the agent then tells the owner of a
 // change that never came.
 
-// No length here: the hub refuses a long one with a sentence for the owner.
+// No length here: the clock refuses a long one with a sentence for the owner.
 const name = z
   .string()
   .describe("A short name of the work, like Check the deploy.")
@@ -561,7 +560,7 @@ export const automationRemind = defineTool({
   changes: false,
   handler(input, context) {
     return guarded(async () => {
-      const { api } = accessOf(context)
+      const { api } = context.runner.automations
       checkAsked(context)
       const trigger =
         startOf(input, context, ownThread(context).place.repository) ??
@@ -598,7 +597,7 @@ export const automationAutomate = defineTool({
   changes: true,
   handler(input, context) {
     return guarded(async () => {
-      const { api } = accessOf(context)
+      const { api } = context.runner.automations
       checkAsked(context)
       const trigger =
         startOf(
@@ -683,12 +682,12 @@ export const automationChange = defineTool({
   changes: false,
   handler(input, context) {
     return guarded(async () => {
-      const { api } = accessOf(context)
+      const { api } = context.runner.automations
       checkAsked(context)
       if (input.text !== undefined && input.prompt !== undefined) {
         refuse("Give text for a reminder or prompt for an automation.")
       }
-      // The service keeps both in one field, so either name gives the words.
+      // The store keeps both in one field, so either name gives the words.
       const words = input.prompt ?? input.text
       const before = await ownAutomation(context, input.id)
       const now = live(context)
@@ -768,7 +767,7 @@ export const automationPause = defineTool({
   changes: false,
   handler(input, context) {
     return guarded(async () => {
-      const { api } = accessOf(context)
+      const { api } = context.runner.automations
       const before = await ownAutomation(context, input.id)
       live(context)
       const after = valueOf(await api.act(before.id, "pause"))
@@ -786,7 +785,7 @@ export const automationResume = defineTool({
   changes: false,
   handler(input, context) {
     return guarded(async () => {
-      const { api } = accessOf(context)
+      const { api } = context.runner.automations
       checkAsked(context)
       const before = await ownAutomation(context, input.id)
       const now = live(context)
@@ -809,7 +808,7 @@ export const automationDelete = defineTool({
   changes: false,
   handler(input, context) {
     return guarded(async () => {
-      const { api } = accessOf(context)
+      const { api } = context.runner.automations
       checkAsked(context)
       const before = await ownAutomation(context, input.id)
       live(context)
@@ -827,7 +826,7 @@ export const automationList = defineTool({
   changes: false,
   handler({ timeZone }, context) {
     return guarded(async () => {
-      const { api } = accessOf(context)
+      const { api } = context.runner.automations
       const { thread } = context.caller
       const all = valueOf(await api.list())
       if (timeZone !== undefined && !isTimeZone(timeZone)) {
