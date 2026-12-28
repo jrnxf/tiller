@@ -3,7 +3,8 @@
 // no Mac app of its own, with no sudo: a launch agent on macOS, a systemd
 // user unit on Linux. The Mac app does not use it for a machine that it adds
 // over SSH: there the runner installs its service itself, at its first
-// automation, and `remove --added` removes only that one. With `--json`, it prints exactly one JSON line, for a script.
+// automation, and `remove --added` removes only that one. With `--json`, it
+// prints exactly one JSON line, for a script.
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 
