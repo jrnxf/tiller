@@ -497,13 +497,10 @@ test("an event is lost when its write failed", async () => {
   using list = listClock([labels])
   await list.start().tick()
 
-  // More labels than one page of GitHub has.
-  const items = Array.from({ length: 12 }, (_, at) => ({
+  // More issues than one page has, and the oldest one is not on the first.
+  const items = Array.from({ length: 45 }, (_, at) => ({
     number: at + 1,
-    labeledAt: Array.from(
-      { length: 10 },
-      (_, second) => START + (at * 10 + second) * 1_000,
-    ),
+    labeledAt: [START + at * 1_000],
   }))
   const keys = items.flatMap(({ number, labeledAt }) =>
     labeledAt.map((at) => keyOf(number, at)),
@@ -515,7 +512,11 @@ test("an event is lost when its write failed", async () => {
   await pass(MINUTE)
   list.takes = () => true
   await pass(3 * MINUTE)
-  expect(list.given).toEqual([keys, keys, keys.slice(0, 1)])
+  expect(list.given.map((given) => given.toSorted())).toEqual([
+    keys.toSorted(),
+    keys.toSorted(),
+    keys.slice(0, 1),
+  ])
 })
 
 test("a repository that is gone costs a call each minute", async () => {
