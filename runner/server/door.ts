@@ -83,8 +83,9 @@ const BODY_MS = 10_000
 /**
  * The redeem bodies that the door reads at one time. A redeem needs no
  * credential, so without a cap a stranger could hold any number of them open.
+ * The bodies hold at most 1 MiB together.
  */
-export const DOOR_REDEEMS = 8
+export const DOOR_REDEEMS = 256
 
 /** The free disk that an upload keeps, as the hub does. */
 const MIN_FREE_BYTES = 4 * 1024 ** 3

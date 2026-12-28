@@ -11,7 +11,7 @@ Status: built in PR 1160. Changed from the plan:
 - A restart of the runner ends each open pairing code. A code ends on the clock of the process and on the wall clock, whichever comes first.
 - A body can take seconds. So the door checks the credential and its own state again after a body, right before the command runs. A change of the origin starts a new listener, and ends each open stream and upload.
 - A `thread.create` from an app that names `place.worktree` gets 403 `place_refused`, on the socket and at the door. The agent takes its hooks and its MCP servers from that folder, and the trust check does not read it. A later path that takes a place, such as `/v1/automations`, needs the same check.
-- An open code passes at the failure limit, so wrong codes of a stranger block no pairing. The door reads at most 8 redeem bodies at one time, and a new one ends the oldest.
+- An open code passes at the failure limit, so wrong codes of a stranger block no pairing. The door reads at most 256 redeem bodies at one time (1 MiB together), and a new one ends the oldest. So a flood through a public front can block a pairing while it runs, but it gives no access.
 
 Wave 1. Spec: [tiller with no server](../spec.md), section 5.1 and 5.3.
 
