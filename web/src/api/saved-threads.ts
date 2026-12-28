@@ -31,11 +31,20 @@ if (savedThreads !== null) {
 }
 
 let list: Promise<ListSeed | null> | null = null
+let machine: string | null = null
 
 /** The kept list, read once, when the page opens. */
 export function savedList(): Promise<ListSeed | null> {
-  list ??= savedThreads?.readList() ?? Promise.resolve(null)
+  list ??= (savedThreads?.readList() ?? Promise.resolve(null)).then((kept) => {
+    machine = kept?.info.name ?? null
+    return kept
+  })
   return list
+}
+
+/** The name of the machine in the kept list, or null before its read. */
+export function savedMachineName(): string | null {
+  return machine
 }
 
 /** Keeps the log of an open thread on the device while the view shows it. */

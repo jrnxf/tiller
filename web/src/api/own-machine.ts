@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query"
 
 import { atDoor } from "../lib/shell"
 import { protocolInfoQuery } from "./protocol-source"
+import { savedMachineName } from "./saved-threads"
 
 export type OwnMachine = {
   /** "This Mac", or the name. */
@@ -26,5 +27,6 @@ export function ownMachine(name: string | null | undefined): OwnMachine {
 /** The words, for a part of the page that holds no info of the runner. */
 export function useOwnMachine(): OwnMachine {
   const { data } = useQuery({ ...protocolInfoQuery, enabled: atDoor })
-  return ownMachine(data?.name)
+  // A machine that is off gives no info. Its kept list has the name.
+  return ownMachine(data?.name ?? savedMachineName())
 }

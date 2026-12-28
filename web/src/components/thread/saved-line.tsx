@@ -7,6 +7,7 @@ import * as React from "react"
 
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { useThreadView } from "@/components/thread/thread-view"
+import { useClockValue } from "@/lib/clock"
 
 /**
  * How long a thread is behind before the line shows. A short break shows only
@@ -26,17 +27,11 @@ function BehindLine({ inStepAt }: { inStepAt: number }) {
   const [opened] = React.useState(() => Date.now())
   // A machine that is off for a while shows the line in the first frame.
   const since = Math.min(opened, machine?.downSince ?? opened)
-  const [now, setNow] = React.useState(opened)
-  const shows = now - since >= SHOW_MS
-  React.useEffect(() => {
-    const tick = () => setNow(Date.now())
-    if (shows) {
-      const timer = setInterval(tick, 30_000)
-      return () => clearInterval(timer)
-    }
-    const timer = setTimeout(tick, Math.max(0, since + SHOW_MS - Date.now()))
-    return () => clearTimeout(timer)
-  }, [shows, since])
+  const shows = useClockValue((now) => now - since >= SHOW_MS, true)
+  const age = useClockValue((now) => {
+    const ms = now - inStepAt
+    return ms < 60_000 ? "less than 1m" : shortAge(ms)
+  }, true)
   if (!shows) return null
   return (
     <div
@@ -53,8 +48,7 @@ function BehindLine({ inStepAt }: { inStepAt: number }) {
           <span className="font-medium text-foreground">
             {machine?.info?.name ?? "The machine"} does not answer.
           </span>{" "}
-          This is the copy on this device, last in step{" "}
-          {shortAge(now - inStepAt)} ago.
+          This is the copy on this device, last in step {age} ago.
         </span>
       </p>
     </div>
