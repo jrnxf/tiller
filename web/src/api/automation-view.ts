@@ -266,7 +266,6 @@ export type HistoryRow = {
 const PASSED = new Map<string, (runner: string) => string>([
   ["still_working", () => "The run before it still worked."],
   ["waits_on_you", () => "The run before it waited on you."],
-  ["waits_for_runner", (runner) => `A run already waited for ${runner}.`],
   ["daily_cap", () => "The runs of the day reached the limit."],
   ["runner_away", (runner) => `${atStart(runner)} was offline.`],
 ])

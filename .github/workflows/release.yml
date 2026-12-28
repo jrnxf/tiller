@@ -1,6 +1,7 @@
 # Publishes a release: a version tag on main and a GitHub release that
 # carries the packed app as a .tgz file with the runner binaries and their
-# SHA256SUMS. A project installs the app from the URL of that .tgz file.
+# SHA256SUMS. The items of registry.json name the URL of that .tgz file for
+# the chat doors.
 # Nothing goes to npm. docs/release.md has the steps around it.
 #
 # A pushed v* tag starts it. A manual run (workflow_dispatch) checks a tag

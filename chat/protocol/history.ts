@@ -1,12 +1,12 @@
 // The tail read and the history pages (thread protocol spec 5.13 and 5.14):
 // the turn starts of a log, the query values of both paths, the answer of a
 // page, and where a tail or a page starts. Pure functions: the runner, the
-// hub copy, the fake source and the tests all call them, so each source
+// fake source and the tests all call them, so each source
 // cuts a log at the same places.
 import { z } from "zod"
 
-import { frameBytes, MAX_BATCH_BYTES } from "./line"
-import { apiGapSchema, cursorSchema } from "./schema"
+import { frameBytes, MAX_BATCH_BYTES } from "./copy"
+import { cursorSchema } from "./schema"
 import {
   entrySchema,
   firstGap,
@@ -30,9 +30,6 @@ export const PAGE_TURNS_MAX = 20
 
 /** The `tail` of a thread view: the last turn and the one before it. */
 export const VIEW_TAIL = 1
-
-/** The `gap` frame of a thread stream, as `apiGapSchema` checks it. */
-export const gapFrameSchema = apiGapSchema
 
 /**
  * The answer of `GET /v1/threads/:thread/history`. `entries` are a range of

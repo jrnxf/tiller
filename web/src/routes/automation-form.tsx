@@ -269,9 +269,7 @@ function Loaded({
   const threadsOf = (runner: string | null) =>
     all.flatMap(({ summary }) => (summary.runner === runner ? [summary] : []))
   const nameOf = (runner: string) =>
-    machines.find((one) => one.runner === runner)?.name ??
-    all.find(({ summary }) => summary.runner === runner)?.summary.owner?.name ??
-    "Another machine"
+    machines.find((one) => one.runner === runner)?.name ?? "Another machine"
 
   const model = {
     provider: picked?.provider ?? CLAUDE_PROVIDER.id,

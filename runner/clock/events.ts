@@ -128,11 +128,7 @@ function miss(
 ): void {
   const { upSince, store } = work
   const automationId = automation.id
-  // The shared reasons tell the clock from the runner. Here both are one.
-  const reasonOf = (event: TakenEvent) => {
-    const reason = missedReason(event, state, upSince)
-    return reason === "hub_away" ? "runner_away" : reason
-  }
+  const reasonOf = (event: TakenEvent) => missedReason(event, state, upSince)
   let told = false
   for (const reason of new Set(old.map(reasonOf))) {
     const events = old.filter((event) => reasonOf(event) === reason)

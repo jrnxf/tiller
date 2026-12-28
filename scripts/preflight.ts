@@ -1,6 +1,7 @@
 // Runs every gate in parallel and prints only the output of the ones that fail.
 // A check in `serial` runs after the parallel ones, one at a time: the package
-// check and the browser tests each build the app and start their own servers.
+// check and the browser tests each build the app, and the browser tests start
+// their own servers.
 //
 //   bun preflight [--group checks|tests|browser]
 //
@@ -93,8 +94,8 @@ function processes() {
 }
 
 // The process `root` and every process under it. A process that its parent
-// left behind on purpose (a Postgres server, the reaper of a test cluster) now
-// has another parent, so it stays and does its own cleanup.
+// left behind on purpose now has another parent, so it stays and does its own
+// cleanup.
 function tree(root: number): Proc[] {
   const all = processes()
   const found = all.filter((p) => p.pid === root)

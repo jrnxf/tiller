@@ -73,7 +73,7 @@ export type EventMapper = {
    * Gives a steer event of the runner its seq number. The SDK stream does
    * not echo a steer, so the runner tells the mapper. JS runs one callback
    * at a time, so a call from steer() outside the pump cannot split a map.
-   * A line of the service, as a refusal of the model proxy, takes a seq in
+   * A line of the runner, as a refusal of the model proxy, takes a seq in
    * the same way.
    */
   record(
@@ -164,7 +164,7 @@ export const initialMapperState: MapperState = {
 
 export function createEventMapper(options: {
   state?: MapperState
-  /** Milliseconds. The service passes Date.now, the tests a fake clock. */
+  /** Milliseconds. The runner passes Date.now, the tests a fake clock. */
   now: () => number
   /**
    * False for a stream from the sandbox (M4 6.11). Code in the sandbox can
@@ -175,7 +175,7 @@ export function createEventMapper(options: {
    */
   trusted?: boolean
   /**
-   * The lowest seq of the stream, over the saved one: the service can write
+   * The lowest seq of the stream, over the saved one: the runner can write
    * events after the saved state, as at the open of the sandbox.
    */
   firstSeq?: number
@@ -209,7 +209,7 @@ export function createEventMapper(options: {
 
   // A waiting tool of a resume gets its result before the first model call
   // of the stream, as the call that the owner answered runs first. A call
-  // that a stop of the service cut off gets no result, so it stops at that
+  // that a stop of the runner cut off gets no result, so it stops at that
   // model call.
   const waitsForResult = new Set(tools.keys())
 

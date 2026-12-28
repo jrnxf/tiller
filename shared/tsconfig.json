@@ -1,5 +1,5 @@
 {
-  // No DOM: the runner and the service read this code too.
+  // No DOM: the runner reads this code too.
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2023"],

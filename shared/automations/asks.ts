@@ -1,7 +1,7 @@
 // What a run asks the owner (automations spec 5.9): the approvals and the
 // questions of its turns, read from the copy of its thread. The log holds
 // each ask and its end, so one read gives the ask that is open now and the
-// time of the waits that are over, also after a stop of the service.
+// time of the waits that are over, also after a stop of the runner.
 
 import {
   type ApprovalEvent,

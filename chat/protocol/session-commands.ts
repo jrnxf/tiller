@@ -1,8 +1,7 @@
 // The one rule of the slash command list on the wire (thread protocol spec
 // 5.3): a reader that says it knows the rule gets the list only when it
 // changes. The list is up to 64 KiB, and most state changes keep it. The
-// thread stream of a runner, the thread stream of a hub and the line of a
-// runner to its hub each send a state through this rule.
+// thread stream of a runner sends each state through this rule.
 import type { SlashCommand } from "./session"
 
 /** Whether two lists have the same rows in the same order. */

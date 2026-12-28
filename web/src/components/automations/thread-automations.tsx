@@ -11,7 +11,6 @@ import * as React from "react"
 import { useAutomationActs, WAITS } from "@/api/automation-acts"
 import { useAutomationMachines } from "@/api/automation-machines"
 import { automationsQuery, type AutomationAct } from "@/api/automations"
-import { appThreadList } from "@/api/thread-sources"
 import { useConversationScroller } from "@/components/ai/conversation"
 import { useThreadViewEntries } from "@/components/thread/thread-log-context"
 import { scrollMotion } from "@/hooks/use-media-query"
@@ -60,16 +59,6 @@ const Context = React.createContext<ThreadAutomations | null>(null)
 /** Null outside a thread view. */
 export function useThreadAutomations(): ThreadAutomations | null {
   return React.use(Context)
-}
-
-/** The name of the owner of a runner, from a thread that it holds. */
-function ownerName(runner: string): string | null {
-  const { all, archived } = appThreadList().snapshot()
-  const row = [...all, ...archived].find(
-    ({ summary }) =>
-      summary.runner === runner && summary.owner?.name !== undefined,
-  )
-  return row?.summary.owner?.name ?? null
 }
 
 /** It must be inside the `ConversationProvider` of the thread. */
@@ -198,7 +187,7 @@ export function ThreadAutomationsProvider({
       const known = machines.find((one) => one.runner === id)
       if (known !== undefined) return known.name
       const name = id === runner ? threadRunnerName : null
-      return name ?? ownerName(id) ?? "Another machine"
+      return name ?? "Another machine"
     },
     [machines, runner, threadRunnerName],
   )
