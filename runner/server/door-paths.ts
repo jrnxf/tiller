@@ -25,7 +25,7 @@ export type DoorPath = {
    * - command: as absent, for a command of `DOOR_COMMANDS`.
    * - automation-settings: as absent, for a patch that names no `modes`.
    * - upload: the handler reads the raw bytes, under the upload bounds.
-   * - redeem, check, device: the door answers itself.
+   * - redeem, check, device, push: the door answers itself.
    */
   serve?:
     | "stream"
@@ -35,6 +35,7 @@ export type DoorPath = {
     | "redeem"
     | "check"
     | "device"
+    | "push"
   /** The most bytes of a JSON body. With none, the path takes no body. */
   maxBody?: number
 }
@@ -78,6 +79,12 @@ export const DOOR_PATHS: readonly DoorPath[] = [
     public: true,
   },
   { method: "GET", path: "/v1/devices", serve: "device" },
+  // The push of the device that asks, and of no other.
+  { method: "GET", path: "/v1/push", serve: "push" },
+  { method: "PUT", path: "/v1/push", serve: "push", maxBody: 4 * KIB },
+  { method: "PATCH", path: "/v1/push", serve: "push", maxBody: KIB },
+  { method: "DELETE", path: "/v1/push", serve: "push" },
+  { method: "POST", path: "/v1/push/report", serve: "push", maxBody: KIB },
   { method: "GET", path: "/v1/automations" },
   { method: "POST", path: "/v1/automations", maxBody: 64 * KIB },
   { method: "POST", path: "/v1/automations/draft", maxBody: 64 * KIB },
@@ -114,7 +121,8 @@ export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "turn.cancel",
   "turn.retry",
   "task.stop",
-  // Only a known value of the effort, the permission mode or the model.
+  // Only a known effort or permission mode. The model is any text that is not
+  // blank, because an agent can take a name that its list does not hold.
   "option.set",
   // The title and the archive mark, on its own thread only.
   "thread.update",

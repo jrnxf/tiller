@@ -18,7 +18,12 @@ test.afterAll(async () => {
   await runner?.stop()
 })
 
-test.use({ ignoreHTTPSErrors: true })
+// The door of the test has its own certificate. The first option does not cover
+// the script of the service worker, and the second one does.
+test.use({
+  ignoreHTTPSErrors: true,
+  launchOptions: { args: ["--ignore-certificate-errors"] },
+})
 
 // Value 95: the core promise of the app with no server. The production build,
 // the door, the pairing, the cookie and the runner core are all real. No lower

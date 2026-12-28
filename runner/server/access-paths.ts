@@ -41,10 +41,12 @@ export function deviceRow(device: PairedDevice, current: boolean): DeviceRow {
 /**
  * The answer of an access path, or null for another path. `door` is the
  * public origin of the door, for the link of a pairing that names no other.
+ * `lastPushes`: when each device last said that a push came.
  */
 export async function accessPaths(
   access: Access,
   door: string | null,
+  lastPushes: () => ReadonlyMap<string, number | null>,
   request: Request,
   url: URL,
 ): Promise<Response | null> {
@@ -95,12 +97,12 @@ export async function accessPaths(
     return Response.json(answer)
   }
   if (url.pathname === "/v1/devices" && method === "GET") {
+    const pushes = lastPushes()
     const answer: RunnerDeviceList = {
       devices: access.devices().map((device) => ({
         // The owner asks on the socket, not a device.
         ...deviceRow(device, false),
-        // No push goes out yet (no server issue 06).
-        lastPushAt: null,
+        lastPushAt: pushes.get(device.id) ?? null,
       })),
     }
     return Response.json(answer)
