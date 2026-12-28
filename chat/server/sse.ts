@@ -56,7 +56,7 @@ export type SseOptions = {
  * client that stopped reading loses only its socket, and reads again from
  * its last cursor or Last-Event-ID. The next request on a kept-alive socket
  * gets the 60s of the server again (measured on Bun 1.4.5). The pull
- * streams of the hub (platform/hub/bus.ts) use it too.
+ * streams of the hub use it too.
  */
 export const CLOSED_IDLE_SECONDS = 10
 
