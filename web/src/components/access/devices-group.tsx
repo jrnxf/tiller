@@ -63,7 +63,7 @@ import { recall, remember } from "@/lib/remember"
 import { cn } from "@/lib/utils"
 import { PAIR_PATH } from "@/routes/sign-in"
 
-const CLIENT_ICON: Record<
+export const CLIENT_ICON: Record<
   DeviceClient | "unknown",
   React.ComponentType<{ className?: string; "aria-hidden"?: boolean }>
 > = {
@@ -80,7 +80,10 @@ const NOW_MS = 60_000
 const NAME_MAX = 100
 
 /** "Now", "Last used 2d ago", or "Paired 3h ago" for a device with no use. */
-export function lastUsedWords(row: DeviceRow, now: number): string {
+export function lastUsedWords(
+  row: Pick<DeviceRow, "current" | "lastUsedAt" | "createdAt">,
+  now: number,
+): string {
   if (row.current) return "Now"
   if (row.lastUsedAt === null) {
     return `Paired ${shortAge(now - row.createdAt)} ago`
@@ -304,8 +307,8 @@ const DEVICE_ROWS = "settings-device-rows"
 
 /** One skeleton row for each device of the last visit, or one row on a
  * first visit. So the list takes no new space when it loads. */
-function DeviceRowsSkeleton() {
-  const saved = recall<number>(DEVICE_ROWS) ?? 1
+export function DeviceRowsSkeleton({ name = DEVICE_ROWS }: { name?: string }) {
+  const saved = recall<number>(name) ?? 1
   const count = Number.isInteger(saved) ? Math.min(Math.max(1, saved), 100) : 1
   return Array.from({ length: count }, (_, index) => (
     <DeviceRowSkeleton key={index} />

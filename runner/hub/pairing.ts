@@ -169,7 +169,7 @@ const ANSWER_LIMIT = 64 * 1024
  * URL, so it can name any server: the runner never reads an answer of any
  * size.
  */
-export async function jsonOf(
+async function jsonOf(
   response: Response,
   limit = ANSWER_LIMIT,
   cut?: () => void,

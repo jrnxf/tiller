@@ -75,6 +75,34 @@ test("a pairing link that I used on my phone lets a second person in", () => {
   expect(access.devices()).toHaveLength(1)
 })
 
+test("a code that I closed on my screen still pairs a phone, and no notice says so", () => {
+  const { access } = setup()
+  const notices: string[] = []
+  access.onPaired(() => {
+    throw new Error("A window is gone.")
+  })
+  const leave = access.onPaired(({ name }) => notices.push(name))
+
+  const closed = access.makePairing()
+  expect(access.endPairing(closed.id)).toBe(true)
+  expect(access.redeem({ ...phone, code: closed.code })).toEqual(invalid)
+  expect(access.pairing(closed.id)).toMatchObject({ state: "ended" })
+  expect(notices).toEqual([])
+
+  const open = access.makePairing()
+  expect(access.pairing(open.id)).toMatchObject({ state: "open", usedBy: null })
+  const made = access.redeem({ ...phone, code: open.code })
+  if (!made.ok) throw new Error(made.error)
+  expect(access.pairing(open.id)).toMatchObject({
+    state: "used",
+    usedBy: { id: made.device, name: phone.name },
+  })
+  expect(notices).toEqual([phone.name])
+  leave()
+  pair(access)
+  expect(notices).toHaveLength(1)
+})
+
 test("a phone that I removed still reads my threads", () => {
   const { access } = setup()
   const lost = pair(access)

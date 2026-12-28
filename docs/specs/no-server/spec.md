@@ -180,7 +180,7 @@ Each part is proposed. The gate can change it.
 
 - The rules of the sign-in spec carry over: a one-time pairing with a short life, a credential of 32 random bytes, and only its hash in the store.
 - The tables move to the SQLite store of the runner. The pure code of `platform/access/` moves to a shared folder.
-- The Mac app shows the pairing as a code to scan. A machine with no screen prints the link with `tiller-runner pair`.
+- The Mac app shows the pairing as a code to scan. A machine with no screen turns the door on with `tiller-runner phone on --origin https://<host>`, and prints the link with `tiller-runner pair`.
 - A browser holds the credential in the `__Host-` cookie. A source on another origin sends it as a bearer (section 5.7).
 - Settings lists each device with its name, its last use and its last push. "Remove" deletes the credential and closes its streams in the same process.
 - The identity headers of Tailscale are not a sign-in. The credential is the check.
@@ -249,7 +249,9 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 
 ### 5.9 GitHub triggers
 
-The read loop stays in the runner. It hands each new event to the local clock, not to the hub. The runner writes the seen key and the run in one transaction.
+The read loop stays in the runner. It hands each new event to the local clock, not to the hub. The runner writes the seen key and the run in one transaction. The loop takes what it reads from the active automations of the clock, and follows each change with no restart. An event that the clock did not take comes again at the next read.
+
+The runner keeps how the last read of each repository went, and when the owner heard that the reads stopped. So a restart does not tell the owner twice. The runner no longer reads GitHub for an automation of the hub: that one shows the state "too old" until the hub goes.
 
 ## 6. Decisions
 

@@ -14,6 +14,9 @@ const MAX_TEXT = 200
 /** The longest thread id. A protocol id is a UUID, a host id a run id. */
 const THREAD_ID = /^[\w.:-]{1,128}$/
 
+/** The id of a section of the settings dialog. */
+const SECTION_ID = /^[a-z-]{1,32}$/
+
 /** The last needs-you set of the window. Issues 11 and 16 read it. */
 let needsYou: NeedsYou = { count: 0, threads: [] }
 
@@ -54,22 +57,32 @@ export function threadPath(thread: string): string {
   return `/threads/${encodeURIComponent(thread)}`
 }
 
+/** The path that a click on an alert opens, or null for a bad target. */
+function alertPath(fields: Record<string, unknown>): string | null {
+  const { settings } = fields
+  if (typeof settings === "string") {
+    return SECTION_ID.test(settings) ? `/?settings=${settings}` : null
+  }
+  const thread = threadId(fields.thread)
+  return thread === null ? null : threadPath(thread)
+}
+
 function notify(_context: ShellContext, alert: unknown): void {
   const fields =
     typeof alert === "object" && alert !== null
       ? (alert as Record<string, unknown>)
       : {}
-  const thread = threadId(fields.thread)
+  const path = alertPath(fields)
   const title = text(fields.title)
   const line = text(fields.line)
-  if (thread === null || title === null || line === null) {
-    throw new Error("An alert has a thread id, a title and a line.")
+  if (path === null || title === null || line === null) {
+    throw new Error("An alert has a thread or a section, a title and a line.")
   }
   const notification = new Notification({ title, body: line })
   showing.add(notification)
   notification.on("click", () => {
     showing.delete(notification)
-    go(threadPath(thread))
+    go(path)
   })
   notification.on("close", () => showing.delete(notification))
   // An unsigned app gets `failed` and shows no alert (spec section 2).
