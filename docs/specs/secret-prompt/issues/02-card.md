@@ -1,6 +1,6 @@
 # The secret card
 
-Status: planned. It waits on the owner's pick of the mock (spec section 7.3).
+Status: dropped, never built. The owner dropped the tool on 2026-12-27, so that no path collects secrets where an agent could go rogue. The agent gives the owner exact steps instead (the status of [the spec](../spec.md)).
 
 Wave 2. Spec: [a secret prompt for an agent](../spec.md), section 5.8.
 

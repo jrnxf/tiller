@@ -34,7 +34,6 @@ import {
 import type { AutomationFrom } from "@jrnxf/tiller/chat/protocol"
 
 import type { ToolServerAccess } from "../queue/types"
-import type { SecretValues } from "../secrets/values"
 import type { TokenRegistry } from "./registry"
 
 /** The runner core as the tool server reads it. */
@@ -50,11 +49,6 @@ export type ToolServerOptions = {
   log?: (line: string) => void
   /** The port. 0, the default, lets the system pick a free one. */
   port?: number
-  /**
-   * The live secret values (secret prompt spec 5.7). The redact of the
-   * access of a thread marks each whole live value of that thread.
-   */
-  secrets?: SecretValues
 }
 
 export type ToolServer = {
@@ -131,7 +125,7 @@ function firstLine(error: unknown): string {
 }
 
 export function startToolServer(options: ToolServerOptions): ToolServer {
-  const { registry, secrets } = options
+  const { registry } = options
   const write = options.log ?? ((line: string) => console.log(line))
   const log = (line: string) => write(registry.redact(line))
   let runner: ToolServerRunner | null = null
@@ -317,15 +311,7 @@ export function startToolServer(options: ToolServerOptions): ToolServer {
           },
         },
         token: registry.issue(thread),
-        redact: secrets
-          ? (text: string) => secrets.redact(thread, registry.redact(text))
-          : registry.redact,
-        ...(secrets
-          ? {
-              hold: (text: string) => secrets.hold(thread, text),
-              live: () => secrets.live(thread),
-            }
-          : {}),
+        redact: registry.redact,
       }
     },
     async stop() {

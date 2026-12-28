@@ -6,7 +6,7 @@ Status: built. Changed from the plan:
 - The page is `docs/automations.md`. It had only the GitHub events, and it now covers all of it. The README has one short entry and one link.
 - The three specs held most changes of this build already. This task added what they lacked:
   - The protocol spec: the `quiet` field of `from`, the frames `draft.ask`, `draft.cancel`, `draft.answer`, `home.ask` and `home.answer`, the paths of automations, the code `service_command`, and what the mailbox does with a command of the service.
-  - The hub copy spec: the constant `RUNNER_FEATURES`, the features `secret.answer` and `thread.home`, the paths of automations, and the pushes of the service.
+  - The hub copy spec: the constant `RUNNER_FEATURES`, the features `secret.answer` (removed on 2026-12-27, see [the secret prompt spec](../../secret-prompt/spec.md)) and `thread.home`, the paths of automations, and the pushes of the service.
   - The tools for threads spec: the path `/mcp/run`, the later tools and the specs that own them, and the `automation` kind of `from`.
 - The page says that a run that went well sends no push to the phone. The code has the "Done" push, but its switch is always off (`threadEnd` in `platform/notify/thread-push.ts`).
 - Section 8 of the spec: two lines do not hold as written. The spec says how.

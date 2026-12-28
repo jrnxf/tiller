@@ -822,7 +822,6 @@ async function recordThreadList(): Promise<void> {
       record: refused,
     },
     note: async () => false,
-    secrets: { ask: refused },
     quiet: async () => false,
     repositories: {
       list: () => [],
