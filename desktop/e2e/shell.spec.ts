@@ -130,6 +130,7 @@ test("the renderer can reach Node", async () => {
       "onGo",
       "onMenu",
       "onRemoteAddStep",
+      "onRemoteLinks",
       "onRunnerUpdate",
       "onUpdate",
       "openExternal",

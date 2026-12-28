@@ -6,12 +6,18 @@ import {
   queryOptions,
   useMutation,
   useQueryClient,
+  useSuspenseQuery,
   type QueryClient,
 } from "@tanstack/react-query"
+import * as React from "react"
 
 import { shell } from "@/lib/shell"
 
-import type { RemoteAddResult, RemoteMachine } from "../../../desktop/contract"
+import type {
+  RemoteAddResult,
+  RemoteLink,
+  RemoteMachine,
+} from "../../../desktop/contract"
 
 export const remoteMachinesKey = ["remote-machines"] as const
 
@@ -21,6 +27,30 @@ export const remoteMachinesQuery = queryOptions({
   queryFn: (): Promise<RemoteMachine[]> =>
     shell === undefined ? Promise.resolve([]) : shell.remoteMachines(),
 })
+
+export const remoteLinksQuery = queryOptions({
+  queryKey: ["remote-links"],
+  queryFn: (): Promise<RemoteLink[]> =>
+    shell === undefined ? Promise.resolve([]) : shell.remoteLinks(),
+})
+
+/**
+ * The connection to each added machine, as the main process says it. A new
+ * connection writes its card too, so the cards read again.
+ */
+export function useRemoteLinks(): RemoteLink[] {
+  const client = useQueryClient()
+  const { data } = useSuspenseQuery(remoteLinksQuery)
+  React.useEffect(
+    () =>
+      shell?.onRemoteLinks((links) => {
+        client.setQueryData(remoteLinksQuery.queryKey, links)
+        refreshRemoteMachines(client)
+      }),
+    [client],
+  )
+  return data
+}
 
 /** The version of the app: the add downloads the runner of this version. */
 export const appVersionQuery = queryOptions({

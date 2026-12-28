@@ -331,8 +331,11 @@ function dial(ssh: string, machine: Machine): Dial {
       host: "tunnel",
       command: [],
       extra: [
+        // No config, so the forward below is the only one that it can hold.
         "-F",
         "none",
+        "-o",
+        "ClearAllForwardings=no",
         "-S",
         literal(control),
         "-O",
@@ -546,9 +549,12 @@ export function machineLinks(hooks: Hooks): MachineLinks {
       if (links.delete(id)) hooks.changed()
     },
     at(runnerId) {
-      for (const link of links.values())
-        if (link.view().runnerId === runnerId) return link.target
-      return null
+      // Two cards can name one host in two ways: the one that is up counts.
+      const found = [...links.values()].filter(
+        (link) => link.view().runnerId === runnerId,
+      )
+      const up = found.find((link) => link.target.socket() !== null)
+      return (up ?? found[0])?.target ?? null
     },
     list: () => [...links.values()].map((link) => link.view()),
     wake() {

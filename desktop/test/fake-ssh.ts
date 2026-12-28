@@ -57,6 +57,8 @@ export type FakeSsh = {
   knownHosts(): string[]
   /** The pid in the run file of the runner, or null. */
   runnerPid(): number | null
+  /** The ssh processes that run now. */
+  running(): number[]
   /** Stops the runner by its pid, and removes every file of the fake. */
   stop(): void
 }
@@ -85,7 +87,13 @@ async function startSshd(root: string, known: string, shell: string) {
   const file = (name: string) => join(root, name)
   for (const name of ["hostkey", "userkey"]) {
     execFileSync("/usr/bin/ssh-keygen", [
-      ...["-q", "-t", "ed25519", "-N", "", "-f", file(name)],
+      "-q",
+      "-t",
+      "ed25519",
+      "-N",
+      "",
+      "-f",
+      file(name),
     ])
   }
   writeFileSync(
@@ -119,7 +127,10 @@ ForceCommand ${shell} "$SSH_ORIGINAL_COMMAND"
   const ssh = file("ssh")
   writeFileSync(
     ssh,
-    `#!/bin/sh\nexec /usr/bin/ssh -F ${quote(file("ssh_config"))} "$@"\n`,
+    `#!/bin/sh
+echo $$ >> ${quote(file("pids"))}
+exec /usr/bin/ssh -F ${quote(file("ssh_config"))} "$@"
+`,
   )
   chmodSync(ssh, 0o755)
   const server = spawn(
@@ -139,7 +150,9 @@ ForceCommand ${shell} "$SSH_ORIGINAL_COMMAND"
     server.on("exit", () => reject(new Error(`sshd ended: ${text}`)))
   })
   const line = execFileSync("/usr/bin/ssh-keygen", [
-    ...["-l", "-f", file("hostkey.pub")],
+    "-l",
+    "-f",
+    file("hostkey.pub"),
   ])
   return {
     ssh,
@@ -238,16 +251,22 @@ exec env -i HOME=${quote(home)} PATH=${quote(`${bin}:/usr/bin:/bin:/usr/sbin:/sb
   writeFileSync(
     ssh,
     `#!/bin/sh
-control=""; forward=""
+echo $$ >> ${quote(join(root, "pids"))}
+control=""; forward=""; clear=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --) shift; break ;;
     -O) control="$2"; shift ;;
     -L) forward="$2"; shift ;;
+    -o) case "$2" in ClearAllForwardings=*) clear="\${clear:-$2}" ;; esac; shift ;;
   esac
   shift
 done
-if [ "$control" = forward ]; then exec ln -s "\${forward#*:}" "\${forward%%:*}"; fi
+if [ "$control" = forward ]; then
+  # The real ssh clears its own -L too, and says nothing.
+  case "$clear" in *=yes) exit 0 ;; esac
+  exec ln -s "\${forward#*:}" "\${forward%%:*}"
+fi
 host="$1"; shift
 if ! grep -qxF "$host" ${quote(known)}; then
   if [ "\${SSH_ASKPASS_REQUIRE:-}" = force ] && [ -n "\${SSH_ASKPASS:-}" ]; then
@@ -298,6 +317,18 @@ exec ${quote(shell)} "$@"
       return real === null ? lines : lines.length > 0 ? [host] : []
     },
     runnerPid,
+    running: () =>
+      readFileSync(join(root, "pids"), "utf8")
+        .trim()
+        .split("\n")
+        .map(Number)
+        .filter((pid) => {
+          try {
+            return process.kill(pid, 0)
+          } catch {
+            return false
+          }
+        }),
     stop() {
       real?.stop()
       const pid = runnerPid()

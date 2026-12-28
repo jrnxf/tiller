@@ -17,7 +17,13 @@ import {
   startFakeRunner,
   type FakeRunner,
 } from "../test/fake-runner"
-import { HUB_BODIES_MAX, HUB_BODY_MAX, hubBridge, runnerBridge } from "./bridge"
+import {
+  HUB_BODIES_MAX,
+  HUB_BODY_MAX,
+  hubBridge,
+  remoteBridge,
+  runnerBridge,
+} from "./bridge"
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { IncomingHttpHeaders } from "node:http"
@@ -108,6 +114,33 @@ test("a request that is not a fetch of the page of the app never reaches the run
     expect(answer.headers.get("X-Content-Type-Options")).toBe("nosniff")
   }
   expect(runner.requests).toEqual([])
+})
+
+// "The page reached a machine that I did not add", or the paths of an added one
+// that only the main process may call.
+test("a path of an added machine reaches that machine only, with the id of its runner", async () => {
+  const asked: string[] = []
+  const bridge = remoteBridge((id) => {
+    asked.push(id)
+    if (id !== "runner-1") return null
+    return {
+      socket: () => runner.path,
+      answered: () => undefined,
+      reason: () => "not-running",
+    }
+  })
+  const call = async (path: string, initiator = "app://app") =>
+    (await bridge(schemeRequest(path, { initiator }))).status
+  expect(await call("/remote/runner-1/v1/info", "null")).toBe(403)
+  expect(await call("/remote/runner-1/v1/push/./keys?a")).toBe(403)
+  expect(await call("/remote/runner-2/v1/info")).toBe(404)
+  expect(await call("/remote/%72unner-1/v1/info")).toBe(404)
+  expect(await call("/remote//v1/info")).toBe(404)
+  expect(runner.requests).toEqual([])
+  expect(await call("/remote/runner-1/v1/info?a=1")).toBe(200)
+  expect(runner.requests).toMatchObject([
+    { path: "/v1/info?a=1", headers: { "runner-id": "runner-1" } },
+  ])
 })
 
 // A command that loses its body or its path on the way does the wrong

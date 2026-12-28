@@ -4,11 +4,21 @@
 // the scripts on the host and the real `start --json` of the runner. Each
 // unit test sees one of them. The bugs: a trust that does not reach
 // known_hosts, a key that ssh stores after a Cancel in the dialog, steps
-// that never show, a card that does not come back after a restart. The fake
-// ssh (desktop/test/fake-ssh.ts) runs the scripts on this machine, in a
-// temp home.
+// that never show, a card that does not come back after a restart. The
+// connection (no-server issue 22) adds two: the window that gets no answer of
+// the added machine after a restart, and an ssh that outlives the app. The
+// fake ssh (desktop/test/fake-ssh.ts) runs the scripts on this machine, in a
+// temp home. With TILLER_SSH_TEST=1 it is the real ssh and an sshd on the
+// loopback:
+//
+//   TILLER_SSH_TEST=1 xvfb-run -a bun run test:desktop ssh-machine
 
-import { type ElectronApplication, expect, test } from "@playwright/test"
+import {
+  type ElectronApplication,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -77,6 +87,20 @@ function trustDialogs(app: ElectronApplication): Promise<TrustDialog[]> {
   )
 }
 
+type Shell = { remoteLinks(): Promise<{ runnerId: string | null }[]> }
+
+/** The name that the runner of the added machine gives, over the connection. */
+const nameOverLink = (page: Page) =>
+  page.evaluate(async () => {
+    const shell = (globalThis as unknown as { tillerShell: Shell }).tillerShell
+    const [link] = await shell.remoteLinks()
+    const answer = await fetch(
+      `app://app/remote/${link?.runnerId ?? "none"}/v1/info`,
+    )
+    const body = (await answer.json()) as { kind?: string; code?: string }
+    return body.kind ?? body.code
+  })
+
 const start = () =>
   startHiddenApp({
     env: { TILLER_DESKTOP_SSH: fake.ssh, TILLER_DESKTOP_DATA: data },
@@ -144,8 +168,11 @@ test("a new host is trusted, gets a runner, and keeps its card after a restart",
   await expect(card.locator('[data-slot="machine-state"]')).toHaveText(
     "Runner up",
   )
+  await expect.poll(() => nameOverLink(page)).toBe("runner")
+  expect(fake.running()).toHaveLength(1)
 
   await hidden.close()
+  await expect.poll(() => fake.running()).toEqual([])
   hidden = await start()
   ;({ page } = hidden)
   await page.goto("app://app/?settings=machines")
@@ -154,4 +181,5 @@ test("a new host is trusted, gets a runner, and keeps its card after a restart",
       .locator(`[data-machine="remote"][data-host="${fake.host}"]`)
       .locator('[data-slot="machine-state"]'),
   ).toHaveText("Runner up")
+  await expect.poll(() => nameOverLink(page)).toBe("runner")
 })
