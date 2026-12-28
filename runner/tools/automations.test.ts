@@ -1,6 +1,6 @@
 // The automation tools of a thread, end to end (automations spec 5.12): the
-// runner core with a fake driver, its tool server and its clock. The runner
-// has no hub. Each call speaks HTTP to the tool server, as the agent does.
+// runner core with a fake driver, its tool server and its clock. Each call
+// speaks HTTP to the tool server, as the agent does.
 import {
   type Automation,
   type AutomationLinkEvent,
@@ -39,7 +39,7 @@ type Setup = {
   automations(): Promise<Automation[]>
 }
 
-/** A runner with no hub, and its tool server. */
+/** A runner and its tool server. */
 function setup(): Setup {
   const folder = mkdtempSync(join(tmpdir(), "automation-tools-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
@@ -313,8 +313,8 @@ test("a thread in a narrow mode makes an automation in a wider mode", async () =
   })
 })
 
-// The bug: the agent says that it needs a hub to make a reminder.
-test("a thread of a runner with no hub has no automation tools", async () => {
+// The bug: the agent says that it cannot make a reminder.
+test("a thread has no automation tools", async () => {
   const s = setup()
   const thread = await startThread(s)
   const access = s.access.get(thread)

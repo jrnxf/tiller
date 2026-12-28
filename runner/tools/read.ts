@@ -22,7 +22,7 @@ const stepLimit = 200
 const stepsLimit = 60
 
 const notHere =
-  "This runner holds no such thread. A thread of the hub or of another Mac is not readable yet."
+  "This runner holds no such thread. A thread of another machine is not readable yet."
 
 export const threadList = defineTool({
   name: "list",
@@ -183,7 +183,7 @@ function readTurn(
         ? cut(message.text, messageLimit)
         : null,
     // A message from a device of the owner is the owner's words, so it has
-    // no `from` here, as a message typed on the Mac (hub copy spec 6.1.4).
+    // no `from` here, as a message typed on the Mac.
     ...(message?.from === undefined ||
     (message.from !== null && isDeviceFrom(message.from as MessageFrom))
       ? {}

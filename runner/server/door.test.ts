@@ -18,6 +18,7 @@ import { join } from "node:path"
 import { SESSION_COOKIE } from "../../shared/access/session"
 import { startRunner } from "../core/core"
 import { makeFakeDriver, stoppedResult } from "../drivers/fake"
+import { markableTempdir } from "../repositories/markable-temp"
 import { DOOR_REDEEMS } from "./door"
 import { DOOR_STREAM } from "./door-stream"
 import { startServer } from "./server"
@@ -250,7 +251,6 @@ test("a phone opens a terminal on my Mac", async () => {
     ["POST", "/v1/door/check"],
     ["GET", "/v1/door/tailscale"],
     ["GET", `/v1/door-check/${crypto.randomUUID()}`],
-    ["PUT", "/v1/hub"],
     ["POST", "/v1/pairings"],
     ["DELETE", `/v1/pairings/${other.id}`],
     ["GET", "/v1/devices/events"],
@@ -317,6 +317,51 @@ test("a phone with no session gets data with the page, or gets no page to pair o
     expect([path, answer.status]).toEqual([path, status])
     expect(await answer.json()).toHaveProperty("code")
   }
+})
+
+// "The mark of my repository is two letters on my phone." And: "an SVG in a
+// repository that an agent works in runs its script as a page of my door."
+test("a phone gets no icon of my repository, or one that runs as a page", async () => {
+  const h = setup()
+  await h.on()
+  const { cookie } = await h.phone()
+  const repository = (name: string) => {
+    const folder = mkdtempSync(join(markableTempdir(), "runner-door-repo-"))
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+    writeFileSync(
+      join(folder, "favicon.svg"),
+      `<svg><title>${name}</title></svg>`,
+    )
+    for (const args of [
+      ["init", "-q"],
+      ["remote", "add", "origin", `https://github.com/acme/${name}.git`],
+      ["add", "favicon.svg"],
+    ]) {
+      expect(Bun.spawnSync(["git", "-C", folder, ...args]).exitCode).toBe(0)
+    }
+    return folder
+  }
+  repository("unknown")
+  const added = await h.socket("POST", "/v1/repositories", {
+    folder: repository("widgets"),
+    trust: true,
+  })
+  expect(added.status).toBe(200)
+
+  const path = "/v1/repository-icon?repository="
+  const icon = await h.call(`${path}Acme/Widgets`, { headers: { cookie } })
+  expect(icon.status).toBe(200)
+  expect(await icon.text()).toBe("<svg><title>widgets</title></svg>")
+  expect(icon.headers.get("content-type")).toBe("image/svg+xml")
+  expect(icon.headers.get("content-disposition")).toStartWith("attachment")
+  expect(icon.headers.get("x-content-type-options")).toBe("nosniff")
+  expect(icon.headers.get("content-security-policy")).toContain("sandbox")
+
+  const answer = async (query: string, headers = { cookie }) =>
+    (await h.call(`${path}${query}`, { headers })).status
+  expect(await answer("acme/unknown")).toBe(404)
+  expect(await answer("")).toBe(400)
+  expect((await h.call(`${path}acme/widgets`)).status).toBe(401)
 })
 
 test("a page on another site sends a message to my agent through my browser", async () => {

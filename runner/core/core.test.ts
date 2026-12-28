@@ -2116,7 +2116,7 @@ describe("the runner core", () => {
   }
 
   // Bug: the owner gets a "Failed" push for a turn that the runner then
-  // resumes. The hub pushes "Failed" for a summary that is failed and
+  // resumes. The runner pushes "Failed" for a summary that is failed and
   // needs the owner.
   test("a failed step whose turn resumes never shows failed", async () => {
     const h = harness()
@@ -3555,7 +3555,7 @@ test("a stored thread of an unknown provider stops the runner start", async () =
   await runner.ready
   expect(runner.threads()[0]?.state).toBe("failed")
   expect(runner.state(h.thread)?.reason).toContain("fake")
-  // The hub reads the reason from the summary: no turn failed (spec 5.11).
+  // The push reads the reason from the summary: no turn failed (spec 5.11).
   expect(runner.threads()[0]?.reason).toContain("fake")
   h.make = null
   const another = { thread: crypto.randomUUID() }
@@ -3563,7 +3563,7 @@ test("a stored thread of an unknown provider stops the runner start", async () =
 })
 
 // Bug: a failed thread whose message waits for "Take new runs" gave its
-// summary the pause text as `reason`, which the hub reads as a provider
+// summary the pause text as `reason`, which the push reads as a provider
 // that is gone, so it pushed nothing.
 test("a failed thread with a message that waits for a pause has no summary reason", async () => {
   const h = harness()
@@ -3576,23 +3576,6 @@ test("a failed thread with a message that waits for a pause has no summary reaso
   expect(runner.state(h.thread)?.reason).toBe(PAUSED_REASON)
   expect(runner.threads()[0]?.state).toBe("failed")
   expect(runner.threads()[0]?.reason).toBeUndefined()
-})
-
-// Bug: the hub line fetched the files of a message to a thread that the
-// runner does not hold, and only then did the runner refuse it.
-test("refuseFirst refuses an unknown thread and a large message, and lets a new thread through", async () => {
-  const h = harness()
-  const runner = await h.start()
-  const gone = { thread: crypto.randomUUID() }
-  expect(runner.refuseFirst(send(gone, "hi"))).toMatchObject({
-    state: "refused",
-    reason: { code: "thread_unknown" },
-  })
-  expect(runner.refuseFirst(send(gone, "x".repeat(70_000)))).toMatchObject({
-    state: "refused",
-    reason: { code: REFUSAL.messageTooLarge },
-  })
-  expect(runner.refuseFirst(create(h, "a"))).toBeNull()
 })
 
 // Bug: the host makes the driver of a stored thread only at the start of
@@ -3951,7 +3934,7 @@ describe("the task turn", () => {
     }
 
     const receipt = await runner.command(post)
-    // The hub sends it again after a drop of the line.
+    // The app sends it again after a drop of the line.
     expect(await runner.command(post)).toEqual(receipt)
 
     const lines = (await storedLog(h)).filter(
@@ -3998,7 +3981,7 @@ describe("the task turn", () => {
 
   // The Claude driver sends its list again at the init of each turn, and an ACP
   // agent may send the same list again. Only a new list is news, as in the
-  // Claude ACP adapter, so a repeated list must not wake the hub line.
+  // Claude ACP adapter, so a repeated list must not wake the followers.
   test("a repeated identical list of the driver changes nothing", async () => {
     const h = harness()
     const runner = await h.start()
@@ -4050,8 +4033,7 @@ describe("the task turn", () => {
   })
 
   // Bug: an OpenCode command file with a 5 MB description went whole into the
-  // state, the state frame passed the 4 MB cap of the hub, and the hub line
-  // closed and opened again without end.
+  // state, so each follower got a state frame of more than 4 MB.
   test("a huge list of an ACP agent is cut before it reaches the state", async () => {
     const h = harness()
     const runner = await h.start()
@@ -4065,7 +4047,7 @@ describe("the task turn", () => {
       { name: "review\u200B", description: "Bad.", source: "agent" },
       { name: long, description: "Too long.", source: "agent" },
       { name: `${long}b`, description: "Too long.", source: "agent" },
-      // A driver that breaks the type: the hub would close the line.
+      // A driver that breaks the type: the app would refuse the state.
       { name: "odd", description: "Odd.", source: 7 as unknown as "agent" },
       ...Array.from({ length: 400 }, (_, i) => ({
         name: `command-${i}`,
@@ -4142,7 +4124,7 @@ describe("the summary facts", () => {
   })
 
   // Bug: a host that a failed restart check stopped stored no mark, so each
-  // runner start gave a new stateSince, and the hub pushed "Failed" again.
+  // runner start gave a new stateSince, and the owner got "Failed" again.
   test("a failed restart check keeps stateSince across two runner starts", async () => {
     const fake = fakeProcesses()
     const h = harness({ processes: fake.table })
@@ -4174,7 +4156,7 @@ describe("the summary facts", () => {
 
   // Bug: a host that a failed restart check stopped wrote no entry, so the
   // thread showed "Failed" with no reason. A second failed start must not
-  // write a second one, or the hub pushes "Failed" again.
+  // write a second one, or the owner gets "Failed" again.
   test("a failed restart check writes one restart.failed entry across two starts", async () => {
     const fake = fakeProcesses()
     const h = harness({ processes: fake.table })
@@ -4213,7 +4195,7 @@ describe("the summary facts", () => {
 
   // Bug: a commit that failed inside the restart check stopped the host
   // through fail(), which stored no mark, so each runner start gave a new
-  // stateSince, and the hub pushed "Failed" again.
+  // stateSince, and the owner got "Failed" again.
   test("a failed commit in the restart check keeps stateSince across two starts", async () => {
     const folder = mkdtempSync(join(tmpdir(), "runner-host-"))
     folders.push(folder)
@@ -4380,7 +4362,7 @@ describe("the needs-you mark", () => {
   const row = (h: Harness) => h.runner.threads().find((t) => t.id === h.thread)
 
   // Bug: the runner marked each failed thread as needing the owner, even
-  // after the owner saw it, so the push of the hub and its list kept it.
+  // after the owner saw it, so the push and the list kept it.
   test("the runner marks a failure that the owner saw as needing the owner", async () => {
     const h = harness()
     h.script = endsWith(failedResult)
@@ -4407,8 +4389,8 @@ describe("the needs-you mark", () => {
     expect(row(h)?.needsYou).toBe(false)
   })
 
-  // Bug: the runner marked no turn that a limit stopped, so the push of the
-  // hub said nothing while the row of the app said "Needs you".
+  // Bug: the runner marked no turn that a limit stopped, so the
+  // push said nothing while the row of the app said "Needs you".
   test("a turn that a limit stopped needs the owner until its reset time", async () => {
     const h = harness()
     const resetsAt = 1_800_000_000
@@ -4474,8 +4456,8 @@ describe("the slash menu rows of a driver", () => {
 
 describe("the value cap of an option", () => {
   // Bug: the runner took a model or a mode of any length, and the state
-  // carries it whole to the hub, which closes a frame over 4 MB. A value
-  // over the cap is refused whole, never cut.
+  // carries it whole to each follower. A value over the cap is refused
+  // whole, never cut.
   test("a model or mode value over 256 code points is refused whole", async () => {
     // Each emoji is two UTF-16 units and one code point.
     const atCap = "\u{1F600}".repeat(256)
@@ -4508,7 +4490,7 @@ describe("the value cap of an option", () => {
   })
 
   // Bug: the state carried each effort level of the agent, with no cap, so a
-  // huge list closes the hub line as a huge model list did.
+  // huge list went to each follower as a huge model list did.
   test("a long effort list keeps the caps", async () => {
     const h = harness()
     const efforts = ["low", "x".repeat(5_000_000)]

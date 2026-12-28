@@ -11,22 +11,13 @@ import { availableParallelism, loadavg } from "node:os"
 const free = availableParallelism() - (loadavg()[0] ?? 0)
 const workers = Math.min(4, Math.max(1, Math.floor(free / 2)))
 
-/** The tests that need the hub: playwright.hub.config.ts runs them. */
-export const hubTests = [
-  "hub-list.spec.ts",
-  "page-reads.spec.ts",
-  "shell-host-reads.spec.ts",
-  "sign-in.spec.ts",
-]
-
 // The tests run on real runners at their doors, with a scripted agent. No
-// hub and no Postgres starts. The global setup starts the runner of the tests
+// Postgres starts. The global setup starts the runner of the tests
 // that need only a page, on a free port, and publishes its address in
 // E2E_BASE_URL (see e2e/support/runner.ts).
 export default defineConfig({
   testDir: "./e2e",
   globalSetup: "./e2e/support/runner.ts",
-  testIgnore: hubTests,
   // Each run clears its folder at its start, so each has a folder of its own.
   outputDir: "test-results/door",
   // The tests are independent of each other.
