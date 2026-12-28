@@ -11,6 +11,7 @@ import {
   devices,
   entries,
   pushClaims,
+  pushRetries,
   pushSubscriptions,
   threads,
 } from "./schema"
@@ -19,6 +20,7 @@ import type { Entry } from "@jrnxf/tiller/chat/protocol"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
 export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect
+export type PushRetry = typeof pushRetries.$inferSelect
 
 /** What the push rule reads of the log of a thread. */
 export type PushLog = {
@@ -57,8 +59,18 @@ export type PushRows = {
    * moves on, so a fact that comes again and again keeps its claim.
    */
   claim(key: string, at: number): boolean
-  /** Gives a claim back, so a later try sends. */
-  release(key: string): void
+  /** Writes how the push of a reminder to a device ended. */
+  settle(key: string, sent: boolean, at: number): void
+  /** How it ended, or null while a try is to come. */
+  settled(key: string): boolean | null
+  /** The pushes that wait for their next try. */
+  retries(): PushRetry[]
+  addRetry(retry: PushRetry): void
+  /**
+   * Takes a push that waits, before its next try. False when it was taken
+   * before, so no push goes out two times.
+   */
+  takeRetry(id: string): boolean
   /** Deletes the claims from before `at`. */
   prune(at: number): void
   /** The part of a log that the push rule reads, or null for no thread. */
@@ -188,8 +200,42 @@ export function pushRows(orm: BunSQLiteDatabase): PushRows {
       )
     },
 
-    release(key) {
-      run(() => orm.delete(pushClaims).where(eq(pushClaims.key, key)).run())
+    settle(key, sent, at) {
+      run(() =>
+        orm
+          .insert(pushClaims)
+          .values({ key, at, sent })
+          .onConflictDoUpdate({ target: pushClaims.key, set: { at, sent } })
+          .run(),
+      )
+    },
+
+    settled(key) {
+      const row = run(() =>
+        orm
+          .select({ sent: pushClaims.sent })
+          .from(pushClaims)
+          .where(eq(pushClaims.key, key))
+          .get(),
+      )
+      return row?.sent ?? null
+    },
+
+    retries: () => run(() => orm.select().from(pushRetries).all()),
+
+    addRetry(retry) {
+      run(() => orm.insert(pushRetries).values(retry).run())
+    },
+
+    takeRetry(id) {
+      const rows = run(() =>
+        orm
+          .delete(pushRetries)
+          .where(eq(pushRetries.id, id))
+          .returning({ id: pushRetries.id })
+          .all(),
+      )
+      return rows.length === 1
     },
 
     prune(at) {

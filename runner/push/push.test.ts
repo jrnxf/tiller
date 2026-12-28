@@ -18,6 +18,7 @@ import { sendPush } from "../../shared/notify/web-push"
 import { startRunner } from "../core/core"
 import { makeFakeDriver, stoppedResult } from "../drivers/fake"
 import { startServer } from "../server/server"
+import { UnknownProvider } from "../thread/host"
 import { isPublicAddress, isPushEndpoint, makePushAgent } from "./address"
 import { startPush } from "./push"
 
@@ -32,9 +33,12 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).toReversed()) await cleanup()
 })
 
-async function waitFor(check: () => boolean, what: string): Promise<void> {
+async function waitFor(
+  check: () => boolean | Promise<boolean>,
+  what: string,
+): Promise<void> {
   const deadline = Date.now() + 10_000
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > deadline) throw new Error(`Timed out: ${what}`)
     await Bun.sleep(5)
   }
@@ -86,6 +90,8 @@ async function setup() {
   const pages: string[] = []
   /** What the push service answers to each phone that is not here: sent. */
   const answers = new Map<string, PushOutcome>()
+  /** True: the next start of the runner finds no agent. */
+  const agent = { gone: false }
 
   const send = (target: PushTarget, payload: string) => {
     const phone = target.endpoint.split("/").pop() ?? ""
@@ -100,27 +106,28 @@ async function setup() {
   const open = async () => {
     const core = startRunner({
       folder,
-      makeDriver: ({ sink }) =>
-        makeFakeDriver({
+      makeDriver: ({ provider, sink }) => {
+        if (agent.gone) throw new UnknownProvider(provider)
+        return makeFakeDriver({
           sink,
           script: ({ text }) => ({
             steps:
-              text === "idle" || text === "fail"
+              text === "idle" || text.includes("fail")
                 ? []
                 : [{ kind: "approval", request: ask(text) }],
-            result:
-              text === "fail"
-                ? { ...stoppedResult, status: "error", subtype: "broken" }
-                : { ...stoppedResult, status: "success", subtype: "success" },
+            result: text.includes("fail")
+              ? { ...stoppedResult, status: "error", subtype: "broken" }
+              : { ...stoppedResult, status: "success", subtype: "success" },
           }),
-        }),
+        })
+      },
       keepAwake: { setTurns() {}, stop() {} },
     })
     const server = startServer({
       folder,
       core,
       name: "test mac",
-      push: { lookMs: 50, send },
+      push: { lookMs: 50, retryMs: [300, 300, 300, 300], send },
     })
     await core.ready
     return { core, server }
@@ -151,6 +158,7 @@ async function setup() {
     sent,
     pages,
     answers,
+    agent,
     core: () => live.core,
     async restart() {
       await close()
@@ -240,6 +248,68 @@ test("one fact sends one alert, also after a restart", async () => {
   expect(h.sent).toHaveLength(2)
 })
 
+// "The runner restarted while my laptop had no network, and the laptop never
+// heard of the failed thread", and "my phone heard of it two times".
+test("a push that waits for its next try outlives a restart", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  await h.phone("laptop")
+  h.sent.length = 0
+  h.answers.set("laptop", { state: "failed", message: "503", again: true })
+  await h.thread("fail")
+  await waitFor(() => h.sent.length > 1, "the first tries")
+
+  await h.restart()
+  h.sent.length = 0
+  h.answers.delete("laptop")
+  await waitFor(() => h.sent.length > 0, "the next try")
+  await Bun.sleep(400)
+  expect(h.sent).toEqual(["laptop: Failed"])
+})
+
+// "My daily report did not start for three days, and my phone said nothing."
+test("a run that cannot start pushes, also when its thread failed before", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  const made = await h.core().clock.api.create({
+    kind: "run",
+    name: "Morning report",
+    prompt: "fail",
+    madeBy: { kind: "page" },
+    runner: h.core().id,
+    provider: "claude",
+    model: "claude-haiku-5-5",
+    result: "continue",
+    trigger: {
+      kind: "time",
+      rule: { type: "cron", cron: "0 9 1 1 *", timeZone: "UTC" },
+    },
+  })
+  if (!made.ok) throw new Error(made.message)
+  const { id } = made.value
+  const failed = async (runs: number) => {
+    await h.core().clock.api.runNow(id)
+    await waitFor(async () => {
+      const history = await h.core().clock.api.history(id)
+      return (
+        history.ok &&
+        history.value.runs.filter(({ outcome }) => outcome === "failed")
+          .length === runs
+      )
+    }, `the end of run ${runs}`)
+    await waitFor(() => h.sent.length > 0, `the push of run ${runs}`)
+  }
+  // The thread tells the failed turn, and the automation does not repeat it.
+  await failed(1)
+  expect(h.sent).toEqual(["phone: Failed"])
+
+  h.agent.gone = true
+  await h.restart()
+  h.sent.length = 0
+  await failed(2)
+  expect(h.sent).toEqual(["phone: Failed"])
+})
+
 // "My phone shows one reminder again and again while my laptop is away."
 test("a reminder that comes again goes only to the device that missed it", async () => {
   const h = await setup()
@@ -268,6 +338,7 @@ test("a reminder that comes again goes only to the device that missed it", async
       automation: "a",
       run: "run-1",
       thread: null,
+      over: false,
       push: { title: "Reminder", body: "Call the bank", url: "/" },
     })
 

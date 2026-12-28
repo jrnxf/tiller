@@ -101,7 +101,7 @@ export type ServerOptions = {
    */
   terminals?: Terminals
   /** The send, the clock and the waits of the push, for a test. */
-  push?: Partial<Pick<PushOptions, "send" | "now" | "lookMs">>
+  push?: Partial<Pick<PushOptions, "send" | "now" | "lookMs" | "retryMs">>
   /** The folder of the web build, for a test of the door. */
   web?: string
 }

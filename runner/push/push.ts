@@ -5,6 +5,7 @@
 // Each fact of a thread is claimed in the store before its send. So a second
 // check or a restart of the runner sends nothing. A fact is claimed with no
 // device too: one that turns its notifications on later hears no old news.
+// A push that waits for its next try is in the store, so a restart keeps it.
 //
 // The log names a device by its id and a push service by its host. No key, no
 // endpoint and no text of a thread goes there.
@@ -12,6 +13,7 @@ import { randomUUID } from "node:crypto"
 
 import {
   CLAIM_KEEP_MS,
+  PUSH_MAX_AGE_MS,
   threadEndOf,
   type ThreadPush,
   threadPushOf,
@@ -32,7 +34,7 @@ import type { PushState, PushSubscribe } from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationNews, Taken } from "../clock/clock"
 import type { Runner } from "../core/core"
-import type { PushSubscriptionRow } from "../store/push"
+import type { PushRetry, PushSubscriptionRow } from "../store/push"
 
 /**
  * How long an open stream of a thread holds its push back. The page writes
@@ -63,7 +65,14 @@ export type PushOptions = {
   folder: string
   core: Pick<
     Runner,
-    "access" | "clock" | "push" | "thread" | "threads" | "watch" | "watched"
+    | "access"
+    | "clock"
+    | "push"
+    | "ready"
+    | "thread"
+    | "threads"
+    | "watch"
+    | "watched"
   >
   /** True while the door is on. No push goes out for a door that is off. */
   isOn: () => boolean
@@ -71,6 +80,8 @@ export type PushOptions = {
   /** In place of the send over HTTPS. */
   send?: SendPush
   lookMs?: number
+  /** In place of the waits before the next tries. */
+  retryMs?: readonly number[]
 }
 
 export type Push = {
@@ -88,11 +99,7 @@ export type Push = {
   stop(): Promise<void>
 }
 
-type Send = {
-  notice: PushNotice
-  /** False: the fact is over, so a later try sends nothing. */
-  still?: () => boolean
-}
+type Send = Pick<PushRetry, "notice" | "fact">
 
 function textOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -102,6 +109,7 @@ export function startPush(options: PushOptions): Push {
   const { core, isOn } = options
   const now = options.now ?? Date.now
   const lookMs = options.lookMs ?? LOOK_MS
+  const retryMs = options.retryMs ?? RETRY_MS
   const keys = openPushKeys(options.folder)
   const agent = makePushAgent()
   const send: SendPush =
@@ -111,8 +119,6 @@ export function startPush(options: PushOptions): Push {
   let stopped = false
   const running = new Set<Promise<unknown>>()
   const timers = new Set<ReturnType<typeof setTimeout>>()
-  /** The claims of the reminders whose sends run now. */
-  const reminding = new Set<string>()
   const sent = new Map<string, { device: string; at: number }>()
   /** The last failure of each device, so a log says it one time. */
   const failures = new Map<string, string>()
@@ -197,27 +203,56 @@ export function startPush(options: PushOptions): Push {
   /** Sends to one device, and tries again later when that can work. */
   async function sendTo(
     row: PushSubscriptionRow,
-    { notice, still }: Send,
+    { notice, fact }: Send,
     tries = 0,
+    at = now(),
   ): Promise<void> {
     const outcome = await deliver(row, notice)
-    const wait = RETRY_MS[tries]
     if (
       stopped ||
       outcome.state !== "failed" ||
       !outcome.again ||
-      wait === undefined
+      tries >= retryMs.length
     ) {
       return
     }
-    later(wait, () => {
-      if (stopped || still?.() === false) return
-      // It can have a new subscription, or none, by now.
-      const next = targets().find(({ device }) => device === row.device)
-      if (next !== undefined) {
-        track(sendTo(next, { notice, still }, tries + 1))
+    const retry: PushRetry = {
+      id: randomUUID(),
+      device: row.device,
+      notice,
+      fact,
+      tries: tries + 1,
+      at,
+    }
+    core.push.addRetry(retry)
+    plan(retry)
+  }
+
+  function plan(retry: PushRetry): void {
+    later(retryMs[retry.tries - 1] ?? 0, () => {
+      try {
+        sendAgain(retry)
+      } catch (error) {
+        console.error(`The next try of a push failed: ${textOf(error)}`)
       }
     })
+  }
+
+  /**
+   * The next try. It leaves the store before its send, as a claim does: one
+   * that a stop of the runner cuts off can have come, and is not sent again.
+   */
+  function sendAgain({ id, device, notice, fact, tries, at }: PushRetry): void {
+    if (stopped || !core.push.takeRetry(id)) return
+    if (now() - at > PUSH_MAX_AGE_MS) return
+    // It can have a new subscription, or none, by now.
+    const row = targets().find((one) => one.device === device)
+    if (row === undefined) return
+    // The fact can be over, and the device can have its switch off.
+    if (fact !== null && pushOf(fact.thread, [row])?.push.key !== fact.key) {
+      return
+    }
+    track(sendTo(row, { notice, fact }, tries, at))
   }
 
   function sendAll(rows: readonly PushSubscriptionRow[], what: Send): void {
@@ -277,8 +312,9 @@ export function startPush(options: PushOptions): Push {
       summary.turn,
     ].join()
     if (checked.get(thread) === mark) return
-    const rows = targets()
-    const found = pushOf(thread, rows)
+    // Each subscription, not only the ones that get a push now: a fact that
+    // comes while the door is off counts as told.
+    const found = pushOf(thread, core.push.list())
     if (found === null) {
       looks.delete(thread)
       checked.set(thread, mark)
@@ -305,6 +341,7 @@ export function startPush(options: PushOptions): Push {
     checked.set(thread, mark)
     if (!core.push.claim(`thread:${thread}:${push.key}`, now())) return
     if (seen || push.silent === true) return
+    const rows = targets()
     const done = summary.needsYou === false
     sendAll(
       done
@@ -319,7 +356,7 @@ export function startPush(options: PushOptions): Push {
           body: push.body,
           url: `/threads/${thread}`,
         },
-        still: () => pushOf(thread, targets())?.push.key === push.key,
+        fact: { thread, key: push.key },
       },
     )
   }
@@ -333,37 +370,44 @@ export function startPush(options: PushOptions): Push {
   }
 
   /**
-   * A reminder comes again until each device has it. The claim of each device
-   * comes before its send, so a try for one device sends no second push to
-   * another.
+   * A reminder comes again until each device has it. The end for each device is
+   * in the store, so a try for one device sends no second push to another. A
+   * send that a stop cuts off has no end: nobody knows whether it came, and
+   * the next start sends it again.
    */
-  async function remind(
-    news: Extract<AutomationNews, { kind: "reminder" }>,
-  ): Promise<Taken> {
+  async function remind({
+    over,
+    push,
+    run,
+  }: Extract<AutomationNews, { kind: "reminder" }>): Promise<Taken> {
     let out = false
     let again = false
+    const keyOf = (device: string) => `reminder:${run}:${device}`
+    if (over) {
+      out = core.push
+        .list()
+        .some(({ device }) => core.push.settled(keyOf(device)) === true)
+      return out ? undefined : "nobody"
+    }
     await Promise.all(
       targets().map(async (row) => {
-        const claim = `reminder:${news.run}:${row.device}`
-        if (!core.push.claim(claim, now())) {
-          out = true
+        const key = keyOf(row.device)
+        const settled = core.push.settled(key)
+        if (settled !== null) {
+          if (settled) out = true
           return
         }
-        reminding.add(claim)
         try {
-          const outcome = await deliver(row, news.push)
+          const outcome = await deliver(row, push)
           if (outcome.state === "sent") out = true
-          if (outcome.state === "failed" && outcome.again) {
-            again = true
-            if (!stopped) core.push.release(claim)
+          if (outcome.state === "failed" && outcome.again) again = true
+          else if (!stopped) {
+            core.push.settle(key, outcome.state === "sent", now())
           }
         } catch (error) {
           // No send went out: the file of the key pair cannot be read, say.
           again = true
-          if (!stopped) core.push.release(claim)
           console.error(`A push failed: ${textOf(error)}`)
-        } finally {
-          reminding.delete(claim)
         }
       }),
     )
@@ -376,8 +420,12 @@ export function startPush(options: PushOptions): Push {
     // The wait on an answer is a fact of the thread. Each later one of the
     // same wait is not.
     if (news.kind === "asks") return !news.again
-    if (news.kind !== "failed" || news.thread === null) return false
-    // A run can fail while its thread is fine: it met a usage limit, say.
+    // A run that was refused wrote nothing in its thread. The thread can have
+    // failed before, and then its own push is an old one.
+    if (news.kind !== "failed" || !news.turn || news.thread === null) {
+      return false
+    }
+    // A turn can fail while its thread is fine: it met a usage limit, say.
     const summary = core.thread(news.thread)
     return summary !== null && summary.needsYou && summary.state === "failed"
   }
@@ -394,6 +442,7 @@ export function startPush(options: PushOptions): Push {
             body: "Not you? Remove it in Settings → Phone on your computer.",
             url: "/",
           },
+          fact: null,
         },
       )
     } catch (error) {
@@ -408,7 +457,9 @@ export function startPush(options: PushOptions): Push {
       track(work.catch(() => undefined))
       return work
     }
-    if (!toldByThread(news)) sendAll(targets(), { notice: news.push })
+    if (!toldByThread(news)) {
+      sendAll(targets(), { notice: news.push, fact: null })
+    }
     return undefined
   })
 
@@ -420,6 +471,14 @@ export function startPush(options: PushOptions): Push {
     }
   }
   prune()
+  // The threads are read first: a push of a thread that is not here is over.
+  void core.ready
+    .then(() => {
+      if (!stopped) for (const retry of core.push.retries()) plan(retry)
+    })
+    .catch((error: unknown) => {
+      console.error(`The pushes that wait were not read: ${textOf(error)}`)
+    })
   const pruning = setInterval(prune, PRUNE_EVERY_MS)
   pruning.unref()
 
@@ -478,8 +537,6 @@ export function startPush(options: PushOptions): Push {
       ])
       clearTimeout(wait)
       stopped = true
-      // Nobody knows whether these came. The next start sends them again.
-      for (const claim of reminding) core.push.release(claim)
     },
   }
 }
