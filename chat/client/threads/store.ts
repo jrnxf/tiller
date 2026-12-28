@@ -124,6 +124,11 @@ export type ThreadList = {
    */
   setSources(sources: readonly SourceConfig[]): void
   snapshot(): ThreadListSnapshot
+  /**
+   * When the list stream of a source last gave a byte, in ms, or null. While
+   * the source is `open`, the list was in step then. No listener runs for it.
+   */
+  heardAt(source: string): number | null
   subscribe(listener: () => void): () => void
   /**
    * Follows the archived threads of each protocol source
@@ -274,6 +279,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
 
   const states = new Map<string, SourceState>()
   const lists = new Map<string, Map<string, ThreadRow>>()
+  const heard = new Map<string, number>()
   /** The sources of now, in their order. */
   let configs: readonly SourceConfig[] = options.sources
   /** Adds the state and the rows of a source that is new to the list. */
@@ -837,7 +843,14 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         stream.connect()
         // Each frame before `live` catches up on what the app missed.
         let catchUp = true
-        const frames = listFrames(fetch, base, stream.cursor, "exclude", signal)
+        const frames = listFrames(
+          fetch,
+          base,
+          stream.cursor,
+          "exclude",
+          signal,
+          () => heard.set(key, now()),
+        )
         for await (const frame of frames) {
           if (signal.aborted) return
           if (frame.type === "thread") endSnooze(frame.summary, catchUp)
@@ -1067,6 +1080,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     },
 
     snapshot,
+    heardAt: (source) => heard.get(source) ?? null,
 
     subscribe(listener) {
       listeners.add(listener)

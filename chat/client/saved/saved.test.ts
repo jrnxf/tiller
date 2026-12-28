@@ -90,14 +90,18 @@ async function read(source: SessionSource, from?: ThreadLog) {
 }
 
 const keep = (saved: SavedThreads, thread: string, log: ThreadLog) =>
-  saved.save(thread, log, 1)
+  saved.save(thread, log, { at: Date.now(), usedAt: 1 })
+
+/** Ends when each write before it ended. The time 0 moves nothing. */
+const written = (...pages: SavedThreads[]) =>
+  Promise.all(pages.map((page) => page.touchList(0)))
 
 test("a message shows two times after my phone was offline", async () => {
   const mac = machineOf("repeat")
   const id = mac.row.id
   mac.turn("one", "answer one")
   const [first, second] = [openSavedThreads(mac), openSavedThreads(mac)]
-  await first.saveList(mac.info, [mac.row])
+  await first.saveList(mac.info, [mac.row], Date.now())
   const early = await read(mac.source())
   mac.turn("two", "answer two")
   // Two tabs write the same thread, and the late write holds the old part.
@@ -122,7 +126,7 @@ test("an answer is missing after my phone was offline", async () => {
   const id = mac.row.id
   mac.turn("one", "answer one")
   const page = openSavedThreads(mac)
-  await page.saveList(mac.info, [mac.row])
+  await page.saveList(mac.info, [mac.row], Date.now())
   await keep(page, id, await read(mac.source()))
 
   // While the phone was away, more came than one tail holds. A tab with no
@@ -151,21 +155,21 @@ test("a phone that I removed still shows my threads", async () => {
   const told = Promise.withResolvers<void>()
   const tab = openSavedThreads({ ...mac, onCleared: told.resolve })
   const page = openSavedThreads(mac)
-  await page.saveList(mac.info, [mac.row])
+  await page.saveList(mac.info, [mac.row], Date.now())
   const log = await read(mac.source())
   await keep(tab, id, log)
   expect(await page.read(id)).not.toBeNull()
 
   // The machine refused one tab. The other tab writes what it still holds.
   await page.clear()
-  await tab.saveList(mac.info, [mac.row])
+  await tab.saveList(mac.info, [mac.row], Date.now())
   await keep(tab, id, log)
   await told.promise
 
   const next = openSavedThreads(mac)
   expect(await next.readList()).toBeNull()
   // Not even a new pairing brings the old text back.
-  await next.saveList(mac.info, [mac.row])
+  await next.saveList(mac.info, [mac.row], Date.now())
   expect(await next.read(id)).toBeNull()
 })
 
@@ -174,7 +178,7 @@ test("a removed phone keeps my threads when its storage fails one time", async (
   mac.turn("one", "answer one")
   for (const failures of [1, 2]) {
     const page = openSavedThreads(mac)
-    await page.saveList(mac.info, [mac.row])
+    await page.saveList(mac.info, [mac.row], Date.now())
     await keep(page, mac.row.id, await read(mac.source()))
     expect(await page.read(mac.row.id)).not.toBeNull()
 
@@ -189,7 +193,7 @@ test("a removed phone keeps my threads when its storage fails one time", async (
 
     const next = openSavedThreads(mac)
     expect(await next.readList()).toBeNull()
-    await next.saveList(mac.info, [mac.row])
+    await next.saveList(mac.info, [mac.row], Date.now())
     expect(await next.read(mac.row.id)).toBeNull()
   }
 })
@@ -197,7 +201,7 @@ test("a removed phone keeps my threads when its storage fails one time", async (
 test("an old tab deletes the messages that wait in a newer one", async () => {
   const mac = machineOf("versions")
   const old = openSavedThreads(mac)
-  await old.saveList(mac.info, [mac.row])
+  await old.saveList(mac.info, [mac.row], Date.now())
   const newer = await openDB("tiller-saved", 2, {
     upgrade: (db) => void db.createObjectStore("commands"),
   })
@@ -206,7 +210,7 @@ test("an old tab deletes the messages that wait in a newer one", async () => {
 
   // The first call finds a closed connection, and the next one the version.
   for (let call = 0; call < 3; call += 1) {
-    await old.saveList(mac.info, [mac.row])
+    await old.saveList(mac.info, [mac.row], Date.now())
     expect(await old.readList()).toBeNull()
   }
 
@@ -214,4 +218,68 @@ test("an old tab deletes the messages that wait in a newer one", async () => {
   expect(await again.get("commands", "one")).toBe("hello")
   again.close()
   await deleteDB("tiller-saved")
+})
+
+test("a thread that I archived or deleted stays on my phone", async () => {
+  const mac = machineOf("left")
+  const id = mac.row.id
+  mac.turn("one", "answer one")
+  const log = await read(mac.source())
+  const [page, tab] = [openSavedThreads(mac), openSavedThreads(mac)]
+  const open = page.follow(id)
+  const other = tab.follow(id)
+  for (const follow of [open, other]) follow.keep(log, Date.now())
+
+  // A new thread is open before the list names it, and is then kept.
+  await page.saveList(mac.info, [], Date.now())
+  await written(page, tab)
+  expect(await page.read(id)).toBeNull()
+  await page.saveList(mac.info, [mac.row], Date.now())
+  await written(page, tab)
+  expect(await page.read(id)).not.toBeNull()
+
+  // Archived: it leaves the list while two tabs still show it.
+  await page.saveList(mac.info, [], Date.now())
+  open.keep(log, Date.now())
+  open.flush()
+  other.flush()
+  await written(page, tab)
+  expect(await page.read(id)).toBeNull()
+
+  // Deleted: one tab knows it before the list does.
+  await page.saveList(mac.info, [mac.row], Date.now())
+  await written(page, tab)
+  expect(await page.read(id)).not.toBeNull()
+  await page.forget(id)
+  open.stop()
+  other.stop()
+  await written(page, tab)
+  expect(await tab.read(id)).toBeNull()
+  await page.saveList(mac.info, [mac.row], Date.now())
+  await written(page, tab)
+  expect(await page.read(id)).toBeNull()
+})
+
+test("an old copy says that it is up to date", async () => {
+  const mac = machineOf("time")
+  const id = mac.row.id
+  mac.turn("one", "answer one")
+  const page = openSavedThreads(mac)
+  await page.saveList(mac.info, [mac.row], 100)
+  const open = page.follow(id)
+  const log = await read(mac.source())
+  // The stream never reached the end of the log.
+  open.keep(log, null)
+  open.flush()
+  await written(page)
+  expect(await page.read(id)).toBeNull()
+  open.keep(log, 200)
+  open.flush()
+  await written(page)
+  expect((await page.read(id))?.inStepAt).toBe(200)
+  // It comes back and does not reach the end again.
+  open.keep(log, null)
+  open.flush()
+  await written(page)
+  expect((await page.read(id))?.inStepAt).toBe(200)
 })

@@ -1,7 +1,7 @@
 // Keeps the saved copy in step while a page is open: the list of the
 // machine, and the newest threads of it, so a thread that the owner did not
 // open is readable too.
-import { primeThreadLog, sleptMs } from "../thread-log"
+import { primeThreadLog } from "../thread-log"
 import { newestRows, type SavedThreads } from "./store"
 
 import type { SessionSource } from "../../protocol"
@@ -36,13 +36,18 @@ export function keepSavedThreads(options: KeepOptions): void {
   /** The `seq` and the time of the last read of each thread. */
   const tried = new Map<string, { seq: number; at: number }>()
 
-  /** The state of the machine while its list is in step, or null. */
+  /**
+   * The machine while its list is in step, or null. `at` is the time of its
+   * last byte: a page that slept, or a machine that lost its power, can look
+   * in step for a while, and the time of now would then be wrong.
+   */
   const inStep = () => {
     const state = threads
       .snapshot()
       .sources.find((one) => one.config.key === source)
-    return state?.connection === "open" && state.info !== null
-      ? { info: state.info }
+    const at = threads.heardAt(source)
+    return state?.connection === "open" && state.info !== null && at !== null
+      ? { info: state.info, at }
       : null
   }
   const rowsOf = () =>
@@ -63,15 +68,19 @@ export function keepSavedThreads(options: KeepOptions): void {
   /** Reads each of the newest threads that the device does not have whole. */
   async function fill() {
     const heads = await saved.heads()
+    if (heads === null) return
     for (const { id } of newestRows(rowsOf(), NEWEST)) {
       if (inStep() === null) return
       // The row of now: the reads before this one took time.
       const row = rowsOf().find((one) => one.id === id)
       if (row === undefined || !due(row, heads)) continue
-      tried.set(id, { seq: row.seq, at: Date.now() })
+      const at = Date.now()
+      tried.set(id, { seq: row.seq, at })
       const held = await saved.read(id)
       const log = await primeThreadLog(stream(id), READ_MS, held?.log)
-      if (log !== null) await saved.save(id, log, row.lastAt ?? 0)
+      if (log === null) continue
+      // A device that keeps nothing now would only cost the machine reads.
+      if (!(await saved.save(id, log, { at, usedAt: row.lastAt ?? 0 }))) return
     }
   }
 
@@ -80,7 +89,7 @@ export function keepSavedThreads(options: KeepOptions): void {
     const now = inStep()
     if (now === null) return
     wait = LIST_MS
-    await saved.saveList(now.info, rowsOf())
+    await saved.saveList(now.info, rowsOf(), now.at)
     if (filling) return
     filling = true
     try {
@@ -99,31 +108,24 @@ export function keepSavedThreads(options: KeepOptions): void {
     }
   }
 
-  // After a sleep, the list still says "open" until its stream fails. So a
-  // timer that comes late by that much marks nothing as in step.
   const soon = () => {
-    if (timer !== null) return
-    const due = Date.now() + wait
-    timer = setTimeout(() => {
-      if (Date.now() - due > sleptMs) {
-        timer = null
-        soon()
-        return
-      }
-      void round().catch(() => undefined)
-    }, wait)
+    timer ??= setTimeout(() => void round().catch(() => undefined), wait)
   }
-  threads.subscribe(soon)
-  soon()
   const touch = () => {
-    if (inStep() !== null) void saved.touchList()
+    const now = inStep()
+    if (now !== null) void saved.touchList(now.at)
   }
-  let touchedAt = Date.now()
-  setInterval(() => {
-    const now = Date.now()
-    if (now - touchedAt <= TOUCH_MS + sleptMs) touch()
-    touchedAt = now
-  }, TOUCH_MS)
+  let wasOpen = false
+  threads.subscribe(() => {
+    const open = inStep() !== null
+    // The list fell out of step: its last byte is the time to keep.
+    const at = threads.heardAt(source)
+    if (wasOpen && !open && at !== null) void saved.touchList(at)
+    wasOpen = open
+    soon()
+  })
+  soon()
+  setInterval(touch, TOUCH_MS)
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") touch()
   })

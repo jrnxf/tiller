@@ -1631,13 +1631,13 @@ export function ThreadView({
   React.useEffect(() => {
     if (threadId !== undefined) dropPrimedLog(threadId)
   }, [threadId])
-  const { log, connection, earlier, inStepAt } = useThreadLog(
+  const { log, connection, earlier, inStepAt, sureAt } = useThreadLog(
     source,
     history,
     primed,
     saved,
   )
-  useKeptThread(keepIn, threadId, log, connection, inStepAt)
+  useKeptThread(keepIn, threadId, log, connection, inStepAt, sureAt)
   // A sent message shows as its turn at once, with "Working", so nothing
   // moves when the stream returns it.
   const [early, showEarly] = React.useState<Outgoing | null>(null)

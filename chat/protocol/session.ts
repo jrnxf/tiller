@@ -840,10 +840,15 @@ export type SessionSource<E extends { type: string } = SessionEvent> = {
    * or null. The frames end when the connection ends: the page subscribes
    * again from its last cursor. Throw a `SessionGoneError` when the session
    * does not exist, so the page stops.
+   *
+   * A source whose quiet stream has keepalives calls `heard` for each part of
+   * the stream, so the page knows when it last heard the machine. A source
+   * with none never calls it.
    */
   subscribe(
     from: Cursor | null,
     signal: AbortSignal,
+    heard?: () => void,
   ): AsyncIterable<SessionFrame<E>>
   send?(draft: Draft, how: "auto" | "steer" | "interrupt"): Promise<void>
   cancel?(): Promise<void>

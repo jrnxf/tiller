@@ -22,6 +22,7 @@ import {
   firstGap,
   formatCursor,
   frameBytes,
+  parseCursor,
   sessionInfoSchema,
   sourceInfoSchema,
   threadSummarySchema,
@@ -55,8 +56,10 @@ const TRIM_STEP_BYTES = 1024 * 1024
 const SAVED_ROWS = 1000
 /** An open thread writes its copy at most once in this time. */
 const SAVE_MS = 1000
-/** A browser can leave a read of IndexedDB with no answer. Go on without. */
+/** A browser can leave IndexedDB with no answer. The page goes on without. */
 const READ_MS = 1000
+/** The same for a write, which can wait for the write of another tab. */
+const WRITE_MS = 10_000
 /** The most time of one try to clear the copy. */
 const CLEAR_MS = 5000
 
@@ -66,6 +69,11 @@ type MachineRecord = {
   info: SourceInfo
   /** When the list was last in step with the machine. */
   at: number
+}
+type ListRecord = {
+  rows: readonly ThreadRow[]
+  /** The id of each thread of the list, also of those with no kept row. */
+  ids: ReadonlySet<string>
 }
 type ThreadRecord = KeptLog & {
   machine: string
@@ -82,8 +90,8 @@ type ThreadRecord = KeptLog & {
 type SavedSchema = DBSchema & {
   /** The machine behind each base URL. */
   machines: { key: string; value: MachineRecord }
-  /** The rows of the list of each machine. */
-  lists: { key: string; value: readonly ThreadRow[] }
+  /** The list of each machine. */
+  lists: { key: string; value: ListRecord }
   threads: { key: [string, string]; value: ThreadRecord }
   /** The last `session` frame of each thread. */
   states: { key: [string, string]; value: SessionInfo }
@@ -130,6 +138,11 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T> {
   }
 }
 
+/** The id of the log that a page shows. */
+function logOf(log: ThreadLog): string | null {
+  return log.cursor === null ? null : (parseCursor(log.cursor)?.log ?? null)
+}
+
 async function dropThread(tx: Write, machine: string, id: string) {
   await Promise.all([
     tx.objectStore("threads").delete([machine, id]),
@@ -152,23 +165,38 @@ export type SavedThreads = {
   /** The list as the device kept it, or null. */
   readList(): Promise<{ info: SourceInfo; rows: readonly ThreadRow[] } | null>
   /**
-   * Keeps the whole list of the machine, in step now. A thread that left the
-   * list loses its copy. A machine with a new id loses all of its old copy.
+   * Keeps the whole list of the machine, in step at `at`. A thread that is
+   * not in the list loses its copy. A machine with a new id loses all of its
+   * old copy.
    */
-  saveList(info: SourceInfo, rows: readonly ThreadRow[]): Promise<void>
-  /** The kept list is still in step now. */
-  touchList(): Promise<void>
+  saveList(
+    info: SourceInfo,
+    rows: readonly ThreadRow[],
+    at: number,
+  ): Promise<void>
+  /** The kept list was still in step at `at`. */
+  touchList(at: number): Promise<void>
   /** A thread as the device kept it, or null. */
   read(thread: string): Promise<SavedLog | null>
-  /** Keeps what a read of the machine gave for a thread, in step now. */
-  save(thread: string, log: ThreadLog, usedAt: number): Promise<void>
+  /**
+   * Keeps what a read of the machine gave for a thread, in step at `at`.
+   * Gives false when the device did not keep it.
+   */
+  save(
+    thread: string,
+    log: ThreadLog,
+    how: { at: number; usedAt: number },
+  ): Promise<boolean>
   /** Keeps the log of an open thread as it grows. */
   follow(thread: string): SavedFollow
   /** Whether an open thread of this page keeps its own copy. */
   follows(thread: string): boolean
-  /** The last kept `seq` of each thread. */
-  heads(): Promise<ReadonlyMap<string, number>>
-  /** Drops the copy of one thread: the machine has it no more. */
+  /** The last kept `seq` of each thread, or null with no copy to read. */
+  heads(): Promise<ReadonlyMap<string, number> | null>
+  /**
+   * Drops the copy of one thread: the machine has it no more. Each follow of
+   * it ends.
+   */
   forget(thread: string): Promise<void>
   /**
    * Drops all of the machine: this device may not read it any more. Each open
@@ -179,7 +207,10 @@ export type SavedThreads = {
 }
 
 export type SavedFollow = {
-  /** Takes the log of now, and when it was last in step, if it ever was. */
+  /**
+   * Takes the log of now, and when it was last in step. A log that never was
+   * has no time (null), and goes only on top of a copy that has one.
+   */
   keep(log: ThreadLog, inStepAt: number | null): void
   /** Writes what waits, now. */
   flush(): void
@@ -206,7 +237,12 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
   /** The copy of the machine is gone from the device. */
   let cleared = false
   let grown = TRIM_STEP_BYTES
-  const follows = new Map<string, Set<SavedFollow>>()
+  const follows = new Map<string, Set<SavedFollow & { end(): void }>>()
+  /**
+   * A call that IndexedDB left with no answer. No call goes to it until that
+   * one ends, so a device that hangs costs the page one wait.
+   */
+  let stuck: Promise<unknown> | null = null
 
   const channel =
     typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(NAME)
@@ -252,11 +288,25 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
     void old?.then((db) => db.close()).catch(() => undefined)
   }
 
-  /** One transaction. A failure gives null, and the next call opens again. */
+  /** One transaction in at most `ms`. A failure gives null. */
   async function run<T>(
+    ms: number,
     work: (db: IDBPDatabase<SavedSchema>) => Promise<T>,
   ): Promise<T | null> {
-    if (closed) return null
+    if (closed || stuck !== null) return null
+    const answer = attempt(work)
+    try {
+      return await within(ms, answer)
+    } catch {
+      stuck ??= answer.finally(() => (stuck = null))
+      return null
+    }
+  }
+
+  /** The next call after a failure opens again. */
+  async function attempt<T>(
+    work: (db: IDBPDatabase<SavedSchema>) => Promise<T>,
+  ): Promise<T | null> {
     try {
       opening ??= open()
       return await work(await opening)
@@ -295,18 +345,12 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
   }
 
   const change = async (work: (tx: Write) => Promise<void>) => {
-    await run(() => write(work))
+    await run(WRITE_MS, () => write(work))
   }
 
   async function read<T>(work: (tx: Read) => Promise<T | null>) {
-    const answer = run((db) => work(db.transaction(STORES)))
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), READ_MS)
-    })
-    const first = await Promise.race([answer, late])
-    clearTimeout(timer)
-    return closed ? null : first
+    const answer = await run(READ_MS, (db) => work(db.transaction(STORES)))
+    return closed ? null : answer
   }
 
   /**
@@ -352,7 +396,11 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
     }
   }
 
-  /** Gives the machine that the thread was saved for, or null. */
+  /**
+   * Gives the machine that the thread was saved for, or null. Only a thread
+   * of the kept list is saved: a thread that was archived or deleted must not
+   * come back from a page that still shows it.
+   */
   async function saveThread(
     thread: string,
     log: ThreadLog,
@@ -366,7 +414,8 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
       // copy of a new one.
       if (machine === undefined) return
       if (how.machine !== null && how.machine !== machine) return
-      saved = machine
+      const list = await tx.objectStore("lists").get(machine)
+      if (list?.ids.has(thread) !== true) return
       const key: [string, string] = [machine, thread]
       const threads = tx.objectStore("threads")
       const entries = tx.objectStore("entries")
@@ -378,9 +427,13 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
         if (log.entries.length > 0) await dropThread(tx, machine, thread)
         return
       }
+      const old = move.replace ? undefined : held
+      // The time of a copy that goes says nothing about the new log.
+      const at = Math.max(how.inStepAt ?? 0, old?.at ?? 0)
+      if (at === 0) return
+      saved = machine
       if (move.replace) await dropThread(tx, machine, thread)
       const added = move.put.reduce((sum, one) => sum + frameBytes(one), 0)
-      const old = move.replace ? undefined : held
       await Promise.all([
         ...move.put.map((entry) => entries.put(entry, [...key, entry.seq])),
         // A page that is behind the copy has an older state too.
@@ -397,7 +450,7 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
               old !== undefined && old.after === move.kept.after
                 ? old.earlier
                 : log.earlier,
-            at: Math.max(how.inStepAt ?? 0, held?.at ?? 0) || now(),
+            at,
             used: Math.max(how.used, held?.used ?? 0),
             bytes: (old?.bytes ?? 0) + added,
           },
@@ -416,28 +469,42 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
   function follow(thread: string): SavedFollow {
     let next: { log: ThreadLog; inStepAt: number | null } | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
+    // The machine and the log of the first save. A machine that was replaced
+    // gives another log, and that one is of the machine of then.
     let machine: string | null = null
+    let first: string | null = null
+    let ended = false
     const flush = () => {
       if (timer !== null) clearTimeout(timer)
       timer = null
       if (next === null) return
+      const id = logOf(next.log)
       void saveThread(thread, next.log, {
         inStepAt: next.inStepAt,
         used: now(),
-        machine,
-      }).then((id) => {
-        machine ??= id
+        machine: id === first ? machine : null,
+      }).then((saved) => {
+        if (saved === null || first !== null) return
+        machine = saved
+        first = id
       })
     }
-    const one: SavedFollow = {
-      keep(log, inStepAt) {
+    const one = {
+      keep(log: ThreadLog, inStepAt: number | null) {
+        if (ended) return
         next = { log, inStepAt }
         timer ??= setTimeout(flush, SAVE_MS)
       },
       flush,
       stop() {
         flush()
+        one.end()
+      },
+      end() {
+        if (timer !== null) clearTimeout(timer)
+        timer = null
         next = null
+        ended = true
         const all = follows.get(thread)
         all?.delete(one)
         if (all?.size === 0) follows.delete(thread)
@@ -453,46 +520,49 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
         const machine = await tx.objectStore("machines").get(base)
         const info = sourceInfoSchema.safeParse(machine?.info)
         if (machine === undefined || !info.success) return null
-        const kept = (await tx.objectStore("lists").get(machine.id)) ?? []
+        const kept = await tx.objectStore("lists").get(machine.id)
         return {
           info: info.data,
-          rows: kept.filter(
+          rows: (kept?.rows ?? []).filter(
             (row) => threadSummarySchema.safeParse(row).success,
           ),
         }
       }),
-    async saveList(info, rows) {
-      let isNew = false
+    async saveList(info, rows, at) {
       await change(async (tx) => {
         const machines = tx.objectStore("machines")
-        const lists = tx.objectStore("lists")
         const old = await machines.get(base)
-        isNew = old?.id !== info.id
-        if (old !== undefined && isNew) await dropMachine(tx, old.id)
-        const ids = new Set(rows.map((row) => row.id))
-        for (const row of (await lists.get(info.id)) ?? []) {
-          if (!ids.has(row.id)) await dropThread(tx, info.id, row.id)
+        if (old !== undefined && old.id !== info.id) {
+          await dropMachine(tx, old.id)
         }
-        await machines.put({ base, id: info.id, info, at: now() }, base)
-        await lists.put(newestRows(rows, SAVED_ROWS), info.id)
+        const ids = new Set(rows.map((row) => row.id))
+        const kept = await tx
+          .objectStore("threads")
+          .getAllKeys(ofMachine(info.id))
+        for (const [machine, thread] of kept) {
+          if (!ids.has(thread)) await dropThread(tx, machine, thread)
+        }
+        await machines.put({ base, id: info.id, info, at }, base)
+        await tx
+          .objectStore("lists")
+          .put({ rows: newestRows(rows, SAVED_ROWS), ids }, info.id)
       })
-      // An open thread that came before the first list waits for it.
-      if (!isNew) return
+      // A new thread that is open before the list names it waits for it.
       for (const all of follows.values()) for (const one of all) one.flush()
     },
-    touchList: () =>
+    touchList: (at) =>
       change(async (tx) => {
         const machines = tx.objectStore("machines")
         const machine = await machines.get(base)
         if (machine === undefined) return
-        await machines.put({ ...machine, at: now() }, base)
+        await machines.put({ ...machine, at: Math.max(machine.at, at) }, base)
       }),
     read: (thread) =>
       read(async (tx) => {
         const machine = await tx.objectStore("machines").get(base)
         if (machine === undefined) return null
         const key: [string, string] = [machine.id, thread]
-        const [held, state, entries, rows] = await Promise.all([
+        const [held, state, entries, list] = await Promise.all([
           tx.objectStore("threads").get(key),
           tx.objectStore("states").get(key),
           tx.objectStore("entries").getAll(entriesOf(...key)),
@@ -501,7 +571,7 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
         if (held === undefined || entries.at(-1)?.seq !== held.last) return null
         if (firstGap(entries, held.after) !== null) return null
         const parsed = sessionInfoSchema.safeParse(state)
-        const row = rows?.find((one) => one.id === thread)
+        const row = list?.rows.find((one) => one.id === thread)
         return {
           log: savedLog({
             cursor: formatCursor({ log: held.log, seq: held.last }),
@@ -519,29 +589,37 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
             row?.seq === held.last ? Math.max(held.at, machine.at) : held.at,
         }
       }),
-    async save(thread, log, usedAt) {
-      await saveThread(thread, log, {
-        inStepAt: now(),
-        used: usedAt,
-        machine: null,
-      })
+    async save(thread, log, { at, usedAt }) {
+      const how = { inStepAt: at, used: usedAt, machine: null }
+      return (await saveThread(thread, log, how)) !== null
     },
     follow,
     follows: (thread) => follows.has(thread),
     async heads() {
-      const threads = await run(async (db) => {
-        const machine = await db.get("machines", base)
+      const threads = await read(async (tx) => {
+        const machine = await tx.objectStore("machines").get(base)
         return machine === undefined
           ? []
-          : db.getAll("threads", ofMachine(machine.id))
+          : tx.objectStore("threads").getAll(ofMachine(machine.id))
       })
-      return new Map((threads ?? []).map((one) => [one.id, one.last]))
+      return threads && new Map(threads.map((one) => [one.id, one.last]))
     },
-    forget: (thread) =>
-      change(async (tx) => {
-        const machine = await tx.objectStore("machines").get(base)
-        if (machine !== undefined) await dropThread(tx, machine.id, thread)
-      }),
+    async forget(thread) {
+      for (const one of follows.get(thread) ?? []) one.end()
+      await change(async (tx) => {
+        const machine = (await tx.objectStore("machines").get(base))?.id
+        if (machine === undefined) return
+        await dropThread(tx, machine, thread)
+        // Another tab can still show the thread. It writes no copy of it.
+        const lists = tx.objectStore("lists")
+        const list = await lists.get(machine)
+        if (list?.ids.has(thread) !== true) return
+        const ids = new Set(list.ids)
+        ids.delete(thread)
+        const rows = list.rows.filter((row) => row.id !== thread)
+        await lists.put({ rows, ids }, machine)
+      })
+    },
     async clear() {
       if (cleared) return
       // No write of this page can follow, also when each try below fails.

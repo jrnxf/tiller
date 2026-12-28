@@ -284,9 +284,13 @@ async function failure(response: Response): Promise<ProtocolError> {
       )
 }
 
-/** The SSE messages of a body, as name, id and data. */
+/**
+ * The SSE messages of a body, as name, id and data. `heard` runs for each
+ * part of the body, so for a keepalive too.
+ */
 async function* messages(
   body: ReadableStream<Uint8Array>,
+  heard?: () => void,
 ): AsyncGenerator<{ name: string; id: string | null; data: string }> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
@@ -295,6 +299,7 @@ async function* messages(
     for (;;) {
       const chunk = await reader.read()
       if (chunk.done) return
+      heard?.()
       buffer += decoder.decode(chunk.value, { stream: true })
       for (let cut = buffer.indexOf("\n\n"); cut !== -1;) {
         const message = buffer.slice(0, cut)
@@ -318,8 +323,13 @@ async function* messages(
 
 export function makeProtocolClient(
   send: ProtocolFetch,
-  base = "http://source.invalid",
+  how: {
+    base?: string
+    /** The source sends a keepalive on each quiet stream. */
+    keepalive?: boolean
+  } = {},
 ): ProtocolClient {
+  const { base = "http://source.invalid", keepalive = false } = how
   const request = (
     path: string,
     init: RequestInit & { cursor?: Cursor | null } = {},
@@ -498,7 +508,7 @@ export function makeProtocolClient(
     },
     thread(id) {
       return {
-        async *subscribe(from, signal): AsyncGenerator<SessionFrame> {
+        async *subscribe(from, signal, heard): AsyncGenerator<SessionFrame> {
           // The tail goes with each request: a cursor wins over it, and a
           // reset then sends the tail of the new log.
           const response = await request(
@@ -521,7 +531,8 @@ export function makeProtocolClient(
             throw error
           }
           if (response.body === null) return
-          for await (const message of messages(response.body)) {
+          const parts = messages(response.body, keepalive ? heard : undefined)
+          for await (const message of parts) {
             const frame = parseSseFrame(message.name, message.id, message.data)
             if (frame !== null) yield frame
           }
