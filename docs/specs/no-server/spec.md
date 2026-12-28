@@ -261,6 +261,7 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 - The page joins the lists, as the desktop app joins sources today.
 - For push, the owner's machines share one VAPID key pair (section 2.6). The Mac app copies it from socket to socket when it adds a machine, and never the pairing: the private key does not go through the door or the phone.
 - The page of the home may connect only to the machines that the owner added. The home keeps that list, and only its socket changes it. A removed machine forgets the home, its push key and its subscriptions, when it answers. Only a new key pair ends the access of a host that somebody else controls. [Issue 17](issues/17-other-machines-on-the-phone.md) has the contract.
+- The Mac app reads each machine that it added over SSH through its own SSH connection to the socket of the runner there, with no door and no pairing. [Issue 22](issues/22-the-mac-app-reads-an-added-machine.md) has the contract.
 
 ### 5.8 The automation clock in the runner
 
@@ -351,6 +352,7 @@ Each task is one pull request. The checks follow [the testing note](../../testin
 | 3 | The Automations screens on the runner source | The owner makes and reads automations | The page lists the automations of each connected machine | The clock |
 | 3 | The runner service for an added machine with an automation | The clock must survive a reboot | After a reboot with no connect, a due slot fires | The clock |
 | 4 | Other machines as sources on the phone | One list on one phone | Threads of two machines show in one list. A push from the second machine arrives | Wave 2 |
+| 4 | The Mac app reads an added machine over SSH | Only the hub gave this, and the hub leaves | Threads of two machines show in one list of the Mac app. A machine that is off holds back nothing. A quit leaves no ssh process | The task above |
 | 5 | The test with no server | It proves that each replacement works before the hub goes | With no hub in reach: a thread opens at the door, a message starts one turn, a push arrives in a desktop browser, an automation fires | Waves 2 and 3 |
 | 5 | Remove the hub line from the runner and the hub source from the apps | One route | The Mac app and the phone work with no hub. No request goes to one | The test with no server |
 | 5 | Remove the hub: `platform/`, the database code, `relay/`, the host page | The parts have no reader | The checks pass. The README names no server | The task above |
