@@ -1,0 +1,372 @@
+// The clock of the automations (no server spec 5.8 and 5.9). It starts the
+// runs of this runner at their due times and on GitHub events, and follows
+// each run to its end.
+//
+// Due times are rows of the store, and one tick each minute compares them
+// with now. So a sleep of the machine, a clock that steps and a restart are
+// one case: a later tick finds what is due.
+//
+// A step of the clock is one transaction. It writes the row of a run with the
+// command that starts it, and the send comes after the commit. The row keeps
+// the command until the core took it, and the core does a command once. So a
+// stop at any point starts each run once.
+import { nextDueTimes } from "../../shared/automations/trigger"
+import { act } from "./act"
+import { makeClockApi, type ClockApi } from "./api"
+import { settleEvents, takeEvents } from "./events"
+import { failDue, fireDue } from "./fire"
+import { failRun, takeSend, trackRun } from "./track"
+
+import type { Command, GitHubEvent, Receipt } from "@jrnxf/tiller/chat/protocol"
+
+import type { AutomationRunRow } from "../store/automation-runs"
+import type { RunCommand } from "../store/schema"
+import type { AutomationNews, ClockStore, Work } from "./work"
+
+export type { ClockAnswer, ClockApi } from "./api"
+export type { AutomationNews } from "./work"
+
+export type Clock = {
+  /** The automations of this runner, for its paths and its tools. */
+  readonly api: ClockApi
+  /**
+   * Takes the new events of a read of GitHub. One transaction keeps their
+   * keys as seen and writes the runs that they start, so a crash loses no
+   * event and starts none twice. `taken` has the keys that are seen now. Hand
+   * in the others again at the next read.
+   */
+  take(repository: string, events: readonly GitHubEvent[]): { taken: string[] }
+  /**
+   * Calls the listener after each change of an automation or its history,
+   * with its id, or with null for the settings. Returns the stop.
+   */
+  onChange(listener: (automation: string | null) => void): () => void
+  /**
+   * Calls the listener with what the owner should hear. It comes once, after
+   * the commit: a crash right then loses it, and the history still says it.
+   */
+  onNews(listener: (news: AutomationNews) => void): () => void
+  /** Does what is due now. The timer calls it each minute. */
+  tick(): void
+  stop(): void
+}
+
+/** The part of the runner that the clock works through. */
+export type ClockCore = {
+  command(command: Command): Promise<Receipt>
+  /** Calls the listener with each thread that changed. */
+  watch(listener: (thread: string) => void): () => void
+  /** Settles when the core takes commands. */
+  ready: Promise<unknown>
+}
+
+const TICK_MS = 60_000
+
+/** With a longer gap between two ticks, the machine slept. */
+const AWAY_MS = 2 * TICK_MS
+
+/** A thread that works changes many times a second. One check reads all. */
+const CHECK_MS = 100
+
+/** So many sends with no answer of the core make a run failed. */
+const SEND_TRIES = 5
+
+/**
+ * The id of the command that takes a thread out of the archive for a run. It
+ * follows from the id of the run, so a second send does it once.
+ */
+const unarchiveId = (run: string) =>
+  Bun.randomUUIDv5(run, "c4cf2ab6-04b6-4a83-9d6e-5f0d6d1f8c1e")
+
+export function startClock({
+  store,
+  runner,
+  core,
+  now: time,
+}: {
+  store: ClockStore
+  /** The id of this runner. */
+  runner: string
+  core: ClockCore
+  now: () => number
+}): Clock {
+  const changes = new Set<(automation: string | null) => void>()
+  const listeners = new Set<(news: AutomationNews) => void>()
+  /** The runs whose command the core works on. */
+  const sending = new Set<string>()
+  /** How many sends of a run got no answer. */
+  const tries = new Map<string, number>()
+  /** The threads that changed since the last check. */
+  const changed = new Set<string>()
+  let checkTimer: ReturnType<typeof setTimeout> | null = null
+  let tickTimer: ReturnType<typeof setTimeout> | null = null
+  let unwatch: (() => void) | null = null
+  let upSince = new Date(time())
+  let started = false
+  let stopped = false
+
+  /** One transaction, then what it changed. */
+  function step<T>(does: (work: Work) => T): T {
+    const work: Work = {
+      store,
+      runner,
+      now: new Date(time()),
+      upSince,
+      isSending: (run) => sending.has(run),
+      changed: [],
+      news: [],
+    }
+    const value = store.transact(() => does(work))
+    for (const id of new Set(work.changed)) emit(changes, id)
+    for (const news of work.news) emit(listeners, news)
+    pump(false)
+    return value
+  }
+
+  /** A step that must not hold up the others. */
+  function attempt(what: string, does: (work: Work) => void): boolean {
+    try {
+      step(does)
+      return true
+    } catch (error) {
+      console.error(`${what} failed.`, error)
+      return false
+    }
+  }
+
+  function settle(automation: string): void {
+    attempt(`The events of the automation ${automation}`, (work) =>
+      settleEvents(work, automation, act),
+    )
+  }
+
+  function track({ id, automationId }: AutomationRunRow, receipt?: Receipt) {
+    let ended = false
+    attempt(`The check of the run ${id}`, (work) => {
+      ended = trackRun(work, id, receipt) === "ended"
+    })
+    // The events that came during the run waited for its end.
+    if (ended) settle(automationId)
+  }
+
+  /** Sends each command that the core does not have. */
+  function pump(again: boolean): void {
+    if (!started || stopped) return
+    for (const row of store.automationRuns.allOpen()) {
+      const { id, sends } = row
+      if (sends === null || sending.has(id)) continue
+      // A send that got no answer waits for the next tick.
+      if (!again && tries.has(id)) continue
+      sending.add(id)
+      void send(row, sends)
+    }
+  }
+
+  async function send(row: AutomationRunRow, command: RunCommand) {
+    const { id } = row
+    let receipt: Receipt | undefined
+    let failure: unknown
+    try {
+      const { thread } = command
+      if (
+        command.type === "message.send" &&
+        store.thread(thread)?.archived === true
+      ) {
+        // The message goes too when the thread stays in the archive.
+        await core.command({
+          type: "thread.update",
+          id: unarchiveId(id),
+          thread,
+          archived: false,
+        })
+      }
+      if (stopped) return
+      receipt = await core.command(command)
+    } catch (error) {
+      failure = error
+    } finally {
+      sending.delete(id)
+    }
+    if (stopped) return
+    if (receipt !== undefined) {
+      tries.delete(id)
+      track(row, receipt)
+      return
+    }
+    // The core can have done the command and failed after. Then its receipt
+    // is in the store.
+    const count = (tries.get(id) ?? 0) + 1
+    tries.set(id, count)
+    console.error(`The run ${id} got no answer to its start.`, failure)
+    if (count >= SEND_TRIES && store.receipt(command.thread, id) === null) {
+      attempt(`The end of the run ${id}`, (work) => {
+        failRun(work, row, {
+          code: "fire_failed",
+          message: "The runner could not start the run.",
+        })
+      })
+      tries.delete(id)
+      settle(row.automationId)
+      return
+    }
+    track(row)
+  }
+
+  /** Reads the runs of the threads that changed. */
+  function check(): void {
+    checkTimer = null
+    if (stopped) return
+    const threads = new Set(changed)
+    changed.clear()
+    try {
+      for (const row of store.automationRuns.allOpen()) {
+        if (row.thread !== null && threads.has(row.thread)) track(row)
+      }
+    } catch (error) {
+      console.error("The check of the runs failed.", error)
+    }
+  }
+
+  function seen(thread: string): void {
+    if (stopped) return
+    changed.add(thread)
+    if (checkTimer !== null) return
+    checkTimer = setTimeout(check, CHECK_MS)
+    checkTimer.unref()
+  }
+
+  /** Compares the last tick with now. */
+  function readTime({ store: { automations }, now }: Work): void {
+    const last = automations.lastTick()
+    const gap = last === null ? Infinity : now.getTime() - last.getTime()
+    if (gap < 0 || gap > AWAY_MS) upSince = now
+    if (gap < 0) {
+      // The clock went back, so a due time can be nearer than the stored one.
+      for (const { id, nextAt, trigger } of automations.later(now)) {
+        const [first] = nextDueTimes(trigger, now, 1)
+        if (first === undefined || nextAt === null) continue
+        const at = new Date(first.at)
+        if (at < nextAt) automations.set(id, { nextAt: at })
+      }
+    }
+    automations.ticked(now)
+  }
+
+  function tick(): void {
+    if (stopped) return
+    attempt("The tick of the automations", readTime)
+    // The runs first: an end leaves its note for the next one, and a due time
+    // is skipped only behind a run that still goes on.
+    for (const row of store.automationRuns.allOpen()) track(row)
+    for (const automation of store.automations.due(new Date(time()))) {
+      const { id } = automation
+      try {
+        step((work) => fireDue(work, automation, act))
+      } catch (error) {
+        console.error(`The fire of the automation ${id} failed.`, error)
+        attempt(`The record of the fire of ${id}`, (work) =>
+          failDue(work, automation, error),
+        )
+      }
+    }
+    for (const automation of store.automationEvents.waiters()) {
+      settle(automation)
+    }
+    pump(true)
+  }
+
+  function arm(): void {
+    if (stopped) return
+    // At the start of a minute, as the due times are.
+    tickTimer = setTimeout(
+      () => {
+        try {
+          tick()
+        } catch (error) {
+          console.error("The tick of the automations failed.", error)
+        }
+        arm()
+      },
+      TICK_MS - (time() % TICK_MS),
+    )
+    tickTimer.unref()
+  }
+
+  // Before the core takes a command: a delete of a thread takes its receipts
+  // too, and a run that started must not start again after it.
+  step((work) => {
+    for (const row of store.automationRuns.allOpen()) {
+      if (row.sends === null) continue
+      const receipt = store.receipt(row.sends.thread, row.id)
+      if (receipt?.state === "accepted") takeSend(work, row)
+    }
+  })
+
+  function start(): void {
+    if (stopped) return
+    started = true
+    unwatch = core.watch(seen)
+    try {
+      tick()
+    } catch (error) {
+      console.error("The first tick of the automations failed.", error)
+    }
+    arm()
+  }
+  // A thread that did not open must not stop the clock.
+  void core.ready.then(start, start)
+
+  const listen = <T>(set: Set<T>, listener: T) => {
+    set.add(listener)
+    return () => {
+      set.delete(listener)
+    }
+  }
+
+  return {
+    api: makeClockApi({
+      store,
+      runner,
+      step,
+      settle,
+      isStopped: () => stopped,
+      settingsChanged: () => emit(changes, null),
+      now: () => new Date(time()),
+    }),
+    take(repository, events) {
+      if (stopped || events.length === 0) return { taken: [] }
+      return step((work) => {
+        const { failed, errors } = takeEvents(work, events, act)
+        for (const error of errors) {
+          console.error("An automation did not take its events.", error)
+        }
+        const taken = events
+          .map(({ key }) => key)
+          .filter((key) => !failed.has(key))
+        store.events.take(repository, taken)
+        return { taken }
+      })
+    },
+    onChange: (listener) => listen(changes, listener),
+    onNews: (listener) => listen(listeners, listener),
+    tick,
+    stop() {
+      stopped = true
+      if (tickTimer !== null) clearTimeout(tickTimer)
+      if (checkTimer !== null) clearTimeout(checkTimer)
+      unwatch?.()
+      changes.clear()
+      listeners.clear()
+    },
+  }
+}
+
+function emit<T>(listeners: ReadonlySet<(value: T) => void>, value: T): void {
+  for (const listener of [...listeners]) {
+    try {
+      listener(value)
+    } catch (error) {
+      console.error("A listener of the automations failed.", error)
+    }
+  }
+}

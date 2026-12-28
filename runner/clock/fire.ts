@@ -27,9 +27,41 @@ export function fireDue(
   automation: AutomationRecord,
   act: Act,
 ): void {
+  fire(work, automation, "trigger", takeSlots(work, automation), act)
+}
+
+/**
+ * Records a fire that threw, such as on a row that no rule expects. The
+ * history says so, and the next due time stands, so the error of one due time
+ * does not come back each minute.
+ */
+export function failDue(
+  work: Work,
+  automation: AutomationRecord,
+  error: unknown,
+): void {
+  const slot = takeSlots(work, automation).at(-1)
+  if (slot === undefined) return
+  const run = crypto.randomUUID()
+  work.store.automationRuns.add({
+    id: run,
+    automationId: automation.id,
+    by: "trigger",
+    slotKey: slot.key,
+    dueAt: slot.at,
+    outcome: "failed",
+    reason: "fire_failed",
+    detail: detailOf(error instanceof Error ? error.message : String(error)),
+    endedAt: work.now,
+  })
+  tellFailed(work, automation, { run, thread: null })
+}
+
+/** Sets the next due time, and gives the ones up to now that did not fire. */
+function takeSlots(work: Work, automation: AutomationRecord): DueSlot[] {
   const { store, now } = work
   const { id, nextAt, trigger } = automation
-  if (nextAt === null || nextAt > now) return
+  if (nextAt === null || nextAt > now) return []
   const [next] = nextDueTimes(trigger, now, 1)
   store.automations.set(
     id,
@@ -43,13 +75,7 @@ export function fireDue(
     key,
   }))
   // The clock of the machine can go back over a due time that fired.
-  fire(
-    work,
-    automation,
-    "trigger",
-    store.automationRuns.unfired(id, slots),
-    act,
-  )
+  return store.automationRuns.unfired(id, slots)
 }
 
 /**

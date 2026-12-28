@@ -134,7 +134,7 @@ export function takeSend(work: Work, { id, ...row }: AutomationRunRow): void {
     automation.result !== "new_thread" &&
     automation.provider === sends.provider &&
     Bun.deepEquals(automation.place ?? {}, sends.place) &&
-    goesOnIn(work, automation) === null
+    goesOnIn(work.store, automation) === null
   ) {
     automations.set(automationId, { thread: sends.thread })
     work.changed.push(automationId)

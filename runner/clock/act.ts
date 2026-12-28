@@ -9,14 +9,13 @@ import { runTitle } from "../../shared/automations/run"
 import type {
   AutomationFrom,
   Refusal,
-  ThreadSummary,
   TurnOptions,
 } from "@jrnxf/tiller/chat/protocol"
 
 import type { FiredEvents } from "../../shared/automations/first-message"
 import type { AutomationRecord } from "../../shared/automations/record"
 import type { RunCommand } from "../store/schema"
-import type { Work } from "./work"
+import type { ClockStore, Work } from "./work"
 
 /** One firing of an automation. */
 export type Fire = {
@@ -56,12 +55,11 @@ function remind(): Acted {
  * because the owner chose another provider since.
  */
 export function goesOnIn(
-  work: Pick<Work, "thread">,
+  store: Pick<ClockStore, "thread">,
   { result, thread, provider }: AutomationRecord,
-): ThreadSummary | null {
+): string | null {
   if (result === "new_thread" || thread === null) return null
-  const summary = work.thread(thread)
-  return summary?.provider === provider ? summary : null
+  return store.thread(thread)?.provider === provider ? thread : null
 }
 
 function startRun(work: Work, { automation, run, dueAt, events }: Fire): Acted {
@@ -96,7 +94,7 @@ function startRun(work: Work, { automation, run, dueAt, events }: Fire): Acted {
     permissionMode: mode,
   }
 
-  const thread = goesOnIn(work, automation)
+  const thread = goesOnIn(work.store, automation)
   if (thread === null) {
     return {
       kind: "sends",
@@ -120,7 +118,7 @@ function startRun(work: Work, { automation, run, dueAt, events }: Fire): Acted {
     command: {
       type: "message.send",
       id: run,
-      thread: thread.id,
+      thread,
       draft: message,
       how: "auto",
       options,

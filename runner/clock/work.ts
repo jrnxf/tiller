@@ -1,7 +1,5 @@
 // One piece of work of the clock: a transaction of the store, with what
 // follows its commit.
-import type { ThreadSummary } from "@jrnxf/tiller/chat/protocol"
-
 import type { AutomationPush } from "../../shared/automations/push"
 import type { AutomationRecord } from "../../shared/automations/record"
 import type { Store } from "../store/store"
@@ -48,8 +46,6 @@ export type Work = {
    * was away for a part of the wait of an older due time or event.
    */
   upSince: Date
-  /** The thread that this runner holds, or null. */
-  thread: (id: string) => ThreadSummary | null
   /** True while the core works on the command of a run. */
   isSending: (run: string) => boolean
   /** The automations that changed, or whose history did. */
