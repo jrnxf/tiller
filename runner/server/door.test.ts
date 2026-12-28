@@ -16,6 +16,7 @@ import { join } from "node:path"
 import { SESSION_COOKIE } from "../../shared/access/session"
 import { startRunner } from "../core/core"
 import { makeFakeDriver, stoppedResult } from "../drivers/fake"
+import { DOOR_REDEEMS } from "./door"
 import { DOOR_STREAM } from "./door-stream"
 import { startServer } from "./server"
 
@@ -136,6 +137,26 @@ function create(thread: string): Command {
     permissionMode: "default",
     message: { id: crypto.randomUUID(), text: "a" },
   }
+}
+
+/** A body that stops half way until `finish`. */
+function halfBody(value: unknown) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value))
+  let finish = () => {}
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, 20))
+      finish = () => {
+        try {
+          controller.enqueue(bytes.slice(20))
+          controller.close()
+        } catch {
+          // The door ended the request, so fetch cancelled the body.
+        }
+      }
+    },
+  })
+  return { body, finish: () => finish() }
 }
 
 /** Reads a stream of the door until it ends. A reset ends it too. */
@@ -291,6 +312,71 @@ test("a removed phone keeps its open thread stream", async () => {
   // The owner turns the door off.
   await h.door({ on: false })
   await otherEnd
+})
+
+test("a phone that I removed starts an agent with a command that it half sent", async () => {
+  const h = setup()
+  await h.on()
+  /** Sends half of a create, acts, then sends the rest. */
+  const cut = async (cookie: string, act: () => Promise<unknown>) => {
+    const thread = crypto.randomUUID()
+    const half = halfBody(create(thread))
+    const answer = h
+      .call(`/v1/threads/${thread}/commands`, {
+        method: "POST",
+        body: half.body,
+        headers: { cookie, origin: ORIGIN, "content-type": "application/json" },
+      })
+      .then(
+        ({ status }) => status,
+        () => "reset",
+      )
+    // The door checks the credential, then waits for the body.
+    await Bun.sleep(200)
+    await act()
+    half.finish()
+    return { status: await answer, thread }
+  }
+
+  const kept = await h.phone()
+  const whole = await cut(kept.cookie, async () => {})
+  expect(whole.status).toBe(200)
+
+  const lost = await h.phone()
+  const removed = await cut(lost.cookie, () =>
+    h.socket("DELETE", `/v1/devices/${lost.id}`),
+  )
+  expect(removed.status).toBe(401)
+  expect(h.core.thread(removed.thread)).toBeNull()
+
+  const moved = await cut(kept.cookie, () =>
+    h.door({ origin: "https://other.example.com" }),
+  )
+  expect(moved.status).not.toBe(200)
+  expect(h.core.thread(moved.thread)).toBeNull()
+})
+
+test("a stranger who holds redeems open keeps my phone from pairing", async () => {
+  const h = setup()
+  await h.on()
+  const statuses: (number | string)[] = []
+  const halves = Array.from({ length: DOOR_REDEEMS + 2 }, () => {
+    const half = halfBody({ code: "ZZZZ-ZZZZ-ZZZZ", kind: "device" })
+    const answer = h
+      .call("/v1/pair/redeem", {
+        method: "POST",
+        body: half.body,
+        headers: { "content-type": "application/json" },
+      })
+      .then(({ status }) => statuses.push(status))
+    return { ...half, answer }
+  })
+  // Those over the cap end now, long before the limit of a slow body.
+  while (statuses.length < 2) await Bun.sleep(10)
+  expect(statuses).toEqual([429, 429])
+  await h.phone()
+  for (const half of halves) half.finish()
+  await Promise.all(halves.map((half) => half.answer))
 })
 
 test("another program holds the port, and the door says that it is on", async () => {

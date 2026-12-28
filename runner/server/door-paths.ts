@@ -59,8 +59,11 @@ export const DOOR_PATHS: readonly DoorPath[] = [
 
 /**
  * The commands that a device may send: a message, an approval, an answer, a
- * stop and a new thread. The others (the options, a rename, a delete, git and
- * the pull request) stay closed, as a path does, until a task adds them.
+ * stop and a new thread. A message and a new thread can name the model, the
+ * effort and the permission mode, as the composer sends them. The others stay
+ * closed, as a path does, until a task adds them: `option.set`, which changes
+ * the options of a thread with no message, a rename, a delete, git and the
+ * pull request.
  */
 export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "thread.create",
