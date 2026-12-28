@@ -96,6 +96,10 @@ test("a request that is not a fetch of the page of the app never reaches the run
         dest,
       }),
     ),
+    // The private push key, and who may read which machine.
+    ...["/push/keys", "/push/./keys?a", "/home", "/door/machines"].map((path) =>
+      schemeRequest(`/runner/v1${path}`, { initiator: "app://app" }),
+    ),
   ]
   for (const request of refused) {
     const answer = await bridge(request)

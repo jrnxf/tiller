@@ -86,7 +86,7 @@ async function startDoor() {
   return {
     url: `https://localhost:${server.port}`,
     serve(build: string) {
-      page = openDoorPage(build)
+      page = openDoorPage(() => [], build)
     },
     leave(how: typeof away) {
       page = null

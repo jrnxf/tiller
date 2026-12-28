@@ -48,6 +48,17 @@ export const RUNNER_SOCKET = join(
   RUNNER_SOCKET_FILE,
 )
 
+/**
+ * The paths of the runner that only the main process calls (`remote/home.ts`):
+ * the private push key, and who may read which machine. A script in the window
+ * must not get the key, or open the page of the phone to a site.
+ */
+const OWNER_PATHS: ReadonlySet<string> = new Set([
+  "/v1/push/keys",
+  "/v1/home",
+  "/v1/door/machines",
+])
+
 /** The socket path that the shell reads: the env override, or the constant. */
 export function runnerSocket(): string {
   const override = process.env.TILLER_DESKTOP_RUNNER_SOCKET
@@ -561,6 +572,10 @@ export function runnerBridge(
     }
     const path = runnerPath(new URL(request.url))
     if (path === null) return problem(404, "path_unknown", "No such path.")
+    if (OWNER_PATHS.has(new URL(path, "http://runner").pathname)) {
+      console.warn(`[bridge] refused ${request.method} ${path.split("?")[0]}`)
+      return problem(403, "forbidden", "The window may not call this path.")
+    }
     return forward(
       socketPath,
       request,

@@ -373,8 +373,8 @@ function loginUser(host: string): string {
 
 /**
  * The notices of a machine: a runner that the app did not start, a runner of
- * another version than the app, a host that ends it at logout, and
- * automations that stop at a reboot.
+ * another version than the app, one that sends no push to the phone of this
+ * Mac, a host that ends it at logout, and automations that stop at a reboot.
  */
 export function machineNotices(
   machine: RemoteMachine,
@@ -388,6 +388,19 @@ export function machineNotices(
   } else if (appVersion !== "" && machine.version !== appVersion) {
     notices.push(
       `${machine.host} runs runner ${machine.version}, and this app is ${appVersion}. To run ${appVersion}, remove the runner from the host, then add the machine again.`,
+    )
+  }
+  if (machine.pushKey === "own") {
+    notices.push(
+      `${machine.host} sends no notifications to a phone that uses tiller through this Mac. A device of ${machine.host} has notifications with the key of that host. Turn them off on that device, then reconnect ${machine.host}.`,
+    )
+  } else if (
+    machine.pushKey === null &&
+    machine.state === "up" &&
+    machine.version === appVersion
+  ) {
+    notices.push(
+      `${machine.host} sends no notifications to a phone that uses tiller through this Mac yet. Reconnect ${machine.host}.`,
     )
   }
   // A service runs outside each session, so a logout does not end it.

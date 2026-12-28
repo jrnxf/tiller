@@ -151,7 +151,7 @@ Are you sure you want to continue connecting (yes/no/[fingerprint])? "
 fi
 exec env -i HOME=${quote(home)} PATH=${quote(`${bin}:/usr/bin:/bin:/usr/sbin:/sbin`)} SHELL=/bin/sh \\
   TILLER_RUNNER_DATA=${quote(data)} TILLER_RUNNER_LOGS=${quote(join(root, "logs"))} \\
-  TILLER_RUNNER_FAKE_SCRIPT=${quote(script)} "$@"
+  TILLER_RUNNER_FAKE_SCRIPT=${quote(script)} /bin/sh -c "$*"
 `,
   )
   chmodSync(ssh, 0o755)

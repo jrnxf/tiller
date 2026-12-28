@@ -128,9 +128,12 @@ test("a declarative push message in the push handler shows its text and keeps it
 test("a push that Safari read shows no second alert and is reported", async () => {
   const reports: string[] = []
   expect(
-    await receive({ data: null, notification: { data: { id: "a" } } }, reports),
+    await receive(
+      { data: null, notification: { data: { id: "a", runner: "r" } } },
+      reports,
+    ),
   ).toEqual([])
-  expect(reports).toEqual(['/v1/push/report {"id":"a"}'])
+  expect(reports).toEqual(['/v1/push/report {"id":"a","runner":"r"}'])
 })
 
 describe("a tap on a notification", () => {
