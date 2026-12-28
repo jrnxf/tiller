@@ -35,6 +35,11 @@ A Playwright test is slow, and the browser adds timing. Before you add one, scor
 
 The suite holds 17 tests (2026-12-28). Each one scored 60 or more. The tests of the desktop app are apart, in `desktop/e2e/`.
 
+There are two runs:
+
+- `bun run test:e2e` runs 12 tests on real runners at their doors, with a scripted agent. It needs no Postgres. `startDoorRunner` (`e2e/support/door.ts`) starts a runner in a temp folder, and gives the test its pairing link, its log and a restart. A new test goes here. A test that only needs a page uses the runner of the global setup (`E2E_BASE_URL`).
+- `bun run test:e2e:hub` runs the 5 tests of the flows that only the hub has. It starts a throwaway Postgres. These tests leave with the hub, so add none.
+
 Do not add a browser test for:
 
 - A label, a button or an empty state that shows.

@@ -4,17 +4,16 @@
 // the real driver.
 //
 // Each turn plays the steps that the script gives for it, one step for each
-// task of the event loop, so a test can act between two steps. A `hold` step
-// stands still until `release()`, its file or a stop. A stop during an
+// task of the event loop, so a test can act between two steps. A `hold`
+// step stands still until `release()`, its file or a stop. A stop during an
 // `approval` step stops the wait, as the Claude driver denies the call on a
-// stop. A stopped
-// turn takes a few tasks to end, as a real agent does, and the stop resolves
-// only after the turn ended, as in the Claude driver. The fake takes the
-// files of a draft and ignores their bytes (runner issue 09). With
-// `attachments: false`, it takes none, and a draft with files rejects, as
-// in the Claude driver. A `tool` step calls a tool of the tool server over
-// HTTP with the token of the thread, as an agent does, and waits for its
-// answer. A stop ends the call, as Claude Code drops it.
+// stop. A stopped turn takes a few tasks to end, as a real agent does, and
+// the stop resolves only after the turn ended, as in the Claude driver. The
+// fake takes the files of a draft and ignores their bytes (runner issue
+// 09). With `attachments: false`, it takes none, and a draft with files
+// rejects, as in the Claude driver. A `tool` step calls a tool of the tool
+// server over HTTP with the token of the thread, as an agent does, and
+// waits for its answer. A stop ends the call, as Claude Code drops it.
 
 import { existsSync } from "node:fs"
 

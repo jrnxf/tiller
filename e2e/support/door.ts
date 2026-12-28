@@ -51,7 +51,11 @@ export type DoorRunner = {
   log(thread: string): Promise<LoggedEvent[]>
   /** Lets each `hold` step go on: the one that stands now, and later ones. */
   release(): Promise<void>
-  /** Stops the runner and starts it again on the same data and port. */
+  /**
+   * Stops the runner and starts it again on the same data and port. An open
+   * stream of the page ends in the middle, and Bun prints an ECONNRESET of
+   * the front for it.
+   */
   restart(): Promise<void>
   stop(): Promise<void>
 }

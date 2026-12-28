@@ -533,7 +533,7 @@ bun run typecheck        tsc --noEmit
 bun run lint             oxlint
 bun run format           oxfmt --write
 bun test                 Unit and integration tests
-bun run test:e2e         Playwright tests against the fake runner
+bun run test:e2e         Playwright tests on a real runner with a scripted agent
 bun run test:live        Smoke tests against the real model. Costs tokens
 bun run check            bun run preflight: lint, format check, typecheck,
                          bun test, pack:check, test:e2e
@@ -594,7 +594,7 @@ Levels:
 |---|---|---|
 | Unit | `bun test` | Pure logic: slot matching with time zones and DST, budget rules, event mapping from recorded SDK messages |
 | Integration | `bun test` with a real Postgres 17 | Run lifecycle, queue and cron with catch-up, session store, approvals, ledger, HTTP routes, SSE replay. A fake runner plays scripted SDK messages |
-| Browser | Playwright against the service with the fake runner | Each screen, the four controls, the pinned bar, the phone approval at 390 px, reload in the middle of a stream |
+| Browser | Playwright on a real runner at its door, with a scripted agent. The flows that only the hub has run against the service | Each screen, the four controls, the pinned bar, the phone approval at 390 px, reload in the middle of a stream |
 | Live | `bun run test:live`, by hand and before a release | The real SDK and model with a small model: start, stream, defer and resume, kill and resume, the tool list of `system:init` |
 
 Rules:
