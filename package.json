@@ -63,6 +63,7 @@
     "dev": "vite --config web/vite.config.ts",
     "eval": "bun evals/agent/eval.ts",
     "shape": "bun e2e/shape.ts",
+    "no-server": "xvfb-run -a -s '-screen 0 1280x800x24' bun e2e/no-server.ts",
     "build": "vite build --config web/vite.config.ts",
     "db:migrate": "bun platform/cli.ts migrate",
     "db:reset": "bun platform/cli.ts reset",

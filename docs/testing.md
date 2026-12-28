@@ -37,6 +37,8 @@ The suite holds 14 tests (2026-12-28). Each one scored 60 or more. The tests of 
 
 `bun run test:e2e` runs them on the page at the door, 13 of them on real runners with a scripted agent. It needs no Postgres. `startDoorRunner` (`e2e/support/door.ts`) starts a runner in a temp folder, and gives the test its pairing link, its log and a restart. A test that only needs a page uses the runner of the global setup (`E2E_BASE_URL`).
 
+`bun run no-server` is no test of the suite. It is one run of the whole product with no hub, with a push through the real push service, and it takes about 4m. It needs the internet, Linux, `xvfb-run`, `strace` and `xdotool`, so preflight and CI leave it out. Run it by hand after a change that removes a part of the hub, or that changes the push, the clock or the outbox of the page.
+
 Do not add a browser test for:
 
 - A label, a button or an empty state that shows.
