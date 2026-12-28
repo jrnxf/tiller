@@ -364,7 +364,9 @@ test("a stranger who holds redeems open keeps my phone from pairing", async () =
   // Plain sockets, because `fetch` of Bun has at most 256 requests open.
   const halves = Array.from({ length: DOOR_REDEEMS + 2 }, () => {
     const socket = connect(h.port, "127.0.0.1")
-    cleanups.push(() => socket.destroy())
+    cleanups.push(() => {
+      socket.destroy()
+    })
     socket.on("error", () => undefined)
     socket.once("data", (bytes) => {
       statuses.push(String(bytes).split(" ")[1] ?? "")
