@@ -1,6 +1,6 @@
 # The Mac app reads an added machine over SSH
 
-Status: built. Changed from the plan: the runner itself checks the id of each request (`Runner-Id`), so a runner from before this change counts as too old. One runner has one card: a second card with the same runner is refused. New thread treats an added machine as a phone treats it: that machine trusts its folders and approves its setup scripts. So a new machine offers only "No project" until it has a trusted folder. The app holds no message for an added machine that is off: Send is off until it answers.
+Status: built in PR 1179. Changed from the plan: the runner itself checks the id of each request (`Runner-Id`), so a runner from before this change counts as too old. One runner has one card: a second card with the same runner is refused. New thread treats an added machine as a phone treats it: that machine trusts its folders and approves its setup scripts. So a new machine offers only "No project" until it has a trusted folder. The app holds no message for an added machine that is off: Send is off until it answers.
 
 Wave 4. Spec: [tiller with no server](../spec.md), section 5.7. Desktop shell spec, sections 5.3 and 5.26.
 
