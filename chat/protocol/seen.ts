@@ -1,6 +1,6 @@
 // The seen mark (thread protocol spec 5.16): the `seq` of the last entry
-// that the owner saw in a thread. It only grows. The runner
-// stores it. It is not an entry of the log (rule 1).
+// that the owner saw in a thread. It only grows. The runner stores
+// it. It is not an entry of the log (rule 1).
 import { z } from "zod"
 
 /**
@@ -11,6 +11,7 @@ import { z } from "zod"
 export const seenBodySchema = z.looseObject({
   seq: z.number().int().nonnegative(),
 })
+export type SeenBody = z.infer<typeof seenBodySchema>
 
 /**
  * The mark after a write of a device: the larger of the mark that the
