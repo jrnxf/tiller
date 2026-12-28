@@ -1,8 +1,7 @@
 // The one cleaner of the slash commands of every driver (thread screens
 // issue 14). The thread host keeps the list in the state, and the runner
-// sends that state to each view and to the hub with each change. The hub
-// closes a line frame over 4 MB, so an agent that gives a huge list (a
-// command file with a 5 MB description) must not reach it.
+// sends that state to each view with each change, so a huge list of an agent
+// (a command file with a 5 MB description) must not reach it.
 import type { SlashCommand } from "@jrnxf/tiller/chat/protocol"
 
 /**
@@ -51,7 +50,7 @@ function longer(text: string, max: number): boolean {
 
 /**
  * The source as the protocol knows it. A driver that gives another value, a
- * number or none gets "user", as the hub schema reads it.
+ * number or none gets "user", as the schema reads it.
  */
 function sourceOf(value: unknown): SlashCommand["source"] {
   return SOURCES.includes(value) ? (value as SlashCommand["source"]) : "user"

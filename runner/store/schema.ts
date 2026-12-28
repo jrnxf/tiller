@@ -210,13 +210,13 @@ export const attachments = sqliteTable("attachments", {
 })
 
 /**
- * Who holds a file: a thread that sent it, or `hub` while the line to the
- * hub owes the hub the file. The sweep keeps each file that a row names.
+ * Which thread holds a file: it sent the file or shows it. The sweep keeps
+ * each file that a row names.
  */
 export const attachmentRefs = sqliteTable(
   "attachment_refs",
   {
-    /** The thread, or `hub`. */
+    /** The id of the thread. */
     owner: text("owner").notNull(),
     hash: text("hash").notNull(),
   },

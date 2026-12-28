@@ -206,13 +206,6 @@ export type Runner = {
   /** Does one command of a thread, after the restart rule of that thread. */
   command(command: Command): Promise<Receipt>
   /**
-   * The refusal of `command` that needs no work and no file, or null: a
-   * message over the limit, or a thread that the runner does not hold. The
-   * hub line asks it before it fetches the files of the command, and
-   * `command` gives the same refusal.
-   */
-  refuseFirst(command: Command): Receipt | null
-  /**
    * The last slash commands of a provider in a folder, for a composer that
    * has no thread yet. Empty until a thread of that provider ran there since
    * the start of the runner. No folder: a thread with no folder.
@@ -334,16 +327,6 @@ export type Runner = {
    * changed. Gives back the stop.
    */
   watch(listener: (thread: string) => void): () => void
-  /**
-   * The id of the log of a thread and its entries after `after`, at most
-   * `limit` (hub copy spec 5.6). Null for a thread that the store lacks, or
-   * for an `after` past the end of the log.
-   */
-  logAfter(
-    thread: string,
-    after: number,
-    limit: number,
-  ): { id: string; entries: Entry[] } | null
   /** The waits, the notices and the chains of the child threads. */
   readonly children: Children
   /** The pull requests for the `pr` tools, or null with no GitHub client. */
@@ -1180,7 +1163,7 @@ export function startRunner(options: RunnerOptions): Runner {
   )
 
   // The sweep of the attachments, at the start and then each hour (spec
-  // 5.9). A file that a thread or the hub holds stays.
+  // 5.9). A file that a thread holds stays.
   let sweeping: Promise<unknown> = Promise.resolve()
   let sweepRuns = false
   const sweepStop = new AbortController()
@@ -1290,16 +1273,6 @@ export function startRunner(options: RunnerOptions): Runner {
       .receipts(command.thread)
       .find((one) => one.command.id === command.id)
     return kept === undefined ? null : kept.receipt
-  }
-
-  function refuseFirst(command: Command): Receipt | null {
-    if (stopped) return null
-    const tooLarge = refuseLargeMessage(command)
-    if (tooLarge !== null) return tooLarge
-    if (hosts.has(command.thread)) return null
-    const kept = keptReceipt(command)
-    if (kept !== null) return kept
-    return command.type === "thread.create" ? null : unknown(command)
   }
 
   function live(thread: string): boolean {
@@ -1446,7 +1419,6 @@ export function startRunner(options: RunnerOptions): Runner {
     acpAgents,
     drafts,
     command,
-    refuseFirst,
     slashCommands: (provider, folder) =>
       commandLists.get(commandKey(provider, folder)) ?? [],
     threads: (filter) => list.summaries(filter),
@@ -1592,23 +1564,6 @@ export function startRunner(options: RunnerOptions): Runner {
         return host.askSecret(turn, request, signal)
       },
     },
-    // The log id of a thread never changes after its create, so one read
-    // of the rows serves each later call.
-    logAfter: (() => {
-      const logIds = new Map<string, string>()
-      return (thread: string, after: number, limit: number) => {
-        if (stopped) return null
-        if (!logIds.has(thread)) {
-          for (const row of store.threads()) logIds.set(row.id, row.logId)
-        }
-        const log = logIds.get(thread)
-        if (log === undefined) return null
-        const read = store.readAfter(thread, { log, seq: after }, limit)
-        return read?.kind === "entries"
-          ? { id: log, entries: read.entries }
-          : null
-      }
-    })(),
     watch: watchThreads,
     stop() {
       stopping ??= (async () => {

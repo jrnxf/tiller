@@ -1,7 +1,7 @@
 // The tests of the attachment store (runner issue 09). Each test runs in a
 // data folder of its own.
 import { afterEach, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -23,26 +23,6 @@ function tempFolder(): string {
 }
 
 const HOUR = 60 * 60 * 1000
-
-// Hub copy issue 10 stores a device file with the hash that the hub named.
-test("a device file with the wrong hash is stored", async () => {
-  const folder = tempFolder()
-  const store = openStore({ folder })
-  cleanups.push(() => store.close())
-  const files = makeAttachmentStore({ folder, rows: store.attachments })
-  const bytes = new TextEncoder().encode("the device file")
-  const hash = new Bun.CryptoHasher("sha256").update(bytes).digest("hex")
-
-  await expect(
-    files.put(bytes, "a.txt", { expect: "0".repeat(64) }),
-  ).rejects.toMatchObject({ code: "hash_mismatch" })
-  expect(readdirSync(join(folder, ATTACHMENTS_FOLDER))).toEqual([])
-  expect(store.attachments.get(hash)).toBeNull()
-
-  expect(await files.put(bytes, "a.txt", { expect: hash })).toMatchObject({
-    id: hash,
-  })
-})
 
 // A show that did not commit discards its bytes (runner spec 5.10). The
 // same bytes can be the upload of the owner too: those must stay.
@@ -69,7 +49,19 @@ test("a discard of a show removes the file that the owner uploaded", async () =>
 
   // A thread holds the bytes of the show.
   const held = await files.put(bytes("the notes"), "notes.md")
-  files.hold("a-thread", held.id)
+  const lane = store.lane("a-thread")
+  lane.append(undefined, {
+    type: "thread.start",
+    runner: "mac-1",
+    place: {},
+    provider: "fake",
+    model: "",
+    permissionMode: "default",
+  })
+  lane.commit({
+    create: { logId: "a-log", provider: "fake", place: {} },
+    holds: [held.id],
+  })
   expect(await files.discard(held)).toBe(false)
   expect(exists(held.id)).toBe(true)
 
@@ -96,7 +88,6 @@ test("the sweep removes a file that a thread still names", async () => {
   cleanups.push(() => runner.stop())
   const files = runner.attachments
   const sent = await files.put(new Uint8Array([1]), "sent.txt")
-  const owed = await files.put(new Uint8Array([2]), "owed.txt")
   const unsent = await files.put(new Uint8Array([3]), "unsent.txt")
   const thread = crypto.randomUUID()
   expect(
@@ -116,27 +107,21 @@ test("the sweep removes a file that a thread still names", async () => {
       },
     }),
   ).toMatchObject({ state: "accepted" })
-  files.hold("hub", owed.id)
   const stored = (id: string) =>
     existsSync(join(folder, ATTACHMENTS_FOLDER, id))
 
   // Under 24h, each one stays.
   now += 23 * HOUR
   await files.sweep(now)
-  expect([sent, owed, unsent].map((file) => stored(file.id))).toEqual([
-    true,
-    true,
-    true,
-  ])
+  expect([sent, unsent].map((file) => stored(file.id))).toEqual([true, true])
 
   now += 2 * HOUR
   await files.sweep(now)
   expect(stored(sent.id)).toBe(true)
-  expect(stored(owed.id)).toBe(true)
   expect(stored(unsent.id)).toBe(false)
   expect(await files.open(unsent.id)).toBeNull()
 
-  // A delete of the thread lets its file go. The hub still holds its own.
+  // A delete of the thread lets its file go.
   expect(
     await runner.command({
       id: crypto.randomUUID(),
@@ -146,8 +131,4 @@ test("the sweep removes a file that a thread still names", async () => {
   ).toMatchObject({ state: "accepted" })
   await files.sweep(now)
   expect(stored(sent.id)).toBe(false)
-  expect(stored(owed.id)).toBe(true)
-  files.release("hub", owed.id)
-  await files.sweep(now)
-  expect(stored(owed.id)).toBe(false)
 })

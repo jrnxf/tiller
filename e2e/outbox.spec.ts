@@ -29,6 +29,29 @@ const arrived = async (thread: string) =>
     entry.type === "user.message" ? [entry.text] : [],
   )
 
+/** Whether this browser holds its saved copy of the automations. */
+const hasSavedAutomations = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const open = indexedDB.open("tiller-saved")
+        // The page makes the database, never this read.
+        open.addEventListener("upgradeneeded", () => open.transaction?.abort())
+        open.addEventListener("error", () => resolve(false))
+        open.addEventListener("success", () => {
+          const db = open.result
+          const count = db
+            .transaction("automations")
+            .objectStore("automations")
+            .count()
+          count.addEventListener("success", () => {
+            db.close()
+            resolve(count.result > 0)
+          })
+        })
+      }),
+  )
+
 // Value 85: the promise of the outbox, "no connection loses nothing". The
 // IndexedDB of a real browser, its locks, the closed door and the receipts of
 // the runner are all real. The lower tests use a fake IndexedDB and a fake
@@ -61,6 +84,9 @@ test("what I send while the machine is away arrives once and in order", async ({
   await page.goto(`${runner.url}/threads/${thread}`)
   const state = page.locator('[data-slot="thread-state"]')
   await expect(state).toHaveText("Done")
+  // With no saved copy, the page of the automations is empty while the door is
+  // closed.
+  await expect.poll(() => hasSavedAutomations(page)).toBe(true)
 
   await runner.request("PATCH", "/v1/door", { on: false })
   await send(page, "One")

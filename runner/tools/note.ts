@@ -1,7 +1,7 @@
 // The tool `run.note` (automations spec 5.8): the agent of a run leaves a
 // note for the next run of the same automation, which can have no memory of
 // this one. Only a turn that an automation started has it. The runner writes
-// one `automation.note` entry, and the hub finds it in the copy of the thread
+// one `automation.note` entry, and the clock finds it in the log of the thread
 // and gives it to the next run.
 
 import { AUTOMATION_NOTE_MAX_BYTES } from "@jrnxf/tiller/chat/protocol"

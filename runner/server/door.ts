@@ -109,7 +109,7 @@ const BODY_MS = 10_000
  */
 export const DOOR_REDEEMS = 256
 
-/** The free disk that an upload keeps, as the hub does. */
+/** The free disk that an upload keeps. */
 const MIN_FREE_BYTES = 4 * 1024 ** 3
 
 /** The wait before the next try of a port that is taken. */
@@ -520,7 +520,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     return new Response(bound.body, { headers: response.headers })
   }
 
-  /** An upload, by the rules of the hub (`platform/hub/files.ts`). */
+  /** An upload, with bounds on its size, its time and the free disk. */
   async function upload(
     request: Request,
     url: URL,

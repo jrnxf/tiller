@@ -78,7 +78,6 @@
     "format:check": "oxfmt --check",
     "test": "bun test --parallel=4 --timeout=20000 --pass-with-no-tests",
     "test:e2e": "bunx --bun playwright test",
-    "test:e2e:hub": "bunx --bun playwright test --config=playwright.hub.config.ts",
     "runner:build": "bun scripts/build-runner.ts",
     "preflight": "bun run scripts/preflight.ts",
     "check": "bun run preflight",

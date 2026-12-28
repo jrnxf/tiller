@@ -36,11 +36,6 @@ export type AttachmentRows = {
    * Gives back the row as the store holds it.
    */
   add(row: NewAttachmentRow, at: number): AttachmentRow
-  /** Holds a file for an owner: a thread, or `hub`. */
-  hold(owner: string, id: string): void
-  release(owner: string, id: string): void
-  /** The ids that `owner` holds, in the order of their ids. */
-  heldBy(owner: string): string[]
   /** The ids that no owner holds, and whose last upload came before `before`. */
   unheld(before: number): string[]
   /**
@@ -142,39 +137,6 @@ export function attachmentRows(orm: BunSQLiteDatabase): AttachmentRows {
         },
         { behavior: "immediate" },
       )
-    },
-
-    hold(owner, id) {
-      run(() =>
-        orm
-          .insert(attachmentRefs)
-          .values({ owner, hash: id })
-          .onConflictDoNothing()
-          .run(),
-      )
-    },
-
-    release(owner, id) {
-      run(() =>
-        orm
-          .delete(attachmentRefs)
-          .where(
-            and(eq(attachmentRefs.owner, owner), eq(attachmentRefs.hash, id)),
-          )
-          .run(),
-      )
-    },
-
-    heldBy(owner) {
-      const rows = run(() =>
-        orm
-          .select({ hash: attachmentRefs.hash })
-          .from(attachmentRefs)
-          .where(eq(attachmentRefs.owner, owner))
-          .orderBy(attachmentRefs.hash)
-          .all(),
-      )
-      return rows.map((row) => row.hash)
     },
 
     unheld(before) {

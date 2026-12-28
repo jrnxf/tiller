@@ -65,7 +65,6 @@ import {
 import { makeFakeDriver, type FakeTurn } from "./drivers/fake"
 import { startEventLoop } from "./events/loop"
 import { makeGithubClient } from "./github/client"
-import { openRunnerHubLine } from "./hub/line"
 import { runnerName } from "./identity"
 import { openRunnerLog, type RunnerLog } from "./launchd/log"
 import {
@@ -75,11 +74,10 @@ import {
 } from "./launchd/paths"
 import { readShellEnv, readShellPath } from "./launchd/shell-path"
 import { admitStart } from "./launchd/starts"
-import { readLimits } from "./limits/read"
 import { redactedSink } from "./mcp/redact"
 import { makeTokenRegistry } from "./mcp/registry"
 import { startToolServer, type ToolServer } from "./mcp/server"
-import { claudeProvider, providers } from "./providers"
+import { claudeProvider } from "./providers"
 import {
   codexModels,
   codexPath,
@@ -178,7 +176,7 @@ const fakeStepSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("hold"), until: z.string().optional() }),
   // A call of a thread tool with the token of the thread (secret prompt
-  // issue 01), so a test of the app or the hub can open a secret card.
+  // issue 01), so a test of the app can open a secret card.
   z.object({
     kind: z.literal("tool"),
     server: z.enum(TOOL_SERVERS),
@@ -710,19 +708,10 @@ async function main() {
       : {}),
   })
   tools.bind(core)
-  // The line to the hub (hub copy issue 04). The socket serves its pairing.
-  const hub = openRunnerHubLine({
-    folder,
-    core,
-    name,
-    providers: () => providers(core.acpAgents, sandbox?.reason() ?? null),
-    // The read can start a Codex process: not for a fake runner of a test.
-    ...(script === null ? { limits: readLimits } : {}),
-  })
   const terminals = openTerminals({ core })
   let server: RunnerServer
   try {
-    server = startServer({ folder, core, name, hub, sandbox, terminals })
+    server = startServer({ folder, core, name, sandbox, terminals })
   } catch (error) {
     await tools.stop()
     await core.stop()
@@ -736,12 +725,10 @@ async function main() {
     checkSignIn: () => core.checkGithub(),
     store: core.events,
   })
-  hub.start()
   const served = server
   const stop = async () => {
     // First, as the loop writes to the store of the core.
     events.stop()
-    await hub.stop()
     await served.stop()
   }
   const end = stopOn({ path: server.path, stop }, tools, core, log, folder)

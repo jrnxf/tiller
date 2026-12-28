@@ -279,8 +279,8 @@ export function makeQueue(options: {
    */
   function forDriver(draft: Draft, sender: MessageFrom | undefined): Draft {
     const { titleOf } = options
-    // A message from a device of the owner is the owner's words (hub copy
-    // spec 6.1.4): no heading, and no escape.
+    // A message from a device of the owner is the owner's words: no heading,
+    // and no escape.
     const from = ownerOf(sender) ? undefined : sender
     const parts = [
       ...(from === undefined ? [] : [fromHeading(from, titleOf)]),

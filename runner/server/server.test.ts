@@ -704,7 +704,7 @@ describe("the server on the Unix socket", () => {
     expect(made.status).toBe(403)
     expect(((await made.json()) as { code?: string }).code).toBe("from_refused")
     expect(h.core.threads()).toEqual([])
-    // Only the hub writes a device `from`: an app on the Mac cannot claim
+    // Only the door writes a device `from`: an app on the Mac cannot claim
     // the owner's phone.
     const device = { kind: "device", device: other, name: "x", client: "x" }
     expect(
@@ -1443,8 +1443,7 @@ describe("the terminals of a thread", () => {
   // Bug: the paths answer for a thread that does not exist, or the shell's
   // output never reaches the app. And: a sandboxed agent reaches a shell of
   // the owner through the tool server, which listens on TCP for each thread
-  // with a token. The line to the hub routes frames by type and has no
-  // terminal frame (runner/hub/line.ts), so it has no path to test.
+  // with a token.
   test("a shell answers on the socket, and on no other server", async () => {
     const folder = tempFolder()
     const home = tempFolder()
