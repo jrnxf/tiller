@@ -1,23 +1,19 @@
 import { expect, test, type Page } from "@playwright/test"
-import { join } from "node:path"
 
-import { startFakeService, type FakeService } from "../scripts/fake-service"
 import {
+  startDoorRunner,
   textStep,
-  type Mac,
-  type MacOptions,
-} from "../tests/support/mac-script"
-import { signedInState } from "./support/session"
+  type DoorRunner,
+  type DoorScript,
+} from "./support/door"
 
-import type { FakeStep } from "../runner/drivers/fake"
+type Steps = DoorScript["start"]
 
-// A thread on a Mac of the hub, from the browser. The file has a service of
-// its own: one test restarts it, and the new thread page picks the Mac of the
-// newest thread, which another file could start.
+// A thread of a runner, from a paired browser at its door. The file has a
+// runner of its own: one test restarts it.
 test.describe.configure({ mode: "default" })
 
-let service: FakeService
-let mac: Mac
+let runner: DoorRunner
 
 const half = "The login form drops the last"
 const whole = `${half} character of the password.`
@@ -26,17 +22,19 @@ const whole = `${half} character of the password.`
  * A reply that waits for the test in the middle of its text. Its first words
  * come right after the start of the step, as those of a real agent.
  */
-const reply = (step: number): FakeStep[] => [
+const reply = (step: number): Steps => [
   { kind: "event", event: { type: "step.start", step, kind: "text" } },
   {
     kind: "live",
-    delta: { type: "text.delta", step, text: half, stored: false },
+    // The runner holds back a word that has no end yet: it can be the start
+    // of a token (runner/mcp/redact.ts).
+    delta: { type: "text.delta", step, text: `${half} `, stored: false },
   },
   { kind: "hold" },
   ...textStep(step, whole).slice(1),
 ]
 
-const approval: FakeStep[] = [
+const approval: Steps = [
   {
     kind: "approval",
     request: {
@@ -62,49 +60,50 @@ const plan = Array.from(
 ).join("\n")
 
 test.beforeAll(async () => {
-  service = await startFakeService({
-    staticDir: join(import.meta.dirname, "../web/dist"),
-  })
-  // By name, so its Bun types stay out of the DOM types of this folder.
-  const path = "../tests/support/mac"
-  const { startMac } = (await import(path)) as {
-    startMac: (options: MacOptions) => Promise<Mac>
-  }
-  mac = await startMac({
-    hub: service,
-    name: "Studio Mac",
-    script: (text) =>
-      text.includes("deploy")
-        ? approval
-        : text.includes("plan")
-          ? textStep(1, plan)
-          : // The steps of a thread never repeat a number.
-            reply(text.includes("signup") ? 2 : 1),
+  runner = await startDoorRunner({
+    start: reply(1),
+    resume: [],
+    messages: [
+      { has: "deploy", steps: approval },
+      { has: "plan", steps: textStep(1, plan) },
+      // The steps of a thread never repeat a number.
+      { has: "signup", steps: reply(2) },
+    ],
   })
 })
 
 test.afterAll(async () => {
-  await mac?.stop()
-  await service?.stop()
+  await runner?.stop()
 })
 
-/** Signs the page in, and gives the errors of its console. */
-async function signIn(page: Page): Promise<string[]> {
-  await page.context().addCookies(signedInState(service.session).cookies)
+/** Pairs the page, and gives the errors of its console. */
+async function pair(page: Page): Promise<string[]> {
   const problems: string[] = []
   page.on("console", (message) => {
     if (message.type() === "error") problems.push(message.text())
   })
   page.on("pageerror", (error) => problems.push(error.message))
+  await page.goto(await runner.pair())
+  await expect(page).toHaveURL(`${runner.url}/`)
   return problems
 }
 
-/** The kinds of the requests that the driver of the thread got. */
-const asked = () => mac.driver().requests.map((request) => request.kind)
+/** What the log of a thread says of its turns, in order. */
+async function story(thread: string): Promise<unknown[]> {
+  return (await runner.log(thread)).flatMap((event) =>
+    event.type === "user.message"
+      ? [event.text]
+      : event.type === "step.start"
+        ? [`step ${event.step}`]
+        : event.type === "result"
+          ? [event.terminalReason]
+          : [],
+  )
+}
 
-// Value 95: the core promise of the app, on a thread. The page, the mailbox
-// and the copy of the hub, the line and the runner core are all real, and
-// each control crosses them all. No lower test shows a live reply on a page.
+// Value 95: the core promise of the app, on a thread. The page, the door and
+// the runner core are all real, and each control crosses them all. No lower
+// test shows a live reply on a page.
 //
 // The bugs: a thread that starts in the browser shows no text while the agent
 // writes it, or loses its first words until the step ends. A reload in the
@@ -115,14 +114,19 @@ test("a new thread streams, survives a reload, and goes on with the queued messa
   page,
 }) => {
   test.setTimeout(60_000)
-  const problems = await signIn(page)
+  const problems = await pair(page)
   // An old link names an agent in code. It opens the same page.
-  await page.goto(`${service.url}/?agent=echo`)
+  await page.goto(`${runner.url}/?agent=echo`)
   await page.getByText("Pick a folder").click()
   await page.locator('[data-slot="new-thread-no-folder"]').click()
   await page.getByRole("textbox").fill("Fix the login form")
+  // A runner that just started looks for its agents first, about a second.
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeEnabled()
   await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/\/threads\/[0-9a-f-]{36}$/)
+  const thread = new URL(page.url()).pathname.split("/").at(-1) ?? ""
   const view = page.locator('[data-slot="thread-view"]')
   const messages = view.locator('[data-slot="thread-message"]')
   await expect(view).toContainText(half)
@@ -136,7 +140,17 @@ test("a new thread streams, survives a reload, and goes on with the queued messa
   await page.keyboard.press("Enter")
   await expect(view.getByText("1 queued for the next turn")).toBeVisible()
   await page.getByRole("button", { name: "Stop the turn" }).click()
-  await expect.poll(asked).toEqual(["start", "stop", "start"])
+  // The log takes a message when it comes. The stop ended the first turn, and
+  // the message started one more turn.
+  await expect
+    .poll(() => story(thread))
+    .toEqual([
+      "Fix the login form",
+      "step 1",
+      "Check the signup form too",
+      "aborted_streaming",
+      "step 2",
+    ])
   await expect(messages).toHaveText([
     "Fix the login form",
     "Check the signup form too",
@@ -144,8 +158,7 @@ test("a new thread streams, survives a reload, and goes on with the queued messa
 
   // The text of the stopped turn stays, and the new turn writes its own.
   await expect(view.getByText(half)).toHaveCount(2)
-  await mac.driver().held()
-  mac.driver().release()
+  await runner.release()
   await expect(view).toContainText(whole)
   await expect(page.locator('[data-slot="thread-state"]')).toHaveText("Done")
   expect(problems).toEqual([])
@@ -164,12 +177,11 @@ test.describe("in a short window", () => {
   test("a scroll away from the end keeps the text in place when a block above grows", async ({
     page,
   }) => {
-    await signIn(page)
-    const thread = await mac.start("Write the plan")
+    await pair(page)
+    const thread = await runner.start("Write the plan")
     await expect
-      .poll(() => mac.log(thread).some(({ event }) => event.type === "result"))
-      .toBe(true)
-    await page.goto(service.url)
+      .poll(() => story(thread))
+      .toEqual(["Write the plan", "step 1", "completed"])
     await page
       .locator(`[data-slot="thin-row"][data-thread="${thread}"]`)
       .click()
@@ -218,23 +230,22 @@ test.describe("in a short window", () => {
   })
 })
 
-// Value 85: the phone answers for the Mac, and the copy of the hub is the only
-// history that a browser has. The approval must reach the agent, and a
-// restart of the service must not lose the thread. It is the last test of the
-// file: the Mac takes a moment to come back to the hub that restarted.
+// Value 85: the phone answers for the machine. The approval must reach the
+// agent, and a restart of the runner must lose neither the thread nor the
+// pairing of the phone. It is the last test of the file.
 //
 // The bugs: Approve on the phone never reaches the agent, so the turn waits
-// for good. After an update of the service, the thread is empty.
+// for good. After an update of the runner, the thread is empty, or the phone
+// must pair again.
 test.describe("on the phone", () => {
   test.use({ viewport: { width: 390, height: 844 } })
 
-  test("Approve lets the turn go on, and a restart of the hub keeps the thread", async ({
+  test("Approve lets the turn go on, and a restart of the runner keeps the thread", async ({
     page,
   }) => {
     test.setTimeout(60_000)
-    await signIn(page)
-    const thread = await mac.start("Run the deploy")
-    await page.goto(service.url)
+    await pair(page)
+    const thread = await runner.start("Run the deploy")
     // The home list of the phone. A tap on its row opens the thread.
     await page
       .locator(`[data-slot="phone-card"][data-thread="${thread}"]`)
@@ -246,11 +257,11 @@ test.describe("on the phone", () => {
     await card.getByRole("button", { name: "Approve" }).click()
     await expect(view).toContainText("The deploy is done.")
     await expect(card).toHaveCount(0)
-    expect(mac.log(thread).map(({ event }) => event)).toContainEqual(
+    expect(await runner.log(thread)).toContainEqual(
       expect.objectContaining({ type: "approval.update", state: "approved" }),
     )
 
-    await service.restart()
+    await runner.restart()
     await page.reload()
     await expect(view).toContainText("The deploy is done.")
     await expect(view.locator('[data-slot="thread-message"]')).toHaveText([

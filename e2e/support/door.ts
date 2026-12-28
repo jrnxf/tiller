@@ -8,21 +8,35 @@
 // `ignoreHTTPSErrors: true`.
 //
 // The caller stops it. The build in `web/dist` must exist: the global setup
-// makes it.
+// makes it (./runner.ts).
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { stoppedResult, type FakeStep } from "../../runner/drivers/fake"
+import {
+  stoppedResult,
+  type FakeStep,
+  type FakeTurn,
+} from "../../runner/drivers/fake"
 import { SOCKET_FILE } from "../../runner/launchd/paths"
+
+import type { Command, Entry } from "@jrnxf/tiller/chat/protocol"
 
 const root = join(import.meta.dirname, "../..")
 
 /**
  * What the agent does in a turn, and in the turn that goes on after a restart
- * of the runner.
+ * of the runner. A `hold` step stands still until `release()` or a stop.
  */
-export type DoorScript = { start: FakeStep[]; resume: FakeStep[] }
+export type DoorScript = {
+  start: FakeStep[]
+  resume: FakeStep[]
+  /** Other steps for a message that holds a text. The first that fits plays. */
+  messages?: { has: string; steps: FakeStep[] }[]
+}
+
+/** An event of the log of a thread, as the stream of the thread sends it. */
+export type LoggedEvent = Entry["event"] & { seq: number; turnId?: string }
 
 export type DoorRunner = {
   /** The origin of the page. */
@@ -31,7 +45,33 @@ export type DoorRunner = {
   pair(): Promise<string>
   /** Sends a request to the socket of the runner, as the owner. */
   request(method: string, path: string, body?: unknown): Promise<unknown>
+  /** Starts a thread on the machine itself, with no folder. Gives its id. */
+  start(text: string): Promise<string>
+  /** The log of a thread, as the runner holds it now. */
+  log(thread: string): Promise<LoggedEvent[]>
+  /** Lets each `hold` step go on: the one that stands now, and later ones. */
+  release(): Promise<void>
+  /** Stops the runner and starts it again on the same data and port. */
+  restart(): Promise<void>
   stop(): Promise<void>
+}
+
+/** The text step number `step`, whole. */
+export function textStep(step: number, text: string): FakeStep[] {
+  return [
+    { kind: "event", event: { type: "step.start", step, kind: "text" } },
+    {
+      kind: "event",
+      event: {
+        type: "step.end",
+        step,
+        kind: "text",
+        status: "done",
+        durationMs: 1,
+        text,
+      },
+    },
+  ]
 }
 
 /** A certificate for localhost and its key, in `folder`. */
@@ -70,19 +110,27 @@ function startFront(
     // A stream of a thread can be quiet for a long time.
     idleTimeout: 0,
     development: false,
-    fetch(request, server) {
+    async fetch(request, server) {
       const url = new URL(request.url)
       const headers = new Headers(request.headers)
       headers.set("host", `localhost:${server.port}`)
-      return fetch(`http://127.0.0.1:${to()}${url.pathname}${url.search}`, {
-        method: request.method,
-        headers,
-        body: request.body,
-        redirect: "manual",
-        // The bytes go on as the door sent them, with their encoding.
-        decompress: false,
-        signal: request.signal,
-      })
+      try {
+        return await fetch(
+          `http://127.0.0.1:${to()}${url.pathname}${url.search}`,
+          {
+            method: request.method,
+            headers,
+            body: request.body,
+            redirect: "manual",
+            // The bytes go on as the door sent them, with their encoding.
+            decompress: false,
+            signal: request.signal,
+          },
+        )
+      } catch {
+        // No door is there while the runner restarts.
+        return new Response(null, { status: 502 })
+      }
     },
   })
 }
@@ -100,10 +148,12 @@ async function freePort(): Promise<number> {
   return port
 }
 
-/** One turn of the fake agent, which ends well. */
-function turn(steps: FakeStep[]) {
+/** One turn of the fake agent, which ends well. `until` ends its holds. */
+function turn(steps: FakeStep[], until: string): FakeTurn {
   return {
-    steps,
+    steps: steps.map((step) =>
+      step.kind === "hold" ? { ...step, until } : step,
+    ),
     result: {
       ...stoppedResult,
       status: "success",
@@ -113,24 +163,38 @@ function turn(steps: FakeStep[]) {
   }
 }
 
-/** Starts the runner from source, and waits until it serves its socket. */
-async function startRunner(folder: string, script: DoorScript) {
-  const file = join(folder, "script.json")
+/** Writes the script and the home folder of a runner in `folder`. */
+async function writeSetup(folder: string, script: DoorScript, until: string) {
   await writeFile(
-    file,
-    JSON.stringify({ start: turn(script.start), resume: turn(script.resume) }),
+    join(folder, "script.json"),
+    JSON.stringify({
+      start: turn(script.start, until),
+      resume: turn(script.resume, until),
+      messages: (script.messages ?? []).map(({ has, steps }) => ({
+        has,
+        turn: turn(steps, until),
+      })),
+    }),
   )
-  // The runner looks for the agents and their settings in the home folder.
-  const home = join(folder, "home")
-  await mkdir(home)
+  await mkdir(join(folder, "home"))
+}
+
+/** Starts the runner from source, and waits until it serves its socket. */
+async function startRunner(folder: string) {
   const child = Bun.spawn([process.execPath, join(root, "runner", "main.ts")], {
     env: {
       ...process.env,
-      HOME: home,
+      // The runner looks for the agents and their settings in the home
+      // folder. It finds no sign-in of the owner, so it calls no service.
+      HOME: join(folder, "home"),
+      CODEX_HOME: join(folder, "home", "codex"),
+      GH_CONFIG_DIR: join(folder, "home", "gh"),
+      GH_TOKEN: undefined,
+      GITHUB_TOKEN: undefined,
       SHELL: "",
       TILLER_RUNNER_DATA: join(folder, "data"),
       TILLER_RUNNER_LOGS: join(folder, "logs"),
-      TILLER_RUNNER_FAKE_SCRIPT: file,
+      TILLER_RUNNER_FAKE_SCRIPT: join(folder, "script.json"),
     },
     stdout: "pipe",
     stderr: "pipe",
@@ -145,7 +209,38 @@ async function startRunner(folder: string, script: DoorScript) {
     }
     out += chunk.value
   }
+  // A full pipe would stop the runner at a log line.
+  void (async () => {
+    while (!(await reader.read()).done);
+  })()
   return child
+}
+
+/** The events of a stream of a thread, up to the end of the log. */
+async function readLog(response: Response): Promise<LoggedEvent[]> {
+  const events: LoggedEvent[] = []
+  let text = ""
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
+  if (reader === undefined) throw new Error("The stream has no body.")
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) throw new Error("The stream ended before the end of the log.")
+      text += value
+      const messages = text.split("\n\n")
+      text = messages.pop() ?? ""
+      for (const message of messages) {
+        const data = /^data: (.*)$/m.exec(message)?.[1]
+        if (data === undefined) continue
+        const frame = JSON.parse(data) as LoggedEvent | { type: "live" }
+        if (frame.type === "live") return events
+        // Only an entry of the log has a number.
+        if ("seq" in frame) events.push(frame)
+      }
+    }
+  } finally {
+    await reader.cancel()
+  }
 }
 
 export async function startDoorRunner(script: DoorScript): Promise<DoorRunner> {
@@ -163,13 +258,16 @@ export async function startDoorRunner(script: DoorScript): Promise<DoorRunner> {
     cleanups.push(() => front.stop(true))
     const origin = `https://localhost:${front.port}`
 
-    const child = await startRunner(folder, script)
-    cleanups.push(() => {
+    const released = join(folder, "released")
+    await writeSetup(folder, script, released)
+    let child = await startRunner(folder)
+    const stopRunner = () => {
       child.kill("SIGTERM")
       return child.exited
-    })
+    }
+    cleanups.push(stopRunner)
     const socket = join(folder, "data", SOCKET_FILE)
-    const request = async (method: string, path: string, body?: unknown) => {
+    const send = async (method: string, path: string, body?: unknown) => {
       const response = await fetch(`http://runner${path}`, {
         unix: socket,
         method,
@@ -179,10 +277,11 @@ export async function startDoorRunner(script: DoorScript): Promise<DoorRunner> {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       })
-      const text = await response.text()
-      if (!response.ok) throw new Error(`${method} ${path}: ${text}`)
-      return JSON.parse(text) as unknown
+      if (response.ok) return response
+      throw new Error(`${method} ${path}: ${await response.text()}`)
     }
+    const request = async (method: string, path: string, body?: unknown) =>
+      (await (await send(method, path, body)).json()) as unknown
 
     const door = (await request("PATCH", "/v1/door", {
       on: true,
@@ -199,6 +298,42 @@ export async function startDoorRunner(script: DoorScript): Promise<DoorRunner> {
         return made.link
       },
       request,
+      start: async (text) => {
+        const { id } = (await request("GET", "/v1/info")) as { id: string }
+        const thread = crypto.randomUUID()
+        const command: Command = {
+          id: crypto.randomUUID(),
+          thread,
+          type: "thread.create",
+          runner: id,
+          place: {},
+          provider: "claude",
+          model: "opus",
+          permissionMode: "default",
+          message: { id: crypto.randomUUID(), text },
+        }
+        const receipt = (await request(
+          "POST",
+          `/v1/threads/${thread}/commands`,
+          command,
+        )) as { state: string }
+        if (receipt.state === "refused") {
+          throw new Error(`No thread started: ${JSON.stringify(receipt)}`)
+        }
+        return thread
+      },
+      log: async (thread) =>
+        readLog(await send("GET", `/v1/threads/${thread}/events`)),
+      release: () => writeFile(released, ""),
+      restart: async () => {
+        const code = await stopRunner()
+        if (code !== 0) throw new Error(`The runner stopped with ${code}.`)
+        child = await startRunner(folder)
+        const { state } = (await request("GET", "/v1/door")) as {
+          state: string
+        }
+        if (state !== "on") throw new Error(`The door is ${state}.`)
+      },
       stop,
     }
   } catch (error) {

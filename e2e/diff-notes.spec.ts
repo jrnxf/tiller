@@ -7,7 +7,7 @@
 //
 // The bug: a tap on a diff row of a phone picks nothing.
 //
-// The fake service has no thread with a diff step, so the test builds a page
+// The runner of the global setup has no thread with a diff step, so the test builds a page
 // of the real components (support/diff-notes-harness.tsx) and mounts it in a
 // page of the service, at the size of a phone.
 
