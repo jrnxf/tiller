@@ -90,7 +90,7 @@ export function AutomationList({
     [parts],
   )
   const away = parts.filter(isSilent)
-  const keeper = parts.find(({ machine }) => machine.keeps)
+  const keepers = parts.filter(({ machine }) => machine.keeps)
   const held = useHeldAutomations()
   const newWaits = useWaitingChanges().some(
     ({ change }) => change.automation === null,
@@ -121,13 +121,14 @@ export function AutomationList({
           ))}
         </div>
       )}
-      {keeper !== undefined && (
+      {keepers.map(({ machine, away }) => (
         <WaitingAutomations
-          machine={keeper.machine.name}
-          away={keeper.away}
+          key={machine.key}
+          machine={machine}
+          away={away}
           className={LIST}
         />
-      )}
+      ))}
       {rows.length === 0 ? (
         newWaits ? null : (
           <p className="mt-1.5 rounded-xl border border-dashed border-border-strong px-4 py-3.5 text-ui leading-5 text-pretty text-muted-foreground">
@@ -251,6 +252,7 @@ function Row({
               <RepoMark
                 label={label}
                 repository={place?.repository}
+                machine={home?.machine.key}
                 className="mr-1 size-3.5 shrink-0"
               />
               <span className="min-w-0 truncate">{label}</span>
@@ -287,11 +289,7 @@ function Row({
           </span>
         )}
         {home?.machine.keeps === true && (
-          <WaitingChanges
-            automation={id}
-            machine={home.machine.name}
-            away={away}
-          />
+          <WaitingChanges automation={id} machine={home.machine} away={away} />
         )}
       </div>
       <div className="flex flex-col items-end text-ui leading-5 whitespace-nowrap num @xl/automations:flex-row @xl/automations:text-xs">

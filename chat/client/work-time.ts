@@ -2,13 +2,13 @@ import { activeMs, type ReplyTurn } from "./turns"
 
 /**
  * How far the live work count may lead the final one and still hold at the
- * end. The page sets its clock to the service clock at each frame, so a
+ * end. The page sets its clock to the runner clock at each frame, so a
  * constant delivery time cancels out. The live count leads the final one by
  * the change in delivery time from the last frame to the end event. 2s is
  * well above that on a working stream. A laptop sleep, a frozen hidden tab
  * or a dropped stream lets the count run minutes or hours past the end,
  * which is far above it. No measure of the delivery jitter of the live
- * service exists, so this value is a bound, not a fit.
+ * runner exists, so this value is a bound, not a fit.
  */
 export const LATE_END_MARGIN_MS = 2000
 
@@ -18,7 +18,7 @@ export const LATE_END_MARGIN_MS = 2000
  * turn), its last turn counts to `now`, on the clock of the page, so the
  * count ticks between two events. That covers the gap after a tool result,
  * when no step runs. An earlier turn ends where the next one starts, so it
- * keeps the time that the service gave it. An earlier reply of a live run
+ * keeps the time that the runner gave it. An earlier reply of a live run
  * is not live, so it does not tick. The live count and the final one are
  * this one sum: the Claude Code timer leaves out the time at a permission
  * prompt too (spec 2.3, research.md).
@@ -46,7 +46,7 @@ export function workedMs(
  * `LATE_END_MARGIN_MS`, the count does not go down: the live one keeps its
  * high mark, and the final one is at least the whole seconds of it. Past
  * the margin, the high mark is wrong (the clock ran on while no event came),
- * and the count from the service wins.
+ * and the count from the runner wins.
  */
 export function shownWorkMs(
   ms: number,

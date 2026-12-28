@@ -80,7 +80,7 @@ test("an unknown kind of latest event blanks the row", () => {
       latestEvent: { kind: "poll", options: ["a", "b"] },
     }),
   )
-  // A hub that stores the summary keeps the kind (rule 7).
+  // A copy of the summary keeps the kind (rule 7).
   expect(summary.latestEvent).toEqual({ kind: "poll", options: ["a", "b"] })
   expect(latestEventOf(summary)).toEqual({
     text: "Fix the login test",

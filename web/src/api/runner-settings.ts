@@ -2,7 +2,8 @@
 // tools for threads spec 5.11): the This Mac group and the repository page
 // read and write the settings path of the runner. The shell reads it
 // through the bridge, and a dev build in the browser reads the fake source
-// as its runner. The browser app has no runner, so it gets no path.
+// as its runner. A page at a door gets no path: these settings are of the
+// machine that the app runs on.
 import {
   noRunnerSettingsPath,
   runnerSettingsPath,
@@ -28,8 +29,8 @@ import { shell } from "@/lib/shell"
 
 /**
  * The window reads a runner of this Mac: the shell does, and a dev build in
- * the browser reads the fake source as one. The browser app has none, so it
- * hides the This Mac group (spec 5.14).
+ * the browser reads the fake source as one. A page at a door hides
+ * the This Mac group (spec 5.14).
  */
 export const readsMacRunner: boolean =
   shell !== undefined || import.meta.env.DEV

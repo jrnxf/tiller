@@ -11,7 +11,7 @@
 //   key of the first. If the first minute after the change matches by itself,
 //   that run has its own key and absorbs the skipped slots.
 // - Autumn change, a local time that occurs twice: both passes match, and both
-//   give the same key, so the unique key makes one run. If the service was
+//   give the same key, so the unique key makes one run. If the runner was
 //   down in the first pass, the second pass can still start the slot.
 // - The wall clock decides: "0 9 * * 1" is Monday 09:00 in the zone of the
 //   agent, never in UTC.

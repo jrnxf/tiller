@@ -108,7 +108,7 @@ const read = (wanted: GitHubTriggers, minute: number) =>
     START,
   )
 
-/** One read, and the keys that the service must get. */
+/** One read, and the keys that the clock must get. */
 async function unseen(wanted: GitHubTriggers, minute: number) {
   const found = await read(wanted, minute)
   const watches = watchesOf(wanted, found.defaultBranch)
@@ -137,7 +137,7 @@ test("a new automation runs for no pull request that was open before it", async 
   github(pullRequests(opened, old, open))
   const key = `github:pull_request.opened:${REPOSITORY}#8`
   expect(await unseen(wanted, 1)).toEqual([key])
-  // The service gave no answer, so the next read finds it again.
+  // The clock did not take it, so the next read finds it again.
   expect(await unseen(wanted, 2)).toEqual([key])
   store.events.take(REPOSITORY, [key])
   expect(await unseen(wanted, 3)).toEqual([])

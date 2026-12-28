@@ -65,7 +65,7 @@ function lastPlace(newest: readonly ThreadSummary[]): ThreadPlace | undefined {
 }
 
 /** The threads, with the one of the last work first. */
-export const lastFirst = (threads: readonly ThreadSummary[]) =>
+const lastFirst = (threads: readonly ThreadSummary[]) =>
   threads.toSorted((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
 
 /**

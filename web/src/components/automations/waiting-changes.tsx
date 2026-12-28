@@ -1,4 +1,4 @@
-// The changes of the automations that wait on this device for the machine of
+// The changes of the automations that wait on this device for a machine of
 // the page (no server spec 5.8): what waits, and the way to take it back.
 // Nothing on the screen looks as if the change is done already: the machine
 // can still start a run before it gets a pause.
@@ -10,12 +10,17 @@ import {
 import { ClockIcon } from "lucide-react"
 import * as React from "react"
 
-import { doorRunner, outbox, useOutbox } from "@/api/outbox"
+import { outboxAt, runnerAt, useAllWaiting } from "@/api/outbox"
 import { toast } from "@/components/ui/toast"
 import { useClockValue } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
-export type WaitingChange = { row: OutboxRow; change: QueuedChange }
+export type WaitingChange = {
+  /** The key of the machine that it waits for. */
+  machine: string
+  row: OutboxRow
+  change: QueuedChange
+}
 
 /** A change that a machine answers at once shows no line. */
 const SHOW_MS = 4000
@@ -24,13 +29,15 @@ const UNDO_MS = 8000
 const wordsOf = (error: unknown) =>
   error instanceof Error ? error.message : "It did not work. Try again."
 
-/** The changes of the outbox, the oldest first. */
+/** The changes that wait for each machine, the oldest of a machine first. */
 export function useWaitingChanges(): readonly WaitingChange[] {
-  const { rows } = useOutbox()
+  const rows = useAllWaiting()
   return React.useMemo(
     () =>
-      rows.flatMap((row) =>
-        row.body.kind === "change" ? [{ row, change: row.body.change }] : [],
+      rows.flatMap(({ machine, row }) =>
+        row.body.kind === "change"
+          ? [{ machine, row, change: row.body.change }]
+          : [],
       ),
     [rows],
   )
@@ -84,31 +91,33 @@ export function refusedChangeWords({ row, change }: WaitingChange): string {
   return what === undefined ? why : `${what} did not work. ${why}`
 }
 
-function lineOf(one: WaitingChange, machine: string): string {
+function lineOf(one: WaitingChange, name: string): string {
   const { row, change } = one
   if (row.state === "refused") return refusedChangeWords(one)
   const what = WHAT[change.does]
   if (row.starts > 0) {
-    const sent = `sent to ${machine}, no answer yet.`
+    const sent = `sent to ${name}, no answer yet.`
     return what === undefined
       ? `${sent[0]?.toUpperCase() ?? ""}${sent.slice(1)}`
       : `${what} ${sent}`
   }
-  if (what === undefined) return `Waiting for ${machine}.`
-  return `${what} waits for ${machine}.${UNTIL_THEN[change.does] ?? ""}`
+  if (what === undefined) return `Waiting for ${name}.`
+  return `${what} waits for ${name}.${UNTIL_THEN[change.does] ?? ""}`
 }
 
 /** One change that waits, with "Take back". A refused one says why. */
 function ChangeLine({
   one,
-  machine,
+  name,
   align = "start",
 }: {
   one: WaitingChange
-  machine: string
+  /** The name of the machine. */
+  name: string
   align?: "start" | "center"
 }) {
-  const { row, change } = one
+  const { machine, row, change } = one
+  const outbox = outboxAt(machine)
   const refused = row.state === "refused"
   const [busy, setBusy] = React.useState(false)
   const act = (work: () => Promise<OutboxAnswer | void>) => {
@@ -125,11 +134,11 @@ function ChangeLine({
   }
   const takeBack = async () => {
     if ((await outbox?.takeBack(row.id)) !== true) return
-    offerUndo(change, "Taken back")
+    offerUndo(one, "Taken back")
   }
   const remove = async () => {
     await outbox?.remove(row.id)
-    offerUndo(change, "Removed")
+    offerUndo(one, "Removed")
   }
   const button = (label: string, command: string, run: () => void) => (
     <button
@@ -160,7 +169,7 @@ function ChangeLine({
         className={cn("size-3 shrink-0", align === "start" && "mt-0.75")}
       />
       <p className="min-w-0 text-pretty wrap-anywhere">
-        {lineOf(one, machine)}
+        {lineOf(one, name)}
         {refused ? (
           <>
             {" "}
@@ -181,7 +190,7 @@ function ChangeLine({
 }
 
 /** The text of a new automation or of an edit is only in the change. */
-function offerUndo(change: QueuedChange, title: string) {
+function offerUndo({ machine, change }: WaitingChange, title: string) {
   if (change.body === undefined) return
   const shown = toast.add({
     title,
@@ -192,8 +201,8 @@ function offerUndo(change: QueuedChange, title: string) {
       children: "Undo",
       onClick: () => {
         toast.close(shown)
-        outbox
-          ?.send({ kind: "change", change }, doorRunner())
+        outboxAt(machine)
+          ?.send({ kind: "change", change }, runnerAt(machine))
           .catch((error: unknown) => {
             toast.add({
               title: "It did not come back",
@@ -221,6 +230,9 @@ function useShown(
   )
 }
 
+/** A machine, by the key of its source, with its name. */
+type WaitsFor = { key: string; name: string }
+
 /** The changes of one automation that wait. With none, nothing. */
 export function WaitingChanges({
   automation,
@@ -229,21 +241,23 @@ export function WaitingChanges({
   className,
 }: {
   automation: string
-  /** The name of its machine. */
-  machine: string
+  machine: WaitsFor
   away: boolean
   className?: string
 }) {
   const all = useWaitingChanges()
   const shown = useShown(
-    all.filter(({ change }) => change.automation === automation),
+    all.filter(
+      (one) =>
+        one.machine === machine.key && one.change.automation === automation,
+    ),
     away,
   )
   if (shown.length === 0) return null
   return (
     <div className={cn("flex min-w-0 flex-col gap-0.5", className)}>
       {shown.map((one) => (
-        <ChangeLine key={one.row.id} one={one} machine={machine} />
+        <ChangeLine key={one.row.id} one={one} name={machine.name} />
       ))}
     </div>
   )
@@ -255,13 +269,15 @@ export function WaitingAutomations({
   away,
   className,
 }: {
-  machine: string
+  machine: WaitsFor
   away: boolean
   className?: string
 }) {
   const all = useWaitingChanges()
   const shown = useShown(
-    all.filter(({ change }) => change.automation === null),
+    all.filter(
+      (one) => one.machine === machine.key && one.change.automation === null,
+    ),
     away,
   )
   if (shown.length === 0) return null
@@ -272,7 +288,7 @@ export function WaitingAutomations({
           <span className="min-w-0 truncate text-ui leading-5 font-medium">
             {nameOfChange(one.change)}
           </span>
-          <ChangeLine one={one} machine={machine} />
+          <ChangeLine one={one} name={machine.name} />
         </li>
       ))}
     </ul>

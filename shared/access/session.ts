@@ -1,6 +1,5 @@
 // How a request carries the credential of a device (sign-in spec 5.5): a
-// browser in an `HttpOnly` cookie, each other client as a bearer. The hub
-// and the door of the runner read both the same way.
+// browser in an `HttpOnly` cookie, each other client as a bearer.
 
 /** The cookie of a browser that holds its device credential. */
 export const SESSION_COOKIE = "__Host-tiller_session"
@@ -20,9 +19,6 @@ const cookieAttributes = "Path=/; Secure; HttpOnly; SameSite=Strict"
 export function sessionCookie(credential: string): string {
   return `${SESSION_COOKIE}=${credential}; ${cookieAttributes}; Max-Age=${SESSION_MAX_AGE_S}`
 }
-
-/** The `Set-Cookie` value that clears the credential of a browser. */
-export const clearedSessionCookie = `${SESSION_COOKIE}=; ${cookieAttributes}; Max-Age=0`
 
 /** The credential in the session cookie of a request, or null for none. */
 export function sessionOf(request: Request): string | null {

@@ -6,8 +6,7 @@ import { z } from "zod"
 export const PROTOCOL_VERSION = 2
 
 /**
- * The versions that a source speaks, from `min` to `max`: in `GET /v1/info`
- * and in the `hello` frame of the line (hub copy spec 5.4).
+ * The versions that a source speaks, from `min` to `max`, in `GET /v1/info`.
  */
 export const versionRangeSchema = z
   .looseObject({
@@ -23,19 +22,31 @@ export const versionRangeSchema = z
  * the protocol it speaks, from `versions.min` to `versions.max`.
  */
 export const sourceInfoSchema = z.looseObject({
-  kind: z.enum(["runner", "hub"]),
+  kind: z.literal("runner"),
   id: z.string(),
   name: z.string(),
   versions: versionRangeSchema,
   /**
    * The GitHub sign-in of a runner (tools for threads spec 5.9). Any text
    * passes, so a value of a newer runner breaks no reader: read it with
-   * `githubSignInOf`. A hub, and a runner with no watch, leave it out.
+   * `githubSignInOf`. A runner with no watch leaves it out.
    */
   github: z.string().optional(),
+  /**
+   * The runner refuses a request whose `RUNNER_ID_HEADER` names another
+   * runner. An older one leaves it out, and reads such a request as its own.
+   */
+  checksRunnerId: z.boolean().optional(),
 })
 
 export type SourceInfo = z.infer<typeof sourceInfoSchema>
+
+/**
+ * The answer of `GET /v1/pair/versions` at the door of a runner. It needs no
+ * credential, so it says nothing else of the machine.
+ */
+export const pairVersionsSchema = sourceInfoSchema.pick({ versions: true })
+export type PairVersions = z.infer<typeof pairVersionsSchema>
 
 /**
  * The values of `github` of `GET /v1/info` that this reader knows.
@@ -60,18 +71,16 @@ export function githubSignInOf(info: SourceInfo): GithubSignIn | "unknown" {
  */
 export const PROTOCOL_VERSION_HEADER = "Protocol-Version"
 
+/**
+ * The header that names the runner that a request is for, by the `id` of
+ * `GET /v1/info`. Another runner answers 410 `machine_replaced` and does
+ * nothing else, so a request for a machine never acts on the one that took
+ * its place (no server spec 5.7). A request with no header is for any runner.
+ */
+export const RUNNER_ID_HEADER = "Runner-Id"
+
 /** The versions that a source speaks, from `min` to `max`. */
 export type VersionRange = { min: number; max: number }
-
-/**
- * The highest version that both sides speak, or null when they share none
- * (hub copy spec 5.4). The hub names it in `welcome`, or closes the line
- * with `LINE_CLOSE.versionRunner` on null.
- */
-export function pickVersion(a: VersionRange, b: VersionRange): number | null {
-  const highest = Math.min(a.max, b.max)
-  return highest >= Math.max(a.min, b.min) ? highest : null
-}
 
 /**
  * The protocol version of a request, or why the source refuses it.
@@ -79,7 +88,7 @@ export function pickVersion(a: VersionRange, b: VersionRange): number | null {
  * - `app`: the app is older than the source speaks. The words say "update
  *   the app".
  * - `server`: the app is newer than the source speaks. The words say
- *   "update the server".
+ *   "update the runner".
  * - `header`: the header is not a whole number above 0.
  */
 export type RequestVersion =
@@ -121,7 +130,7 @@ function within(version: number, range: VersionRange): RequestVersion {
     return {
       ok: false,
       update: "server",
-      message: `${speaks}, and the app speaks ${version}: update the server.`,
+      message: `${speaks}, and the app speaks ${version}: update the runner.`,
     }
   }
   return { ok: true, version }

@@ -1,44 +1,34 @@
 // Sign-in and pairing (sign-in spec 5.5 to 5.8, 5.10 and 5.12): the bodies
-// and answers of the access paths of the hub, of `POST /v1/pair/redeem`, and
-// of the three `/v1/hub` paths on the socket of a runner. Only the schemas
-// and the codes live here, so each app reads them with one client code.
+// and answers of the access paths of a runner, on its socket and at its door.
+// Only the schemas and the codes live here, so each app reads them with one
+// client code.
 //
-// A secret leaves the hub one time: the credential, in the answer of a
-// redeem. The lists and their rows, a pairing state, a device that used a
-// pairing and the hub state of a runner are plain objects, not loose ones.
-// A parse drops each field that the schema does not name, so a stray
-// `credential`, `digest` or `code` stays out of the state of the app. The
-// real guard is what the hub and the runner send. Dropping a field is how a
-// reader ignores it (rule 7), so a newer optional field breaks no reader.
+// A secret leaves the runner one time: the credential, in the answer of a
+// redeem. The lists and their rows, a pairing state and a device that used a
+// pairing are plain objects, not loose ones. A parse drops each field that
+// the schema does not name, so a stray `credential`, `digest` or `code` stays
+// out of the state of the app. The real guard is what the runner sends.
+// Dropping a field is how a reader ignores it (rule 7), so a newer optional
+// field breaks no reader.
 //
-// Each URL of a hub that a credential goes to as a bearer is `https:`, or
-// `http:` on a loopback address (127.0.0.0/8 or `[::1]`, never `localhost`).
-// The link of a pairing follows the rule of `allowsOrigin` instead, so it
-// alone may use `http://localhost`.
-//
-// A delete path of the hub answers 204 with no body.
+// A delete path answers 204 with no body.
 import { z } from "zod"
 
 /** The codes of the errors of sign-in (sign-in spec 5.12). The list only grows. */
 export const ACCESS_REFUSAL = {
   /** 401: the request carries no valid credential, or an expired one. */
   signinRequired: "signin_required",
-  /** 403: a runner credential on a device path, or the reverse. */
-  credentialKind: "credential_kind",
   /**
-   * 400: the code is not a code of an open pairing of that kind. One code
+   * 400: the code is not a code of an open pairing. One code
    * for a wrong, a used and an ended code, so the answer tells nothing.
    */
   pairingInvalid: "pairing_invalid",
   /** 429: too many failed redeems in the last minute. */
   pairingLimit: "pairing_limit",
-  /** 403: the runner id of `hello` is not the id of the credential. */
-  runnerMismatch: "runner_mismatch",
 } as const
 
-/** What holds a credential: a device of the owner, or a runner. */
-export const accessKindSchema = z.enum(["device", "runner"])
-export type AccessKind = z.infer<typeof accessKindSchema>
+/** What holds a credential: a device of the owner. */
+const accessKindSchema = z.literal("device")
 
 /** The programs that redeem a device pairing (sign-in spec 5.5 to 5.7). */
 export const DEVICE_CLIENTS = ["browser", "mac-app", "phone-app"] as const
@@ -46,7 +36,7 @@ export type DeviceClient = (typeof DEVICE_CLIENTS)[number]
 
 /**
  * The client of a device row, or `unknown` for a value that this reader does
- * not know. A row takes any text, so a client of a newer hub costs no row.
+ * not know. A row takes any text, so a client of a newer runner costs no row.
  */
 export function deviceClientOf(value: string): DeviceClient | "unknown" {
   return DEVICE_CLIENTS.find((client) => client === value) ?? "unknown"
@@ -67,30 +57,23 @@ const name = z
   .refine((value) => !/[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200D)\p{Cf}/u.test(value), {
     message: "A name has no control, format or separator characters",
   })
-/** A time in ms on the clock of the hub. */
+/** A time in ms on the clock of the runner. */
 const time = z.number()
 
 /**
- * True for the host of a parsed URL that is an address of this computer:
- * 127.0.0.0/8 or `[::1]`. The URL parser writes an IPv4 address in its
- * dotted form (`127.1.` is `127.0.0.1`), so the check reads the parsed host,
- * never the raw text. Another form of an IPv6 address does not count.
+ * True for the host of a parsed URL that names this computer: `localhost`,
+ * `[::1]` or 127.0.0.0/8. The URL parser writes an IPv4 address in its dotted
+ * form (`127.1.` is `127.0.0.1`), so the check reads the parsed host, never
+ * the raw text. It lowercases the host too. Another form of an IPv6 address,
+ * `localhost.` with its trailing dot and a subdomain such as
+ * `localhost.example.com` do not count.
  */
-function isLoopbackAddress(hostname: string): boolean {
+function isLoopbackHost(hostname: string): boolean {
   return (
+    hostname === "localhost" ||
     hostname === "[::1]" ||
     /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(hostname)
   )
-}
-
-/**
- * True for the host of a parsed URL that names this computer: a loopback
- * address or `localhost`. The URL parser lowercases the host. `localhost.`
- * with its trailing dot and a subdomain such as `localhost.example.com` do
- * not count.
- */
-function isLoopbackHost(hostname: string): boolean {
-  return hostname === "localhost" || isLoopbackAddress(hostname)
 }
 
 /**
@@ -124,11 +107,11 @@ function parsedUrl(value: string): URL | null {
 }
 
 /**
- * The link of a pairing, as the hub writes it from `PUBLIC_ORIGIN`: the
+ * The link of a pairing, as the runner writes it from its public origin: the
  * rule of `allowsOrigin`, with no user name or password. A person opens it
  * in a browser.
  */
-const hubLink = z.string().refine(
+const httpLink = z.string().refine(
   (value) => {
     const url = parsedUrl(value)
     return (
@@ -141,63 +124,14 @@ const hubLink = z.string().refine(
   { message: "A pairing link is https, or http on a loopback host" },
 )
 
-/**
- * The URL of a hub that a runner or the app sends a credential to: `https:`,
- * or `http:` on a loopback address (127.0.0.0/8 or `[::1]`), with no user
- * name or password. It parses as its origin. `localhost` does not count: it
- * can name both `127.0.0.1` and `[::1]`, so a second process on `[::1]` at
- * the port of a hub on `127.0.0.1` would get the credential.
- */
-const hubUrl = z.string().transform((value, ctx) => {
-  const url = parsedUrl(value)
-  if (
-    url !== null &&
-    url.username === "" &&
-    url.password === "" &&
-    (url.protocol === "https:" ||
-      (url.protocol === "http:" && isLoopbackAddress(url.hostname)))
-  ) {
-    return url.origin
-  }
-  ctx.issues.push({
-    code: "custom",
-    input: value,
-    message:
-      "A hub URL is https, or http on 127.0.0.0/8 or [::1], with no user name or password",
-  })
-  return z.NEVER
-})
-
 // --- The pairings -------------------------------------------------------------
 
-/** The body of `POST /v1/pairings`. */
-export const pairingCreateSchema = z.looseObject({ kind: accessKindSchema })
-export type PairingCreate = z.infer<typeof pairingCreateSchema>
-
-/**
- * The answer of `POST /v1/pairings`. The device that made the pairing shows
- * the code and the link. The hub keeps only the digest of the code.
- */
-export const pairingSchema = z.looseObject({
-  id: z.uuid(),
-  kind: accessKindSchema,
-  /** The 12 characters of the code, with no dashes. */
-  code: z.string().min(1),
-  /**
-   * `https://<hub>/pair#<code>`, or `http:` on a loopback host for a hub
-   * on this computer. The code sits in the fragment.
-   */
-  link: hubLink,
-  expiresAt: time,
-})
-export type Pairing = z.infer<typeof pairingSchema>
-
-/** The device or the runner that a redeem made. Never its credential. */
+/** The device that a redeem made. Never its credential. */
 export const pairedBySchema = z.object({
   id: z.uuid(),
   kind: accessKindSchema,
   name: z.string(),
-  /** The client of a device, or `runner`. Read it with `deviceClientOf`. */
+  /** Read it with `deviceClientOf`. */
   client: z.string(),
 })
 export type PairedBy = z.infer<typeof pairedBySchema>
@@ -206,7 +140,7 @@ export type PairedBy = z.infer<typeof pairedBySchema>
 export const PAIRING_STATES = ["open", "used", "ended"] as const
 export type PairingState = (typeof PAIRING_STATES)[number]
 
-/** The state of a pairing, or `unknown` for a value of a newer hub. */
+/** The state of a pairing, or `unknown` for a value of a newer runner. */
 export function pairingStateOf(value: string): PairingState | "unknown" {
   return PAIRING_STATES.find((state) => state === value) ?? "unknown"
 }
@@ -227,43 +161,26 @@ export type PairingStatus = z.infer<typeof pairingStatusSchema>
 
 // --- The redeem ---------------------------------------------------------------
 
-/** The body of `POST /v1/pair/redeem` for a device. */
+/** The body of `POST /v1/pair/redeem` at the door. */
 export const deviceRedeemSchema = z.looseObject({
-  /** The code as typed: the hub ignores case, dashes and spaces. */
+  /** The code as typed: the runner ignores case, dashes and spaces. */
   code: z.string().min(1).max(64),
   kind: z.literal("device"),
   client: z.enum(DEVICE_CLIENTS),
-  /** Such as "Safari on iPhone". The owner can rename it. */
+  /** Such as "Safari on iPhone". */
   name,
 })
 
 /**
- * The body of `POST /v1/pair/redeem` for a runner. The hub binds the
- * credential to `runner.id`, the runner id of the runner spec.
- */
-export const runnerRedeemSchema = z.looseObject({
-  code: z.string().min(1).max(64),
-  kind: z.literal("runner"),
-  runner: z.looseObject({ id: z.string().min(1).max(36), name }),
-})
-
-/** The body of `POST /v1/pair/redeem`. */
-export const redeemSchema = z.discriminatedUnion("kind", [
-  deviceRedeemSchema,
-  runnerRedeemSchema,
-])
-export type Redeem = z.infer<typeof redeemSchema>
-
-/**
  * The answer of `POST /v1/pair/redeem`, and the only schema with a raw
- * credential. A browser gets no `credential` here: the hub sets it in the
+ * credential. A browser gets no `credential` here: the runner sets it in the
  * `HttpOnly` cookie, so no script of the page can read it.
  */
 export const redeemAnswerSchema = z.looseObject({
   /** The id of the new credential. It is public. */
   id: z.uuid(),
   kind: accessKindSchema,
-  /** `agd_…` or `agr_…`. Absent for a browser. */
+  /** `agd_…`. Absent for a browser. */
   credential: z.string().min(1).optional(),
 })
 export type RedeemAnswer = z.infer<typeof redeemAnswerSchema>
@@ -292,75 +209,6 @@ export const deviceListSchema = z.object({
 })
 export type DeviceList = z.infer<typeof deviceListSchema>
 
-/** The body of `PATCH /v1/devices/:id`. The answer is the new row. */
-export const deviceRenameSchema = z.looseObject({ name })
-export type DeviceRename = z.infer<typeof deviceRenameSchema>
-
-/** One row of `GET /v1/runners/access`. It has no field for a secret. */
-export const runnerAccessRowSchema = z.object({
-  /** The runner id, which `DELETE /v1/runners/:id/access` takes. */
-  runner: z.string().min(1),
-  name: z.string(),
-  pairedAt: time,
-  lastUsedAt: time.nullable(),
-  lastAddress: z.string().nullable(),
-  /** No use for 30 days: the credential no longer works. */
-  expired: z.boolean(),
-  /** The line of the runner is open now. */
-  lineOpen: z.boolean(),
-})
-export type RunnerAccessRow = z.infer<typeof runnerAccessRowSchema>
-
-/** The answer of `GET /v1/runners/access`. */
-export const runnerAccessListSchema = z.object({
-  runners: z.array(runnerAccessRowSchema),
-})
-export type RunnerAccessList = z.infer<typeof runnerAccessListSchema>
-
-// --- The hub of a runner, on its socket ---------------------------------------
-
-/**
- * The answer of `GET /v1/hub`, `PUT /v1/hub` and `DELETE /v1/hub` on the
- * socket of a runner (sign-in spec 5.8). Only the socket serves them.
- * - none: the runner has no hub.
- * - paired: `line` says whether the line is open now.
- * - refused: the runner stopped its tries and keeps its threads. `code`
- *   says why, and the app reads it to say what to do:
- *   - `signin_required`: the hub refused the line. "Pair again."
- *   - `hub_mismatch`: the hub has another id than the one that the runner
- *     paired with. "Pair again."
- *   - `runner_mismatch`: the hub closed with 4403. "Pair again."
- *   - `version_runner`: the hub closed with 4426. "Update the runner."
- *   - `version_hub`: `welcome` named a version that the runner does not
- *     speak, or no hub id. "Update the hub." The pairing stays.
- *   A reader treats a code that it does not know as a refusal.
- */
-export const runnerHubSchema = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("none") }),
-  z.object({
-    state: z.literal("paired"),
-    url: hubUrl,
-    hub: z.object({ id: z.string().min(1), name: z.string() }),
-    line: z.boolean(),
-  }),
-  z.object({
-    state: z.literal("refused"),
-    url: hubUrl,
-    code: z.string(),
-  }),
-])
-export type RunnerHub = z.infer<typeof runnerHubSchema>
-
-/**
- * The body of `PUT /v1/hub`. The runner reads `GET /v1/info` of the URL,
- * redeems the code, keeps its credential and opens the line.
- */
-export const runnerHubPairSchema = z.looseObject({
-  url: hubUrl,
-  code: z.string().min(1).max(64),
-})
-export type RunnerHubPair = z.infer<typeof runnerHubPairSchema>
-
 // --- The pairing of a device with a runner, on its socket ---------------------
 
 /**
@@ -369,9 +217,8 @@ export type RunnerHubPair = z.infer<typeof runnerHubPairSchema>
  * `http:` on a loopback host. It parses as its origin.
  */
 export const runnerPairingCreateSchema = z.looseObject({
-  origin: hubLink.transform((value) => new URL(value).origin).optional(),
+  origin: httpLink.transform((value) => new URL(value).origin).optional(),
 })
-export type RunnerPairingCreate = z.infer<typeof runnerPairingCreateSchema>
 
 /**
  * The answer of `POST /v1/pairings` on the socket of a runner, and the only
@@ -383,7 +230,7 @@ export const runnerPairingSchema = z.looseObject({
   /** The 12 characters of the code, with no dashes. */
   code: z.string().min(1),
   /** `https://<origin>/pair#<code>`, or null when no origin is known. */
-  link: hubLink.nullable(),
+  link: httpLink.nullable(),
   expiresAt: time,
 })
 export type RunnerPairing = z.infer<typeof runnerPairingSchema>
@@ -449,7 +296,7 @@ export const doorPatchSchema = z.object({
   on: z.boolean().optional(),
   // Under 1024 needs root.
   port: z.number().int().min(1024).max(65_535).optional(),
-  origin: hubLink
+  origin: httpLink
     .transform((value) => new URL(value).origin)
     .nullable()
     .optional(),
@@ -521,7 +368,7 @@ export type DoorTailscale = z.infer<typeof doorTailscaleSchema>
  * parser takes a host such as `*` or `a;script-src`, which such a header would
  * read as more than one origin, so only a plain name or an IPv4 address counts.
  */
-export const machineOriginSchema = hubLink
+export const machineOriginSchema = httpLink
   .transform((value) => new URL(value).origin)
   .refine(
     (origin) => /^https?:\/\/[a-z\d][a-z\d.-]*(?::\d{1,5})?$/.test(origin),

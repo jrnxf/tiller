@@ -98,10 +98,7 @@ const refusalOf = (row: OutboxRow) =>
  * The line under a command that waits. One that left has no "Take back": no
  * one can say that the machine does not have it.
  */
-export function outboxDelivery(
-  row: OutboxRow,
-  machine: string,
-): Extract<Delivery, { kind: "waiting" | "sent" }> {
+export function outboxDelivery(row: OutboxRow, machine: string): Delivery {
   return row.starts === 0
     ? { kind: "waiting", text: `Waiting for ${machine}`, since: row.at }
     : { kind: "sent", text: `Sent to ${machine}, no answer yet` }

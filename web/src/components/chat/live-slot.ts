@@ -1,6 +1,6 @@
 // The states of a tool row on the live run page (spec "a live run page that
 // does not flicker or jump", 4.3): hidden, visible, lingering, then folded
-// or kept. All times are on the service clock. No React and no DOM, so
+// or kept. All times are on the runner clock. No React and no DOM, so
 // `bun test` covers it.
 import { callPhase, type OutlineCall } from "@jrnxf/tiller/chat/client"
 
@@ -160,7 +160,7 @@ export function pickSlot(input: {
     const reveal = revealAt(call)
     if (end === null) edges.push(reveal)
     // A row that showed keeps its final state from the time the page saw
-    // the end. A row that first showed after the service end (the result
+    // the end. A row that first showed after the runner end (the result
     // came late) still gets its final state.
     const endedAt =
       end === null || shownAt === undefined

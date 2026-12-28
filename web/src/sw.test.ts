@@ -95,7 +95,7 @@ async function receive(
   return shown
 }
 
-// The service sends a declarative push message, so Safari opens the page
+// The runner sends a declarative push message, so Safari opens the page
 // with no service worker. Chrome and Firefox hand that message to the push
 // handler. Without this, they showed "Agents" with no text, and a tap
 // opened the start page.

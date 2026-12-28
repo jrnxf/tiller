@@ -8,7 +8,7 @@ import {
 
 const source = (key: string, runner: string | null) =>
   ({
-    config: { key, kind: "runner", baseUrl: `https://${key}.example.com` },
+    config: { key, baseUrl: `https://${key}.example.com` },
     info: runner === null ? null : { id: runner },
   }) as never
 
@@ -48,6 +48,36 @@ test("a machine with no connection refuses, and no other one takes it", async ()
     code: "not_connected",
   })
   expect(sent.filter((line) => line.startsWith("POST"))).toEqual([])
+})
+
+// The bug: an added machine that gives the id of another runner gets the
+// automations of that runner.
+test("an added machine that names another runner gets nothing for it", async () => {
+  const added = {
+    config: {
+      key: "runner:added-id",
+      kind: "runner",
+      baseUrl: "https://added.example.com",
+      runner: "added-id",
+    },
+    info: null,
+  } as never
+  const all = createAutomationMachines({
+    sources: () => [source("studio", "studio-id"), added],
+    fetch: () =>
+      Promise.resolve(
+        Response.json({
+          kind: "runner",
+          id: "laptop-id",
+          name: "Laptop",
+          versions: { min: 1, max: 99 },
+        }),
+      ),
+  })
+  await expect(all.ofRunner("laptop-id")).rejects.toMatchObject({
+    code: "not_connected",
+  })
+  expect(await all.ofRunner("added-id")).toBe("runner:added-id")
 })
 
 // The bug: a link to an automation never opened, because another machine took

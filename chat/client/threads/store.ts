@@ -83,15 +83,16 @@ export type ThreadListSnapshot = {
    */
   archived: readonly ListThread[]
   /**
-   * Each protocol source gave its archived list once, or failed once, since
-   * the Archived view opened.
+   * A protocol source gave archived threads since the Archived view opened,
+   * or each one gave its list. A source that does not answer counts too, when
+   * another one gave its list.
    */
   archivedLoaded: boolean
   /**
-   * Each source settled: it gave its whole list once, or it failed once
-   * (it retries, or it refused the app). The rows leave their skeleton,
-   * and a source that is down shows its banner. `sources` has the state of
-   * each one.
+   * The rows leave their skeleton: a source gave rows, or each source
+   * settled (it gave its whole list once, it retries, or it refused the
+   * app). A source that is silent never holds back the rows of another one.
+   * `sources` has the state of each one.
    */
   loaded: boolean
   /** The time of the snapshot, in ms. */
@@ -110,6 +111,15 @@ export type ThreadListOptions = {
   seed?: (config: SourceConfig) => Promise<ListSeed | null>
 }
 
+/**
+ * A new try will not change this refusal. A proxy before a runner can answer a
+ * plain 401 while the runner is off, so that one is no refusal of the runner.
+ */
+const isFinal = (error: SourceError): boolean =>
+  error.isVersion ||
+  (isGoneStatus(error.status) &&
+    (error.status !== 401 || error.isSigninRequired))
+
 /** The info and the rows of a source that the device kept. */
 export type ListSeed = { info: SourceInfo; rows: readonly ThreadRow[] }
 
@@ -117,8 +127,8 @@ export type ThreadList = {
   /** Follows each source until the signal aborts. */
   start(signal: AbortSignal): Promise<void>
   /**
-   * Changes the sources while the list runs, as when the owner pairs or
-   * leaves a hub. A source that leaves stops its follow, and its rows leave.
+   * Changes the sources while the list runs, as when the owner adds or
+   * removes a machine. A source that leaves stops its follow, and its rows leave.
    * A new source starts its follow when the list runs. A source whose config
    * is the same keeps its stream.
    */
@@ -225,12 +235,24 @@ export const SEEN_WRITE_MS = 2000
 export const MARKS_SAVE_MS = 1000
 
 const FIRST_RETRY_MS = 1000
-const MAX_RETRY_MS = 15_000
 /**
  * The runner of this Mac is a local socket: a try costs nothing, and the
  * list must come back soon after the runner does (spec 5.5).
  */
-const MAX_RUNNER_RETRY_MS = 2000
+const MAX_RETRY_MS = 2000
+
+/**
+ * The most time of a read of the info. A machine that lost its power takes a
+ * request and never answers, and its rows must not stay a skeleton for that.
+ */
+const INFO_MS = 10_000
+/** The same for the list, which can be long. */
+const LIST_MS = 30_000
+/** A source that does not answer a search in this time gives no hits. */
+const SEARCH_MS = 5000
+
+const within = (ms: number, signal: AbortSignal) =>
+  AbortSignal.any([signal, AbortSignal.timeout(ms)])
 
 /**
  * A source gave its list once, or failed once: it holds no skeleton. A
@@ -269,6 +291,17 @@ function nextWakeAt(
     }),
   ].filter((at): at is number => at !== null && at > now)
   return ends.length === 0 ? null : Math.min(...ends)
+}
+
+/** The rows of a source. An added machine speaks only for its own. */
+function rowsOf(
+  { key, runner }: SourceConfig,
+  held: ReadonlyMap<string, ReadonlyMap<string, ThreadRow>>,
+): ThreadRow[] {
+  const rows = [...(held.get(key)?.values() ?? [])]
+  return runner === undefined
+    ? rows
+    : rows.filter((row) => row.runner === runner)
 }
 
 export function createThreadList(options: ThreadListOptions): ThreadList {
@@ -333,7 +366,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         held !== undefined &&
         held.summary === row.summary &&
         held.source === row.source &&
-        held.sourceKind === row.sourceKind &&
         held.place === row.place
       const keep = same ? held : row
       next.set(row.summary.id, keep)
@@ -350,9 +382,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     const joined = joinLists(
       sources.map((state) => ({
         source: state.config.key,
-        kind: state.config.kind,
-        summaries: lists.get(state.config.key)?.values() ?? [],
-        loaded: state.loaded,
+        summaries: rowsOf(state.config, lists),
       })),
       ownRunner,
     )
@@ -362,9 +392,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       joinLists(
         configs.map((config) => ({
           source: config.key,
-          kind: config.kind,
-          summaries: archivedLists.get(config.key)?.values() ?? [],
-          loaded: archivedSettled.has(config.key),
+          summaries: rowsOf(config, archivedLists),
         })),
         ownRunner,
       ),
@@ -386,10 +414,23 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       marks,
       openCards,
       archived,
-      archivedLoaded: configs.every((config) =>
-        archivedSettled.has(config.key),
-      ),
-      loaded: sources.every(isSettled),
+      archivedLoaded:
+        archived.length > 0 ||
+        (archivedSettled.size > 0 &&
+          sources.every(
+            (state) =>
+              state.config.runner !== undefined ||
+              archivedSettled.has(state.config.key) ||
+              state.connection === "retrying" ||
+              state.connection === "refused",
+          )) ||
+        configs.length === 0,
+      // An added machine can take long to connect, so it holds no skeleton.
+      loaded:
+        threads.length > 0 ||
+        sources.every(
+          (state) => state.config.runner !== undefined || isSettled(state),
+        ),
       now: at,
     }
   }
@@ -772,8 +813,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
   /** Follows a source of the protocol: its info, its list and its stream. */
   async function follow(config: SourceConfig, signal: AbortSignal) {
     const { key, baseUrl: base } = config
-    const maxRetry =
-      config.kind === "runner" ? MAX_RUNNER_RETRY_MS : MAX_RETRY_MS
     /** The source stopped answering: keep the time of the first failure. */
     const down = (reason: SourceState["reason"]) =>
       setState(key, {
@@ -796,10 +835,31 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         automationVersion: version,
         automationChanges: (states.get(key)?.automationChanges ?? 0) + 1,
       })
+    /** The info. Another machine that answers for this one is refused. */
+    const infoOf = async (until: AbortSignal) => {
+      const info = await readInfo(fetch, base, until)
+      if (config.runner !== undefined && info.id !== config.runner) {
+        throw new SourceError(
+          410,
+          "machine_replaced",
+          "Another machine answers for this one.",
+        )
+      }
+      return info
+    }
+    const refuse = (error: SourceError) => {
+      setState(key, {
+        connection: "refused",
+        problem: error.message,
+        update: error.isVersion ? updateOfCode(error.code) : null,
+        signinRequired: error.isSigninRequired,
+      })
+      changed()
+    }
     /** Reads the info again while the stream goes on. */
     const refreshInfo = () => {
       const ask = (infoAsked += 1)
-      void readInfo(fetch, base, signal).then(
+      void infoOf(signal).then(
         (info) => {
           if (signal.aborted || ask !== infoAsked) return
           const problem = versionProblem(info)
@@ -816,13 +876,19 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
           }
           changed()
         },
-        () => undefined,
+        (error: unknown) => {
+          if (signal.aborted || ask !== infoAsked) return
+          if (!(error instanceof SourceError)) return
+          if (error.code !== "machine_replaced") return
+          refused = true
+          refuse(error)
+        },
       )
     }
     while (!signal.aborted) {
       try {
         if (stream.cursor === null) {
-          const info = await readInfo(fetch, base, signal)
+          const info = await infoOf(within(INFO_MS, signal))
           // A source that left the list writes nothing more.
           if (signal.aborted) return
           const answer = { answered: true, reason: null, downSince: null }
@@ -839,7 +905,12 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
             return
           }
           setState(key, { ...answer, info, update: null })
-          const page = await readThreads(fetch, base, "exclude", signal)
+          const page = await readThreads(
+            fetch,
+            base,
+            "exclude",
+            within(LIST_MS, signal),
+          )
           if (signal.aborted) return
           lists.set(key, pageRows(page, "exclude"))
           setState(key, { loaded: true, saved: false })
@@ -902,17 +973,8 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         down(null)
       } catch (error) {
         if (signal.aborted) return
-        if (
-          error instanceof SourceError &&
-          (error.isVersion || isGoneStatus(error.status))
-        ) {
-          setState(key, {
-            connection: "refused",
-            problem: error.message,
-            update: error.isVersion ? updateOfCode(error.code) : null,
-            signinRequired: error.isSigninRequired,
-          })
-          changed()
+        if (error instanceof SourceError && isFinal(error)) {
+          refuse(error)
           return
         }
         setState(key, { problem: messageOf(error) })
@@ -922,7 +984,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       setState(key, { connection: "retrying" })
       changed()
       await sleep(delay, signal)
-      delay = Math.min(delay * 2, maxRetry)
+      delay = Math.min(delay * 2, MAX_RETRY_MS)
     }
   }
 
@@ -944,7 +1006,12 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       let catchUp = true
       try {
         if (stream.cursor === null) {
-          const page = await readThreads(fetch, base, "only", signal)
+          const page = await readThreads(
+            fetch,
+            base,
+            "only",
+            within(LIST_MS, signal),
+          )
           if (signal.aborted) return
           archivedLists.set(key, pageRows(page, "only"))
           archivedSettled.add(key)
@@ -967,10 +1034,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         if (catchUp) changed()
         // It stays unsettled: the view shows the line of the runner, not
         // "No archived threads.". The follow of the list shows a refusal.
-        if (
-          error instanceof SourceError &&
-          (error.isVersion || isGoneStatus(error.status))
-        ) {
+        if (error instanceof SourceError && isFinal(error)) {
           return
         }
       }
@@ -1027,6 +1091,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     archivedFollows.delete(key)
     states.delete(key)
     lists.delete(key)
+    heard.delete(key)
     archivedLists.delete(key)
     archivedSettled.delete(key)
   }
@@ -1106,7 +1171,12 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     async searchLog(q, signal) {
       const answers = await Promise.all(
         configs.map(async (config) => {
-          const answer = await searchLog(fetch, config.baseUrl, q, signal)
+          const answer = await searchLog(
+            fetch,
+            config.baseUrl,
+            q,
+            within(SEARCH_MS, signal),
+          )
             // A source that is down gives no hits, and the others still show.
             .catch(() => ({ hits: [], more: false }))
           return answer === null ? null : { source: config.key, answer }
@@ -1235,7 +1305,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       await sendRowCommand(fetch, found.config.baseUrl, thread, {
         type: "thread.delete",
       })
-      // A hub may hold the delete until the Mac wakes: the row goes now.
+      // The row goes now, before the frame of the source.
       listOf(found.config.key).delete(thread)
       archivedLists.get(found.config.key)?.delete(thread)
       changed()
@@ -1267,8 +1337,8 @@ function childOf(parent: AbortSignal): AbortController {
 /** Whether two configs name the same source in the same way. */
 function sameConfig(a: SourceConfig, b: SourceConfig): boolean {
   return (
-    a.kind === b.kind &&
     a.baseUrl === b.baseUrl &&
+    a.runner === b.runner &&
     a.seenPath === b.seenPath &&
     a.tailCap === b.tailCap
   )

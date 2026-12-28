@@ -1,6 +1,6 @@
 // The name of a repository on GitHub and of a branch in it, with their
-// checks. The runner puts both in a call of `gh`, and the service checks
-// both at the save of an automation, so the two sides share one rule.
+// checks. The runner puts both in a call of `gh`, and checks both
+// at the save of an automation. The form of the app has the same rule.
 
 /** A repository on GitHub, as `owner/name`, checked by `parseRepository`. */
 export type RepositoryName = { owner: string; name: string }

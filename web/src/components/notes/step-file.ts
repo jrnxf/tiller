@@ -2,7 +2,7 @@
 // A runner log sets no output format on `step.start`, so a built-in Edit or
 // Write gets its diff from its input and its result whatever the format.
 // The run page keeps `callDiff` of `chat/call-detail`, which reads the
-// format the service sets.
+// format the runner sets.
 import {
   builtinDiff,
   diffView,

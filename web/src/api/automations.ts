@@ -41,9 +41,9 @@ import {
   useAutomationMachines,
   type AutomationMachine,
 } from "./automation-machines"
-import { ApiRequestError, type ApiRequestErrorCode } from "./client"
+import { ApiRequestError } from "./client"
 import { keys } from "./keys"
-import { doorRunner, outbox } from "./outbox"
+import { outboxAt, runnerAt } from "./outbox"
 import { refresh } from "./refresh"
 import { savedAutomations } from "./saved-automations"
 import { useThreadListValue } from "@/app/thread-list"
@@ -85,10 +85,10 @@ export async function readAutomations(
   return automations
 }
 
-/** What the device kept of a machine, or null for another machine. */
+/** What the device kept of a machine, or null. */
 function savedOf(machine: string) {
-  const saved = savedAutomations()
-  if (saved === null || machine !== automationMachines.keys()[0]) return null
+  const saved = savedAutomations(machine)
+  if (saved === null) return null
   automationMachines.learn(machine, saved.automations)
   return saved
 }
@@ -233,21 +233,19 @@ export function useAutomationChanges(
   const client = useQueryClient()
   const facts = useThreadListValue(({ sources }) =>
     JSON.stringify(
-      sources
-        .filter(({ config }) => config.kind === "runner")
-        .map(
-          ({
-            config,
-            connection,
-            automationChanges,
-            automationVersion,
-          }): SourceChanges => ({
-            key: config.key,
-            changes: automationChanges,
-            version: automationVersion,
-            lost: connection === "retrying" || connection === "refused",
-          }),
-        ),
+      sources.map(
+        ({
+          config,
+          connection,
+          automationChanges,
+          automationVersion,
+        }): SourceChanges => ({
+          key: config.key,
+          changes: automationChanges,
+          version: automationVersion,
+          lost: connection === "retrying" || connection === "refused",
+        }),
+      ),
     ),
   )
   const seen = React.useRef(new Map<string, SourceChanges>())
@@ -301,11 +299,14 @@ function heldBy(key: string, answer: unknown): Automation {
   return automation
 }
 
-/** One automation as the device kept it. */
-function savedOne(id: string): Automation | undefined {
-  const [own] = automationMachines.keys()
-  if (own === undefined) return undefined
-  return savedOf(own)?.automations.find((one) => one.id === id)
+/** One automation as the device kept it, and when. */
+function savedOne(id: string): { one: Automation; at: number } | undefined {
+  for (const key of automationMachines.keys()) {
+    const saved = savedOf(key)
+    const one = saved?.automations.find((each) => each.id === id)
+    if (one !== undefined && saved) return { one, at: saved.at }
+  }
+  return undefined
 }
 
 /** One automation. Also a deleted one, while a restore can take it back. */
@@ -316,8 +317,8 @@ export const automationQuery = (id: string) =>
       const { key, client } = await homeOf(id, signal)
       return heldBy(key, await client.get(automationPath(id), signal))
     },
-    initialData: () => savedOne(id),
-    initialDataUpdatedAt: () => savedAutomations()?.at,
+    initialData: () => savedOne(id)?.one,
+    initialDataUpdatedAt: () => savedOne(id)?.at,
     refetchInterval: ({ state }) =>
       state.status === "error"
         ? AWAY_POLL_MS
@@ -347,13 +348,14 @@ export const automationRunsQuery = (id: string) =>
 
 /**
  * Makes one change on a machine. Null: the change waits on this device, and
- * goes when the machine answers. Only the machine of a door has an outbox.
+ * goes when the machine answers. Only a page from a door has outboxes.
  */
 async function write(
   key: string,
   change: QueuedChange,
 ): Promise<Automation | null> {
-  if (outbox === null || key !== automationMachines.keys()[0]) {
+  const outbox = outboxAt(key)
+  if (outbox === null) {
     const client = automationMachines.at(key)
     const { method, path, body } = change
     return heldBy(
@@ -365,7 +367,7 @@ async function write(
           : await client.delete(path),
     )
   }
-  const sent = await outbox.send({ kind: "change", change }, doorRunner())
+  const sent = await outbox.send({ kind: "change", change }, runnerAt(key))
   switch (sent.state) {
     case "accepted":
       return heldBy(key, sent.answer)
@@ -373,12 +375,7 @@ async function write(
       return null
     case "refused": {
       const { code, message } = sent.reason
-      // As `toError`: the code of a runner is one that the app knows.
-      throw new ApiRequestError(
-        code as ApiRequestErrorCode,
-        message,
-        code === "not_found" ? 404 : 400,
-      )
+      throw new ApiRequestError(code, message, code === "not_found" ? 404 : 400)
     }
   }
 }

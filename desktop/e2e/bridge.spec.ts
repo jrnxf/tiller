@@ -59,14 +59,17 @@ test.beforeEach(async () => {
 
 /**
  * The requests of the check that reached the fake runner, as `METHOD path`.
- * The thread list of the window and the devices of the Machines page follow
- * the runner too, at a time of their own: their requests are left out.
+ * The thread list of the window, the devices of the Machines page and the
+ * icons of the repositories read the runner too, at a time of their own: their
+ * requests are left out.
  */
 function reached(): string[] {
   return runner.requests
     .filter(
       (request) =>
-        !fromThreadList(request) && request.path !== "/v1/devices/events",
+        !fromThreadList(request) &&
+        request.path !== "/v1/devices/events" &&
+        !request.path.startsWith("/v1/repository-icon?"),
     )
     .map(({ method, path }) => `${method} ${path}`)
 }

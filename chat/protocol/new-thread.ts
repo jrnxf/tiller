@@ -1,7 +1,6 @@
 // What a runner takes for a new thread (protocol spec 5.28): `GET
-// /v1/runners/:id/new-thread` on a hub, which asks the runner down its line.
-// On the Mac, the page reads the same facts from the runner itself: `GET
-// /v1/providers` and `GET /v1/repositories`.
+// /v1/new-thread` at the door. On the Mac, the page reads the same facts from
+// `GET /v1/providers` and `GET /v1/repositories` of the socket.
 import { z } from "zod"
 
 import { providerInfoSchema } from "./providers"

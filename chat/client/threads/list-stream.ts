@@ -7,8 +7,7 @@
 // replay would skip a thread that was gone before it. After a cursor, the
 // source sends each change, archived or not. A summary out of the filter
 // stays as a hidden row when the list holds the thread (`isVisible` and
-// `archivedThreads` hide it), so the join still picks the runner of this
-// Mac over a copy of the hub that is behind. A thread that the list does
+// `archivedThreads` hide it). A thread that the list does
 // not hold stays out.
 import { matchesArchived, type ArchivedFilter } from "../../protocol"
 

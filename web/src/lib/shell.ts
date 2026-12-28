@@ -13,21 +13,13 @@ export const shell: ShellApi | undefined =
 
 /**
  * A runner serves this page at its door (no server spec 5.4): the page reads
- * that runner at its own origin, and it calls no hub. The door says so with a
- * tag in the HTML.
+ * that runner at its own origin, and the door says so with a tag in the HTML.
  */
 export const atDoor: boolean =
   shell === undefined &&
   typeof document !== "undefined" &&
   document.querySelector<HTMLMetaElement>(`meta[name="${PAGE_SOURCE_META}"]`)
     ?.content === PAGE_FROM_RUNNER
-
-/**
- * The app may read the host API. The shell sends nothing to the hub until
- * the sign-in spec lands (desktop shell spec 5.4), so it reads none. The
- * browser build reads it as today. A runner has no host API.
- */
-export const readsHost: boolean = shell === undefined && !atDoor
 
 // The title bar is hidden in the shell, so index.css makes room for the
 // traffic lights and marks the drag area under this attribute.

@@ -1,7 +1,6 @@
 // The GitHub events that start an automation (event triggers spec 5.1, 5.4
 // and 5.7): the trigger that names one, the event itself with its key, and
-// the report that hands events from the runner to the service. The runner,
-// the service and the web app read the same shapes.
+// the states of the reads. The runner and the web app read the same shapes.
 //
 // GitHub ignores the case of a repository name and of a label. The schemas
 // here fold both to lowercase, in a trigger and in an event. So a plain
@@ -269,10 +268,7 @@ export function gitHubEventsWords(events: readonly GitHubEvent[]): string {
   }
 }
 
-// --- The report --------------------------------------------------------------
-
-/** The most events in one report. The runner sends the rest in the next. */
-export const GITHUB_REPORT_EVENTS_MAX = 100
+// --- The reads ---------------------------------------------------------------
 
 /** The state of the `gh` sign-in of the runner. `limited`: it reads slowly. */
 export const gitHubReadStateSchema = z.enum([
@@ -290,25 +286,3 @@ export const gitHubRepositoryStateSchema = z.enum([
   "partial",
 ])
 export type GitHubRepositoryState = z.infer<typeof gitHubRepositoryStateSchema>
-
-/** The body of `POST /v1/automations/events`, from a runner. */
-export const gitHubReportSchema = z.looseObject({
-  /** The time of the read, in ms. */
-  readAt: time,
-  github: gitHubReadStateSchema,
-  /** Each repository that the runner reads, by its name in lowercase. */
-  repositories: z.record(repository, gitHubRepositoryStateSchema),
-  events: z
-    .array(gitHubEventSchema)
-    .max(
-      GITHUB_REPORT_EVENTS_MAX,
-      `A report has at most ${GITHUB_REPORT_EVENTS_MAX} events.`,
-    ),
-})
-export type GitHubReport = z.infer<typeof gitHubReportSchema>
-
-/** The answer: each key that the service read, also one that nobody wanted. */
-export const gitHubReportAnswerSchema = z.looseObject({
-  taken: z.array(z.string()),
-})
-export type GitHubReportAnswer = z.infer<typeof gitHubReportAnswerSchema>

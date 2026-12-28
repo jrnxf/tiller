@@ -1,7 +1,6 @@
 // The saved copy of the threads of the machine on this device (no server
 // spec 5.5). Only a page from the door of a runner has one: the desktop shell
-// runs on the machine itself, so its runner is there when the page is, and
-// the hub is a copy already.
+// runs on the machine itself, so its runner is there when the page is.
 import {
   openSavedThreads,
   type Connection,
@@ -13,6 +12,7 @@ import * as React from "react"
 
 import { atDoor } from "../lib/shell"
 import { requireSignin, signinGate } from "./client"
+import { HOME, otherMachines } from "./other-machines"
 
 /** The saved copy of the machine of this page, or null for a page with none. */
 export const savedThreads: SavedThreads | null = atDoor
@@ -30,6 +30,10 @@ if (savedThreads !== null) {
   signinGate.subscribe(() => void savedThreads.clear())
 }
 
+/** The copy of a machine that the page follows, by the key of its source. */
+export const savedThreadsAt = (key: string): SavedThreads | null =>
+  key === HOME ? savedThreads : (otherMachines.at(key)?.saved ?? null)
+
 let list: Promise<ListSeed | null> | null = null
 let machine: string | null = null
 
@@ -41,6 +45,12 @@ export function savedList(): Promise<ListSeed | null> {
   })
   return list
 }
+
+/** The kept list of a machine that the page follows. */
+export const savedListAt = (key: string): Promise<ListSeed | null> =>
+  key === HOME
+    ? savedList()
+    : (otherMachines.at(key)?.saved?.readList() ?? Promise.resolve(null))
 
 /** The name of the machine in the kept list, or null before its read. */
 export function savedMachineName(): string | null {

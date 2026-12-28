@@ -22,7 +22,6 @@ import {
   ArrowUpIcon,
   CheckIcon,
   CircleCheckIcon,
-  ClockIcon,
   CircleHelpIcon,
   CircleXIcon,
   FileIcon,
@@ -567,12 +566,9 @@ type ListCommand = Extract<
   { type: "turn.retry" | "approval.answer" | "question.answer" }
 >
 
-function listCommand(
-  thread: ListThread,
-  action: OwnerAction,
-): ListCommand | null {
+function listCommand(action: OwnerAction): ListCommand | null {
   const { command } = action
-  if (command === null || thread.sourceKind !== "runner") return null
+  if (command === null) return null
   if (
     command.type === "turn.retry" ||
     command.type === "approval.answer" ||
@@ -595,7 +591,7 @@ const rowCommands = createCommandGate()
 
 /** What a sent command gave: the row shows it under its buttons. */
 type Sent =
-  | { key: string; state: "pending" | "accepted" | "waiting" }
+  | { key: string; state: "pending" | "accepted" }
   | { key: string; state: "refused"; reason: string }
 
 export type RowCommands = {
@@ -614,8 +610,7 @@ export type RowCommands = {
  * action opens
  * the thread. A sent command keeps the buttons off until its receipt. An
  * accepted one keeps them off until the actions change: the thread moved
- * on. A waiting one waits in the mailbox of the hub: the Mac sleeps. A
- * refused one says why in the row. The thread view does the same
+ * on. A refused one says why in the row. The thread view does the same
  * (`thread-lines.tsx`, `thread-cards.tsx`).
  */
 export function useRowCommands(
@@ -649,7 +644,7 @@ export function useRowCommands(
   const current = sent !== null && sent.key === shownKey ? sent : null
 
   const run = (action: OwnerAction) => {
-    const command = listCommand(thread, action)
+    const command = listCommand(action)
     if (command === null) {
       onOpen()
       return
@@ -660,9 +655,8 @@ export function useRowCommands(
     void rowCommands.once(rowCommandKey(id, command), async () => {
       setSent({ key: shownKey, state: "pending" })
       try {
-        // The source of the row takes its command: the runner of this
-        // Mac, or the mailbox of the hub for a thread of the copy.
-        const client = await sourceClient(thread.sourceKind)
+        // The machine of the row takes its command.
+        const client = await sourceClient(thread)
         if (client === null) {
           setSent(null)
           onOpen()
@@ -680,7 +674,7 @@ export function useRowCommands(
                 state: "refused",
                 reason: receipt.reason.message,
               }
-            : { key: shownKey, state: receipt.state },
+            : { key: shownKey, state: "accepted" },
         )
       } catch (cause) {
         setSent({ key: shownKey, state: "refused", reason: failure(cause) })
@@ -740,16 +734,6 @@ export function OwnerButtons({
         >
           <CheckIcon aria-hidden className="size-3 shrink-0" />
           Sent
-        </span>
-      )}
-      {sent?.state === "waiting" && (
-        <span
-          data-slot="owner-receipt"
-          data-state="waiting"
-          className="flex items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <ClockIcon aria-hidden className="size-3 shrink-0" />
-          Waiting for the Mac
         </span>
       )}
       {sent?.state === "refused" && (

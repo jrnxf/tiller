@@ -132,7 +132,7 @@ tiller reads GitHub from your Mac every 60s. That has limits:
 - **It shares the GitHub limit of your sign-in**, 5,000 points an hour, with each other use of `gh`. One page of a read costs 1 point. The pace of tiller is at most 1,250 reads an hour.
 - **It reads only what your `gh` sign-in can read.** You get one push when `gh` is signed out or cannot read a repository.
 
-The page of the automation says when GitHub was read, such as "GitHub read 1m ago". That time can be 5m old, because the Mac reports less often when nothing is new.
+The page of the automation says when GitHub was read, such as "GitHub read 1m ago".
 
 A GitHub App could later bring events while the Mac sleeps. That is not built for automations. [Decision 0023](decisions/0023-github-events-come-from-a-poll-of-the-runner.md) has the reasons.
 

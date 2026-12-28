@@ -1,7 +1,7 @@
 // The one rule of a quiet run (automations spec 5.7): the agent of an
 // automation said that it had nothing to report. The runner raises the seen
 // mark with it, the summary names the quiet turn with it, and the run tracker
-// of the hub writes the history with it, so the three never disagree.
+// writes the history with it, so the three never disagree.
 
 import { isAutomationFrom } from "./session"
 import { movesThread } from "./thread"

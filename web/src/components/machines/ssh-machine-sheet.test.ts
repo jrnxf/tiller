@@ -15,6 +15,7 @@ const machine = (change: Partial<RemoteMachine>): RemoteMachine => ({
   os: "Linux",
   cpu: "x86_64",
   version: "0.1.0-pre.9",
+  name: null,
   runnerId: "runner-1",
   state: "up",
   managed: "plain",
@@ -71,7 +72,7 @@ test("a host with automations says what a reboot does to them", () => {
 })
 
 // Bug: a job on my server finished, my phone said nothing, and Settings showed
-// the server as fine.
+// the runner as fine.
 test("a host that sends no push to the phone says so, and what to do", () => {
   const own = machineNotices(machine({ pushKey: "own" }), "0.1.0-pre.9")
   expect(own).toHaveLength(1)

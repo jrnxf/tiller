@@ -278,7 +278,7 @@ function onSegment(
 /**
  * The view at the end of a replay. A replay that ends after the last
  * answer of a wait, with no `run.start` after it, shows a resume that the
- * service did not start: it waits in the queue, or a hold keeps it. The run
+ * runner did not start: it waits in the queue, or a hold keeps it. The run
  * still waits, as its row says, so the page shows that until the resume
  * starts. A live answer keeps its `running`, so the page changes once.
  */
@@ -551,7 +551,7 @@ export function reduceSessionView(
 ------------------------------------------------------------------ */
 
 /**
- * Reads one SSE body into frames. Each frame of the chat server stream
+ * Reads one SSE body into frames. Each frame of the session stream
  * (chat/server/stream.ts) is one SSE message: a stored event has an `id:`
  * line, its cursor. A delta of text, thinking or tool output becomes a delta
  * frame. The other frames go as they are.
@@ -572,7 +572,7 @@ export function parseSseFrame(
   }
   const record = data as Record<string, unknown>
   if (typeof record.type !== "string" || record.type !== name) return null
-  // The server wrote each frame. Only its type is checked here.
+  // The runner wrote each frame. Only its type is checked here.
   if (id !== null) {
     return { type: "event", cursor: id, event: data as SessionEvent }
   }
@@ -631,7 +631,7 @@ const firstRetryMs = 1_000
 // runner (desktop shell spec 5.5), so the tries stay close.
 const maxRetryMs = 5_000
 // A stream that ends with no error this long after `live` is a rotation. It
-// is one keepalive gap of the hub (15s), so a hub that closes each stream at
+// is one keepalive gap of the runner (15s), so a runner that closes each stream at
 // once after `live` still shows "Reconnecting" and backs off.
 const rotationMinMs = 15_000
 
@@ -655,7 +655,7 @@ const realClock: FollowClock = { now: () => performance.now(), sleep }
  * for 15s. So a host that resets each short stream still gets a wait before
  * every second try, and at most one skip happens for each 15s of live
  * stream. A body that ends with no error at least 15s after `live` is a
- * rotation: a hub ends a quiet stream at its age (thread protocol 5.4). The
+ * rotation: a source may end a quiet stream at its age (thread protocol 5.4). The
  * next try waits the first delay, but the connection stays `open`, so the
  * page shows no "Reconnecting" for it. A try that then fails shows it. A
  * shorter clean end shows it and backs off.

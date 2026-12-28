@@ -33,7 +33,7 @@ export type SentenceState =
       phase: "shown"
       draft: AutomationDraft
       creating: boolean
-      /** Why the service refused the save, or null. */
+      /** Why the runner refused the save, or null. */
       error: string | null
     }
   /** No draft came. The message says why, and the form has each field. */

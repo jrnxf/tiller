@@ -332,6 +332,7 @@ const fake = {
       },
     },
   },
+  powerMonitor: new Emitter(),
   screen: {
     getAllDisplays: () => [
       { workArea: { x: 0, y: 0, width: 1512, height: 945 } },
@@ -340,18 +341,6 @@ const fake = {
   globalShortcut: {
     register: () => true,
     unregister: () => undefined,
-  },
-  // The hub feature (hub.ts) imports it. No unit test pairs a hub, and each
-  // use fails, so no test can reach the Keychain.
-  safeStorage: {
-    getSelectedStorageBackend: () => "unknown",
-    isAsyncEncryptionAvailable: async () => false,
-    encryptStringAsync: async () => {
-      throw new Error("The unit tests keep no secret.")
-    },
-    decryptStringAsync: async () => {
-      throw new Error("The unit tests keep no secret.")
-    },
   },
   contextBridge: { exposeInMainWorld: () => undefined },
   ipcRenderer: { invoke: async () => undefined, on: () => undefined },

@@ -182,7 +182,7 @@ describe("approvalCards", () => {
     })
     expect(approvalCards([requested])).toEqual(new Map())
     expect(awaitsStoredApproval([requested])).toBe(true)
-    // A call that the service approved by itself runs and ends.
+    // A call that the runner approved by itself runs and ends.
     expect(awaitsStoredApproval([{ ...requested, status: "done" }])).toBe(false)
   })
 

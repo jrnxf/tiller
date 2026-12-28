@@ -1,23 +1,19 @@
 // Three lines of the conversation (thread screens spec 5.8, 5.9 and 5.10,
 // issue 07): the line of a turn that a restart of the runner cut, the line
 // of a turn that failed, and the delivery line under a message that this
-// device sent through the mailbox of the hub. The view models (`cutLineOf`,
-// `failedLineOf` and `deliveryOf` of `chat/client`) give the data. This
-// file draws it and runs its actions.
+// device sent and that waits for its machine. The view models (`cutLineOf`
+// and `failedLineOf` of `chat/client`) give the data. This file draws it
+// and runs its actions.
 import {
-  resetClockTime,
   shortAge,
   type CutLine,
   type Delivery,
   type FailedLine,
 } from "@jrnxf/tiller/chat/client"
 import {
-  CheckIcon,
-  CircleAlertIcon,
   ClockIcon,
   RotateCwIcon,
   SendIcon,
-  Undo2Icon,
   XCircleIcon,
   type LucideIcon,
 } from "lucide-react"
@@ -39,8 +35,6 @@ type Retry = {
   retrying: boolean
   /** Why the runner refused it, or why it did not go. */
   error: string | null
-  /** The hub keeps the retry in its mailbox: the Mac sleeps. */
-  held: boolean
   run: () => void
 }
 
@@ -52,13 +46,11 @@ function useRetry(): Retry {
   const actions = useThreadActions()
   const [retrying, setRetrying] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
-  const [held, setHeld] = React.useState(false)
 
   async function retry() {
     if (actions === null) return
     setRetrying(true)
     setError(null)
-    setHeld(false)
     try {
       const answer = await actions.client.command({
         type: "turn.retry",
@@ -70,9 +62,6 @@ function useRetry(): Retry {
       if (answer.state === "refused") {
         setRetrying(false)
         setError(answer.reason.message)
-      } else if (answer.state === "waiting") {
-        setRetrying(false)
-        setHeld(true)
       }
     } catch (failure) {
       setRetrying(false)
@@ -82,7 +71,7 @@ function useRetry(): Retry {
     }
   }
 
-  return { retrying, error, held, run: () => void retry() }
+  return { retrying, error, run: () => void retry() }
 }
 
 function RetryButton({ retry }: { retry: Retry }) {
@@ -101,23 +90,15 @@ function RetryButton({ retry }: { retry: Retry }) {
   )
 }
 
-/** What the retry gave, under its line: a wait for the Mac, or a refusal. */
+/** Why the runner refused the retry, under its line. */
 function RetryNote({ retry }: { retry: Retry }) {
-  if (retry.error !== null) {
-    return (
-      <p
-        role="alert"
-        className="mt-1 pl-5 text-xs wrap-anywhere text-destructive"
-      >
-        {retry.error}
-      </p>
-    )
-  }
-  if (!retry.held) return null
+  if (retry.error === null) return null
   return (
-    <p className="mt-1 flex items-center gap-1.5 pl-5 text-xs text-muted-foreground">
-      <ClockIcon aria-hidden className="size-3 shrink-0" />
-      Waiting for the Mac
+    <p
+      role="alert"
+      className="mt-1 pl-5 text-xs wrap-anywhere text-destructive"
+    >
+      {retry.error}
     </p>
   )
 }
@@ -174,7 +155,7 @@ export function FailedTurnLine({ line }: { line: FailedLine }) {
   const retry = useRetry()
   // A turn refused for a git shell setting with no approval: "Review" opens
   // the approval screen, and its "Approve" sends the retry. Only the socket
-  // of the Mac answers the approvals, so the phone and a hub show the text.
+  // of the Mac answers the approvals, so the phone shows the text.
   const review = useGitCommandReview(
     actions?.client ?? null,
     actions?.folder,
@@ -224,12 +205,9 @@ export function FailedTurnLine({ line }: { line: FailedLine }) {
 const deliveryIcons: Record<Delivery["kind"], LucideIcon> = {
   waiting: ClockIcon,
   sent: SendIcon,
-  taken: CheckIcon,
-  refused: CircleAlertIcon,
-  taken_back: Undo2Icon,
 }
 
-/** "· 3h": how long a command waits at the hub (hub copy spec 5.8). */
+/** "· 3h": how long a message waits on this device. */
 function WaitAge({ since }: { since: number }) {
   const age = useClockValue((now) => shortAge(now - since))
   return (
@@ -239,7 +217,7 @@ function WaitAge({ since }: { since: number }) {
   )
 }
 
-/** "Take back" of a waiting command, or "Remove" of a refused one. */
+/** "Take back" of a message that waits. */
 export type DeliveryAction = {
   label: string
   run: () => void
@@ -253,50 +231,31 @@ export type DeliveryAction = {
 export function DeliveryLine({
   delivery,
   action,
-  from = null,
   className,
 }: {
   delivery: Delivery
   action?: DeliveryAction | undefined
-  /** "From your phone": the device that sent it, before the icon. */
-  from?: string | null
   className?: string
 }) {
   const Icon = deliveryIcons[delivery.kind]
-  const refused = delivery.kind === "refused"
   return (
     <p
       data-slot="thread-delivery"
       data-kind={delivery.kind}
-      {...(refused ? { role: "alert" } : {})}
       className={cn(
-        "flex items-center gap-1.25 self-end meta-size",
-        refused ? "text-destructive" : "text-muted-foreground",
+        "flex items-center gap-1.25 self-end meta-size text-muted-foreground",
         className,
       )}
     >
-      {from !== null && (
-        <span data-slot="thread-delivery-from" className="shrink-0">
-          {from} ·
-        </span>
-      )}
       <Icon aria-hidden className="size-2.75 shrink-0" />
       <span className="min-w-0 wrap-anywhere">{delivery.text}</span>
-      {delivery.kind === "waiting" && delivery.since !== null && (
-        <WaitAge since={delivery.since} />
-      )}
-      {delivery.kind === "taken" && delivery.at !== null && (
-        <span className="num">{resetClockTime(delivery.at / 1000)}</span>
-      )}
+      {delivery.kind === "waiting" && <WaitAge since={delivery.since} />}
       {action !== undefined && (
         // A text action at the size of the line, so the line ends flush
         // with the bubble, as round 12 draws the line.
         <button
           type="button"
-          className={cn(
-            "ml-1 rounded-sm font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
-            !refused && "text-foreground",
-          )}
+          className="ml-1 rounded-sm font-medium text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
           disabled={action.pending}
           onClick={action.run}
         >

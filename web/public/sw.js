@@ -23,7 +23,7 @@ function readPayload(event) {
   return {}
 }
 
-// The service sends a declarative push message: { web_push, notification:
+// The runner sends a declarative push message: { web_push, notification:
 // { title, body, navigate } }. Safari 18.4 and later shows it by itself. This
 // is for a browser that does not know that format.
 // It still reads the older flat { title, body, url } shape.
@@ -39,7 +39,7 @@ function notificationOf(payload) {
 // Tells the runner that a push came (no server spec 5.6), so Settings can say
 // when. `send` names the push and the runner that sent it: another machine of
 // the owner sends to this subscription too, and only the runner of this page
-// gets the report. A push of the hub has no id. A report that fails is lost:
+// gets the report. A report that fails is lost:
 // the alert is what counts.
 async function report(send) {
   if (!send || typeof send.id !== "string") return
@@ -208,6 +208,19 @@ async function saveAgain() {
   await saveBuild().catch(() => undefined)
 }
 
+/** Saves only the page again. The policy in its header can change. */
+async function savePage() {
+  try {
+    const page = await fetchPage()
+    await (await self.caches.open(cacheName)).put("/", page)
+  } catch {
+    // The saved page stays, or the machine has a new build, which saves its own.
+  }
+}
+
+/** The page names the machines that it may connect to in this header. */
+const policyOf = (answer) => answer.headers.get("content-security-policy")
+
 async function removeOldBuilds() {
   // The names come in the order in which the caches were made.
   const old = await otherBuilds()
@@ -265,14 +278,20 @@ async function machineFirst(request, path) {
   return saved
 }
 
-/** The page. An open that the machine answers also checks the saved page. */
+/**
+ * The page. An open that the machine answers also checks the saved page: it can
+ * be gone, or have the policy from before the owner added a machine.
+ */
 function openPage(event) {
   const answer = machineFirst(event.request, "/")
   event.respondWith(answer)
   event.waitUntil(
     answer.then(
-      async ({ ok }) => {
-        if (ok && !(await readSaved("/", cacheName))) await saveAgain()
+      async (page) => {
+        if (!page.ok) return
+        const saved = await readSaved("/", cacheName)
+        if (!saved) await saveAgain()
+        else if (policyOf(saved) !== policyOf(page)) await savePage()
       },
       () => undefined,
     ),
@@ -303,6 +322,12 @@ if (build) {
     event.waitUntil(removeOldBuilds())
   })
 
+  // The page asks for this before it loads again to reach a new machine.
+  self.addEventListener("message", (event) => {
+    if (event.data?.type !== "save-page") return
+    event.waitUntil(savePage().then(() => event.ports[0]?.postMessage("done")))
+  })
+
   self.addEventListener("fetch", (event) => {
     const { request } = event
     const { origin, pathname } = new URL(request.url)
@@ -313,7 +338,7 @@ if (build) {
     } else if (Object.hasOwn(build.files, pathname)) {
       event.respondWith(machineFirst(request, pathname))
     } else if (request.mode === "navigate" && !/\.[^/.]+$/.test(pathname)) {
-      // Each path of the app is the one page, as the server has it.
+      // Each path of the app is the one page, as the runner has it.
       openPage(event)
     }
   })

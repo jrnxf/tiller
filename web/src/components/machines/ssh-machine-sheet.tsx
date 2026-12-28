@@ -358,6 +358,8 @@ function faultTitle(fault: RemoteFault, host: string): string {
       return "The download does not match SHA256SUMS"
     case "download":
       return "The download failed"
+    case "duplicate":
+      return `This Mac has the runner on ${host} already`
     case "start":
       return "The runner did not start"
     default:
@@ -411,7 +413,7 @@ export function machineNotices(
     )
     if (machine.lostEnv.length > 0) {
       notices.push(
-        `tiller does not run as a service on ${machine.host}, because the service would not have ${machine.lostEnv.join(", ")}. Export it in the profile of your login shell there, such as ~/.profile. The next change of an automation tries again.`,
+        `tiller does not run as a service on ${machine.host}, because the runner would not have ${machine.lostEnv.join(", ")}. Export it in the profile of your login shell there, such as ~/.profile. The next change of an automation tries again.`,
       )
     }
   }

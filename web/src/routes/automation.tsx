@@ -410,7 +410,7 @@ function Lines({ layout: { line, detail } }: { layout: LayoutProps }) {
       {detail.keeps && (
         <WaitingChanges
           automation={detail.automation.id}
-          machine={detail.runner}
+          machine={{ key: detail.machine, name: detail.runner }}
           away={detail.away}
         />
       )}

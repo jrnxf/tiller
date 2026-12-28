@@ -1,8 +1,8 @@
 // The run-time schemas of the chat protocol (thread protocol spec 5.10). Each
-// type of events.ts, session.ts and stream.ts has a zod schema here, and the
-// proofs at the end of the file make tsc fail when a type and its schema
-// differ, in either direction. A new message gets its schema first and its
-// type from `z.infer`.
+// type of events.ts and session.ts that a reader checks has a zod schema
+// here, and the proofs at the end of the file make tsc fail when a type and
+// its schema differ, in either direction. A new message gets its schema first
+// and its type from `z.infer`.
 //
 // Loose object schemas keep fields that a reader does not know (rule 7).
 // A reader maps unfamiliar values of `pr.link.by` to `unknown`.
@@ -32,7 +32,6 @@ import type {
   CostEvent,
   Cut,
   DeltaEvent,
-  FileChange,
   Json,
   JsonObject,
   MirrorErrorEvent,
@@ -41,12 +40,10 @@ import type {
   NetworkLevel,
   NoteEvent,
   PlanEvent,
-  PlatformEvent,
   QuestionEvent,
   QuestionItem,
   QuestionOption,
   QuestionReply,
-  QuestionState,
   QuestionUpdateEvent,
   RateLimitSampleEvent,
   ResultEvent,
@@ -56,7 +53,6 @@ import type {
   SandboxNetworkEvent,
   SandboxProfileEvent,
   SandboxState,
-  ServiceLineEvent,
   SteerDropEvent,
   SteerEvent,
   SteerNowEvent,
@@ -67,7 +63,6 @@ import type {
   StepStartEvent,
   StepStatus,
   StepUsageEvent,
-  StoredEvent,
   StoredEventBody,
   TextDeltaEvent,
   TextPart,
@@ -88,9 +83,6 @@ import type {
   GitDraft,
   MessageFrom,
   Note,
-  OpenBlock,
-  OpenState,
-  OpenToolOutput,
   OtherAnchor,
   OtherFrom,
   PageAnchor,
@@ -99,9 +91,6 @@ import type {
   PlaceFile,
   PlaceFileList,
   QueuedDraft,
-  SegmentEnd,
-  SessionEvent,
-  SessionFrame,
   SessionInfo,
   SessionOption,
   SessionState,
@@ -111,23 +100,6 @@ import type {
   UserMessageEvent,
   WatchFrom,
 } from "./session"
-import type {
-  ApiClock,
-  ApiCommandDelta,
-  ApiGap,
-  ApiLive,
-  ApiLogged,
-  ApiOutputFormat,
-  ApiReset,
-  ApiRunDelta,
-  ApiRunEnd,
-  ApiSession,
-  ApiSnapshot,
-  ApiStepStart,
-  ApiToolInput,
-  ApiToolOutput,
-  RunState,
-} from "./stream"
 
 // --- Shared parts -----------------------------------------------------------
 
@@ -259,7 +231,6 @@ export const uploadAnswerSchema = z.looseObject({
     height: z.number().nullable().optional(),
   }),
 })
-export type UploadAnswer = z.infer<typeof uploadAnswerSchema>
 
 export const approvalStateSchema = z.enum([
   "pending",
@@ -300,15 +271,6 @@ export const changeSummarySchema = z.looseObject({
   files: z.number(),
   added: z.number(),
   removed: z.number(),
-})
-
-export const fileChangeSchema = z.looseObject({
-  path: z.string(),
-  status: z.enum(["added", "modified", "deleted", "type_changed"]),
-  added: z.number().nullable(),
-  removed: z.number().nullable(),
-  patch: z.string().nullable(),
-  omitted: z.enum(["binary", "large"]).nullable(),
 })
 
 export const sandboxStateSchema = z.enum(["starting", "running", "stopped"])
@@ -570,13 +532,6 @@ export const approvalUpdateEventSchema = z.looseObject({
   option: z.string().nullable().optional(),
 })
 
-export const questionStateSchema = z.enum([
-  "pending",
-  "answered",
-  "skipped",
-  "cancelled",
-])
-
 // Version 2 also accepts questions with no choices (more drivers, 5.12).
 export const questionOptionSchema = z.looseObject({
   label: z.string(),
@@ -740,15 +695,6 @@ export const checkEventSchema = z.looseObject({
   steps: z.array(checkStepRecordSchema),
 })
 
-export const serviceLineEventSchema = z.union([
-  chatShowEventSchema,
-  checkEventSchema,
-  modelRefusalEventSchema,
-  modelSpendEventSchema,
-  rateLimitSampleEventSchema,
-  sandboxEventSchema,
-])
-
 /** The schema of each stored event, by its type. */
 export const storedEventSchemas = {
   "run.start": runStartEventSchema,
@@ -822,11 +768,6 @@ export const storedEventBodySchema = z.union([
   planEventSchema,
 ])
 
-export const storedEventSchema = z.intersection(
-  storedEventBodySchema,
-  z.looseObject({ seq: z.number() }),
-)
-
 // --- Deltas (events.ts) -----------------------------------------------------
 
 export const textDeltaEventSchema = z.looseObject({
@@ -866,11 +807,6 @@ export const deltaEventSchema = z.union([
   thinkingDeltaEventSchema,
   toolOutputEventSchema,
   commandDeltaEventSchema,
-])
-
-export const platformEventSchema = z.union([
-  storedEventSchema,
-  deltaEventSchema,
 ])
 
 // --- The session stream (session.ts) ----------------------------------------
@@ -1101,88 +1037,6 @@ export const sessionInfoSchema = z.looseObject({
   gitDraft: gitDraftSchema.optional().catch(undefined),
 })
 
-export const openBlockSchema = z.looseObject({
-  step: z.number(),
-  kind: z.enum(["text", "thinking"]),
-  text: z.string(),
-})
-
-export const openToolOutputSchema = z.looseObject({
-  step: z.number(),
-  toolUseId: z.string(),
-  text: z.string(),
-  cut: z.boolean(),
-})
-
-export const openStateSchema = z.looseObject({
-  block: openBlockSchema.nullable(),
-  toolOutputs: z.array(openToolOutputSchema),
-})
-
-export const segmentEndSchema = z.enum(["succeeded", "failed", "cancelled"])
-
-/**
- * An event of the transcript. A host can add event kinds of its own, so any
- * object with a `type` passes. `checkEvent` tells the known ones apart.
- */
-export const sessionEventSchema = z.union([
-  userMessageEventSchema,
-  z.looseObject({ type: z.string() }),
-])
-
-export const sessionFrameSchema = z.union([
-  z.looseObject({
-    type: z.literal("event"),
-    cursor: cursorSchema,
-    event: sessionEventSchema,
-    segment: z.string().optional(),
-  }),
-  z.looseObject({
-    type: z.literal("delta"),
-    kind: z.enum(["text", "thinking"]),
-    step: z.number(),
-    text: z.string(),
-    segment: z.string().optional(),
-  }),
-  z.looseObject({
-    type: z.literal("delta"),
-    kind: z.literal("tool"),
-    step: z.number(),
-    toolUseId: z.string(),
-    text: z.string(),
-    cut: z.literal(true).optional(),
-    segment: z.string().optional(),
-  }),
-  z.looseObject({
-    type: z.literal("delta"),
-    kind: z.literal("command"),
-    step: z.number(),
-    toolUseId: z.string(),
-    at: z.number(),
-    text: z.string(),
-    segment: z.string().optional(),
-  }),
-  z.looseObject({
-    type: z.literal("snapshot"),
-    open: openStateSchema,
-    segment: z.string().optional(),
-  }),
-  z.looseObject({ type: z.literal("live"), segment: z.string().optional() }),
-  z.looseObject({ ...sessionInfoSchema.shape, type: z.literal("session") }),
-  z.looseObject({
-    type: z.literal("end"),
-    state: segmentEndSchema,
-    segment: z.string().optional(),
-  }),
-  z.looseObject({ type: z.literal("clock"), now: z.number() }),
-  z.looseObject({ type: z.literal("reset") }),
-  z.looseObject({
-    type: z.literal("gap"),
-    before: cursorSchema,
-    turns: z.number().int().nonnegative(),
-  }),
-])
-
 // --- The thread events (thread protocol spec 5.2) ----------------------------
 // New messages: their types come from these schemas, so they need no proof.
 
@@ -1331,14 +1185,14 @@ export type TasksEndedEvent = z.infer<typeof tasksEndedEventSchema>
 
 /**
  * The line of a reminder (automations spec 5.6). The runner writes it for a
- * `reminder.post` of the hub, with no turn, and no model runs. The `at` of
+ * `reminder.post` of the clock, with no turn, and no model runs. The `at` of
  * the entry is the time that the line came to the thread. It is later than
  * `dueAt` when the runner was away.
  */
 export const reminderEventSchema = z.looseObject({
   type: z.literal("reminder"),
   text: z.string(),
-  /** The due time, in ms on the clock of the hub. */
+  /** The due time, in ms on the clock of the runner. */
   dueAt: z.number(),
   /** The id of the automation. */
   automation: z.string(),
@@ -1387,9 +1241,9 @@ export type AutomationFields = z.infer<typeof automationFieldsSchema>
 
 /**
  * A tool of the thread made or changed an automation (automations spec
- * 5.12). The runner writes it in the turn of the call, after the service took
+ * 5.12). The runner writes it in the turn of the call, after the clock took
  * the change. The entry can come after the end of that turn, when the turn
- * stopped while the service answered. The thread shows the receipt from it.
+ * stopped while the clock answered. The thread shows the receipt from it.
  */
 export const automationLinkEventSchema = z.looseObject({
   type: z.literal("automation.link"),
@@ -1422,7 +1276,7 @@ export const AUTOMATION_NOTE_MAX_BYTES = 4096
  * The agent of a run left a note for the next run of the same automation
  * (automations spec 5.8). The runner writes it in the turn of the call, while
  * that turn runs. A turn can hold more than one, and the last one counts.
- * The run tracker of the hub stores it when the run ends.
+ * The run tracker of the runner stores it when the run ends.
  */
 export const automationNoteEventSchema = z.looseObject({
   type: z.literal("automation.note"),
@@ -1461,88 +1315,6 @@ export type ThreadEvent =
   | AutomationLinkEvent
   | AutomationNoteEvent
   | AutomationQuietEvent
-
-// --- The run stream (stream.ts) ---------------------------------------------
-
-export const runStateSchema = z.enum([
-  "queued",
-  "running",
-  "waiting",
-  "succeeded",
-  "failed",
-  "cancelled",
-])
-
-export const apiOutputFormatSchema = z.enum(["text", "terminal", "diff"])
-
-export const apiRunDeltaSchema = z.looseObject({
-  type: z.enum(["text.delta", "thinking.delta"]),
-  step: z.number(),
-  text: z.string(),
-  snapshot: z.literal(true).optional(),
-})
-
-export const apiLoggedSchema = z.looseObject({ loggedAt: z.number() })
-
-export const apiClockSchema = z.looseObject({
-  type: z.literal("clock"),
-  now: z.number(),
-})
-
-export const apiStepStartSchema = z.intersection(
-  stepStartEventSchema,
-  z.looseObject({ seq: z.number(), output: apiOutputFormatSchema.optional() }),
-)
-
-export const apiToolInputSchema = z.looseObject({
-  ...toolInputEventSchema.shape,
-  seq: z.number(),
-  limitSec: z.number().optional(),
-})
-
-export const apiToolOutputSchema = z.looseObject({
-  type: z.literal("tool.output"),
-  step: z.number(),
-  toolUseId: z.string(),
-  text: z.string(),
-  snapshot: z.literal(true).optional(),
-  cut: z.literal(true).optional(),
-})
-
-export const apiCommandDeltaSchema = z.looseObject({
-  type: z.literal("command.delta"),
-  step: z.number(),
-  toolUseId: z.string(),
-  at: z.number(),
-  text: z.string(),
-})
-
-export const apiRunEndSchema = z.looseObject({
-  type: z.literal("end"),
-  state: segmentEndSchema,
-})
-
-export const apiSnapshotSchema = z.looseObject({
-  type: z.literal("snapshot"),
-  open: openStateSchema,
-})
-
-export const apiLiveSchema = z.looseObject({ type: z.literal("live") })
-
-export const apiSessionSchema = z.looseObject({
-  ...sessionInfoSchema.shape,
-  type: z.literal("session"),
-})
-
-export const apiResetSchema = z.looseObject({ type: z.literal("reset") })
-
-// The tail read (thread protocol spec 5.13): the first frame of a stream
-// with `tail=` that does not reach `seq` 1.
-export const apiGapSchema = z.looseObject({
-  type: z.literal("gap"),
-  before: cursorSchema,
-  turns: z.number().int().nonnegative(),
-})
 
 // --- The checks -------------------------------------------------------------
 
@@ -1646,7 +1418,6 @@ export type SchemaProofs = [
   Expect<Proof<ApprovalOption, typeof approvalOptionSchema>>,
   Expect<Proof<ApprovalPullRequest, typeof approvalPullRequestSchema>>,
   Expect<Proof<ChangeSummary, typeof changeSummarySchema>>,
-  Expect<Proof<FileChange, typeof fileChangeSchema>>,
   Expect<Proof<SandboxState, typeof sandboxStateSchema>>,
   Expect<Proof<NetworkLevel, typeof networkLevelSchema>>,
   Expect<Proof<CheckStepState, typeof checkStepStateSchema>>,
@@ -1675,7 +1446,6 @@ export type SchemaProofs = [
   Expect<Proof<ApprovalParts, typeof approvalPartsSchema>>,
   Expect<Proof<ApprovalEvent, typeof approvalEventSchema>>,
   Expect<Proof<ApprovalUpdateEvent, typeof approvalUpdateEventSchema>>,
-  Expect<Proof<QuestionState, typeof questionStateSchema>>,
   Expect<Proof<QuestionOption, typeof questionOptionSchema>>,
   Expect<Proof<QuestionItem, typeof questionItemSchema>>,
   Expect<Proof<QuestionReply, typeof questionReplySchema>>,
@@ -1688,15 +1458,12 @@ export type SchemaProofs = [
   Expect<Proof<SandboxProfileEvent, typeof sandboxProfileEventSchema>>,
   Expect<Proof<ChatShowEvent, typeof chatShowEventSchema>>,
   Expect<Proof<CheckEvent, typeof checkEventSchema>>,
-  Expect<Proof<ServiceLineEvent, typeof serviceLineEventSchema>>,
   Expect<Proof<StoredEventBody, typeof storedEventBodySchema>>,
-  Expect<Proof<StoredEvent, typeof storedEventSchema>>,
   Expect<Proof<TextDeltaEvent, typeof textDeltaEventSchema>>,
   Expect<Proof<ThinkingDeltaEvent, typeof thinkingDeltaEventSchema>>,
   Expect<Proof<ToolOutputEvent, typeof toolOutputEventSchema>>,
   Expect<Proof<CommandDeltaEvent, typeof commandDeltaEventSchema>>,
   Expect<Proof<DeltaEvent, typeof deltaEventSchema>>,
-  Expect<Proof<PlatformEvent, typeof platformEventSchema>>,
   Expect<Proof<Cursor, typeof cursorSchema>>,
   Expect<Proof<SessionState, typeof sessionStateSchema>>,
   Expect<Proof<Capabilities, typeof capabilitiesSchema>>,
@@ -1723,27 +1490,6 @@ export type SchemaProofs = [
   Expect<Proof<SessionInfo, typeof sessionInfoSchema>>,
   Expect<Proof<GitDraft, typeof gitDraftSchema>>,
   Expect<Proof<SlashCommand, typeof slashCommandSchema>>,
-  Expect<Proof<OpenBlock, typeof openBlockSchema>>,
-  Expect<Proof<OpenToolOutput, typeof openToolOutputSchema>>,
-  Expect<Proof<OpenState, typeof openStateSchema>>,
-  Expect<Proof<SegmentEnd, typeof segmentEndSchema>>,
-  Expect<Proof<SessionEvent, typeof sessionEventSchema>>,
-  Expect<Proof<SessionFrame, typeof sessionFrameSchema>>,
-  Expect<Proof<RunState, typeof runStateSchema>>,
-  Expect<Proof<ApiOutputFormat, typeof apiOutputFormatSchema>>,
-  Expect<Proof<ApiRunDelta, typeof apiRunDeltaSchema>>,
-  Expect<Proof<ApiLogged, typeof apiLoggedSchema>>,
-  Expect<Proof<ApiClock, typeof apiClockSchema>>,
-  Expect<Proof<ApiStepStart, typeof apiStepStartSchema>>,
-  Expect<Proof<ApiToolInput, typeof apiToolInputSchema>>,
-  Expect<Proof<ApiToolOutput, typeof apiToolOutputSchema>>,
-  Expect<Proof<ApiCommandDelta, typeof apiCommandDeltaSchema>>,
-  Expect<Proof<ApiRunEnd, typeof apiRunEndSchema>>,
-  Expect<Proof<ApiSnapshot, typeof apiSnapshotSchema>>,
-  Expect<Proof<ApiLive, typeof apiLiveSchema>>,
-  Expect<Proof<ApiSession, typeof apiSessionSchema>>,
-  Expect<Proof<ApiReset, typeof apiResetSchema>>,
-  Expect<Proof<ApiGap, typeof apiGapSchema>>,
 ]
 
 // Protocol issue 08: the cut of an event over the size limit (spec 5.15).

@@ -574,8 +574,8 @@ export type Outgoing = {
   command: Command & { type: "message.send" }
   /**
    * `sending`: no receipt yet. `accepted`: the stream did not return it yet.
-   * `held`: the hub keeps it in its mailbox, and the delivery line follows
-   * it there (spec 5.10). `refused`: the source refused it.
+   * `held`: it waits on this device for the machine (`./saved/outbox.ts`),
+   * and the delivery line says so. `refused`: the source refused it.
    */
   state: "sending" | "accepted" | "held" | "refused"
   /** The reason of a refusal, for the line under the message. */

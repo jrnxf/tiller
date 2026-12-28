@@ -12,8 +12,9 @@
 // 3. The `Origin`, when the request names one. It is compared with the stored
 //    origins only: behind two proxies `X-Forwarded-Proto` said http (measured
 //    by the gate of the spec), and any client can write such a header.
-// 4. The credential, in the cookie of a browser or as a bearer. Only a redeem
-//    and the check of the origin (`door-check.ts`) need none. A write with a
+// 4. The credential, in the cookie of a browser or as a bearer. Only a redeem,
+//    the versions before it and the check of the origin (`door-check.ts`) need
+//    none. A write with a
 //    cookie must name its origin.
 //
 // One other origin may read the door: the home, whose page shows each machine
@@ -41,6 +42,7 @@ import {
   fileLimits,
   AUTOMATIONS_VERSION_HEADER,
   machineOriginSchema,
+  PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
   type DeviceList,
   type Door,
@@ -51,6 +53,7 @@ import {
   type DoorState,
   type DoorTailscale,
   type MachineOrigins,
+  type PairVersions,
 } from "@jrnxf/tiller/chat/protocol"
 import { randomUUID } from "node:crypto"
 import {
@@ -731,6 +734,12 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     }
 
     if (line.serve === "redeem") return redeem(request, line, from, ofHome)
+    if (line.serve === "versions") {
+      const versions: PairVersions = {
+        versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
+      }
+      return Response.json(versions)
+    }
     if (line.serve === "check") {
       const proof = checks.proof(url.pathname.slice(DOOR_CHECK_PATH.length + 1))
       return proof === null
@@ -754,6 +763,16 @@ export function openDoor(options: DoorOptions): RunnerDoor {
             .map((row) => deviceRow(row, true)),
         }
         return Response.json(list)
+      }
+      case "leave": {
+        const json = await readJson(request, line)
+        if (json instanceof Response) return json
+        const refusal = standing(from, device, credential)
+        if (refusal !== null) return refusal
+        // Its streams end, and its push subscription goes with its row.
+        access.remove(device)
+        console.log("A device signed itself out through the door.")
+        return new Response(null, { status: 204 })
       }
       case "machines": {
         const list: MachineOrigins = {

@@ -1,6 +1,6 @@
 // The rank of each permission mode, and the default mode of a provider. The
 // runner checks a tool call with them (tools for threads spec, rule 5), and
-// the service checks a save of an automation (automations spec 5.9). The app
+// a save of an automation (automations spec 5.9). The app
 // shows which modes a save would refuse.
 
 /**

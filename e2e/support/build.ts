@@ -20,7 +20,6 @@ async function newestMtime(path: string): Promise<number> {
 // patches.
 const outside = [
   "chat",
-  "platform",
   "shared",
   "desktop/contract.ts",
   "package.json",

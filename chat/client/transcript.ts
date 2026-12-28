@@ -24,7 +24,7 @@ export type ApprovalCardState = "open" | "answered"
  * call after a dropped one says it: that call runs only after the resume.
  *
  * Only a stored approval (an `approval` event) opens a card. The
- * approval.request before it only sets `approvalRequested`. When the service
+ * approval.request before it only sets `approvalRequested`. When the runner
  * approves a call by itself, it stores an approved row but sends no
  * `approval` event, so that call shows no card.
  */
@@ -70,7 +70,7 @@ export function effectLines(effect: string | null): string[] {
 
 /**
  * The skill that a message calls (spec 5.4): the text starts with `/name`,
- * and `name` is in the list of the run. The service puts one space before
+ * and `name` is in the list of the run. The runner puts one space before
  * every other `/`, so an escaped text never matches and stays text.
  * `rest` is the text after the name.
  */

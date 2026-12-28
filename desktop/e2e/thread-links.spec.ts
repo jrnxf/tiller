@@ -87,9 +87,7 @@ test("a link to a thread that no source knows shows the line", async () => {
   await page.waitForURL(
     "app://app/threads/00000000-0000-4000-8000-0000000000ff",
   )
-  await expect(
-    page.getByText("No such thread on this Mac or the hub."),
-  ).toBeVisible()
+  await expect(page.getByText("No such thread on this Mac.")).toBeVisible()
 })
 
 // The page listens to `onGo` only after its script runs, which is after

@@ -83,7 +83,7 @@ type Context = {
   failure: TurnFailure | null
   registerAnchor?: RegisterAnchor
   folder: string | null
-  /** The service clock less the browser clock, for the hover times. */
+  /** The runner clock less the browser clock, for the hover times. */
   offset: number
   /**
    * A running call outside the live slot shows: it revealed (spec 4.3). Once
@@ -97,14 +97,14 @@ type Context = {
 ------------------------------------------------------------------ */
 
 /**
- * The ticking clock of the page that holds the transcript, on the service
+ * The ticking clock of the page that holds the transcript, on the runner
  * clock. A page that also shows a clock of its own, as the header of a run,
  * gives its time here, so both read the same time in the same draw.
  */
 export const LiveNowContext = React.createContext<number | null>(null)
 
 /**
- * The time now on the service clock. It ticks each second while the reply
+ * The time now on the runner clock. It ticks each second while the reply
  * is live, and stays still once it ended. It reads `LiveNowContext` while
  * live, when the page gives it.
  */
@@ -121,7 +121,7 @@ function useServiceNow(live: boolean): number {
 }
 
 /**
- * The service clock for a live state, read at each draw, and the timer that
+ * The runner clock for a live state, read at each draw, and the timer that
  * draws again at the next edge of the state: pass that edge to `useWakeAt`
  * with `setClock`. A state that a new event starts gets the time it draws,
  * not the last tick of the reply, which can be a second old.
@@ -139,7 +139,7 @@ function useEdgeClock(): {
   return { now, setClock }
 }
 
-/** Draws again at `at` on the service clock (see `useEdgeClock`). */
+/** Draws again at `at` on the runner clock (see `useEdgeClock`). */
 function useWakeAt(
   at: number | null,
   setClock: React.Dispatch<React.SetStateAction<number>>,
@@ -157,7 +157,7 @@ function useWakeAt(
   }, [at, offset, setClock])
 }
 
-/** True while the service clock is before `at`. It draws again at `at`. */
+/** True while the runner clock is before `at`. It draws again at `at`. */
 function useBefore(at: number | null): boolean {
   const { now, setClock } = useEdgeClock()
   const before = at !== null && now < at
@@ -165,7 +165,7 @@ function useBefore(at: number | null): boolean {
   return before
 }
 
-/** The start of a step on the service clock, for its hover time. */
+/** The start of a step on the runner clock, for its hover time. */
 function stepAt(step: StreamStep): number | null {
   return step.openedAt ?? step.startedAt ?? step.inputAt
 }
@@ -268,7 +268,7 @@ function workedLine(ms: number): string {
 /**
  * The work time that the header shows (see `shownWorkMs`). The high mark
  * moves only while the reply runs, so a page that opens on an ended run
- * shows the time of the service.
+ * shows the time of the runner.
  */
 function useRisingMs(ms: number, running: boolean): number {
   const [high, setHigh] = React.useState(0)
@@ -292,7 +292,7 @@ const replyMarks = new Map<string, { mounts: number; watched: boolean }>()
  * The first step of the reply and when it opened, for `replyMarks`. Not the
  * turn id: the page of a follow-up gives the turns of an earlier run ids of
  * their own, and each run of a thread counts its steps from 1. Null for a
- * step from before the service named its open time: such a run is not live.
+ * step from before the runner named its open time: such a run is not live.
  */
 function replyKey(turns: readonly ReplyTurn[]): string | null {
   const step = turns[0]?.turn.steps[0]
@@ -341,7 +341,7 @@ export function replyEnded(
   return !live && !active && replyOf(turns, thinking).reply !== null
 }
 
-/** When the reply started on the service clock: its first step, or the thought. */
+/** When the reply started on the runner clock: its first step, or the thought. */
 function startOf(
   turns: readonly ReplyTurn[],
   thinkingSince: number | null,
@@ -378,7 +378,7 @@ export function AgentMessage({
   failure: TurnFailure | null
   /** The model works on its next turn, after the last one here. */
   thinking: boolean
-  /** When the model began to work on its next turn, on the service clock. */
+  /** When the model began to work on its next turn, on the runner clock. */
   thinkingSince?: number | null
   /** The run of these turns is live: running, or waiting for an answer. */
   active: boolean
@@ -1325,7 +1325,7 @@ function RetryPart({ call, context }: { call: OutlineCall; context: Context }) {
 
 /**
  * What the run does now: the model thinks, or a call runs. `since` is when
- * the thinking started, on the service clock.
+ * the thinking started, on the runner clock.
  */
 type LiveActivity =
   | { kind: "thinking"; since: number | null }
@@ -1334,7 +1334,7 @@ type LiveActivity =
 /**
  * What the status line names and which running calls show (spec 4.3), by
  * the rules of `pickSlot`. The states come from the times of the steps on
- * the service clock, so a reload does not start them again. A run that is
+ * the runner clock, so a reload does not start them again. A run that is
  * not live skips them: it draws the final states at once.
  *
  * A running call in an older section shows once it revealed. A call with a

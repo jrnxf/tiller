@@ -171,11 +171,15 @@ export function BoardScreen() {
     new Set(snapshot.threads.map((thread) => thread.place)).size > 1
 
   const repos = React.useMemo(() => {
-    const names = new Map<string, { name: string; repository?: string }>()
+    const names = new Map<
+      string,
+      { name: string; machine: string; repository?: string }
+    >()
     for (const thread of snapshot.threads) {
       const name = repoOf(thread)
       names.set(name, {
         name,
+        machine: thread.source,
         ...(thread.summary.place.repository === undefined
           ? {}
           : { repository: thread.summary.place.repository }),
@@ -220,7 +224,11 @@ export function BoardScreen() {
               <DropdownMenuSeparator />
               {repos.map((item) => (
                 <DropdownMenuRadioItem key={item.name} value={item.name}>
-                  <RepoMark label={item.name} repository={item.repository} />
+                  <RepoMark
+                    label={item.name}
+                    repository={item.repository}
+                    machine={item.machine}
+                  />
                   <span className="truncate">{item.name}</span>
                 </DropdownMenuRadioItem>
               ))}
@@ -436,7 +444,11 @@ function CardTop({
   const label = repoOf(thread)
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-      <RepoMark label={label} repository={thread.summary.place.repository} />
+      <RepoMark
+        label={label}
+        repository={thread.summary.place.repository}
+        machine={thread.source}
+      />
       <span className="min-w-0 truncate">{label}</span>
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
         {children}

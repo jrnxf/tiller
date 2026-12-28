@@ -13,14 +13,16 @@ import * as React from "react"
 
 import { automationReads, type AutomationReads } from "./automation-versions"
 import { ApiRequestError, createClient, type ApiClient } from "./client"
-import { outbox } from "./outbox"
+import { HOME, useOtherMachines } from "./other-machines"
+import { outboxAt } from "./outbox"
 import { useOwnMachine } from "./own-machine"
-import { makeProtocolClient, type ProtocolClient } from "./protocol-client"
-import { protocolClient } from "./protocol-source"
-import { appThreadList, sendTo, windowFetch } from "./thread-sources"
+import { machineClient } from "./protocol-source"
+import { appThreadList, windowFetch } from "./thread-sources"
 import { useThreadListValue } from "@/app/thread-list"
 
 import type { SourceState } from "@jrnxf/tiller/chat/client"
+
+import type { ProtocolClient } from "./protocol-client"
 
 export const AUTOMATIONS_PATH = "/v1/automations"
 
@@ -34,10 +36,6 @@ const READ_LIMIT_MS = 10_000
 const WRITE_LIMIT_MS = 30_000
 
 type Source = Pick<SourceState, "config" | "info">
-
-/** The sources that are a runner. The first one is the runner of the page. */
-const runnersOf = <T extends Pick<Source, "config">>(sources: readonly T[]) =>
-  sources.filter(({ config }) => config.kind === "runner")
 
 const notConnected = () =>
   new ApiRequestError(
@@ -74,7 +72,7 @@ export function createAutomationMachines({
   const reads = new Map<string, AutomationReads>()
   /** The machine of each automation that an answer named. */
   const homes = new Map<string, string>()
-  const all = () => runnersOf(sources())
+  const all = () => sources()
 
   const readsOf = (base: string): AutomationReads => {
     const held = reads.get(base) ?? automationReads()
@@ -82,21 +80,27 @@ export function createAutomationMachines({
     return held
   }
 
-  const clientOf = (base: string): ApiClient => {
+  const clientOf = ({ key, baseUrl: base }: Source["config"]): ApiClient => {
     const held = clients.get(base)
     if (held !== undefined) return held
-    const client = createClient((path, init) => {
-      const headers = new Headers(init.headers)
-      headers.set(PROTOCOL_VERSION_HEADER, String(PROTOCOL_VERSION))
-      const isRead = init.method === "GET"
-      const limit = AbortSignal.timeout(isRead ? READ_LIMIT_MS : WRITE_LIMIT_MS)
-      const answer = fetch(`${base}${path}`, {
-        ...init,
-        headers,
-        signal: init.signal ? AbortSignal.any([init.signal, limit]) : limit,
-      })
-      return isRead ? readsOf(base).follow(path, answer) : answer
-    })
+    const client = createClient(
+      (path, init) => {
+        const headers = new Headers(init.headers)
+        headers.set(PROTOCOL_VERSION_HEADER, String(PROTOCOL_VERSION))
+        const isRead = init.method === "GET"
+        const limit = AbortSignal.timeout(
+          isRead ? READ_LIMIT_MS : WRITE_LIMIT_MS,
+        )
+        const answer = fetch(`${base}${path}`, {
+          ...init,
+          headers,
+          signal: init.signal ? AbortSignal.any([init.signal, limit]) : limit,
+        })
+        return isRead ? readsOf(base).follow(path, answer) : answer
+        // The fetch of another machine ends the pairing with that machine.
+      },
+      key === HOME ? undefined : () => undefined,
+    )
     clients.set(base, client)
     return client
   }
@@ -109,17 +113,19 @@ export function createAutomationMachines({
   const at = (key: string): ApiClient => {
     const source = all().find(({ config }) => config.key === key)
     if (source === undefined) throw notConnected()
-    return clientOf(source.config.baseUrl)
+    return clientOf(source.config)
   }
 
   /** The machine of a runner. Its id is not known until it answered once. */
   const ofRunner = async (runner: string): Promise<string> => {
-    const found = all().find(({ info }) => info?.id === runner)
+    const found = all().find(
+      ({ config, info }) => (config.runner ?? info?.id) === runner,
+    )
     if (found !== undefined) return found.config.key
     const limit = AbortSignal.timeout(READ_LIMIT_MS)
     return firstOf(
       all()
-        .filter(({ info }) => info === null)
+        .filter(({ config, info }) => info === null && !config.runner)
         .map(async ({ config }) => {
           const { id } = await readInfo(fetch, config.baseUrl, limit)
           if (id !== runner) throw notConnected()
@@ -148,7 +154,7 @@ export function createAutomationMachines({
     return firstOf(
       machines.map(async ({ config }) => {
         const held = automationSchema.parse(
-          await clientOf(config.baseUrl).get(automationPath(id), signal),
+          await clientOf(config).get(automationPath(id), signal),
         )
         learn(config.key, [held])
         return config.key
@@ -189,12 +195,7 @@ export async function sentenceReader(
 ): Promise<ProtocolClient | null> {
   const key = await automationMachines.ofRunner(runner).catch(() => null)
   if (key === null) return null
-  const [own, ...others] = runnersOf(appThreadList().snapshot().sources)
-  if (key === own?.config.key) return protocolClient()
-  const source = others.find(({ config }) => config.key === key)
-  return source === undefined
-    ? null
-    : makeProtocolClient(sendTo(source.config.baseUrl))
+  return machineClient(key)
 }
 
 /** A machine that keeps automations, for a screen. */
@@ -217,17 +218,18 @@ export type AutomationMachine = {
 
 /** The machines, with the one of the page first. The value is stable. */
 export function useAutomationMachines(): readonly AutomationMachine[] {
-  const { label } = useOwnMachine()
+  const { label } = useOwnMachine(HOME)
+  const others = useOtherMachines()
   const facts = useThreadListValue(({ sources }) =>
     JSON.stringify(
-      runnersOf(sources).map(({ config, info, connection }, index) => ({
+      sources.map(({ config, info, connection }, index) => ({
         key: config.key,
-        runner: info?.id ?? null,
+        runner: config.runner ?? info?.id ?? null,
         name: info?.name ?? null,
         own: index === 0,
         open: connection === "open",
         lost: connection === "retrying" || connection === "refused",
-        keeps: index === 0 && outbox !== null,
+        keeps: outboxAt(config.key) !== null,
       })),
     ),
   )
@@ -239,8 +241,12 @@ export function useAutomationMachines(): readonly AutomationMachine[] {
         })[]
       ).map((machine) => ({
         ...machine,
-        name: machine.own ? label : (machine.name ?? "Another machine"),
+        name: machine.own
+          ? label
+          : (others.find(({ key }) => key === machine.key)?.name ??
+            machine.name ??
+            "Another machine"),
       })),
-    [facts, label],
+    [facts, label, others],
   )
 }

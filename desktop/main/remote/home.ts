@@ -14,6 +14,7 @@ import {
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
   pushKeysSchema,
+  sourceInfoSchema,
   type DoorMachinePut,
   type HomePatch,
 } from "@jrnxf/tiller/chat/protocol"
@@ -74,6 +75,25 @@ function askRunner(
     call.on("error", reject)
     call.end(body === undefined ? undefined : JSON.stringify(body))
   })
+}
+
+/** The last id that each runner of this Mac gave, by its socket. */
+const idsHere = new Map<string, string>()
+
+/**
+ * The id of the runner of this Mac. A runner that is off gives the last one,
+ * or null when the app never heard one.
+ */
+export async function runnerIdHere(socket: string): Promise<string | null> {
+  try {
+    const { id } = sourceInfoSchema.parse(
+      await askRunner(socket, "GET", "/v1/info"),
+    )
+    idsHere.set(socket, id)
+  } catch {
+    // It does not run now.
+  }
+  return idsHere.get(socket) ?? null
 }
 
 const hostLineSchema = z.union([

@@ -1,7 +1,7 @@
 // The draft of an automation from a sentence (automations spec 5.13). The
 // provider sign-in is on the runner, so a runner reads the sentence. The
-// desktop app asks its runner, and the phone asks through the hub. Both get
-// the same answer. A draft saves nothing: `POST /v1/automations` does.
+// app asks it on its socket, and the phone at its door. Both get the same
+// answer. A draft saves nothing: `POST /v1/automations` does.
 import { z } from "zod"
 
 import { automationTriggerSchema } from "./automation"
@@ -29,7 +29,7 @@ export const NO_SUCH_EVENT_LINE =
 export const NO_EVENT_REPOSITORY_LINE =
   "No repository was read. Write it as owner/name."
 
-/** The body of `POST /v1/automations/draft`, on the runner and on the hub. */
+/** The body of `POST /v1/automations/draft`. */
 export const automationDraftRequestSchema = z.strictObject({
   text: z
     .string()
@@ -42,7 +42,7 @@ export const automationDraftRequestSchema = z.strictObject({
   timeZone: z.string().min(1).max(100),
   /** The provider that reads the text. */
   provider: z.string().min(1).max(200),
-  /** The runner that reads the text. The hub needs it. */
+  /** The runner that reads the text. */
   runner: z.string().min(1).max(200).optional(),
 })
 export type AutomationDraftRequest = z.infer<
@@ -112,12 +112,12 @@ export type AutomationDraft = z.infer<typeof automationDraftSchema>
 
 /**
  * The answer. `none`: no draft came, and the form opens with its fields.
- * - `away`: the runner has no line to the hub, or is too old to read.
+ * - `away`: the runner does not answer, or is too old to read.
  * - `no_reader`: the provider reads no sentence, as an ACP agent or a Codex
  *   CLI that is too old.
  * - `timed_out` and `failed`: the read ended with no answer. `failed` is also
  *   the answer to an event that starts no automation. It has no reason of its
- *   own: an older hub or app refuses a reason that it does not know, and the
+ *   own: an older app refuses a reason that it does not know, and the
  *   owner would lose the message.
  * - `replaced`: a newer sentence took the place of this one.
  */

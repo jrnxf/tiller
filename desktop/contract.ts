@@ -52,52 +52,6 @@ export type RunnerUpdateState =
   | { state: "waiting-for-turns" }
   | { state: "updating" }
 
-/** The hub state of the runner of this Mac, as its socket answers. */
-export type HubRunnerState =
-  | { state: "none" }
-  | { state: "paired"; url: string; line: boolean }
-  | { state: "refused"; url: string; code: string }
-  /** The socket does not answer, or gives no hub state. */
-  | { state: "unreachable" }
-
-/**
- * The hub of this Mac. `device` is `refused` once the hub answers 401 to
- * the credential: the owner removed this Mac, or the credential expired.
- */
-export type HubState =
-  | { state: "none"; runner: HubRunnerState }
-  | {
-      state: "paired"
-      url: string
-      hub: { id: string; name: string }
-      device: "paired" | "refused"
-      runner: HubRunnerState
-    }
-
-/**
- * The answer of `pairHub`. With `ok`, this Mac holds the pairing, and
- * `runner` says what failed when its runner did not pair.
- */
-export type HubPairResult =
-  | { ok: true; hub: HubState; runner?: { code: string; message: string } }
-  | { ok: false; code: string; message: string }
-
-/**
- * The answer of `readHub`: the name of the hub, so the window asks "Pair
- * with <name>?" before it uses up the code.
- */
-export type HubReadResult =
-  | { ok: true; hub: { id: string; name: string } }
-  | { ok: false; code: string; message: string }
-
-/**
- * The answer of `leaveHub`. This Mac holds no pairing after it. With
- * `hubRemoved` false, the hub may keep the credential: it could not be
- * reached, or it refused the removal. The owner removes the device on the
- * hub then.
- */
-export type HubLeaveResult = HubState & { hubRemoved: boolean }
-
 /** Where the app shows: the Dock (the default), the menu bar, or both. */
 export const SHOW_IN = ["dock", "menu-bar", "both"] as const
 
@@ -166,6 +120,12 @@ export type RemoteFaultKind =
   | "missing"
   | "start"
   | "stop"
+  /** Another runner serves the host than the one that the app knows. */
+  | "replaced"
+  /** The runner is the one of another card, or the one of this Mac. */
+  | "duplicate"
+  /** The runner is too old or too new for this app. */
+  | "version"
   | "other"
 
 export type RemoteFault = {
@@ -188,7 +148,10 @@ export type RemoteMachine = {
   cpu: string
   /** The version of the runner on the host. */
   version: string
+  /** The id of the runner there. A failed connect keeps the last one. */
   runnerId: string | null
+  /** The name that the runner gives itself, or null before the first read. */
+  name: string | null
   /** `removed`: the runner binaries left the host, and the card stays. */
   state: "up" | "down" | "removed"
   /** `other`: a runner that the app did not start serves the host. */
@@ -229,6 +192,26 @@ export type RemoteMachine = {
   fault: RemoteFault | null
   /** When the app last connected, in ms since the epoch. */
   checkedAt: number
+}
+
+/**
+ * The connection of the app to the runner of an added machine (no-server
+ * issue 22). The window reads that runner at `app://app/remote/<runnerId>`.
+ * It gets no socket path and no detail of ssh.
+ */
+export type RemoteLink = {
+  /** The id of the card (`RemoteMachine`). */
+  id: string
+  /** Null: the app does not know the runner there yet, so it reads nothing. */
+  runnerId: string | null
+  /**
+   * `connecting`: the first try, or a new try after a connection that worked.
+   * `up`: the runner answers. `away`: no answer, and the app tries again.
+   * `stopped`: the app does not try again before a Reconnect, a Reinstall or
+   * a wake of this Mac, and `fault` says why.
+   */
+  state: "connecting" | "up" | "away" | "stopped"
+  fault: RemoteFault | null
 }
 
 export type RemoteProbe = {
@@ -339,20 +322,6 @@ export type ShellApi = {
   /** Sets "Show the app in": the Dock, the menu bar item, or both. */
   setShowIn(where: ShowIn): Promise<void>
 
-  // Sign-in issue 10. Sign-in issue 11 draws the screens. No answer holds
-  // the credential of the hub: the main process keeps it (sign-in 5.7).
-  /** The hub of this Mac, and the hub state of its runner. */
-  getHub(): Promise<HubState>
-  /** Reads the name of a hub from its https URL. No credential goes. */
-  readHub(url: string): Promise<HubReadResult>
-  /**
-   * Pairs this Mac with a hub: the https URL of the hub, or its pairing
-   * link, and the code. Then pairs the runner of this Mac with it too.
-   */
-  pairHub(url: string, code: string): Promise<HubPairResult>
-  /** Removes the hub from this Mac and from its runner. */
-  leaveHub(): Promise<HubLeaveResult>
-
   // Issue 14. The app menu items "Restart to update" and "Check for
   // updates" come with issue 11.
   getUpdate(): Promise<UpdateState>
@@ -397,6 +366,11 @@ export type ShellApi = {
     id: string,
     what: "mac" | "runner",
   ): Promise<RemoteRemoveResult>
+  // No-server issue 22: the runner of an added machine.
+  /** The connection of each added machine. */
+  remoteLinks(): Promise<RemoteLink[]>
+  /** The whole list, after each change of one. */
+  onRemoteLinks(callback: (links: RemoteLink[]) => void): Unsubscribe
 }
 
 /**
@@ -435,10 +409,10 @@ export const SHELL_GLOBAL = "tillerShell"
 export const APP_ORIGIN = "app://app"
 
 /**
- * The path of the app origin under which the main process serves the hub
- * (sign-in spec 5.7). The window reads the hub at `app://app/hub`.
+ * The path of the app origin under which the main process serves the runners
+ * of the added machines, each at `/remote/<runner id>` (no-server issue 22).
  */
-export const HUB_BRIDGE_PATH = "/hub"
+export const REMOTE_BRIDGE_PATH = "/remote"
 
 /**
  * The `sandbox` attribute of each frame of agent HTML (spec section 5.3, and

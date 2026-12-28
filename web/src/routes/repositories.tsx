@@ -1,21 +1,17 @@
-// The repositories of the thread list and the host.
+// The repositories of the thread list and of the runner.
 import {
   CLAUDE_PROVIDER,
   modeName,
-  placeDefault,
   repositoryMode,
   TRUST_RUNNER_DOWN,
   trustFolder,
   type AppSettings,
-  type RunsOn,
 } from "@jrnxf/tiller/chat/client"
 import { useQueryClient } from "@tanstack/react-query"
 import { PlusIcon } from "lucide-react"
 import * as React from "react"
 
 import {
-  HOST_SPEAKS,
-  RUNS_ON_LABELS,
   appChooseFolder,
   useAppSettings,
   type ChooseFolder,
@@ -32,8 +28,6 @@ import { useRepositoryRows } from "@/app/repository-rows"
 import { GitCommandsGroup } from "@/components/git-commands-setting"
 import { PageHeader } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
-import { RepositoryMarksSetting } from "@/components/repository-marks-setting"
-import { SettingsGroup } from "@/components/settings-row"
 import { useSettings } from "@/components/settings/use-settings"
 import { TrustDialog } from "@/components/trust-dialog"
 import { Button } from "@/components/ui/button"
@@ -41,7 +35,6 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
 import { OpenGroupContext, WorkspaceColumn } from "@/components/workspace/parts"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { readsHost } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 /**
@@ -106,17 +99,9 @@ function RowName({ row }: { row: RepositoryRow }) {
   )
 }
 
-function Row({
-  row,
-  runsOn,
-  mode,
-}: {
-  row: RepositoryRow
-  runsOn: RunsOn
-  mode: string
-}) {
+function Row({ row, mode }: { row: RepositoryRow; mode: string }) {
   const open = React.useContext(OpenGroupContext)
-  const machine = useOwnMachine()
+  const machine = useOwnMachine(row.machine)
   return (
     <li
       data-slot="repository-row"
@@ -126,10 +111,14 @@ function Row({
         "group/row relative h-9.5 rounded-md px-2 hover:bg-muted/60",
       )}
     >
-      <RepoMark label={row.label} repository={row.repository ?? undefined} />
+      <RepoMark
+        label={row.label}
+        repository={row.repository ?? undefined}
+        machine={row.machine}
+      />
       <RowName row={row} />
       <span className="truncate text-xs text-muted-foreground">
-        {runsOn === "mac" ? machine.label : RUNS_ON_LABELS[runsOn]}
+        {machine.label}
       </span>
       <span data-slot="repository-mode" className={wideCell}>
         {mode}
@@ -360,29 +349,10 @@ export function RepositoriesScreen() {
             <Head />
             <ul className="flex flex-col">
               {rows.map((row) => (
-                <Row
-                  key={row.key}
-                  row={row}
-                  runsOn={placeDefault(
-                    settings,
-                    row.repository ?? undefined,
-                    HOST_SPEAKS,
-                  )}
-                  mode={modeOf(settings, row)}
-                />
+                <Row key={row.key} row={row} mode={modeOf(settings, row)} />
               ))}
             </ul>
           </>
-        )}
-        {/* The marks of the host (settings dialog spec 4). */}
-        {readsHost && (
-          <SettingsGroup
-            label="Marks"
-            data-slot="repositories"
-            className="mt-6"
-          >
-            <RepositoryMarksSetting />
-          </SettingsGroup>
         )}
         {/* The approvals live on the runner of this Mac (runner spec 5.11). */}
         {readsMacRunner && <GitCommandsGroup className="mt-6" />}

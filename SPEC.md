@@ -1,6 +1,6 @@
 # Spec: tiller platform - V1
 
-Removed with the agents in code (decision [0022](docs/decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)). This is the spec of the first version, kept as a record. The service, the queue, the time rules and the push channel stay. The specs in [docs/specs/](docs/specs/) hold what the app does now.
+Removed with the agents in code (decision [0022](docs/decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)). This is the spec of the first version, kept as a record. The server that it describes is gone too. The design of today is in [docs/specs/no-server/spec.md](docs/specs/no-server/spec.md), the other specs in [docs/specs/](docs/specs/) and the [decisions](docs/decisions/).
 
 Status: approved for now by the owner on 2026-11-27. Changes can still come from the owner's read of the summary.
 Date: 2026-11-27
@@ -35,7 +35,7 @@ V1 is a success when both of these are true:
 
 The order was fixed as listed. On 2026-11-30 the owner moved M4 before M2 and M3 (decision D8 of the M4 spec). Each later milestone gets its own delta spec. The delta spec of M4 is `docs/specs/m4-coding-agent.md`. The delta spec of M2 is `docs/specs/m2-event-watcher.md`. The delta spec of the interactive session, which builds on M4, is `docs/specs/interactive-session.md`.
 
-V1 builds every platform capability, also those that the digest does not use (webhook trigger, approvals, steer). Fixture agents in the test suite prove them. See section 13.
+V1 builds every platform capability, also those that the digest does not use (webhook trigger, approvals, steer). Fixture agents in the test suite prove them.
 
 ## 3. Decisions that this spec builds on
 
@@ -492,122 +492,7 @@ Look:
 
 See assumptions A1 to A3.
 
-## 9. Tech stack
-
-| Part | Choice | Version | Source of the choice |
-|---|---|---|---|
-| Runtime | Bun | 1.4.5 or later | Decision. Test T1 |
-| Language | TypeScript, strict | 6.0 | Prototype |
-| Agent loop | `@anthropic-ai/claude-agent-sdk` | 0.3.332, pinned exactly | Decision. All tests used this version |
-| Database | PostgreSQL | 17 | Decision. Tests used 17 |
-| Job queue and cron | graphile-worker | 0.18.0 | Decision. Test T12 |
-| Push | `web-push` | 4.0.0 | Decision. The release is from 2026-11-06 (the npm registry, read 2026-11-27) |
-| Database client | `pg` | 8 | graphile-worker and the SDK reference session store both use `pg`. One client serves all three |
-| Query builder | `drizzle-orm` | 0.45.4, pinned exactly | Typed queries on the same `pg` pool (`db.orm`). The SQL migrations still own the tables, and `platform/db/schema.ts` only describes them. The release is from 2026-10-08 (the npm registry, read 2026-12-05) |
-| HTTP and SSE | `Bun.serve` | built in | Adds no dependency. No measurement compares it with a framework |
-| Address check | `ipaddr.js` | 2.5.0, pinned exactly | Parses IPv4 and IPv6 and matches ranges for the address guard of `fetch` and `rss.fetch`. The release is from 2026-08-04 (the npm registry, read 2026-11-28) |
-| Validation | Zod | 4 | The SDK `tool()` function takes Zod schemas |
-| UI | React | 19 | Decision. Prototype |
-| UI data and routes | TanStack Query, TanStack Router | current major | Decision names TanStack. Assumption A6 |
-| UI build | Vite | 8 | Prototype |
-| Components | shadcn/ui on `@base-ui/react`, as registry items | Base UI 1.9, shadcn CLI 4.23 | Prototype |
-| Styles | Tailwind CSS | 4 | Prototype |
-| Icons, fonts, code colour | lucide-react, Geist, Shiki | as in the prototype | Prototype |
-| Unit and integration tests | `bun test` | built in | Adds no dependency |
-| Browser tests | Playwright | current | Assumption A8 |
-| Lint and format | ESLint 10, Prettier 3 with the Tailwind plugin | as in the prototype | Prototype |
-
-A migration tool is not chosen. The plan phase proposes one. No measurement exists for this choice.
-
-## 10. Commands
-
-The repository has no code yet. These are the commands that the build must provide.
-
-```
-bun install              Install dependencies
-bun run dev              Service with reload, and the Vite dev server
-bun run build            Typecheck, then build the UI
-bun run start            Run the service from the build
-bun run db:migrate       Apply database migrations
-bun run typecheck        tsc --noEmit
-bun run lint             oxlint
-bun run format           oxfmt --write
-bun test                 Unit and integration tests
-bun run test:e2e         Playwright tests on a real runner with a scripted agent
-bun run test:live        Smoke tests against the real model. Costs tokens
-bun run check            bun run preflight: lint, format check, typecheck,
-                         bun test, pack:check, test:e2e
-```
-
-Since the app became a package, the `tiller` command of a project (`tiller start`, `tiller dev`) replaces `bun run start` and the service part of `bun run dev`. The root `dev` script now runs only the Vite server of the console.
-
-## 11. Project structure
-
-```
-examples/            Example projects of an installer: starter, daily-digest
-platform/            The service
-platform/define/     defineAgent, defineTool, triggers
-platform/runtime/    Runner, session store, event mapping, resume, ledger
-platform/runs/       Run records, lifecycle, event log
-platform/triggers/   Cron, webhook, manual, relay puller
-platform/controls/   Cancel, steer, approvals, retry
-platform/budget/     Usage samples and budget rules
-platform/notify/     Notifications
-platform/http/       Routes and SSE
-platform/db/         Database access and migrations
-platform/github/     GitHub App token and read client
-platform/tools/      Built-in tools: key-value store, fetch, files, shell, GitHub and Cloudflare reads
-platform/cli.ts      The `tiller` command
-shared/              Pure code that the service, the runner and the web app read
-shared/automations/  The rules of automations: due times, limits, modes, event filter
-relay/               Cloudflare Worker that takes webhooks from the internet
-web/                 The UI
-web/src/components/ui/   shadcn components
-web/src/components/thread/  The thread view: turns, cards, composer
-tests/               Integration tests and fixture agents
-e2e/                 Playwright tests
-docs/                Decision records and operator notes
-SPEC.md              This file
-```
-
-Unit tests sit next to their source as `*.test.ts`.
-
-## 12. Code style
-
-The two snippets in section 6 show the style. The rules:
-
-- Prettier decides the format: no semicolons, double quotes, 2 spaces, trailing commas `es5`, width 80.
-- TypeScript is strict, with `verbatimModuleSyntax`, `noUnusedLocals` and `noUnusedParameters`. No `any`. No `@ts-ignore`.
-- Files are kebab-case. Types are PascalCase. Functions and values are camelCase. Agent ids are kebab-case. Tool names are `server.tool`.
-- One concept has one word everywhere: agent, run, step, tool, approval, trigger, pool, budget, store.
-- Input from outside (HTTP bodies, webhook bodies, tool input, environment) passes a Zod schema before use.
-- Only `platform/runtime/` imports the Agent SDK.
-- SQL is in `platform/db/`. Other modules call typed functions.
-- UI primitives come from Base UI through shadcn components. No Radix.
-- A comment says why, not what.
-
-## 13. Testing strategy
-
-Levels:
-
-| Level | Tool | What it covers |
-|---|---|---|
-| Unit | `bun test` | Pure logic: slot matching with time zones and DST, budget rules, event mapping from recorded SDK messages |
-| Integration | `bun test` with a real Postgres 17 | Run lifecycle, queue and cron with catch-up, session store, approvals, ledger, HTTP routes, SSE replay. A fake runner plays scripted SDK messages |
-| Browser | Playwright on a real runner at its door, with a scripted agent. The flows that only the hub has run against the service | Each screen, the four controls, the pinned bar, the phone approval at 390 px, reload in the middle of a stream |
-| Live | `bun run test:live`, by hand and before a release | The real SDK and model with a small model: start, stream, defer and resume, kill and resume, the tool list of `system:init` |
-
-Rules:
-
-- The fake runner sits behind the runner boundary. It makes every test below the live level free and repeatable.
-- Fixture agents in `tests/` cover what the digest does not use: a webhook agent, an agent with an `ask` tool, an agent with a slow tool for steer and cancel, and an agent with a tool that fails.
-- Each success criterion in section 15 has at least one test, or a named manual check.
-- Web Push has two checks. An integration test sends a push to a subscription whose endpoint is a server on the test machine, and reads the request. A manual check on the phone of the owner covers the real delivery and the tap.
-- A bug fix starts with a test that shows the bug as a user sees it.
-- No coverage number is set. No data supports a specific number for this project.
-- A test that fails some of the time is a defect. It gets a fix, not a retry.
-- Test data uses invented values: `example.com`, documentation IP ranges, invented names.
-- Each test meets the bar in `docs/testing.md`. A browser test needs a critical flow or a rule that only a browser can check.
+Sections 9 to 13 (the stack, the commands, the folders, the code style and the tests) are removed. `package.json`, `AGENTS.md` and [docs/testing.md](docs/testing.md) hold them now.
 
 ## 14. Boundaries
 
@@ -783,7 +668,7 @@ The event watcher adds the risks below. Section 15 of the [event watcher spec](d
 | Silent puller | The puller can stop with no sign: a token that ended, a queue that was removed, or a change of the queue API | The service sends a notification after 15 minutes of refused calls. The Relay card shows the last good pull. Tests cover a refused pull and a refused acknowledge |
 | Delivery page | GitHub shows 202 for every delivery that the relay queues, so its delivery page cannot show that the host missed one | The Relay card counts the outcomes of the last hour. The service logs one line for each delivery with its outcome. The delivery check of `docs/release.md` reads the deliveries |
 | Other apps events | A GitHub App may not get the `check_suite` events of another app, such as the Cloudflare checks | Closed on 2026-11-30: the App got 5 completed check suites of Cloudflare |
-| Long stop | A stop longer than the keep time of the queue loses events. The keep time is 4 days by default and 14 days at most | The relay setup sets 14 days. GitHub redelivers only the past 3 days, so a redelivery cannot bring back a message that the queue deleted at an age of 3 days or more (`docs/host.md`) |
+| Long stop | A stop longer than the keep time of the queue loses events. The keep time is 4 days by default and 14 days at most | The relay setup sets 14 days. GitHub redelivers only the past 3 days, so a redelivery cannot bring back a message that the queue deleted at an age of 3 days or more |
 | Unsigned flood | A flood of unsigned requests costs Worker requests. No data says how often a URL of this kind gets one | The owner can set one rate limiting rule at Cloudflare, outside this repository. No allow list of GitHub addresses: GitHub does not recommend it |
 | Cloudflare token | A Cloudflare token beside untrusted text could change what a deploy runs | Closed on 2026-11-30: a user token with read access read a build and its log, and a change of a trigger got 403 |
 | Commit comment | The GitHub credential can create a commit comment, because the read permission for contents allows it | Accepted. The model gets no built-in tool, the tools send fixed `GET` requests, the token never enters the `claude` child, and the client of the tools refuses any other method. A leaked token can comment for one hour at most |

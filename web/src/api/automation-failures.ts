@@ -1,6 +1,6 @@
 // What a failed run says, and what the owner can do about it (automations
-// spec 5.11). The reason of a run is a code of the service, of the runner or
-// of the turn. No code shows on the screen.
+// spec 5.11). The reason of a run is a code of the runner or of the turn.
+// No code shows on the screen.
 import { cutTurnLine } from "@jrnxf/tiller/chat/client"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
@@ -37,26 +37,12 @@ const FOLDER: Row = [
 
 /** A Map, so a code such as `constructor` finds no inherited key. */
 const FAILURES = new Map<string, Row>([
-  // The service, before it sends the run and while it follows it.
+  // The runner, before it sends the run and while it follows it.
   [
     "mode_too_wide",
     [
       "The permission mode is wider than your default mode.",
       "Pick a narrower mode with Edit.",
-    ],
-  ],
-  [
-    "runner_too_old",
-    [
-      "The machine has an older tiller.",
-      ({ runner }) => `Update tiller on ${runner}. Then start the run again.`,
-    ],
-  ],
-  [
-    "runner_removed",
-    [
-      "The machine of this automation was removed.",
-      "Make the automation again on another machine.",
     ],
   ],
   [
@@ -94,14 +80,6 @@ const FAILURES = new Map<string, Row>([
     [
       "The reminder reached no device.",
       "Turn on push notifications on your phone, or give the reminder a thread.",
-    ],
-  ],
-  [
-    "mailbox_full",
-    [
-      "Too many messages wait for the machine.",
-      ({ runner }) =>
-        `Open tiller on ${runner}, so that it takes the messages that wait.`,
     ],
   ],
   // The runner, when it refuses the run.
