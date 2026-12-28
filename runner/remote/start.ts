@@ -8,9 +8,11 @@
 // Mac has no `setsid` program, so the detach lives here, not in a shell line.
 //
 // The runner writes the run file (`runner.json` in the data folder) once it
-// serves, only when `start` started it (`TILLER_RUNNER_PLAIN=1`). A runner
-// that a service or a terminal started has no run file, so `start` reports
-// it as `managed: "other"`, and `stop` leaves it alone.
+// serves, only when `start` started it (`TILLER_RUNNER_PLAIN=1`), or the
+// service that the runner itself installed for an automation
+// (`systemd/added.ts`). A runner that another service or a terminal started
+// has no run file, so `start` reports it as `managed: "other"`, and `stop`
+// leaves it alone.
 //
 // `stop` sends SIGTERM only to the pid of the run file, and only while that
 // pid has the start time of the file and runs the same binary as `stop`
@@ -35,8 +37,11 @@ import { parseStart, psEnv, sameStart } from "../drivers/claude/process"
 import { defaultDataFolder, SOCKET_FILE } from "../launchd/paths"
 import { readSmallFile } from "../launchd/starts"
 import { systemTool } from "../system/tools"
+import { makeAddedUnit, type AddedUnit } from "../systemd/added"
 import { STOP_WAIT_MS } from "./limits"
 import { openPidfd, type Pidfd } from "./pidfd"
+
+import type { AtReboot } from "../service/added"
 
 /** The run file in the data folder. */
 export const RUN_FILE = "runner.json"
@@ -62,6 +67,8 @@ const runFileSchema = z.object({
   socket: z.string(),
   /** The version of the runner. A runner from source, or an older one, has none. */
   version: z.string().nullable().optional(),
+  /** What a reboot does to its automations. An older runner has none. */
+  atReboot: z.enum(["starts", "stops"]).nullable().optional(),
 })
 
 export type RunFile = z.infer<typeof runFileSchema>
@@ -89,6 +96,12 @@ export type StartLine =
        * missing or is not a version.
        */
       order: -1 | 0 | 1 | null
+      /**
+       * `starts`: the runner is a service, so its automations go on after a
+       * reboot. `stops`: it has an active automation, and nothing starts it
+       * at boot. Null with no active automation, or when `start` cannot tell.
+       */
+      atReboot: AtReboot
     }
   | {
       ok: true
@@ -157,6 +170,8 @@ type Options = {
   execPath: string
   /** The version of this command, or null from source. */
   version?: string | null
+  /** The service that the runner installed for an automation, on Linux. */
+  service?: Pick<AddedUnit, "start"> | null
   startWaitMs?: number
   stopWaitMs?: number
 }
@@ -444,6 +459,7 @@ function upLine(
     build: run?.build ?? null,
     version: run?.version ?? null,
     order: versionOrder(run?.version, own),
+    atReboot: run?.atReboot ?? null,
   }
 }
 
@@ -529,6 +545,21 @@ export async function startRunner(options: Options): Promise<StartLine> {
       error: `A newer runner (${served}) already updated the store on this host, so this app does not start its older runner (${own}). Update the app.`,
     }
   }
+  // With our service on the host, systemd starts the runner. At boot it may
+  // start it at this moment too, and then this start waits for the same one.
+  // When systemd does not start it, the runner starts as a plain process.
+  if (await startService(options.service ?? null)) {
+    const up = await waitUp(folder, until, () => false)
+    if (up !== null)
+      return upLine(up.socket, up.id, up.run, true, false, options.version)
+    return {
+      ok: true,
+      action: "start",
+      status: "down",
+      reason: "timeout",
+      error: `The service of the runner started but did not serve ${socket} in time. The log of the runner says why.`,
+    }
+  }
   let child: ReturnType<typeof Bun.spawn>
   try {
     child = Bun.spawn(options.command, {
@@ -575,6 +606,15 @@ export async function startRunner(options: Options): Promise<StartLine> {
     status: "down",
     reason: "timeout",
     error: `The runner did not serve ${socket} in ${Math.round((options.startWaitMs ?? START_WAIT_MS) / 1000)}s, so it was stopped.`,
+  }
+}
+
+async function startService(service: Options["service"]): Promise<boolean> {
+  try {
+    return (await service?.start()) ?? false
+  } catch {
+    // Such as a config folder that this user cannot write.
+    return false
   }
 }
 
@@ -684,13 +724,26 @@ async function stopHeld(
 export async function runRemote(
   action: "start" | "stop",
   args: readonly string[],
-  options: { command: string[]; folder?: string; version: string | null },
+  options: {
+    command: string[]
+    folder?: string
+    logs: string
+    version: string | null
+    /** Only a compiled runner has a service of its own. */
+    compiled: boolean
+  },
 ): Promise<number> {
+  const folder = options.folder ?? defaultDataFolder()
+  const service =
+    options.compiled && process.platform === "linux"
+      ? makeAddedUnit({ folder, logs: options.logs, binary: process.execPath })
+      : null
   const line =
     args.length !== 1 || args[0] !== "--json"
       ? { ok: false, action, error: `Usage: tiller-runner ${action} --json` }
       : await (action === "start" ? startRunner : stopRunner)({
-          folder: options.folder ?? defaultDataFolder(),
+          folder,
+          service,
           command: options.command,
           execPath: process.execPath,
           version: options.version,

@@ -428,12 +428,34 @@ stop_runner() {
 }`
 
 /**
+ * Removes the service that a runner installed itself for an automation (no
+ * server spec 5.8). It comes before the stop: a service that stays starts the
+ * runner again at the next boot, with nobody who knows of it. An older version
+ * does not know the command and prints its usage. A service of the owner
+ * stays, and the stop then says so.
+ */
+const REMOVE_SERVICE = `remove_service() {
+  for bin in "$ROOT"/versions/*/tiller-runner; do
+    [ -x "$bin" ] || continue
+    line=$("$bin" service remove --added --json 2>/dev/null </dev/null)
+    case "$line" in
+      *'"ok":true'*) return 0 ;;
+      *'"error":"Usage:'*) ;;
+      *) printf 'fail stop %s\\n' "\${line:-The remove of the service by $bin printed nothing.}"; exit 3 ;;
+    esac
+  done
+  return 0
+}`
+
+/**
  * Stops the runner, then removes the runner binaries. The data folder, with
  * the store, stays. `removed` comes only after a checked stop.
  */
 export const REMOVE_SCRIPT = `set -u
 [ -n "\${HOME:-}" ] || { printf 'fail other HOME is not set.\\n'; exit 3; }
 ${STOP_LOOP}
+${REMOVE_SERVICE}
+remove_service
 stop_runner
 rm -rf "$ROOT"
 printf 'removed\\n'
@@ -443,6 +465,8 @@ printf 'removed\\n'
 export const STOP_SCRIPT = `set -u
 [ -n "\${HOME:-}" ] || { printf 'fail other HOME is not set.\\n'; exit 3; }
 ${STOP_LOOP}
+${REMOVE_SERVICE}
+remove_service
 stop_runner
 exit 0
 `
@@ -467,6 +491,8 @@ export const startLineSchema = z.discriminatedUnion("status", [
       .union([z.literal(-1), z.literal(0), z.literal(1)])
       .nullable()
       .default(null),
+    // What a reboot does to the automations. An older runner does not say.
+    atReboot: z.enum(["starts", "stops"]).nullable().default(null),
   }),
   z.object({
     ok: z.literal(true),

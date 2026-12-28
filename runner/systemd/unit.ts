@@ -139,7 +139,7 @@ export function execWord(path: string): string {
 }
 
 /** The folders that the `Environment=` lines of a unit text pin. */
-function pinned(text: string | null) {
+export function pinned(text: string | null) {
   const value = (name: string) => {
     const line = new RegExp(`^Environment="TILLER_RUNNER_${name}=(.*)"$`, "m")
     return line.exec(text ?? "")?.[1]?.replaceAll("%%", "%")
@@ -157,10 +157,19 @@ function pinned(text: string | null) {
  *   stops a loop of failed starts exits 0 and stays down (runner issue 27).
  * - `KillMode=mixed`: a stop sends `SIGTERM` to the runner only, so it
  *   suspends its turns and the next start resumes them (spec 5.5).
+ * `mark` is one more variable, with a value that needs no check: the unit
+ * that the runner writes by itself has one (`added.ts`).
  */
-export function makeUnit(program: string, data: string, logs: string): string {
+export function makeUnit(
+  program: string,
+  data: string,
+  logs: string,
+  mark?: string,
+): string {
   return [
-    "# Written by `tiller-runner service install` (runner spec 5.18).",
+    mark === undefined
+      ? "# Written by `tiller-runner service install` (runner spec 5.18)."
+      : "# Written by tiller for an automation on this machine (runner spec 5.20).",
     "[Unit]",
     "Description=tiller runner",
     "",
@@ -168,6 +177,7 @@ export function makeUnit(program: string, data: string, logs: string): string {
     `ExecStart=${execWord(program)}`,
     `Environment=${quoted(`TILLER_RUNNER_DATA=${unitSafe(data)}`)}`,
     `Environment=${quoted(`TILLER_RUNNER_LOGS=${unitSafe(logs, "TILLER_RUNNER_LOGS")}`)}`,
+    ...(mark === undefined ? [] : [`Environment=${quoted(mark)}`]),
     "Restart=on-failure",
     `RestartSec=${THROTTLE_S}`,
     "KillMode=mixed",
@@ -188,7 +198,7 @@ export function unitFolder(home: string, env: Env): string {
 }
 
 /** Writes a temporary file in the same folder, then renames it over the path. */
-async function replace(
+export async function replace(
   path: string,
   write: (temp: string) => Promise<void>,
   mode: number,

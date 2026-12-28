@@ -21,6 +21,7 @@ const machine = (change: Partial<RemoteMachine>): RemoteMachine => ({
   agents: [],
   stopsAtLogout: false,
   logoutScope: null,
+  atReboot: null,
   fault: null,
   checkedAt: 0,
   ...change,
@@ -50,4 +51,18 @@ test("a runner of another version says to remove it and add the machine again, a
       "A runner that this app did not start serves dev@build-box. The app keeps it as it is.",
     ],
   )
+})
+
+// Bug: my server restarted, my nightly automation never ran again, and the app
+// never said that it would not.
+test("a host with automations says what a reboot does to them", () => {
+  expect(machineNotices(machine({ atReboot: "stops" }))).toEqual([
+    "The automations on dev@build-box stop at a reboot, until this app connects again.",
+  ])
+  // A service outlives a logout, so the logout notice would be false.
+  expect(
+    machineNotices(machine({ atReboot: "starts", stopsAtLogout: true })),
+  ).toEqual([
+    "dev@build-box has automations, so tiller runs there as a service now. It starts again after a reboot.",
+  ])
 })

@@ -637,8 +637,8 @@ export function RemoteMachineCard({ machine }: { machine: RemoteMachine }) {
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm === "runner"
-                ? "The app stops the runner and deletes its files from the host. The threads on the host stay. The card stays, so you can install the runner again."
-                : "The app stops the runner on the host if it can reach it, then forgets the machine. The runner files and the threads stay on the host. If the host answers and its runner does not stop, the app keeps the machine and leaves the host as it is."}
+                ? "The app stops the runner, removes its service and deletes its files from the host. The threads on the host stay. The card stays, so you can install the runner again."
+                : "The app stops the runner on the host and removes its service if it can reach it, then forgets the machine. The runner files and the threads stay on the host. If the host answers and its runner does not stop, the app keeps the machine and leaves the host as it is."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

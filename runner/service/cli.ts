@@ -2,7 +2,8 @@
 // The owner installs the runner as a user service with it on a machine with
 // no Mac app of its own, with no sudo: a launch agent on macOS, a systemd
 // user unit on Linux. The Mac app does not use it for a machine that it adds
-// over SSH. With `--json`, it prints exactly one JSON line, for a script.
+// over SSH: there the runner installs its service itself, at its first
+// automation, and `remove --added` removes only that one. With `--json`, it prints exactly one JSON line, for a script.
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 
@@ -16,6 +17,8 @@ import {
 import { LABEL } from "../launchd/plist"
 import { makeUserUnit } from "../systemd/unit"
 
+import type { AddedUnit } from "../systemd/added"
+
 const ACTIONS = ["install", "remove", "status"] as const
 type Action = (typeof ACTIONS)[number]
 
@@ -23,6 +26,8 @@ export type ServiceDeps = {
   /** The compiled runner binary that runs the command, or null from source. */
   bundled: string | null
   platform?: NodeJS.Platform
+  /** The service that the runner installed itself, on Linux. */
+  added: () => Pick<AddedUnit, "remove">
   print?: (line: string) => void
 }
 
@@ -34,7 +39,8 @@ type State = {
   linger: boolean | null
 }
 
-const USAGE = "Usage: tiller-runner service install|remove|status [--json]"
+const USAGE =
+  "Usage: tiller-runner service install|remove|status [--added] [--json]"
 
 function isAction(value: string | undefined): value is Action {
   return ACTIONS.some((action) => action === value)
@@ -95,8 +101,11 @@ export async function runService(
   const print = deps.print ?? ((line: string) => console.log(line))
   const platform = deps.platform ?? process.platform
   const json = args.includes("--json")
-  const [action, ...rest] = args.filter((arg) => arg !== "--json")
-  if (!isAction(action) || rest.length > 0) {
+  const added = args.includes("--added")
+  const [action, ...rest] = args.filter(
+    (arg) => arg !== "--json" && arg !== "--added",
+  )
+  if (!isAction(action) || rest.length > 0 || (added && action !== "remove")) {
     print(json ? JSON.stringify({ ok: false, error: USAGE }) : USAGE)
     return 2
   }
@@ -105,6 +114,21 @@ export async function runService(
       json ? JSON.stringify({ ok: false, action, os: platform, error }) : error,
     )
     return 1
+  }
+  if (added) {
+    // The remove script of the app runs it on each host, so a host with no
+    // such service gives ok too.
+    try {
+      if (platform === "linux") await deps.added().remove()
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error))
+    }
+    print(
+      json
+        ? JSON.stringify({ ok: true, action, os: platform })
+        : "No service that the runner installed itself is on this machine now.",
+    )
+    return 0
   }
   const service = serviceOf(platform, deps.bundled)
   if (service === null)

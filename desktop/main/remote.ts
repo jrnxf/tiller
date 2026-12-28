@@ -252,6 +252,7 @@ function machineOf(
     agents: string[]
     stopsAtLogout: boolean
     logoutScope: RemoteMachine["logoutScope"]
+    atReboot: RemoteMachine["atReboot"]
   },
   result: SshResult,
   failed: RemoteFault | null,
@@ -285,6 +286,7 @@ function machineOf(
           : null,
     state: up ? "up" : "down",
     managed,
+    atReboot: up ? start.atReboot : base.atReboot,
     fault:
       failed ??
       (down === null ? null : fault("start", "start", down.error, down.reason)),
@@ -354,6 +356,7 @@ export async function addMachine(
       agents: probed.probe.agents,
       stopsAtLogout: probed.probe.stopsAtLogout,
       logoutScope: known?.logoutScope ?? null,
+      atReboot: known?.atReboot ?? null,
     },
     result,
     failed,
@@ -452,6 +455,7 @@ export async function removeMachine(
     state: "removed",
     runnerId: null,
     managed: null,
+    atReboot: null,
     fault: null,
     checkedAt: (deps.now ?? Date.now)(),
   }

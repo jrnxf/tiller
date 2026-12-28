@@ -365,16 +365,17 @@ function faultTitle(fault: RemoteFault, host: string): string {
   }
 }
 
-/**
- * The notices of a machine: a runner that the app did not start, a runner of
- * another version than the app, a host that ends it at logout.
- */
 /** The user of an ssh host such as `dev@build-box`, or a placeholder. */
 function loginUser(host: string): string {
   const at = host.lastIndexOf("@")
   return at > 0 ? host.slice(0, at) : "<user>"
 }
 
+/**
+ * The notices of a machine: a runner that the app did not start, a runner of
+ * another version than the app, a host that ends it at logout, and what a
+ * reboot of the host does to its automations.
+ */
 export function machineNotices(
   machine: RemoteMachine,
   appVersion = "",
@@ -387,6 +388,18 @@ export function machineNotices(
   } else if (appVersion !== "" && machine.version !== appVersion) {
     notices.push(
       `${machine.host} runs runner ${machine.version}, and this app is ${appVersion}. To run ${appVersion}, remove the runner from the host, then add the machine again.`,
+    )
+  }
+  if (machine.atReboot === "starts") {
+    // A service runs outside each session, so a logout does not end it.
+    notices.push(
+      `${machine.host} has automations, so tiller runs there as a service now. It starts again after a reboot.`,
+    )
+    return notices
+  }
+  if (machine.atReboot === "stops") {
+    notices.push(
+      `The automations on ${machine.host} stop at a reboot, until this app connects again.`,
     )
   }
   if (machine.stopsAtLogout && machine.logoutScope === "no-linger") {
