@@ -14,6 +14,7 @@ import {
   browserSources,
   createThreadList,
   HTTP1_SHARED_TAIL_CAP,
+  keepSavedThreads,
   shellSources,
   type Fetch,
   type SourceConfig,
@@ -29,6 +30,9 @@ import {
 } from "../../../desktop/contract"
 import { atDoor, shell } from "../lib/shell"
 import { requireSignin } from "./client"
+import { doorFetch } from "./door-fetch"
+import { makeProtocolClient } from "./protocol-client"
+import { savedList, savedThreads } from "./saved-threads"
 import { tabFetch } from "./tab-streams"
 
 import type { FakeSource } from "./fake-source"
@@ -62,11 +66,14 @@ export function fakeSource(): Promise<FakeSource> {
  * `base`: the bridge of the runner, the hub of the shell, or the origin of
  * the page for its hub.
  */
-export function sendTo(base: string): (request: Request) => Promise<Response> {
+export function sendTo(
+  base: string,
+  send: Fetch = (input, init) => fetch(input, init),
+): (request: Request) => Promise<Response> {
   return async (request) => {
     const url = new URL(request.url)
     const read = request.method === "GET" || request.method === "HEAD"
-    return fetch(`${base}${url.pathname}${url.search}`, {
+    return send(`${base}${url.pathname}${url.search}`, {
       method: request.method,
       headers: request.headers,
       signal: request.signal,
@@ -86,7 +93,7 @@ function fromDoor(response: Response): Response {
 
 /** A request of the protocol client, sent to the runner of this page. */
 export async function toDoor(request: Request): Promise<Response> {
-  return fromDoor(await sendTo(window.location.origin)(request))
+  return fromDoor(await sendTo(window.location.origin, doorFetch)(request))
 }
 
 /** A request of the protocol client, sent to the runner through the bridge. */
@@ -205,8 +212,18 @@ export function appThreadList(): ThreadList {
     }),
     storage: windowStorage,
     fetch: windowFetch,
+    seed: savedList,
   })
   list = threads
+  if (savedThreads !== null) {
+    const client = makeProtocolClient(toDoor, { keepalive: true })
+    keepSavedThreads({
+      saved: savedThreads,
+      threads,
+      source: "runner",
+      stream: (thread) => client.thread(thread),
+    })
+  }
   void threads.start(new AbortController().signal)
   // The window does not wait for the hub: `getHub` asks the runner too, and
   // a runner that starts can answer late.

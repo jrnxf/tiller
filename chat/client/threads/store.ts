@@ -53,7 +53,7 @@ import {
   type Fetch,
 } from "./wire"
 
-import type { SearchHit } from "../../protocol"
+import type { SearchHit, SourceInfo } from "../../protocol"
 import type { OpenCard } from "../open-card"
 import type { ThreadRow } from "./gaps"
 
@@ -103,7 +103,15 @@ export type ThreadListOptions = {
   storage: StoragePort
   fetch?: Fetch
   now?: () => number
+  /**
+   * The list of a source as this device kept it, or null. The rows show at
+   * once, and the list of the source takes their place.
+   */
+  seed?: (config: SourceConfig) => Promise<ListSeed | null>
 }
+
+/** The info and the rows of a source that the device kept. */
+export type ListSeed = { info: SourceInfo; rows: readonly ThreadRow[] }
 
 export type ThreadList = {
   /** Follows each source until the signal aborts. */
@@ -116,6 +124,11 @@ export type ThreadList = {
    */
   setSources(sources: readonly SourceConfig[]): void
   snapshot(): ThreadListSnapshot
+  /**
+   * When the list stream of a source last gave a byte, in ms, or null. While
+   * the source is `open`, the list was in step then. No listener runs for it.
+   */
+  heardAt(source: string): number | null
   subscribe(listener: () => void): () => void
   /**
    * Follows the archived threads of each protocol source
@@ -266,6 +279,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
 
   const states = new Map<string, SourceState>()
   const lists = new Map<string, Map<string, ThreadRow>>()
+  const heard = new Map<string, number>()
   /** The sources of now, in their order. */
   let configs: readonly SourceConfig[] = options.sources
   /** Adds the state and the rows of a source that is new to the list. */
@@ -737,6 +751,24 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     saveMarks((base) => withSnooze(base, summary.id, null, now()))
   }
 
+  /** Shows the kept list of a source until the source gives its own. */
+  async function showSeed(config: SourceConfig, signal: AbortSignal) {
+    const seed = await options.seed?.(config).catch(() => null)
+    const state = states.get(config.key)
+    if (seed == null || signal.aborted || state === undefined) return
+    if (state.loaded || state.connection === "refused") return
+    lists.set(config.key, pageRows(seed.rows, "exclude"))
+    setState(config.key, {
+      // The source answered this device before, so a source that is down now
+      // went away. It does not start for the first time.
+      answered: true,
+      info: state.info ?? seed.info,
+      loaded: true,
+      saved: true,
+    })
+    changed()
+  }
+
   /** Follows a source of the protocol: its info, its list and its stream. */
   async function follow(config: SourceConfig, signal: AbortSignal) {
     const { key, baseUrl: base } = config
@@ -753,6 +785,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       get: () => listOf(key),
       set: (rows) => lists.set(key, rows),
     })
+    void showSeed(config, signal)
     let delay = FIRST_RETRY_MS
     /** The count of info reads asked for: an older answer is dropped. */
     let infoAsked = 0
@@ -809,13 +842,20 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
           const page = await readThreads(fetch, base, "exclude", signal)
           if (signal.aborted) return
           lists.set(key, pageRows(page, "exclude"))
-          setState(key, { loaded: true })
+          setState(key, { loaded: true, saved: false })
           changed()
         }
         stream.connect()
         // Each frame before `live` catches up on what the app missed.
         let catchUp = true
-        const frames = listFrames(fetch, base, stream.cursor, "exclude", signal)
+        const frames = listFrames(
+          fetch,
+          base,
+          stream.cursor,
+          "exclude",
+          signal,
+          () => heard.set(key, now()),
+        )
         for await (const frame of frames) {
           if (signal.aborted) return
           if (frame.type === "thread") endSnooze(frame.summary, catchUp)
@@ -843,6 +883,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
               setState(key, {
                 connection: "open",
                 loaded: true,
+                saved: false,
                 problem: null,
                 reason: null,
                 downSince: null,
@@ -1048,6 +1089,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     },
 
     snapshot,
+    heardAt: (source) => heard.get(source) ?? null,
 
     subscribe(listener) {
       listeners.add(listener)

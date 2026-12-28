@@ -31,6 +31,7 @@ import {
   protocolThreadsQuery,
 } from "@/api/protocol-source"
 import { queryClient } from "@/api/queries"
+import { savedList, savedThreads } from "@/api/saved-threads"
 import { AutomationsSkeleton } from "@/components/automations/page-frame"
 import { PageHeader, ScreenError } from "@/components/page"
 import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
@@ -175,7 +176,19 @@ const newThreadRoute = createRoute({
 const threadRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/threads/$threadId",
+  // The loader data holds the saved copy of the thread. A visit later reads
+  // the copy of then, not the one of this visit.
+  ...(savedThreads === null ? {} : { gcTime: 0 }),
   loader: async ({ params: { threadId } }) => {
+    // The copy of this device draws at once, with no wait for the machine.
+    const [client, saved] = await Promise.all([
+      savedThreads === null ? null : protocolClient(),
+      savedThreads?.read(threadId) ?? null,
+      savedThreads === null ? null : savedList(),
+    ])
+    if (client !== null && saved !== null) {
+      return { kind: "runner" as const, client, summary: undefined, saved }
+    }
     // The thread sources decide: a thread that the runner or the copy of
     // the hub holds gets the thread view, and any other id is gone (hub copy
     // issue 15). A runner that is down does not fail the route (desktop
@@ -188,7 +201,7 @@ const threadRoute = createRoute({
     // The info names the place in the first frame ("This Mac"). A runner
     // that does not answer leaves it to the thread list.
     await queryClient.ensureQueryData(protocolInfoQuery).catch(() => null)
-    return source
+    return { summary: undefined, ...source, saved: null }
   },
   pendingComponent: function ThreadRoutePending() {
     const { threadId } = threadRoute.useParams()
@@ -212,13 +225,14 @@ const threadRoute = createRoute({
   ),
   component: function ThreadRoute() {
     const { threadId } = threadRoute.useParams()
-    const { client, kind, summary } = threadRoute.useLoaderData()
+    const { client, kind, summary, saved } = threadRoute.useLoaderData()
     return (
       <ProtocolThreadPage
         key={threadId}
         client={client}
         kind={kind}
         found={summary}
+        saved={saved}
         threadId={threadId}
       />
     )
