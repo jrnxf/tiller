@@ -325,13 +325,6 @@ export function startClock({
   // A thread that did not open must not stop the clock.
   void core.ready.then(start, start)
 
-  const listen = <T>(set: Set<T>, listener: T) => {
-    set.add(listener)
-    return () => {
-      set.delete(listener)
-    }
-  }
-
   return {
     api: makeClockApi({
       store,
@@ -371,11 +364,19 @@ export function startClock({
 }
 
 function emit<T>(listeners: ReadonlySet<(value: T) => void>, value: T): void {
-  for (const listener of [...listeners]) {
+  for (const listener of listeners) {
     try {
       listener(value)
     } catch (error) {
       console.error("A listener of the automations failed.", error)
     }
+  }
+}
+
+/** Adds a listener, and returns its stop. */
+function listen<T>(listeners: Set<T>, listener: T): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
   }
 }
