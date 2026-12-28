@@ -203,6 +203,8 @@ export type ListFrame =
   | { type: "reset" }
   /** The info of the source changed (a runner's GitHub sign-in). */
   | { type: "info" }
+  /** An automation or a setting of them changed (no server spec 5.8). */
+  | { type: "automations" }
 
 function listFrameOf(
   event: string,
@@ -226,6 +228,8 @@ function listFrameOf(
       return { type: "reset" }
     case "info":
       return { type: "info" }
+    case "automations":
+      return { type: "automations" }
     default:
       // A frame of a newer protocol: the app keeps reading (rule 7).
       return null

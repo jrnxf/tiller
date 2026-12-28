@@ -5,7 +5,8 @@ import { useNavigate } from "@tanstack/react-router"
 import * as React from "react"
 
 import { useAutomationActs } from "@/api/automation-acts"
-import { automationsQuery } from "@/api/automations"
+import { automationMachines } from "@/api/automation-machines"
+import { automationsQuery, NO_ANSWER } from "@/api/automations"
 import { keys } from "@/api/keys"
 import { actOnEach, failedWords, pausable, pausedWords } from "@/api/pause-all"
 import { refresh } from "@/api/refresh"
@@ -98,12 +99,27 @@ export function usePaletteActs(): PaletteActs {
         if (pausing.current) return
         pausing.current = true
         try {
-          // The list of now: another device can have changed it.
-          const list = await client.fetchQuery({
-            ...automationsQuery(),
-            staleTime: 0,
-          })
-          const active = pausable(list ?? [])
+          // The lists of now: another device can have changed them.
+          const lists = await Promise.allSettled(
+            automationMachines
+              .keys()
+              .map((key) =>
+                client.fetchQuery({ ...automationsQuery(key), staleTime: 0 }),
+              ),
+          )
+          const read = lists.flatMap((list) =>
+            list.status === "fulfilled" ? [list.value] : [],
+          )
+          if (read.length === 0) throw new Error(NO_ANSWER)
+          const active = pausable(read.flat())
+          // "Pause all" must not claim more than it did.
+          if (read.length < lists.length) {
+            toast.add({
+              title: "A machine did not answer",
+              description: "Its automations are not paused.",
+              timeout: FAILED_MS,
+            })
+          }
           if (active.length === 0) {
             toast.add({
               title: "No automation is active",
@@ -140,7 +156,7 @@ export function usePaletteActs(): PaletteActs {
         } catch {
           toast.add({
             title: "Nothing was paused",
-            description: "The hub did not answer. Try again.",
+            description: NO_ANSWER,
             timeout: FAILED_MS,
           })
         } finally {

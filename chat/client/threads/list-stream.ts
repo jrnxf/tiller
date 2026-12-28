@@ -93,6 +93,7 @@ export function listStream(
           }
           break
         case "info":
+        case "automations":
           break
       }
       return replay === null

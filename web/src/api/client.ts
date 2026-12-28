@@ -1,8 +1,8 @@
 import type { ApiError, ApiErrorCode } from "@platform/http/api-types"
 
-// The service codes, plus two that only the browser can see: the request did
-// not reach the service, or the answer was not the shape of the API.
-export type ApiRequestErrorCode = ApiErrorCode | "network"
+// The service codes, plus two that only the app can see: the request did not
+// reach the service, or the app follows no machine that can answer it.
+export type ApiRequestErrorCode = ApiErrorCode | "network" | "not_connected"
 
 export class ApiRequestError extends Error {
   readonly code: ApiRequestErrorCode

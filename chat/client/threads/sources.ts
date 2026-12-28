@@ -79,6 +79,12 @@ export type SourceState = {
    * removed from the hub. Pair again."
    */
   signinRequired: boolean
+  /**
+   * How often the automations of the source can have changed: one more at
+   * each frame of a change, and at each new stream, because a change while the
+   * stream was down reaches no reader. A screen reads them again when it moves.
+   */
+  automationChanges: number
 }
 
 export function initialSourceState(config: SourceConfig): SourceState {
@@ -94,6 +100,7 @@ export function initialSourceState(config: SourceConfig): SourceState {
     downSince: null,
     update: null,
     signinRequired: false,
+    automationChanges: 0,
   }
 }
 

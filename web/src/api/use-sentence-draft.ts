@@ -1,5 +1,5 @@
-// The sentence field of a screen (automations spec 5.13): the read through
-// the runner or the hub, and the state of the preview.
+// The sentence field of a screen (automations spec 5.13): the read on a
+// machine, and the state of the preview.
 import {
   noDraft,
   withEventRepository,
@@ -13,9 +13,9 @@ import {
   type DraftDefaults,
   type DraftPreview,
 } from "./automation-draft-view"
+import { sentenceReader } from "./automation-machines"
 import { answerOfSuggestion, withSuggestionOf } from "./automation-suggestions"
 import { ProtocolError } from "./protocol-client"
-import { sourceClient } from "./protocol-source"
 import { ownZone } from "./receipt-view"
 import {
   makeSentenceDraft,
@@ -30,14 +30,13 @@ const MINUTE = 60_000
 const AWAY_STATUS = new Set([404, 502, 503, 504])
 
 /**
- * Reads a sentence on a runner: through the runner of this Mac, or through
- * the hub for a phone. A source that does not answer counts as away. An event
+ * Reads a sentence on the machine of a runner. One that does not answer, or
+ * that the app is not connected to, counts as away. An event
  * with no repository in the text takes the one of `place`. With no `place`, the
  * preview completes it. A text with the task of a suggestion gets the prompt of
  * that suggestion.
  */
 export async function readSentence(
-  source: "runner" | "hub",
   {
     runner,
     provider,
@@ -53,7 +52,7 @@ export async function readSentence(
   const known = answerOfSuggestion(text, timeZone)
   if (known !== null) return withEventRepository(known, place?.repository)
   try {
-    const client = await sourceClient(source)
+    const client = await sentenceReader(runner)
     if (client === null) return noDraft("away")
     const answer = await client.automationDraft(
       { text, timeZone, provider, runner },

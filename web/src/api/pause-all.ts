@@ -36,7 +36,7 @@ export const pausable = (automations: readonly Automation[]): Automation[] =>
 const count = (number: number) =>
   `${number} ${number === 1 ? "automation" : "automations"}`
 
-/** "“Standup” did not pause: The hub did not answer. Try again." */
+/** "“Standup” did not pause: The machine did not answer. Try again." */
 export function failedWords(
   { failed }: BulkResult,
   verb: "pause" | "resume",

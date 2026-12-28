@@ -1,12 +1,16 @@
-// The automations of the hub (automations spec 5.14): the reads, and what the
-// owner does to one. The browser calls its own origin. The shell calls the
-// hub through the main process, and a shell with no hub has none to call.
+// The automations of the machines that the app follows (no server spec 5.8):
+// the reads, and what the owner does to one. `./automation-machines` finds the
+// machine of each call.
+//
+// Each machine gives its own list and its own settings, and a screen joins
+// them. So a machine that is off takes nothing from the others. The read of
+// one list is also the place where a saved copy of it goes later, and the write
+// to one machine is the place for a change that waits.
 import {
   automationListSchema,
   automationRunPageSchema,
   automationSchema,
   automationSettingsSchema,
-  hubRunnerListSchema,
   type Automation,
   type AutomationCreate,
   type AutomationPatch,
@@ -16,132 +20,243 @@ import {
 import {
   infiniteQueryOptions,
   queryOptions,
+  useQueries,
+  useQueryClient,
   type QueryClient,
+  type UseQueryResult,
 } from "@tanstack/react-query"
+import * as React from "react"
 
-import { atDoor, readsHost } from "../lib/shell"
-import { ApiRequestError, createClient } from "./client"
-import { readHubClock } from "./hub-clock"
+import {
+  automationMachines,
+  automationPath,
+  AUTOMATIONS_PATH,
+  useAutomationMachines,
+  type AutomationMachine,
+} from "./automation-machines"
+import { ApiRequestError } from "./client"
 import { keys } from "./keys"
-import { hubBase } from "./protocol-source"
+import { refresh } from "./refresh"
+import { useThreadListValue } from "@/app/thread-list"
 
-const PATH = "/v1/automations"
-
-const NO_HUB = "This Mac has no hub."
-/**
- * Whether this app has a hub. A browser is on one, but not in a page from the
- * door of a runner.
- */
-export const automationHubQuery = queryOptions({
-  queryKey: keys.automationHub,
-  queryFn: async () => (await hubBase()) !== null,
-  ...(readsHost && { initialData: true }),
-})
-
-/** What a screen says in a shell with no hub, or at the door of a runner. */
-export const NEEDS_HUB = atDoor
-  ? "This page has no automations yet."
-  : "Automations need a hub. The hub keeps the clock while this Mac sleeps."
-
-const hub = createClient(async (path, init) => {
-  const base = await hubBase()
-  if (base === null) throw new Error(NO_HUB)
-  const answer = await fetch(`${base}${path}`, init)
-  readHubClock(answer)
-  return answer
-})
+/** The words for a machine that gives no answer. */
+export const NO_ANSWER = "The machine did not answer. Try again."
 
 /**
  * What the owner reads when an act did not work. A refusal has words of its
- * own. The bridge of the shell answers 502 and 504 for a hub that is away.
+ * own. The bridge of the desktop app answers 502 and 504 for a runner that is
+ * down.
  */
 export function actProblem(error: unknown): string {
   return error instanceof ApiRequestError &&
-    error.status >= 400 &&
-    error.status < 500
+    (error.code === "not_connected" ||
+      (error.status >= 400 && error.status < 500))
     ? error.message
-    : "The hub did not answer. Try again."
+    : NO_ANSWER
 }
 
-/** The stream of the hub tells of a change. The shell reads no stream. */
-const POLL_MS = readsHost ? false : 30_000
+// The list stream of a machine tells of each change (`useAutomationChanges`),
+// so a read that works does not poll.
 const AWAY_POLL_MS = 10_000
 /** No frame tells of a new read of GitHub (event triggers spec 5.13). */
 const EVENT_POLL_MS = 60_000
 
-/**
- * The list of the hub, or null in a shell with no hub. `after`: see
- * `keys.automationList`.
- */
-export const automationsQuery = (after: string | null = null) =>
+/** The list of one machine. `after`: see `keys.automationList`. */
+export const automationsQuery = (
+  machine: string,
+  after: string | null = null,
+) =>
   queryOptions({
-    queryKey: keys.automationList(after),
-    queryFn: async ({ signal }): Promise<Automation[] | null> =>
-      (await hubBase()) === null
-        ? null
-        : automationListSchema.parse(await hub.get(PATH, signal)).automations,
-    // The card falls back to its entry, so it says soon that the hub is away.
+    queryKey: keys.automationList(machine, after),
+    queryFn: async ({ signal }): Promise<Automation[]> => {
+      const { automations } = automationListSchema.parse(
+        await automationMachines.at(machine).get(AUTOMATIONS_PATH, signal),
+      )
+      automationMachines.learn(machine, automations)
+      return automations
+    },
+    // The card falls back to its entry, so it says soon that nothing answers.
     retry: 1,
     retryDelay: 500,
     refetchInterval: ({ state }) =>
-      state.status === "error" ? AWAY_POLL_MS : POLL_MS,
+      state.status === "error" ? AWAY_POLL_MS : false,
   })
 
-export const automationSettingsQuery = queryOptions({
-  queryKey: keys.automationSettings,
-  queryFn: async ({ signal }) =>
-    automationSettingsSchema.parse(await hub.get(`${PATH}/settings`, signal)),
-})
+/** What one machine gave. */
+export type MachineAutomations = {
+  machine: AutomationMachine
+  /** Undefined until its first answer. A machine that is off keeps them. */
+  automations: readonly Automation[] | undefined
+  /** It did not answer the last read, so no act on one of them works. */
+  away: boolean
+}
 
-/** The Macs that the hub knows: the name of each, and whether it is online. */
-export const automationRunnersQuery = queryOptions({
-  queryKey: keys.automationRunners,
-  queryFn: async ({ signal }) =>
-    hubRunnerListSchema.parse(await hub.get("/v1/runners", signal)).runners,
-})
+/** One line for each machine that gives no list now. */
+export const awayWords = ({ machine, automations }: MachineAutomations) =>
+  automations === undefined
+    ? `${machine.name} does not answer, so its automations do not show. The page tries again.`
+    : `${machine.name} does not answer, so its buttons do not work. The page tries again.`
 
-const one = (id: string) => `${PATH}/${encodeURIComponent(id)}`
+/** The words of an app that follows no machine. */
+export const NO_MACHINE =
+  "This app is connected to no machine, so it has no automations."
+
+export type JoinedAutomations = {
+  /** One for each machine. */
+  parts: readonly MachineAutomations[]
+  /** The automations of each machine that gave a list. */
+  automations: readonly Automation[]
+  /** A machine has no answer yet, good or bad. */
+  pending: boolean
+}
+
+/** The automations of each machine, and the machine of each automation. */
+export function useAutomations(): JoinedAutomations {
+  const machines = useAutomationMachines()
+  const combine = React.useCallback(
+    (results: UseQueryResult<Automation[]>[]): JoinedAutomations => {
+      const parts = machines.flatMap((machine, index): MachineAutomations[] => {
+        const result = results[index]
+        if (result === undefined) return []
+        // `isError` falls back while the next try runs. This one stays.
+        const away = result.errorUpdatedAt > result.dataUpdatedAt
+        return [{ machine, automations: result.data, away }]
+      })
+      return {
+        parts,
+        automations: parts.flatMap(({ automations }) => automations ?? []),
+        pending: parts.some(
+          ({ automations, away }) => automations === undefined && !away,
+        ),
+      }
+    },
+    [machines],
+  )
+  return useQueries({
+    queries: machines.map(({ key }) => automationsQuery(key)),
+    combine,
+  })
+}
+
+/** The part of the machine that holds an automation, or null. */
+export const partOf = (
+  { parts }: JoinedAutomations,
+  id: string,
+): MachineAutomations | null =>
+  parts.find(({ automations }) => automations?.some((one) => one.id === id)) ??
+  null
 
 /**
- * One automation, or null in a shell with no hub. The hub also gives a
- * deleted one while a restore can take it back.
+ * Reads the automations again after each change that a machine tells of, and
+ * when a machine goes or comes back. One call for the app, at its root.
  */
+export function useAutomationChanges(): void {
+  const client = useQueryClient()
+  const changes = useThreadListValue(({ sources }) =>
+    sources
+      .filter(({ config }) => config.kind === "runner")
+      // A read after a lost connection finds out whether the machine is off.
+      .map(({ config, connection, automationChanges }) => {
+        const lost = connection === "retrying" || connection === "refused"
+        return `${config.key}:${automationChanges}:${lost}`
+      })
+      .join(),
+  )
+  const seen = React.useRef(changes)
+  React.useEffect(() => {
+    if (seen.current === changes) return
+    seen.current = changes
+    void refresh(client, keys.automations)
+  }, [client, changes])
+}
+
+export const automationSettingsQuery = (machine: string) =>
+  queryOptions({
+    queryKey: keys.automationSettings(machine),
+    queryFn: async ({ signal }) =>
+      automationSettingsSchema.parse(
+        await automationMachines
+          .at(machine)
+          .get(`${AUTOMATIONS_PATH}/settings`, signal),
+      ),
+    refetchInterval: ({ state }) =>
+      state.status === "error" ? AWAY_POLL_MS : false,
+  })
+
+/** The client of the machine that holds an automation. */
+const homeOf = async (id: string, signal?: AbortSignal) => {
+  const key = await automationMachines.ofAutomation(id, signal)
+  return { key, client: automationMachines.at(key) }
+}
+
+/** An answer about one automation. The app learns its machine from it. */
+function heldBy(key: string, answer: unknown): Automation {
+  const automation = automationSchema.parse(answer)
+  automationMachines.learn(key, [automation])
+  return automation
+}
+
+/** One automation. Also a deleted one, while a restore can take it back. */
 export const automationQuery = (id: string) =>
   queryOptions({
     queryKey: keys.automation(id),
-    queryFn: async ({ signal }): Promise<Automation | null> =>
-      (await hubBase()) === null
-        ? null
-        : automationSchema.parse(await hub.get(one(id), signal)),
+    queryFn: async ({ signal }): Promise<Automation> => {
+      const { key, client } = await homeOf(id, signal)
+      return heldBy(key, await client.get(automationPath(id), signal))
+    },
     refetchInterval: ({ state }) =>
       state.status === "error"
         ? AWAY_POLL_MS
-        : POLL_MS === false && state.data?.trigger.kind === "event"
+        : state.data?.trigger.kind === "event"
           ? EVENT_POLL_MS
-          : POLL_MS,
+          : false,
   })
 
-/** The history of an automation, newest first, in the pages of the hub. */
+/** The history of an automation, newest first, in the pages of its machine. */
 export const automationRunsQuery = (id: string) =>
   infiniteQueryOptions({
     queryKey: keys.automationRuns(id),
     queryFn: async ({ pageParam, signal }) =>
       automationRunPageSchema.parse(
-        await hub.get(
-          `${one(id)}/runs${pageParam === null ? "" : `?before=${encodeURIComponent(pageParam)}`}`,
+        await (
+          await homeOf(id, signal)
+        ).client.get(
+          `${automationPath(id)}/runs${pageParam === null ? "" : `?before=${encodeURIComponent(pageParam)}`}`,
           signal,
         ),
       ),
     initialPageParam: null as string | null,
     getNextPageParam: ({ next }) => next,
     refetchInterval: ({ state }) =>
-      state.status === "error" ? AWAY_POLL_MS : POLL_MS,
+      state.status === "error" ? AWAY_POLL_MS : false,
   })
 
+/**
+ * Makes an automation on the machine of its folder or its thread, which the
+ * body names. A reminder with a push alone names none, so `runner` says which
+ * machine keeps it. A machine with no connection refuses, and no other one
+ * takes it.
+ */
 export async function makeAutomation(
   body: AutomationCreate,
+  runner: string | null,
 ): Promise<Automation> {
-  return automationSchema.parse(await hub.post(PATH, body))
+  const of =
+    (body.kind === "reminder" ? body.line?.runner : undefined) ??
+    body.runner ??
+    runner
+  if (of === null) {
+    throw new ApiRequestError(
+      "not_connected",
+      "No machine is connected to keep this automation.",
+      0,
+    )
+  }
+  const key = await automationMachines.ofRunner(of)
+  return heldBy(
+    key,
+    await automationMachines.at(key).post(AUTOMATIONS_PATH, body),
+  )
 }
 
 export type AutomationAct =
@@ -161,12 +276,15 @@ export async function actOnAutomation(
   id: string,
   act: AutomationAct,
 ): Promise<Automation> {
-  return automationSchema.parse(
+  const { key, client } = await homeOf(id)
+  const path = automationPath(id)
+  return heldBy(
+    key,
     act === "delete"
-      ? await hub.delete(one(id))
+      ? await client.delete(path)
       : act === "clear-note"
-        ? await hub.delete(`${one(id)}/note`)
-        : await hub.post(`${one(id)}/${act}`),
+        ? await client.delete(`${path}/note`)
+        : await client.post(`${path}/${act}`),
   )
 }
 
@@ -174,7 +292,8 @@ export async function changeAutomation(
   id: string,
   patch: AutomationPatch,
 ): Promise<Automation> {
-  return automationSchema.parse(await hub.patch(one(id), patch))
+  const { key, client } = await homeOf(id)
+  return heldBy(key, await client.patch(automationPath(id), patch))
 }
 
 /**
@@ -183,10 +302,12 @@ export async function changeAutomation(
  */
 export function putAutomation(client: QueryClient, automation: Automation) {
   client.setQueryData(keys.automation(automation.id), automation)
-  client.setQueriesData<Automation[] | null>(
-    { queryKey: keys.automationLists },
+  const machine = automationMachines.homeOf(automation.id)
+  if (machine === null) return
+  client.setQueriesData<Automation[]>(
+    { queryKey: keys.automationListsOf(machine) },
     (list) => {
-      if (list === undefined || list === null) return list
+      if (list === undefined) return list
       const others = list.filter(({ id }) => id !== automation.id)
       if (automation.deletedAt !== null) return others
       return others.length === list.length
@@ -198,9 +319,12 @@ export function putAutomation(client: QueryClient, automation: Automation) {
 
 /** Changes the settings that the patch names, and gives all of them. */
 export async function patchAutomationSettings(
+  machine: string,
   patch: AutomationSettingsPatch,
 ): Promise<AutomationSettings> {
   return automationSettingsSchema.parse(
-    await hub.patch(`${PATH}/settings`, patch),
+    await automationMachines
+      .at(machine)
+      .patch(`${AUTOMATIONS_PATH}/settings`, patch),
   )
 }

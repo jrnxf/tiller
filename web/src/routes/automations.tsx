@@ -11,14 +11,21 @@ import {
   suggestionSentence,
   type AutomationSuggestion,
 } from "@/api/automation-suggestions"
-import { automationSettingsQuery, automationsQuery } from "@/api/automations"
+import { macInSentence } from "@/api/automation-summary"
+import {
+  automationSettingsQuery,
+  awayWords,
+  NO_MACHINE,
+  partOf,
+  useAutomations,
+  type JoinedAutomations,
+} from "@/api/automations"
 import { ownZone } from "@/api/receipt-view"
 import {
   AutomationList,
   countWords,
 } from "@/components/automations/automation-list"
 import { CreatedReceipt } from "@/components/automations/created-receipt"
-import { AutomationsNoHub } from "@/components/automations/no-hub"
 import {
   AutomationsBodySkeleton,
   AutomationsFrame,
@@ -33,66 +40,80 @@ import { usePageActs } from "@/components/automations/use-page-acts"
 import { Button } from "@/components/ui/button"
 import { scrollMotion } from "@/hooks/use-media-query"
 
-import type { Automation } from "@jrnxf/tiller/chat/protocol"
-import type { AutomationLimits } from "@shared/automations/limits"
-
 import type { AutomationFormStart } from "@/api/automation-form-start"
 
 export function AutomationsScreen() {
-  const { data, isError, errorUpdatedAt, dataUpdatedAt } =
-    useQuery(automationsQuery())
+  const joined = useAutomations()
+  const { parts, automations, pending } = joined
+  // Each machine has a limit of its own, so a joined count has none.
+  const [only, second] = parts
+  const single = second === undefined ? only?.machine.key : undefined
   const { data: settings } = useQuery({
-    ...automationSettingsQuery,
-    enabled: data !== undefined && data !== null,
+    ...automationSettingsQuery(single ?? ""),
+    enabled: single !== undefined,
   })
-  const limits = settings?.limits ?? null
-  if (data === null) {
+  const limit = (single !== undefined && settings?.limits.active) || null
+  if (parts.length === 0) {
     return (
       <AutomationsFrame>
-        <AutomationsNoHub />
+        <p
+          data-panel="automations-no-machine"
+          className="px-6 py-5 text-ui leading-5 text-pretty text-muted-foreground max-md:px-4"
+        >
+          {NO_MACHINE}
+        </p>
       </AutomationsFrame>
     )
   }
-  if (data === undefined) {
-    // `isError` falls back while the next try runs, `errorUpdatedAt` stays.
-    const failed = isError || errorUpdatedAt > 0
+  // The first answer of each machine comes before the list, so no row moves.
+  if (pending) {
     return (
-      <AutomationsFrame busy={!failed}>
-        {failed ? (
-          <p
-            role="alert"
-            className="px-6 py-5 text-ui leading-5 text-pretty text-destructive max-md:px-4"
-          >
-            The hub did not give the automations. The page tries again.
-          </p>
-        ) : (
-          <AutomationsBodySkeleton />
-        )}
+      <AutomationsFrame busy>
+        <AutomationsBodySkeleton />
+      </AutomationsFrame>
+    )
+  }
+  if (parts.every((part) => part.automations === undefined)) {
+    return (
+      <AutomationsFrame>
+        <div
+          role="alert"
+          className="px-6 py-5 text-ui leading-5 text-pretty text-destructive max-md:px-4"
+        >
+          {parts.map((part) => (
+            <p key={part.machine.key}>{awayWords(part)}</p>
+          ))}
+        </div>
       </AutomationsFrame>
     )
   }
   return (
-    <AutomationsFrame line={countWords(data, limits?.active ?? null)}>
-      <Body
-        automations={data}
-        limits={limits}
-        away={errorUpdatedAt > dataUpdatedAt}
-      />
+    <AutomationsFrame line={countWords(automations, limit)}>
+      <Body joined={joined} limit={limit} />
     </AutomationsFrame>
   )
 }
 
 function Body({
-  automations,
-  limits,
-  away,
+  joined,
+  limit,
 }: {
-  automations: readonly Automation[]
-  limits: AutomationLimits | null
-  away: boolean
+  joined: JoinedAutomations
+  /** The most active automations, or null for none that fits the list. */
+  limit: number | null
 }) {
+  const { automations } = joined
   const navigate = useNavigate()
   const made = useNewAutomationDefaults()
+  // A sentence makes an automation on the machine that reads it.
+  const reader = joined.parts.find(
+    ({ machine }) =>
+      machine.runner !== null && machine.runner === made.defaults?.runner,
+  )?.machine
+  const { data: settings } = useQuery({
+    ...automationSettingsQuery(reader?.key ?? ""),
+    enabled: reader !== undefined,
+  })
   const list = React.useRef<HTMLHeadingElement>(null)
   const deleted = React.useRef<string | null>(null)
   const acts = usePageActs((id) => {
@@ -116,6 +137,7 @@ function Body({
   // text of the owner and the receipt stay then.
   const [holds, setHolds] = React.useState(false)
   const shown = automations.find(({ id }) => id === created)
+  const home = shown === undefined ? null : partOf(joined, shown.id)
 
   const openForm = (start?: AutomationFormStart) =>
     void navigate({
@@ -141,15 +163,15 @@ function Body({
           <SentenceField
             ref={field}
             made={made}
-            limits={limits}
+            limits={settings?.limits ?? null}
             receipt={
               shown === undefined ? null : (
                 <CreatedReceipt
                   key={shown.id}
                   automation={shown}
-                  runnerName={made.runnerName(shown.runner)}
+                  machine={home?.machine.name ?? "The machine"}
                   acts={acts}
-                  away={away}
+                  away={home?.away ?? true}
                   onDismiss={() => {
                     setCreated(null)
                     field.current?.focus()
@@ -171,8 +193,9 @@ function Body({
             className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
           >
             <p className="min-w-0 text-ui leading-5 text-pretty text-muted-foreground">
-              The agent of this Mac does not read a sentence, so a form has each
-              field.
+              The agent of{" "}
+              {macInSentence(made.defaults?.runnerName ?? "the machine")} does
+              not read a sentence, so a form has each field.
             </p>
             <Button
               size="sm"
@@ -191,11 +214,10 @@ function Body({
         />
         <AutomationList
           heading={list}
-          automations={automations}
-          limit={limits?.active ?? null}
+          joined={joined}
+          limit={limit}
           fresh={fresh}
           acts={acts}
-          away={away}
         />
       </div>
     </div>

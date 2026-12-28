@@ -15,12 +15,14 @@ import {
   type AutomationSettings,
 } from "@jrnxf/tiller/chat/protocol"
 import { ownerModeOf } from "@shared/automations/modes"
-import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { TriangleAlertIcon } from "lucide-react"
 import * as React from "react"
 
-import { useNewAutomationDefaults } from "@/api/automation-defaults"
+import {
+  useAutomationMachines,
+  type AutomationMachine,
+} from "@/api/automation-machines"
 import { activeCount } from "@/api/automation-rows"
 import {
   brokenLimits,
@@ -28,10 +30,10 @@ import {
   type BrokenLimits,
 } from "@/api/automation-settings"
 import { RESULTS } from "@/api/automation-view"
-import { automationRunnersQuery, NEEDS_HUB } from "@/api/automations"
+import { NO_MACHINE } from "@/api/automations"
 import { ownZone } from "@/api/receipt-view"
-import { useHubRefusedDevice } from "@/app/thread-list"
 import {
+  ChoiceControl,
   PlainValue,
   SettingRow,
   SettingsGroup,
@@ -48,8 +50,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
-import { PairHubLine } from "@/components/workspace/parts"
 import { useMinute } from "@/hooks/use-minute"
+import { atDoor } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 const RUNS_PER_DAY = [1, 2, 4, 6, 8, 12, 24, 48, 96]
@@ -241,36 +243,62 @@ const NOTHING: BrokenLimits = {
 
 function notSaved(words: string) {
   toast.add({
-    title: "The hub did not save the setting.",
+    title: "The machine did not save the setting.",
     description: words,
     timeout: 8_000,
   })
 }
 
+/** Each machine has settings of its own, so the owner picks one first. */
 export function AutomationsSection() {
+  const machines = useAutomationMachines()
+  const [picked, setPicked] = React.useState<string | null>(null)
+  const machine = machines.find(({ key }) => key === picked) ?? machines[0]
+  if (machine === undefined) {
+    return (
+      <p
+        data-slot="automations-no-machine"
+        className="text-ui leading-5 text-muted-foreground"
+      >
+        {NO_MACHINE}
+      </p>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-5">
+      {machines.length > 1 && (
+        <SettingRow
+          data-setting="automation-machine"
+          title="Machine"
+          description="Each machine keeps its own automations and settings."
+        >
+          <ChoiceControl
+            label="Machine"
+            value={machine.key}
+            choices={machines.map(({ key, name }) => ({
+              value: key,
+              label: name,
+            }))}
+            onChange={setPicked}
+          />
+        </SettingRow>
+      )}
+      <MachineSettings key={machine.key} machine={machine} />
+    </div>
+  )
+}
+
+function MachineSettings({ machine }: { machine: AutomationMachine }) {
   const { settings, automations, failed, retry, change } =
-    useAutomationSettings(notSaved)
-  const refused = useHubRefusedDevice()
+    useAutomationSettings(machine.key, notSaved)
   const now = useMinute()
   const broken = React.useMemo(
     () =>
-      settings === undefined || !automations
+      settings === undefined || automations === undefined
         ? NOTHING
         : brokenLimits(automations, settings, now),
     [automations, settings, now],
   )
-  if (automations === null || refused) {
-    return refused ? (
-      <PairHubLine />
-    ) : (
-      <p
-        data-slot="automations-no-hub"
-        className="text-ui leading-5 text-muted-foreground"
-      >
-        {NEEDS_HUB}
-      </p>
-    )
-  }
   if (failed !== null) {
     return (
       <SettingRow
@@ -363,7 +391,7 @@ export function AutomationsSection() {
                 ) : (
                   <span className="num">
                     {automations === undefined
-                      ? "The hub did not give the count."
+                      ? "The machine did not give the count."
                       : `${activeCount(automations)} active`}
                   </span>
                 )}
@@ -407,7 +435,6 @@ export function AutomationsSection() {
             onChange={(mode) => change({ modes: { [provider]: mode } })}
           />
         ))}
-        <RunsOnRow />
         <SettingRow
           data-setting="automation-time-zone"
           title="Time zone"
@@ -462,40 +489,28 @@ function ModeRow({
       data-setting={`automation-mode-${provider}`}
       title={title}
       description={
-        <Lines notice={notice}>No automation can have a wider one.</Lines>
+        <Lines notice={notice}>
+          No automation can have a wider one.
+          {/* The runner refuses this change from another device. */}
+          {atDoor && " Change it in the app on that machine."}
+        </Lines>
       }
     >
-      <Pick
-        width="mode"
-        label={title}
-        value={mode}
-        options={
-          mode === undefined || modes.includes(mode) ? modes : [mode, ...modes]
-        }
-        labelOf={modeName}
-        onChange={onChange}
-      />
-    </SettingRow>
-  )
-}
-
-/** The Mac of a new automation. The form picks it, so no setting holds it. */
-function RunsOnRow() {
-  const { defaults, noMac } = useNewAutomationDefaults()
-  const { data: runners, errorUpdatedAt } = useQuery(automationRunnersQuery)
-  const unknown = runners === undefined && errorUpdatedAt > 0
-  return (
-    <SettingRow
-      data-setting="automation-runs-on"
-      title="Runs on"
-      description="The form can change it."
-    >
-      {defaults === null && !noMac && !unknown ? (
-        <Skeleton aria-hidden className="h-7 w-20" />
+      {atDoor && mode !== undefined ? (
+        <PlainValue>{modeName(mode)}</PlainValue>
       ) : (
-        <PlainValue>
-          {defaults?.runnerName ?? (noMac ? "No Mac is paired" : "Not known")}
-        </PlainValue>
+        <Pick
+          width="mode"
+          label={title}
+          value={mode}
+          options={
+            mode === undefined || modes.includes(mode)
+              ? modes
+              : [mode, ...modes]
+          }
+          labelOf={modeName}
+          onChange={onChange}
+        />
       )}
     </SettingRow>
   )

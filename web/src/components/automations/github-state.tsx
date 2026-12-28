@@ -3,7 +3,6 @@
 import { AgentLine } from "./detail-parts"
 import { ReceiptRow, Text } from "./receipt-parts"
 import { checksOf, readWords, troubleWords } from "@/api/event-state"
-import { hubTime } from "@/api/hub-clock"
 import { useClockValue } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
@@ -19,9 +18,7 @@ export function GitHubRead({
   automation: Automation
   runner: string
 }) {
-  const words = useClockValue((now) =>
-    readWords(automation, runner, hubTime(now)),
-  )
+  const words = useClockValue((now) => readWords(automation, runner, now))
   if (words === null) return null
   const trouble = typeof automation.eventTrouble === "string"
   return (
@@ -47,9 +44,7 @@ export function ChecksRow({
   shown: ShownFields
   runner: string
 }) {
-  const trouble = useClockValue((now) =>
-    troubleWords(shown, runner, hubTime(now)),
-  )
+  const trouble = useClockValue((now) => troubleWords(shown, runner, now))
   const { main, sub } = checksOf(shown, runner, trouble)
   return (
     <ReceiptRow label="Checks" part="checks">

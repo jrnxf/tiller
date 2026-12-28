@@ -90,38 +90,35 @@ const TRY = [
 ]
 
 /** What the route loaded for the form. */
-export type FormData = Pick<
-  FormView,
-  "base" | "settings" | "runners" | "device"
-> & {
+export type FormData = Pick<FormView, "base" | "runners" | "device"> & {
+  /** The limits and the defaults of a machine. Each one has its own. */
+  settingsOf: (runner: string | null) => FormView["settings"]
   names: Omit<FormView["names"], "model">
   /** The live automation, also a deleted one. Null for a new one. */
   live: Automation | null
-  /** The runner of this Mac, or null in a browser. */
-  ownRunner: string | null
   /** The runner that reads the sentence of a reminder. */
   reader: string | null
   /** The folders and the providers of a runner. */
   placesOf: (runner: string | null) => PlaceOption[]
   providersOf: (runner: string | null) => FormView["providers"]
-  /** The runner told its providers. For another Mac, its threads tell some. */
+  /** The runner told its providers. For another machine, its threads tell some. */
   knowsProviders: (runner: string) => boolean
 }
 
-/** False for no Mac, and for one that the owner removed from the hub. */
-const isPaired = (runners: FormData["runners"], runner: string | null) =>
+/** False for no machine, and for one that the app is not connected to. */
+const isConnected = (runners: FormData["runners"], runner: string | null) =>
   runners.some(
     ({ id, state }) =>
       id === runner && (state === "online" || state === "offline"),
   )
 
 /**
- * A new form on a Mac that the hub still has. The folder of a removed one
+ * A new form on a machine that is still there. The folder of a removed one
  * means nothing on the next one, so the same repository there replaces it.
  */
-function onPaired(form: FormState, data: FormData): FormState {
+function onConnected(form: FormState, data: FormData): FormState {
   const old = form.picked
-  if (old !== undefined && isPaired(data.runners, old.runner)) return form
+  if (old !== undefined && isConnected(data.runners, old.runner)) return form
   const { runner, model, place } = data.base
   const next = { ...form, picked: { runner, model, place } }
   const said = form.hand.place ?? form.draft?.fields.place
@@ -146,7 +143,8 @@ function startOf(
   start: AutomationFormStart | null,
   data: FormData,
 ): Start {
-  const fit = (form: FormState) => (id === null ? onPaired(form, data) : form)
+  const fit = (form: FormState) =>
+    id === null ? onConnected(form, data) : form
   const found = keptForm(id)
   const kept = found === null ? null : fit(found)
   const aside = asideForms(id).map(fit)
@@ -237,7 +235,7 @@ export function AutomationForm({
   start: AutomationFormStart | null
   data: FormData
 }) {
-  const { live, settings, runners, device } = data
+  const { live, runners, device } = data
   const edit = id !== null
   const phone = useIsPhone()
   const navigate = useNavigate()
@@ -255,11 +253,14 @@ export function AutomationForm({
   const [back, setBack] = React.useState(first.back)
   const [aside, setAside] = React.useState(first.aside)
   const other = aside.at(-1)
-  const { picked } = form
-  const base =
-    picked !== undefined && isPaired(runners, picked.runner)
-      ? baseOfPicked(data.base, picked, settings)
+  const picked =
+    form.picked !== undefined && isConnected(runners, form.picked.runner)
+      ? form.picked
       : data.base
+  const settings = data.settingsOf(form.hand.runner ?? picked.runner)
+  // An edit starts from the automation. A new one takes the defaults of the
+  // machine that the owner chose.
+  const base = edit ? data.base : baseOfPicked(data.base, picked, settings)
   const names: FormView["names"] = {
     ...data.names,
     model: (provider, model) =>
@@ -455,7 +456,7 @@ export function AutomationForm({
     try {
       const saved =
         body !== null
-          ? await acts.create(body)
+          ? await acts.create(body, values.runner)
           : live !== null && Object.keys(patch).length === 0
             ? live
             : await acts.change(id ?? "", patch)
@@ -473,7 +474,7 @@ export function AutomationForm({
       const text =
         sent || edit
           ? wordsOf(error)
-          : "The hub did not answer. The automation can be there already, so look at the list before you try again."
+          : "The machine did not answer. The automation can be there already, so look at the list before you try again."
       setRefused({ field, text })
       if (field !== null) goTo(field)
       throw error
@@ -572,12 +573,7 @@ export function AutomationForm({
     defaults,
     limits: settings.limits,
     read: (text, signal) =>
-      readSentence(
-        reader.runner === data.ownRunner ? "runner" : "hub",
-        { ...reader, timeZone: values.timeZone },
-        text,
-        signal,
-      ),
+      readSentence({ ...reader, timeZone: values.timeZone }, text, signal),
     create: save,
     created: () => {},
     failed: () => {},

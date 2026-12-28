@@ -24,6 +24,11 @@ import {
   runOff,
   type AutomationRow,
 } from "@/api/automation-rows"
+import {
+  awayWords,
+  type JoinedAutomations,
+  type MachineAutomations,
+} from "@/api/automations"
 import { useThreadTitles } from "@/app/thread-list"
 import { RepoMark } from "@/components/repo-mark"
 import { Badge } from "@/components/ui/badge"
@@ -42,7 +47,7 @@ import type { Automation } from "@jrnxf/tiller/chat/protocol"
 
 import type { PageActs } from "./use-page-acts"
 
-/** "5 of 20 active". With no limits read, "5 active". */
+/** "5 of 20 active". With no limit that fits the list, "5 active". */
 export const countWords = (
   automations: readonly Automation[],
   limit: number | null,
@@ -53,24 +58,31 @@ export const countWords = (
 
 export function AutomationList({
   heading,
-  automations,
+  joined: { parts, automations },
   limit,
   fresh,
   acts,
-  away,
 }: {
   /** It takes the focus after a delete. */
   heading: React.Ref<HTMLHeadingElement>
-  automations: readonly Automation[]
-  /** The most active automations, or null while it is not known. */
+  joined: JoinedAutomations
+  /** The most active automations, or null for none that fits the list. */
   limit: number | null
   /** The automations that the owner made on this visit. */
   fresh: ReadonlySet<string>
   acts: PageActs
-  /** The hub does not answer, so no act works. */
-  away: boolean
 }) {
   const now = useMinute()
+  const homes = React.useMemo(
+    () =>
+      new Map(
+        parts.flatMap((part) =>
+          (part.automations ?? []).map(({ id }) => [id, part] as const),
+        ),
+      ),
+    [parts],
+  )
+  const away = parts.filter((part) => part.away)
   const rows = React.useMemo(
     () => automationRows(automations, now),
     [automations, now],
@@ -90,11 +102,12 @@ export function AutomationList({
           </span>
         )}
       </div>
-      {away && (
-        <p role="status" className="mt-1 text-xs leading-4.5 text-attn">
-          The hub does not answer, so the buttons do not work. The page tries
-          again.
-        </p>
+      {away.length > 0 && (
+        <div role="status" className="mt-1 text-xs leading-4.5 text-attn">
+          {away.map((part) => (
+            <p key={part.machine.key}>{awayWords(part)}</p>
+          ))}
+        </div>
       )}
       {rows.length === 0 ? (
         <p className="mt-1.5 rounded-xl border border-dashed border-border-strong px-4 py-3.5 text-ui leading-5 text-pretty text-muted-foreground">
@@ -111,7 +124,8 @@ export function AutomationList({
               row={row}
               isNew={fresh.has(row.automation.id)}
               acts={acts}
-              away={away}
+              home={homes.get(row.automation.id)}
+              named={parts.length > 1}
             />
           ))}
         </ul>
@@ -130,13 +144,18 @@ function Row({
   row: { automation, state, when, ask, failedAge },
   isNew,
   acts,
-  away,
+  home,
+  named,
 }: {
   row: AutomationRow
   isNew: boolean
   acts: PageActs
-  away: boolean
+  /** The machine that keeps it. */
+  home: MachineAutomations | undefined
+  /** The list has two machines or more, so the row names its own. */
+  named: boolean
 }) {
+  const away = home?.away ?? true
   const { id, name, place, thread } = automation
   const reminder = automation.kind === "reminder"
   const quiet = state.kind === "paused" || state.kind === "ended"
@@ -190,6 +209,15 @@ function Row({
           <span className="num @xl/automations:min-w-0 @xl/automations:truncate">
             {when}
           </span>
+          {named && home !== undefined && (
+            <>
+              <Dot />
+              {/* A narrow row is one text: it wraps after the dot. */}{" "}
+              <span data-part="machine" className="shrink-0">
+                {home.machine.name}
+              </span>
+            </>
+          )}
           {label !== null && !reminder && (
             <span className="contents @max-xl/automations:hidden">
               <Dot />

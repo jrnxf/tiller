@@ -34,9 +34,9 @@ const HOUR = 60 * MINUTE
 export const inSentence = (time: string) =>
   time.replace(/^(Today|Tomorrow)\b/, (day) => day.toLowerCase())
 
-/** "another Mac" to "Another Mac", for the start of a line. A name stays. */
+/** "another machine" to "Another machine", for the start of a line. A name stays. */
 export const atStart = (runner: string) =>
-  runner.replace(/^another Mac$/, "Another Mac")
+  runner.replace(/^another machine$/, "Another machine")
 
 // --- The head and the next times ---------------------------------------------
 
@@ -269,7 +269,7 @@ const PASSED = new Map<string, (runner: string) => string>([
   ["waits_for_runner", (runner) => `A run already waited for ${runner}.`],
   ["daily_cap", () => "The runs of the day reached the limit."],
   ["runner_away", (runner) => `${atStart(runner)} was offline.`],
-  ["hub_away", () => "The hub was away."],
+  ["hub_away", () => "The machine was away."],
 ])
 
 /** Why events started no run. A row can hold one of them or many. */
@@ -278,7 +278,7 @@ const EVENTS_PASSED = new Map<string, (runner: string) => string>([
   ["waits_on_you", () => "The run before waited on you."],
   ["daily_cap", () => "The runs of 24h reached the limit."],
   ["runner_away", (runner) => `${atStart(runner)} was offline.`],
-  ["hub_away", () => "The hub was away."],
+  ["hub_away", () => "The machine was away."],
   ["changed", () => "You paused it or changed what starts it."],
 ])
 

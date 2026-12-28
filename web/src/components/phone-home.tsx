@@ -55,7 +55,6 @@ import { RowStatus } from "@/components/thin-sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
 import { QuotaMeta, useQuota } from "@/components/workspace/parts"
 import { useClock } from "@/lib/clock"
-import { atDoor } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 /** What the shell gives the home list: the palette for search. */
@@ -459,13 +458,9 @@ function PhoneQuota() {
   )
 }
 
-/**
- * The way to the Automations page, on top of the list (automations 5.15). A
- * page from a runner has no automation screens yet.
- */
+/** The way to the Automations page, on top of the list (automations 5.15). */
 function AutomationsRow() {
   const { id, to, label, icon: Icon } = screens.automations
-  if (atDoor) return null
   return (
     <Link
       to={to}

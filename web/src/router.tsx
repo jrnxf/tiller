@@ -14,12 +14,12 @@ import {
 import * as React from "react"
 
 import { loadNewAutomationDefaults } from "@/api/automation-defaults"
+import { automationMachines } from "@/api/automation-machines"
 import { automationSettingsQuery, automationsQuery } from "@/api/automations"
 import { ApiRequestError, signinGate } from "@/api/client"
 import { loadHubFacts } from "@/api/new-thread-facts"
 import { appChooseFolder, appSettings } from "@/api/new-thread-ports"
 import {
-  hubBase,
   hubClient,
   threadSourceOf,
   protocolClient,
@@ -327,21 +327,19 @@ const settingsScreenRoutes = [repositorySettingsRoute] as const
 // --- End of the settings screens block --------------------------------------
 
 // --- The Automations screens (automations spec 5.15) ------------------------
-// They read `/v1/automations`, not the host API, so the shell shows them too.
-// A shell with no hub has no settings to read.
-const readAutomationSettings = async () =>
-  (await hubBase()) === null
-    ? null
-    : queryClient.ensureQueryData(automationSettingsQuery)
-
+// They read `/v1/automations` of each machine that the app follows.
 const automationsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/automations",
   // The page says a failed read by itself, so the loader never throws.
   loader: async () => {
-    await Promise.allSettled([
-      queryClient.ensureQueryData(automationsQuery()),
-      readAutomationSettings(),
+    await Promise.all([
+      ...automationMachines
+        .keys()
+        .flatMap((key) => [
+          queryClient.prefetchQuery(automationsQuery(key)),
+          queryClient.prefetchQuery(automationSettingsQuery(key)),
+        ]),
       loadNewAutomationDefaults(queryClient),
     ])
   },

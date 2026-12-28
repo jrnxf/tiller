@@ -140,7 +140,7 @@ export function threadSources(
  * The `Fetch` of the app (./tab-streams), and in a dev build the fake source
  * under its base URL.
  */
-const windowFetch: Fetch = async (input, init) => {
+export const windowFetch: Fetch = async (input, init) => {
   if (import.meta.env.DEV && input.startsWith(`${FAKE_BASE}/`)) {
     const source = await fakeSource()
     return source.fetch(new Request(input, init))
