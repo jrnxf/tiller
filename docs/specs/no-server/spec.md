@@ -336,7 +336,7 @@ Decisions that a new record amends:
 | 0009 | The phone is still the installed web app. The saved copy and the outbox are new parts of it |
 | 0013, item 6 | No change of the rule. The cost line changes: no server, but an HTTPS front such as Tailscale |
 | 0020 | A machine with an active automation gets a service |
-| 0021, item 1 and its last consequence | The runner decides when, and runs the work |
+| 0021, item 1 and its third consequence | The runner decides when, and runs the work |
 | 0022, item 3, and 0023 | The parked webhook path goes. Events go to the local clock |
 
 Decision 0014 orders the earlier builds. Its hub copy goes with the hub. Its host runner (items 2 and 4) is not needed: an always-on machine runs the normal runner.
@@ -399,7 +399,7 @@ The state on 2026-12-28, after the hub left the repository (PR 1181). Each check
 | The phone reads a thread, sends a message and answers an approval through the door | The full run in Chromium. `e2e/door.spec.ts` covers the pairing and the page | Safari |
 | A remote device cannot reach a terminal or pair a device | `runner/server/door.test.ts`: "a phone opens a terminal on my Mac". The reviews of the door | - |
 | A removed device loses access at once | `runner/server/door.test.ts`: "a removed phone keeps its open thread stream". In a review, `device remove` cut two open streams in 274ms, and the next request got 401 | - |
-| A push arrives on the phone, and Settings shows its last receipt | The full run, through the push service of Google in Chromium | An iPhone with this build, and the push service of Apple |
+| A push arrives on the phone, and Settings shows its last receipt | The arrival: the full run, through the push service of Google in Chromium. The stored receipt: `runner/push/push.test.ts` | An iPhone with this build, the push service of Apple, and the receipt row in Settings |
 | An opened thread is readable with the machine off, and a queued message arrives once | The full run and `e2e/outbox.spec.ts` | A connection that drops in the middle of a send on a real network |
 | An automation, a reminder and a GitHub trigger fire on a machine with no hub. A late run follows the 12h rule | The full run: an automation at its time, late runs, a missed one after 13h, and a late reminder. GitHub triggers: `runner/events/loop.test.ts` | A real GitHub event in the full run, and a real sleep of a Mac |
 | The README, the host page and the decisions describe one route | PR 1181 removed the host page and changed the README. Decision [0024](../../decisions/0024-tiller-needs-no-server.md) amends eight records | - |

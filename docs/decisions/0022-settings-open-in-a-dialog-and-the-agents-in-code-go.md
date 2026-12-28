@@ -1,6 +1,6 @@
 # 0022: Settings open in a dialog, and the agents in code go
 
-Status: the owner made these three picks on 2026-12-26, in a review page with mocks, during the plan of automations (decision [0021](0021-automations.md)). Item 2 is built, apart from the drop of the tables ([issue 17](../specs/remove-agents-in-code/issues/17-drop-the-tables.md)). Each pick is a build of its own.
+Status: the owner made these three picks on 2026-12-26, in a review page with mocks, during the plan of automations (decision [0021](0021-automations.md)). Item 2 is built. The tables went with the hub ([issue 17](../specs/remove-agents-in-code/issues/17-drop-the-tables.md)). Each pick is a build of its own.
 
 Amended on 2026-12-28. The parked receive path of item 3 goes with the hub (decision [0024](0024-tiller-needs-no-server.md)).
 

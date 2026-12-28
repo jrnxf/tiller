@@ -11,9 +11,9 @@ This record amends eight earlier ones:
 | [0013](0013-product-scope.md), item 6 | The rule stays: no hosted relay, no account, no telemetry. The cost changes: a person needs no server, but an HTTPS front such as Tailscale |
 | [0014](0014-thread-system-plan.md) | Its hub copy goes with the hub. Its host runner (items 2 and 4) is not needed: a machine that is always on runs the normal runner |
 | [0020](0020-runners-on-other-machines.md) | An added machine with an active automation gets a service, so its clock survives a reboot. An added machine pairs with no hub: the Mac app reads it over SSH |
-| [0021](0021-automations.md), item 1 and its last consequence | The runner decides when, and the same runner does the work. An app with no server has automations |
+| [0021](0021-automations.md), item 1 and its third consequence | The runner decides when, and the same runner does the work. An app with no server has automations |
 | [0022](0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md), item 3 | The parked receive path for webhooks goes: the relay Worker, the queue reader and the signature check |
-| [0023](0023-github-events-come-from-a-poll-of-the-runner.md) | The events of the poll go to the clock of the same runner, and to no service |
+| [0023](0023-github-events-come-from-a-poll-of-the-runner.md), item 2 | The events of the poll go to the clock of the same runner, and to no service |
 
 ## Question
 
@@ -25,13 +25,13 @@ The phone, the browser and the automations needed a hub: a Linux server that is 
 |---|---|
 | Steps from the download to a thread on the phone | 8 with the hub, 4 without it (spec section 1) |
 | Tables of the hub's database | 63 |
-| An entry on the page after a send, through two HTTPS proxies | 37ms to 89ms in Chromium, 71ms to 127ms in Firefox |
+| An entry on the page after a send, through two reverse proxies, with HTTPS at the first | 37ms to 89ms in Chromium, 71ms to 127ms in Firefox |
 | Pushes that a runner sent and a browser reported | 9 of 9 through Google, 6 of 6 through Mozilla |
 | The page inside the runner binary | 0.99 MB more, or 0.4% |
 | The full run with no hub (`bun run no-server`) | 39 of 39 checks |
 | An automation in that run | It started 14ms after its time |
 
-Limits of this data: each number is from one Linux machine, with the browser on the same machine. The spec has the method of each one in sections 2.5, 2.6 and 6.2.
+Limits of this data: each measured number is from one Linux machine, with the browser on the same machine. The spec has the method of each one in sections 1, 2.1, 2.5, 2.6 and 6.2.
 
 ## Decisions
 

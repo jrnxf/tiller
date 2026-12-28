@@ -2,7 +2,7 @@
 
 Status: the owner made these picks on 2026-12-25 and 2026-12-26, in three review pages with sketches and mocks. The build is planned in [the automations spec](../specs/automations/spec.md). Nothing is built.
 
-Amended on 2026-12-28. The runner decides when and does the work, so item 1 and the last consequence do not hold (decision [0024](0024-tiller-needs-no-server.md)).
+Amended on 2026-12-28. The runner decides when and does the work, so item 1 and the third consequence do not hold, and a run place pairs with no hub (decision [0024](0024-tiller-needs-no-server.md)).
 
 This record amends two earlier ones:
 
