@@ -1,6 +1,6 @@
 # The store and the clock of automations in the runner
 
-Status: not started.
+Status: built in PR 1159. Changed from the plan: the ask of a run is in the row of the run, and the note is in the row of the automation, so neither has a table. The start of a run is the time of its message in the log, not the time of its send. A reminder is recorded as failed with the reason `not_built`. A daily rule whose local time a clock change skips runs at the end of the gap, as in the slot engine.
 
 Wave 3. Spec: [tiller with no server](../spec.md), section 5.8.
 

@@ -8,6 +8,30 @@ import {
   text,
 } from "drizzle-orm/sqlite-core"
 
+import type {
+  AutomationMaker,
+  AutomationResult,
+  AutomationTrigger,
+  Command,
+  GitHubEvent,
+  ThreadPlace,
+} from "@jrnxf/tiller/chat/protocol"
+
+import type {
+  AutomationKind,
+  AutomationState,
+} from "../../shared/automations/record"
+import type {
+  AutomationOutcome,
+  AutomationRunBy,
+} from "../../shared/automations/run"
+
+/** The command that starts a run: a new thread, or a message in one. */
+export type RunCommand = Extract<
+  Command,
+  { type: "thread.create" | "message.send" }
+>
+
 /** One row for each thread that the runner owns. */
 export const threads = sqliteTable("threads", {
   id: text("id").primaryKey(),
@@ -431,4 +455,114 @@ export const devices = sqliteTable("devices", {
   madeAt: integer("made_at").notNull(),
   /** The last use, in ms, or null before one. At most one write a minute. */
   lastUsedAt: integer("last_used_at"),
+})
+
+const time = (name: string) => integer(name, { mode: "timestamp_ms" })
+const flag = (name: string) => integer(name, { mode: "boolean" })
+
+/**
+ * The automations of this runner (no server spec 5.8). `nextAt` is the next
+ * due time, and null while none is to come. A deleted one keeps its row.
+ */
+export const automations = sqliteTable("automations", {
+  id: text("id").primaryKey(),
+  kind: text("kind").$type<AutomationKind>().notNull(),
+  name: text("name").notNull(),
+  prompt: text("prompt").notNull(),
+  trigger: text("trigger", { mode: "json" })
+    .$type<AutomationTrigger>()
+    .notNull(),
+  state: text("state").$type<AutomationState>().notNull(),
+  nextAt: time("next_at"),
+  place: text("place", { mode: "json" }).$type<ThreadPlace>(),
+  result: text("result").$type<AutomationResult>(),
+  thread: text("thread"),
+  provider: text("provider"),
+  model: text("model"),
+  effort: text("effort"),
+  permissionMode: text("permission_mode"),
+  quiet: flag("quiet"),
+  dailyCap: integer("daily_cap"),
+  note: text("note"),
+  noteAt: time("note_at"),
+  /** When the owner last cleared the note. No older note comes back. */
+  noteClearedAt: time("note_cleared_at"),
+  madeBy: text("made_by", { mode: "json" }).$type<AutomationMaker>().notNull(),
+  createdAt: time("created_at").notNull(),
+  updatedAt: time("updated_at").notNull(),
+  deletedAt: time("deleted_at"),
+  /** The last resume or change of the trigger. No older event starts it. */
+  eventsSince: time("events_since"),
+})
+
+/** The history of the automations, by due time (automations spec 5.11). */
+export const automationRuns = sqliteTable("automation_runs", {
+  /** Also the id of the command that starts the run. */
+  id: text("id").primaryKey(),
+  automationId: text("automation_id").notNull(),
+  /** The key of the due time, or of the first event. Null for a "Run now". */
+  slotKey: text("slot_key"),
+  dueAt: time("due_at").notNull(),
+  /** The last due time of a row that holds more than one. */
+  dueTo: time("due_to"),
+  count: integer("count").notNull(),
+  /** Null while the run works. */
+  outcome: text("outcome").$type<AutomationOutcome>(),
+  reason: text("reason"),
+  detail: text("detail"),
+  startedAt: time("started_at"),
+  endedAt: time("ended_at"),
+  lateMs: integer("late_ms"),
+  waitedMs: integer("waited_ms"),
+  waitsSince: time("waits_since"),
+  /** The last news to the owner about the ask that the run waits on. */
+  toldAt: time("told_at"),
+  /** The thread that the run was sent to. */
+  thread: text("thread"),
+  /** The first turn of the run, once its message is in the log. */
+  turn: text("turn"),
+  /** The command of the run, until the core of the runner took it. */
+  sends: text("sends", { mode: "json" }).$type<RunCommand>(),
+  by: text("by").$type<AutomationRunBy>().notNull(),
+  /** How many events the row holds. Null for a due time and a "Run now". */
+  events: integer("events"),
+  eventWords: text("event_words"),
+  catchUp: flag("catch_up").notNull(),
+})
+
+/** Each GitHub event that an automation took (event triggers spec 5.7). */
+export const automationEvents = sqliteTable(
+  "automation_events",
+  {
+    automationId: text("automation_id").notNull(),
+    key: text("key").notNull(),
+    event: text("event", { mode: "json" }).$type<GitHubEvent>().notNull(),
+    at: time("at").notNull(),
+    reportedAt: time("reported_at").notNull(),
+    /** The row of the history that holds it. Null while it waits. */
+    run: text("run"),
+    state: text("state")
+      .$type<"waits" | "sent" | "missed" | "skipped">()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.automationId, t.key] })],
+)
+
+/** What the owner changed of the settings of automations. One row. */
+export const automationSettings = sqliteTable("automation_settings", {
+  id: integer("id").primaryKey(),
+  minGapMs: integer("min_gap_ms"),
+  runsPerDay: integer("runs_per_day"),
+  active: integer("active"),
+  result: text("result").$type<AutomationResult>(),
+  quiet: flag("quiet"),
+  modes: text("modes", { mode: "json" })
+    .$type<Record<string, string>>()
+    .notNull(),
+})
+
+/** The last tick of the clock of the automations. One row. */
+export const automationClock = sqliteTable("automation_clock", {
+  id: integer("id").primaryKey(),
+  lastTickAt: time("last_tick_at").notNull(),
 })
