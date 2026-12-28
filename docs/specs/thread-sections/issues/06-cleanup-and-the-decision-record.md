@@ -1,6 +1,6 @@
 # Cleanup and the decision record
 
-Status: not started.
+Status: done, less the mover of local snoozes (item 1). It stays until each device of the owner has started once with this build.
 
 Wave 4. Spec: [thread sections](../spec.md), sections 4.8 and 7. Needs: tasks 3, 4 and 5.
 

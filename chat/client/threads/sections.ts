@@ -5,7 +5,6 @@ import { threadTree, type TreeNode } from "./tree"
 
 import type { ThreadSection } from "../../protocol"
 import type { ListThread } from "./join"
-import type { LocalMarks } from "./marks"
 
 export type ThreadSections = Record<ThreadSection, TreeNode[]>
 
@@ -21,7 +20,7 @@ export function threadsOfTree(node: TreeNode): [ListThread, ...ListThread[]] {
  */
 export function sectionsOf(
   threads: readonly ListThread[],
-  context: { needsYou: ReadonlySet<string>; marks?: LocalMarks; now: number },
+  context: { needsYou: ReadonlySet<string>; now: number },
 ): ThreadSections {
   const { needsYou, now } = context
   const inputOf = (thread: ListThread): SectionInput => ({

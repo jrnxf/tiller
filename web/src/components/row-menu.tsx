@@ -422,7 +422,7 @@ function ArmedRowMenu({
   const [countRoom, setCountRoom] = React.useState(false)
   const { summary } = thread
   const snoozed = useThreadListValue((snapshot) =>
-    isSnoozed(thread, snapshot.marks, snapshot.now),
+    isSnoozed(thread, snapshot.now),
   )
   const archived = summary.archived
   const machine = useOwnMachine(thread.source)

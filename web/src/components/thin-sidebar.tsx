@@ -788,9 +788,9 @@ export function ThinSidebar({
     const carded = new Set(cards.map((thread) => thread.summary.id))
     return sectionsOf(
       threads.filter((thread) => !carded.has(thread.summary.id)),
-      { needsYou, marks, now },
+      { needsYou, now },
     )
-  }, [threads, cards, needsYou, marks, now])
+  }, [threads, cards, needsYou, now])
   const { pinned, rest } = React.useMemo(
     () =>
       splitPins(
@@ -1592,9 +1592,7 @@ export function ThinSidebar({
         computers={computers}
         pinned={depth > 0 || item.low || needsOnly ? null : pins.includes(id)}
         wakesAt={
-          isSnoozed(thread, marks, now)
-            ? (thread.summary.snooze?.until ?? null)
-            : null
+          isSnoozed(thread, now) ? (thread.summary.snooze?.until ?? null) : null
         }
         onNavigate={onRowNavigate}
         popover={popoverRef}

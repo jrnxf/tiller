@@ -56,11 +56,7 @@ export function ownerInputOf(
 }
 
 /** Whether a thread is snoozed now, from its summary. */
-export function isSnoozed(
-  thread: ListThread,
-  _marks: LocalMarks,
-  now: number,
-): boolean {
+export function isSnoozed(thread: ListThread, now: number): boolean {
   return isSnoozeHeld(thread.summary, now)
 }
 
@@ -79,8 +75,7 @@ export function needsYouSet(
         now: context.now,
       }),
     )
-    const held =
-      isSnoozed(thread, context.marks, context.now) || isSettled(summary)
+    const held = isSnoozed(thread, context.now) || isSettled(summary)
     if (countsAsNeedsYou(owner, held)) ids.add(summary.id)
   }
   return ids

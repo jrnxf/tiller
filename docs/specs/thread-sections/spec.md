@@ -106,7 +106,7 @@ So a need of a child can never hide under a settled parent.
 
 What differs from T3, on purpose:
 
-- No Pinned section and no thread groups (section 7).
+- No thread groups with names (section 7). A pin is on one device, in the sidebar only.
 - The Working section is not a setting. It is always on.
 - A settle ends by `newsSeq`, not by "a new run starts". So a quiet run of an automation leaves a settled thread in Settled.
 

@@ -348,7 +348,7 @@ Issue 04 builds the band model around `ownerOf`: the band label with its age (pa
 ### 5.10 Needs you
 
 - The thread screens spec holds the "needs you" rule (its section 5.8, and its issue `04-owner-label.md`). The rule takes a snoozed thread out of the set. That includes how the shared core works it out until the protocol defines the "needs you" mark. This spec links to the rule and does not copy it. The gap table lists the protocol rule (section 5.24).
-- This spec owns only the snooze itself: its choices, when it ends, and where it is stored (section 5.17).
+- The [thread sections](../thread-sections/spec.md) spec owns the snooze and the settle: when each one ends, and where it is stored (its sections 4.4 to 4.8).
 - The row "Needs you" shows the number of threads that need you, plus the run profiles that wait for your approval. The shared core holds one count. The count line of the full list, the palette, the Dock badge, the Dock menu and the menu bar item read the same count.
 - A run profile that waits for approval needs you (issue 21). Only the host gives them: the hub source of the browser build reads them from `profiles` of `GET /v1/threads` and from the `profiles` frame of its list stream, beside the host threads (hub copy spec section 5.14). A profile is no thread, so it has no row in the plain list. GitHub sends a notification for a deployment that waits for review, and lists "Requests to approve a deployment" among its push notifications. Linear puts every notification in one Inbox, a pull request that needs action included. Both put a request to approve with the other work that waits for you.
 - A click filters the list (thin and full) to those threads, as a view with the empty text "Nothing needs you." The waiting profiles lead the filter, each as a row that names its repository and opens its profile page, where the owner approves it. A second click, or Esc, clears the filter.
@@ -444,10 +444,10 @@ Decision [0013](../../decisions/0013-product-scope.md) cuts themes and a large s
 | App shape | The app opens on a new thread | Kept. Codex, ChatGPT and Claude desktop open on a new chat |
 | App shape | The search row with its key, skeleton rows, ages with no space | Kept |
 | App shape | The six dashboard screens (Home, Runs, Known issues, Schedule, Machine, Usage) | Replaced by the five Workspace screens. Runs, Known issues and Schedule stay reachable from the palette and an agent page. The routes are in the table below |
-| Needs you sidebar (2026-12-16) | Sections Needs you, Working, Snoozed, Settled | Replaced by groups by repository, the "Needs you" filter and part 3 of a row. Archived and ended threads leave the list. Archived threads show in the Archived view (section 5.17) |
+| Needs you sidebar (2026-12-16) | Sections Needs you, Working, Snoozed, Settled | Replaced by groups by repository, the "Needs you" filter and part 3 of a row. Archived and ended threads leave the list. Archived threads show in the Archived view (section 5.17). Later, the [thread sections](../thread-sections/spec.md) spec brought Working, Snoozed and Settled back |
 | Needs you sidebar | The needs Answer, Offer, Failed and New host | Answer and Failed map to cases of the owner label. Offer and New host are dropped in the first build (section 5.10) |
 | Needs you sidebar | The hover card | Replaced by the band of the full list, which shows the same words. The thin sidebar has a popover with the facts of the thread (section 5.7) |
-| Needs you sidebar | The ⋯ menu and the right-click menu: rename, copy a link, snooze, dismiss | Kept on both the thin row and the band, for both kinds of thread (section 5.17). For a host thread, snooze and dismiss write to the host API. For a Mac thread, snooze is a state of the shared core, and dismiss archives the thread |
+| Needs you sidebar | The ⋯ menu and the right-click menu: rename, copy a link, snooze, dismiss | Kept on both the thin row and the band, for both kinds of thread (section 5.17). "Settle" replaced "Dismiss", and the runner holds the snooze ([thread sections](../thread-sections/spec.md), section 4.10) |
 | Needs you sidebar | Generated titles and repository marks | Kept. The title comes from the summary. The mark shows the image of the host API with a hub, else its two letters |
 
 Each route of `web/src/router.tsx` today, and what the shell does with it:
@@ -485,7 +485,8 @@ The new routes are `/agents`, `/machines` and `/repositories`, one for each Work
 | ⌘⌥S | Open Automations ([automations](../automations/spec.md) section 5.15) | Anywhere | No product found. A pick of the automations spec |
 | ⌘/ | Show the list of keys | Anywhere | Codex |
 | ⌃` | Show or hide the terminal (thread screens section 5.16) | A thread of this Mac | VS Code, Cursor, Zed |
-| S | Snooze the open or marked thread until tomorrow (section 5.17) | A thread, full list | No product found. A pick of this draft |
+| S | Snooze the open or marked thread until tomorrow, or wake it (section 5.17) | A thread, full list | No product found. A pick of this draft |
+| E | Settle the open or marked thread, or take it back ([thread sections](../thread-sections/spec.md), section 4.10) | A thread, full list | A pick |
 | ↑ ↓ | Move the keyboard mark | Full list, palette | All |
 | j k | Move the keyboard mark | Full list | No product found. A pick of this draft |
 | Enter | Open the marked row | Full list, palette | All |
@@ -503,9 +504,9 @@ The new routes are `/agents`, `/machines` and `/repositories`, one for each Work
 - **View.** Hide the sidebar (⌘B), Full list (⌘⇧L), Needs you (⌘⌥A), Terminal (⌃`), Reload (only in a dev build), Toggle developer tools (only in a dev build), Actual size, Zoom in, Zoom out.
 - **Go.** Next thread, Previous thread, Automations (⌘⌥S), the five Workspace screens.
 - **Window** and **Help**, with the standard roles. Help opens the key list.
-- **A row menu** (⋯ and right-click on a row or a band): Open, Rename, Copy link, Snooze, Dismiss, Archive (`thread.update` with `archived`), Delete (`thread.delete`, after a confirm dialog). The menu is the same on both kinds of thread.
-- **Snooze.** One item: "Snooze until tomorrow" (09:00), with the key `S`. The needs-you sidebar spec cut its three choices to this one (its issue 04, "What the build changed"). A snooze ends when its time ends, or when a new turn starts in the thread. A run of an automation that may be quiet ends it only at its first news (automations spec 5.7). The "needs you" rule of the thread screens spec (its section 5.8) takes a snoozed thread out of the set. A snoozed row has the item "Wake now". For a host thread, snooze writes to the host API (`/api/threads/:chain/snooze`). For a Mac thread, snooze is a state of the shared core that the app stores, as the local seen mark is: one mark for each device, behind the same storage port. The wire has no snooze, and the protocol spec leaves it to the screens (its section 10).
-- **Dismiss.** For a host thread, it writes to the host API (`/api/threads/:chain/settle`). For a Mac thread, it archives the thread: `thread.update` with `archived`, the same command as Archive.
+- **A row menu** (⋯ and right-click on a row or a band): Open, Rename, Copy link, Pin, Settle, Snooze, Archive (`thread.update` with `archived`), Delete (`thread.delete`, after a confirm dialog). The menu is the same on both kinds of thread.
+- **Snooze.** One item: "Snooze until tomorrow" (09:00), with the key `S`. A snoozed thread has the item "Wake now". The runner of the thread holds the snooze, so each device shows the same. A snooze ends at its time, or when the thread asks, needs an approval or fails. The rule is in the [thread sections](../thread-sections/spec.md) spec (section 4.4), and the reasons are in [decision 0025](../../decisions/0025-a-thread-settles-and-snoozes-in-the-runner.md).
+- **Settle.** One item, with the key `E`. It replaced "Dismiss", which archived the thread. A settled thread leaves the groups and shows at the end of the list ([thread sections](../thread-sections/spec.md), sections 4.3 to 4.7).
 - **The Archived view.** The palette entry "Archived threads" opens the list of archived threads. Its row menu has Unarchive (`thread.update` with `archived` off) in place of Archive. Esc goes back to the list.
 - **The Dock menu.** New thread, and the threads that need you, at most 5.
 - **The menu bar item.** It shows when "Show the app in" is Menu bar or Both (section 5.14). The main process draws it with a `Tray`. A `Tray` needs an image (section 2), so the bundle holds a template image for it. The icon stays in view at a count of 0. Its title is the needs-you count, with no title at 0. Its menu holds what the Dock menu holds: New thread and the threads that need you, at most 5. Then "Show the window" and "Quit". A click on a thread opens the window on it. A click on the item opens the menu only. The window shows through "Show the window". ChatGPT offers the Dock, the menu bar, or both (section 2).
@@ -578,7 +579,7 @@ Decision 0008 shares the protocol and the stream state with the later phone UI. 
 | The set of threads that need you, from `ownerOf`, its count, and the filter | The phone shows the same count, and push opens the same view. The phone home list uses the same rule (thread screens spec, section 5.12) |
 | The tail streams of the threads in the state `waiting`, at most 5 (section 5.10) | The phone answers a card in place too |
 | The seen mark: the larger of the two sources, and "new" from it. Until the seen path exists, a local mark for each device | The phone and the Mac must agree on what is new |
-| The snooze of a Mac thread: a local mark for each device, behind the storage port of the seen mark (section 5.17) | The needs-you set of the phone leaves out a snoozed thread by the same rule (thread screens spec, section 5.8) |
+| The section of a thread: active, working, snoozed or settled, from the state of the runner ([thread sections](../thread-sections/spec.md), section 4.3) | The phone list, the board and the search give the same answer |
 | The band model: the label with its age (part 1) and the lines of part 2. Part 3 is `ownerOf` of the thread screens spec | The phone shows the same parts in a narrow form |
 | The search over the summaries | The phone has the same search |
 | The settings of the app that are not about one device: where a new thread runs, and for each repository where its new threads run and its default mode | The same choices on the phone |
@@ -619,7 +620,7 @@ Two fakes serve the tests, each for its own layer. The fake runner of issue 02 t
 | Seen: a row is no longer new | `PUT /v1/threads/:thread/seen` when the thread view is open, the window has focus and the last entry is in view, at most once each 2s for each thread (protocol section 5.16). A gap until protocol issue 09 (section 5.16). Fallback: a local mark for each device, and no seen write |
 | Search | The summaries in the shared core (local). Log text: gap |
 | Row menu: rename, archive, unarchive, delete | `thread.update`, `thread.delete` (wire) |
-| Row menu: snooze, dismiss | Host API for a host thread. For a Mac thread: snooze is a state of the shared core (local), and dismiss is `thread.update` with `archived` (wire) |
+| Row menu: settle, snooze | `thread.settle` and `thread.snooze` (wire) |
 | Archived view | `GET /v1/threads?archived=only` and its stream (wire, protocol section 5.21, issue 12). Until issue 12 lands, the summaries with the archived mark: the runner lists each thread, archived ones too |
 | Runner states | `ensure()`, `watch()`, `stop()` and the update of runner issue 07, in the main process (local). `GET /v1/info` (wire) |
 | Settings: the runner, its removal, its update, its log | The functions of runner issue 07 through the preload (local) |
