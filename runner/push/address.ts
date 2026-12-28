@@ -23,7 +23,10 @@ const PRIVATE_V4: readonly (readonly [string, number])[] = [
   ["240.0.0.0", 4],
 ]
 const PRIVATE_V6: readonly (readonly [string, number])[] = [
-  ["::", 127],
+  // With "::1", and the old form of an IPv4 address in IPv6.
+  ["::", 96],
+  // NAT64 of a local network. Its prefix can have any length.
+  ["64:ff9b:1::", 48],
   ["fc00::", 7],
   ["fe80::", 10],
   ["fec0::", 10],
