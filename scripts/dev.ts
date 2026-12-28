@@ -51,9 +51,24 @@ async function pairDevice(runner: DoorRunner): Promise<string> {
   return credential
 }
 
-/** Says in the page that a runner serves it, as the door does. */
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i
+
+/**
+ * Says in the page that a runner serves it, as the door does. And it refuses
+ * `/v1` under each other host name: Vite can be told to take more names, and
+ * the proxy adds the credential to all that it passes.
+ */
 const fromRunner: Plugin = {
   name: "tiller-dev-door",
+  // This runs before the proxy of Vite.
+  configureServer: (server) => {
+    server.middlewares.use((request, response, next) => {
+      const local = LOCAL_HOST.test(request.headers.host ?? "")
+      if (local || !request.url?.startsWith("/v1")) return next()
+      response.writeHead(403, { "content-type": "text/plain" })
+      response.end("bun run dev answers /v1 only on this machine.")
+    })
+  },
   transformIndexHtml: () => [
     {
       tag: "meta",
@@ -87,7 +102,12 @@ let runner: DoorRunner | undefined
 let stopping = false
 
 async function end(code: number): Promise<never> {
-  await runner?.stop()
+  try {
+    await runner?.stop()
+  } catch (error) {
+    console.error(error)
+    process.exit(1)
+  }
   process.exit(code)
 }
 
@@ -120,7 +140,8 @@ try {
     const vite = await createServer({
       configFile: join(import.meta.dir, "../web/vite.config.ts"),
       plugins: door.plugins,
-      server: { port, proxy: door.proxy },
+      // The default host, by name: with none, Vite says to use --host.
+      server: { host: "localhost", port, proxy: door.proxy },
     })
     // Vite ends the process at a SIGTERM, before the runner stopped.
     process.removeAllListeners("SIGTERM")
@@ -139,6 +160,8 @@ try {
   started = true
   if (stopping) await end(0)
 } catch (error) {
+  // Ctrl+C reaches the runner too, so its start fails. That is no error.
+  if (stopping) await end(0)
   console.error(error)
   await end(1)
 }

@@ -109,7 +109,8 @@ The hub files of `desktop/` (`main/hub.ts`, `test/fake-hub.ts`, `e2e/hub.spec.ts
 | `scripts/lint/tiller-plugin.ts` and its test | the `@platform/` specifiers, and the two messages of `no-raw-sql` that name `platform/db`. Not sure: after the removal the chat wall can read simpler, because one side of it is gone |
 | `scripts/old-names.ts` and its test | the patterns for `./platform/cli.ts` and the Postgres names. They guard a rename that is done. Not sure: they do no harm when they stay |
 | `e2e/support/build.ts` | `"platform"` in the list of folders that do not change the build. Its `stat` fails when the folder is gone |
-| `.github/dependabot.yml`, `audit.yml`, `bunfig.toml`, `playwright.config.ts` | nothing |
+| `.github/dependabot.yml`, `audit.yml`, `bunfig.toml` | nothing |
+| `playwright.config.ts` | only the comment at line 15, which says that no Postgres starts |
 
 `e2e/no-server.ts` looks for a process of `platform/` or Postgres. It can stay: it proves that none runs.
 
@@ -123,6 +124,8 @@ Only `platform/` reads these now. The compiler does not name them, because the d
 - Not sure: `mailbox.ts` and `copy.ts`. The outbox of the page and the store of the runner can use types of them. Read their users again after issue 19.
 
 Old comments that name a `platform/` file: `chat/protocol/events.ts:3`, `desktop/main/scheme.ts:20` and `:160`, `desktop/main/bridge.ts:736`, `web/src/api/automation-settings.ts:130`. The first half did not change them, because other branches edit these parts.
+
+Comments that name Postgres: `chat/protocol/automation-api.ts:32` (the reason for the refusal of a NUL: check what SQLite does before you change the rule), `runner/launchd/shell-path.ts:8` (a tool that a measurement found, so it can stay) and `playwright.config.ts:15`.
 
 ### Docs
 
