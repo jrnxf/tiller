@@ -1,6 +1,8 @@
 # The protocol, the runner and the tool
 
-Status: built in PR 1074. Changed from the plan:
+Status: dropped, and the code is removed. It was built in PR 1074. The owner dropped the tool on 2026-12-27, so that no path collects secrets where an agent could go rogue. The agent gives the owner exact steps instead (the status of [the spec](../spec.md)). The rest of this file is history.
+
+Changed from the plan, when it was built:
 
 - `@hpke/core` 1.10.1 runs in Bun 1.4.5 (a key pair, a seal and an open take about 8ms), so no WebCrypto fallback was written. The seal of the app side (`sealSecret`) is in `runner/secrets/seal.ts` for the tests. Issue 02 moves it to `chat/client/`.
 - A label, the reason or a placeholder with a hidden character is refused, not split into chips as the text of an approval is. The card is new, so a refusal keeps each deceptive character away from the owner with no chip drawing.

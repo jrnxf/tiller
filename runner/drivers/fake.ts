@@ -11,9 +11,7 @@
 // the stop resolves only after the turn ended, as in the Claude driver. The
 // fake takes the files of a draft and ignores their bytes (runner issue
 // 09). With `attachments: false`, it takes none, and a draft with files
-// rejects, as in the Claude driver. A `tool` step calls a tool of the tool
-// server over HTTP with the token of the thread, as an agent does, and
-// waits for its answer. A stop ends the call, as Claude Code drops it.
+// rejects, as in the Claude driver.
 
 import { existsSync } from "node:fs"
 
@@ -34,9 +32,7 @@ import type {
   DriverModes,
   DriverSink,
   Driver,
-  ToolServerAccess,
 } from "../queue/types"
-import type { ToolServerName } from "../tools/tool"
 
 function noAttachments(message: Draft) {
   if ((message.attachments?.length ?? 0) > 0) {
@@ -58,24 +54,6 @@ export type FakeStep =
    * when that file exists, for a test outside the process of the runner.
    */
   | { kind: "hold"; until?: string }
-  /**
-   * Calls a thread tool with the token of the thread, and waits for its
-   * answer. Its `tool.result` event holds the text of the answer.
-   */
-  | {
-      kind: "tool"
-      server: ToolServerName
-      name: string
-      input: Record<string, unknown>
-      toolUseId: string
-    }
-
-/** The answer of a `tool` step, as the agent got it. */
-export type FakeToolAnswer = {
-  toolUseId: string
-  isError: boolean
-  text: string
-}
 
 /** What one turn plays, and the result that ends it when nothing stops it. */
 export type FakeTurn = { steps: FakeStep[]; result: ResultEvent }
@@ -116,8 +94,6 @@ export type FakeDriver = Driver & {
   holdStops(): (took: boolean) => void
   /** The ids of the tasks that `stopTask` got, in order. */
   readonly stoppedTasks: readonly string[]
-  /** The answer of each `tool` step, in order. */
-  readonly toolAnswers: readonly FakeToolAnswer[]
   /** How many calls of `stopTask` gave their answer. */
   readonly stopsAnswered: number
 }
@@ -158,8 +134,6 @@ type Playing = {
   wake: (() => void) | null
   /** Ends the wait of an `approval` step. */
   cancelAsk: (() => void) | null
-  /** Ends the call of a `tool` step. */
-  toolCall: AbortController | null
 }
 
 const noop = () => {}
@@ -181,8 +155,6 @@ export function makeFakeDriver(options: {
   stopTasks?: number
   /** The driver takes files. Default true. */
   attachments?: boolean
-  /** The tool server and the token of the thread, for a `tool` step. */
-  threadTools?: ToolServerAccess
 }): FakeDriver {
   const { sink } = options
   const takesFiles = options.attachments ?? true
@@ -195,59 +167,6 @@ export function makeFakeDriver(options: {
   const stoppedTasks: string[] = []
   let stopsAnswered = 0
   let reported: readonly ThreadTask[] = []
-  const toolAnswers: FakeToolAnswer[] = []
-
-  /** Calls a tool as Claude Code does, with the id of the call in `_meta`. */
-  async function callTool(
-    step: Extract<FakeStep, { kind: "tool" }>,
-    signal: AbortSignal,
-  ): Promise<FakeToolAnswer> {
-    const access = options.threadTools
-    const url = access?.urls[step.server]
-    if (access === undefined || url === undefined) {
-      return {
-        toolUseId: step.toolUseId,
-        isError: true,
-        text: "The fake has no tool server.",
-      }
-    }
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        signal,
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          authorization: `Bearer ${access.token}`,
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: step.name,
-            arguments: step.input,
-            _meta: { "claudecode/toolUseId": step.toolUseId },
-          },
-        }),
-      })
-      const body = (await response.json()) as {
-        result?: { isError?: boolean; content?: { text?: string }[] }
-        error?: { message?: string }
-      }
-      return {
-        toolUseId: step.toolUseId,
-        isError: body.result?.isError === true || body.error !== undefined,
-        text: body.result?.content?.[0]?.text ?? body.error?.message ?? "",
-      }
-    } catch (error) {
-      return {
-        toolUseId: step.toolUseId,
-        isError: true,
-        text: error instanceof Error ? error.message : String(error),
-      }
-    }
-  }
   /** The listed tasks that got their stop line, as the Claude driver keeps. */
   const told = new Set<string>()
   let stopHold: {
@@ -286,22 +205,6 @@ export function makeFakeDriver(options: {
           ])
           turn.cancelAsk = null
           break
-        case "tool": {
-          const call = new AbortController()
-          turn.toolCall = call
-          const answer = await callTool(step, call.signal)
-          turn.toolCall = null
-          if (turn.stopped) break
-          toolAnswers.push(answer)
-          sink.event(turn.id, {
-            type: "tool.result",
-            step: null,
-            toolUseId: answer.toolUseId,
-            isError: answer.isError,
-            output: answer.text,
-          })
-          break
-        }
         case "hold": {
           const { until } = step
           const look =
@@ -345,7 +248,6 @@ export function makeFakeDriver(options: {
       }),
       wake: null,
       cancelAsk: null,
-      toolCall: null,
     }
     live = turn
     playing.set(id, turn)
@@ -384,7 +286,6 @@ export function makeFakeDriver(options: {
         own.stopped = true
         own.wake?.()
         own.cancelAsk?.()
-        own.toolCall?.abort()
         if (live === own) live = null
       }
       await own.finished
@@ -434,9 +335,6 @@ export function makeFakeDriver(options: {
     },
     get stoppedTasks() {
       return stoppedTasks
-    },
-    get toolAnswers() {
-      return toolAnswers
     },
     get stopsAnswered() {
       return stopsAnswered

@@ -553,6 +553,7 @@ The notes spec needs an agent page: an `.html` attachment that the agent made (n
 - A dot file, such as `.env` or `.git/config`, can be shown: the agent can already read it. The hub copy (section 5.9) copies a shown file as it copies any other.
 - The runner stores the file through the code of the upload, with its limits, and the name of the file as the name. The files that one thread shows are at most 100 MiB in all, as the host limits a chat. A show that runs keeps its bytes of the total until it ends, so two shows at once cannot both pass it. A file that grows during the read is refused, and a show that the runner refuses after the store, or whose turn ended, keeps no file and no row of it, unless an upload of the same bytes made the row first or came after.
 - It writes a `chat.show` event with the reference and the caption, at the tool use of the call, as the host does. The model gets one line back: "Shown to the owner: <name>".
+- The `chat` text for the agent (`toolInstructions` in `runner/tools/index.ts`) also holds the rule for a secret: the agent never asks for the value in the chat, and never reads or prints it. It gives the owner exact steps for their own terminal or the page of the service, and goes on after the owner says that it is done. No tool collects a secret ([secret prompt spec](../secret-prompt/spec.md)).
 - The token and the gate of a live turn of the tools spec (its section 5.3) hold.
 
 A reversible pick. The owner may change it.
