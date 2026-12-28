@@ -1,42 +1,18 @@
 // The parts that the Workspace screens and the section sidebar share
-// (desktop shell spec 5.12 and 5.13): the line of a host screen with no hub,
-// the quota and the column of a screen.
+// (desktop shell spec 5.12 and 5.13): the quota and the column of a screen.
 import * as React from "react"
 
 import { usePlanUsageRead } from "@/api/limits"
 import { quotaOfLimits, type Quota } from "@/api/limits-view"
-import { useHubRefusedDevice } from "@/app/thread-list"
 import { PaneFrameContext } from "@/components/page"
 import { useSettings } from "@/components/settings/use-settings"
 import { useMinute } from "@/hooks/use-minute"
 import { cn } from "@/lib/utils"
 
-/** The words of a screen whose hub refused this device (sign-in spec 5.11). */
-export const HUB_REMOVED_LINE =
-  "This device was removed from the hub. Pair again."
-
-/**
- * The line of a host screen in the shell, in place of its data: no hub yet,
- * or a hub that refused this device. The runner threads stay either way.
- */
-export function PairHubLine({ className }: { className?: string }) {
-  const removed = useHubRefusedDevice()
-  return (
-    <p
-      data-slot="pair-hub"
-      data-state={removed ? "removed" : "none"}
-      role={removed ? "alert" : undefined}
-      className={cn("text-ui leading-5 text-muted-foreground", className)}
-    >
-      {removed ? HUB_REMOVED_LINE : "Pair a hub to see this."}
-    </p>
-  )
-}
-
 /**
  * The quota of the plan week (spec 5.12): the weekly window with the highest
- * use, from the runner of this Mac or from the Macs of the hub (more drivers
- * spec 5.8). Null with no current reading.
+ * use, from the machines of the page (more drivers spec 5.8). Null with no
+ * current reading.
  */
 export function useQuota(): Quota | null {
   const { limits } = usePlanUsageRead()

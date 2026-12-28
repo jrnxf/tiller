@@ -1,8 +1,8 @@
 // The repository list of a runner and its trust marks (runner spec 5.11).
 // The paths are on the socket only: `GET` and `POST /v1/repositories`,
 // `PATCH` and `DELETE /v1/repositories/:id`, and the approvals of git shell
-// settings below. A hub reads the list with `new.ask` (`./new-thread.ts`).
-// No command and no hub frame sets a mark (runner rule 9). Only the schemas live here. Each later field is
+// settings below. No command
+// sets a mark (runner rule 9). Only the schemas live here. Each later field is
 // optional (rule 7), so an older app reads the answer of a newer runner.
 import { z } from "zod"
 
@@ -52,7 +52,6 @@ export type Repository = z.infer<typeof repositorySchema>
 export const repositoryListSchema = z.looseObject({
   repositories: z.array(repositorySchema),
 })
-export type RepositoryList = z.infer<typeof repositoryListSchema>
 
 /**
  * The body of `POST /v1/repositories`. The folder must exist on the Mac.
@@ -62,7 +61,6 @@ export const repositoryAddSchema = z.looseObject({
   folder: z.string().min(1),
   trust: z.boolean(),
 })
-export type RepositoryAdd = z.infer<typeof repositoryAddSchema>
 
 /**
  * The body of `PATCH /v1/repositories/:id`: sets or takes back the mark,
@@ -75,12 +73,11 @@ export const repositoryPatchSchema = z
     setup: z.string().min(1).optional(),
   })
   .refine((body) => body.trust !== undefined || body.setup !== undefined)
-export type RepositoryPatch = z.infer<typeof repositoryPatchSchema>
 
 // The approvals of the git shell settings of a repository (runner spec
 // 5.11): `GET` and `POST /v1/repository-commands`, `DELETE
 // /v1/repository-commands/:id`. The paths are on the socket only, as the
-// marks are: no command and no hub frame approves (runner rule 9).
+// marks are: no command approves (runner rule 9).
 
 /**
  * One path that a shell setting names, as the runner reads it from the

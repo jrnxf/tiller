@@ -27,12 +27,8 @@ export function phoneGroupsOf(
 ): PhoneGroups {
   const groups: PhoneGroups = { needsYou: [], working: [], recent: [] }
   for (const thread of threads) {
-    const { id, state, owner } = thread.summary
-    // A thread of a Mac that the owner removed from the hub takes no
-    // command and no Mac moves it (hub copy spec 5.9): a row of Recent with
-    // the mark "Removed", not a card with buttons that the hub refuses.
-    if (owner?.removed === true) groups.recent.push(thread)
-    else if (needsYou.has(id)) groups.needsYou.push(thread)
+    const { id, state } = thread.summary
+    if (needsYou.has(id)) groups.needsYou.push(thread)
     else if (state === "running" || state === "waiting") {
       groups.working.push(thread)
     } else groups.recent.push(thread)

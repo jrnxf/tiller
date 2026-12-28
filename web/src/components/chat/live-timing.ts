@@ -1,7 +1,7 @@
 // The timing of the live run page (spec "a live run page that does not
 // flicker or jump", 4.1). Each value is inside the range of the sources in
 // spec 2.3. The tuning task (issue 09) set them on a recording of the
-// live-run fixture in the fake service, at about 110 frames a second: with
+// live-run fixture in the fake source, at about 110 frames a second: with
 // these values no state of the page shows for less than `MIN_DISPLAY_MS`,
 // except text that streams in. Before, the same recording had 4 such states
 // of 12-488ms.

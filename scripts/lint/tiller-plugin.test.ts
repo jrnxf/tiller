@@ -72,7 +72,7 @@ import { join } from "node:path"
 
 const fromOutside = `import { a } from "@jrnxf/tiller/chat/client"
 import type { B } from "@jrnxf/tiller/chat/protocol"
-import { c } from "../../platform/db/runs"
+import { c } from "../../runner/store/store"
 import { d } from "@/api/keys"
 `
 
@@ -143,16 +143,16 @@ const partOut = [
 ]
 
 const outside = [
-  `import { a } from "../../platform/db/runs"`,
-  `import type { B } from "@platform/http/api-types"`,
+  `import { a } from "../../runner/store/store"`,
+  `import type { B } from "@shared/notify/web-push"`,
   `import { c } from "@/api/keys"`,
   `import { d } from "@jrnxf/tiller/define"`,
   `export { e } from "../../web/src/api/view"`,
-  `const f = import("../../platform/config")`,
+  `const f = import("../../runner/main")`,
   `import { g } from "@/chat/client/turns"`,
-  `type H = import("../../platform/http/api-types").ApiRun`,
-  `import i = require("../../platform/config")`,
-  `const j = require("../../platform/config")`,
+  `type H = import("../../runner/store/store").Store`,
+  `import i = require("../../runner/main")`,
+  `const j = require("../../runner/main")`,
 ]
 
 test("chat-wall reports each import across the wall of chat/ or out of a registry item, and no other", async () => {
@@ -161,7 +161,7 @@ test("chat-wall reports each import across the wall of chat/ or out of a registr
     await mkdir(join(dir, "chat/client"), { recursive: true })
     await writeFile(join(dir, "chat/client/inside.ts"), inside)
     await writeFile(join(dir, "chat/client/outside.ts"), outside.join("\n"))
-    // A web file: `@/` is web/src there. A platform file: `@/` is the root.
+    // A web file: `@/` is web/src there. A runner file: `@/` is the root.
     await mkdir(join(dir, "web/src/api"), { recursive: true })
     await writeFile(join(dir, "web/src/api/door.ts"), fromOutside)
     await writeFile(join(dir, "registry.json"), JSON.stringify(registry))
@@ -173,13 +173,13 @@ test("chat-wall reports each import across the wall of chat/ or out of a registr
     await writeFile(join(dir, "web/src/components/chat/helper.ts"), "")
     // A part that no item lists.
     await writeFile(join(dir, "web/src/components/chat/stray.ts"), "")
-    await mkdir(join(dir, "platform/runs"), { recursive: true })
-    await writeFile(join(dir, "platform/runs/into.ts"), intoChat.join("\n"))
-    const found = await findings(dir, ["chat", "web", "platform"], "chat-wall")
+    await mkdir(join(dir, "runner/watch"), { recursive: true })
+    await writeFile(join(dir, "runner/watch/into.ts"), intoChat.join("\n"))
+    const found = await findings(dir, ["chat", "web", "runner"], "chat-wall")
     expect(found).toEqual(
       [
         ...outside.map((_, i) => `chat/client/outside.ts:${i + 1}`),
-        ...intoChat.map((_, i) => `platform/runs/into.ts:${i + 1}`),
+        ...intoChat.map((_, i) => `runner/watch/into.ts:${i + 1}`),
         ...partOut.map(
           (_, i) =>
             `web/src/components/chat/part.tsx:${partAllowed.split("\n").length + i}`,
@@ -194,7 +194,7 @@ test("chat-wall reports each import across the wall of chat/ or out of a registr
 
 // The wall around desktop/: if the rule stops reporting, the web UI can
 // import Electron or main-process code and break in a browser, or the shell
-// can pull service code into the app.
+// can pull runner code into the app.
 const desktopInside = `import { app } from "electron"
 import { join } from "node:path"
 import { a } from "./scheme"
@@ -204,9 +204,9 @@ import { d } from "@jrnxf/tiller/runner/launchd"
 `
 
 const desktopOut = [
-  `import { f } from "../../platform/config"`,
+  `import { f } from "../../runner/main"`,
   `import { g } from "@/web/src/lib/theme"`,
-  `import { h } from "@platform/http/server"`,
+  `import { h } from "@shared/notify/web-push"`,
   `import { i } from "@jrnxf/tiller/define"`,
   `const j = import("../../runner/main")`,
   // Only the door of the launch agent, not another runner path.

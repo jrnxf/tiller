@@ -1,6 +1,6 @@
 // The ACP agents of the owner (more drivers issue 11): the shell reaches the
 // runner through the bridge, and a dev build in the browser reads the fake
-// source. The browser app has no runner, so it has no agents.
+// source. A page at a door has no agents of its own.
 import {
   acpAgentsPath,
   noAcpAgentsPath,

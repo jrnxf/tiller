@@ -276,48 +276,22 @@ export function RowStatus({
     statusKey(thinStatusOf(thread.summary, openCard, now)),
   )
   const status = statusOfKey(key)
-  // Hub only: the commands of the thread that wait at the hub (hub copy
-  // spec 5.8), next to the state. It sits outside `row-status`, so it stays
-  // in the full sidebar, where `row-status` fades out: part 1 holds the
-  // state, but no part holds the count.
-  const waiting = thread.summary.mailboxWaiting ?? 0
-  // The owner removed the Mac of the thread from the hub (hub copy spec
-  // 5.9): the copy stays readable, and the row says so in place of a state
-  // that no Mac moves any more.
-  if (thread.summary.owner?.removed === true) {
-    return (
-      <span
-        data-slot="row-status"
-        data-state="removed"
-        className="ml-auto flex shrink-0 items-center text-xs text-muted-foreground"
-      >
-        Removed
-      </span>
-    )
-  }
-  if (status === null && waiting === 0) return null
+  if (status === null) return null
   return (
     <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs num">
-      {waiting > 0 && (
-        <span data-slot="row-waiting" className="text-muted-foreground">
-          {waiting} waiting
-        </span>
-      )}
-      {status !== null && (
-        <span
-          data-slot="row-status"
-          data-state={status.state}
-          className={cn("flex items-center gap-1", statusTone[status.state])}
-        >
-          {status.ring && (
-            <span
-              aria-hidden
-              className="size-2.5 shrink-0 animate-spin-slow status-ring motion-reduce:animate-none"
-            />
-          )}
-          {status.text}
-        </span>
-      )}
+      <span
+        data-slot="row-status"
+        data-state={status.state}
+        className={cn("flex items-center gap-1", statusTone[status.state])}
+      >
+        {status.ring && (
+          <span
+            aria-hidden
+            className="size-2.5 shrink-0 animate-spin-slow status-ring motion-reduce:animate-none"
+          />
+        )}
+        {status.text}
+      </span>
     </span>
   )
 }
@@ -695,8 +669,7 @@ function GroupFace({
   const label = placeLabel(group.place)
   return (
     <>
-      {/* With no hub, the mark sends no request (MarkHubContext). */}
-      <PlaceMark place={group.place} />
+      <PlaceMark place={group.place} machine={group.threads[0]?.source} />
       <span className="truncate">{label}</span>
       <span
         data-slot="group-meta"

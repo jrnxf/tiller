@@ -37,10 +37,6 @@ const WRITE_LIMIT_MS = 30_000
 
 type Source = Pick<SourceState, "config" | "info">
 
-/** The sources that are a runner. The first one is the runner of the page. */
-const runnersOf = <T extends Pick<Source, "config">>(sources: readonly T[]) =>
-  sources.filter(({ config }) => config.kind === "runner")
-
 const notConnected = () =>
   new ApiRequestError(
     "not_connected",
@@ -76,7 +72,7 @@ export function createAutomationMachines({
   const reads = new Map<string, AutomationReads>()
   /** The machine of each automation that an answer named. */
   const homes = new Map<string, string>()
-  const all = () => runnersOf(sources())
+  const all = () => sources()
 
   const readsOf = (base: string): AutomationReads => {
     const held = reads.get(base) ?? automationReads()
@@ -226,7 +222,7 @@ export function useAutomationMachines(): readonly AutomationMachine[] {
   const others = useOtherMachines()
   const facts = useThreadListValue(({ sources }) =>
     JSON.stringify(
-      runnersOf(sources).map(({ config, info, connection }, index) => ({
+      sources.map(({ config, info, connection }, index) => ({
         key: config.key,
         runner: config.runner ?? info?.id ?? null,
         name: info?.name ?? null,

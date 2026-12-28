@@ -1,6 +1,13 @@
 # The hub goes
 
-Status: the first half is built in PR 1178. The second half, the removal, waits for the end of issue 19.
+Status: the first half is built in PR 1178. The second half is built in PR 1181.
+
+Changed from the plan of the second half:
+
+- `shared/` leaves the package too. No chat door can import it (the chat wall of the lint rules), so no reader of the package had it.
+- More of `chat/` and `shared/` went than the list below names. See "What the second half removed".
+- The names of three pairs of test fixtures changed: `hub-copy` is `device`, and `commands-pr` is part of `commands`.
+- `mailbox.ts` goes too. `copy.ts` stays in part, because the saved copy of a device reads it.
 
 Changed from the plan of the first half:
 
@@ -157,3 +164,33 @@ None of these is a change of one import line, so issue 19 takes them with the sc
 ### The fake source of threads
 
 `web/src/api/fake-source/` has 34 threads for each state of the screen. The page shows them only when it reads a hub, so `bun run dev` no longer shows them. Until the hub goes, `bun platform/cli.ts dev` with `TILLER_API=<its address> bun run dev` still does. My pick for issue 19: `bun run dev --fixtures`, which starts no runner and shows that source. If nobody wants to see them, they serve only the unit tests.
+
+## What the second half removed
+
+### The "not sure" points, each with its check
+
+| Point | Result |
+|---|---|
+| `files`: `schemas/` | It left the package. No file of the package reads it. It stays in the repository: `scripts/worktree-schema.ts` writes it, and `runner/worktrees/setup.ts` names it |
+| An app outside this repository that installs the registry items | Not settled: no search of this repository can show it. So the package stays, with the chat doors only |
+| `@anthropic-ai/sdk` | It stays. With no copy at the top level, the typecheck fails (TS7006 in `chat/server/mapper.ts` and `scripts/record-sdk.ts`): the types of the Agent SDK come from it |
+| The chat wall in `scripts/lint/tiller-plugin.ts` | Only its `@platform` parts went. The rest guards the chat doors and the registry items |
+| `scripts/old-names.ts` | The patterns for `platform/`, Postgres and the relay went. The others guard files that are still here |
+| `mailbox.ts` | It went. The runner answers a command with a receipt only. `waiting` is an answer of the device itself, so its type is now in `web/src/api/protocol-client.ts` |
+| `copy.ts` | It stays, with the parts that the saved copy of a device reads (`chat/client/saved/`) |
+| SPEC.md | Sections 9 to 13 went. The top of the file says where the design of today is |
+
+### Beyond the list
+
+- `chat/protocol/`: the whole of `line.ts`, 26 schemas of `schema.ts` that only the service used, the sign-in of a runner at a hub, the reports of GitHub events, `prCommandSchema` and the fields of a summary that only the hub set (`owner`, the mark of the copy and the waiting messages).
+- `chat/server/`: `sse.ts` and `stream.ts`. The runner has its own streams.
+- `shared/`: the credential of a runner (`agr_`), `clearedSessionCookie`, and the two troubles of an event that only a hub could see: `runner_too_old` and `runner_offline`. From the runs of an automation, the state `held` and the reasons `hub_away` and `waits_for_runner` went: the runner never makes one.
+- `tests/fixtures/protocol/`: the frames of the line.
+
+A search with the TypeScript checker found each export with no reader outside its own test. A search by word then checked each one in `desktop/` and `e2e/`, which the first search does not read.
+
+### Left for later
+
+- Cloudflare still builds `relay/` on each push to `main`, so that check fails after the merge until the owner disconnects the build. The deployed Worker does not change. The GitHub App stays: software outside tiller reads it.
+- `dependencies` of `package.json` holds the packages of the app too, not only those of the chat doors. An app that installs the `.tgz` file gets them all. A move to `devDependencies` is possible, but CI and the release workflow read the version of the Agent SDK there.
+- Some run events of `chat/protocol/events.ts` come from the agents in code, which ran on the server: `model.spend`, the states of the sandbox and the run profile. Nothing writes them now, but `chat/client/` still folds them. A removal changes the fold of the thread, so it is a task of its own.

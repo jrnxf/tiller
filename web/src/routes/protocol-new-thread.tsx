@@ -17,7 +17,6 @@ import {
   newThreadModelPick,
   newThreadModePick,
   lastModel,
-  placeDefault,
   placeOf,
   newThreadProviderPick,
   repositoryItems,
@@ -34,7 +33,6 @@ import {
   trustedFolders,
   trustFolder,
   type RepositoryItem,
-  type RunsOn,
   type SettingsPort,
   type Starter,
   type ThreadCreate,
@@ -64,11 +62,10 @@ import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import {
   useDoorFacts,
-  useHubFacts,
   useRunnerFacts,
   type RunnerFacts,
 } from "@/api/new-thread-facts"
-import { HOST_SPEAKS, type ChooseFolder } from "@/api/new-thread-ports"
+import { type ChooseFolder } from "@/api/new-thread-ports"
 import { HOME, isOther } from "@/api/other-machines"
 import { keepsCommands, outboxAt } from "@/api/outbox"
 import { MachineProvider, useMachineKey } from "@/app/machine"
@@ -98,11 +95,10 @@ import {
   NoFolderMark,
   PlaceChip,
   RepositoryChip,
-  RUNS_ON,
+  THIS_MAC,
   type PlaceChoice,
 } from "@/components/thread/new-thread-chips"
 import { newThreadDraft } from "@/components/thread/new-thread-draft"
-import { keepSent } from "@/components/thread/sent-commands"
 import {
   Pick,
   handOffFirstMessage,
@@ -629,8 +625,8 @@ function reasonOf(error: unknown): string {
 }
 
 /**
- * The first message waits for a machine that does not answer (hub copy 5.8,
- * no server spec 5.5). The keys of the field stand beside it, so it is short.
+ * The first message waits for a machine that does not answer (no server spec
+ * 5.5). The keys of the field stand beside it, so it is short.
  */
 const waitsFor = (name: string) => `The message waits for ${name}.`
 
@@ -693,7 +689,7 @@ function MacNote({ line }: { line: MacLine | null }) {
   )
 }
 
-/** A Mac of the hub in the place chip. */
+/** A machine in the place chip. */
 const macChoice = ({ id, name, state }: RunnerOption): PlaceChoice => ({
   value: id,
   label: name,
@@ -711,15 +707,10 @@ type PageProps = {
 }
 
 /**
- * The new thread page. `runner`: the runner of the page answers.
- * The page can be at its door, on another device. `hub`: a browser starts the
- * thread on a Mac of the hub.
+ * The new thread page. The runner of the page answers. The page can be at its
+ * door, on another device.
  */
-export function ProtocolNewThreadPage({
-  kind,
-  ...page
-}: PageProps & { kind: "runner" | "hub" }) {
-  if (kind === "hub") return <OnHub {...page} />
+export function ProtocolNewThreadPage(page: PageProps) {
   return atDoor || shell !== undefined ? (
     <OnMachines {...page} />
   ) : (
@@ -728,7 +719,7 @@ export function ProtocolNewThreadPage({
 }
 
 function OnRunner({ down, ...page }: PageProps) {
-  const facts = useRunnerFacts(page.client, down, false)
+  const facts = useRunnerFacts({ ...page, down, away: false })
   return <NewThreadPage {...page} facts={facts} />
 }
 
@@ -738,6 +729,7 @@ function OnMachines({ down, client: home, chooseFolder, ...page }: PageProps) {
   const views = useRunnerViews()
   const { machine, client, facts } = useDoorFacts({
     client: home,
+    settings: page.settings,
     down,
     isAway: (key) => isAway(views.get(key) ?? RUNNER_OK, key),
     opensOn: startsIn?.runner,
@@ -757,12 +749,6 @@ function OnMachines({ down, client: home, chooseFolder, ...page }: PageProps) {
   )
 }
 
-function OnHub({ down, ...page }: PageProps) {
-  const startsIn = useRouterState({ select: (s) => s.location.state.startsIn })
-  const facts = useHubFacts(down, startsIn?.runner)
-  return <NewThreadPage {...page} remote facts={facts} />
-}
-
 function NewThreadPage({
   client,
   settings,
@@ -772,8 +758,8 @@ function NewThreadPage({
 }: Omit<PageProps, "down"> & {
   facts: RunnerFacts
   /**
-   * The thread starts on a Mac that this page is not on: one of the hub, or
-   * the runner whose door serves the page, or one that the owner added. Only
+   * The thread starts on a Mac that this page is not on: the runner whose
+   * door serves the page, or one that the owner added. Only
    * the machine itself trusts a folder and approves a script (runner rule 9),
    * so no dialog opens here.
    */
@@ -927,10 +913,6 @@ function NewThreadPage({
       : null
   const noProviders =
     facts.providers?.length === 0 ? "This runner has no providers." : null
-  const [pickedPlace, setPickedPlace] = React.useState<RunsOn | null>(null)
-  const place =
-    pickedPlace ?? placeDefault(saved, item?.repository, HOST_SPEAKS)
-  const places: RunsOn[] = HOST_SPEAKS ? ["mac", "host"] : ["mac"]
 
   const [asking, setAsking] = React.useState(false)
   // The trust step: the `POST` of the mark, and the line of a refusal that
@@ -953,7 +935,7 @@ function NewThreadPage({
     item === null
       ? null
       : macLineOf(item, trusted, setup, machineWords(machine))
-  // Nothing on this device or at a hub keeps a message for the machine.
+  // Nothing keeps a message for the machine.
   const keepsNone = isOther(machine) && outboxAt(machine) === null
   const awayLine: MacLine | null =
     away && facts.runner !== null
@@ -1104,8 +1086,6 @@ function NewThreadPage({
     if (draftFiles.old() && !(await putFirst(draftFiles.putAgain))) return
     const message = firstMessage(up)
     if (tooLarge(message)) return
-    // TODO(desktop shell issue 10): send the place chip with the command.
-    // Each thread runs on this Mac until a host runner speaks the protocol.
     const command = createOrRetry(kept.current, {
       runner,
       place: placeOf(item),
@@ -1177,15 +1157,6 @@ function NewThreadPage({
     )
     if (primed !== null) handOffPrimedLog(command.thread, primed)
     setSending(false)
-    // The hub holds the thread until its Mac makes it. Only this device knows
-    // the id, so it keeps it for the line under the message.
-    if (waits) {
-      keepSent(command.thread, {
-        command: command.id,
-        draft: command.message.id,
-        listed: false,
-      })
-    }
     const sent = heldMessageOf(command)
     if (sent !== null) {
       handOffFirstMessage(command.thread, {
@@ -1331,7 +1302,6 @@ function NewThreadPage({
     if (folder !== null) {
       setWentBack(false)
       setPicked(folderItem(folder))
-      setPickedPlace(null)
       setPickedMode(null)
     }
     field.current?.focus()
@@ -1382,8 +1352,8 @@ function NewThreadPage({
   useSavedPhoneShape(phoneShape)
   const composerSlot = React.useRef<HTMLDivElement>(null)
   const pageRoot = React.useRef<HTMLDivElement>(null)
-  // Only the socket of the Mac answers the approvals: the phone and a hub
-  // keep the refusal text alone.
+  // Only the socket of the Mac answers the approvals: the phone keeps the
+  // refusal text alone.
   const canReview = useGitCommandReview(
     client,
     unapproved?.folder,
@@ -1424,14 +1394,13 @@ function NewThreadPage({
       ? `${noFolder}, so “No project” is off.`
       : null)
   // The next visit opens on the first folder of the list, the first
-  // provider, and the default mode and place, so a hand pick of any of them
+  // provider, and the default mode, so a hand pick of any of them
   // saves no box. The model pick is in the settings, so the next visit
   // opens with it.
   const handPicked =
     (picked !== null && picked.folder !== first?.folder) ||
     (providerId !== null && providerId !== providers[0]?.id) ||
-    pickedMode !== null ||
-    pickedPlace !== null
+    pickedMode !== null
   useSavedBox(
     DESKTOP_BOX,
     () =>
@@ -1447,7 +1416,7 @@ function NewThreadPage({
   const [plusOpen, setPlusOpen] = React.useState(false)
   const plusButton = React.useRef<HTMLButtonElement>(null)
   // The slash commands and the files of the picked folder, which a thread
-  // gets from its own state (thread protocol 5.27). A hub has no such path.
+  // gets from its own state (thread protocol 5.27).
   const folder = item === null || item.none === true ? null : item.folder
   const providerKey = provider?.id
   const { data: commands } = useQuery({
@@ -1574,7 +1543,6 @@ function NewThreadPage({
                   if (choice === undefined) return
                   setWentBack(false)
                   setPicked(choice)
-                  setPickedPlace(null)
                   setPickedMode(null)
                 }}
               >
@@ -1705,7 +1673,6 @@ function NewThreadPage({
                 onPick={(next) => {
                   setWentBack(false)
                   setPicked(next)
-                  setPickedPlace(null)
                   setPickedMode(null)
                 }}
                 onChoose={chooseFolder === null ? null : () => void choose()}
@@ -1720,9 +1687,9 @@ function NewThreadPage({
               )}
               {!remote && facts.runners.length < 2 && (
                 <PlaceChip
-                  value={place}
-                  choices={places.map((one) => RUNS_ON[one])}
-                  onPick={(next) => setPickedPlace(next as RunsOn)}
+                  value={THIS_MAC.value}
+                  choices={[THIS_MAC]}
+                  onPick={() => undefined}
                 />
               )}
               {remote && <MacNote line={remoteLine} />}

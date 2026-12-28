@@ -78,7 +78,7 @@ describe("terminalView", () => {
 
   // Bug: the owner reads a long output as complete, with the cut line of the
   // model lost in the middle of 30 000 characters.
-  test("splits a long output at the cut that the service made", () => {
+  test("splits a long output at the cut that the runner made", () => {
     const output = `${"a".repeat(25_000)}\n${"b".repeat(25_000)}\n`
     const log = "/work/logs/toolu_1/output"
     const view = terminalView(

@@ -14,7 +14,6 @@ import { appIconCalls } from "./app-icon"
 import { editorCalls } from "./editor"
 import { externalCalls } from "./external"
 import { folderCalls } from "./folder"
-import { hubCalls } from "./hub"
 import { loginCalls } from "./login"
 import { menusCalls } from "./menus"
 import { remoteCalls } from "./remote"
@@ -38,7 +37,6 @@ const api: ShellApi = {
   ...shortcutCalls,
   ...trayCalls,
   ...appIconCalls,
-  ...hubCalls,
   ...editorCalls,
   ...remoteCalls,
 }

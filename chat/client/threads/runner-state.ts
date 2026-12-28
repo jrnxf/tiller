@@ -31,16 +31,15 @@ export type RunnerView =
 /** The view of a runner that answers, or of a window with no runner. */
 export const RUNNER_OK: RunnerView = { state: "ok" }
 
-/** The runner source of a snapshot (or of its sources), if it has one. */
+/** The runner of the page: the first source of a snapshot, if it has one. */
 export function runnerSourceOf(
   snapshot: Pick<ThreadListSnapshot, "sources">,
 ): SourceState | undefined {
-  return snapshot.sources.find((state) => state.config.kind === "runner")
+  return snapshot.sources[0]
 }
 
 /** The view of one runner source at a time, in ms. */
 export function runnerViewOf(source: SourceState, now: number): RunnerView {
-  if (source.config.kind !== "runner") return RUNNER_OK
   if (source.connection === "refused") {
     return source.update === null
       ? RUNNER_OK

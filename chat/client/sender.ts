@@ -18,8 +18,8 @@ const NO_NAME = "your phone"
 
 /**
  * The name of the device of the owner that sent a message or a command
- * (`from` of the `device` kind, hub copy spec 6.1.4), or null when no
- * device of the owner sent it: the Mac, a thread, the watch or an automation.
+ * (`from` of the `device` kind), or null when no device of the owner sent it:
+ * the Mac, a thread, the watch or an automation.
  */
 export function deviceOf(message: { from?: unknown }): string | null {
   const parsed = deviceFromSchema.safeParse(message.from)
@@ -36,7 +36,7 @@ export function fromLine(device: string): string {
 /**
  * Who sent a message, or null for the owner. A message with any other
  * `from` is a notice: a kind that this app does not know never reads as the
- * owner's. A `device` is another device of the owner (hub copy spec 6.1.4).
+ * owner's. A `device` is another device of the owner.
  */
 export function noticeFromOf(
   message: Pick<UserMessageEvent, "from">,

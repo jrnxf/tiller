@@ -217,7 +217,6 @@ test("a limit that stopped the turn holds until its reset time", () => {
     const band = bandOf({ summary: limited, seenSeq: 12, now })
     const thread = {
       source: "runner",
-      sourceKind: "runner",
       place: "mac",
       summary: limited,
     } as const

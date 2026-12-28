@@ -419,8 +419,8 @@ function protocolSummaries() {
 }
 
 // Bug: the needs-you mark of the wire and the row label differ, so the push
-// of the hub and a list on the hub count a thread that the row of the app
-// does not, or miss one that it does (protocol spec 5.18 and 5.24, item 6).
+// of the runner counts a thread that the row of the app
+// does not, or misses one that it does (protocol spec 5.18 and 5.24, item 6).
 test("the needs-you mark of the wire and the row label differ", () => {
   const rows: { name: string; mark: boolean; you: boolean }[] = []
   for (const [name, input] of [...OWNER_TABLE_CASES, ...OWNER_FALLBACK_CASES]) {

@@ -187,7 +187,7 @@ export function todayWords(
   const used = history.runs.filter(
     (run) =>
       isToday(run) &&
-      // The service clears the thread of a run that it took back.
+      // The runner clears the thread of a run that it took back.
       run.thread !== null &&
       (run.outcome !== "failed" || run.startedAt !== null),
   ).length
@@ -266,10 +266,8 @@ export type HistoryRow = {
 const PASSED = new Map<string, (runner: string) => string>([
   ["still_working", () => "The run before it still worked."],
   ["waits_on_you", () => "The run before it waited on you."],
-  ["waits_for_runner", (runner) => `A run already waited for ${runner}.`],
   ["daily_cap", () => "The runs of the day reached the limit."],
   ["runner_away", (runner) => `${atStart(runner)} was offline.`],
-  ["hub_away", () => "The machine was away."],
 ])
 
 /** Why events started no run. A row can hold one of them or many. */
@@ -278,7 +276,6 @@ const EVENTS_PASSED = new Map<string, (runner: string) => string>([
   ["waits_on_you", () => "The run before waited on you."],
   ["daily_cap", () => "The runs of 24h reached the limit."],
   ["runner_away", (runner) => `${atStart(runner)} was offline.`],
-  ["hub_away", () => "The machine was away."],
   ["changed", () => "You paused it or changed what starts it."],
 ])
 
@@ -305,7 +302,7 @@ export function historyRow(
   now: number,
 ): HistoryRow {
   const { outcome, startedAt, endedAt, waitsSince, waitedMs, lateMs } = run
-  // An older service does not send these.
+  // An older runner does not send these.
   const events = run.events ?? null
   const base = {
     id: run.id,
@@ -326,7 +323,7 @@ export function historyRow(
     ],
     late:
       lateMs === null || lateMs < MINUTE ? null : `${ageWords(lateMs)} late`,
-    // A service that does not say has no such field.
+    // A runner that does not say has no such field.
     thread: run.threadOpens === false ? null : run.thread,
   }
   if (outcome === null) {

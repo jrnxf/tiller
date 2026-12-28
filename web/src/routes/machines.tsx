@@ -1,22 +1,10 @@
-// The Machines section of the settings dialog (desktop shell spec 5.13): a card for
-// each machine. This Mac reads the runner (`GET /v1/info`) and shows only in
-// the shell. Host reads the host API (`/api/machine`) and says "Pair a hub to
-// see this." in the shell. With a hub, "Pair a machine" opens the pairing
-// sheet for a runner, and each paired runner has a card with "Remove from
-// the hub" (sign-in spec 5.11). Its line, its version, its numbers and the
-// commands that wait for it come from `GET /v1/runners` (hub copy spec
-// 5.12). A removed runner whose threads the hub still
-// keeps has a card with "Delete its threads from the hub" (hub copy spec
-// 5.9). In the shell, "Add over SSH" adds a machine
-// over SSH, and each one has a card after This Mac (spec 5.26). Its numbers
-// wait for the tunnel to its runner (spec 5.24). "Pause new runs" is hidden:
-// no source carries it yet (spec 5.24).
-import { shortAge, type ListThread } from "@jrnxf/tiller/chat/client"
-import {
-  useQuery,
-  useQueryClient,
-  useSuspenseQuery,
-} from "@tanstack/react-query"
+// The Machines section of the settings dialog (desktop shell spec 5.13), in
+// the shell: a card for This Mac and one for each machine added over SSH,
+// with its live threads or the state of its connection. "Add over SSH" adds
+// a machine (spec 5.26). No runner gives the numbers of its machine (load,
+// memory, disk), so no card shows them.
+import { type ListThread } from "@jrnxf/tiller/chat/client"
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
   ChevronRightIcon,
@@ -28,24 +16,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import {
-  hubRunnersQuery,
-  readsHub,
-  refreshRunners,
-  runnersAccessQuery,
-  useDeleteRunnerCopy,
-  useRemoveRunner,
-} from "@/api/access"
-import {
-  agoWords,
-  diskState,
-  formatBytes,
-  hubMachineCells,
-  needsUpdate,
-  waitingWords,
-} from "@/api/machine-view"
 import { protocolInfoQuery } from "@/api/protocol-source"
-import { useSuspenseMachine } from "@/api/queries"
 import {
   appVersionQuery,
   remoteMachinesQuery,
@@ -55,7 +26,7 @@ import {
   useRemoveMachine,
 } from "@/api/remote-machines"
 import { hostName } from "@/api/shell-machines"
-import { useHasHub, useThreadListSnapshot } from "@/app/thread-list"
+import { useThreadListSnapshot } from "@/app/thread-list"
 import {
   machineNotices,
   serviceNote,
@@ -76,50 +47,29 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
-import { PairHubLine, WorkspaceColumn } from "@/components/workspace/parts"
-import { useNow } from "@/hooks/use-now"
-import { shell, readsHost } from "@/lib/shell"
+import { WorkspaceColumn } from "@/components/workspace/parts"
+import { shell } from "@/lib/shell"
 import { cn } from "@/lib/utils"
-import { HostMetrics } from "@/routes/machine"
-
-import type { HubRunner, RunnerAccessRow } from "@jrnxf/tiller/chat/protocol"
-import type { MachineResponse } from "@platform/http/api-types"
 
 import type { RemoteLink, RemoteMachine } from "../../../desktop/contract"
 
-/** The ids of the details of This Mac and the host in the dialog. */
+/** The id of the detail of This Mac in the dialog. */
 export const MAC_DETAIL = "this-mac"
-export const HOST_DETAIL = "host"
-/** The ids of the steps of Machines in the dialog (settings dialog 5.3). */
-export const PAIR_DETAIL = "pair-machine"
+/** The id of the step of Machines in the dialog (settings dialog 5.3). */
 export const ADD_SSH_DETAIL = "add-over-ssh"
 
-/** The parts of a machine card. The skeleton uses them too. */
+/** The parts of a machine card. */
 const machineBox = {
   card: "overflow-hidden rounded-xl border bg-card",
   head: "flex items-center gap-3 px-4 py-3",
-  // The cells sit on the border color with a 1px gap, so each line between
-  // them is 1px on a wide and a narrow card.
-  stats: "grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4",
-  // The host has three cells.
-  hostStats: "grid grid-cols-3 gap-px border-t bg-border",
-  stat: "flex flex-col gap-1 bg-card px-4 py-2.5",
-  statLabel: "text-xs leading-4 text-muted-foreground",
-  statValue: "text-ui leading-5 font-medium num",
   runs: "flex flex-col border-t px-2 py-1.5",
   noRuns: "border-t px-4 py-2.5 text-xs leading-4 text-muted-foreground",
 }
@@ -218,52 +168,19 @@ function CardHead({
   )
 }
 
-function Stats({
-  cells,
-  className = machineBox.stats,
-}: {
-  cells: { label: string; value: string; title?: string; low?: boolean }[]
-  className?: string
-}) {
-  return (
-    <div className={className}>
-      {cells.map((cell) => (
-        <div
-          key={cell.label}
-          data-stat={cell.label}
-          title={cell.title}
-          className={machineBox.stat}
-        >
-          <span className={machineBox.statLabel}>{cell.label}</span>
-          <span
-            className={cn(
-              machineBox.statValue,
-              cell.value === "—" && "font-normal text-muted-foreground",
-              cell.low === true && "text-attn",
-            )}
-          >
-            {cell.value}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-/** One thread of a machine: "Working", "Waiting". */
+/** One thread of a machine that works. */
 function RunLine({
   thread,
   title,
   mark,
-  status,
-  tone,
+  machine,
 }: {
   /** The id of the thread. */
   thread: string
   title: string
   mark: { label: string; repository: string | undefined } | null
-  status: string
-  tone: "live" | "attn"
+  /** The key of the machine that runs it. */
+  machine: string
 }) {
   return (
     <Link
@@ -274,26 +191,18 @@ function RunLine({
     >
       <span
         aria-hidden
-        className={cn(
-          "size-2.5 shrink-0 rounded-full",
-          tone === "live" &&
-            "animate-spin-slow status-ring text-live motion-reduce:animate-none",
-          tone === "attn" && "bg-attn-dot",
-        )}
+        className="size-2.5 shrink-0 animate-spin-slow status-ring rounded-full text-live motion-reduce:animate-none"
       />
       {mark !== null && (
-        <RepoMark label={mark.label} repository={mark.repository} />
+        <RepoMark
+          label={mark.label}
+          repository={mark.repository}
+          machine={machine}
+        />
       )}
       <span className="min-w-0 flex-1 truncate text-ui">{title}</span>
-      <span
-        className={cn(
-          "shrink-0 meta-size num",
-          tone === "live" && "text-live",
-          tone === "attn" && "text-attn",
-        )}
-      >
-        {status}
-      </span>
+      {/* The summary has no start of the turn, so no time shows. */}
+      <span className="shrink-0 meta-size text-live">Working</span>
     </Link>
   )
 }
@@ -326,27 +235,6 @@ export function ThisMacCard() {
         }
         state={<StatePill on={on} label={on ? "Online" : "Offline"} />}
       />
-      {/* The runner gives no numbers of the Mac yet (spec 5.13, a gap). */}
-      <Stats
-        cells={[
-          { label: "Live runs", value: String(working.length) },
-          {
-            label: "Load",
-            value: "—",
-            title: "The runner does not give this yet.",
-          },
-          {
-            label: "Memory",
-            value: "—",
-            title: "The runner does not give this yet.",
-          },
-          {
-            label: "Disk",
-            value: "—",
-            title: "The runner does not give this yet.",
-          },
-        ]}
-      />
       {working.length === 0 ? (
         <NoRuns />
       ) : (
@@ -361,6 +249,7 @@ export function ThisMacCard() {
                 key={thread.summary.id}
                 thread={thread.summary.id}
                 title={thread.summary.title ?? "New thread"}
+                machine={thread.source}
                 mark={
                   label === ""
                     ? null
@@ -369,9 +258,6 @@ export function ThisMacCard() {
                         repository: thread.summary.place.repository,
                       }
                 }
-                // The summary has no start of the turn, so no time shows.
-                status="Working"
-                tone="live"
               />
             )
           })}
@@ -755,590 +641,24 @@ function AddSshMachine() {
   )
 }
 
-// --- Host -------------------------------------------------------------------
-
-function hostCells(data: MachineResponse) {
-  const usedMemory = data.memory.totalBytes - data.memory.freeBytes
-  const disk = data.disk === null ? null : diskState(data.disk)
-  return [
-    {
-      label: "Load",
-      // The 1m load against the CPUs, as a share of the machine. It is no
-      // CPU use, so the label says load.
-      value: `${Math.round((data.cpu.load1 / Math.max(1, data.cpu.cpus)) * 100)}%`,
-      title: `Load ${data.cpu.load1.toFixed(2)} on ${data.cpu.cpus} CPUs`,
-    },
-    {
-      label: "Memory",
-      value: `${Math.round((usedMemory / data.memory.totalBytes) * 100)}%`,
-      title: `${formatBytes(data.memory.freeBytes)} free of ${formatBytes(data.memory.totalBytes)}`,
-    },
-    {
-      label: "Disk",
-      value:
-        data.disk === null ? "—" : `${formatBytes(data.disk.freeBytes)} free`,
-      title:
-        data.disk === null
-          ? undefined
-          : `${formatBytes(data.disk.freeBytes)} free of ${formatBytes(data.disk.totalBytes)}`,
-      low: disk?.low ?? false,
-    },
-  ]
-}
-
-/** The host reads again each 15s. Three missed reads make the data old. */
-const HOST_OLD_MS = 45_000
-
-/**
- * The state pill of the host: "Online", "Offline" with no hub, or the age
- * of the last answer when the reads stop. Its own clock, so the card does
- * not redraw each second.
- */
-function HostState({ updatedAt }: { updatedAt: number }) {
-  const hub = useHasHub()
-  const now = useNow()
-  const age = now - updatedAt
-  if (!hub) return <StatePill on={false} label="Offline" />
-  if (age > HOST_OLD_MS) {
-    return <StatePill on={false} label={`Updated ${agoWords(age)}`} />
-  }
-  return <StatePill on label="Online" />
-}
-
-/**
- * The Host card. Its detail shows the last 24h open (settings dialog spec
- * 4).
- */
-export function HostCard({ open = false }: { open?: boolean }) {
-  const { data, dataUpdatedAt } = useSuspenseMachine()
-  const [details, setDetails] = React.useState(open)
-  return (
-    <section data-machine="host" className={machineBox.card}>
-      <CardHead
-        icon={ServerIcon}
-        name="Host"
-        detail={HOST_DETAIL}
-        sub={data.version === null ? "Hub" : `Hub · v${data.version}`}
-        state={<HostState updatedAt={dataUpdatedAt} />}
-      />
-      <Stats cells={hostCells(data)} className={machineBox.hostStats} />
-      <Collapsible open={details} onOpenChange={setDetails}>
-        <CollapsibleTrigger
-          data-slot="host-details"
-          render={
-            // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- the trigger passes its text to the button
-            <button
-              type="button"
-              className="flex h-9 w-full items-center gap-1.5 border-t px-4 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
-            />
-          }
-        >
-          <ChevronRightIcon
-            aria-hidden
-            className={cn(
-              "size-3.5 transition-transform duration-120 ease-out motion-reduce:transition-none",
-              details && "rotate-90",
-            )}
-          />
-          The last 24h
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <div className="border-t bg-background/40 p-4">
-            <HostMetrics data={data} since={dataUpdatedAt} />
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
-    </section>
-  )
-}
-
-/** The Host card in the shell: no hub, so no data (spec 5.4). */
-function HostPairCard() {
-  return (
-    <section data-machine="host" className={machineBox.card}>
-      <CardHead
-        icon={ServerIcon}
-        name="Host"
-        sub="Hub"
-        state={<StatePill on={false} label="No hub" />}
-      />
-      <PairHubLine className="border-t px-4 py-3" />
-    </section>
-  )
-}
-
-// --- Paired runners ---------------------------------------------------------
-
 const cardMenuTrigger =
   "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-accent aria-expanded:text-foreground [&_svg]:size-4"
 
 /**
- * "Paired 3d ago · protocol v2 · 192.0.2.10" while the line is open, "Last
- * heard 2m ago · protocol v2 · 192.0.2.10" while it is closed. A runner that
- * never opened a line: "Paired 3d ago · last used 2h ago". No space before
- * a unit.
+ * The Machines screen of the shell. A page from the door of a runner shows
+ * `DoorMachines`, and a page with no machine has no cards.
  */
-function runnerSub(
-  row: RunnerAccessRow,
-  hub: HubRunner | undefined,
-  now: number,
-): string {
-  const age = (at: number) => shortAge(Math.max(0, now - at))
-  const parts =
-    hub !== undefined && !hub.open
-      ? [`Last heard ${age(hub.heardAt)} ago`]
-      : [`Paired ${age(row.pairedAt)} ago`]
-  if (hub !== undefined) parts.push(`protocol v${hub.version}`)
-  else if (row.lastUsedAt !== null) {
-    parts.push(`last used ${age(row.lastUsedAt)} ago`)
-  }
-  if (row.lastAddress !== null) parts.push(row.lastAddress)
-  return parts.join(" · ")
-}
-
-/** The numbers of a runner card while `GET /v1/runners` answers. */
-function StatsSkeleton() {
-  return (
-    <div className={machineBox.stats}>
-      {["Live turns", "CPU", "Memory", "Disk"].map((label) => (
-        <div key={label} className={machineBox.stat}>
-          <span className={machineBox.statLabel}>{label}</span>
-          <span className="flex h-5 items-center">
-            <Skeleton className="h-3.5 w-14" />
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-/**
- * The commands that wait for a runner whose line is closed: "2 messages
- * wait", and a link to each thread (hub copy spec 5.8).
- */
-function WaitingCommands({ runner }: { runner: HubRunner }) {
-  const threads = runner.waitingThreads ?? []
-  const more = runner.waitingThreadsMore ?? 0
-  return (
-    <div data-slot="runner-waiting">
-      <NoticeRow tone="attn">{waitingWords(runner.waiting)}</NoticeRow>
-      {threads.length > 0 && (
-        <div className={machineBox.runs}>
-          {threads.map((each) => (
-            <RunLine
-              key={each.thread}
-              thread={each.thread}
-              title={
-                each.gone === true
-                  ? "Deleted thread"
-                  : (each.title ?? "New thread")
-              }
-              mark={null}
-              status="Waiting"
-              tone="attn"
-            />
-          ))}
-          {more > 0 && (
-            <span
-              data-slot="runner-waiting-more"
-              className="flex h-9 items-center px-2 meta-size text-muted-foreground num"
-            >
-              and {more} more
-            </span>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-/**
- * The card of a runner paired with the hub (sign-in spec 5.11). Its line,
- * its version and its numbers come from `GET /v1/runners` (hub copy spec
- * 5.12). Its menu removes it.
- */
-function PairedRunnerCard({
-  row,
-  hub,
-  hubVersion,
-  pending,
-  failed,
-  hubNewer,
-  retry,
-  now,
-}: {
-  row: RunnerAccessRow
-  /** The runner on the hub. None for a runner that never opened a line. */
-  hub: HubRunner | undefined
-  /** The highest version of the hub. */
-  hubVersion: number | undefined
-  /** `GET /v1/runners` has not answered yet. */
-  pending: boolean
-  /** `GET /v1/runners` failed, with no answer before. */
-  failed: boolean
-  /**
-   * `GET /v1/runners` answered after `GET /v1/runners/access`: its line
-   * state is the newer one.
-   */
-  hubNewer: boolean
-  /** Reads `GET /v1/runners` again. */
-  retry: () => void
-  now: number
-}) {
-  const [removing, setRemoving] = React.useState(false)
-  const remove = useRemoveRunner()
-  // The line state of the newer of the two answers, so the pill and the
-  // numbers never disagree for a whole read.
-  const open = hub !== undefined && hubNewer ? hub.open : row.lineOpen
-  // The name of its last `hello`, else the name of the pairing.
-  const name = hub?.name ?? row.name
-  return (
-    <section
-      data-machine="runner"
-      data-runner={row.runner}
-      className={machineBox.card}
-    >
-      <CardHead
-        icon={LaptopIcon}
-        name={name}
-        sub={runnerSub(row, hub, now)}
-        state={
-          row.expired ? (
-            <StatePill on={false} label="Expired" />
-          ) : (
-            <StatePill on={open} label={open ? "Online" : "Offline"} />
-          )
-        }
-        menu={
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              data-slot="runner-menu-trigger"
-              render={
-                <button
-                  type="button"
-                  aria-label={`Actions for ${name}`}
-                  className={cardMenuTrigger}
-                />
-              }
-            >
-              <EllipsisIcon aria-hidden />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-auto min-w-48">
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={() => setRemoving(true)}
-              >
-                <Trash2Icon aria-hidden />
-                Remove from the hub…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        }
-      />
-      {pending ? (
-        <StatsSkeleton />
-      ) : failed ? (
-        <NoticeRow
-          tone="plain"
-          action={
-            <Button variant="ghost" size="sm" onClick={retry}>
-              Try again
-            </Button>
-          }
-        >
-          <span data-slot="runner-numbers-failed">
-            The numbers did not load.
-          </span>
-        </NoticeRow>
-      ) : (
-        <Stats cells={hubMachineCells(hub?.machine ?? null, open)} />
-      )}
-      {hub !== undefined && needsUpdate(hub, hubVersion) && (
-        <NoticeRow tone="attn">
-          <span data-slot="runner-update">
-            Update this Mac. Its runner speaks protocol v{hub.version}, and the
-            hub speaks v{hubVersion}.
-          </span>
-        </NoticeRow>
-      )}
-      {hub !== undefined && !open && hub.waiting > 0 && (
-        <WaitingCommands runner={hub} />
-      )}
-      <AlertDialog open={removing} onOpenChange={setRemoving}>
-        <AlertDialogContent data-slot="remove-runner-dialog">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="break-all">
-              Remove {name} from the hub?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              Its line closes, and it can open no line again until it pairs
-              again. Its threads stay on that Mac.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                setRemoving(false)
-                remove.mutate(row.runner, {
-                  onError: (error) =>
-                    toast.add({
-                      title: "Could not remove the runner",
-                      description:
-                        error instanceof Error ? error.message : String(error),
-                      timeout: 8_000,
-                    }),
-                })
-              }}
-            >
-              Remove
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </section>
-  )
-}
-
-/**
- * The cards of the paired runners, under the Host card. They come after the
- * cards above, so a late answer moves nothing that shows.
- */
-function PairedRunnerCards() {
-  const { data, isError, dataUpdatedAt } = useQuery(runnersAccessQuery)
-  const hub = useQuery(hubRunnersQuery)
-  const client = useQueryClient()
-  const now = useNow()
-  if (data === undefined && isError) {
-    return (
-      <section
-        data-slot="paired-runners-failed"
-        className={cn(machineBox.card, "flex items-center gap-3 px-4 py-3")}
-      >
-        <p
-          role="alert"
-          className="grow text-xs leading-4.5 text-muted-foreground"
-        >
-          The paired machines did not load.
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => refreshRunners(client)}
-        >
-          Try again
-        </Button>
-      </section>
-    )
-  }
-  if (data === undefined) return null
-  return (
-    <>
-      {data.map((row) => (
-        <PairedRunnerCard
-          key={row.runner}
-          row={row}
-          hub={hub.data?.runners.find((each) => each.id === row.runner)}
-          hubVersion={hub.data?.version}
-          pending={hub.isPending}
-          failed={hub.data === undefined && hub.isError}
-          hubNewer={hub.dataUpdatedAt >= dataUpdatedAt}
-          retry={() => void hub.refetch()}
-          now={now}
-        />
-      ))}
-    </>
-  )
-}
-
-// --- Removed runners ---------------------------------------------------------
-
-/** "1 thread", "3 threads". */
-function threadsWord(count: number): string {
-  return count === 1 ? "1 thread" : `${count} threads`
-}
-
-/**
- * The card of a runner that the owner removed from the hub, while the hub
- * still holds its threads (hub copy spec 5.9). The copy stays readable until
- * the owner deletes it here. The confirm says how many threads go.
- */
-function RemovedRunnerCard({
-  runner,
-  now,
-}: {
-  runner: HubRunner
-  now: number
-}) {
-  const [deleting, setDeleting] = React.useState(false)
-  const remove = useDeleteRunnerCopy()
-  const count = threadsWord(runner.threads)
-  return (
-    <section
-      data-machine="removed-runner"
-      data-runner={runner.id}
-      className={machineBox.card}
-    >
-      <CardHead
-        icon={LaptopIcon}
-        name={runner.name}
-        sub={`Last heard ${shortAge(Math.max(0, now - runner.heardAt))} ago`}
-        state={<StatePill on={false} label="Removed" />}
-      />
-      <NoticeRow
-        tone="plain"
-        action={
-          <Button
-            variant="outline"
-            size="sm"
-            data-command="delete-runner-copy"
-            disabled={remove.isPending}
-            onClick={() => setDeleting(true)}
-          >
-            Delete its threads from the hub
-          </Button>
-        }
-      >
-        The hub keeps {count} of this Mac. They stay readable.
-      </NoticeRow>
-      <AlertDialog open={deleting} onOpenChange={setDeleting}>
-        <AlertDialogContent data-slot="delete-runner-copy-dialog">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="break-all">
-              Delete {count} of {runner.name} from the hub?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              Each device loses {runner.threads === 1 ? "it" : "them"}. The
-              threads stay on that Mac, and come back if it pairs again.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                setDeleting(false)
-                remove.mutate(runner.id, {
-                  onError: showError("Could not delete the threads"),
-                })
-              }}
-            >
-              Delete {count}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </section>
-  )
-}
-
-/**
- * The cards of the removed runners whose threads the hub holds, after the
- * paired runners. A failed read shows nothing: the paired runners above say
- * whether the hub answers.
- */
-function RemovedRunnerCards() {
-  const { data } = useQuery(hubRunnersQuery)
-  const now = useNow()
-  const removed = (data?.runners ?? []).filter(
-    (row) => row.removed && row.threads > 0,
-  )
-  return (
-    <>
-      {removed.map((runner) => (
-        <RemovedRunnerCard key={runner.id} runner={runner} now={now} />
-      ))}
-    </>
-  )
-}
-
-/** "Pair a machine" in the header: the pairing of a runner, in the pane. */
-function PairMachine() {
-  const settings = useSettings()
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      data-slot="pair-machine"
-      onClick={() =>
-        settings.go({
-          kind: "section",
-          section: "machines",
-          detail: PAIR_DETAIL,
-        })
-      }
-    >
-      Pair a machine
-    </Button>
-  )
-}
-
 export function MachinesScreen() {
+  if (shell === undefined) return null
   return (
     <div data-screen="machines" className="flex h-full min-h-0 flex-col">
       <PageHeader title="Machines">
-        {shell && <AddSshMachine />}
-        {readsHub && <PairMachine />}
+        <AddSshMachine />
       </PageHeader>
       <WorkspaceColumn className="flex flex-col gap-3">
-        {/* The browser build has no runner of its own (spec 5.4). */}
-        {shell && <ThisMacCard />}
-        {shell && <RemoteMachineCards />}
-        {readsHost ? <HostCard /> : <HostPairCard />}
-        {readsHub && <PairedRunnerCards />}
-        {readsHub && <RemovedRunnerCards />}
+        <ThisMacCard />
+        <RemoteMachineCards />
       </WorkspaceColumn>
     </div>
-  )
-}
-
-/** The Machines screen while the host answers: the cards at their size. */
-export function MachinesSkeleton() {
-  return (
-    <div
-      data-screen="machines"
-      aria-busy
-      className="flex h-full min-h-0 flex-col"
-    >
-      <PageHeader title="Machines" />
-      <WorkspaceColumn className="flex flex-col gap-3">
-        <HostCardSkeleton />
-      </WorkspaceColumn>
-    </div>
-  )
-}
-
-/** The host card while the host answers, at its size. */
-function HostCardSkeleton() {
-  return (
-    <section className={machineBox.card}>
-      <div className={machineBox.head}>
-        <ServerIcon
-          aria-hidden
-          className="size-4 shrink-0 text-muted-foreground"
-        />
-        <div className="flex flex-col">
-          <h4 className="text-ui leading-5 font-medium">Host</h4>
-          <span className="flex h-4 items-center">
-            <Skeleton className="h-3 w-28" />
-          </span>
-        </div>
-        <Skeleton className="ml-auto h-5 w-16" />
-      </div>
-      <div className={machineBox.hostStats}>
-        {["Load", "Memory", "Disk"].map((label) => (
-          <div key={label} className={machineBox.stat}>
-            <span className={machineBox.statLabel}>{label}</span>
-            <span className="flex h-5 items-center">
-              <Skeleton className="h-3.5 w-14" />
-            </span>
-          </div>
-        ))}
-      </div>
-      <div className="flex h-9 items-center border-t px-4">
-        <Skeleton className="h-3 w-24" />
-      </div>
-    </section>
   )
 }

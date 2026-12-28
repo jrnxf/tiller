@@ -2,7 +2,7 @@
 // with the source of each part, and the next times. It reads the values that
 // the save sends, so it cannot show another automation than the one that is
 // saved. The words of a rule and its times come from `describeTrigger`, as in
-// each answer of the service.
+// each answer of the runner.
 import { modeName, repositoryLabel } from "@jrnxf/tiller/chat/client"
 import { zoneWords, type AutomationTrigger } from "@jrnxf/tiller/chat/protocol"
 import { describeTrigger, ruleWords } from "@shared/automations/trigger"

@@ -8,7 +8,6 @@ import {
   FolderOpenIcon,
   LaptopIcon,
   SquareDashedIcon,
-  ServerIcon,
 } from "lucide-react"
 import * as React from "react"
 
@@ -34,7 +33,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
 
-import type { RepositoryItem, RunsOn } from "@jrnxf/tiller/chat/client"
+import type { RepositoryItem } from "@jrnxf/tiller/chat/client"
 
 /** The chevron of a chip, as the picks of the composer draw it. */
 function Chevron() {
@@ -281,16 +280,14 @@ export type PlaceChoice = {
   note?: string
 }
 
-export const RUNS_ON: Record<RunsOn, PlaceChoice> = {
-  mac: { value: "mac", label: "This Mac", icon: <LaptopIcon aria-hidden /> },
-  host: { value: "host", label: "Host", icon: <ServerIcon aria-hidden /> },
+/** The place of a page with one machine. */
+export const THIS_MAC: PlaceChoice = {
+  value: "mac",
+  label: "This Mac",
+  icon: <LaptopIcon aria-hidden />,
 }
 
-/**
- * The place chip: the runner that will own the thread. "Host" shows only
- * when a host runner speaks the protocol (decision 0014, item 4). In a
- * browser, the choices are the Macs of the hub. With none, no chip shows.
- */
+/** The place chip: the machine that will own the thread. */
 export function PlaceChip({
   value,
   choices,

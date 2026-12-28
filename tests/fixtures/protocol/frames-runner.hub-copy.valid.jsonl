@@ -1,4 +1,0 @@
-{"type":"hello","version":2,"versions":{"min":1,"max":2},"runner":"mac-1","name":"Studio Mac"}
-{"type":"hello","version":2,"runner":"mac-1","name":"Studio Mac"}
-{"type":"machine","turns":2,"cpu":0.31,"memory":{"used":9000000000,"total":17179869184},"disk":{"free":120000000000}}
-{"type":"machine","turns":0,"cpu":0,"memory":{"used":0,"total":0},"disk":{"free":0},"gpu":0.5}

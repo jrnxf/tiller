@@ -6,7 +6,7 @@ import { defineConfig } from "@playwright/test"
 export default defineConfig({
   testDir: "./e2e",
   // Three apps at a time. Each test starts its own Electron with its own
-  // data folder, fake runner and fake hub, so the tests share no state. Most
+  // data folder and fake runner, so the tests share no state. Most
   // of a test's time is a wait on the app, not CPU: measured on 2026-12-25,
   // the 68 tests took 5.4m on one worker on a 4 vCPU CI runner, and 2.3m on
   // three workers on a busy 12-core Linux machine.

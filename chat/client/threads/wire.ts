@@ -1,14 +1,13 @@
 // The list paths of a source (protocol 5.8 and 5.11), read with `fetch`:
 // `GET /v1/info`, `GET /v1/threads` and the SSE stream `GET
-// /v1/threads/events`. The runner and the hub serve the same paths, so one
-// client code reads both, each with its base URL (desktop shell rule 4). The
+// /v1/threads/events`. The runner of each machine serves the same paths, so
+// one client code reads them all, each with its base URL (desktop shell rule 4). The
 // stream is read from the body of a `fetch`, not with `EventSource`, so it
 // can send the `Protocol-Version` header and read the status of a refusal.
 import {
   ACCESS_REFUSAL,
   PROTOCOL_VERSION,
-  commandAnswerSchema,
-  HOST_RUNNER,
+  receiptSchema,
   PROTOCOL_VERSION_HEADER,
   runnerReasonOf,
   searchHitSchema,
@@ -50,7 +49,7 @@ export class SourceError extends Error {
     return this.code.startsWith("version_")
   }
 
-  /** The hub needs a new sign-in: the device was removed or expired. */
+  /** The machine needs a new pairing: the device was removed or expired. */
   get isSigninRequired(): boolean {
     return this.status === 401 && this.code === ACCESS_REFUSAL.signinRequired
   }
@@ -72,14 +71,9 @@ async function refusal(response: Response): Promise<SourceError> {
   try {
     const body: unknown = await response.json()
     if (typeof body === "object" && body !== null) {
-      // The hub nests its code and words in `error`. A runner does not.
-      const words =
-        "error" in body && typeof body.error === "object" && body.error !== null
-          ? body.error
-          : body
-      if ("code" in words && typeof words.code === "string") code = words.code
-      if ("message" in words && typeof words.message === "string") {
-        message = words.message
+      if ("code" in body && typeof body.code === "string") code = body.code
+      if ("message" in body && typeof body.message === "string") {
+        message = body.message
       }
       if ("reason" in body) reason = runnerReasonOf(body.reason)
     }
@@ -135,20 +129,14 @@ export function versionProblem(info: SourceInfo): string | null {
   const update = versionUpdate(info)
   if (update === null) return null
   const { min, max } = info.versions
-  const side = update === "app" ? "app" : info.kind
+  const side = update === "app" ? "app" : "runner"
   return `${info.name} speaks protocol ${min} to ${max}, and this app speaks ${PROTOCOL_VERSION}: update the ${side}.`
 }
 
-/**
- * One summary of the wire, or null for one that does not pass the schema. A
- * run of an agent in code (`runner: "host"`) is no thread of this app: a hub
- * of before 0.1.0-pre.39 can still list one, and no page opens it.
- */
+/** One summary of the wire, or null for one that does not pass the schema. */
 function summaryOf(item: unknown): ThreadSummary | null {
   const parsed = threadSummarySchema.safeParse(item)
-  return parsed.success && parsed.data.runner !== HOST_RUNNER
-    ? parsed.data
-    : null
+  return parsed.success ? parsed.data : null
 }
 
 /** Each summary of a page that the app can show. */
@@ -174,7 +162,7 @@ function listUrl(base: string, path: string, archived: ArchivedFilter) {
 /**
  * `GET /v1/threads`: the first page of summaries, of the threads that match
  * the archived filter (protocol 5.21). A runner gives them all on one page
- * (`next: null`). A hub gives 200 summaries on a page (hub copy spec 5.1).
+ * (`next: null`).
  * The app reads one page only: the stream with no cursor gives each thread,
  * so it fills the rest. A source of before the filter gives
  * each thread, so the reader drops the ones out of its filter.
@@ -309,9 +297,8 @@ export async function writeSeen(
 /**
  * `GET /v1/search`: the threads whose log text holds `q`, with the best
  * entry of each (protocol 5.22). Null from a source that has no such path:
- * a runner of before the path answers 404 `path_unknown`, and a hub, which
- * has no log, answers 404 `not_found`. The palette then searches only the
- * summaries. A hit that does not pass the schema is left out.
+ * a runner of before the path answers 404 `path_unknown`. The palette then
+ * searches only the summaries. A hit that does not pass the schema is left out.
  */
 export async function searchLog(
   fetch: Fetch,
@@ -348,9 +335,7 @@ export type RowCommand =
 
 /**
  * Sends one command to a thread: `POST /v1/threads/:thread/commands`, with a
- * new command id. A hub answers `waiting` for a Mac that sleeps: it holds the
- * command and sends it on later, so the app counts it as accepted and never
- * sends it again. A refused receipt throws, with the words of the runner.
+ * new command id. A refused receipt throws, with the words of the runner.
  */
 export async function sendRowCommand(
   fetch: Fetch,
@@ -367,7 +352,7 @@ export async function sendRowCommand(
     },
   )
   if (!response.ok) throw await refusal(response)
-  const answer = commandAnswerSchema.safeParse(await response.json())
+  const answer = receiptSchema.safeParse(await response.json())
   if (!answer.success) {
     throw new SourceError(200, "receipt_invalid", "The source gave no receipt.")
   }

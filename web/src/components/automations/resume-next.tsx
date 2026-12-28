@@ -1,4 +1,4 @@
-// What a resume gives: the next time of a paused automation. The service
+// What a resume gives: the next time of a paused automation. The runner
 // sends none while it is paused. This file brings the due times (croner), so
 // a paused card loads it by itself.
 import { nextDueTimes } from "@shared/automations/trigger"

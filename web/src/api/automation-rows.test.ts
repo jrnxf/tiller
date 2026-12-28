@@ -94,7 +94,7 @@ test("each row that waits on the owner comes first, the oldest wait on top", () 
 })
 
 // The bug: an event automation shows a next time of 1970, or "Now" for ever.
-// The service sends it no next time.
+// The runner sends it no next time.
 test("an event automation shows no next time", () => {
   const opened = automation("reviews", 1, {
     trigger: {

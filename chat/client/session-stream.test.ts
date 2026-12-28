@@ -457,7 +457,7 @@ describe("follow", () => {
   })
 
   // Bug: the thread view shows "Reconnecting" each 10 to 12 minutes, when
-  // the hub ends a quiet stream at its age.
+  // the source ends a quiet stream at its age.
   test("a stream that ends after live subscribes again with no reconnect notice", async () => {
     const clock = testClock()
     const calls: (Cursor | null)[] = []
@@ -487,7 +487,7 @@ describe("follow", () => {
     expect(connections).toEqual(["open", "not_found"])
   })
 
-  // Bug: a hub that closes each stream at once after live gets one request a
+  // Bug: a source that closes each stream at once after live gets one request a
   // second for good, and the page shows nothing. A stream that lasts a
   // keepalive gap then starts the wait again from 1s.
   test("a stream that ends at once after live shows the reconnect notice and backs off", async () => {

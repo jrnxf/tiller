@@ -17,7 +17,9 @@ import { HOME, isOther, otherMachines } from "./other-machines"
 import { appThreadList, windowFetch } from "./thread-sources"
 import { useThreadListValue } from "@/app/thread-list"
 
-import type { CommandAnswer, Receipt } from "@jrnxf/tiller/chat/protocol"
+import type { Receipt } from "@jrnxf/tiller/chat/protocol"
+
+import type { CommandAnswer } from "./protocol-client"
 
 /** The outbox of the home, or null for a page with none. */
 const homeBox: Outbox | null = atDoor ? startOutbox() : null

@@ -115,7 +115,7 @@ export function trackOpen(): OpenTracker {
           return
         }
         // The `tool.input` entry holds the whole command, so no snapshot
-        // holds it (as in the service).
+        // holds it.
         case "command.delta":
           return
       }

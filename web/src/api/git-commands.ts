@@ -1,7 +1,7 @@
 // The approvals of the git shell settings on this Mac (runner spec 5.11),
 // for Settings: the shell reaches the runner through the bridge, and a dev
-// build in the browser reads the fake source. The browser app has no
-// runner, so it lists none.
+// build in the browser reads the fake source. A page at a door
+// lists none.
 import {
   readGitCommandApprovals,
   removeGitCommandApproval,

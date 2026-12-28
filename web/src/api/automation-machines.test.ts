@@ -8,7 +8,7 @@ import {
 
 const source = (key: string, runner: string | null) =>
   ({
-    config: { key, kind: "runner", baseUrl: `https://${key}.example.com` },
+    config: { key, baseUrl: `https://${key}.example.com` },
     info: runner === null ? null : { id: runner },
   }) as never
 

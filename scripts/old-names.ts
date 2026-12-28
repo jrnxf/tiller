@@ -31,23 +31,16 @@ export const OLD_NAME = new RegExp(
     String.raw`meta:\s*\{\s*name:\s*"agents"`,
     String.raw`\bagents_(thread|pr|chat)\b`,
     String.raw`agents-runs`,
-    String.raw`"agents":\s*"\./platform/cli\.ts"`,
     String.raw`Usage: agents\b|\.bin/agents\b|\bbunx agents\b`,
     String.raw`(?<![\w./-])(?<![a-z] )agents (start|check|migrate|store|pair|devices|runs|reminders|tickets|model-picks|blocked|reset|sandbox|dev|help|--help)\b`,
     String.raw`\b[Tt]he agents (app|service|repository|project|package|platform|product)\b`,
-    // Slice 6: the relay Worker, its queue and its route. Then the Podman, the
-    // Postgres and the page layer names, the storage keys, the session cookie,
-    // the temporary folders and the names on the host.
-    String.raw`agents-relay`,
-    String.raw`(hooks|relay)\.example\.com/agents/`,
-    String.raw`POST /agents/<`,
-    String.raw`routePrefix = "/agents/"`,
+    // Slice 6: the Podman and the page layer names, the storage keys, the
+    // session cookie, the temporary folders and the names on the host.
     String.raw`(?<![\w-])agents-(sandbox|profile|run-|scratch-|egress-|ws-|queue|access-removals|ticket-changes|page-layer|app\b|note\b|note-|starter|daily-digest|precompress|preload-fonts|pg-|hub\b|desktop-|fake-|host-token-|pack-check-|store-|bundle-)`,
     String.raw`(?<![\w.])agents\.(claude|live-output|build|tools|instance|image)\b`,
     String.raw`(?<![\w.])agents\.slice\b(?!\()`,
     String.raw`\^agents\\\.|LABEL agents\.`,
     String.raw`agents-(\*|<instance>|\$\{[^}]*\})\.slice`,
-    String.raw`postgres(ql)?://\S*/agents\b`,
     String.raw`agents-(\$\(date|<date>|\d{4}-)`,
     String.raw`\bagents[:.](feed-display|sidebar|workspace-last|thread-panel|sent-commands|window-settings|source\.tree|threads\.marks|thread\.drafts|settings\.v1|trusted-folders|last-editor)`,
     String.raw`\bagents_(access_removals|ticket_changes|restore)\b`,
@@ -71,8 +64,7 @@ const SKIPPED = [
 
 /**
  * The lines that must keep an old name: an install clears the old label and
- * binary, the relay move and the removal of the old sandboxes on a host name
- * what goes, and decision 0016 names what was renamed (spec section 5.11).
+ * binary, and decision 0016 names what was renamed (spec section 5.11).
  */
 const KEPT: Record<string, readonly string[]> = {
   "runner/launchd/plist.ts": [

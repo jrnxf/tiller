@@ -175,7 +175,12 @@ function ItemBody({ item }: { item: PaletteItem }) {
       hint = keyLabel(keyRow(item.goTo.key).chord)
     }
   } else if (item.kind === "thread" || item.kind === "hit") {
-    lead = <PlaceMark place={item.thread.summary.place} />
+    lead = (
+      <PlaceMark
+        place={item.thread.summary.place}
+        machine={item.thread.source}
+      />
+    )
   } else if (item.kind === "command") {
     lead = <item.icon aria-hidden />
   } else if (item.kind === "run") {

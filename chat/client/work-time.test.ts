@@ -77,7 +77,7 @@ function play(ticks: readonly number[], endedAt: number): number[] {
 }
 
 describe("the work time of the header", () => {
-  test("the final time from the service wins after the clock jumps 3h before the end event", () => {
+  test("the final time from the runner wins after the clock jumps 3h before the end event", () => {
     // A laptop sleep: the page clock jumps from 5s to 3h 5s while the run
     // is live, and the end event comes after it. The run ended at 5.2s.
     const shown = play([1000, 2000, 3000, 4000, 5000, 3 * HOUR + 5000], 5200)

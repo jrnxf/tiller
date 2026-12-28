@@ -4,7 +4,6 @@
 import { describe, expect, test } from "bun:test"
 
 import {
-  gitMailbox,
   gitStep,
   changesPanel,
   childStopTurn,
@@ -275,42 +274,6 @@ test("a count of no step shows no text", () => {
   expect(stepsText(0)).toBeNull()
   expect(stepsText(1)).toBe("1 step")
   expect(stepsText(9)).toBe("9 steps")
-})
-
-describe("the owner's git commands in the mailbox", () => {
-  const head = "a".repeat(40)
-  const commit = {
-    id: "0d6f1c2e-8b4a-4e57-9c31-5a2b7e9f4d10",
-    thread: "7d2e4a61-9b3c-4f58-8a17-2c6e0f9b4d35",
-    type: "git.commit",
-    paths: ["src/zone.ts"],
-    message: "Show the zone",
-    head,
-  }
-
-  test("a commit that the Mac refused after it waited says why", () => {
-    const state = {
-      mailbox: [
-        {
-          command: commit,
-          runner: "r1",
-          at: 1,
-          state: "refused",
-          reason: {
-            code: "head_moved",
-            message: "The branch moved since you looked.",
-          },
-        },
-      ],
-    }
-    expect(gitMailbox(state)).toEqual({
-      held: null,
-      refused: {
-        command: "0d6f1c2e-8b4a-4e57-9c31-5a2b7e9f4d10",
-        line: "The Mac refused the commit. The branch moved since you looked.",
-      },
-    })
-  })
 })
 
 // The background tasks of the agent (thread screens issue 13).

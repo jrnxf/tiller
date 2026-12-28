@@ -1,6 +1,6 @@
 // The move of a kept log for the log of a page. Pure: no IndexedDB, so the
-// store only writes what this says. The rules are those of the copy of the
-// hub (`chat/protocol/copy.ts`): an entry goes in only right after the last
+// store only writes what this says. The rules are those of
+// `chat/protocol/copy.ts`: an entry goes in only right after the last
 // one, a repeat changes nothing, and a kept log that differs goes.
 import {
   followEntries,
@@ -97,13 +97,10 @@ function move(
   }
   const put: Entry[] = []
   let copy: CopyLog = from
-  // A device reads a thread only from the machine that owns it, so the owner
-  // rule of the hub always holds here.
-  const line = { runner: thread, owner: thread }
   for (let after = start; ; after = lastSeq(copy)) {
     const batch = nextBatch(thread, source, after)
     if (batch === null) break
-    const step = followEntries(copy, batch, line)
+    const step = followEntries(copy, batch)
     if (step.kind === "refused" || step.copy === null) return null
     if (step.dropped) return replace ? null : "differs"
     if (step.added.length === 0 && after !== start) return null

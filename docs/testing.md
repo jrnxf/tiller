@@ -20,10 +20,10 @@ Before you add a test, write down the bug it catches. Use one sentence, in the w
 ## A test earns its place when all five hold
 
 1. **It guards a behavior that someone relies on.** A plausible bug in the product makes it fail. The bug is one that no other test catches.
-2. **It asserts an outcome.** Assert rows in the database, an HTTP status or body, the entries of a thread, or what a user sees and can do. Do not assert a class name, a computed style, a pixel size, the text of a message that no caller reads, the call count of an internal helper, or the shape of a private object.
+2. **It asserts an outcome.** Assert rows in the store, an HTTP status or body, the entries of a thread, or what a user sees and can do. Do not assert a class name, a computed style, a pixel size, the text of a message that no caller reads, the call count of an internal helper, or the shape of a private object.
 3. **It sits at the lowest level that can prove it.** Use a pure unit test before an integration test, and an integration test before a browser test. Prove one rule in one place.
 4. **It can fail.** It does not compare a constant with itself, read back the input it passed in, test the type system, test a fake or a test helper, or loop over an empty list.
-5. **It is deterministic.** It waits for a state, not for a time. A test that fails some of the time is a defect (spec section 13).
+5. **It is deterministic.** It waits for a state, not for a time. A test that fails some of the time is a defect.
 
 ## Browser tests have a higher bar
 
@@ -33,11 +33,11 @@ A Playwright test is slow, and the browser adds timing. Before you add one, scor
 - 60 to 89: a critical flow that a lower level cannot prove, such as the phone approval or a production build that loads with no console error.
 - Under 60: a rule that a unit test can prove, a detail of one screen, a repeat of a desktop flow at another width, or a scan of every screen (axe, keyboard walk, no blue). These cost CI time and fail on runner timing or font rendering.
 
-The suite holds 15 tests (2026-12-28). Each one scored 60 or more. The tests of the desktop app are apart, in `desktop/e2e/`.
+The suite holds 16 tests (2026-12-28). Each one scored 60 or more. The tests of the desktop app are apart, in `desktop/e2e/`.
 
-`bun run test:e2e` runs them on the page at the door, 14 of them on real runners with a scripted agent. It needs no Postgres. `startDoorRunner` (`e2e/support/door.ts`) starts a runner in a temp folder, and gives the test its pairing link, its log and a restart. A test that only needs a page uses the runner of the global setup (`E2E_BASE_URL`).
+`bun run test:e2e` runs them on the page at the door, 15 of them on real runners with a scripted agent. `startDoorRunner` (`e2e/support/door.ts`) starts a runner in a temp folder, and gives the test its pairing link, its log and a restart. A test that only needs a page uses the runner of the global setup (`E2E_BASE_URL`).
 
-`bun run no-server` is no test of the suite. It is one run of the whole product with no hub, with a push through the real push service, and it takes about 4m. It needs the internet, Linux, `xvfb-run`, `strace` and `xdotool`, so preflight and CI leave it out. Run it by hand after a change that removes a part of the hub, or that changes the push, the clock or the outbox of the page.
+`bun run no-server` is no test of the suite. It is one run of the whole product, with a push through the real push service, and it takes about 4m. It needs the internet, Linux, `xvfb-run`, `strace` and `xdotool`, so preflight and CI leave it out. Run it by hand after a change to the push, the clock, the door or the outbox of the page.
 
 Do not add a browser test for:
 
@@ -59,7 +59,7 @@ Copy is not a contract. Assert copy only when it is a contract: a sentence that 
 
 ## A bug fix
 
-A bug fix starts with a test that shows the bug as a user sees it (spec section 13). When the bug lived in the browser, score that test like any other browser test. Under 60, prove the bug at a lower level.
+A bug fix starts with a test that shows the bug as a user sees it. When the bug lived in the browser, score that test like any other browser test. Under 60, prove the bug at a lower level.
 
 ## A review checks
 
@@ -69,13 +69,12 @@ A bug fix starts with a test that shows the bug as a user sees it (spec section 
 
 ## Test workers
 
-`bun run test` runs the test files on four workers (`--parallel=4`). Each worker starts its own Postgres cluster. Measured on a 12-core Mac at a load of 6 to 8 (two runs each for 12 and 4 workers, one run each for 6 and 3):
+`bun run test` runs the test files on four workers (`--parallel=4`). Measured on a 12-core Linux machine at a load of 4 to 7, two runs for each count:
 
-| Workers | Time | CPU time | Peak memory of the test processes | Postgres clusters |
-| ------- | ---- | -------- | ---------------------- | ----------------- |
-| 12 (Bun's default, one per core) | 145s, 100s | 265s, 240s | 3.0 GB, 2.8 GB | 10, 9 |
-| 6 | 131s | 227s | 2.4 GB | 6 |
-| 4 | 131s, 128s | 192s, 200s | 2.8 GB, 1.8 GB | 4, 4 |
-| 3 | 177s | 185s | 2.3 GB | 3 |
+| Workers | Time | CPU time | Peak memory of the run |
+| ------- | ---- | -------- | ---------------------- |
+| 12 (Bun's default, one per core) | 34s, 33s | 158s, 161s | 2.0 GB, 1.9 GB |
+| 6 | 52s, 43s | 134s, 132s | 1.1 GB, 1.2 GB |
+| 4 | 62s, 72s | 126s, 125s | 1.0 GB, 1.0 GB |
 
-Four workers take about a fifth less CPU time and start less than half the clusters of twelve, for a run that is about 6% longer on an idle machine, because the longest files set its length. The machines that run the tests also run other agents' checks, so the processors that a run leaves free go to them. A GitHub runner has four processors, so CI runs the same count. Before you change the count, measure it the same way.
+Four workers take about a fifth less CPU time and half the memory of twelve, for a run that takes about twice as long. The machines that run the tests also run other agents' checks, so the processors that a run leaves free go to them. A GitHub runner has four processors, so CI runs the same count. Before you change the count, measure it the same way.

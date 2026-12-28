@@ -1,6 +1,6 @@
 // The line above the composer of a thread that shows only from the saved copy
 // of this device (no server spec 5.5): the machine does not answer, and when
-// the copy was last in step. It sits where the line of the hub sits.
+// the copy was last in step.
 import { shortAge } from "@jrnxf/tiller/chat/client"
 import { WifiOffIcon } from "lucide-react"
 import * as React from "react"

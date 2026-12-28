@@ -52,8 +52,8 @@ export function needsTrust(
 
 /**
  * The folders that count as trusted on the page. With the list of the
- * runner: each folder with a mark. With no list (a hub, an older runner, or
- * a read that failed): each folder that a thread ran in, as the Mac trusted
+ * runner: each folder with a mark. With no list (an older runner, or a
+ * read that failed): each folder that a thread ran in, as the Mac trusted
  * it then (issue 12, item 7). The runner checks again at `thread.create`.
  */
 export function trustedFolders(

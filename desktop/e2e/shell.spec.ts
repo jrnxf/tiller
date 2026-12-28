@@ -119,12 +119,10 @@ test("the renderer can reach Node", async () => {
     shell: [
       "addRemoteMachine",
       "chooseFolder",
-      "getHub",
       "getOpenAtLogin",
       "getRunnerUpdate",
       "getShowIn",
       "getUpdate",
-      "leaveHub",
       "listEditors",
       "notify",
       "onGo",
@@ -135,8 +133,6 @@ test("the renderer can reach Node", async () => {
       "onUpdate",
       "openExternal",
       "openInEditor",
-      "pairHub",
-      "readHub",
       "reconnectRemoteMachine",
       "remoteLinks",
       "remoteMachines",
@@ -171,10 +167,6 @@ function status(path: string) {
 
 test("an encoded path reads a file outside the build folder", async () => {
   expect(await status("/missing.js")).toMatchObject({ status: 404 })
-  expect(await status("/api/x")).toEqual({
-    status: 404,
-    type: "application/json",
-  })
   expect(await status("/..%2fpackage.json")).toMatchObject({ status: 404 })
   expect(await status("/%2e%2e/%2e%2e/package.json")).toMatchObject({
     status: 404,

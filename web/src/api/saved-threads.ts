@@ -1,7 +1,6 @@
 // The saved copy of the threads of the machine on this device (no server
 // spec 5.5). Only a page from the door of a runner has one: the desktop shell
-// runs on the machine itself, so its runner is there when the page is, and
-// the hub is a copy already.
+// runs on the machine itself, so its runner is there when the page is.
 import {
   openSavedThreads,
   type Connection,

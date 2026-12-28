@@ -1,25 +1,19 @@
 // The details of the settings dialog (settings dialog spec 4): This Mac,
-// the host, a machine over SSH, and a repository. Each draws its header and
+// a machine over SSH, and a repository. Each draws its header and
 // its column through the pane of the dialog, as a screen does.
 import { useSuspenseQuery } from "@tanstack/react-query"
 
-import { readsHub } from "@/api/access"
 import { remoteMachinesQuery } from "@/api/remote-machines"
-import { pairingTitle, PairingStep } from "@/components/access/pairing-sheet"
-import { HubSettings } from "@/components/hub-settings"
 import { MacSettings } from "@/components/mac-settings"
 import { SshMachineStep } from "@/components/machines/ssh-machine-sheet"
 import { PageHeader } from "@/components/page"
 import { useSettings } from "@/components/settings/use-settings"
 import { WorkspaceColumn } from "@/components/workspace/parts"
 import { repositoryParams } from "@/lib/repository-params"
-import { readsHost, shell } from "@/lib/shell"
+import { shell } from "@/lib/shell"
 import {
   ADD_SSH_DETAIL,
-  HOST_DETAIL,
-  HostCard,
   MAC_DETAIL,
-  PAIR_DETAIL,
   RemoteMachineCard,
   ThisMacCard,
 } from "@/routes/machines"
@@ -44,7 +38,7 @@ function MissingDetail({ title, line }: { title: string; line: string }) {
   )
 }
 
-/** This Mac: its card, then the settings of its runner and of the hub. */
+/** This Mac: its card, then the settings of its runner. */
 function ThisMacDetail() {
   return (
     <div data-screen="machine-detail" className={detailScreen}>
@@ -52,19 +46,6 @@ function ThisMacDetail() {
       <WorkspaceColumn className="flex flex-col gap-6">
         <ThisMacCard />
         <MacSettings />
-        <HubSettings />
-      </WorkspaceColumn>
-    </div>
-  )
-}
-
-/** The host: its card, with the last 24h open. */
-function HostDetail() {
-  return (
-    <div data-screen="machine-detail" className={detailScreen}>
-      <PageHeader title="Host" />
-      <WorkspaceColumn className="flex flex-col gap-3">
-        <HostCard open />
       </WorkspaceColumn>
     </div>
   )
@@ -87,18 +68,6 @@ function RemoteDetail({ host }: { host: string }) {
       <PageHeader title={host.replace(/^.*@/, "")} />
       <WorkspaceColumn className="flex flex-col gap-3">
         <RemoteMachineCard machine={machine} />
-      </WorkspaceColumn>
-    </div>
-  )
-}
-
-/** Pair a machine: the code of a new runner, as a step in the pane. */
-function PairMachineDetail() {
-  return (
-    <div data-screen="machine-step" className={detailScreen}>
-      <PageHeader title={pairingTitle("runner")} />
-      <WorkspaceColumn>
-        <PairingStep kind="runner" />
       </WorkspaceColumn>
     </div>
   )
@@ -127,13 +96,9 @@ function AddSshDetail() {
 
 /** The detail of a machine, by its id in the dialog. */
 export function MachineDetail({ id }: { id: string }) {
-  if (id === PAIR_DETAIL && readsHub) return <PairMachineDetail />
   if (id === ADD_SSH_DETAIL && shell !== undefined) return <AddSshDetail />
   if (id === MAC_DETAIL && shell !== undefined) return <ThisMacDetail />
-  if (id === HOST_DETAIL && readsHost) return <HostDetail />
-  if (shell !== undefined && id !== MAC_DETAIL && id !== HOST_DETAIL) {
-    return <RemoteDetail host={id} />
-  }
+  if (shell !== undefined) return <RemoteDetail host={id} />
   return (
     <MissingDetail title={id} line="This app has no machine by this name." />
   )

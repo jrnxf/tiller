@@ -1,5 +1,5 @@
-// The trigger of an automation (automations spec 5.2). The service, the
-// runner and the web app read the same shape and refuse the same things.
+// The trigger of an automation (automations spec 5.2). The runner
+// and the web app read the same shape and refuse the same things.
 //
 // The checks of a cron rule and of a time zone are here too.
 import { z } from "zod"
@@ -68,7 +68,7 @@ export function isTimeZone(timeZone: string): boolean {
     // The runtime takes a name in any case and gives it back in its own. A
     // browser also gives another name for a link ("Asia/Calcutta" for
     // "Asia/Kolkata"), and the link is a good name. Such a browser cannot see
-    // the wrong case of a link. The service sees it and refuses the save.
+    // the wrong case of a link. The runner sees it and refuses the save.
     return known === timeZone || known.toLowerCase() !== timeZone.toLowerCase()
   } catch {
     return false
@@ -98,7 +98,6 @@ export const cronRuleSchema = z.looseObject({
   cron: cronSchema,
   timeZone: timeZoneSchema,
 })
-export type CronRule = z.infer<typeof cronRuleSchema>
 
 /** A time rule for one time. The zone gives the local time its instant. */
 export const onceRuleSchema = z.looseObject({

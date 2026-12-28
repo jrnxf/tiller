@@ -54,15 +54,14 @@ export type ThreadLog = {
   /** The turn of each step, from its `step.start`. */
   stepTurn: ReadonlyMap<number, string>
   /**
-   * The live frames of the steps with no `step.start` yet, in order. The hub
-   * sends a live frame at once, and an entry only after its copy holds it,
-   * so the first words of a step can come before its start.
+   * The live frames of the steps with no `step.start` yet, in order. A live
+   * frame goes out at once, and an entry only after the store holds it, so the
+   * first words of a step can come before its start.
    */
   early: readonly EarlyFrame[]
   /**
-   * The state of the thread from its last `session` frame. The runner adds
-   * the owner, the copy mark and the mailbox, which stay on the object.
-   * Null until the first one.
+   * The state of the thread from its last `session` frame. Null until the first
+   * one.
    */
   state: SessionInfo | null
   /** True once the replay is complete. */

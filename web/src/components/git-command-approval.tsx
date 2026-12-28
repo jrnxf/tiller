@@ -3,7 +3,7 @@
 // The runner refuses a thread with `git_command_unapproved` until the owner
 // approves the exact text, on this Mac. The screen shows each command in
 // full, the files it names and what the runner checks each time. Only the
-// socket of the Mac answers the paths, so a hub or the phone gets no
+// socket of the Mac answers the paths, so the phone gets no
 // "Review" action (`useGitCommandReview`).
 import {
   asksApproval,
@@ -65,8 +65,8 @@ function listQuery(client: GitCommandClient, machine: string, folder: string) {
 
 /**
  * True when a refusal with the code can offer "Review": the source answers
- * the path of the approvals. A hub and an older runner answer 404 (null),
- * and the phone reads the hub, so they show the refusal text only. `active`
+ * the path of the approvals. An older runner answers 404 (null), so the page
+ * shows the refusal text only. `active`
  * is false when no refusal with the code shows: then it reads nothing. The
  * door of the runner keeps the path closed, so its page never asks.
  */

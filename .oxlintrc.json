@@ -124,16 +124,9 @@
     ],
 
     "tiller/chat-wall": "error",
-    "tiller/desktop-wall": "error",
-    "tiller/drizzle-run": "error"
+    "tiller/desktop-wall": "error"
   },
   "overrides": [
-    {
-      "files": ["chat/client/saved/**"],
-      "rules": {
-        "tiller/drizzle-run": "off"
-      }
-    },
     {
       "files": ["**/*.test.ts", "**/*.test.tsx"],
       "rules": {
@@ -155,11 +148,15 @@
       }
     },
     {
-      "files": ["platform/**/*.ts", "runner/**/*.ts", "scripts/**/*.ts"],
+      "files": ["runner/**/*.ts", "scripts/**/*.ts"],
       "rules": { "tiller/no-raw-sql": "error" }
     },
     {
-      "files": ["**/*.test.ts", "platform/testing/**"],
+      "files": ["runner/**/*.ts"],
+      "rules": { "tiller/drizzle-run": "error" }
+    },
+    {
+      "files": ["**/*.test.ts"],
       "rules": { "tiller/no-raw-sql": "off" }
     },
     {
@@ -199,19 +196,16 @@
               {
                 "group": [
                   "@/**",
-                  "@platform/**",
                   "@shared/**",
-                  "**/platform/**",
                   "**/runner/**",
                   "**/web/**",
                   "**/evals/**",
                   "**/desktop/**",
-                  "**/relay/**",
                   "**/scripts/**",
                   "**/tests/**",
                   "**/e2e/**"
                 ],
-                "message": "The service, the runner and the web app all read shared/. It imports only shared/ by a relative path, npm packages and the chat doors. Pass what it needs in from the caller."
+                "message": "The runner and the web app both read shared/. It imports only shared/ by a relative path, npm packages and the chat doors. Pass what it needs in from the caller."
               }
             ]
           }
