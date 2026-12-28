@@ -92,6 +92,8 @@ async function setup() {
   const answers = new Map<string, PushOutcome>()
   /** True: the next start of the runner finds no agent. */
   const agent = { gone: false }
+  /** How far the clock of the push is ahead, in ms. */
+  const clock = { ahead: 0 }
 
   const send = (target: PushTarget, payload: string) => {
     const phone = target.endpoint.split("/").pop() ?? ""
@@ -127,7 +129,12 @@ async function setup() {
       folder,
       core,
       name: "test mac",
-      push: { lookMs: 50, retryMs: [300, 300, 300, 300], send },
+      push: {
+        lookMs: 50,
+        retryMs: [300, 300, 300, 300],
+        send,
+        now: () => Date.now() + clock.ahead,
+      },
     })
     await core.ready
     return { core, server }
@@ -159,6 +166,7 @@ async function setup() {
     pages,
     answers,
     agent,
+    clock,
     core: () => live.core,
     async restart() {
       await close()
@@ -358,6 +366,7 @@ test("a phone that removed the app gets no more pushes", async () => {
   await h.phone("kept")
   h.sent.length = 0
   h.answers.set("gone", { state: "gone", status: 410 })
+  h.clock.ahead = 120_000
   await h.thread("Bash")
   await waitFor(() => h.sent.length === 2, "the first pushes")
   expect((await gone.state()).subscription).toBeNull()
@@ -365,6 +374,19 @@ test("a phone that removed the app gets no more pushes", async () => {
   await h.thread("Edit")
   await waitFor(() => h.sent.length > 0, "the second push")
   expect(h.sent).toEqual(["kept: Wants to run Edit"])
+})
+
+// "I turned my notifications on, and my phone stayed quiet." The push service
+// of Chrome can answer 410 in the first seconds of a subscription.
+test("a phone that just turned its notifications on loses them", async () => {
+  const h = await setup()
+  const phone = await h.phone("phone")
+  h.answers.set("phone", { state: "gone", status: 410 })
+  await h.thread("Bash")
+  await waitFor(() => h.sent.length === 1, "the first try")
+  h.answers.delete("phone")
+  await waitFor(() => h.sent.length === 2, "the next try")
+  expect((await phone.state()).subscription).not.toBeNull()
 })
 
 // "One device reads or removes the subscription of another", and "a phone that

@@ -46,6 +46,14 @@ const LOOK_MS = 3_000
 /** The waits before the next tries of a push that did not go out. */
 const RETRY_MS: readonly number[] = [5_000, 30_000, 120_000, 600_000]
 
+/**
+ * How long a subscription counts as new. FCM can answer 410 for one of the
+ * first seconds and then take it: 5 of 11 new ones did, and the longest took
+ * about 4s (measured, no server spec 2.6). The page subscribes one time, so a removal
+ * then would keep the phone quiet until the owner opens the app again.
+ */
+const NEW_SUBSCRIPTION_MS = 60_000
+
 const PRUNE_EVERY_MS = 60 * 60 * 1000
 
 /** How long a stop waits for the sends that run. */
@@ -172,11 +180,15 @@ export function startPush(options: PushOptions): Push {
       if (sent.size <= KEPT_SENDS) break
       sent.delete(old)
     }
-    const outcome = await send(
+    let outcome = await send(
       { endpoint, keys: { p256dh, auth } },
       payload,
       keys(),
     )
+    if (outcome.state === "gone" && now() - row.madeAt < NEW_SUBSCRIPTION_MS) {
+      const message = `status ${outcome.status} for a new subscription`
+      outcome = { state: "failed", message, again: true }
+    }
     const where = `device ${device}, ${hostOf(endpoint)}`
     switch (outcome.state) {
       case "sent":
