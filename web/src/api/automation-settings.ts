@@ -127,7 +127,7 @@ export type BrokenLimits = {
 /**
  * What a lower limit leaves behind. The runner refuses a new rule that
  * breaks a limit, and it changes no existing automation
- * (`platform/triggers/automation.ts`). An event has no due times, so no one
+ * (`runner/clock/api.ts`). An event has no due times, so no one
  * knows whether it breaks the limit of a day.
  */
 export function brokenLimits(

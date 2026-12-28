@@ -148,9 +148,9 @@ describe("foldLine", () => {
   test("a fold counts reads and commands, and names a file that it edited", () => {
     const { sections } = outline([
       say(1, "Reading the executor."),
-      call(2, "Read", { file_path: "/work/repo/platform/executor.ts" }),
-      call(3, "Read", { file_path: "/work/repo/platform/ledger.ts" }),
-      call(4, "Read", { file_path: "/work/repo/platform/executor.ts" }),
+      call(2, "Read", { file_path: "/work/repo/runner/executor.ts" }),
+      call(3, "Read", { file_path: "/work/repo/runner/ledger.ts" }),
+      call(4, "Read", { file_path: "/work/repo/runner/executor.ts" }),
       call(5, "Grep", { pattern: "x" }),
       bash(6, "cd /work/repo && sed -i 's/a/b/' chat/client/chat.ts"),
       call(7, "Edit", { file_path: "/work/repo/chat/client/chat.ts" }),
@@ -229,8 +229,8 @@ describe("buildOutline", () => {
       create(5, 3, "Tool"),
       say(6, "Starting with the database."),
       update(7, "1", "in_progress"),
-      call(8, "Edit", { file_path: "/work/repo/platform/db/a.ts" }),
-      call(9, "Edit", { file_path: "/work/repo/platform/db/b.ts" }),
+      call(8, "Edit", { file_path: "/work/repo/runner/db/a.ts" }),
+      call(9, "Edit", { file_path: "/work/repo/runner/db/b.ts" }),
       update(10, "1", "completed"),
       update(11, "2", "completed"),
       update(12, "3", "in_progress"),

@@ -7,7 +7,7 @@ Changed from the plan of the second half:
 - `shared/` leaves the package too. No chat door can import it (the chat wall of the lint rules), so no reader of the package had it.
 - More of `chat/` and `shared/` went than the list below names. See "What the second half removed".
 - The names of three pairs of test fixtures changed: `hub-copy` is `device`, and `commands-pr` is part of `commands`.
-- `mailbox.ts` and `copy.ts` stay in part, because the page and its saved copy read them.
+- `mailbox.ts` goes too. `copy.ts` stays in part, because the saved copy of a device reads it.
 
 Changed from the plan of the first half:
 
@@ -176,7 +176,7 @@ None of these is a change of one import line, so issue 19 takes them with the sc
 | `@anthropic-ai/sdk` | It stays. With no copy at the top level, the typecheck fails (TS7006 in `chat/server/mapper.ts` and `scripts/record-sdk.ts`): the types of the Agent SDK come from it |
 | The chat wall in `scripts/lint/tiller-plugin.ts` | Only its `@platform` parts went. The rest guards the chat doors and the registry items |
 | `scripts/old-names.ts` | The patterns for `platform/`, Postgres and the relay went. The others guard files that are still here |
-| `mailbox.ts` | Only the answer to a command stays: a receipt, or `waiting`. The page reads both. The runner never answers `waiting` |
+| `mailbox.ts` | It went. The runner answers a command with a receipt only. `waiting` is an answer of the device itself, so its type is now in `web/src/api/protocol-client.ts` |
 | `copy.ts` | It stays, with the parts that the saved copy of a device reads (`chat/client/saved/`) |
 | SPEC.md | Sections 9 to 13 went. The top of the file says where the design of today is |
 

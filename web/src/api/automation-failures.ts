@@ -46,13 +46,6 @@ const FAILURES = new Map<string, Row>([
     ],
   ],
   [
-    "runner_too_old",
-    [
-      "The machine has an older tiller.",
-      ({ runner }) => `Update tiller on ${runner}. Then start the run again.`,
-    ],
-  ],
-  [
     "runner_unknown",
     [
       "The machine of this automation is not known.",

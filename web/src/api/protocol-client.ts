@@ -17,7 +17,7 @@ import {
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
   ICON_MAX_BYTES,
-  commandAnswerSchema,
+  receiptSchema,
   folderCommandsAnswerSchema,
   fileAnswerSchema,
   SessionGoneError,
@@ -29,7 +29,7 @@ import {
   type AutomationDraftAnswer,
   type AutomationDraftRequest,
   type Command,
-  type CommandAnswer,
+  type Receipt,
   historyPageSchema,
   VIEW_TAIL,
   COMMANDS_HEADER,
@@ -64,6 +64,12 @@ import { z } from "zod"
 
 /** Answers one request: `fetch` of the network, or a source in the page. */
 export type ProtocolFetch = (request: Request) => Promise<Response>
+
+/**
+ * What a command gets back: the receipt of the runner, or `waiting` for a
+ * message that waits on this device (`./outbox.ts`).
+ */
+export type CommandAnswer = Receipt | { command: string; state: "waiting" }
 
 export type ProtocolClient = {
   info(): Promise<SourceInfo>
@@ -399,7 +405,7 @@ export function makeProtocolClient(
           body: JSON.stringify(command),
         },
       )
-      return commandAnswerSchema.parse(answer)
+      return receiptSchema.parse(answer)
     },
     async automationDraft(sentence, signal) {
       const answer = await json("/v1/automations/draft", {

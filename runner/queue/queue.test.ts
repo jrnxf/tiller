@@ -195,7 +195,7 @@ describe("the queue of a thread", () => {
     const command = send("fix the test")
     const first = await queue.take(command)
     const again = await queue.take(command)
-    // A retry after the turn ended, from the mailbox after a drop.
+    // A retry after the turn ended, from the outbox of the device after a drop.
     await queue.ended(first.state.turn ?? "")
     const late = await queue.take(command)
 

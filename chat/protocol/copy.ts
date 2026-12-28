@@ -79,8 +79,6 @@ export function lastSeq(log: CopyLog | null): number {
 export function followEntries(
   copy: CopyLog | null,
   batch: EntryBatch,
-  // The saved copy of the client still gives its owner here.
-  _line?: { runner: string; owner: string },
 ): CopyMove {
   const refusal = refuseBatch(batch)
   if (refusal) return { kind: "refused", copy, reason: refusal }

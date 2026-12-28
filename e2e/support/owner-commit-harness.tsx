@@ -12,11 +12,9 @@ import { createRoot } from "react-dom/client"
 import { CommitDialog } from "../../web/src/components/thread/git-dialogs"
 
 import type { ChangedFile } from "@jrnxf/tiller/chat/client"
-import type {
-  Command,
-  CommandAnswer,
-  GitDraft,
-} from "@jrnxf/tiller/chat/protocol"
+import type { Command, GitDraft } from "@jrnxf/tiller/chat/protocol"
+
+import type { CommandAnswer } from "../../web/src/api/protocol-client"
 
 /** What the test reads from the page: each command that the dialog sent. */
 export type HarnessState = { sent: Command[] }

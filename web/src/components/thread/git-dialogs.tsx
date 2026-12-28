@@ -28,11 +28,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 
-import type {
-  Command,
-  CommandAnswer,
-  GitDraft,
-} from "@jrnxf/tiller/chat/protocol"
+import type { Command, GitDraft } from "@jrnxf/tiller/chat/protocol"
+
+import type { CommandAnswer } from "@/api/protocol-client"
 
 /** Sends one command of the thread and gives its answer. */
 export type SendGit = (command: Command) => Promise<CommandAnswer>
