@@ -37,9 +37,9 @@ const DATA_PATH = /^\/(?:v1|api|hooks)(?:\/|$)/
 const HAS_EXTENSION = /\.[^/.]+$/
 
 /**
- * The policy of the service for its page (`platform/http/server.ts`), and the
- * page may read each machine that the owner added. `machineOriginSchema` keeps
- * each of them one plain origin.
+ * The policy of the page. The page may read its own origin and each machine
+ * that the owner added. `machineOriginSchema` keeps each of them one plain
+ * origin.
  */
 const policy = (machines: readonly string[]) =>
   [

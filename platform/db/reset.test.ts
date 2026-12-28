@@ -9,7 +9,7 @@ import {
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import { insertRunRow } from "@/tests/support/run-row"
+import { insertRunRow } from "@/platform/testing/run-row"
 
 let postgres: TestPostgres
 

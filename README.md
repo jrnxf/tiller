@@ -122,7 +122,7 @@ bun run check          # lint, format, typecheck, unit tests, the pack check and
 bun run test:desktop   # the hidden Electron check of the Mac app
 ```
 
-To see the web UI during work on it, run `bun run build`, then `bun platform/cli.ts dev`, and open the sign-in link that it prints. For an edit that shows at once, run `bun run dev` next to it and open its address with the path `/dev/sign-in`. A dev build has a fake source of threads, so each screen has content.
+To see the web UI during work on it, run `bun run dev` and open the address that it prints. An edit shows at once. It starts a throwaway runner with sample threads and automations, and an agent that answers from a script, so it needs no sign-in and costs nothing. It prints the words that make the agent fix a file, ask for an approval or fail. Ctrl+C stops the runner and removes its folder.
 
 The hub is one Bun process next to Postgres. graphile-worker is its queue and its clock. The runner is a Bun program that keeps its threads in SQLite. The UI is React with TanStack Router, TanStack Query and Base UI, and the Mac app is a thin Electron shell around it.
 

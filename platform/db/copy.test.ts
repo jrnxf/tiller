@@ -33,8 +33,8 @@ import {
 } from "./copy"
 import { migrate } from "./migrate"
 import { createDb, type Db } from "./pool"
-import { hookedDb } from "@/tests/support/faulty-db"
-import { waitForLockWait } from "@/tests/support/lock-wait"
+import { hookedDb } from "@/platform/testing/faulty-db"
+import { waitForLockWait } from "@/platform/testing/lock-wait"
 
 const mac = "mac"
 

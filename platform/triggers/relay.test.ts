@@ -1,6 +1,6 @@
 // The puller (M2 spec 5.2, 8) against the queue API server of
-// tests/support/fake-queue.ts, with the real receive steps on Postgres and the
-// receiver of tests/support/hook-receiver.ts. The queue and the puller share a
+// platform/testing/fake-queue.ts, with the real receive steps on Postgres and the
+// receiver of platform/testing/hook-receiver.ts. The queue and the puller share a
 // test clock, so 15 minutes of queue time take no wall time. Each test waits
 // for the puller to sleep, which is the end of a pull, its messages and its
 // acknowledge call.
@@ -18,18 +18,18 @@ import {
   type RelayPuller,
 } from "./relay"
 import {
-  POSTGRES_START_TIMEOUT_MS,
-  startPostgres,
-  type TestPostgres,
-} from "@/platform/testing/postgres"
-import {
   createTestClock,
   startFakeQueue,
   type FakeQueue,
   type TestClock,
-} from "@/tests/support/fake-queue"
-import { hookedDb } from "@/tests/support/faulty-db"
-import { receiveHooks } from "@/tests/support/hook-receiver"
+} from "@/platform/testing/fake-queue"
+import { hookedDb } from "@/platform/testing/faulty-db"
+import { receiveHooks } from "@/platform/testing/hook-receiver"
+import {
+  POSTGRES_START_TIMEOUT_MS,
+  startPostgres,
+  type TestPostgres,
+} from "@/platform/testing/postgres"
 
 import type { Notification } from "../notify/channel"
 import type { ReceiveOutcome } from "./webhook"
