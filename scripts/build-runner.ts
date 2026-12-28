@@ -27,6 +27,11 @@
 // arm64 CLI, so the binary is 196 MiB, not 438 MiB. The compress takes
 // about 86s for each CPU, so the build keeps it in
 // `node_modules/.cache/tiller-runner-cli/`, by the hash of the CLI.
+//
+// Each binary also embeds the production build of `web/`, which the runner
+// serves at its door (no server spec 5.4). The build runs once for all
+// targets. One archive, `web.tar`, holds the Brotli copy of each file, or the
+// plain file where the build made no copy: 0.9 MB, not 3.7 MB.
 import { createHash } from "node:crypto"
 import {
   existsSync,
@@ -39,6 +44,8 @@ import {
 import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
+
+import { WEB_ARCHIVE } from "../runner/server/door-page"
 
 type Os = "darwin" | "linux"
 type Cpu = "arm64" | "x64"
@@ -166,6 +173,38 @@ async function compressedCli(
   return { file, sha256, size: plain.length }
 }
 
+let web: Promise<Map<string, Uint8Array>> | null = null
+
+/** The files of the production build of `web/`, one build for all targets. */
+function webFiles(): Promise<Map<string, Uint8Array>> {
+  web ??= buildWeb()
+  return web
+}
+
+async function buildWeb(): Promise<Map<string, Uint8Array>> {
+  const run = Bun.spawn([process.execPath, "run", "build"], {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const [status, out, err] = await Promise.all([
+    run.exited,
+    new Response(run.stdout).text(),
+    new Response(run.stderr).text(),
+  ])
+  if (status !== 0) {
+    throw new Error(`The web build failed (${status}): ${out}${err}`)
+  }
+  const dist = join(root, "web", "dist")
+  const names = new Set(await Array.fromAsync(new Bun.Glob("**/*").scan(dist)))
+  const files = new Map<string, Uint8Array>()
+  for (const name of [...names].toSorted()) {
+    if (name.endsWith(".gz") || names.has(`${name}.br`)) continue
+    files.set(name, await Bun.file(join(dist, name)).bytes())
+  }
+  return files
+}
+
 /** Builds one binary, for macOS unless `os` says Linux. It gives back its path. */
 export async function buildRunner(options: {
   out: string
@@ -177,7 +216,16 @@ export async function buildRunner(options: {
   const file = join(options.out, `tiller-runner-${os}-${options.cpu}`)
   const scratch = mkdtempSync(join(tmpdir(), "runner-build-"))
   try {
-    const cli = await cliFile(os, options.cpu, scratch)
+    const [cli, page] = await Promise.all([
+      cliFile(os, options.cpu, scratch),
+      webFiles(),
+    ])
+    // The name of the archive is how the runner finds it
+    // (`runner/server/door-page.ts`).
+    await Bun.write(
+      join(scratch, WEB_ARCHIVE),
+      new Bun.Archive(Object.fromEntries(page)),
+    )
     return await compile(file, { ...options, os }, cli, scratch)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -209,6 +257,7 @@ async function compile(
       `--define=RUNNER_CLI_SHA256=${JSON.stringify(packed.sha256)}`,
       `--define=RUNNER_CLI_SIZE=${packed.size}`,
       `--asset=${packed.file}`,
+      `--asset=${join(scratch, WEB_ARCHIVE)}`,
     ],
     // `--compile` leaves a copy of the Bun runtime (`.<hash>.bun-build`) in
     // its working folder, so it runs in the scratch folder.

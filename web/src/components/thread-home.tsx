@@ -16,7 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { toast } from "@/components/ui/toast"
-import { shell } from "@/lib/shell"
+import { atDoor, shell } from "@/lib/shell"
 
 import type { ThreadHome, ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
@@ -55,8 +55,12 @@ export function useThreadHome({
   /** A new value reads the folder again, and the last answer stays. */
   state?: string | undefined
 }) {
+  // The door of a runner has no path for the folder of a chat.
   const asks =
-    thread !== undefined && place !== undefined && place.folder === undefined
+    !atDoor &&
+    thread !== undefined &&
+    place !== undefined &&
+    place.folder === undefined
   const { data, isPending, refetch } = useQuery({
     queryKey: ["thread-home", thread, part, state],
     queryFn: async ({ signal }) =>

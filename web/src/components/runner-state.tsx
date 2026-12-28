@@ -1,8 +1,9 @@
 // The state of the runner of this Mac (desktop shell spec 5.5): the line or
 // the banner over the thread list, and the notice of a thread that cannot
 // load while the runner is down. Both read `runnerViewIn` of the shared
-// core, so they never disagree. The browser build shows none of them (spec
-// 5.4): it has no runner of its own.
+// core, so they never disagree. A page from the door of a runner shows them
+// too. A browser on a hub shows none of them (spec 5.4): it has no runner of
+// its own.
 import {
   mutesRunnerRows,
   nextRunnerChange,
@@ -16,10 +17,13 @@ import * as React from "react"
 import { useReadPlanLimitsWhenRunnerReturns } from "@/api/limits"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { Button } from "@/components/ui/button"
-import { shell } from "@/lib/shell"
+import { atDoor, shell } from "@/lib/shell"
+
+/** The page reads a runner that can go away. */
+const readsRunner = shell !== undefined || atDoor
 
 /**
- * The view of the runner, or `ok` in the browser build. It draws again when
+ * The view of the runner, or `ok` in a browser on a hub. It draws again when
  * "Reconnecting…" is due, with no new event.
  */
 export function useRunnerView(): RunnerView {
@@ -27,7 +31,7 @@ export function useRunnerView(): RunnerView {
   // The time of the last timer, or of the snapshot when it is newer.
   const [tick, setNow] = React.useState(() => Date.now())
   const now = Math.max(tick, snapshot.now)
-  const due = shell ? nextRunnerChange(snapshot, now) : null
+  const due = readsRunner ? nextRunnerChange(snapshot, now) : null
   React.useEffect(() => {
     if (due === null) return
     const timer = setTimeout(
@@ -36,7 +40,7 @@ export function useRunnerView(): RunnerView {
     )
     return () => clearTimeout(timer)
   }, [due])
-  if (!shell) return RUNNER_OK
+  if (!readsRunner) return RUNNER_OK
   return runnerViewIn(snapshot, now)
 }
 

@@ -1,6 +1,7 @@
 import { Field } from "@base-ui/react/field"
-// The sign-in page of the hub (sign-in spec 5.5 and 5.6, issue 05). A page of
-// the hub with no valid cookie shows it, and the pairing link opens it at
+// The sign-in page of the hub (sign-in spec 5.5 and 5.6, issue 05), and the
+// pairing screen of a page from the door of a runner. A page with no valid
+// cookie shows it, and the pairing link opens it at
 // `/pair#<code>`.
 //
 // The code sits in the fragment of the link, which the browser never sends.
@@ -19,6 +20,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { atDoor } from "@/lib/shell"
 
 /** The path of the pairing link: `https://<hub>/pair#<code>`. */
 export const PAIR_PATH = "/pair"
@@ -102,7 +104,9 @@ function errorLine(error: unknown): string {
     }
     if (error.code === "network") return error.message
   }
-  return "The hub could not sign you in. Try again."
+  return atDoor
+    ? "The machine could not sign you in. Try again."
+    : "The hub could not sign you in. Try again."
 }
 
 /**
@@ -275,14 +279,15 @@ function SignInForm({ hubName }: { hubName: string | undefined }) {
 
 /** The sign-in page: the name of the hub, the code field and "Sign in". */
 export function SignInPage() {
-  const info = useQuery(hubInfoQuery)
+  // A runner gives its name to a paired device only, so the page asks nothing.
+  const info = useQuery({ ...hubInfoQuery, enabled: !atDoor })
   return (
     <main
       data-screen="sign-in"
       className="flex min-h-dvh items-start justify-center bg-background px-4 pt-24 pb-10 sm:pt-32"
     >
       <div className="w-full max-w-sm">
-        {info.isPending ? (
+        {info.isPending && !atDoor ? (
           <SignInSkeleton />
         ) : (
           // A hub that does not answer its info still takes a code.

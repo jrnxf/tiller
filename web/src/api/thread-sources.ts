@@ -6,6 +6,7 @@
 //   joins it through the main process (`app://app/hub`);
 // - in a dev build in the browser, the hub of the service that the Vite
 //   proxy reaches, plus the fake source in the page as the runner;
+// - in a page from the door of a runner, that runner, at the page origin;
 // - else the hub of the service, at the page origin.
 // Each list of the app (the thin sidebar, the alerts, the Dock badge) reads
 // `appThreadList()`, so the window follows each source once.
@@ -26,7 +27,8 @@ import {
   HUB_BRIDGE_PATH,
   type HubState,
 } from "../../../desktop/contract"
-import { shell } from "../lib/shell"
+import { atDoor, shell } from "../lib/shell"
+import { requireSignin } from "./client"
 import { tabFetch } from "./tab-streams"
 
 import type { FakeSource } from "./fake-source"
@@ -73,19 +75,40 @@ export function sendTo(base: string): (request: Request) => Promise<Response> {
   }
 }
 
+/**
+ * An answer of the door. A 401 means that this device holds no session, or
+ * that the owner removed it: the page then shows the pairing screen.
+ */
+function fromDoor(response: Response): Response {
+  if (response.status === 401) requireSignin()
+  return response
+}
+
+/** A request of the protocol client, sent to the runner of this page. */
+export async function toDoor(request: Request): Promise<Response> {
+  return fromDoor(await sendTo(window.location.origin)(request))
+}
+
 /** A request of the protocol client, sent to the runner through the bridge. */
 export const toBridge = sendTo(`${APP_ORIGIN}${BRIDGE_PATH}`)
 
 /**
  * Which sources the window reads, by where it runs. `hub` says that the
- * shell holds a pairing. The browser always reads the hub of its origin.
+ * shell holds a pairing. `atDoor` says that a runner serves the page. Any
+ * other browser reads the hub of its origin.
  * `http2` says that the page came over HTTP/2 or later: over HTTP/1.1 the
- * hub shares the 6 connections of the origin with the event stream, so it
- * gets a lower cap of thread streams.
+ * page shares the 6 connections of the origin with its other requests, so
+ * the source gets a lower cap of thread streams.
  */
 export function threadSources(
   origin: string,
-  build: { dev: boolean; inShell: boolean; hub: boolean; http2: boolean },
+  build: {
+    dev: boolean
+    inShell: boolean
+    hub: boolean
+    http2: boolean
+    atDoor?: boolean
+  },
 ): SourceConfig[] {
   if (build.inShell) {
     return shellSources(
@@ -93,10 +116,19 @@ export function threadSources(
       build.hub ? `${APP_ORIGIN}${HUB_BRIDGE_PATH}` : undefined,
     )
   }
-  const hub = browserSources(
-    origin,
-    build.http2 ? {} : { tailCap: HTTP1_SHARED_TAIL_CAP },
-  )
+  const cap = build.http2 ? {} : { tailCap: HTTP1_SHARED_TAIL_CAP }
+  if (build.atDoor === true) {
+    return [
+      {
+        key: "runner",
+        kind: "runner",
+        baseUrl: origin,
+        seenPath: true,
+        ...cap,
+      },
+    ]
+  }
+  const hub = browserSources(origin, cap)
   if (!build.dev) return hub
   return [...hub, { key: "runner", kind: "runner", baseUrl: FAKE_BASE }]
 }
@@ -110,7 +142,8 @@ const windowFetch: Fetch = async (input, init) => {
     const source = await fakeSource()
     return source.fetch(new Request(input, init))
   }
-  return tabFetch(input, init)
+  const response = await tabFetch(input, init)
+  return atDoor ? fromDoor(response) : response
 }
 
 /** The local marks live in `localStorage`. A refusal loses this session's. */
@@ -168,6 +201,7 @@ export function appThreadList(): ThreadList {
       inShell: shell !== undefined,
       hub: false,
       http2: pageOverHttp2(),
+      atDoor,
     }),
     storage: windowStorage,
     fetch: windowFetch,

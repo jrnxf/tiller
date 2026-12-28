@@ -32,6 +32,17 @@ function isApiError(body: unknown): body is ApiError {
   )
 }
 
+function isProblem(body: unknown): body is { code: string; message: string } {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    "code" in body &&
+    typeof body.code === "string" &&
+    "message" in body &&
+    typeof body.message === "string"
+  )
+}
+
 async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json()
@@ -46,6 +57,14 @@ export async function toError(response: Response): Promise<ApiRequestError> {
     return new ApiRequestError(
       body.error.code,
       body.error.message,
+      response.status,
+    )
+  }
+  // The door of a runner answers `{code, message}`, as the thread protocol.
+  if (isProblem(body)) {
+    return new ApiRequestError(
+      body.code as ApiErrorCode,
+      body.message,
       response.status,
     )
   }
@@ -74,7 +93,8 @@ export const signinGate = {
   },
 }
 
-function requireSignin(): void {
+/** Turns the gate on. The door calls it for a 401 of any read. */
+export function requireSignin(): void {
   if (signinRequired) return
   signinRequired = true
   for (const listener of signinListeners) listener()

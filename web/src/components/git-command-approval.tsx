@@ -34,6 +34,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useClockValue } from "@/lib/clock"
+import { atDoor } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 import type { GitCommand, GitCommandFile } from "@jrnxf/tiller/chat/protocol"
@@ -61,14 +62,15 @@ function listQuery(client: GitCommandClient, folder: string) {
  * True when a refusal with the code can offer "Review": the source answers
  * the path of the approvals. A hub and an older runner answer 404 (null),
  * and the phone reads the hub, so they show the refusal text only. `active`
- * is false when no refusal with the code shows: then it reads nothing.
+ * is false when no refusal with the code shows: then it reads nothing. The
+ * door of the runner keeps the path closed, so its page never asks.
  */
 export function useGitCommandReview(
   client: GitCommandClient | null,
   folder: string | null | undefined,
   active: boolean,
 ): boolean {
-  const on = active && client !== null && Boolean(folder)
+  const on = active && !atDoor && client !== null && Boolean(folder)
   const { data } = useQuery({
     queryKey: listKey(folder ?? ""),
     queryFn: () =>

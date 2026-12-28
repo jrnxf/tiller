@@ -16,6 +16,7 @@ import {
   appSettings,
   useAppSettings,
 } from "@/api/new-thread-ports"
+import { useOwnMachine } from "@/api/own-machine"
 import { readsMacRunner } from "@/api/runner-settings"
 import { DevicesGroup } from "@/components/access/devices-group"
 import { AcpAgentsSetting } from "@/components/acp-agents-setting"
@@ -37,7 +38,7 @@ import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { PairHubLine } from "@/components/workspace/parts"
 import { setChatWidth, useChatWidth, type ChatWidth } from "@/lib/chat-width"
-import { readsHost, shell } from "@/lib/shell"
+import { atDoor, readsHost, shell } from "@/lib/shell"
 import {
   setDarkTheme,
   setTheme,
@@ -129,6 +130,7 @@ function ChatWidthSetting() {
 
 function RunsOnSetting() {
   const settings = useAppSettings()
+  const machine = useOwnMachine()
   const choices = runsOnChoices(HOST_SPEAKS).map((value) => ({
     value,
     label: RUNS_ON_LABELS[value],
@@ -142,7 +144,7 @@ function RunsOnSetting() {
         title="Where a new thread runs"
         description="The host runs no threads yet."
       >
-        <PlainValue>{RUNS_ON_LABELS.mac}</PlainValue>
+        <PlainValue>{machine.label}</PlainValue>
       </SettingRow>
     )
   }
@@ -437,6 +439,11 @@ export function DevicesSection() {
 
 /** Which sections have content in this build (spec, section 4). */
 export const sectionShows = {
+  // The door of a runner has no path for these.
+  notifications: () => !atDoor,
+  approvals: () => !atDoor,
+  machines: () => !atDoor,
+  automations: () => !atDoor,
   shortcut: () => shell !== undefined,
   providers: () => readsMacRunner,
   devices: () => readsHub || readsHost,

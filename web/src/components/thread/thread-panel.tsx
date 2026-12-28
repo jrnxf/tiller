@@ -79,6 +79,7 @@ import { CommitDialog, PullRequestDialog, type SentState } from "./git-dialogs"
 import { keepSent } from "./sent-commands"
 import { PanelPlaceContext, useThreadView } from "./thread-context"
 import { ownerOfState } from "@/api/hub-owner"
+import { ownMachine, useOwnMachine } from "@/api/own-machine"
 import { Counts } from "@/components/review/parts"
 import { ChoiceControl } from "@/components/settings-row"
 import {
@@ -289,6 +290,7 @@ function OpenCard({
   /** A command of the panel is in flight: its buttons wait. */
   pending: boolean
 }) {
+  const machine = useOwnMachine()
   const failed = pr.checks.find((check) => check.state === "failed")
   const line = checkLine(pr)
   const box = fixBox(pr, state)
@@ -478,7 +480,7 @@ function OpenCard({
             <span>
               <CheckIcon className="mr-0.5 inline size-3.5 align-middle" />
               {pr.mergeWhenGreenBy === "runner"
-                ? "Merges when green on this Mac"
+                ? `Merges when green on ${machine.inline}`
                 : "Merges when green"}
             </span>
           ) : action.when === "green" ? (
@@ -2010,9 +2012,10 @@ function noPullRequestWhy(
   hasGitStep: boolean,
 ) {
   const github = info === null ? "unknown" : githubSignInOf(info)
+  const machine = ownMachine(info?.name).inline
   if (github === "signed_out")
-    return "Sign in to GitHub with gh auth login on this Mac."
-  if (github === "missing") return "Install the GitHub CLI (gh) on this Mac."
+    return `Sign in to GitHub with gh auth login on ${machine}.`
+  if (github === "missing") return `Install the GitHub CLI (gh) on ${machine}.`
   switch (threadStatus(log, turns).kind) {
     case "approval":
       return "Waits for your approval to open one."
@@ -2414,7 +2417,7 @@ export function ThreadPanel({
   // A copy of the hub names its Mac, as the place pill does.
   const place =
     runner !== undefined && info !== null && runner === info.id
-      ? "This Mac"
+      ? ownMachine(info.name).label
       : (summary?.owner?.name ?? ownerOfState(log.state)?.name ?? "Mac")
   // "Open PR" names the pull request of the open card, the one in view.
   const reviewPr = panel.open ?? panel.items[0] ?? panel.merged.at(-1) ?? null

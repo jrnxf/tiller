@@ -1,11 +1,12 @@
 // What the new thread page knows of the runner that a thread starts on. In the
-// shell and in a dev build, the runner of the page answers for itself. In a
-// browser, the hub names its Macs and asks the picked one (thread protocol
+// shell, at the door of a runner and in a dev build, the runner of the page
+// answers for itself. In another browser, the hub names its Macs and asks the picked one (thread protocol
 // 5.28). A Mac that is off, or that is too old to answer, gets the folders and
 // the models of the threads that it ran, as on the form of an automation.
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
+import { atDoor } from "../lib/shell"
 import { whileChecking } from "./acp-agents"
 import { lastFirst, pickRunner, RUNNERS_POLL_MS } from "./automation-defaults"
 import {
@@ -15,6 +16,7 @@ import {
   type RunnerOption,
 } from "./automation-options"
 import { automationRunnersQuery } from "./automations"
+import { ownMachine } from "./own-machine"
 import {
   hubClient,
   hubThreadsQuery,
@@ -41,7 +43,7 @@ export type RunnerFacts = {
     /** The hub holds the first message until the Mac is back. */
     away: boolean
   } | null
-  /** The Macs of the hub. Empty for the runner of the page. */
+  /** The Macs of the hub, or the machine at the door. Empty in the shell. */
   runners: readonly RunnerOption[]
   pickRunner: (id: string) => void
   /** The threads of a runner. */
@@ -68,6 +70,8 @@ const NO_MAC = "No Mac is paired with this hub. Pair one in Machines."
 
 /** No thread yet: the list of a runner that did not answer. */
 const NO_SUMMARIES: never[] = []
+
+const NO_RUNNERS: readonly RunnerOption[] = []
 
 /** While a read fails, it asks again each 5s. */
 function retryDown(query: { state: { status: string } }): number | false {
@@ -131,12 +135,15 @@ export function useRunnerFacts(
   const failed =
     down || providersFailed || failedSoFar(info) || failedSoFar(threads)
   const summaries = threads.data ?? NO_SUMMARIES
+  const self = info.data ?? null
+  const { inline: name } = ownMachine(self?.name)
   return {
-    runner:
-      info.data === undefined || info.data === null
-        ? null
-        : { id: info.data.id, name: "this Mac", away: false },
-    runners: NO_SUMMARIES,
+    runner: self === null ? null : { id: self.id, name, away: false },
+    // At the door, the place chip names the machine. It has one choice.
+    runners:
+      atDoor && self !== null
+        ? [{ id: self.id, name, own: true, state: "online" }]
+        : NO_RUNNERS,
     pickRunner: () => {},
     summariesOf: () => summaries,
     providers: providers.data,

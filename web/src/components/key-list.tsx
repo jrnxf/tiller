@@ -17,7 +17,7 @@ import {
   type KeyPlace,
   type KeyRow,
 } from "@/lib/keys"
-import { shell } from "@/lib/shell"
+import { atDoor, shell } from "@/lib/shell"
 
 const PLACES: { place: KeyPlace; label: string }[] = [
   { place: "anywhere", label: "Anywhere" },
@@ -32,7 +32,8 @@ function rowsOf(place: KeyPlace): KeyRow[] {
     (row) =>
       row.places.includes(place) &&
       !(row.browserOnly === true && shell) &&
-      !(row.shellOnly === true && !shell),
+      !(row.shellOnly === true && !shell) &&
+      !(row.hubOnly === true && atDoor),
   )
 }
 

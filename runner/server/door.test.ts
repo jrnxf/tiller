@@ -9,7 +9,7 @@ import {
   type Door,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -57,7 +57,12 @@ function setup() {
     keepAwake: { setTurns() {}, stop() {} },
   })
   cleanups.push(() => core.stop())
-  const serve = () => startServer({ folder, core, name: "test mac" })
+  // A small web build, so no test needs a real one.
+  const web = join(folder, "web")
+  mkdirSync(join(web, "assets"), { recursive: true })
+  writeFileSync(join(web, "index.html"), "<html><head></head></html>")
+  writeFileSync(join(web, "assets/app-1a2b.js"), "app()")
+  const serve = () => startServer({ folder, core, name: "test mac", web })
   let server = serve()
   cleanups.push(() => server.stop())
   const port = freePort()
@@ -235,18 +240,54 @@ test("a phone opens a terminal on my Mac", async () => {
     })
     expect([path, answer.status]).toEqual([path, 404])
   }
-  const push = await h.post(
+  const reminder = await h.post(
     `/v1/threads/${thread}/commands`,
-    { id: crypto.randomUUID(), thread, type: "git.push" },
+    { id: crypto.randomUUID(), thread, type: "reminder.post" },
     headers,
   )
-  expect(push.status).toBe(403)
+  expect(reminder.status).toBe(403)
 
   // It reads its own row, and no other.
   const list = await h.call("/v1/devices", { headers })
   expect(await list.json()).toEqual({
     devices: [expect.objectContaining({ id: phone.id, current: true })],
   })
+})
+
+test("a phone with no session gets data with the page, or gets no page to pair on", async () => {
+  const h = setup()
+  await h.on()
+  // The path of a pairing link, and a thread that the phone had open.
+  for (const path of ["/pair", `/threads/${crypto.randomUUID()}`]) {
+    const page = await h.call(path)
+    expect([path, page.status]).toEqual([path, 200])
+    expect(page.headers.get("cache-control")).toBe("no-cache")
+    expect(page.headers.get("content-security-policy")).toContain(
+      "connect-src 'self'",
+    )
+    const html = await page.text()
+    expect(html).toContain(`name="tiller-source" content="runner"`)
+    expect(html).not.toContain("test mac")
+  }
+  const script = await h.call("/assets/app-1a2b.js")
+  expect(await script.text()).toBe("app()")
+  expect(script.headers.get("cache-control")).toContain("immutable")
+
+  // The page never answers in place of data or of a file, and only the files
+  // of the build answer: `runner.db` sits beside the folder of the build.
+  for (const [path, status] of [
+    ["/v1/new-thread", 401],
+    ["/v1/threads", 401],
+    ["/v1/terminals/a", 404],
+    ["/api/events", 404],
+    ["/assets/old-9z.js", 404],
+    ["/assets/%2e%2e/%2e%2e/runner.db", 404],
+    ["/..%2frunner.db", 404],
+  ] as const) {
+    const answer = await h.call(path)
+    expect([path, answer.status]).toEqual([path, status])
+    expect(await answer.json()).toHaveProperty("code")
+  }
 })
 
 test("a page on another site sends a message to my agent through my browser", async () => {
