@@ -258,8 +258,16 @@ export type ShellApi = {
   chooseFolder(): Promise<string | null>
 
   // Issue 12.
-  /** Shows an alert (spec section 5.18). A click opens the thread. */
-  notify(alert: { thread: string; title: string; line: string }): Promise<void>
+  /**
+   * Shows an alert (spec section 5.18). A click opens the thread, or the
+   * section of the settings dialog.
+   */
+  notify(
+    alert: { title: string; line: string } & (
+      | { thread: string }
+      | { settings: string }
+    ),
+  ): Promise<void>
   /** Sets the Dock badge to the count, with no badge at 0. */
   setNeedsYou(needsYou: NeedsYou): Promise<void>
   /** The main process asks the window to open a path. */

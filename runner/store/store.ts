@@ -45,6 +45,7 @@ import {
 } from "./automation-events"
 import { automationRunRows, type AutomationRunRows } from "./automation-runs"
 import { automationRows, type AutomationRows } from "./automations"
+import { eventReadRows, type EventReadRows } from "./event-reads"
 import { eventRows, type EventRows } from "./events"
 import { migrate } from "./migrate"
 import { receiptKey } from "./receipt-key"
@@ -463,6 +464,8 @@ export type Store = {
   readonly approvedCommands: ApprovedCommandRows
   /** What the runner remembers of its reads of GitHub (event triggers 5.6). */
   readonly events: EventRows
+  /** How those reads go, and what the owner heard of it (its 5.11). */
+  readonly eventReads: EventReadRows
   /** The pairings and the paired devices (no server spec 5.2). */
   readonly access: AccessRows
   /** The automations, their settings and the last tick (no server 5.8). */
@@ -1195,6 +1198,7 @@ export function openStore(options: StoreOptions): Store {
     attachments: files,
     approvedCommands: approvedCommandRows(orm, now),
     events: eventRows(orm, now),
+    eventReads: eventReadRows(orm),
     access: accessRows(orm),
     automations: automationRows(orm, id),
     automationRuns: automationRunRows(orm, automationEvents),

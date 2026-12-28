@@ -453,8 +453,7 @@ export type LineDraftCancel = z.infer<typeof lineDraftCancelSchema>
  * What the runner must read on GitHub (event triggers spec 5.13), after each
  * `welcome` and after each change. Each frame holds the whole list, and an
  * empty one stops the reads. Only for a runner that names the feature
- * `triggers.github`. The runner checks the list apart, with
- * `readGitHubTriggerList`: one bad entry must not cost the others.
+ * `triggers.github`, and a runner with a clock of its own names it no more.
  */
 export const lineTriggersSchema = z.looseObject({
   type: z.literal("triggers"),

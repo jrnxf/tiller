@@ -28,6 +28,7 @@ import {
   endPairingOnPageHide,
   readPairing,
   refreshAccess,
+  type PairingSource,
 } from "@/api/access"
 import { ApiRequestError } from "@/api/client"
 import { Button } from "@/components/ui/button"
@@ -71,20 +72,35 @@ function pairedLabel(by: PairedBy): string {
   return `${by.name} · ${client}`
 }
 
-const copy: Record<
-  AccessKind,
-  { title: string; line: string; description: string }
-> = {
-  device: {
+function fromHub(
+  kind: AccessKind,
+  words: Pick<PairingSource, "title" | "line" | "description">,
+): PairingSource {
+  return {
+    id: kind,
+    ...words,
+    pairedLine:
+      "The code no longer works. You can rename or remove the new one in the list.",
+    failedTitle: "The hub made no code",
+    create: () => createPairing(kind),
+    read: readPairing,
+    end: endPairing,
+    endOnPageHide: endPairingOnPageHide,
+    onUsed: (client) => refreshAccess(client, kind),
+  }
+}
+
+const hubPairing: Record<AccessKind, PairingSource> = {
+  device: fromHub("device", {
     title: "Pair a device",
     line: "Open the link on the new device, or type the code in its sign-in page.",
     description: "A code for a phone, a browser or a Mac app.",
-  },
-  runner: {
+  }),
+  runner: fromHub("runner", {
     title: "Pair a machine",
     line: "On that Mac, open Settings → Hub in the app, and paste the link or type the code.",
     description: "A code for the runner of another Mac.",
-  },
+  }),
 }
 
 /** The QR code of the link, drawn as one path. Dark on white, for a camera. */
@@ -210,8 +226,8 @@ function isGone(error: unknown): boolean {
 }
 
 /** Ends a pairing that the sheet no longer shows. It still ends at its time. */
-function endQuietly(id: string): void {
-  endPairing(id).catch((error: unknown) => {
+function endQuietly(source: PairingSource, id: string): void {
+  source.end(id).catch((error: unknown) => {
     console.warn(`[pairing] the end of ${id} failed: ${String(error)}`)
   })
 }
@@ -221,11 +237,11 @@ function endQuietly(id: string): void {
  * sheet closes while it is open (`active` turns false), or on unmount.
  */
 function PairingBody({
-  kind,
+  source,
   active,
   inPane = false,
 }: {
-  kind: AccessKind
+  source: PairingSource
   active: boolean
   /** In the pane of the settings dialog, which gives its own padding. */
   inPane?: boolean
@@ -245,10 +261,10 @@ function PairingBody({
     generation.current += 1
     const mine = generation.current
     // No abort: a pairing that the hub made after a close must still end.
-    createPairing(kind).then(
+    source.create().then(
       (pairing) => {
         if (mine !== generation.current || !live.current) {
-          endQuietly(pairing.id)
+          endQuietly(source, pairing.id)
           return
         }
         held.current = pairing.id
@@ -256,11 +272,11 @@ function PairingBody({
       },
       (error: unknown) => {
         if (mine !== generation.current) return
-        console.warn(`[pairing] the hub made no pairing: ${String(error)}`)
+        console.warn(`[pairing] no pairing was made: ${String(error)}`)
         setPhase({ kind: "failed" })
       },
     )
-  }, [kind])
+  }, [source])
 
   React.useEffect(() => {
     start()
@@ -268,17 +284,17 @@ function PairingBody({
       generation.current += 1
       const id = held.current
       held.current = null
-      if (id !== null) endQuietly(id)
+      if (id !== null) endQuietly(source, id)
     }
-  }, [start])
+  }, [source, start])
 
   // The close: the pairing ends at once, while the sheet slides out.
   React.useEffect(() => {
     if (active) return
     const id = held.current
     held.current = null
-    if (id !== null) endQuietly(id)
-  }, [active])
+    if (id !== null) endQuietly(source, id)
+  }, [active, source])
 
   // A close or a reload of the tab runs no cleanup of React, so the code
   // would stay live until its end time.
@@ -286,18 +302,18 @@ function PairingBody({
     const onPageHide = () => {
       const id = held.current
       held.current = null
-      if (id !== null) endPairingOnPageHide(id)
+      if (id !== null) source.endOnPageHide(id)
     }
     window.addEventListener("pagehide", onPageHide)
     return () => window.removeEventListener("pagehide", onPageHide)
-  }, [])
+  }, [source])
 
   const now = useNow()
   const open = phase.kind === "open" ? phase.pairing : null
   const { data: status, error } = useQuery({
     queryKey: ["access", "pairing", open?.id],
     queryFn: ({ signal }) =>
-      open === null ? null : readPairing(open.id, signal),
+      open === null ? null : source.read(open.id, signal),
     enabled: open !== null && active && open.expiresAt > now,
     refetchInterval: (query) =>
       isGone(query.state.error) ? false : PAIRING_POLL_MS,
@@ -333,9 +349,10 @@ function PairingBody({
     if (shown.kind === "open") return
     const id = held.current
     held.current = null
-    if (id !== null && shown.kind === "ended" && !hubEnded) endQuietly(id)
-    if (shown.kind === "used") refreshAccess(client, kind)
-  }, [client, hubEnded, kind, shown.kind])
+    if (id !== null && shown.kind === "ended" && !hubEnded)
+      endQuietly(source, id)
+    if (shown.kind === "used") source.onUsed(client)
+  }, [client, hubEnded, source, shown.kind])
 
   const again = (
     <Button
@@ -363,7 +380,7 @@ function PairingBody({
           slot="pairing-paired"
           icon={<CircleCheckIcon aria-hidden className="size-6 text-pass" />}
           title={`Paired: ${pairedLabel(shown.by)}`}
-          line="The code no longer works. You can rename or remove the new one in the list."
+          line={source.pairedLine}
         />
       )}
       {shown.kind === "ended" && (
@@ -389,14 +406,14 @@ function PairingBody({
               className="size-6 text-muted-foreground"
             />
           }
-          title="The hub made no code"
+          title={source.failedTitle}
           line="Check the connection, then try again."
           action={again}
         />
       )}
       {(shown.kind === "making" || shown.kind === "open") && (
         <p className="text-center text-xs leading-4.5 text-muted-foreground">
-          {copy[kind].line}
+          {source.line}
         </p>
       )}
     </div>
@@ -416,25 +433,27 @@ export function PairingStep({ kind }: { kind: AccessKind }) {
       className="flex flex-col gap-4"
     >
       <p className="text-ui leading-5 text-muted-foreground">
-        {copy[kind].description}
+        {hubPairing[kind].description}
       </p>
-      <PairingBody kind={kind} active inPane />
+      <PairingBody source={hubPairing[kind]} active inPane />
     </div>
   )
 }
 
 /** The title of the pairing of a device or a runner. */
 export function pairingTitle(kind: AccessKind): string {
-  return copy[kind].title
+  return hubPairing[kind].title
 }
 
-/** The pairing sheet, for a device (Settings) or a runner (Machines). */
+/** The pairing sheet: of the hub for a `kind`, or of another `source`. */
 export function PairingSheet({
-  kind,
+  kind = "device",
+  source = hubPairing[kind],
   open,
   onOpenChange,
 }: {
-  kind: AccessKind
+  kind?: AccessKind
+  source?: PairingSource
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -460,14 +479,14 @@ export function PairingSheet({
     >
       <SheetContent
         data-slot="pairing-sheet"
-        data-kind={kind}
+        data-kind={source.id}
         className="w-full overflow-y-auto sm:max-w-sm"
       >
         <SheetHeader>
-          <SheetTitle>{copy[kind].title}</SheetTitle>
-          <SheetDescription>{copy[kind].description}</SheetDescription>
+          <SheetTitle>{source.title}</SheetTitle>
+          <SheetDescription>{source.description}</SheetDescription>
         </SheetHeader>
-        {shown && <PairingBody key={session} kind={kind} active={open} />}
+        {shown && <PairingBody key={session} source={source} active={open} />}
       </SheetContent>
     </Sheet>
   )

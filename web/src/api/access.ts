@@ -249,3 +249,26 @@ export function refreshRunners(client: QueryClient): void {
   void client.invalidateQueries({ queryKey: runnersAccessKey })
   void client.invalidateQueries({ queryKey: hubRunnersKey })
 }
+
+/**
+ * Where the pairings of a sheet come from, and its words. The sheet looks the
+ * same for the hub and for the runner of this Mac.
+ */
+export type PairingSource = {
+  /** A stable logical id. */
+  id: string
+  title: string
+  /** Under the code: what to do with it. */
+  line: string
+  description: string
+  /** Under "Paired: <name>". */
+  pairedLine: string
+  failedTitle: string
+  create: () => Promise<Pairing>
+  read: (id: string, signal: AbortSignal) => Promise<PairingStatus>
+  end: (id: string) => Promise<unknown>
+  /** Ends a pairing while the page goes away. */
+  endOnPageHide: (id: string) => void
+  /** After a redeem: the list of the devices reads the new row. */
+  onUsed: (client: QueryClient) => void
+}
