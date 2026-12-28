@@ -111,5 +111,4 @@ Times are agent wall-clock estimates for the code, the checks and CI. They are n
 
 - Where a thread with no folder runs, and its sandbox.
 - A visible folder that stays after a delete (option B of the review).
-
 - Moving a chat into a folder (open question 3).

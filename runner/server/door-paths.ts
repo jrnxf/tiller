@@ -58,6 +58,8 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   { method: "GET", path: "/v1/threads/:id/events", serve: "stream" },
   { method: "GET", path: "/v1/threads/:id/history" },
   { method: "GET", path: "/v1/threads/:id/files" },
+  // The path of the folder and the count of its files, and none of them.
+  { method: "GET", path: "/v1/threads/:id/home" },
   { method: "PUT", path: "/v1/threads/:id/seen", maxBody: KIB },
   {
     method: "POST",

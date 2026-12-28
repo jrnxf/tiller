@@ -7,6 +7,7 @@
 import {
   focusManager,
   queryOptions,
+  useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -17,10 +18,12 @@ import { atDoor } from "../lib/shell"
 import { hubRunnersQuery } from "./access"
 import {
   limitsOfRunners,
+  newestLimits,
   planLimitsReadOf,
+  type LimitsReading,
   type PlanLimitsRead,
 } from "./limits-view"
-import { HOME } from "./other-machines"
+import { HOME, useOtherMachines } from "./other-machines"
 import {
   otherClient,
   protocolClient,
@@ -151,19 +154,44 @@ export function usePlanLimits(): readonly PlanLimits[] | undefined {
 const limitsOfHub = ({ runners }: HubRunnerList) => limitsOfRunners(runners)
 
 /**
- * The plan limits for the sidebar foot, the phone and Usage: those of this
- * Mac, or in the browser those that the Macs sent to the hub. A Mac sends
- * them each minute.
+ * The readings of the other machines of this device. A machine that does not
+ * answer keeps its last one, which then says how old it is.
+ */
+function useOtherLimits(): readonly LimitsReading[] {
+  const machines = useOtherMachines()
+  return useQueries({
+    queries: machines
+      .filter((machine) => !machine.signedOut)
+      .map((machine) => planLimitsAt(machine.key)),
+  }).flatMap(({ data = NO_LIMITS, dataUpdatedAt, errorUpdatedAt }) =>
+    data.map((limits) => ({
+      ...limits,
+      online: errorUpdatedAt <= dataUpdatedAt,
+    })),
+  )
+}
+
+/**
+ * The plan limits for the sidebar foot, the phone and Usage: the newest of
+ * each provider from the machines of this page, or in the browser those that
+ * the Macs sent to the hub. A Mac sends them each minute.
  */
 export function usePlanUsageRead(): PlanLimitsRead {
-  const mac = usePlanLimitsRead()
+  const home = usePlanLimitsRead()
+  const others = useOtherLimits()
   const hub = useQuery({
     ...hubRunnersQuery,
     refetchInterval: 30_000,
     enabled: !readsRunner,
     select: limitsOfHub,
   })
-  return readsRunner ? mac : planLimitsReadOf(hub)
+  if (!readsRunner) return planLimitsReadOf(hub)
+  if (others.length === 0) return home
+  // A home that is silent or off does not hide what another machine gave.
+  return {
+    limits: newestLimits([...(home.limits ?? NO_LIMITS), ...others]),
+    failed: false,
+  }
 }
 
 /**
