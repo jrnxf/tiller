@@ -1,6 +1,5 @@
 // The push subscription of this browser: what the Push API gives, with no
-// word on who sends. The runner (api/device-push.ts) and the hub
-// (components/notifications-setting.tsx) both read it.
+// word on who sends. `api/device-push.ts` gives it to each machine.
 
 /** The VAPID key is base64url text. `subscribe` wants its bytes. */
 function keyBytes(text: string): Uint8Array<ArrayBuffer> {

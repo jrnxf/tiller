@@ -1,8 +1,7 @@
 // `bun run dev`: the web app with a reload at each edit, on a throwaway runner
-// with a scripted agent (./dev-samples.ts). No model runs, and no server and
-// no database is needed.
+// with a scripted agent (./dev-samples.ts). No model runs.
 //
-//   bun run dev [--port 5173]
+//   bun run dev [--port 5173] [--fixtures]
 //
 // The runner is the one of the browser tests (e2e/support/door.ts): it has a
 // temp folder of its own, a free port and an empty home folder, so it never
@@ -14,8 +13,8 @@
 // Vite runs in this process. A stop ends both. After a hard kill, the parent
 // of the runner (e2e/support/keeper.ts) ends the runner and removes the folder.
 //
-// With TILLER_API, no runner starts: the page reads the hub at that address
-// (web/vite.config.ts).
+// With --fixtures, no runner starts: the page shows the threads of its fake
+// source (web/src/api/fake-source), one for each case of the screens.
 import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { createServer, type Plugin, type ProxyOptions } from "vite"
@@ -24,7 +23,10 @@ import { startDoorRunner, type DoorRunner } from "../e2e/support/door"
 import { PAGE_FROM_RUNNER, PAGE_SOURCE_META } from "../shared/page/source"
 import { addSamples, caseLines, script } from "./dev-samples"
 
-const { values } = parseArgs({ options: { port: { type: "string" } } })
+const { values } = parseArgs({
+  options: { port: { type: "string" }, fixtures: { type: "boolean" } },
+})
+const fixtures = values.fixtures === true
 const port = values.port === undefined ? undefined : Number(values.port)
 if (port !== undefined && !(Number.isInteger(port) && port > 0)) {
   console.error(`--port is a number, not ${values.port}.`)
@@ -97,7 +99,6 @@ function toDoor(runner: DoorRunner, credential: string): ProxyOptions {
   }
 }
 
-const hub = Boolean(process.env.TILLER_API)
 let runner: DoorRunner | undefined
 let stopping = false
 
@@ -126,7 +127,7 @@ try {
   let door: { plugins: Plugin[]; proxy?: Record<string, ProxyOptions> } = {
     plugins: [],
   }
-  if (!hub) {
+  if (!fixtures) {
     console.log("The throwaway runner starts.")
     runner = await startDoorRunner(script)
     await addSamples(runner)
@@ -152,7 +153,7 @@ try {
       print: true,
       customShortcuts: [{ key: "q", description: "quit", action: stop }],
     })
-    if (!hub) {
+    if (!fixtures) {
       console.log("\n  A message with one of these words shows a case:")
       for (const line of caseLines) console.log(`  - ${line}`)
     }

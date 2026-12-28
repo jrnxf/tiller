@@ -3,7 +3,6 @@
 // message does not move, and does not change, when the stream returns it.
 // Pure, so `bun test` covers it.
 import { composerControls, outgoingLanded, type Outgoing } from "./composer"
-import { lineOpenOf } from "./delivery"
 
 import type { SendHow, SessionEvent, SessionInfo } from "../protocol"
 import type { ThreadLog } from "./thread-log"
@@ -18,14 +17,14 @@ export function isEarlyTurn(id: string): boolean {
 
 /**
  * Where a message shows from its send: as the next turn, or in the queue.
- * Undefined when the app cannot tell, or when the hub holds it for a Mac
- * that is away: it then shows as pending over the composer.
+ * Undefined when the app cannot tell: it then shows as pending over the
+ * composer.
  */
 export function sendPlace(
   state: SessionInfo | null,
   how: SendHow,
 ): Outgoing["place"] {
-  if (state === null || lineOpenOf(state) === false) return undefined
+  if (state === null) return undefined
   const { busy } = composerControls(state)
   if (how === "interrupt") return "turn"
   if (busy) return how === "steer" ? undefined : "queue"

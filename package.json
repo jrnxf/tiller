@@ -72,7 +72,7 @@
     "pack:check": "bun scripts/pack-check.ts",
     "registry:build": "shadcn build -o dist/registry",
     "schema:worktree": "bun scripts/worktree-schema.ts",
-    "lint": "oxlint --max-warnings 279 --report-unused-disable-directives-severity=error --disable-nested-config",
+    "lint": "oxlint --max-warnings 233 --report-unused-disable-directives-severity=error --disable-nested-config",
     "format": "oxfmt --write",
     "format:check": "oxfmt --check",
     "test": "bun test --parallel=4 --timeout=20000 --pass-with-no-tests",

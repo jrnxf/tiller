@@ -252,6 +252,7 @@ function Row({
               <RepoMark
                 label={label}
                 repository={place?.repository}
+                machine={home?.machine.key}
                 className="mr-1 size-3.5 shrink-0"
               />
               <span className="min-w-0 truncate">{label}</span>

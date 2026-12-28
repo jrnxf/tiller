@@ -1,47 +1,32 @@
 // The settings sections of the settings dialog (settings dialog spec 4):
-// General, Notifications, Approvals, Shortcut, Phone, Providers and Devices.
+// General, Notifications, Shortcut, Phone and Providers.
 // The dialog in components/settings/settings-dialog.tsx picks the pane. The
-// browser app hides Shortcut, Phone and Providers, and keeps the new thread
-// defaults and the repository marks of the host.
-import { runsOnChoices } from "@jrnxf/tiller/chat/client"
+// page from the door of a runner hides Shortcut, Phone and Providers.
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
-import { readsHub } from "@/api/access"
 import { useAcpAgentsAnswered } from "@/api/acp-agents"
-import { api } from "@/api/client"
-import {
-  HOST_SPEAKS,
-  RUNS_ON_LABELS,
-  appSettings,
-  useAppSettings,
-} from "@/api/new-thread-ports"
 import { readsMacRunner } from "@/api/runner-settings"
-import { DevicesGroup } from "@/components/access/devices-group"
 import { AcpAgentsSetting } from "@/components/acp-agents-setting"
 import { AppIconSetting } from "@/components/app-icon-setting"
 import {
   DevicePushSetting,
   PhonePushSetting,
 } from "@/components/device-push-setting"
-import { NotificationsSetting } from "@/components/notifications-setting"
 import { PhoneSettings } from "@/components/phone-settings"
 import {
   ChoiceControl,
   ChoiceSkeleton,
-  PlainValue,
   SettingRow,
   SettingsGroup,
   SwitchSkeleton,
   type Choice,
 } from "@/components/settings-row"
 import { ShortcutSetting } from "@/components/shortcut-setting"
-import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { setChatWidth, useChatWidth, type ChatWidth } from "@/lib/chat-width"
-import { atDoor, readsHost, shell } from "@/lib/shell"
+import { atDoor, shell } from "@/lib/shell"
 import {
   setDarkTheme,
   setTheme,
@@ -55,7 +40,6 @@ import {
   useWindowSettings,
   type TurnEndAlert,
 } from "@/lib/window-settings"
-import { PAIR_PATH } from "@/routes/sign-in"
 
 import type { ShellApi, ShowIn } from "../../../desktop/contract"
 
@@ -126,43 +110,6 @@ function ChatWidthSetting() {
         value={width}
         choices={chatWidths}
         onChange={setChatWidth}
-      />
-    </SettingRow>
-  )
-}
-
-function RunsOnSetting() {
-  const settings = useAppSettings()
-  const choices = runsOnChoices(HOST_SPEAKS).map((value) => ({
-    value,
-    label: RUNS_ON_LABELS[value],
-  }))
-  // One choice is no choice: while no host runner speaks the protocol,
-  // each new thread runs on this Mac.
-  if (!HOST_SPEAKS) {
-    return (
-      <SettingRow
-        data-slot="runs-on-setting"
-        title="Where a new thread runs"
-        description="The host runs no threads yet."
-      >
-        <PlainValue>{RUNS_ON_LABELS.mac}</PlainValue>
-      </SettingRow>
-    )
-  }
-  return (
-    <SettingRow
-      data-slot="runs-on-setting"
-      title="Where a new thread runs"
-      description="You can change it for each thread."
-    >
-      <ChoiceControl
-        label="Where a new thread runs"
-        value={settings.newThreadRunsOn}
-        choices={choices}
-        onChange={(newThreadRunsOn) =>
-          appSettings.write({ ...appSettings.read(), newThreadRunsOn })
-        }
       />
     </SettingRow>
   )
@@ -295,62 +242,6 @@ function MacAlertSettings() {
   )
 }
 
-function ApprovalsSetting() {
-  return (
-    <SettingRow
-      data-slot="ask-before-push"
-      title="Ask before a push or a pull request"
-      description="For runs on the host."
-    >
-      {/* The host asks each time, and no setting changes it yet. */}
-      <Switch
-        aria-label="Ask before a push or a pull request"
-        checked
-        disabled
-      />
-    </SettingRow>
-  )
-}
-
-/**
- * Sign out (sign-in spec 5.5): the hub removes the credential of this
- * browser and clears its cookie. The page then shows the sign-in page.
- */
-function SignOutSetting() {
-  const [sending, setSending] = React.useState(false)
-  return (
-    <SettingRow
-      data-slot="sign-out"
-      title="Sign out"
-      description="This device then needs a new pairing code to sign in."
-    >
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={sending}
-        onClick={() => {
-          setSending(true)
-          api
-            .delete("/v1/devices/current")
-            .then(() => window.location.replace(PAIR_PATH))
-            .catch((error: unknown) => {
-              console.warn(`[sign-out] the hub refused: ${String(error)}`)
-              toast.add({
-                title: "This device could not sign out.",
-                description: "Try again.",
-                timeout: 8_000,
-              })
-              setSending(false)
-            })
-        }}
-      >
-        {sending && <Spinner />}
-        Sign out
-      </Button>
-    </SettingRow>
-  )
-}
-
 /**
  * The sections of the settings dialog that come from the groups of the
  * Settings screen (settings dialog spec, section 4). Each one is the body of
@@ -371,12 +262,6 @@ export function GeneralSection() {
           <OpenAtLoginSetting api={shell} />
         </SettingsGroup>
       )}
-      {/* The door serves one machine: there is nothing to choose. */}
-      {!atDoor && (
-        <SettingsGroup label="New threads" data-slot="new-threads">
-          <RunsOnSetting />
-        </SettingsGroup>
-      )}
     </>
   )
 }
@@ -390,23 +275,9 @@ export function NotificationsSection() {
         </SettingsGroup>
       )}
       <SettingsGroup label="Push" data-slot="notifications">
-        {atDoor ? (
-          <DevicePushSetting />
-        ) : readsHost ? (
-          <NotificationsSetting />
-        ) : (
-          <PhonePushSetting />
-        )}
+        {atDoor ? <DevicePushSetting /> : <PhonePushSetting />}
       </SettingsGroup>
     </>
-  )
-}
-
-export function ApprovalsSection() {
-  return (
-    <SettingsGroup label="Host" data-slot="approvals">
-      <ApprovalsSetting />
-    </SettingsGroup>
   )
 }
 
@@ -427,23 +298,6 @@ export function ProvidersSection() {
   )
 }
 
-export function DevicesSection() {
-  return (
-    <>
-      {readsHub && (
-        <SettingsGroup label="Paired with the hub" data-slot="devices">
-          <DevicesGroup />
-        </SettingsGroup>
-      )}
-      {readsHost && (
-        <SettingsGroup label="This device" data-slot="this-device">
-          <SignOutSetting />
-        </SettingsGroup>
-      )}
-    </>
-  )
-}
-
 /** Phone: the door of the runner of this Mac, and its paired phones. */
 export function PhoneSection() {
   return <PhoneSettings />
@@ -452,12 +306,9 @@ export function PhoneSection() {
 /** Which sections have content in this build (spec, section 4). */
 export const sectionShows = {
   notifications: () => true,
-  // A page from a runner has none yet.
-  approvals: () => !atDoor,
-  machines: () => true,
+  machines: () => shell !== undefined || atDoor,
   automations: () => true,
   shortcut: () => shell !== undefined,
   providers: () => readsMacRunner,
   phone: () => readsMacRunner,
-  devices: () => readsHub || readsHost,
 } as const

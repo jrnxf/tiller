@@ -44,7 +44,7 @@ export function pageDocument(html: string, layerUrl: string): PageDocument {
   // force: a meta policy applies as the parser inserts the element, and its
   // removal does not lift it. The browser hides the nonce attribute of the
   // layer script only because the app sends its own policy as a header (the
-  // service and the Mac app both do). A meta policy alone would leave that
+  // door and the Mac app both do). A meta policy alone would leave that
   // attribute readable.
   const srcdoc = [
     "<!doctype html>",

@@ -5,6 +5,8 @@ import {
   type ThreadGroup,
 } from "@jrnxf/tiller/chat/client"
 
+import { HOME } from "./other-machines"
+
 export type RepositoryRow = {
   /** The key of the group of the full list: the repository, else the folder. */
   key: string
@@ -12,6 +14,8 @@ export type RepositoryRow = {
   label: string
   /** `owner/name`, for the settings of the repository. Null for a bare folder. */
   repository: string | null
+  /** The key of the machine that has it: the one of its newest thread. */
+  machine: string
   /** The open threads of the summaries. */
   open: number
 }
@@ -20,27 +24,15 @@ export type RepositoryRow = {
 export type RunnerFolder = { folder: string; repository: string | null }
 
 /**
- * The repositories of the host that no thread may name yet, each list as
- * the host gives it. Each one is required, so a caller cannot leave one out
- * (desktop shell issue 22).
- */
-export type HostRepositories = {
-  /** The repositories with a mark (`/api/repository-marks`). */
-  marks: readonly string[]
-  /** The folders of the runner's repository list. */
-  folders: readonly RunnerFolder[]
-}
-
-/**
  * The rows of the Repositories screen: one for each folder in the places of
  * the summaries, then each folder of the runner's list that no summary
- * names, then each repository of the host that no row names yet. The groups
- * keep the order of the list, and the others follow by name. The screen and
- * the count of its section both read these rows, so the two agree.
+ * names. The groups keep the order of the list, and the others follow by name.
+ * The screen and the count of its section both read these rows, so the two
+ * agree.
  */
 export function repositoryRows(
   groups: readonly ThreadGroup[],
-  host: HostRepositories,
+  listed: readonly RunnerFolder[],
 ): RepositoryRow[] {
   const rows: RepositoryRow[] = groups.map((group) => {
     const repository = group.place.repository?.trim() ?? ""
@@ -48,11 +40,11 @@ export function repositoryRows(
       key: group.key,
       label: placeLabel(group.place),
       repository: repository.includes("/") ? repository : null,
+      machine: group.threads[0]?.source ?? HOME,
       open: group.count,
     }
   })
-  // Keep the spelling of the thread when a mark names the same GitHub
-  // repository.
+  // A name on GitHub has no case. The row keeps the spelling of the thread.
   const seen = new Set(
     rows.map((row) => row.repository?.toLowerCase() ?? row.key),
   )
@@ -61,7 +53,7 @@ export function repositoryRows(
       group.threads.map((thread) => thread.summary.place.folder),
     ),
   )
-  const added = host.folders
+  const added = listed
     .filter((one) => !folders.has(one.folder))
     .map((one): RepositoryRow => {
       const name = one.repository?.trim() ?? ""
@@ -72,6 +64,7 @@ export function repositoryRows(
         key: name === "" ? one.folder : name,
         label: repositoryLabel(place) ?? one.folder,
         repository,
+        machine: HOME,
         open: 0,
       }
     })
@@ -82,19 +75,5 @@ export function repositoryRows(
       return true
     })
     .toSorted((a, b) => a.label.localeCompare(b.label))
-  const extra = host.marks
-    .filter((repository) => {
-      const key = repository.toLowerCase()
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
-    .toSorted((a, b) => a.localeCompare(b))
-    .map((repository) => ({
-      key: repository,
-      label: repository,
-      repository,
-      open: 0,
-    }))
-  return [...rows, ...added, ...extra]
+  return [...rows, ...added]
 }

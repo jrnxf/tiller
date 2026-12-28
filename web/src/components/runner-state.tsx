@@ -2,8 +2,7 @@
 // the banner over the thread list, and the notice of a thread that cannot
 // load while the runner is down. Both read `runnerViewOf` of the shared
 // core, so they never disagree. A page from the door of a runner shows them
-// too. A browser on a hub shows none of them (spec 5.4): it has no runner of
-// its own.
+// too. A page with no machine shows none of them.
 import {
   mutesRunnerRows,
   nextRunnerChange,
@@ -62,8 +61,9 @@ function overSshView(key: string, view: RunnerView): RunnerView {
 }
 
 /**
- * The view of the runner of a machine, or `ok` in a browser on a hub: the
- * machine of this part of the page, or the one that the caller names.
+ * The view of the runner of a machine, or `ok` for a machine that the page does
+ * not follow: the machine of this part of the page, or the one that the caller
+ * names.
  */
 export function useRunnerView(machine?: string): RunnerView {
   const here = useMachineKey()
@@ -92,15 +92,14 @@ export function useRunnerViews(): ReadonlyMap<string, RunnerView> {
   }, [due])
   if (!readsRunner) return new Map()
   return new Map(
-    snapshot.sources.flatMap((source): [string, RunnerView][] => {
-      if (source.config.kind !== "runner") return []
+    snapshot.sources.map((source): [string, RunnerView] => {
       const view = runnerViewOf(source, now)
       const { key } = source.config
-      if (!atDoor && isOther(key)) return [[key, overSshView(key, view)]]
+      if (!atDoor && isOther(key)) return [key, overSshView(key, view)]
       // A device at the door cannot see a runner start. A runner that never
       // answered it is away, as one that answered before.
       const shown = atDoor && view.state === "starting" ? AWAY : view
-      return [[key, shown]]
+      return [key, shown]
     }),
   )
 }

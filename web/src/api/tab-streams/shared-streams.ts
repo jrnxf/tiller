@@ -1,12 +1,12 @@
-// The stream hub: one request for each shared stream (./routes), and a body
-// of its own for each asker. Pure code with no DOM and no React, so the same
-// hub can run in a worker for each tab of a browser.
-// - The hub has no retry policy. When the request ends or fails, each body
+// The shared streams of a page: one request for each shared stream (./routes),
+// and a body of its own for each asker. Pure code with no DOM and no React, so
+// it can run in a worker for each tab of a browser.
+// - It has no retry policy. When the request ends or fails, each body
 //   ends or fails, and the read loop of each asker asks again. The first ask
 //   opens the next request, and the others join it.
 // - A refusal reaches each waiting asker with its status, its body text and
 //   its Retry-After, and drops the replay cache and the cursor of its key: a
-//   tab must not get the state of a sign-in that the service refused.
+//   tab must not get the state of a sign-in that the machine refused.
 // - An asker that joins an open request first gets the catch-up of the
 //   replay cache (./replay), then each new message.
 // - The request closes `CLOSE_REQUEST_MS` after its last asker leaves, so
@@ -53,7 +53,7 @@ type Entry = {
   timer: ReturnType<typeof setTimeout> | undefined
 }
 
-export type StreamHub = { fetch: Fetch }
+export type SharedStreams = { fetch: Fetch }
 
 const encoder = new TextEncoder()
 
@@ -77,13 +77,13 @@ const streamHeaders = {
 const refusalHeaders = ["content-type", "retry-after"]
 
 /**
- * A hub for a page at `origin`. `network` sends each request: the shared
- * ones, and each request that the hub does not share.
+ * The shared streams of a page at `origin`. `network` sends each request: the
+ * shared ones, and each other one.
  */
-export function createStreamHub(options: {
+export function createSharedStreams(options: {
   fetch: Fetch
   origin: string
-}): StreamHub {
+}): SharedStreams {
   const network = options.fetch
   const entries = new Map<string, Entry>()
 

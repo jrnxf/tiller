@@ -1,9 +1,9 @@
-// The read loop of the event stream (`/api/events`): a `fetch` and its SSE
-// body, as the thread list reads its streams. A body that ends or fails is
+// The read loop of a stream of the runner that sends no cursor: a `fetch` and
+// its SSE body, as the thread list reads its streams. A body that ends or fails is
 // read again after a wait that doubles from 1s up to 15s. The wait starts at
 // 1s again once a request gives a message, so after a body that ends at once
-// the wait still doubles. The stream sends no cursor: each new request starts
-// with a snapshot.
+// the wait still doubles. A caller reads its
+// data again at the first message of each request.
 import { sseMessages, type Fetch } from "@jrnxf/tiller/chat/client"
 
 const firstRetryMs = 1000

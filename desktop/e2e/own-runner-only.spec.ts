@@ -1,9 +1,10 @@
-// The hidden Electron check that the shell sends nothing to the hub (desktop
-// shell spec 5.4). Value score: 62. A page that reads the host API in the
-// shell asks a hub that is not paired, and a unit test cannot see which
-// routes do (the loaders, the skeletons and the palette each read on their
-// own). Before this check, an id that no runner thread holds read two paths
-// of the host.
+// The hidden Electron check that the window reads the runner of this Mac and
+// nothing else (no server issue 19). Value score: 62. tiller has no server, so
+// each other read of the page is a bug: it fails with no network, or it tells
+// another party what the owner reads. A unit test cannot see which routes do
+// one (the loaders, the skeletons and the palette each read on their own).
+// Before this check, an id that no runner thread holds read two paths of a
+// server.
 
 import { expect, test, type Page } from "@playwright/test"
 
@@ -17,7 +18,7 @@ import { startHiddenApp, type HiddenApp } from "./app"
 let runner: FakeRunner
 let hidden: HiddenApp
 let page: Page
-/** The paths under /api/ that the window asked for, with the page that asked. */
+/** What the window asked of others than the runner, with the page that asked. */
 let reads: string[]
 
 const summary = fakeSummary({ title: "Fix the login form", state: "idle" })
@@ -30,10 +31,15 @@ test.beforeAll(async () => {
   ;({ page } = hidden)
   reads = []
   page.on("request", (request) => {
-    const url = new URL(request.url())
-    if (url.host === "app" && url.pathname.startsWith("/api/")) {
-      reads.push(`${page.url()} -> ${url.pathname}`)
-    }
+    const url = request.url()
+    // The files of the build come from the app itself. A read of data is a
+    // fetch, and it goes to the runner.
+    const isFile =
+      url.startsWith("app://app/") &&
+      !["fetch", "xhr", "eventsource"].includes(request.resourceType())
+    if (isFile || url.startsWith("app://app/runner/")) return
+    if (/^(blob|data):/.test(url)) return
+    reads.push(`${page.url()} -> ${url}`)
   })
 })
 
@@ -42,7 +48,7 @@ test.afterAll(async () => {
   await runner?.stop()
 })
 
-test("no screen of the shell reads the hub", async () => {
+test("a screen of the app reads something other than the runner of this Mac", async () => {
   for (const route of [
     "/",
     `/threads/${summary.id}`,
@@ -69,7 +75,7 @@ test("no screen of the shell reads the hub", async () => {
     // A loader reads at the navigation, so a short settle shows its reads.
     await page.waitForTimeout(400)
   }
-  // The palette reads nothing of the hub either.
+  // The palette too.
   await page.goto("app://app/")
   await page.getByRole("button", { name: "Search" }).first().click()
   await expect(page.locator('[data-slot="palette"]')).toBeVisible()
@@ -80,6 +86,6 @@ test("no screen of the shell reads the hub", async () => {
 test("an id that no runner thread holds shows the gone line", async () => {
   await page.goto("app://app/threads/no-such-thread")
   await expect(page.getByRole("alert")).toHaveText(
-    "No such thread on this Mac or the hub.",
+    "No such thread on this Mac.",
   )
 })

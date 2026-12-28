@@ -97,7 +97,7 @@ test("a run that waits shows the time of the waits that ended", () => {
   })
 })
 
-test("the count of today differs from the limit that the hub holds", () => {
+test("the count of today differs from the limit that the runner holds", () => {
   const automation = {
     dailyCap: 24,
     trigger: {
@@ -166,7 +166,7 @@ test("a line of an agent keeps its words around a code span", () => {
   expect(shown("**Run `git push`?**")).toBe("Run [git push]?")
 })
 
-// The bug: the limit of the day looks free after midnight, but the service
+// The bug: the limit of the day looks free after midnight, but the runner
 // counts the 24h before the next event (shared/automations/limits.ts).
 test("the runs of an event automation before midnight still count", () => {
   const automation = {

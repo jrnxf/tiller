@@ -12,16 +12,18 @@ function group(
   return { key, place, threads: [], count }
 }
 
-// Bug: a folder of the threads has no row, or a repository of the host shows
-// two times.
+// Bug: a folder of the threads has no row, or a repository shows two times.
 describe("repositoryRows", () => {
-  test("one row for each group, then the host repositories that no group has", () => {
+  test("one row for each group, then the repositories of the machine that no group has", () => {
     const rows = repositoryRows(
       [
         group({ repository: "acme/web", folder: "/home/user/web" }, 2),
         group({ folder: "/home/user/sketches" }, 1),
       ],
-      { marks: ["acme/web", "acme/api"], folders: [] },
+      [
+        { folder: "/home/user/web", repository: "Acme/Web" },
+        { folder: "/home/user/api", repository: "acme/api" },
+      ],
     )
     expect(rows.map((row) => [row.label, row.repository, row.open])).toEqual([
       ["acme/web", "acme/web", 2],
@@ -39,15 +41,15 @@ describe("repositoryRows", () => {
         summary: { place: { folder: "/home/user/web-2" } },
       } as unknown as ThreadGroup["threads"][number],
     ]
-    const rows = repositoryRows([web], {
-      marks: ["acme/api"],
-      folders: [
+    const rows = repositoryRows(
+      [web],
+      [
         { folder: "/home/user/web-2", repository: null },
         { folder: "/home/user/web", repository: "acme/web" },
         { folder: "/home/user/new-repo", repository: null },
         { folder: "/home/user/api", repository: "acme/api" },
       ],
-    })
+    )
     expect(rows.map((row) => [row.label, row.repository, row.open])).toEqual([
       ["acme/web", "acme/web", 1],
       ["acme/api", "acme/api", 0],

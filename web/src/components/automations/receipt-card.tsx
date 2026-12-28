@@ -147,7 +147,7 @@ function Receipt({
   const found = automations.live(id)
   // A folded receipt says what the newest one says.
   const latest = automations.newest.get(id) ?? receipt
-  // The entry of a receipt that just came is as new as the service, so the
+  // The entry of a receipt that just came is as new as the runner, so the
   // card shows at once, and not a skeleton first.
   const live: LiveState =
     isNew && found.state === "loading" ? { state: "unknown" } : found

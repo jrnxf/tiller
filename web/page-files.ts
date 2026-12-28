@@ -30,7 +30,7 @@ function replaceOnce(html: string, from: string, to: string): string {
 
 // Gives the service worker the list of the files of this build, with the hash
 // of each one, so it saves one whole build or nothing (no server spec 5.5).
-// The page names its build in a tag, because the server changes the page, and
+// The page names its build in a tag, because the runner changes the page, and
 // then its hash is not known here.
 //
 // `theme.js` gets the hash of its content in its name, as each other script

@@ -129,7 +129,7 @@ test("a receipt shows the next time with no zone", () => {
       now,
     )?.later,
   ).toBe("Then 6:00 PM and Mon 8:00 AM")
-  // A time that passed while the service is away does not show as next.
+  // A time that passed while the runner is away does not show as next.
   expect(nextTimes([now - 1], ZONE, now)).toBeNull()
 })
 

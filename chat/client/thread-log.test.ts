@@ -30,7 +30,7 @@ test("a session frame marked kept keeps the slash commands, and a frame with no 
   expect(log.state?.state).toBe("running")
   expect(log.state?.commands).toEqual(review)
 
-  // The hub, and a runner of an older version, mark nothing.
+  // A runner of an older version marks nothing.
   log = reduceThreadLog(log, {
     type: "frame",
     frame: { type: "session", ...idle },
@@ -38,7 +38,7 @@ test("a session frame marked kept keeps the slash commands, and a frame with no 
   expect(log.state?.commands).toBeUndefined()
 })
 
-// The hub sends a live frame at once, and the `step.start` only after its copy
+// A live frame goes out at once, and the `step.start` only after the store
 // holds it. The bug: a phone that follows a live thread shows a reply with no
 // first words until the step ends.
 test("words that come before the start of their step show once it starts, and never twice", () => {

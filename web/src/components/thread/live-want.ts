@@ -75,7 +75,7 @@ export function liveDraw(
  * The row that the live step draws: the newest label, never with less time
  * than the row drew before in the turn. With no label (the faded slot, or
  * the row that closes) it is the last label, with the ms of its last live
- * frame. After the end the work time comes from the service, and it can be
+ * frame. After the end the work time comes from the runner, and it can be
  * under the last live count (`shownWorkMs`). A clock frame that comes late
  * sets the clock of the page back (`clockOffsetMs`). Returns `last` itself
  * when nothing it draws changed.

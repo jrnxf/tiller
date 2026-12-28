@@ -1,8 +1,7 @@
-import { hubRefusedDevice, titleOf } from "@jrnxf/tiller/chat/client"
+import { titleOf } from "@jrnxf/tiller/chat/client"
 import * as React from "react"
 
 import { appThreadList } from "@/api/thread-sources"
-import { readsHost } from "@/lib/shell"
 
 // The thread list of the page (desktop shell spec 5.22) for React: the one
 // list of the window, `appThreadList()` of `@/api/thread-sources`, which
@@ -207,39 +206,6 @@ export function useReportShown(ids: readonly string[]) {
     return () => clearTimeout(timer)
   }, [report, key, view])
   React.useEffect(() => () => report?.(view, null), [report, view])
-}
-
-/**
- * True when the hub source of the browser build answers: the service of the
- * page, whose host API the screens may read (its marks can have an image).
- * The shell reads no host path, also with a paired hub (desktop shell spec
- * 5.4).
- */
-export function useHasHub(): boolean {
-  const snapshot = useThreadListSnapshot()
-  return (
-    readsHost &&
-    snapshot.sources.some(
-      (source) => source.config.kind === "hub" && source.connection === "open",
-    )
-  )
-}
-
-/**
- * True when the hub refused this device with a 401 (sign-in spec 5.11): the
- * owner removed it, or its credential expired. False with no list above, as
- * a screen outside the shell has no hub source.
- */
-export function useHubRefusedDevice(): boolean {
-  const context = React.useContext(ThreadListContext)
-  const list = context?.list ?? null
-  const subscribe = React.useCallback(
-    (listener: () => void) => list?.subscribe(listener) ?? (() => undefined),
-    [list],
-  )
-  return React.useSyncExternalStore(subscribe, () =>
-    list === null ? false : hubRefusedDevice(list.snapshot().sources),
-  )
 }
 
 /** The snapshot of the list. It changes when a source changes. */

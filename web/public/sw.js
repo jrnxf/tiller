@@ -23,7 +23,7 @@ function readPayload(event) {
   return {}
 }
 
-// The service sends a declarative push message: { web_push, notification:
+// The runner sends a declarative push message: { web_push, notification:
 // { title, body, navigate } }. Safari 18.4 and later shows it by itself. This
 // is for a browser that does not know that format.
 // It still reads the older flat { title, body, url } shape.
@@ -39,7 +39,7 @@ function notificationOf(payload) {
 // Tells the runner that a push came (no server spec 5.6), so Settings can say
 // when. `send` names the push and the runner that sent it: another machine of
 // the owner sends to this subscription too, and only the runner of this page
-// gets the report. A push of the hub has no id. A report that fails is lost:
+// gets the report. A report that fails is lost:
 // the alert is what counts.
 async function report(send) {
   if (!send || typeof send.id !== "string") return
@@ -338,7 +338,7 @@ if (build) {
     } else if (Object.hasOwn(build.files, pathname)) {
       event.respondWith(machineFirst(request, pathname))
     } else if (request.mode === "navigate" && !/\.[^/.]+$/.test(pathname)) {
-      // Each path of the app is the one page, as the server has it.
+      // Each path of the app is the one page, as the runner has it.
       openPage(event)
     }
   })

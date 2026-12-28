@@ -39,7 +39,6 @@ function withAge(text: string, summary: ThreadRow, now: number): string {
 /** The starter of one thread, or null when its next step is not the owner's. */
 function starterOf(thread: ListThread, context: ThreadContext): Starter | null {
   const { summary } = thread
-  if (summary.owner?.removed === true) return null
   if (isSnoozed(thread, context.marks, context.now)) return null
   const owner = ownerOf(
     ownerInputOf(summary, {

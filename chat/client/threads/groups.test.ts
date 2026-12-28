@@ -9,7 +9,6 @@ import type { ListThread } from "./join"
 function groups(...repositories: string[]) {
   const threads: ListThread[] = repositories.map((repository) => ({
     source: "runner",
-    sourceKind: "runner",
     place: "mac",
     summary: summary({ place: { repository } }),
   }))

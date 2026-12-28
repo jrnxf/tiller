@@ -8,14 +8,12 @@ import {
 } from "@jrnxf/tiller/chat/client"
 import { afterEach, expect, jest, test } from "bun:test"
 
-import { liveChanges } from "../live-changes"
-import { followLive } from "../live-stream"
 import {
   CLOSE_AFTER_MS,
   CLOSE_REQUEST_MS,
-  createStreamHub,
+  createSharedStreams,
   encodeMessage,
-} from "./hub"
+} from "./shared-streams"
 
 const ORIGIN = "https://app.example.com"
 
@@ -41,8 +39,8 @@ type Upstream = {
   closed: boolean
 }
 
-/** The service: each stream request it got, and refusals to answer next. */
-function fakeService() {
+/** The machine: each stream request it got, and refusals to answer next. */
+function fakeMachine() {
   const requests: Upstream[] = []
   const refusals: Response[] = []
   let calls = 0
@@ -186,11 +184,15 @@ const titles = (tab: { rows: Map<string, ThreadRow> }) =>
 // connections fills again; a tab that opens later shows a thread that was
 // deleted before it opened.
 test("three tabs share one list request, and a late tab sees no deleted thread", async () => {
-  const service = fakeService()
-  const hub = createStreamHub({ fetch: service.fetch, origin: ORIGIN })
-  const tabs = [listTab(hub.fetch), listTab(hub.fetch), listTab(hub.fetch)]
-  await until(() => service.requests.length === 1, "the list request")
-  const [upstream] = service.requests
+  const machine = fakeMachine()
+  const streams = createSharedStreams({ fetch: machine.fetch, origin: ORIGIN })
+  const tabs = [
+    listTab(streams.fetch),
+    listTab(streams.fetch),
+    listTab(streams.fetch),
+  ]
+  await until(() => machine.requests.length === 1, "the list request")
+  const [upstream] = machine.requests
   const login = summary("Fix the login form")
   const docs = summary("Write the docs")
   const old = summary("Old spike")
@@ -204,78 +206,29 @@ test("three tabs share one list request, and a late tab sees no deleted thread",
   upstream?.send("thread", { summary: { ...docs, title: "Docs" } }, "c5")
   await until(() => tabs.every((tab) => tab.cursor === "c5"), "the changes")
 
-  const late = listTab(hub.fetch)
+  const late = listTab(streams.fetch)
   await until(() => late.live, "the late tab at live")
   expect(titles(late)).toEqual(["Docs", "Fix the login form"])
   expect(late.cursor).toBe("c5")
   for (const tab of tabs) {
     expect(titles(tab)).toEqual(["Docs", "Fix the login form"])
   }
-  expect(service.requests).toHaveLength(1)
+  expect(machine.requests).toHaveLength(1)
   for (const tab of [...tabs, late]) tab.leave()
-})
-
-/** A tab's reads that went old, as `useLiveChanges` finds them. */
-function liveTab(fetch: Fetch) {
-  const old: string[] = []
-  const oldAfter = liveChanges()
-  const leave = followLive({
-    fetch,
-    url: "/api/events",
-    onFrame: (frame) => {
-      for (const key of oldAfter(frame)) old.push(String(key[0]))
-    },
-  })
-  return { old, leave }
-}
-
-// The bug: a second tab that joins the shared stream late never learns that
-// the stream was down, so its Automations page keeps the old rows.
-test("a late tab reads again after the shared stream was down", async () => {
-  jest.useFakeTimers()
-  const service = fakeService()
-  const hub = createStreamHub({ fetch: service.fetch, origin: ORIGIN })
-  const first = liveTab(hub.fetch)
-  await until(() => service.requests.length === 1, "the live request")
-  expect(service.requests[0]?.url.href).toBe(`${ORIGIN}/api/events`)
-  service.requests[0]?.send("snapshot", { type: "snapshot", runs: [] })
-  service.requests[0]?.send("automations", { type: "automations" })
-  await until(() => first.old.length === 1, "the change")
-
-  // The late tab loads its reads now, so nothing of it is old yet.
-  const late = liveTab(hub.fetch)
-  service.requests[0]?.send("marks", { type: "marks" })
-  await until(() => late.old.length === 1, "the next change")
-  expect(late.old).toEqual(["repository-marks"])
-  expect(service.requests).toHaveLength(1)
-
-  service.requests[0]?.end()
-  await until(() => jest.getTimerCount() > 1, "the waits of both tabs")
-  jest.advanceTimersByTime(1000)
-  await until(() => service.requests.length === 2, "the second request")
-  service.requests[1]?.send("snapshot", { type: "snapshot", runs: [] })
-  await until(() => late.old.length === 3, "the reads of the late tab")
-  expect(late.old).toEqual([
-    "repository-marks",
-    "automations",
-    "repository-marks",
-  ])
-  first.leave()
-  late.leave()
 })
 
 // The bug: a tab that shares the stream stays on "connecting" after the
 // device was removed, and never says "Pair again".
 test("a refusal reaches each tab with its status and body through listFrames", async () => {
-  const service = fakeService()
-  const hub = createStreamHub({ fetch: service.fetch, origin: ORIGIN })
-  service.refuseNext(
+  const machine = fakeMachine()
+  const streams = createSharedStreams({ fetch: machine.fetch, origin: ORIGIN })
+  machine.refuseNext(
     Response.json(
-      { error: { code: "signin_required", message: "Sign in again." } },
+      { code: "signin_required", message: "Sign in again." },
       { status: 401, headers: { "retry-after": "30" } },
     ),
   )
-  const tabs = [listTab(hub.fetch), listTab(hub.fetch)]
+  const tabs = [listTab(streams.fetch), listTab(streams.fetch)]
   await until(() => tabs.every((tab) => tab.error !== null), "the refusals")
   for (const tab of tabs) {
     expect(tab.error).toBeInstanceOf(SourceError)
@@ -284,34 +237,34 @@ test("a refusal reaches each tab with its status and body through listFrames", a
     expect(tab.error.isSigninRequired).toBe(true)
     expect(tab.error.message).toBe("Sign in again.")
   }
-  expect(service.calls).toBe(1)
+  expect(machine.calls).toBe(1)
 })
 
 // The bug: after a sign-out, a new tab shows the threads of the removed
-// device from the cache of the hub.
+// device from the cache of the page.
 test("a refusal drops the replay cache, so a later tab gets no thread of the old sign-in", async () => {
-  const service = fakeService()
-  const hub = createStreamHub({ fetch: service.fetch, origin: ORIGIN })
-  const first = listTab(hub.fetch)
-  await until(() => service.requests.length === 1, "the list request")
-  const [upstream] = service.requests
+  const machine = fakeMachine()
+  const streams = createSharedStreams({ fetch: machine.fetch, origin: ORIGIN })
+  const first = listTab(streams.fetch)
+  await until(() => machine.requests.length === 1, "the list request")
+  const [upstream] = machine.requests
   upstream?.send("thread", { summary: summary("Old device thread") }, "c1")
   upstream?.send("live", { type: "live" })
   await until(() => first.live, "the first tab at live")
 
-  // The service removes the device: it ends the stream, then refuses.
-  service.refuseNext(
+  // The owner removes the device: it ends the stream, then refuses.
+  machine.refuseNext(
     Response.json(
-      { error: { code: "signin_required", message: "Sign in again." } },
+      { code: "signin_required", message: "Sign in again." },
       { status: 401 },
     ),
   )
   upstream?.end()
   await until(() => first.error !== null, "the refusal")
 
-  const next = listTab(hub.fetch)
-  await until(() => service.requests.length === 2, "the next request")
-  const [, fresh] = service.requests
+  const next = listTab(streams.fetch)
+  await until(() => machine.requests.length === 2, "the next request")
+  const [, fresh] = machine.requests
   expect(fresh?.cursor).toBeNull()
   fresh?.send("live", { type: "live" })
   await until(() => next.live, "the next tab at live")
@@ -322,11 +275,11 @@ test("a refusal drops the replay cache, so a later tab gets no thread of the old
 // The bug: when the shared stream ends at its max age, each tab reads the
 // whole list again, or a tab misses a change of the gap.
 test("after a max-age end one new request resumes from the cursor, and a gap change shows in each tab", async () => {
-  const service = fakeService()
-  const hub = createStreamHub({ fetch: service.fetch, origin: ORIGIN })
-  const tabs = [listTab(hub.fetch), listTab(hub.fetch)]
-  await until(() => service.requests.length === 1, "the list request")
-  const [upstream] = service.requests
+  const machine = fakeMachine()
+  const streams = createSharedStreams({ fetch: machine.fetch, origin: ORIGIN })
+  const tabs = [listTab(streams.fetch), listTab(streams.fetch)]
+  await until(() => machine.requests.length === 1, "the list request")
+  const [upstream] = machine.requests
   const login = summary("Fix the login form")
   upstream?.send("thread", { summary: login }, "c1")
   upstream?.send("thread", { summary: summary("Write the docs") }, "c2")
@@ -334,29 +287,29 @@ test("after a max-age end one new request resumes from the cursor, and a gap cha
   await until(() => tabs.every((tab) => tab.cursor === "c2"), "both at c2")
 
   upstream?.end()
-  await until(() => service.requests.length === 2, "the next request")
-  const [, resumed] = service.requests
+  await until(() => machine.requests.length === 2, "the next request")
+  const [, resumed] = machine.requests
   expect(resumed?.cursor).toBe("c2")
   resumed?.send("thread", { summary: { ...login, title: "Login" } }, "c3")
   resumed?.send("live", { type: "live" })
   await until(() => tabs.every((tab) => tab.cursor === "c3"), "both at c3")
   for (const tab of tabs)
     expect(titles(tab)).toEqual(["Login", "Write the docs"])
-  expect(service.requests).toHaveLength(2)
+  expect(machine.requests).toHaveLength(2)
   for (const tab of tabs) tab.leave()
 })
 
 // The bug: the tail of a closed tab held its connection for 5s, so a tail
 // swap went past the cap of 2 over HTTP/1.1 and stalled reads.
 test("the last tab to leave closes the request soon, and a tab inside 5s resumes from the cache", async () => {
-  const service = fakeService()
-  const hub = createStreamHub({ fetch: service.fetch, origin: ORIGIN })
+  const machine = fakeMachine()
+  const streams = createSharedStreams({ fetch: machine.fetch, origin: ORIGIN })
   const thread = summary("Waits for you").id
   const follow = () => {
     const controller = new AbortController()
     const tab = { cards: 0, leave: () => controller.abort() }
     void followTail({
-      fetch: hub.fetch,
+      fetch: streams.fetch,
       base: ORIGIN,
       thread,
       signal: controller.signal,
@@ -367,14 +320,14 @@ test("the last tab to leave closes the request soon, and a tab inside 5s resumes
     return tab
   }
   const first = follow()
-  await until(() => service.requests.length === 1, "the tail request")
-  const [tail] = service.requests
+  await until(() => machine.requests.length === 1, "the tail request")
+  const [tail] = machine.requests
   expect(tail?.url.pathname).toBe(`/v1/threads/${thread}/events`)
   tail?.send("live", { type: "live" })
   await until(() => first.cards === 1, "the first card")
   const second = follow()
   await until(() => second.cards === 1, "the late card")
-  expect(service.requests).toHaveLength(1)
+  expect(machine.requests).toHaveLength(1)
 
   jest.useFakeTimers()
   first.leave()
@@ -387,9 +340,9 @@ test("the last tab to leave closes the request soon, and a tab inside 5s resumes
   expect(tail?.closed).toBe(true)
 
   // The list request closes as soon, but its cache and its cursor stay.
-  const reader = listTab(hub.fetch)
-  await until(() => service.requests.length === 2, "the list request")
-  const [, list] = service.requests
+  const reader = listTab(streams.fetch)
+  await until(() => machine.requests.length === 2, "the list request")
+  const [, list] = machine.requests
   list?.send("thread", { summary: summary("Fix the login form") }, "c1")
   list?.send("thread", { summary: summary("Write the docs") }, "c2")
   list?.send("live", { type: "live" })
@@ -399,17 +352,17 @@ test("the last tab to leave closes the request soon, and a tab inside 5s resumes
   expect(list?.closed).toBe(true)
 
   jest.advanceTimersByTime(1000 - CLOSE_REQUEST_MS)
-  const back = listTab(hub.fetch)
+  const back = listTab(streams.fetch)
   await until(() => back.live, "the tab inside 5s at live")
   expect(titles(back)).toEqual(["Fix the login form", "Write the docs"])
-  expect(service.requests).toHaveLength(3)
-  expect(service.requests[2]?.cursor).toBe("c2")
+  expect(machine.requests).toHaveLength(3)
+  expect(machine.requests[2]?.cursor).toBe("c2")
   back.leave()
 
   // With no tab for 5s, the cache and the cursor are gone.
   jest.advanceTimersByTime(CLOSE_AFTER_MS)
-  const late = listTab(hub.fetch)
-  await until(() => service.requests.length === 4, "the request after 5s")
-  expect(service.requests[3]?.cursor).toBeNull()
+  const late = listTab(streams.fetch)
+  await until(() => machine.requests.length === 4, "the request after 5s")
+  expect(machine.requests[3]?.cursor).toBeNull()
   late.leave()
 })

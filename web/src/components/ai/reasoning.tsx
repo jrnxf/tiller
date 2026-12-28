@@ -37,7 +37,7 @@ export function Reasoning({
 }: {
   className?: string
   isStreaming?: boolean
-  /** When the thinking began, on the service clock, for the live count. */
+  /** When the thinking began, on the runner clock, for the live count. */
   startedAt?: number | null
   /** Seconds of thinking, when known. */
   duration?: number

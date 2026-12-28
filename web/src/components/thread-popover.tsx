@@ -88,7 +88,11 @@ function Facts({ thread }: { thread: ListThread }) {
       </div>
       <div className="flex flex-col text-ui leading-5 text-soft-foreground [&_svg]:shrink-0">
         <div className={line}>
-          <PlaceMark place={place} className="-mx-px size-4!" />
+          <PlaceMark
+            place={place}
+            machine={thread.source}
+            className="-mx-px size-4!"
+          />
           <span className="truncate">{repository ?? "No project"}</span>
         </div>
         <div className={line}>

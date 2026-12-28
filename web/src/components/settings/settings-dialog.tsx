@@ -47,15 +47,9 @@ import {
 import { WorkspaceColumn } from "@/components/workspace/parts"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { atDoor } from "@/lib/shell"
-import {
-  MachinesScreen,
-  MachinesSkeleton,
-  OpenMachineContext,
-} from "@/routes/machines"
+import { MachinesScreen, OpenMachineContext } from "@/routes/machines"
 import { RepositoriesScreen, RepositoriesSkeleton } from "@/routes/repositories"
 import {
-  ApprovalsSection,
-  DevicesSection,
   GeneralSection,
   NotificationsSection,
   PhoneSection,
@@ -129,17 +123,15 @@ function UsagePane() {
 const panes: Record<SettingsSectionId, Pane> = {
   general: groups("general", GeneralSection),
   notifications: groups("notifications", NotificationsSection),
-  approvals: groups("approvals", ApprovalsSection),
   shortcut: groups("shortcut", ShortcutSection),
   machines: atDoor
     ? groups("machines", DoorMachines)
-    : { Screen: MachinesPane, Skeleton: MachinesSkeleton },
+    : { Screen: MachinesPane },
   phone: groups("phone", PhoneSection),
   repositories: { Screen: RepositoriesPane, Skeleton: RepositoriesSkeleton },
   providers: groups("providers", ProvidersSection),
   automations: groups("automations", AutomationsSection),
   usage: { Screen: UsagePane },
-  devices: groups("devices", DevicesSection),
 }
 
 /** The sections that have content in this build, in their order. */
