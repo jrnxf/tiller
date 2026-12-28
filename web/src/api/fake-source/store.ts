@@ -46,9 +46,10 @@ export type FakeGaps = SummaryGaps & {
   tasks?: ThreadSummary["tasks"]
   /** The options that wait for a new process. */
   pending?: ThreadSummary["pending"]
-  /** The marks of a settle and a return (thread sections spec 4.1). */
+  /** The marks of a settle, a return and a snooze (thread sections spec 4.1). */
   settled?: ThreadSummary["settled"]
   returnedAt?: ThreadSummary["returnedAt"]
+  snooze?: ThreadSummary["snooze"]
 }
 
 /** What a reader of one thread gets after its replay. */

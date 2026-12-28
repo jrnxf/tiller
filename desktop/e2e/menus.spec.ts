@@ -138,17 +138,19 @@ test("each menu item shows the key of the key list, and a click does its action"
   await expect(list).toBeHidden()
 })
 
-test("Snooze sends nothing, and the thread leaves the Needs you count", async () => {
+test("Snooze sends one thread.snooze, and the thread leaves the Needs you count", async () => {
   const count = page.locator('[data-slot="needs-you-row"]')
   await expect(count).toContainText("1")
   await pick("Thread waits", "Snooze until tomorrow")
   await expect(count).not.toContainText("1")
-  expect(commands()).toEqual([])
+  await expect.poll(commands).toEqual(["thread.snooze"])
 })
 
 test("Archive, then Unarchive in the Archived view, sends two thread.update", async () => {
+  const before = commands().length
+  const sent = () => commands().slice(before)
   await pick("Thread idle", "Archive")
-  await expect.poll(commands).toEqual(["thread.update true"])
+  await expect.poll(sent).toEqual(["thread.update true"])
   await expect(
     page.locator('[data-slot="thin-row"]', { hasText: "Thread idle" }),
   ).toHaveCount(0)
@@ -163,9 +165,7 @@ test("Archive, then Unarchive in the Archived view, sends two thread.update", as
   await expect(page.locator('[data-slot="thread-view"]')).toBeVisible()
   await expect(page.getByText("No such thread")).toHaveCount(0)
   await pick("Thread idle", "Unarchive")
-  await expect
-    .poll(commands)
-    .toEqual(["thread.update true", "thread.update false"])
+  await expect.poll(sent).toEqual(["thread.update true", "thread.update false"])
   await expect(view.getByText("No archived threads.")).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(

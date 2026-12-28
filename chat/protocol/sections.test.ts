@@ -6,9 +6,8 @@ const thread = (
   summary: Partial<SectionInput["summary"]> = {},
   more: Partial<SectionInput> = {},
 ): SectionInput => ({
-  summary: { state: "idle", seq: 9, lastAt: 100, ...summary },
+  summary: { state: "idle", needsYou: false, seq: 9, lastAt: 100, ...summary },
   needs: false,
-  snoozed: false,
   ...more,
 })
 const task = {
@@ -18,6 +17,9 @@ const task = {
   startedAt: 1,
 }
 const asks = { needs: true }
+/** The time of the rule, and a snooze that ends after it. */
+const NOW = 500
+const snooze = { until: 900, at: 200 }
 
 test.each<[string, string, [SectionInput, ...SectionInput[]]]>([
   [
@@ -38,12 +40,12 @@ test.each<[string, string, [SectionInput, ...SectionInput[]]]>([
   [
     "A child thread asks me a question, and the snooze of its parent hides it.",
     "active",
-    [thread({}, { snoozed: true }), thread({ state: "waiting" }, asks)],
+    [thread({ snooze }), thread({ state: "waiting" }, asks)],
   ],
   [
     "A snoozed thread comes back because its child runs.",
     "snoozed",
-    [thread({}, { snoozed: true }), thread({ state: "running" })],
+    [thread({ snooze }), thread({ state: "running" })],
   ],
   [
     "I settled a thread, the agent answered my next message, and the thread stayed under Settled.",
@@ -55,14 +57,39 @@ test.each<[string, string, [SectionInput, ...SectionInput[]]]>([
     "settled",
     [thread({ settled: { at: 100, seq: 9 }, seq: 14, newsSeq: 9 })],
   ],
+  [
+    "I snoozed a long thread until tomorrow, and it came back each time a run completed.",
+    "snoozed",
+    [thread({ snooze, stateSince: 300, lastAt: 300, seq: 14, newsSeq: 14 })],
+  ],
+  [
+    "A snoozed thread asked me a new question, and I saw it only the next morning.",
+    "active",
+    [
+      thread(
+        { snooze, state: "waiting", needsYou: true, stateSince: 300 },
+        asks,
+      ),
+    ],
+  ],
+  [
+    "I snoozed a question to answer it later, and it came back at once.",
+    "snoozed",
+    [
+      thread(
+        { snooze, state: "waiting", needsYou: true, stateSince: 100 },
+        asks,
+      ),
+    ],
+  ],
 ])("%s", (_bug, section, tree) => {
-  expect(sectionOf(tree)).toBe(section as ReturnType<typeof sectionOf>)
+  expect(sectionOf(tree, NOW)).toBe(section as ReturnType<typeof sectionOf>)
 })
 
 test("A thread returns from Working to the middle of the list, not to the top.", () => {
   // It asked at 300, and its last entry is older than the one of another row.
   const back = thread({ state: "waiting", lastAt: 100, stateSince: 300 }, asks)
-  expect(sectionTimeOf(back)).toBeGreaterThan(
-    sectionTimeOf(thread({ lastAt: 200 })),
+  expect(sectionTimeOf(back, NOW)).toBeGreaterThan(
+    sectionTimeOf(thread({ lastAt: 200 }), NOW),
   )
 })

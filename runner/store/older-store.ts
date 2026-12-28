@@ -9,6 +9,8 @@ export function dropSectionColumns(side: Database) {
     "settled_seq",
     "returned_at",
     "kept_seq",
+    "snoozed_until",
+    "snoozed_at",
   ]) {
     side.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
   }

@@ -671,6 +671,9 @@ export function startRunner(options: RunnerOptions): Runner {
       ...(facts.section.settled === null
         ? {}
         : { settled: facts.section.settled }),
+      ...(facts.section.snooze === null
+        ? {}
+        : { snooze: facts.section.snooze }),
       ...(facts.section.returnedAt === null
         ? {}
         : { returnedAt: facts.section.returnedAt }),
@@ -1213,7 +1216,11 @@ export function startRunner(options: RunnerOptions): Runner {
         // The children stay. The turn of each one that runs stops.
         children.deleted(thread)
       }
-      if (command.type === "thread.settle" && receipt.state === "accepted") {
+      if (
+        (command.type === "thread.settle" ||
+          command.type === "thread.snooze") &&
+        receipt.state === "accepted"
+      ) {
         await toChildren(command)
       }
       return receipt
@@ -1260,7 +1267,9 @@ export function startRunner(options: RunnerOptions): Runner {
    * (thread sections spec 4.2). The id comes from the command, so a retry
    * has no second effect.
    */
-  async function toChildren(sent: Extract<Command, { type: "thread.settle" }>) {
+  async function toChildren(
+    sent: Extract<Command, { type: "thread.settle" | "thread.snooze" }>,
+  ) {
     for (const { id: child } of list
       .summaries()
       .filter((one) => one.parent === sent.thread && !one.archived)) {

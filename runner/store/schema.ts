@@ -73,6 +73,10 @@ export const threads = sqliteTable("threads", {
   returnedAt: integer("returned_at"),
   /** The `newsSeq` of the thread at that return. */
   keptSeq: integer("kept_seq"),
+  /** When the snooze of the thread ends, in ms, or null for no snooze. */
+  snoozedUntil: integer("snoozed_until"),
+  /** When the owner set the snooze. */
+  snoozedAt: integer("snoozed_at"),
 })
 
 /** Each entry of each log. */

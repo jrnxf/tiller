@@ -201,6 +201,18 @@ export const threadSettleSchema = z.looseObject({
   at: z.number().int().nonnegative().optional(),
 })
 
+/**
+ * Snoozes a thread until a time, or wakes it with null (thread sections spec
+ * 4.2). As a settle, it writes no entry, and a command to a parent does the
+ * same to each child that is not archived.
+ */
+export const threadSnoozeSchema = z.looseObject({
+  ...base,
+  type: z.literal("thread.snooze"),
+  /** When the snooze ends, in ms. Null ends it now. */
+  until: z.number().int().nonnegative().nullable(),
+})
+
 export const threadDeleteSchema = z.looseObject({
   ...base,
   type: z.literal("thread.delete"),
@@ -339,6 +351,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   optionSetSchema,
   threadUpdateSchema,
   threadSettleSchema,
+  threadSnoozeSchema,
   threadDeleteSchema,
   prMergeSchema,
   prReadySchema,

@@ -164,6 +164,13 @@ export const keyTable = [
     action: "Snooze until tomorrow",
     places: ["thread", "full-list"],
   },
+  // One key for both ways: S wakes a snoozed thread.
+  {
+    id: "wake",
+    chord: { key: "s" },
+    action: "Wake a snoozed thread",
+    places: ["thread", "full-list"],
+  },
   // One key for both ways: E settles a thread, and takes a settled one back.
   {
     id: "settle",

@@ -17,6 +17,8 @@ type SectionSummary = Pick<
   | "newsSeq"
   | "settled"
   | "returnedAt"
+  | "needsYou"
+  | "snooze"
 >
 
 /** What the rule reads of one thread. */
@@ -24,8 +26,6 @@ export type SectionInput = {
   summary: SectionSummary
   /** The thread needs the owner: the owner label is `you`. */
   needs: boolean
-  /** A snooze holds the thread now. */
-  snoozed: boolean
 }
 
 /**
@@ -39,6 +39,23 @@ export function isSettled({
   seq,
 }: Pick<ThreadSummary, "settled" | "newsSeq" | "seq">): boolean {
   return settled !== undefined && (newsSeq ?? seq) <= settled.seq
+}
+
+/**
+ * Whether a snooze holds: until its time, or until the thread raises its hand
+ * with a new question, approval or failure. A run that only completes does
+ * not end it, and neither does a need from before the snooze.
+ */
+export function isSnoozeHeld(
+  {
+    snooze,
+    needsYou,
+    stateSince,
+  }: Pick<ThreadSummary, "snooze" | "needsYou" | "stateSince">,
+  now: number,
+): boolean {
+  if (snooze === undefined || snooze.until <= now) return false
+  return !(needsYou && (stateSince === undefined || stateSince > snooze.at))
 }
 
 /**
@@ -67,22 +84,31 @@ function works({ summary, needs }: SectionInput): boolean {
  */
 export function sectionOf(
   tree: readonly [SectionInput, ...SectionInput[]],
+  now: number,
 ): ThreadSection {
-  const held = (thread: SectionInput) =>
-    thread.snoozed || isSettled(thread.summary)
+  const held = ({ summary }: SectionInput) =>
+    isSnoozeHeld(summary, now) || isSettled(summary)
   if (tree.some((thread) => thread.needs && !held(thread))) return "active"
-  if (tree[0].snoozed) return "snoozed"
+  if (isSnoozeHeld(tree[0].summary, now)) return "snoozed"
   if (isSettled(tree[0].summary)) return "settled"
   return tree.some(works) ? "working" : "active"
 }
 
 /**
  * When a thread came to its place in its section, newest first. A need of the
- * owner counts from its start, a return by hand from its time, and a thread
- * that runs keeps its place while it streams.
+ * owner counts from its start, a return by hand and the end of a snooze from
+ * their time, and a thread that runs keeps its place while it streams.
  */
-export function sectionTimeOf({ summary, needs }: SectionInput): number {
-  const { lastAt, returnedAt, state, stateSince } = summary
+export function sectionTimeOf(
+  { summary, needs }: SectionInput,
+  now: number,
+): number {
+  const { lastAt, returnedAt, snooze, state, stateSince } = summary
   if (state === "running") return stateSince ?? lastAt ?? 0
-  return Math.max(lastAt ?? 0, returnedAt ?? 0, needs ? (stateSince ?? 0) : 0)
+  return Math.max(
+    lastAt ?? 0,
+    returnedAt ?? 0,
+    snooze !== undefined && snooze.until <= now ? snooze.until : 0,
+    needs ? (stateSince ?? 0) : 0,
+  )
 }

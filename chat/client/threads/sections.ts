@@ -1,7 +1,6 @@
 // The sections of the sidebar (thread sections spec 4.3): the threads as
 // trees, each tree in one section by the shared rule of the protocol.
 import { sectionOf, sectionTimeOf, type SectionInput } from "../../protocol"
-import { isSnoozed } from "./needs-you"
 import { threadTree, type TreeNode } from "./tree"
 
 import type { ThreadSection } from "../../protocol"
@@ -22,13 +21,12 @@ export function threadsOfTree(node: TreeNode): [ListThread, ...ListThread[]] {
  */
 export function sectionsOf(
   threads: readonly ListThread[],
-  context: { needsYou: ReadonlySet<string>; marks: LocalMarks; now: number },
+  context: { needsYou: ReadonlySet<string>; marks?: LocalMarks; now: number },
 ): ThreadSections {
-  const { needsYou, marks, now } = context
+  const { needsYou, now } = context
   const inputOf = (thread: ListThread): SectionInput => ({
     summary: thread.summary,
     needs: needsYou.has(thread.summary.id),
-    snoozed: isSnoozed(thread, marks, now),
   })
   const sections: Record<ThreadSection, { node: TreeNode; at: number }[]> = {
     active: [],
@@ -40,15 +38,16 @@ export function sectionsOf(
     const [first, ...rest] = threadsOfTree(node)
     const parent = inputOf(first)
     const children = rest.map(inputOf)
-    const section = sectionOf([parent, ...children])
+    const section = sectionOf([parent, ...children], now)
     const timeOf = () => {
       if (section === "snoozed") {
-        return -(marks.snoozes[first.summary.id]?.until ?? 0)
+        return -(first.summary.snooze?.until ?? 0)
       }
       if (section === "settled") return first.summary.settled?.at ?? 0
       return Math.max(
-        sectionTimeOf(parent),
-        ...children.filter((child) => child.needs).map(sectionTimeOf),
+        ...[parent, ...children.filter((child) => child.needs)].map((one) =>
+          sectionTimeOf(one, now),
+        ),
       )
     }
     sections[section].push({ node, at: timeOf() })

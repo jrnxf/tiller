@@ -121,6 +121,13 @@ function setUp() {
         type: "thread.settle",
         settled: true,
       }),
+    snooze: (until: number) =>
+      runner.command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "thread.snooze",
+        until,
+      }),
     /** The URL of the server of the automation tools, when the turn has it. */
     tools: () => access?.urls.run,
     /** The agent says that it has nothing to report. */
@@ -265,4 +272,20 @@ test("a settle holds until the thread has news", async () => {
 
   await s.start(null)
   expect((await s.finish()).settled).toBeUndefined()
+})
+
+// Bug: I sent a message to a snoozed thread, and its answer stayed hidden.
+test("a message of the owner ends a snooze, and one of an automation does not", async () => {
+  const s = setUp()
+  await s.start(null)
+  await s.finish()
+  await s.snooze(Date.now() + 60_000)
+  const { snooze } = s.summary() ?? {}
+  expect(snooze).toBeDefined()
+
+  await s.start(automation)
+  expect((await s.finish()).snooze).toEqual(snooze)
+
+  await s.start(null)
+  expect((await s.finish()).snooze).toBeUndefined()
 })

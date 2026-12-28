@@ -183,12 +183,15 @@ export type SectionMarks = {
   returnedAt: number | null
   /** The `newsSeq` at that return: with no news since, no rule settles it. */
   keptSeq: number | null
+  /** The snooze: when it ends, and when the owner set it. */
+  snooze: { until: number; at: number } | null
 }
 
 export const NO_SECTION_MARKS: SectionMarks = Object.freeze({
   settled: null,
   returnedAt: null,
   keptSeq: null,
+  snooze: null,
 })
 
 /** The state name of a thread, and the time in ms that it got it. */
@@ -796,12 +799,15 @@ function storedThread(row: typeof threads.$inferSelect): StoredThread {
 }
 
 /** The columns of the section marks. */
-function sectionColumns({ settled, returnedAt, keptSeq }: SectionMarks) {
+function sectionColumns(marks: SectionMarks) {
+  const { settled, returnedAt, keptSeq, snooze } = marks
   return {
     settledAt: settled?.at ?? null,
     settledSeq: settled?.seq ?? null,
     returnedAt,
     keptSeq,
+    snoozedUntil: snooze?.until ?? null,
+    snoozedAt: snooze?.at ?? null,
   }
 }
 
@@ -1653,6 +1659,7 @@ export function openStore(options: StoreOptions): Store {
       )
       if (row === undefined) return NO_SECTION_MARKS
       const { settledAt, settledSeq, returnedAt, keptSeq } = row
+      const { snoozedUntil, snoozedAt } = row
       return {
         settled:
           settledAt === null || settledSeq === null
@@ -1660,6 +1667,10 @@ export function openStore(options: StoreOptions): Store {
             : { at: settledAt, seq: settledSeq },
         returnedAt,
         keptSeq,
+        snooze:
+          snoozedUntil === null || snoozedAt === null
+            ? null
+            : { until: snoozedUntil, at: snoozedAt },
       }
     },
 

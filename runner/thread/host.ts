@@ -723,6 +723,26 @@ function ownOptions(
   }
 }
 
+/**
+ * Whether a receipt is of an accepted command of the owner that starts or
+ * continues a turn. An automation, a watch and another agent say who sent
+ * their message, and a device speaks for the owner.
+ */
+function isOwnerTurn(kept: StepWrite["receipt"]): boolean {
+  if (kept?.receipt.state !== "accepted") return false
+  const { command } = kept
+  switch (command.type) {
+    case "message.send":
+      return command.from === undefined || isDeviceFrom(command.from)
+    case "approval.answer":
+    case "question.answer":
+    case "turn.retry":
+      return true
+    default:
+      return false
+  }
+}
+
 function emptyFacts(): Facts {
   return {
     provider: "",
@@ -2587,12 +2607,19 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
 
   /**
    * The section marks that a write changes, or undefined. News after a settle
-   * ended it already (`sectionOf`), so the write drops the old mark.
+   * ended it already (`sectionOf`), so the write drops the old mark. A
+   * command of the owner that starts or continues a turn ends the snooze.
    */
-  function sectionAfter(): SectionMarks | undefined {
-    const { settled: mark } = facts.section
-    if (mark === null || newsSeq() <= mark.seq) return undefined
-    return { ...facts.section, settled: null }
+  function sectionAfter(step: StepWrite): SectionMarks | undefined {
+    const { settled, snooze } = facts.section
+    const news = settled !== null && newsSeq() > settled.seq
+    const awake = snooze !== null && isOwnerTurn(step.receipt)
+    if (!news && !awake) return undefined
+    return {
+      ...facts.section,
+      ...(news ? { settled: null } : {}),
+      ...(awake ? { snooze: null } : {}),
+    }
   }
 
   /**
@@ -2606,7 +2633,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   ) {
     const next = seenAfter(facts, staged)
     const seen = next > facts.seenSeq ? next : undefined
-    const section = step.section ?? sectionAfter()
+    const section = step.section ?? sectionAfter(step)
     try {
       store.lane(thread).commit({
         ...step,
@@ -3493,7 +3520,34 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         kept.set(command.id, { command, receipt })
         const section: SectionMarks = command.settled
           ? { ...NO_SECTION_MARKS, settled: { at, seq: newsSeq() } }
-          : { settled: null, returnedAt: store.now(), keptSeq: newsSeq() }
+          : {
+              ...facts.section,
+              settled: null,
+              returnedAt: store.now(),
+              keptSeq: newsSeq(),
+            }
+        commit({ receipt: { command, receipt }, section }, [])
+        return receipt
+      }
+      case "thread.snooze": {
+        const receipt: Receipt = { command: command.id, state: "accepted" }
+        kept.set(command.id, { command, receipt })
+        const at = store.now()
+        // At its wake time the thread goes to the top of the active list, so
+        // a snooze ends a settle.
+        const section: SectionMarks =
+          command.until === null
+            ? {
+                ...facts.section,
+                snooze: null,
+                returnedAt: at,
+                keptSeq: newsSeq(),
+              }
+            : {
+                ...facts.section,
+                settled: null,
+                snooze: { until: command.until, at },
+              }
         commit({ receipt: { command, receipt }, section }, [])
         return receipt
       }

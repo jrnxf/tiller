@@ -1,6 +1,6 @@
 // The local marks of this device (desktop shell spec 5.22): the seen mark of
-// each thread and the snooze of each Mac thread. The wire has no snooze, so
-// the core keeps it here. The seen mark of a source (protocol 5.16) can lag
+// each thread, and the snoozes that an older app kept here until they moved to
+// the runner (thread sections spec 4.8). The seen mark of a source (protocol 5.16) can lag
 // or be missing, so the core keeps a local seen mark too, as a fallback,
 // and takes the larger. Both sit behind a storage port that the app gives:
 // `localStorage` in the window, a store of the phone later.
@@ -29,46 +29,18 @@ export function memoryStorage(): StoragePort {
 /** The key of the marks in the storage port. */
 export const MARKS_KEY = "tiller.threads.marks.v1"
 
-/**
- * A snooze: until when, and the last `seq` of the thread when the owner
- * snoozed it, so a new turn after it ends the snooze.
- */
-export type Snooze = {
-  until: number
-  seq: number
-  /** What the thread showed then. A snooze of an older app has none. */
-  at?: SnoozeMark
-}
-
-type SnoozeMark = {
-  state: string
-  /** The turn that ran or waited, else the last one that ended. */
-  turn: string | null
-}
+/** A snooze that an older app kept on this device: when it ends. */
+export type Snooze = { until: number }
 
 const marksSchema = z.object({
   seen: z.record(z.string(), z.number().int().nonnegative()).catch({}),
-  snoozes: z
-    .record(
-      z.string(),
-      z.object({
-        until: z.number(),
-        seq: z.number().int().nonnegative(),
-        at: z
-          .object({
-            state: z.string(),
-            turn: z.string().nullable(),
-          })
-          .optional(),
-      }),
-    )
-    .catch({}),
+  snoozes: z.record(z.string(), z.object({ until: z.number() })).catch({}),
 })
 
 export type LocalMarks = {
   /** The seen mark of each thread, by id. */
   readonly seen: Readonly<Record<string, number>>
-  /** The snooze of each Mac thread, by id. */
+  /** The snoozes that did not move to their runner yet, by id. */
   readonly snoozes: Readonly<Record<string, Snooze>>
 }
 
@@ -136,83 +108,11 @@ export function withSeen(
   return { ...marks, seen: { ...marks.seen, [thread]: seq } }
 }
 
-/** The marks with a snooze, less each snooze whose time has passed. */
-export function withSnooze(
-  marks: LocalMarks,
-  thread: string,
-  snooze: Snooze | null,
-  now: number,
-): LocalMarks {
-  const snoozes: Record<string, Snooze> = {}
-  for (const [id, held] of Object.entries(marks.snoozes)) {
-    if (id !== thread && held.until > now) snoozes[id] = held
-  }
-  if (snooze !== null) snoozes[thread] = snooze
+/** The marks less the snooze of a thread that moved to its runner. */
+export function withoutSnooze(marks: LocalMarks, thread: string): LocalMarks {
+  if (marks.snoozes[thread] === undefined) return marks
+  const { [thread]: _moved, ...snoozes } = marks.snoozes
   return { ...marks, snoozes }
-}
-
-/**
- * Whether a snooze holds now: until its time. A new turn ends it too (spec
- * 5.17), and `snoozeEndedBy` says when a summary shows one.
- */
-export function snoozeHolds(
-  snooze: Snooze | null | undefined,
-  now: number,
-): boolean {
-  return snooze != null && snooze.until > now
-}
-
-type SnoozeInput = {
-  seq: number
-  workSeq?: number
-  state: string
-  turn?: string
-  newsSeq?: number
-  lastResult?: { turn: string | null; quiet?: boolean } | null
-}
-
-function turnOf({ turn, lastResult }: SnoozeInput): string | null {
-  return turn ?? lastResult?.turn ?? null
-}
-
-/** The snooze of a thread from its summary now. */
-export function snoozeOf(summary: SnoozeInput, until: number): Snooze {
-  return {
-    until,
-    seq: summary.seq,
-    at: {
-      state: summary.state,
-      turn: turnOf(summary),
-    },
-  }
-}
-
-/**
- * Whether a summary shows a new turn after a snooze, which ends it (spec
- * 5.17). The `newsSeq` of the summary says so: a rename, a new model, a
- * reminder and a quiet run of an automation leave it. An older runner sends
- * none, so `workSeq` counts, which leaves out only a reminder.
- *
- * A live frame ends a snooze when it shows the thread running or failed, or
- * not as it was then: the first news of a run that could be quiet can come
- * with a question. A frame of the catch-up after a reconnect ends it in any
- * state: the app may have missed the frame of the running turn, and sees the
- * thread wait again.
- */
-export function snoozeEndedBy(
-  snooze: Snooze,
-  summary: SnoozeInput,
-  catchUp: boolean,
-): boolean {
-  const { at } = snooze
-  const { state, newsSeq } = summary
-  const seq = newsSeq ?? summary.workSeq ?? summary.seq
-  if (seq <= snooze.seq) return false
-  if (catchUp || state === "running") return true
-  if (newsSeq === undefined) return false
-  // A snooze of an older app does not say how the thread was.
-  if (at === undefined) return true
-  return state === "failed" || state !== at.state || turnOf(summary) !== at.turn
 }
 
 /** "Snooze until tomorrow": 09:00 of the next day, in the local time zone. */

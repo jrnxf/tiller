@@ -12,6 +12,7 @@ import {
 } from "@jrnxf/tiller/chat/client"
 import {
   isSettled,
+  isSnoozeHeld,
   RENAME_MAX,
   type ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
@@ -133,8 +134,8 @@ function inTurn({ state }: ThreadSummary): boolean {
 }
 
 /**
- * The actions of a row, each with its toast. The S key uses `snooze`, and
- * the E key uses `toggleSettled`.
+ * The actions of a row, each with its toast. The S key uses
+ * `toggleSnoozed`, and the E key uses `toggleSettled`.
  */
 export function useRowActions() {
   const list = useThreadList()
@@ -156,6 +157,11 @@ export function useRowActions() {
         } catch (error) {
           failed("wake the thread", error)
         }
+      },
+      toggleSnoozed(thread: ListThread) {
+        return isSnoozeHeld(thread.summary, Date.now())
+          ? actions.wake(thread)
+          : actions.snooze(thread)
       },
       async settle(thread: ListThread) {
         try {
@@ -466,6 +472,7 @@ function ArmedRowMenu({
             <DropdownMenuItem onClick={() => void actions.wake(thread)}>
               <AlarmClockOffIcon aria-hidden />
               Wake now
+              <DropdownMenuShortcut>{snoozeKey}</DropdownMenuShortcut>
             </DropdownMenuItem>
           ) : (
             <DropdownMenuItem onClick={() => void actions.snooze(thread)}>

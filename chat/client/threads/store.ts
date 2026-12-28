@@ -14,10 +14,8 @@ import { listStream, pageRows } from "./list-stream"
 import {
   freshMarks,
   readMarks,
-  snoozeEndedBy,
-  snoozeOf,
+  withoutSnooze,
   withSeen,
-  withSnooze,
   writeMarks,
   type LocalMarks,
   type StoragePort,
@@ -155,7 +153,7 @@ export type ThreadList = {
    * (protocol 5.16), and not when its own mark is that high already.
    */
   markSeen(thread: string): Promise<void>
-  /** Snoozes a thread until a time in ms (spec 5.17). */
+  /** Snoozes a thread with its children until a time in ms. */
   snooze(thread: string, until: number): Promise<void>
   /** Ends the snooze of a thread now ("Wake now"). */
   wake(thread: string): Promise<void>
@@ -281,13 +279,9 @@ function messageOf(error: unknown): string {
  * The first time after `now` at which a snooze or a limit ends, or null. At
  * the reset of a limit, its case of the owner label ends (spec 5.8).
  */
-function nextWakeAt(
-  all: readonly ListThread[],
-  marks: LocalMarks,
-  now: number,
-): number | null {
+function nextWakeAt(all: readonly ListThread[], now: number): number | null {
   const ends = [
-    ...Object.values(marks.snoozes).map((snooze) => snooze.until),
+    ...all.map((thread) => thread.summary.snooze?.until ?? null),
     ...all.map((thread) => {
       const at = thread.summary.limit?.resetsAt
       return at == null ? null : at * 1000
@@ -450,7 +444,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
   function armWake(snap: ThreadListSnapshot) {
     if (wakeTimer !== null) clearTimeout(wakeTimer)
     wakeTimer = null
-    const at = nextWakeAt(snap.all, snap.marks, snap.now)
+    const at = nextWakeAt(snap.all, snap.now)
     if (at === null || listeners.size === 0) return
     // A timer can fire late: its delay may not count the time that the
     // computer sleeps. So the timer checks the time at least once a second,
@@ -822,13 +816,30 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     if (marksUnsaved) saveMarks((base) => base)
   }
 
-  /** A summary that shows a new turn ends the snooze of its thread. */
-  function endSnooze(summary: ThreadRow, catchUp: boolean) {
-    const snooze = marks.snoozes[summary.id]
-    if (snooze === undefined || !snoozeEndedBy(snooze, summary, catchUp)) {
-      return
+  /** The snoozes of this device that the list sent to their runner. */
+  const movedSnoozes = new Set<string>()
+
+  /**
+   * Moves the snoozes that an older app kept on this device to the runner of
+   * a source, once each (thread sections spec 4.8). The local one goes after
+   * the receipt, so a machine that does not answer waits for the next start.
+   */
+  async function moveSnoozes({ key, baseUrl }: SourceConfig) {
+    for (const [thread, { until }] of Object.entries(marks.snoozes)) {
+      if (movedSnoozes.has(thread) || !listOf(key).has(thread)) continue
+      movedSnoozes.add(thread)
+      try {
+        if (until > now()) {
+          await sendRowCommand(fetch, baseUrl, thread, {
+            type: "thread.snooze",
+            until,
+          })
+        }
+        saveMarks((base) => withoutSnooze(base, thread))
+      } catch {
+        // It stays on this device until the next start.
+      }
     }
-    saveMarks((base) => withSnooze(base, summary.id, null, now()))
   }
 
   /** Shows the kept list of a source until the source gives its own. */
@@ -968,7 +979,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         )
         for await (const frame of frames) {
           if (signal.aborted) return
-          if (frame.type === "thread") endSnooze(frame.summary, catchUp)
           // The replay before `live` paints once, at its end.
           const paint = stream.apply(frame)
           switch (frame.type) {
@@ -998,6 +1008,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
                 reason: null,
                 downSince: null,
               })
+              void moveSnoozes(config)
               break
           }
           if (refused) return
@@ -1265,17 +1276,22 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       await writeSourceSeen(thread)
     },
 
-    async snooze(thread, until) {
-      const found = find(thread)
-      if (found === null) return
-      const snooze = snoozeOf(found.list.summary, until)
-      saveMarks((base) => withSnooze(base, thread, snooze, now()))
-    },
+    snooze: (thread, until) =>
+      sendPlace(
+        thread,
+        { type: "thread.snooze", until },
+        ({ settled: _was, ...row }) => ({
+          ...row,
+          snooze: { until, at: now() },
+        }),
+      ),
 
-    async wake(thread) {
-      if (find(thread) === null) return
-      saveMarks((base) => withSnooze(base, thread, null, now()))
-    },
+    wake: (thread) =>
+      sendPlace(
+        thread,
+        { type: "thread.snooze", until: null },
+        ({ snooze: _was, ...row }) => ({ ...row, returnedAt: now() }),
+      ),
 
     setOpenCards(cards) {
       // A page that leaves a thread that still waits: its row keeps the
@@ -1354,7 +1370,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       sendPlace(
         thread,
         { type: "thread.settle", settled: true },
-        ({ settled: _was, returnedAt: _back, ...row }) => ({
+        ({ settled: _was, returnedAt: _back, snooze: _held, ...row }) => ({
           ...row,
           settled: { at: now(), seq: row.newsSeq ?? row.seq },
         }),

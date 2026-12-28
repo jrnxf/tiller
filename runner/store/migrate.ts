@@ -751,6 +751,14 @@ function settleOldThreads(orm: BunSQLiteDatabase, now: number) {
   }
 }
 
+// Version 27: the snooze of a thread (thread sections spec 4.1). To go back to
+// version 26: `ALTER TABLE threads DROP COLUMN snoozed_until;`, the same for
+// `snoozed_at`, and `PRAGMA user_version = 26;`.
+const VERSION_27 = `
+ALTER TABLE threads ADD COLUMN snoozed_until INTEGER;
+ALTER TABLE threads ADD COLUMN snoozed_at INTEGER;
+`
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -782,6 +790,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_24],
   [dropHubHolds],
   [VERSION_26, settleOldThreads],
+  [VERSION_27],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

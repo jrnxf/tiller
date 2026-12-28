@@ -422,6 +422,8 @@ export const threadSummarySchema = z.looseObject({
   settled: z
     .looseObject({ at: z.number(), seq: z.number().int().nonnegative() })
     .optional(),
+  /** The snooze of the thread: when it ends and when it was set, in ms. */
+  snooze: z.looseObject({ until: z.number(), at: z.number() }).optional(),
   /** When the owner took the thread back into the active list, in ms. */
   returnedAt: z.number().optional(),
   archived: z.boolean(),

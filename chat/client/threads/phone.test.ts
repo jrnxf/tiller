@@ -69,12 +69,12 @@ test("a failed run that the owner saw, with no pull request, has no card in Need
 })
 
 test("a snoozed thread with an approval shows in Working, not in Needs you", () => {
-  const waits = gapSummary({ state: "waiting", lastResult: null })
-  const marks: LocalMarks = {
-    seen: {},
-    snoozes: { [waits.id]: { until: NOW + HOUR, seq: waits.seq } },
-  }
-  expect(groupsOf([waits], { marks, cards: [approvalOf(waits.id)] })).toEqual({
+  const waits = gapSummary({
+    state: "waiting",
+    lastResult: null,
+    snooze: { until: NOW + HOUR, at: NOW },
+  })
+  expect(groupsOf([waits], { cards: [approvalOf(waits.id)] })).toEqual({
     needsYou: [],
     working: [waits.id],
     recent: [],

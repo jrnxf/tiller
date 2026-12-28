@@ -3,13 +3,13 @@
 // settled one. The rule lives in the
 // owner label (thread screens spec 5.8, `countsAsNeedsYou`); this file only
 // gathers its input from the summary, the open card and the local marks.
-import { isSettled } from "../../protocol"
+import { isSettled, isSnoozeHeld } from "../../protocol"
 import { countsAsNeedsYou, ownerOf, type OwnerInput } from "../owner-label"
-import { snoozeHolds, type LocalMarks } from "./marks"
 
 import type { OpenCard } from "../open-card"
 import type { ThreadRow } from "./gaps"
 import type { ListThread } from "./join"
+import type { LocalMarks } from "./marks"
 
 /** What the list knows of a thread past its summary. */
 export type ThreadContext = {
@@ -55,13 +55,13 @@ export function ownerInputOf(
   }
 }
 
-/** Whether a thread is snoozed now, from the local marks (spec 5.17). */
+/** Whether a thread is snoozed now, from its summary. */
 export function isSnoozed(
   thread: ListThread,
-  marks: LocalMarks,
+  _marks: LocalMarks,
   now: number,
 ): boolean {
-  return snoozeHolds(marks.snoozes[thread.summary.id], now)
+  return isSnoozeHeld(thread.summary, now)
 }
 
 /** The ids of the threads that need you, from the visible threads. */
