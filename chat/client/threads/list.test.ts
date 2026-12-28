@@ -495,6 +495,107 @@ test("a machine that is silent does not hold back the threads of another one", a
   ])
 })
 
+const ADDED = "http://added.test"
+
+/** The source of a machine that the owner added, whose runner is `runner`. */
+const addedSource = (runner: string): SourceConfig => ({
+  key: `runner:${runner}`,
+  kind: "runner",
+  baseUrl: ADDED,
+  runner,
+})
+
+/** A started list of this Mac, an added machine and, with `hub`, a hub. */
+function startWithAdded(
+  added: SourceConfig,
+  answers: { runner: Fetch; added: Fetch; hub?: Fetch },
+) {
+  const { hub } = answers
+  const list = createThreadList({
+    sources: [
+      { key: "runner", kind: "runner", baseUrl: RUNNER_BASE },
+      added,
+      ...(hub === undefined
+        ? []
+        : [{ key: "hub", kind: "hub", baseUrl: "http://hub.test" } as const]),
+    ],
+    storage: memoryStorage(),
+    fetch: (input, init) =>
+      input.startsWith(ADDED)
+        ? answers.added(input, init)
+        : hub !== undefined && input.startsWith("http://hub.test")
+          ? hub(input, init)
+          : answers.runner(input, init),
+    now: () => NOW,
+  })
+  const abort = new AbortController()
+  stops.push(() => abort.abort())
+  void list.start(abort.signal)
+  return list
+}
+
+// Bug: an added machine that gives the id of another runner in its info hides
+// each thread of that runner, or shows its own rows as threads of it.
+test("an added machine cannot speak for another runner", async () => {
+  const other = summary({ runner: HUB_RUNNER_ID, title: "On the other Mac" })
+  const answers = {
+    runner: fakeRunner([]).fetch,
+    hub: fakeRunner([other]).fetch,
+  }
+  const lie: Fetch = async (input, init) => {
+    const answer = await fakeRunner([]).fetch(input, init)
+    if (!input.endsWith("/v1/info")) return answer
+    return Response.json({ ...(await answer.json()), id: HUB_RUNNER_ID })
+  }
+  const list = startWithAdded(addedSource("added-id"), {
+    ...answers,
+    added: lie,
+  })
+  const shown = await until(
+    list,
+    ({ sources }) =>
+      sources[1]?.connection !== "connecting" &&
+      sources[2]?.connection === "open",
+  )
+  expect(shown.sources[1]).toMatchObject({ connection: "refused", info: null })
+  expect(shown.all.map((thread) => thread.summary.title)).toEqual([
+    "On the other Mac",
+  ])
+
+  // Its own id, and a row that names the other runner.
+  const row = summary({ runner: RUNNER_ID, title: "On the added machine" })
+  const own = startWithAdded(addedSource(RUNNER_ID), {
+    ...answers,
+    added: fakeRunner([row, { ...other, title: "Not of it" }]).fetch,
+  })
+  const open = await until(own, isLive)
+  expect(
+    open.all
+      .map((thread) => `${thread.summary.title} ${thread.source}`)
+      .toSorted(),
+  ).toEqual([
+    `On the added machine runner:${RUNNER_ID}`,
+    "On the other Mac hub",
+  ])
+})
+
+// Bug: a Mac with no thread shows a skeleton for as long as an added machine
+// takes to connect.
+test("an added machine that is silent does not hold back an empty list", async () => {
+  const list = startWithAdded(addedSource("added-id"), {
+    runner: fakeRunner([]).fetch,
+    added: () => new Promise(() => undefined),
+  })
+  const shown = await until(
+    list,
+    ({ sources }) => sources[0]?.connection === "open",
+  )
+  expect(shown.loaded).toBe(true)
+  const stop = list.followArchived()
+  stops.push(stop)
+  await until(list, ({ archivedLoaded }) => archivedLoaded)
+})
+
 // Bug: an ended thread stays in the sidebar (desktop shell issue 05).
 test("a thread that ends or is archived leaves the rows and the groups", async () => {
   const ending = summary({ title: "Ends", state: "running" })

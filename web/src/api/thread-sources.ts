@@ -121,7 +121,7 @@ export function threadSources(
     hub: boolean
     http2: boolean
     atDoor?: boolean
-    others?: readonly { key: string; origin: string }[]
+    others?: readonly { key: string; origin: string; runner: string }[]
   },
 ): SourceConfig[] {
   if (build.inShell) {
@@ -129,12 +129,15 @@ export function threadSources(
       APP_ORIGIN,
       build.hub ? `${APP_ORIGIN}${HUB_BRIDGE_PATH}` : undefined,
     )
-    const others = (build.others ?? []).map(({ key, origin: baseUrl }) => ({
-      key,
-      kind: "runner" as const,
-      baseUrl,
-      seenPath: true,
-    }))
+    const others = (build.others ?? []).map(
+      ({ key, origin: baseUrl, runner }) => ({
+        key,
+        kind: "runner" as const,
+        baseUrl,
+        runner,
+        seenPath: true,
+      }),
+    )
     return [...(own === undefined ? [] : [own]), ...others, ...hub]
   }
   const cap = build.http2 ? {} : { tailCap: HTTP1_SHARED_TAIL_CAP }
@@ -147,10 +150,11 @@ export function threadSources(
         seenPath: true,
         ...cap,
       },
-      ...(build.others ?? []).map(({ key, origin: baseUrl }) => ({
+      ...(build.others ?? []).map(({ key, origin: baseUrl, runner }) => ({
         key,
         kind: "runner" as const,
         baseUrl,
+        runner,
         seenPath: true,
         // The page cannot know how a machine of another origin answers.
         tailCap: HTTP1_SHARED_TAIL_CAP,
@@ -280,6 +284,8 @@ export function appThreadList(): ThreadList {
 function followOtherMachines(threads: ThreadList): void {
   /** What keeps the copy of each machine, and how it stops. */
   const kept = new Map<OtherMachine, () => void>()
+  /** The machines whose connection of the app is up. */
+  let up: ReadonlySet<string> = new Set()
   const follow = () => {
     const open = otherMachines.open()
     for (const [machine, stop] of kept) {
@@ -288,15 +294,27 @@ function followOtherMachines(threads: ThreadList): void {
       kept.delete(machine)
     }
     const added = open.filter((machine) => !kept.has(machine))
+    const before = up
+    up = new Set(
+      otherMachines.all().flatMap((m) => (m.link === "up" ? [m.key] : [])),
+    )
+    // A refusal is final for a source, and a new connection can end its cause,
+    // as after a Reinstall.
+    const back = threads
+      .snapshot()
+      .sources.filter(
+        ({ config: { key }, connection }) =>
+          connection === "refused" && up.has(key) && !before.has(key),
+      )
+      .map(({ config }) => config.key)
+    const again = new Set([...added.map(({ key }) => key), ...back])
     const sources = sourcesNow()
     if (
       sources.length !== threads.snapshot().sources.length ||
-      added.length > 0
+      again.size > 0
     ) {
       // A new pairing of the same runner starts its source again.
-      threads.setSources(
-        sources.filter(({ key }) => !added.some((one) => one.key === key)),
-      )
+      threads.setSources(sources.filter(({ key }) => !again.has(key)))
       threads.setSources(sources)
     }
     for (const machine of added) {

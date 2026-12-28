@@ -221,6 +221,7 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await place.click()
   await page.getByRole("menuitemradio", { name: "build-box" }).click()
   await expect(place).toHaveText("build-box")
+  await expect(page.locator('[data-slot="new-thread-no-folder"]')).toBeVisible()
   // No thread ran there yet, so the machine names no folder.
   await page.getByRole("combobox", { name: "Change the repository" }).click()
   await page.getByRole("option", { name: "No project" }).click()
@@ -255,11 +256,23 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await expect(page.getByText("Now the folders").first()).toBeVisible()
   expect(macWrites()).toEqual([])
 
-  // The machine goes away. This Mac still opens and takes a message.
+  // The machine goes away. Its thread keeps the draft, and nothing moves.
+  const composer = page.locator('[data-slot="thread-composer"]')
+  const message = page.getByRole("textbox", { name: "Message" })
+  await message.fill("For later")
+  const box = await composer.boundingBox()
   fake.turnOff()
+  await expect(composer.getByText("build-box does not answer.")).toBeVisible({
+    timeout: 20_000,
+  })
   await expect(
-    page.getByText("build-box does not answer.").first(),
-  ).toBeVisible({ timeout: 20_000 })
+    composer.getByRole("button", { name: "Send", exact: true }),
+  ).toHaveAttribute("aria-disabled", "true")
+  await message.press("Enter")
+  await expect(message).toHaveText("For later")
+  expect(await composer.boundingBox()).toEqual(box)
+
+  // This Mac still opens and takes a message.
   await page
     .getByRole("link", { name: /Fix the login form/ })
     .first()

@@ -122,12 +122,14 @@ export function createAutomationMachines({
 
   /** The machine of a runner. Its id is not known until it answered once. */
   const ofRunner = async (runner: string): Promise<string> => {
-    const found = all().find(({ info }) => info?.id === runner)
+    const found = all().find(
+      ({ config, info }) => (config.runner ?? info?.id) === runner,
+    )
     if (found !== undefined) return found.config.key
     const limit = AbortSignal.timeout(READ_LIMIT_MS)
     return firstOf(
       all()
-        .filter(({ info }) => info === null)
+        .filter(({ config, info }) => info === null && !config.runner)
         .map(async ({ config }) => {
           const { id } = await readInfo(fetch, config.baseUrl, limit)
           if (id !== runner) throw notConnected()
@@ -226,7 +228,7 @@ export function useAutomationMachines(): readonly AutomationMachine[] {
     JSON.stringify(
       runnersOf(sources).map(({ config, info, connection }, index) => ({
         key: config.key,
-        runner: info?.id ?? null,
+        runner: config.runner ?? info?.id ?? null,
         name: info?.name ?? null,
         own: index === 0,
         open: connection === "open",
