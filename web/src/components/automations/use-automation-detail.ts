@@ -24,6 +24,7 @@ import {
 } from "@/api/automations"
 import { ApiRequestError } from "@/api/client"
 import { keys } from "@/api/keys"
+import { HOME } from "@/api/other-machines"
 import { refresh } from "@/api/refresh"
 import { useThreadListValue } from "@/app/thread-list"
 
@@ -51,6 +52,8 @@ export type AutomationDetail = {
   automation: Automation
   /** Its machine did not answer the last read. */
   away: boolean
+  /** The key of its machine, for the changes that wait there. */
+  machine: string
   /** A change waits on this device while the machine is away. */
   keeps: boolean
   /** When the view was last in step with the machine. */
@@ -135,6 +138,7 @@ export function useAutomationDetail(id: string): AutomationDetailState {
       keeps,
       inStepAt: key === null ? dataUpdatedAt : inStepAt(key, dataUpdatedAt),
       runner: name,
+      machine: key ?? HOME,
       threadTitle,
       settings: settings ?? (noSettings ? null : undefined),
       ...acts,

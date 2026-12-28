@@ -1,13 +1,13 @@
-// Keeps the saved copy of the automations in step with the machine of the
+// Keeps the saved copy of the automations in step with each machine of the
 // page while the page is open (no server spec 5.8), also when the owner never
 // opens the Automations page.
-import { automationMachines } from "./automation-machines"
 import { automationSettingsQuery, automationsQuery } from "./automations"
-import { doorRunner } from "./outbox"
+import { runnerAt } from "./outbox"
 import { saveAutomations, savedAutomations } from "./saved-automations"
-import { savedThreads } from "./saved-threads"
+import { savedThreadsAt } from "./saved-threads"
 import { appThreadList } from "./thread-sources"
 
+import type { SavedThreads } from "@jrnxf/tiller/chat/client"
 import type { QueryClient } from "@tanstack/react-query"
 
 /** A copy with no change is marked as in step this often. */
@@ -16,26 +16,38 @@ const TOUCH_MS = 60_000
 const AGAIN_MS = 2000
 
 const openedAt = Date.now()
-/** Counts the signs of a change, so a read knows of one that came later. */
-let changes = 0
-/** The copy holds what the machine has. */
-let inStep = false
+
+/** One machine. */
+type Kept = {
+  key: string
+  /** The copy that this page writes. A machine paired again has another. */
+  store: SavedThreads
+  /** Counts the signs of a change, so a read knows of one that came later. */
+  changes: number
+  /** The copy holds what the machine has. */
+  inStep: boolean
+}
+
+const machines = new Map<string, Kept>()
 let timer: ReturnType<typeof setInterval> | null = null
 
+/** The owner did not remove the machine since. */
+const isHere = ({ key, store }: Kept) => savedThreadsAt(key) === store
+
 /**
- * When the machine last gave a sign of life, or null while it is away. A page
+ * When a machine last gave a sign of life, or null while it is away. A page
  * that slept, or a machine that lost its power, can look open for a while,
  * and the time of now would then be too new.
  */
-function heardAt(): number | null {
-  const [own] = appThreadList().snapshot().sources
-  return own?.connection === "open"
-    ? appThreadList().heardAt(own.config.key)
-    : null
+function heardAt(key: string): number | null {
+  const source = appThreadList()
+    .snapshot()
+    .sources.find(({ config }) => config.key === key)
+  return source?.connection === "open" ? appThreadList().heardAt(key) : null
 }
 
 /**
- * The machine told of a change, or it answers again. `holds`: the reads of
+ * A machine told of a change, or it answers again. `holds`: the reads of
  * this page have the change already.
  */
 export function keepAutomations(
@@ -43,15 +55,20 @@ export function keepAutomations(
   key: string,
   holds: boolean,
 ): void {
-  if (savedThreads === null || key !== automationMachines.keys()[0]) return
-  changes += 1
-  inStep = false
-  timer ??= startTouch(client, key)
-  void keep(client, key, holds)
+  const store = savedThreadsAt(key)
+  if (store === null) return
+  const held = machines.get(key)
+  const one =
+    held?.store === store ? held : { key, store, changes: 0, inStep: false }
+  machines.set(key, one)
+  one.changes += 1
+  one.inStep = false
+  timer ??= startTouch(client)
+  void keep(client, one, holds)
 }
 
-async function keep(client: QueryClient, key: string, holds: boolean) {
-  const change = changes
+async function keep(client: QueryClient, one: Kept, holds: boolean) {
+  const { key, changes } = one
   // From before the reads, so the time is never too new.
   const at = Date.now()
   // A read of an earlier page came from the device, and does not count.
@@ -61,14 +78,14 @@ async function keep(client: QueryClient, key: string, holds: boolean) {
       client.fetchQuery({ ...automationsQuery(key), staleTime }),
       client.fetchQuery({ ...automationSettingsQuery(key), staleTime }),
     ])
-    const runner = doorRunner()
-    if (change !== changes || runner === null) return
-    if (await saveAutomations(runner, { automations, settings, at })) {
-      inStep = change === changes
+    const runner = runnerAt(key)
+    if (changes !== one.changes || runner === null || !isHere(one)) return
+    if (await saveAutomations(key, runner, { automations, settings, at })) {
+      one.inStep = changes === one.changes
     } else {
       setTimeout(() => {
-        if (change === changes && heardAt() !== null)
-          void keep(client, key, holds)
+        if (changes === one.changes && isHere(one) && heardAt(key) !== null)
+          void keep(client, one, holds)
       }, AGAIN_MS)
     }
   } catch {
@@ -76,21 +93,26 @@ async function keep(client: QueryClient, key: string, holds: boolean) {
   }
 }
 
-function touch() {
-  const kept = savedAutomations()
-  const runner = doorRunner()
-  const at = heardAt()
+function touch({ key, inStep }: Kept) {
+  const kept = savedAutomations(key)
+  const runner = runnerAt(key)
+  const at = heardAt(key)
   if (!inStep || at === null || kept === null || runner === null) return
-  void saveAutomations(runner, { ...kept, at })
+  void saveAutomations(key, runner, { ...kept, at })
 }
 
-function startTouch(client: QueryClient, key: string) {
+const here = () => [...machines.values()].filter(isHere)
+
+function startTouch(client: QueryClient) {
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") touch()
+    if (document.visibilityState === "hidden")
+      for (const one of here()) touch(one)
   })
   return setInterval(() => {
-    if (heardAt() === null) return
-    if (inStep) touch()
-    else void keep(client, key, false)
+    for (const one of here()) {
+      if (heardAt(one.key) === null) continue
+      if (one.inStep) touch(one)
+      else void keep(client, one, false)
+    }
   }, TOUCH_MS)
 }

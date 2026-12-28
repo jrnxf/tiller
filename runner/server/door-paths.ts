@@ -1,8 +1,8 @@
 // What a paired device may reach through the door of the runner (no server
 // spec 5.3). The door answers 404 to each path that no line of `DOOR_PATHS`
 // names, so a new path of the socket stays closed until a task adds its line
-// here. The terminals, the pairings, the removal of a device, the settings of
-// the runner, the door itself, the home, the push key and the repository list
+// here. The terminals, the pairings, the removal of another device, the settings
+// of the runner, the door itself, the home, the push key and the repository list
 // have no line on purpose.
 import { DOOR_CHECK_PATH } from "./door-check"
 
@@ -15,7 +15,7 @@ export type DoorPath = {
    * first line that fits serves, so a fixed part stands before an `:id`.
    */
   path: string
-  /** Answers with no credential. Only a redeem and the check have it. */
+  /** Answers with no credential: what a device needs before it has one. */
   public?: true
   /**
    * How the door serves the path:
@@ -25,16 +25,19 @@ export type DoorPath = {
    * - command: as absent, for a command of `DOOR_COMMANDS`.
    * - automation-settings: as absent, for a patch that names no `modes`.
    * - upload: the handler reads the raw bytes, under the upload bounds.
-   * - redeem, check, device, machines, push: the door answers itself.
+   * - versions, redeem, check, device, leave, machines, push: the door answers
+   *   itself.
    */
   serve?:
     | "stream"
     | "command"
     | "automation-settings"
     | "upload"
+    | "versions"
     | "redeem"
     | "check"
     | "device"
+    | "leave"
     | "machines"
     | "push"
   /** The most bytes of a JSON body. With none, the path takes no body. */
@@ -57,6 +60,8 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   { method: "GET", path: "/v1/threads/:id/events", serve: "stream" },
   { method: "GET", path: "/v1/threads/:id/history" },
   { method: "GET", path: "/v1/threads/:id/files" },
+  // The path of the folder and the count of its files, and none of them.
+  { method: "GET", path: "/v1/threads/:id/home" },
   { method: "PUT", path: "/v1/threads/:id/seen", maxBody: KIB },
   {
     method: "POST",
@@ -73,6 +78,14 @@ export const DOOR_PATHS: readonly DoorPath[] = [
     public: true,
     maxBody: 4 * KIB,
   },
+  // The versions of the protocol, and no word of the machine: the page of the
+  // home names the side to update before it spends the code.
+  {
+    method: "GET",
+    path: "/v1/pair/versions",
+    serve: "versions",
+    public: true,
+  },
   // The proof of a check of the public origin, only while that check runs.
   {
     method: "GET",
@@ -81,6 +94,8 @@ export const DOOR_PATHS: readonly DoorPath[] = [
     public: true,
   },
   { method: "GET", path: "/v1/devices", serve: "device" },
+  // The device that asks signs itself out. No device can remove another one.
+  { method: "DELETE", path: "/v1/devices/current", serve: "leave" },
   // The origins that the page may read. Only the socket changes them.
   { method: "GET", path: "/v1/door/machines", serve: "machines" },
   // The push of the device that asks, and of no other.

@@ -6,7 +6,8 @@
 //   joins it through the main process (`app://app/hub`);
 // - in a dev build in the browser, the hub of the service that the Vite
 //   proxy reaches, plus the fake source in the page as the runner;
-// - in a page from the door of a runner, that runner, at the page origin;
+// - in a page from the door of a runner, that runner, at the page origin, and
+//   each other machine that the owner added, at its own (`./other-machines`);
 // - else the hub of the service, at the page origin.
 // Each list of the app (the thin sidebar, the alerts, the Dock badge) reads
 // `appThreadList()`, so the window follows each source once.
@@ -31,11 +32,13 @@ import {
 import { atDoor, shell } from "../lib/shell"
 import { requireSignin } from "./client"
 import { doorFetch } from "./door-fetch"
+import { HOME, otherMachines, saysSignedOut } from "./other-machines"
 import { makeProtocolClient } from "./protocol-client"
-import { savedList, savedThreads } from "./saved-threads"
+import { savedListAt, savedThreads } from "./saved-threads"
 import { tabFetch } from "./tab-streams"
 
 import type { FakeSource } from "./fake-source"
+import type { OtherMachine } from "./other-machines"
 
 /** The base URL of the fake source. Its `fetch` answers in the page. */
 export const FAKE_BASE = "http://source.invalid"
@@ -83,11 +86,12 @@ export function sendTo(
 }
 
 /**
- * An answer of the door. A 401 means that this device holds no session, or
- * that the owner removed it: the page then shows the pairing screen.
+ * An answer of the door. `signin_required` means that this device holds no
+ * session, or that the owner removed it: the page then shows the pairing
+ * screen, and the device keeps nothing. A plain 401 is not from the door.
  */
-function fromDoor(response: Response): Response {
-  if (response.status === 401) requireSignin()
+async function fromDoor(response: Response): Promise<Response> {
+  if (await saysSignedOut(response)) requireSignin()
   return response
 }
 
@@ -115,6 +119,7 @@ export function threadSources(
     hub: boolean
     http2: boolean
     atDoor?: boolean
+    others?: readonly { key: string; origin: string }[]
   },
 ): SourceConfig[] {
   if (build.inShell) {
@@ -127,12 +132,20 @@ export function threadSources(
   if (build.atDoor === true) {
     return [
       {
-        key: "runner",
+        key: HOME,
         kind: "runner",
         baseUrl: origin,
         seenPath: true,
         ...cap,
       },
+      ...(build.others ?? []).map(({ key, origin: baseUrl }) => ({
+        key,
+        kind: "runner" as const,
+        baseUrl,
+        seenPath: true,
+        // The page cannot know how a machine of another origin answers.
+        tailCap: HTTP1_SHARED_TAIL_CAP,
+      })),
     ]
   }
   const hub = browserSources(origin, cap)
@@ -142,12 +155,21 @@ export function threadSources(
 
 /**
  * The `Fetch` of the app (./tab-streams), and in a dev build the fake source
- * under its base URL.
+ * under its base URL. At a door, the URL of another machine goes through the
+ * `fetch` of that machine. An origin of no machine gets nothing.
  */
 export const windowFetch: Fetch = async (input, init) => {
   if (import.meta.env.DEV && input.startsWith(`${FAKE_BASE}/`)) {
     const source = await fakeSource()
     return source.fetch(new Request(input, init))
+  }
+  if (
+    atDoor &&
+    new URL(input, window.location.origin).origin !== window.location.origin
+  ) {
+    const machine = otherMachines.of(input)
+    if (machine === null) throw new TypeError("This machine is not added.")
+    return machine.fetch(input, init)
   }
   const response = await tabFetch(input, init)
   return atDoor ? fromDoor(response) : response
@@ -202,17 +224,21 @@ function pageOverHttp2(): boolean {
  */
 export function appThreadList(): ThreadList {
   if (list !== null) return list
-  const threads = createThreadList({
-    sources: threadSources(window.location.origin, {
+  const http2 = pageOverHttp2()
+  const sources = () =>
+    threadSources(window.location.origin, {
       dev: import.meta.env.DEV,
       inShell: shell !== undefined,
       hub: false,
-      http2: pageOverHttp2(),
+      http2,
       atDoor,
-    }),
+      others: otherMachines.open(),
+    })
+  const threads = createThreadList({
+    sources: sources(),
     storage: windowStorage,
     fetch: windowFetch,
-    seed: savedList,
+    seed: ({ key }) => savedListAt(key),
   })
   list = threads
   if (savedThreads !== null) {
@@ -220,15 +246,60 @@ export function appThreadList(): ThreadList {
     keepSavedThreads({
       saved: savedThreads,
       threads,
-      source: "runner",
+      source: HOME,
       stream: (thread) => client.thread(thread),
     })
+    followOtherMachines(threads, sources)
   }
   void threads.start(new AbortController().signal)
   // The window does not wait for the hub: `getHub` asks the runner too, and
   // a runner that starts can answer late.
   void syncHubSource()
   return threads
+}
+
+/** Keeps the sources and the saved copies in step with the added machines. */
+function followOtherMachines(
+  threads: ThreadList,
+  sources: () => SourceConfig[],
+): void {
+  /** What keeps the copy of each machine, and how it stops. */
+  const kept = new Map<OtherMachine, () => void>()
+  const follow = () => {
+    const open = otherMachines.open()
+    for (const [machine, stop] of kept) {
+      if (open.includes(machine)) continue
+      stop()
+      kept.delete(machine)
+    }
+    const added = open.filter((machine) => !kept.has(machine))
+    if (
+      kept.size !== threads.snapshot().sources.length - 1 ||
+      added.length > 0
+    ) {
+      // A new pairing of the same runner starts its source again.
+      threads.setSources(
+        sources().filter(({ key }) => !added.some((one) => one.key === key)),
+      )
+      threads.setSources(sources())
+    }
+    for (const machine of added) {
+      const client = makeProtocolClient(sendTo(machine.origin, machine.fetch), {
+        keepalive: true,
+      })
+      kept.set(
+        machine,
+        keepSavedThreads({
+          saved: machine.saved,
+          threads,
+          source: machine.key,
+          stream: (thread) => client.thread(thread),
+        }),
+      )
+    }
+  }
+  follow()
+  otherMachines.subscribe(follow)
 }
 
 /**

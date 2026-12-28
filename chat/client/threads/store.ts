@@ -83,15 +83,16 @@ export type ThreadListSnapshot = {
    */
   archived: readonly ListThread[]
   /**
-   * Each protocol source gave its archived list once, or failed once, since
-   * the Archived view opened.
+   * A protocol source gave archived threads since the Archived view opened,
+   * or each one gave its list. A source that does not answer counts too, when
+   * another one gave its list.
    */
   archivedLoaded: boolean
   /**
-   * Each source settled: it gave its whole list once, or it failed once
-   * (it retries, or it refused the app). The rows leave their skeleton,
-   * and a source that is down shows its banner. `sources` has the state of
-   * each one.
+   * The rows leave their skeleton: a source gave rows, or each source
+   * settled (it gave its whole list once, it retries, or it refused the
+   * app). A source that is silent never holds back the rows of another one.
+   * `sources` has the state of each one.
    */
   loaded: boolean
   /** The time of the snapshot, in ms. */
@@ -109,6 +110,15 @@ export type ThreadListOptions = {
    */
   seed?: (config: SourceConfig) => Promise<ListSeed | null>
 }
+
+/**
+ * A new try will not change this refusal. A proxy before a runner can answer a
+ * plain 401 while the runner is off, so that one is no refusal of the runner.
+ */
+const isFinal = ({ kind }: SourceConfig, error: SourceError): boolean =>
+  error.isVersion ||
+  (isGoneStatus(error.status) &&
+    (kind === "hub" || error.status !== 401 || error.isSigninRequired))
 
 /** The info and the rows of a source that the device kept. */
 export type ListSeed = { info: SourceInfo; rows: readonly ThreadRow[] }
@@ -231,6 +241,19 @@ const MAX_RETRY_MS = 15_000
  * list must come back soon after the runner does (spec 5.5).
  */
 const MAX_RUNNER_RETRY_MS = 2000
+
+/**
+ * The most time of a read of the info. A machine that lost its power takes a
+ * request and never answers, and its rows must not stay a skeleton for that.
+ */
+const INFO_MS = 10_000
+/** The same for the list, which can be long. */
+const LIST_MS = 30_000
+/** A source that does not answer a search in this time gives no hits. */
+const SEARCH_MS = 5000
+
+const within = (ms: number, signal: AbortSignal) =>
+  AbortSignal.any([signal, AbortSignal.timeout(ms)])
 
 /**
  * A source gave its list once, or failed once: it holds no skeleton. A
@@ -386,10 +409,17 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       marks,
       openCards,
       archived,
-      archivedLoaded: configs.every((config) =>
-        archivedSettled.has(config.key),
-      ),
-      loaded: sources.every(isSettled),
+      archivedLoaded:
+        archived.length > 0 ||
+        (archivedSettled.size > 0 &&
+          sources.every(
+            (state) =>
+              archivedSettled.has(state.config.key) ||
+              state.connection === "retrying" ||
+              state.connection === "refused",
+          )) ||
+        configs.length === 0,
+      loaded: threads.length > 0 || sources.every(isSettled),
       now: at,
     }
   }
@@ -822,7 +852,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     while (!signal.aborted) {
       try {
         if (stream.cursor === null) {
-          const info = await readInfo(fetch, base, signal)
+          const info = await readInfo(fetch, base, within(INFO_MS, signal))
           // A source that left the list writes nothing more.
           if (signal.aborted) return
           const answer = { answered: true, reason: null, downSince: null }
@@ -839,7 +869,12 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
             return
           }
           setState(key, { ...answer, info, update: null })
-          const page = await readThreads(fetch, base, "exclude", signal)
+          const page = await readThreads(
+            fetch,
+            base,
+            "exclude",
+            within(LIST_MS, signal),
+          )
           if (signal.aborted) return
           lists.set(key, pageRows(page, "exclude"))
           setState(key, { loaded: true, saved: false })
@@ -902,10 +937,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         down(null)
       } catch (error) {
         if (signal.aborted) return
-        if (
-          error instanceof SourceError &&
-          (error.isVersion || isGoneStatus(error.status))
-        ) {
+        if (error instanceof SourceError && isFinal(config, error)) {
           setState(key, {
             connection: "refused",
             problem: error.message,
@@ -944,7 +976,12 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       let catchUp = true
       try {
         if (stream.cursor === null) {
-          const page = await readThreads(fetch, base, "only", signal)
+          const page = await readThreads(
+            fetch,
+            base,
+            "only",
+            within(LIST_MS, signal),
+          )
           if (signal.aborted) return
           archivedLists.set(key, pageRows(page, "only"))
           archivedSettled.add(key)
@@ -967,10 +1004,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         if (catchUp) changed()
         // It stays unsettled: the view shows the line of the runner, not
         // "No archived threads.". The follow of the list shows a refusal.
-        if (
-          error instanceof SourceError &&
-          (error.isVersion || isGoneStatus(error.status))
-        ) {
+        if (error instanceof SourceError && isFinal(config, error)) {
           return
         }
       }
@@ -1027,6 +1061,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     archivedFollows.delete(key)
     states.delete(key)
     lists.delete(key)
+    heard.delete(key)
     archivedLists.delete(key)
     archivedSettled.delete(key)
   }
@@ -1106,7 +1141,12 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     async searchLog(q, signal) {
       const answers = await Promise.all(
         configs.map(async (config) => {
-          const answer = await searchLog(fetch, config.baseUrl, q, signal)
+          const answer = await searchLog(
+            fetch,
+            config.baseUrl,
+            q,
+            within(SEARCH_MS, signal),
+          )
             // A source that is down gives no hits, and the others still show.
             .catch(() => ({ hits: [], more: false }))
           return answer === null ? null : { source: config.key, answer }

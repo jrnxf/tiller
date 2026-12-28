@@ -26,6 +26,7 @@ import {
   NO_MACHINE,
 } from "@/api/automations"
 import { ApiRequestError } from "@/api/client"
+import { machineFactsQuery } from "@/api/new-thread-facts"
 import { appSettings } from "@/api/new-thread-ports"
 import {
   hasProtocolSource,
@@ -44,8 +45,12 @@ import { PageHeader } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { useLate } from "@/hooks/use-late"
 import { useIsPhone } from "@/hooks/use-media-query"
+import { atDoor } from "@/lib/shell"
 
-import type { AutomationSettings } from "@jrnxf/tiller/chat/protocol"
+import type {
+  AutomationSettings,
+  NewThreadFacts,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationFormStart } from "@/api/automation-form-start"
 
@@ -105,6 +110,13 @@ export function AutomationFormScreen({
     ...protocolRepositoriesQuery,
     enabled: here,
     retry: 1,
+  })
+  // What each other machine has. Its threads tell it while it does not answer.
+  const facts = useQueries({
+    queries: machines.map(({ key, own, open }) => ({
+      ...machineFactsQuery(key),
+      enabled: atDoor && !own && open,
+    })),
   })
   const threads = useThreadListSnapshot()
   const missing = useFailure(live)
@@ -198,6 +210,7 @@ export function AutomationFormScreen({
       live={live.data ?? null}
       machines={machines}
       settings={settings.map(({ data }) => data)}
+      facts={facts.map(({ data }) => data ?? null)}
       ownRunner={ownRunner ?? null}
       picked={shown.picked}
       providers={providers.data ?? null}
@@ -212,6 +225,7 @@ function Loaded({
   live,
   machines,
   settings,
+  facts,
   ownRunner,
   picked,
   providers,
@@ -223,6 +237,8 @@ function Loaded({
   machines: readonly AutomationMachine[]
   /** The settings of each machine, in the same order. One is there. */
   settings: readonly (AutomationSettings | undefined)[]
+  /** What each other machine has, in the same order, once it said it. */
+  facts: readonly (NewThreadFacts | null)[]
   ownRunner: string | null
   picked: Picked
   providers: Parameters<typeof providerOptions>[1]
@@ -282,11 +298,15 @@ function Loaded({
   }
   const base = live === null ? defaults : baseOfLive(live, defaults)
   const thread = all.find(({ summary }) => summary.id === live?.thread)
+  /** What a machine says of itself, or null for one that said nothing. */
+  const saidOf = (runner: string | null) =>
+    runner === null
+      ? null
+      : runner === ownRunner
+        ? { providers, repositories }
+        : (facts[machines.findIndex((one) => one.runner === runner)] ?? null)
   const providersOf = (runner: string | null) =>
-    providerOptions(
-      threadsOf(runner),
-      runner !== null && runner === ownRunner ? providers : null,
-    )
+    providerOptions(threadsOf(runner), saidOf(runner)?.providers ?? null)
   return (
     <AutomationForm
       key={`${round}:${handed}`}
@@ -321,12 +341,9 @@ function Loaded({
                 : `the thread “${titleOf(thread.summary)}”`,
         },
         placesOf: (runner) =>
-          placeOptions(
-            threadsOf(runner),
-            runner !== null && runner === ownRunner ? repositories : null,
-          ),
+          placeOptions(threadsOf(runner), saidOf(runner)?.repositories ?? null),
         providersOf,
-        knowsProviders: (runner) => runner === ownRunner && providers !== null,
+        knowsProviders: (runner) => Boolean(saidOf(runner)?.providers),
       }}
     />
   )

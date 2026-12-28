@@ -13,7 +13,8 @@ import * as React from "react"
 import { newThreadDraft } from "./new-thread-draft"
 import { PendingMessage } from "./thread-composer"
 import {
-  outbox,
+  outboxAt,
+  useAllWaiting,
   useOutbox,
   waitingThreads,
   type WaitingThread,
@@ -46,7 +47,7 @@ export function WaitingThreads({
   selected?: string | undefined
   onNavigate?: (() => void) | undefined
 }) {
-  const waiting = waitingThreads(useOutbox())
+  const waiting = waitingThreads(useAllWaiting())
   if (waiting.length === 0) return null
   return (
     <section
@@ -96,12 +97,20 @@ export function WaitingThreads({
 }
 
 /** The page of a new thread that waits. It ends when the machine makes it. */
-export function WaitingThreadPage({ threadId }: { threadId: string }) {
-  const { rows, ended } = useOutbox()
-  const one = waitingThreads({ rows, ended }).find(
-    ({ command }) => command.thread === threadId,
+export function WaitingThreadPage({
+  threadId,
+  machine: key,
+}: {
+  threadId: string
+  /** The key of the machine that it waits for. */
+  machine: string
+}) {
+  const { ended } = useOutbox(key)
+  const one = waitingThreads(useAllWaiting()).find(
+    ({ machine, command }) => machine === key && command.thread === threadId,
   )
-  const machine = useOwnMachine().inline
+  const outbox = outboxAt(key)
+  const machine = useOwnMachine(key).inline
   const phone = useIsPhone()
   const navigate = useNavigate()
   const router = useRouter()

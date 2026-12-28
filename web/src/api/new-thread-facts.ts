@@ -4,7 +4,12 @@
 // picked one (thread protocol 5.28). A Mac that is off, or that is too old to
 // answer, gets the folders and the models of the threads that it ran, as on the
 // form of an automation.
-import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
+import {
+  queryOptions,
+  useQuery,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query"
 import * as React from "react"
 
 import { atDoor } from "../lib/shell"
@@ -17,17 +22,25 @@ import {
   type RunnerOption,
 } from "./automation-options"
 import { hubRunnersQuery, RUNNERS_POLL_MS } from "./hub-runners"
+import { planLimitsAt } from "./limits"
+import { HOME, otherMachines, useOtherMachines } from "./other-machines"
 import { ownMachine } from "./own-machine"
 import {
   hubClient,
   hubThreadsQuery,
+  otherClient,
   protocolInfoQuery,
   protocolProvidersQuery,
   protocolRepositoriesQuery,
   protocolThreadsQuery,
 } from "./protocol-source"
-import { useThreadList, useThreadListValue } from "@/app/thread-list"
+import {
+  useThreadList,
+  useThreadListSnapshot,
+  useThreadListValue,
+} from "@/app/thread-list"
 
+import type { ThreadListSnapshot } from "@jrnxf/tiller/chat/client"
 import type {
   HubRunner,
   ProviderInfo,
@@ -127,7 +140,9 @@ export function useRunnerFacts(
   const repositories = useQuery({
     ...protocolRepositoriesQuery,
     queryFn: () => client.repositories(),
-    refetchOnMount: "always",
+    // The loader of a phone read it just now.
+    refetchOnMount: ({ state }) =>
+      Date.now() - state.dataUpdatedAt < JUST_READ_MS ? false : "always",
   })
   // The Usage page shares the providers query, so its cache can hold an old
   // error. Only an error from this visit counts.
@@ -151,7 +166,13 @@ export function useRunnerFacts(
   const summaries = React.useMemo(
     () =>
       gone
-        ? atHome(list.snapshot().all.map(({ summary }) => summary))
+        ? atHome(
+            list
+              .snapshot()
+              .all.flatMap(({ source, summary }) =>
+                source === HOME ? [summary] : [],
+              ),
+          )
         : (threads.data ?? NO_SUMMARIES),
     [gone, list, threads.data],
   )
@@ -189,6 +210,208 @@ export function useRunnerFacts(
     problem: failed && missing ? RUNNER_DOWN : null,
     readAgain: (queries) => {
       void queries.invalidateQueries(protocolRepositoriesQuery)
+    },
+  }
+}
+
+/** What another machine of this device says of a new thread. */
+export const machineFactsQuery = (key: string) =>
+  queryOptions({
+    queryKey: ["machine", key, "new-thread"],
+    queryFn: async ({ signal }) => {
+      askedAt.set(key, Date.now())
+      return (await otherClient(key)?.newThreadFacts(null, signal)) ?? null
+    },
+    staleTime: 5000,
+    retry: false,
+  })
+
+/** A read of the loader counts for the page that it opens. */
+const JUST_READ_MS = 2000
+/** The phone page shows after this time, with the parts that it has. */
+const PHONE_WAIT_MS = 1000
+
+/**
+ * Reads what gives the phone page its shape: the folders, the providers and
+ * the plan limit under the box. The chips and the box move when one of them
+ * comes later. Only the first visit waits, and only a short time.
+ */
+export async function readPhoneShape(
+  queries: QueryClient,
+  isAway: (key: string) => boolean,
+): Promise<void> {
+  const read = (query: { queryKey: QueryKey }) =>
+    queries.getQueryData(query.queryKey) === undefined
+      ? queries.prefetchQuery(query)
+      : null
+  const reads = [
+    ...(isAway(HOME)
+      ? []
+      : [
+          read(protocolRepositoriesQuery),
+          read(protocolProvidersQuery),
+          read(planLimitsAt(HOME)),
+        ]),
+    ...otherMachines
+      .open()
+      .flatMap(({ key }) =>
+        isAway(key)
+          ? []
+          : [read(machineFactsQuery(key)), read(planLimitsAt(key))],
+      ),
+  ]
+  await Promise.race([
+    Promise.all(reads),
+    new Promise((resolve) => setTimeout(resolve, PHONE_WAIT_MS)),
+  ])
+}
+
+/** The machine of a new thread, and what the page knows of it. */
+export type DoorFacts = {
+  /** The key of its source. */
+  machine: string
+  client: ProtocolClient
+  facts: RunnerFacts
+}
+
+/**
+ * The machine of the newest thread, also while it is off: the message then
+ * waits. A thread on another machine than the owner expects is worse.
+ */
+function openingMachine({ all }: Pick<ThreadListSnapshot, "all">): string {
+  const [newest] = all.toSorted(
+    (a, b) => (b.summary.lastAt ?? 0) - (a.summary.lastAt ?? 0),
+  )
+  return newest !== undefined && otherMachines.at(newest.source) !== null
+    ? newest.source
+    : HOME
+}
+
+/** When the read of each machine that runs now began. */
+const askedAt = new Map<string, number>()
+
+/** True while `waiting`, from `MAC_WAIT_MS` after the machine got the question. */
+function useQuiet(key: string, waiting: boolean): boolean {
+  const [quiet, setQuiet] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    if (!waiting) return
+    // The loader of the page asked first, and waited too.
+    const asked = askedAt.get(key) ?? Date.now()
+    const timer = setTimeout(
+      () => setQuiet(key),
+      Math.max(0, asked + MAC_WAIT_MS - Date.now()),
+    )
+    return () => clearTimeout(timer)
+  }, [key, waiting])
+  return waiting && quiet === key
+}
+
+/**
+ * The facts of the machines of a page from a door: the home, and each other
+ * machine that the owner added. `opensOn`: the runner that the page opens on.
+ */
+export function useDoorFacts({
+  client,
+  down,
+  isAway,
+  opensOn,
+}: {
+  /** The client of the home. */
+  client: ProtocolClient
+  down: boolean
+  isAway: (key: string) => boolean
+  opensOn: string | undefined
+}): DoorFacts {
+  const home = useRunnerFacts(client, down, isAway(HOME))
+  const { all, sources } = useThreadListSnapshot()
+  const added = useOtherMachines()
+  const others = React.useMemo(
+    () => added.filter(({ signedOut, replaced }) => !signedOut && !replaced),
+    [added],
+  )
+  // A newer thread, or a machine that wakes, moves no draft to another one.
+  const [picked, setPicked] = React.useState(
+    () =>
+      others.find(({ runner }) => runner === opensOn)?.key ??
+      (opensOn === undefined ? openingMachine({ all }) : HOME),
+  )
+  // The owner can remove the machine while the page shows.
+  const other = others.find(({ key }) => key === picked)
+  const otherClientNow = other === undefined ? null : otherClient(other.key)
+  const away = other !== undefined && isAway(other.key)
+  const said = useQuery({
+    ...machineFactsQuery(picked),
+    enabled: otherClientNow !== null && !away,
+    // The owner trusts a folder at the machine while this page shows.
+    refetchInterval: (query) =>
+      whileChecking(query.state.data?.providers) || RUNNERS_POLL_MS,
+  })
+  const listed = sources.find(({ config }) => config.key === other?.key)
+  const loaded = listed?.loaded === true
+  const waiting = other !== undefined && !away && (said.isPending || !loaded)
+  const late = useQuiet(picked, waiting)
+  // A machine can take a connection and never answer. The page then goes on
+  // with the kept list, and the message waits on this device.
+  const quiet = away || late || said.isError
+  const silent =
+    away || (quiet && said.data === undefined && listed?.connection !== "open")
+  const threadsOf = React.useMemo(() => {
+    const byRunner = new Map<string, ThreadSummary[]>()
+    const runners = new Map(others.map(({ key, runner }) => [key, runner]))
+    for (const { source, summary } of all) {
+      const runner = runners.get(source)
+      if (runner === undefined) continue
+      byRunner.set(runner, [...(byRunner.get(runner) ?? []), summary])
+    }
+    return new Map(
+      [...byRunner].map(([runner, threads]) => [runner, atHome(threads)]),
+    )
+  }, [all, others])
+  const summariesOf = (runner: string | null) =>
+    threadsOf.get(runner ?? "") ?? home.summariesOf(runner)
+  const runners: RunnerOption[] = [
+    ...home.runners,
+    ...others.map(({ key, runner, name }): RunnerOption => ({
+      id: runner,
+      name,
+      own: false,
+      state: isAway(key) || (silent && key === picked) ? "offline" : "online",
+      takes: true,
+    })),
+  ]
+  const pickRunner = (id: string) =>
+    setPicked(others.find(({ runner }) => runner === id)?.key ?? HOME)
+  if (other === undefined || otherClientNow === null) {
+    return {
+      machine: HOME,
+      client,
+      facts: { ...home, runners, pickRunner, summariesOf },
+    }
+  }
+  const summaries = summariesOf(other.runner)
+  /** This device knows enough of the machine for a first message. */
+  const known = loaded || said.data !== undefined
+  return {
+    machine: other.key,
+    client: otherClientNow,
+    facts: {
+      runner: { id: other.runner, name: other.name, away: silent && known },
+      runners,
+      pickRunner,
+      summariesOf,
+      providers:
+        said.data?.providers ??
+        (quiet && known ? providerOptions(summaries, null) : undefined),
+      providersFailed: quiet && !known,
+      rows: said.data?.repositories ?? (quiet ? null : undefined),
+      missing: !known || (waiting && !quiet),
+      problem:
+        quiet && !known
+          ? `${other.name} does not answer, and this device keeps no list of it yet. Pick another machine, or wait for it.`
+          : null,
+      readAgain: (queries) => {
+        void queries.invalidateQueries(machineFactsQuery(other.key))
+      },
     },
   }
 }

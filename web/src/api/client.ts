@@ -110,7 +110,11 @@ export type ApiClient = {
 
 type Fetcher = (path: string, init: RequestInit) => Promise<Response>
 
-export function createClient(fetcher: Fetcher = fetch): ApiClient {
+export function createClient(
+  fetcher: Fetcher = fetch,
+  /** Another machine of this device ends its own pairing, not this page. */
+  onSignedOut: () => void = requireSignin,
+): ApiClient {
   async function request<T>(
     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
@@ -143,7 +147,7 @@ export function createClient(fetcher: Fetcher = fetch): ApiClient {
     if (!response.ok) {
       const error = await toError(response)
       if (error.status === 401 && error.code === "signin_required") {
-        requireSignin()
+        onSignedOut()
       }
       throw error
     }

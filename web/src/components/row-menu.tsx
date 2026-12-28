@@ -285,11 +285,11 @@ function ArmedRowMenu({
     isSnoozed(thread, snapshot.marks, snapshot.now),
   )
   const archived = summary.archived
-  const machine = useOwnMachine()
+  const machine = useOwnMachine(thread.source)
   const { home, settled, refresh } = useThreadHome({
     thread: summary.id,
     place: summary.place,
-    client: () => sourceClient(thread.sourceKind),
+    client: () => sourceClient(thread),
     part: "menu",
   })
   const folder = useShowFolder({

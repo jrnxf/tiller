@@ -9,7 +9,7 @@ import * as React from "react"
 
 import { type MenuCommand } from "../../../desktop/contract"
 import { useAutomationChanges } from "@/api/automations"
-import { useDevicePush } from "@/api/device-push"
+import { useDevicePush, useMachinePushes } from "@/api/device-push"
 import { keepAutomations } from "@/api/keep-automations"
 import { useLiveChanges } from "@/api/live-changes"
 import { useOutboxWake } from "@/api/outbox"
@@ -289,9 +289,10 @@ function threadAfter(open: string | undefined, step: 1 | -1): string | null {
 function ShellBody() {
   // This browser posts its push subscription again on each page load, so
   // the row of the service stays the one of this browser. A page from the
-  // door of a runner does so with that runner.
+  // door of a runner does so with that runner, and with each other machine.
   usePushState()
   useDevicePush()
+  useMachinePushes()
   useLiveChanges()
   useAutomationChanges(keepAutomations)
   useOutboxWake()

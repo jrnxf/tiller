@@ -10,7 +10,8 @@ import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
 
 import { APP_ORIGIN, HUB_BRIDGE_PATH } from "../../../desktop/contract"
 import { atDoor, shell } from "../lib/shell"
-import { outbox, sendLater } from "./outbox"
+import { HOME, otherMachines, type OtherMachine } from "./other-machines"
+import { outboxAt, sendLater } from "./outbox"
 import {
   makeProtocolClient,
   ProtocolError,
@@ -24,7 +25,7 @@ import {
   toDoor,
 } from "./thread-sources"
 
-import type { SourceKind } from "@jrnxf/tiller/chat/client"
+import type { ListThread } from "@jrnxf/tiller/chat/client"
 import type {
   Command,
   CommandAnswer,
@@ -43,14 +44,20 @@ const AWAY_MS = 3000
  * a git step. Hours late, it would act on something else. So it never waits,
  * and the owner hears at once that the machine does not answer.
  */
-async function sendNow(command: Command): Promise<CommandAnswer> {
-  const [source] = appThreadList().snapshot().sources
+async function sendNow(
+  key: string,
+  send: (request: Request) => Promise<Response>,
+  command: Command,
+): Promise<CommandAnswer> {
+  const source = appThreadList()
+    .snapshot()
+    .sources.find(({ config }) => config.key === key)
   const ms = source?.connection === "retrying" ? AWAY_MS : NOW_MS
   // The end of the time ends the request too, so it does not land later.
   const signal = AbortSignal.timeout(ms)
   try {
     return await makeProtocolClient((request) =>
-      toDoor(new Request(request, { signal })),
+      send(new Request(request, { signal })),
     ).command(command)
   } catch (error) {
     if (error instanceof ProtocolError) throw error
@@ -62,19 +69,25 @@ async function sendNow(command: Command): Promise<CommandAnswer> {
 }
 
 /**
- * The client of a page from the door. The door gives the folders and the
+ * The client of a machine at its door: the home, or another machine of this
+ * device. The door gives the folders and the
  * providers in one answer with no secret in it (no argument of an agent, no
  * step of a setup script), and has no path of the Mac app for them.
  */
-function doorClient(): ProtocolClient {
-  const client = makeProtocolClient(toDoor, { keepalive: true })
+function doorClient(
+  key: string,
+  send: (request: Request) => Promise<Response>,
+): ProtocolClient {
+  const client = makeProtocolClient(send, { keepalive: true })
   return {
     ...client,
-    command: (command) =>
-      outbox !== null &&
-      (command.type === "message.send" || command.type === "thread.create")
-        ? sendLater(outbox, command)
-        : sendNow(command),
+    command: (command) => {
+      const outbox = outboxAt(key)
+      return outbox !== null &&
+        (command.type === "message.send" || command.type === "thread.create")
+        ? sendLater(key, outbox, command)
+        : sendNow(key, send, command)
+    },
     providers: async () => (await client.newThreadFacts(null))?.providers ?? [],
     repositories: async () =>
       (await client.newThreadFacts(null))?.repositories ?? null,
@@ -85,7 +98,7 @@ let loading: Promise<ProtocolClient | null> | null = null
 
 async function load(): Promise<ProtocolClient | null> {
   if (shell) return makeProtocolClient(toBridge)
-  if (atDoor) return doorClient()
+  if (atDoor) return doorClient(HOME, toDoor)
   // Vite makes this false in a production build, so the import and the fake
   // source leave the bundle (the package check proves it).
   if (import.meta.env.DEV) {
@@ -109,6 +122,23 @@ export function protocolClient(): Promise<ProtocolClient | null> {
   loading ??= load()
   return loading
 }
+
+const otherClients = new WeakMap<OtherMachine, ProtocolClient>()
+
+/** The client of another machine of this device. Null: it is not added. */
+export function otherClient(key: string): ProtocolClient | null {
+  const machine = otherMachines.at(key)
+  if (machine === null) return null
+  const held = otherClients.get(machine)
+  if (held !== undefined) return held
+  const client = doorClient(key, sendTo(machine.origin, machine.fetch))
+  otherClients.set(machine, client)
+  return client
+}
+
+/** The client of a machine, by the key of its source. */
+export const machineClient = (key: string): Promise<ProtocolClient | null> =>
+  key === HOME ? protocolClient() : Promise.resolve(otherClient(key))
 
 /** The source and its id, for the place pill ("This Mac"). */
 export const protocolInfoQuery = queryOptions({
@@ -205,8 +235,7 @@ async function runnerHolds(
   const listed = appThreadList()
     .snapshot()
     .all.some(
-      (thread) =>
-        thread.sourceKind === "runner" && thread.summary.id === threadId,
+      (thread) => thread.source === HOME && thread.summary.id === threadId,
     )
   if (listed) return "held"
   try {
@@ -264,9 +293,13 @@ export async function hubClient(): Promise<ProtocolClient | null> {
   return client
 }
 
-/** The client of a source of the thread list. */
-export function sourceClient(kind: SourceKind): Promise<ProtocolClient | null> {
-  return kind === "hub" ? hubClient() : protocolClient()
+/** The client of the source of a row of the thread list. */
+export function sourceClient(
+  thread: Pick<ListThread, "source" | "sourceKind">,
+): Promise<ProtocolClient | null> {
+  return thread.sourceKind === "hub"
+    ? hubClient()
+    : machineClient(thread.source)
 }
 
 /** The summaries of the copy of the hub, as the route reads them. */
@@ -334,6 +367,8 @@ function ownRunnerId(queries: QueryClient): string | null {
 /** The source that opens a thread in the thread view. */
 export type ThreadSource = {
   kind: "runner" | "hub"
+  /** The key of its source in the thread list. */
+  machine: string
   client: ProtocolClient
   /** The summary that found it, for a thread that no list names. */
   summary?: ThreadSummary
@@ -341,7 +376,73 @@ export type ThreadSource = {
 
 async function runnerSource(): Promise<ThreadSource | null> {
   const client = await protocolClient()
-  return client === null ? null : { kind: "runner", client }
+  return client === null ? null : { kind: "runner", machine: HOME, client }
+}
+
+/** The source of a machine that this page follows. */
+export async function machineSource(key: string): Promise<ThreadSource | null> {
+  const client = await machineClient(key)
+  return client === null ? null : { kind: "runner", machine: key, client }
+}
+
+/** A machine that is on says in this time whether it holds a thread. */
+const HOLDS_MS = 10_000
+
+async function otherHolds(
+  client: ProtocolClient,
+  threadId: string,
+): Promise<ThreadSummary | null> {
+  const late = new Promise<never>((_resolve, reject) => {
+    setTimeout(() => reject(new Error("No answer.")), HOLDS_MS)
+  })
+  for (const archived of ["exclude", "only"] as const) {
+    const threads = await Promise.race([client.threads(archived), late])
+    const found = threads.find((thread) => thread.id === threadId)
+    if (found !== undefined) return found
+  }
+  return null
+}
+
+/**
+ * The machine of a thread that no list of the page names. Each one says
+ * whether it holds it, and the first that does opens it: another one can be
+ * off. With none, a machine that gave no answer can still hold it, so the
+ * page then shows the state of that machine.
+ */
+async function doorSourceOf(
+  queries: QueryClient,
+  threadId: string,
+): Promise<ThreadSource | null> {
+  const home = async (): Promise<ThreadSource | "down" | null> => {
+    const holds = await runnerHolds(queries, threadId)
+    return holds === "held" ? runnerSource() : holds === "down" ? "down" : null
+  }
+  const other = async (key: string): Promise<ThreadSource | "down" | null> => {
+    const source = await machineSource(key)
+    if (source === null) return null
+    try {
+      const summary = await otherHolds(source.client, threadId)
+      return summary === null ? null : { ...source, summary }
+    } catch {
+      return "down"
+    }
+  }
+  const asks = [
+    { key: HOME, ask: home() },
+    ...otherMachines.open().map(({ key }) => ({ key, ask: other(key) })),
+  ]
+  const found = await Promise.any(
+    asks.map(async ({ ask }) => {
+      const answer = await ask
+      if (answer === null || answer === "down") throw new Error("Not here.")
+      return answer
+    }),
+  ).catch(() => null)
+  if (found !== null) return found
+  for (const { key, ask } of asks) {
+    if ((await ask) === "down") return machineSource(key)
+  }
+  return null
 }
 
 async function hubSource(
@@ -349,7 +450,12 @@ async function hubSource(
 ): Promise<ThreadSource | null> {
   const client = await hubClient()
   if (client === null) return null
-  return { kind: "hub", client, ...(summary !== undefined && { summary }) }
+  return {
+    kind: "hub",
+    machine: "hub",
+    client,
+    ...(summary !== undefined && { summary }),
+  }
 }
 
 /**
@@ -375,9 +481,10 @@ export async function threadSourceOf(
     (thread) => thread.summary.id === threadId,
   )
   if (row?.sourceKind === "runner") {
-    const source = await runnerSource()
+    const source = await machineSource(row.source)
     if (source !== null) return source
   }
+  if (atDoor) return doorSourceOf(queries, threadId)
   if (
     row?.sourceKind === "hub" &&
     row.summary.runner !== ownRunnerId(queries)

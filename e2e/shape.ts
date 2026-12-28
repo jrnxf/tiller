@@ -94,16 +94,17 @@ type Screen = {
 
 const NEW_THREAD: Screen = {
   screen: "new-thread",
-  // The header, the repository label, the chips and the trust row of the
-  // column, and the composer. The chips, the trust row and the height of
+  // The header, the row of the machines, the repository label, the chips and
+  // the trust row of the column, and the composer. The chips, the trust row and the height of
   // the composer come from the store. The trust row shows for a folder that
   // the browser does not trust.
   parts: {
     header: { path: `s.children[0]` },
-    label: { path: `s.children[1]?.children[0]` },
-    chips: { path: `s.children[1]?.children[1]`, saved: true },
+    machines: { path: `s.children[1]?.children[0]`, saved: true },
+    label: { path: `s.children[1]?.children[1]` },
+    chips: { path: `s.children[1]?.children[2]`, saved: true },
     trust: {
-      path: `s.children[1]?.children[2]`,
+      path: `s.children[1]?.children[3]`,
       optional: true,
       saved: true,
     },
@@ -433,6 +434,9 @@ async function main(): Promise<number> {
     const context = await browser.newContext({
       viewport,
       deviceScaleFactor: DEVICE_SCALE,
+      // The service worker answers the repeat visit from its cache, and the
+      // route below then never holds the fake source.
+      serviceWorkers: "block",
     })
     await context.addInitScript(watchParts(screen))
     if (values.trusted) await context.addInitScript(TRUST_ALL)
