@@ -86,7 +86,7 @@ The owner picked each part in a mock review on 2026-12-26 (choice A in each of f
 Each one has a recommendation.
 
 1. **An ACP agent with no folder.** It runs with no system sandbox (fact 4). Options: (a) "No project" is off for an ACP agent, with "This agent has no sandbox"; (b) allow it, as today's runner does. Recommendation: (a), since the page promises "An empty sandboxed folder" and an ACP agent cannot keep that promise. No data on how often the owner picks an ACP agent. The coordinator took (a) on 2026-12-27. The owner can change it: it is one line in `noFolderOff` (`chat/client/new-thread.ts`), and the runner still accepts such a thread.
-2. **The phone page.** It has no folder dialog. Recommendation: add "No project" as the first chip there too, in a later issue, after the owner uses it on the Mac. Not in this build.
+2. **The phone page.** It has no folder dialog. Recommendation: add "No project" as the first chip there too, in a later issue, after the owner uses it on the Mac. Not in this build. Built with the second machine on the phone (no server issue 17): the first chip, and the pick when the machine has no folder yet.
 3. **Turn a chat into a coding thread.** Not in this build. The handoff dialog may cover it later.
 
 ## 6. Waves
@@ -111,5 +111,5 @@ Times are agent wall-clock estimates for the code, the checks and CI. They are n
 
 - Where a thread with no folder runs, and its sandbox.
 - A visible folder that stays after a delete (option B of the review).
-- The phone page (open question 2).
+
 - Moving a chat into a folder (open question 3).

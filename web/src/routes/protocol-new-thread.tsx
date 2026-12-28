@@ -95,6 +95,7 @@ import {
   useDraftFiles,
 } from "@/components/thread/draft-files"
 import {
+  NoFolderMark,
   PlaceChip,
   RepositoryChip,
   RUNS_ON,
@@ -428,7 +429,7 @@ const MAC_CHIPS = "flex flex-wrap gap-1.5"
 /** A chip of the phone page that picks a Mac or a repository. */
 const PICK_CHIP = cn(
   CHIP_BOX,
-  "outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-foreground data-checked:bg-muted",
+  "outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-foreground data-checked:bg-muted data-disabled:opacity-50",
 )
 
 /** The "Trust it on the Mac first" row, and its skeleton. */
@@ -595,7 +596,6 @@ const SECTION =
   // oxlint-disable-next-line shadcn/no-arbitrary-values -- 12.5px, the section label of the round 12 phone, between two steps of the scale
   "mt-0.5 flex h-7 items-center text-[12.5px] font-semibold text-muted-foreground"
 
-/** The phone page with no folder: a thread in a new folder starts on the Mac. */
 /**
  * The longest wait for the stream of a new thread before the page opens it
  * anyway. The view then shows its skeleton until the stream answers.
@@ -605,7 +605,9 @@ const PRIME_TIMEOUT_MS = 1500
 /** The machine of the runner. From its door it can be any machine. */
 const MACHINE = atDoor ? "that machine" : "the Mac"
 
-const NO_REPOSITORY = `No repository yet. Start the first thread on ${MACHINE}.`
+/** The phone cannot add a folder, and "No project" cannot start there. */
+const noStart = (why: string) =>
+  `No repository yet, and ${why}. Start the first thread on ${MACHINE}.`
 
 /** The phone has no trust dialog: the Mac trusts a folder first. */
 const TRUST_ON_MAC = `Trust it on ${MACHINE} first`
@@ -792,8 +794,6 @@ function NewThreadPage({
   )
   // ⌥⌘N opens the page with "No project" picked, and ⌘N with the folder
   // used last. The key of the entry tells a second press from the first.
-  // The phone page has no "No project" yet (no-folder threads spec, open
-  // question 2).
   const phone = useIsPhone()
   // The phone page and a remote page have no trust, setup or approval dialog.
   const noDialogs = phone || remote
@@ -802,9 +802,9 @@ function NewThreadPage({
     startFocus: useRouterState({
       select: (s) => s.location.state.startFocus === true,
     }),
-    noFolder:
-      useRouterState({ select: (s) => s.location.state.noFolder === true }) &&
-      !phone,
+    noFolder: useRouterState({
+      select: (s) => s.location.state.noFolder === true,
+    }),
     folder: useRouterState({
       select: (s) => s.location.state.startsIn?.folder,
     }),
@@ -848,6 +848,19 @@ function NewThreadPage({
   if (picked?.none === true && noFolder !== null) {
     setPicked(listed[0] ?? null)
     setWentBack(true)
+  }
+  // The phone has no folder dialog, so with no folder yet it opens on "No
+  // project". It waits for the list of the machine, which can name one.
+  if (
+    phone &&
+    picked === null &&
+    !missing &&
+    rows !== undefined &&
+    provider !== undefined &&
+    listed.length === 0 &&
+    noFolder === null
+  ) {
+    setPicked(NO_FOLDER)
   }
   function pickProvider(id: string) {
     setWentBack(false)
@@ -1286,10 +1299,7 @@ function NewThreadPage({
   // the mode and the model in the plus sheet. It has no folder dialog and no
   // trust dialog: a new folder and its trust start on the Mac.
   const first = listed[0]
-  // An empty list saves an empty chip list, so the next skeleton draws no
-  // old chips. It draws the three bars of a first visit, while the page
-  // shows "No repository yet" (rare, and as on main). A runner that is down
-  // says nothing of the list, so the last shape stays.
+  // A runner that is down says nothing of the list, so the last shape stays.
   // The row under the chips: the trust line, or the setup line of a folder
   // with a setup script that the Mac has not approved. The skeleton keeps
   // the row, so the chips do not jump.
@@ -1316,7 +1326,7 @@ function NewThreadPage({
         : {
             macs: macs.includes("\n") ? macs.split("\n") : [],
             away: awayText,
-            chips: listed.map((one) => one.label),
+            chips: [NO_FOLDER, ...listed].map((one) => one.label),
             line: firstLine,
             limit: limitText,
           },
@@ -1440,11 +1450,9 @@ function NewThreadPage({
   )
 
   if (phone) {
-    const noRepository =
-      listed.length === 0 &&
-      facts.problem === null &&
-      // The Mac can still name folders that no thread ran in.
-      !(remote && missing)
+    // The machine can still name folders that no thread ran in.
+    const settled = facts.problem === null && !missing
+    const choices = [NO_FOLDER, ...listed]
     return (
       <div data-screen="new-thread" className="flex h-full min-h-0 flex-col">
         <PhoneHeader
@@ -1489,14 +1497,15 @@ function NewThreadPage({
             )}
             {awayLine !== null && <MacRow line={awayLine} />}
           </div>
-          {noRepository ? (
+          {listed.length === 0 && !settled ? null : listed.length === 0 &&
+            noFolder !== null ? (
             <p
               data-slot="new-thread-no-repository"
               className="m-auto max-w-64 text-center text-sm text-muted-foreground"
             >
-              {NO_REPOSITORY}
+              {noStart(`“No project” is off: ${noFolder}`)}
             </p>
-          ) : listed.length === 0 ? null : (
+          ) : (
             <>
               <h2 className={SECTION}>Repository</h2>
               <RadioGroup
@@ -1505,7 +1514,7 @@ function NewThreadPage({
                 data-slot="new-thread-repositories"
                 className="flex flex-wrap gap-1.5"
                 onValueChange={(folder) => {
-                  const choice = listed.find((one) => one.folder === folder)
+                  const choice = choices.find((one) => one.folder === folder)
                   if (choice === undefined) return
                   setWentBack(false)
                   setPicked(choice)
@@ -1513,20 +1522,25 @@ function NewThreadPage({
                   setPickedMode(null)
                 }}
               >
-                {listed.map((choice) => (
+                {choices.map((choice) => (
                   <Radio.Root
                     key={choice.folder}
                     value={choice.folder}
                     nativeButton
+                    disabled={choice.none === true && noFolder !== null}
                     render={<button type="button" aria-label={choice.label} />}
-                    title={choice.folder}
+                    title={choice.none === true ? undefined : choice.folder}
                     className={PICK_CHIP}
                   >
-                    <RepoMark
-                      label={choice.label}
-                      repository={choice.repository}
-                      className="size-4"
-                    />
+                    {choice.none === true ? (
+                      <NoFolderMark />
+                    ) : (
+                      <RepoMark
+                        label={choice.label}
+                        repository={choice.repository}
+                        className="size-4"
+                      />
+                    )}
                     <span className="truncate">{choice.label}</span>
                   </Radio.Root>
                 ))}
