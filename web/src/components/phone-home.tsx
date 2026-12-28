@@ -578,7 +578,8 @@ export function PhoneHome() {
       className="relative flex h-full min-h-0 flex-col"
     >
       <HomeHeader scrolled={scrolled} />
-      <RunnerBanner />
+      {/* An empty list says it in the place of the rows. */}
+      {!(empty && isAway(runner)) && <RunnerBanner />}
       <div
         ref={scroller}
         onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}

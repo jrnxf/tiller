@@ -15,6 +15,7 @@ import {
 import * as React from "react"
 
 import { useReadPlanLimitsWhenRunnerReturns } from "@/api/limits"
+import { useOwnMachine } from "@/api/own-machine"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { Button } from "@/components/ui/button"
 import { atDoor, shell } from "@/lib/shell"
@@ -60,7 +61,10 @@ type Words =
   | { kind: "line"; text: string }
   | { kind: "banner"; text: string; button: string | null }
 
-function wordsOf(view: RunnerView): Words | null {
+/** `machine`: the name of the machine, for a page from its door. */
+function wordsOf(view: RunnerView, machine: string): Words | null {
+  // The machine can be off for hours, so the words say what the owner sees.
+  if (isAway(view)) return { kind: "line", text: `${machine} does not answer.` }
   switch (view.state) {
     case "ok":
       return null
@@ -103,7 +107,8 @@ function startRunner() {
 /** The line or the banner of the runner, over the thread list. */
 export function RunnerBanner() {
   const view = useRunnerView()
-  const words = wordsOf(view)
+  const machine = useOwnMachine()
+  const words = wordsOf(view, machine.label)
   if (words === null) return null
   if (words.kind === "line") {
     return (
@@ -117,7 +122,7 @@ export function RunnerBanner() {
           aria-hidden
           className="size-2.5 shrink-0 animate-spin-slow status-ring motion-reduce:animate-none"
         />
-        {words.text}
+        <span className="min-w-0 truncate">{words.text}</span>
       </p>
     )
   }
@@ -153,7 +158,8 @@ export function blocksThread(view: RunnerView): boolean {
 
 /** The state of the runner, in place of a thread that cannot load. */
 export function RunnerDownNotice({ view }: { view: RunnerView }) {
-  const words = wordsOf(view)
+  const machine = useOwnMachine()
+  const words = wordsOf(view, machine.label)
   if (words === null) return null
   return (
     <div
@@ -165,7 +171,7 @@ export function RunnerDownNotice({ view }: { view: RunnerView }) {
       <p className="text-sm text-foreground">{words.text}</p>
       {view.state !== "version" && (
         <p className="max-w-80 text-xs text-muted-foreground">
-          The thread shows again when the runner answers.
+          The thread shows again when {atDoor ? "it" : "the runner"} answers.
         </p>
       )}
       {words.kind === "banner" && words.button !== null && (
