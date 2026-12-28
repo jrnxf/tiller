@@ -52,10 +52,12 @@ export type DoorRunner = {
   /**
    * Stops the runner and starts it again on the same data and port. An open
    * stream of the page ends in the middle, and Bun prints an ECONNRESET of
-   * the front for it.
+   * the front for it. `away` runs while no runner is there.
    */
-  restart(): Promise<void>
+  restart(away?: () => Promise<void>): Promise<void>
   stop(): Promise<void>
+  /** Holds `data/` and `logs/` of the runner. The stop removes it. */
+  folder: string
 }
 
 /** The text step number `step`, whole. */
@@ -185,9 +187,9 @@ async function writeSetup(folder: string, script: DoorScript, until: string) {
  * Starts the runner from source, below a parent that ends it when this
  * process is gone (./keeper.ts).
  */
-function startRunner(folder: string) {
+function startRunner(folder: string, below: readonly string[]) {
   return Bun.spawn(
-    [process.execPath, join(import.meta.dir, "keeper.ts"), folder],
+    [...below, process.execPath, join(import.meta.dir, "keeper.ts"), folder],
     {
       env: {
         ...process.env,
@@ -255,7 +257,11 @@ async function readLog(response: Response): Promise<LoggedEvent[]> {
   }
 }
 
-export async function startDoorRunner(script: DoorScript): Promise<DoorRunner> {
+/** `below`: a command that starts the runner as its child, as `strace` does. */
+export async function startDoorRunner(
+  script: DoorScript,
+  { below = [] }: { below?: readonly string[] } = {},
+): Promise<DoorRunner> {
   // Short: the path of a socket has at most 103 bytes.
   const folder = await mkdtemp(join(tmpdir(), "door-"))
   const cleanups: (() => Promise<unknown>)[] = [
@@ -272,7 +278,7 @@ export async function startDoorRunner(script: DoorScript): Promise<DoorRunner> {
 
     const released = join(folder, "released")
     await writeSetup(folder, script, released)
-    let child = startRunner(folder)
+    let child = startRunner(folder, below)
     const stopRunner = async () => {
       if (child.exitCode === null) {
         child.stdin.write("stop\n")
@@ -341,10 +347,12 @@ export async function startDoorRunner(script: DoorScript): Promise<DoorRunner> {
       log: async (thread) =>
         readLog(await send("GET", `/v1/threads/${thread}/events`)),
       release: () => writeFile(released, ""),
-      restart: async () => {
+      folder,
+      restart: async (away) => {
         const code = await stopRunner()
         if (code !== 0) throw new Error(`The runner stopped with ${code}.`)
-        child = startRunner(folder)
+        await away?.()
+        child = startRunner(folder, below)
         await serves(child)
         const { state } = (await request("GET", "/v1/door")) as {
           state: string
