@@ -63,6 +63,9 @@ test("a favicon outside the root folders is the mark of the repository", () => {
       "crates/vxr-web/www/favicon.svg",
     ],
     [["src/app.ts", "docs/images/logo.svg"], "docs/images/logo.svg"],
+    // An SVG is sharp at each size, so it wins over a PNG or an ICO.
+    [["favicon.ico", "docs/logo.svg"], "docs/logo.svg"],
+    [["logo.png", "web/public/favicon.ico"], "web/public/favicon.ico"],
     [["node_modules/x/favicon.svg", "tests/fixtures/icon.svg"], undefined],
   ]
   for (const [paths, icon] of cases) expect(rankIconPaths(paths)[0]).toBe(icon)
@@ -113,4 +116,25 @@ test("an icon file that links out of the repository leaves the Mac", async () =>
   // A link to a tracked file of the same repository still counts.
   git(top, "add", "secret.svg")
   expect(await iconOf(top)).toEqual(["icon.svg", svg("not tracked")])
+})
+
+// The bug: a repository whose only icon is a PNG or an ICO shows two letters.
+// And: a page with the name of an icon leaves the Mac as an image.
+test("a PNG or an ICO is an icon by its bytes, not by its name", async () => {
+  const typeOf = async (name: string, bytes: string | number[]) => {
+    const top = tempFolder()
+    git(top, "init", "--quiet")
+    writeFileSync(
+      join(top, name),
+      typeof bytes === "string" ? bytes : new Uint8Array(bytes),
+    )
+    git(top, "add", ".")
+    return (await readIcon(top))?.type
+  }
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]
+  expect(await typeOf("favicon.png", png)).toBe("image/png")
+  expect(await typeOf("favicon.ico", [0, 0, 1, 0, 1])).toBe("image/x-icon")
+  // Many sites serve a PNG under the name of an ICO.
+  expect(await typeOf("favicon.ico", png)).toBe("image/png")
+  expect(await typeOf("favicon.png", "<html></html>")).toBeUndefined()
 })

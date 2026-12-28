@@ -5,8 +5,12 @@
 //   top of the work tree, with the safe config and no hook of the folder.
 // - A file whose real path is outside the work tree is never read. A link to
 //   another place in it counts only when git tracks that place too.
-// - The file must be an SVG of at most `ICON_MAX_BYTES`.
-import { ICON_MAX_BYTES, isSvgIcon } from "@jrnxf/tiller/chat/protocol"
+// - The file must be an SVG, a PNG or an ICO of at most `ICON_MAX_BYTES`.
+import {
+  ICON_MAX_BYTES,
+  iconTypeOf,
+  type IconType,
+} from "@jrnxf/tiller/chat/protocol"
 import { constants } from "node:fs"
 import { open, realpath } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
@@ -16,12 +20,20 @@ import { git, gitFolders } from "../github/git"
 // The file names of an icon, best first. An app keeps its favicon where its
 // build reads it (web/public, site/src, crates/<name>/www), so the name ranks
 // before the folder. Measured on the 14 repositories of the service on
-// 2026-12-18: three fixed paths found one icon, this order finds seven.
+// 2026-12-18: three fixed paths found one icon, this order finds seven. An SVG
+// is sharp at each size, so each SVG ranks before a PNG or an ICO.
 const iconNames: readonly RegExp[] = [
   /^favicon\.svg$/,
   /^(app-?)?icon\.svg$/,
   /^logo\.svg$/,
+  /^favicon\.(png|ico)$/,
+  /^(app-?)?icon\.(png|ico)$/,
+  /^apple-touch-icon\.png$/,
+  /^logo\.png$/,
 ]
+
+/** The file types of an icon, as the last 4 bytes of a path. */
+const iconEnds = new Set([".svg", ".png", ".ico"])
 
 // Folders whose images are not the icon of the repository.
 const skippedFolders = new Set([
@@ -42,6 +54,7 @@ const MAX_READS = 10
 export type RepositoryIcon = {
   /** The path in the repository, as git gives it. */
   path: string
+  type: IconType
   bytes: Uint8Array
 }
 
@@ -56,7 +69,8 @@ export async function readIcon(folder: string): Promise<RepositoryIcon | null> {
   const top = await realpath(folders.top)
   for (const path of rankIconPaths(await namedFiles(top)).slice(0, MAX_READS)) {
     const bytes = await readInside(top, path)
-    if (bytes !== null && isSvgIcon(bytes)) return { path, bytes }
+    const type = bytes === null ? null : iconTypeOf(bytes)
+    if (bytes !== null && type !== null) return { path, type, bytes }
   }
   return null
 }
@@ -75,8 +89,8 @@ async function namedFiles(top: string): Promise<string[]> {
       for (let nul = all.indexOf(0); nul !== -1; nul = all.indexOf(0, at)) {
         const raw = all.subarray(at, nul)
         at = nul + 1
-        // Most files are no SVG, so they are never decoded.
-        if (raw.subarray(-4).toString("latin1").toLowerCase() !== ".svg") {
+        // Most files are no image, so they are never decoded.
+        if (!iconEnds.has(raw.subarray(-4).toString("latin1").toLowerCase())) {
           continue
         }
         try {
