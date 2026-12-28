@@ -22,8 +22,6 @@ import { SOCKET_FILE } from "../../runner/launchd/paths"
 
 import type { Command, Entry } from "@jrnxf/tiller/chat/protocol"
 
-const root = join(import.meta.dirname, "../..")
-
 /**
  * What the agent does in a turn, and in the turn that goes on after a restart
  * of the runner. A `hold` step stands still until `release()` or a stop.
@@ -183,26 +181,37 @@ async function writeSetup(folder: string, script: DoorScript, until: string) {
   await mkdir(join(folder, "home"))
 }
 
-/** Starts the runner from source, and waits until it serves its socket. */
-async function startRunner(folder: string) {
-  const child = Bun.spawn([process.execPath, join(root, "runner", "main.ts")], {
-    env: {
-      ...process.env,
-      // The runner looks for the agents and their settings in the home
-      // folder. It finds no sign-in of the owner, so it calls no service.
-      HOME: join(folder, "home"),
-      CODEX_HOME: join(folder, "home", "codex"),
-      GH_CONFIG_DIR: join(folder, "home", "gh"),
-      GH_TOKEN: undefined,
-      GITHUB_TOKEN: undefined,
-      SHELL: "",
-      TILLER_RUNNER_DATA: join(folder, "data"),
-      TILLER_RUNNER_LOGS: join(folder, "logs"),
-      TILLER_RUNNER_FAKE_SCRIPT: join(folder, "script.json"),
+/**
+ * Starts the runner from source, below a parent that ends it when this
+ * process is gone (./keeper.ts).
+ */
+function startRunner(folder: string) {
+  return Bun.spawn(
+    [process.execPath, join(import.meta.dir, "keeper.ts"), folder],
+    {
+      env: {
+        ...process.env,
+        // The runner looks for the agents and their settings in the home
+        // folder. It finds no sign-in of the owner, so it calls no service.
+        HOME: join(folder, "home"),
+        CODEX_HOME: join(folder, "home", "codex"),
+        GH_CONFIG_DIR: join(folder, "home", "gh"),
+        GH_TOKEN: undefined,
+        GITHUB_TOKEN: undefined,
+        SHELL: "",
+        TILLER_RUNNER_DATA: join(folder, "data"),
+        TILLER_RUNNER_LOGS: join(folder, "logs"),
+        TILLER_RUNNER_FAKE_SCRIPT: join(folder, "script.json"),
+      },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
     },
-    stdout: "pipe",
-    stderr: "pipe",
-  })
+  )
+}
+
+/** Waits until the runner serves its socket. */
+async function serves(child: ReturnType<typeof startRunner>) {
   const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader()
   let out = ""
   while (!out.includes("The runner serves")) {
@@ -217,7 +226,6 @@ async function startRunner(folder: string) {
   void (async () => {
     while (!(await reader.read()).done);
   })()
-  return child
 }
 
 /** The events of a stream of a thread, up to the end of the log. */
@@ -264,12 +272,16 @@ export async function startDoorRunner(script: DoorScript): Promise<DoorRunner> {
 
     const released = join(folder, "released")
     await writeSetup(folder, script, released)
-    let child = await startRunner(folder)
-    const stopRunner = () => {
-      child.kill("SIGTERM")
+    let child = startRunner(folder)
+    const stopRunner = async () => {
+      if (child.exitCode === null) {
+        child.stdin.write("stop\n")
+        await child.stdin.end()
+      }
       return child.exited
     }
     cleanups.push(stopRunner)
+    await serves(child)
     const socket = join(folder, "data", SOCKET_FILE)
     const send = async (method: string, path: string, body?: unknown) => {
       const response = await fetch(`http://runner${path}`, {
@@ -332,7 +344,8 @@ export async function startDoorRunner(script: DoorScript): Promise<DoorRunner> {
       restart: async () => {
         const code = await stopRunner()
         if (code !== 0) throw new Error(`The runner stopped with ${code}.`)
-        child = await startRunner(folder)
+        child = startRunner(folder)
+        await serves(child)
         const { state } = (await request("GET", "/v1/door")) as {
           state: string
         }

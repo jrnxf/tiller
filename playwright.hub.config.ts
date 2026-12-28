@@ -10,4 +10,5 @@ export default defineConfig({
   globalSetup: "./e2e/support/service.ts",
   testMatch: hubTests,
   testIgnore: [],
+  outputDir: "test-results/hub",
 })

@@ -27,6 +27,8 @@ export default defineConfig({
   testDir: "./e2e",
   globalSetup: "./e2e/support/runner.ts",
   testIgnore: hubTests,
+  // Each run clears its folder at its start, so each has a folder of its own.
+  outputDir: "test-results/door",
   // The tests are independent of each other.
   fullyParallel: true,
   workers,
