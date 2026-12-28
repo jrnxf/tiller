@@ -1,7 +1,7 @@
 // Keeps the saved copy in step while a page is open: the list of the
 // machine, and the newest threads of it, so a thread that the owner did not
 // open is readable too.
-import { primeThreadLog } from "../thread-log"
+import { primeThreadLog, sleptMs } from "../thread-log"
 import { newestRows, type SavedThreads } from "./store"
 
 import type { SessionSource } from "../../protocol"
@@ -99,15 +99,31 @@ export function keepSavedThreads(options: KeepOptions): void {
     }
   }
 
+  // After a sleep, the list still says "open" until its stream fails. So a
+  // timer that comes late by that much marks nothing as in step.
   const soon = () => {
-    timer ??= setTimeout(() => void round().catch(() => undefined), wait)
+    if (timer !== null) return
+    const due = Date.now() + wait
+    timer = setTimeout(() => {
+      if (Date.now() - due > sleptMs) {
+        timer = null
+        soon()
+        return
+      }
+      void round().catch(() => undefined)
+    }, wait)
   }
   threads.subscribe(soon)
   soon()
   const touch = () => {
     if (inStep() !== null) void saved.touchList()
   }
-  setInterval(touch, TOUCH_MS)
+  let touchedAt = Date.now()
+  setInterval(() => {
+    const now = Date.now()
+    if (now - touchedAt <= TOUCH_MS + sleptMs) touch()
+    touchedAt = now
+  }, TOUCH_MS)
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") touch()
   })

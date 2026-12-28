@@ -22,6 +22,14 @@ import { atDoor, shell } from "@/lib/shell"
 /** The page reads a runner that can go away. */
 const readsRunner = shell !== undefined || atDoor
 
+/** The view of a machine that does not answer a page from its door. */
+const AWAY: RunnerView = { state: "restarting", reconnecting: true }
+
+/** The machine of this page is away: more than a short break. */
+export function isAway(view: RunnerView): boolean {
+  return atDoor && view.state === "restarting" && view.reconnecting
+}
+
 /**
  * The view of the runner, or `ok` in a browser on a hub. It draws again when
  * "Reconnecting…" is due, with no new event.
@@ -41,7 +49,10 @@ export function useRunnerView(): RunnerView {
     return () => clearTimeout(timer)
   }, [due])
   if (!readsRunner) return RUNNER_OK
-  return runnerViewIn(snapshot, now)
+  const view = runnerViewIn(snapshot, now)
+  // A device at the door cannot see a runner start. A runner that never
+  // answered it is away, as one that answered before.
+  return atDoor && view.state === "starting" ? AWAY : view
 }
 
 /** The words of a view: a line (no button) or a banner (one button). */

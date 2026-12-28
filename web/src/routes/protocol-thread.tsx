@@ -17,6 +17,7 @@ import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
 import { SendArrival } from "@/components/new-thread/send-motion"
 import {
   blocksThread,
+  isAway,
   RunnerDownNotice,
   useRunnerView,
 } from "@/components/runner-state"
@@ -131,10 +132,10 @@ export function ProtocolThreadPage({
   const runnerView = useRunnerView()
   // At the door, the machine can be off for hours. A thread with no copy on
   // this device then says so, not a skeleton that never ends.
-  const away =
-    atDoor && runnerView.state === "restarting" && runnerView.reconnecting
   const blocks =
-    kind === "hub" ? blocksHubThread(own) : away || blocksThread(runnerView)
+    kind === "hub"
+      ? blocksHubThread(own)
+      : isAway(runnerView) || blocksThread(runnerView)
   const down = !blocks ? undefined : kind === "hub" ? (
     <HubDownNotice />
   ) : (

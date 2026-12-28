@@ -162,8 +162,8 @@ export type SavedThreads = {
 }
 
 export type SavedFollow = {
-  /** Takes the log of now. `inStep` says that the stream is live. */
-  keep(log: ThreadLog, inStep: boolean): void
+  /** Takes the log of now, and when it was last in step, if it ever was. */
+  keep(log: ThreadLog, inStepAt: number | null): void
   /** Writes what waits, now. */
   flush(): void
   /** Writes what waits, and ends. */
@@ -300,7 +300,7 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
   async function saveThread(
     thread: string,
     log: ThreadLog,
-    how: { inStep: boolean; used: number; machine: string | null },
+    how: { inStepAt: number | null; used: number; machine: string | null },
   ): Promise<string | null> {
     let saved: string | null = null
     await change(async (tx) => {
@@ -341,7 +341,7 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
               old !== undefined && old.after === move.kept.after
                 ? old.earlier
                 : log.earlier,
-            at: how.inStep ? now() : (old?.at ?? held?.at ?? now()),
+            at: Math.max(how.inStepAt ?? 0, held?.at ?? 0) || now(),
             used: Math.max(how.used, held?.used ?? 0),
             bytes: (old?.bytes ?? 0) + added,
           },
@@ -358,7 +358,7 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
   }
 
   function follow(thread: string): SavedFollow {
-    let next: { log: ThreadLog; inStep: boolean } | null = null
+    let next: { log: ThreadLog; inStepAt: number | null } | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
     let machine: string | null = null
     const flush = () => {
@@ -366,7 +366,7 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
       timer = null
       if (next === null) return
       void saveThread(thread, next.log, {
-        inStep: next.inStep,
+        inStepAt: next.inStepAt,
         used: now(),
         machine,
       }).then((id) => {
@@ -374,8 +374,8 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
       })
     }
     const one: SavedFollow = {
-      keep(log, inStep) {
-        next = { log, inStep }
+      keep(log, inStepAt) {
+        next = { log, inStepAt }
         timer ??= setTimeout(flush, SAVE_MS)
       },
       flush,
@@ -465,7 +465,7 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
       }),
     async save(thread, log, usedAt) {
       await saveThread(thread, log, {
-        inStep: true,
+        inStepAt: now(),
         used: usedAt,
         machine: null,
       })

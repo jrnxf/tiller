@@ -53,6 +53,8 @@ export function useKeptThread(
   thread: string | undefined,
   log: ThreadLog,
   connection: Connection,
+  /** When the log was last in step, or null while it is. */
+  inStepAt: number | null,
 ): void {
   const follow = React.useRef<ReturnType<SavedThreads["follow"]> | null>(null)
   React.useEffect(() => {
@@ -82,12 +84,9 @@ export function useKeptThread(
     }
     if (log.entries.length === 0) return
     const inStep = log.live && connection === "open"
-    if (wasInStep.current && !inStep) {
-      // A quiet thread wrote nothing for a while. It was in step until now.
-      one.keep(log, true)
-      one.flush()
-    }
+    one.keep(log, inStep ? Date.now() : inStepAt)
+    // The machine can stay away, and a phone can end the page with no word.
+    if (wasInStep.current && !inStep) one.flush()
     wasInStep.current = inStep
-    one.keep(log, inStep)
-  }, [store, thread, log, connection])
+  }, [store, thread, log, connection, inStepAt])
 }

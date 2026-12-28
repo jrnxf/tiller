@@ -486,6 +486,10 @@ export function reduceThreadLog(
  * loads and not once for each network read.
  */
 const replayBatchMs = 100
+/** How often a page looks if it still runs. */
+const tickMs = 10_000
+/** A page with no tick for this long slept. A hidden tab ticks each minute. */
+export const sleptMs = 90_000
 
 /**
  * Reads the stream of a thread until it is live, and gives its log, or null
@@ -612,12 +616,27 @@ export function useThreadLog(
     channel.port1.start()
     // The stream reached `live` and did not end since.
     let inStep = false
+    // The last time that the log was in step for sure. A phone that sleeps
+    // stops the page, and the page sees the end of the stream only after it
+    // wakes. So after a stop of the page, only a new frame moves this time.
+    let sureAt = 0
+    let tickAt = Date.now()
+    let slept = false
+    const ticks = setInterval(() => {
+      const now = Date.now()
+      if (now - tickAt > sleptMs) slept = true
+      tickAt = now
+      if (inStep && !slept) sureAt = now
+    }, tickMs)
     const onFrame = (frame: SessionFrame) => {
       pending.push({ frame, at: Date.now() })
       if (frame.type === "live") {
         live = true
         inStep = true
       } else if (frame.type === "reset") live = false
+      slept = false
+      tickAt = Date.now()
+      sureAt = tickAt
       if (live) {
         if (!posted) channel.port2.postMessage(null)
         posted = true
@@ -628,7 +647,8 @@ export function useThreadLog(
     const onConnection = (next: Connection) => {
       if (next !== "open" && inStep) {
         inStep = false
-        setLastInStep(Date.now())
+        const now = Date.now()
+        setLastInStep(slept || now - tickAt > sleptMs ? sureAt : now)
       }
       setConnection(next)
     }
@@ -641,6 +661,7 @@ export function useThreadLog(
     )
     return () => {
       controller.abort()
+      clearInterval(ticks)
       if (timer !== null) clearTimeout(timer)
       channel.port1.close()
     }

@@ -1637,7 +1637,7 @@ export function ThreadView({
     primed,
     saved,
   )
-  useKeptThread(keepIn, threadId, log, connection)
+  useKeptThread(keepIn, threadId, log, connection, inStepAt)
   // A sent message shows as its turn at once, with "Working", so nothing
   // moves when the stream returns it.
   const [early, showEarly] = React.useState<Outgoing | null>(null)

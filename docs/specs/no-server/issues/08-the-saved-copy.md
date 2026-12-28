@@ -1,6 +1,13 @@
 # The saved copy on the device
 
-Status: not started.
+Status: built in PR PRNUM. Changed from the plan:
+
+- Only a page from the door of a runner has a copy. The Mac app sits on the machine itself, and the hub is a copy already.
+- The copy of a thread is a tail of its log, plus the earlier turns that the owner loaded. `chat/protocol/copy.ts` now follows a tail too.
+- The bound is 50 MiB of entries. No data exists for this number. The thread used last always stays.
+- A thread that is archived or deleted leaves the copy, because the list of the machine cannot tell the two apart.
+- The phone home shows the saved list while the machine is away. With no copy, it says that the machine does not answer.
+- A new version of the stores drops the copy. The commands that wait (issue 09) exist only on the device, so they must not go in that step.
 
 Wave 2. Spec: [tiller with no server](../spec.md), section 5.5.
 
