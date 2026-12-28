@@ -19,7 +19,13 @@ import {
   type Page,
   test,
 } from "@playwright/test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -217,7 +223,7 @@ const macWrites = () =>
 // this Mac. The runner of the added
 // machine is real, so the shell of its terminal is too.
 test("a thread starts on the added machine, and only that machine gets its message and its keys", async () => {
-  test.setTimeout(120_000)
+  test.setTimeout(180_000)
   await hidden?.close()
   hidden = await startHiddenApp({
     env: {
@@ -311,6 +317,14 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await expect(page.getByText("Now the folders").first()).toBeVisible()
   // The folder leaves the list of that machine, and its thread stays.
   await openFolders()
+  // A link adds no row, so the group says which folder it trusts.
+  symlinkSync(folder, join(projects, "link"))
+  await folders.getByRole("button", { name: "Add…" }).click()
+  await path.fill(join(projects, "link"))
+  await add.getByRole("button", { name: "Trust and add" }).click()
+  await expect(folders.getByRole("status")).toHaveText(
+    `Already trusted: ${folder}`,
+  )
   await removeFolder()
   await page.keyboard.press("Escape")
   await expect(page.getByText("Now the folders").first()).toBeVisible()
