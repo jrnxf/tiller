@@ -3,7 +3,8 @@
 // payload (aes128gcm), and the push service of the browser vendor hands it to
 // the phone.
 
-// web-push ships no types. Each project that reads this file needs them.
+// web-push ships no types, so this file brings them to each project.
+// oxlint-disable-next-line typescript/triple-slash-reference -- An import cannot reach a file that only declares a module.
 /// <reference path="./web-push-module.d.ts" />
 
 import { request, type Agent } from "node:https"
