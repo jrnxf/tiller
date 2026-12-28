@@ -56,7 +56,8 @@ export const LOG_LINE_CHARS = 2_000
 /** The longest body that GitHub takes, in characters. */
 const MAX_BODY = 65_536
 
-const SIGN_IN = "Sign in to GitHub with `gh auth login` on this Mac."
+const SIGN_IN =
+  "Sign in to GitHub with `gh auth login` on the machine that runs the agents."
 const INSTALL = refusedReason("The GitHub CLI (`gh`)")
 
 /** A sentence for the agent or the owner, as a tool result or a refusal. */
@@ -734,12 +735,12 @@ async function ownedThreads(
     const wanted = target(id)
     if (wanted === true && !owner.resolved && !owner.canResolve) {
       throw new PrRefusal(
-        `The sign-in of this Mac cannot resolve the thread ${id}. Leave it to the owner.`,
+        `The sign-in of the machine that runs the agents cannot resolve the thread ${id}. Leave it to the owner.`,
       )
     }
     if (wanted === false && owner.resolved && !owner.canUnresolve) {
       throw new PrRefusal(
-        `The sign-in of this Mac cannot open the thread ${id} again. Leave it to the owner.`,
+        `The sign-in of the machine that runs the agents cannot open the thread ${id} again. Leave it to the owner.`,
       )
     }
     checked.set(id, owner)
@@ -1308,7 +1309,7 @@ export const prMerge = defineTool({
           question: `Merge ${name}#${number} ${when === "green" ? "when checks pass" : "now"}?`,
           effect:
             when === "green"
-              ? "This Mac merges this commit when its checks pass. A later push cancels it."
+              ? "The runner merges this commit when its checks pass. A later push cancels it."
               : "This merges the pull request on GitHub.",
           fields: [],
           body: null,

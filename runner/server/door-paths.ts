@@ -114,7 +114,8 @@ export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "turn.cancel",
   "turn.retry",
   "task.stop",
-  // Only a known value of the effort, the permission mode or the model.
+  // Only a known effort or permission mode. The model is any text that is not
+  // blank, because an agent can take a name that its list does not hold.
   "option.set",
   // The title and the archive mark, on its own thread only.
   "thread.update",
