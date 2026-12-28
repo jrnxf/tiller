@@ -21,9 +21,9 @@ function requestLog(page: Page) {
 }
 
 // Issue 08, test 1. Score 64: the one place where two devices meet. The
-// redeem itself is proved in pair.spec.ts, but no other test proves the poll of the
-// sheet against a real redeem, the code after `#` in Copy link, and the end
-// of a code on a close.
+// redeem itself is proved in pair.spec.ts, but no other test proves the poll
+// of the sheet against a real redeem, the code after `#` in Copy link, and
+// the end of a code on a close.
 /** A new device that opens the link of an ended code gets the sign-in error. */
 async function expectCodeRefused(browser: Browser, code: string) {
   const late = await browser.newContext({ baseURL })

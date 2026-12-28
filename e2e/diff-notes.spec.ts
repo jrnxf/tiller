@@ -7,9 +7,9 @@
 //
 // The bug: a tap on a diff row of a phone picks nothing.
 //
-// The runner of the global setup has no thread with a diff step, so the test builds a page
-// of the real components (support/diff-notes-harness.tsx) and mounts it in a
-// page of the service, at the size of a phone.
+// The runner of the global setup has no thread with a diff step, so the test
+// builds a page of the real components (support/diff-notes-harness.tsx) and
+// mounts it in a page of the service, at the size of a phone.
 
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { join } from "node:path"
