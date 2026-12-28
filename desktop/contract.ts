@@ -168,6 +168,8 @@ export type RemoteFaultKind =
   | "stop"
   /** Another runner serves the host than the one that the app knows. */
   | "replaced"
+  /** The runner is the one of another card, or the one of this Mac. */
+  | "duplicate"
   /** The runner is too old or too new for this app. */
   | "version"
   | "other"

@@ -16,9 +16,16 @@ import { createServer, type Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { type RemoteFault, type RemoteMachine } from "../../contract"
+import { installElectron } from "../../test/electron-mock"
 import { remoteBridge } from "../bridge"
 import { REMOTE_FOLDER } from "./install"
+import { readMachines, writeMachines } from "./machines"
 import { machineLinks, type MachineLinks } from "./tunnel"
+
+// remote.ts imports `electron` for its trust dialog: the fake comes first.
+installElectron()
+const { claimRunner } = await import("../remote")
 
 const VERSION = "0.1.0"
 
@@ -34,7 +41,17 @@ afterEach(() => {
 })
 
 /** A host whose runner has the id `runner`, and the links of the app. */
-async function host(runner: string) {
+async function host(
+  runner: string,
+  options: {
+    /** What the info says beside the id. */
+    info?: object
+    claim?: (
+      id: string,
+      runner: { runnerId: string; name: string },
+    ) => Promise<RemoteFault | null>
+  } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "tl-test-"))
   const socket = join(root, "runner.sock")
   const pids = join(root, "pids")
@@ -86,7 +103,7 @@ exec env -i HOME='${root}' PATH=/usr/bin:/bin /bin/sh -c "$*"
         id: runner,
         name: "build-box",
         versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
-        checksRunnerId: true,
+        ...(options.info ?? { checksRunnerId: true }),
       }),
     )
   })
@@ -94,7 +111,7 @@ exec env -i HOME='${root}' PATH=/usr/bin:/bin /bin/sh -c "$*"
   const links = machineLinks({
     ssh,
     changed: () => undefined,
-    connected: () => Promise.resolve(),
+    claim: options.claim ?? (() => Promise.resolve(null)),
   })
   open.push({ links, server, root })
   return {
@@ -170,4 +187,77 @@ test("a connection that drops comes back by itself, and the quit leaves no proce
   links.end()
   await until(() => !pids().flat().some(alive))
   expect(links.at("runner-1")).toBeNull()
+})
+
+// "I replaced a machine whose runner was old. It took my message for the
+// machine before, because it does not read the id of a request."
+test("a runner that does not say that it checks the id of a request gets none", async () => {
+  const { links, reached } = await host("runner-1", { info: {} })
+  links.open(machine("runner-1"))
+  await until(() => links.list()[0]?.state === "stopped")
+  expect(links.list()).toMatchObject([{ fault: { kind: "version" } }])
+  expect(links.at("runner-1")?.socket()).toBeNull()
+  expect(reached).toEqual(["GET /v1/info"])
+})
+
+const card = (
+  id: string,
+  host: string,
+  runnerId: string | null,
+): RemoteMachine => ({
+  id,
+  host,
+  os: "Linux",
+  cpu: "x86_64",
+  version: VERSION,
+  name: null,
+  runnerId,
+  state: "up",
+  managed: "plain",
+  agents: [],
+  stopsAtLogout: false,
+  logoutScope: null,
+  atReboot: null,
+  lostEnv: [],
+  pushKey: null,
+  homeVersion: null,
+  fault: null,
+  checkedAt: 0,
+})
+
+// "My first machine was off, and my message for it ran on the second one."
+test("a card whose host has the runner of an earlier card connects to nothing, also when the first one is off", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "tl-test-"))
+  try {
+    const socket = join(folder, "none.sock")
+    const { links, reached } = await host("runner-A", {
+      claim: (id, runner) => claimRunner({ folder, socket }, id, runner),
+    })
+    const first = card("m1", "dev@a-box", "runner-A")
+    // The second card can also hold the id from before this check.
+    for (const saved of [null, "runner-A"]) {
+      const second = card("m2", "dev@b-box", saved)
+      await writeMachines(folder, [first, second])
+      links.open(second)
+      await until(() => links.list()[0]?.state === "stopped")
+      expect(links.list()).toMatchObject([
+        { runnerId: null, fault: { kind: "duplicate" } },
+      ])
+      expect(links.list()[0]?.fault?.message).toContain("dev@a-box")
+      expect(links.at("runner-A")).toBeNull()
+      expect(readMachines(folder)).toMatchObject([
+        first,
+        { id: "m2", runnerId: null, state: "down" },
+      ])
+    }
+    expect(new Set(reached)).toEqual(new Set(["GET /v1/info"]))
+
+    // The first card keeps its runner, whichever connects first.
+    await writeMachines(folder, [first, card("m2", "dev@b-box", "runner-A")])
+    links.close("m2")
+    links.open(first)
+    await until(() => Boolean(links.at("runner-A")?.socket()))
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
 })

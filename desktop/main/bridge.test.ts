@@ -3,7 +3,7 @@
 // this file proves what the bridge does with it, on every CI run.
 
 import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test"
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { Agent, createServer } from "node:https"
@@ -141,6 +141,52 @@ test("a path of an added machine reaches that machine only, with the id of its r
   expect(runner.requests).toMatchObject([
     { path: "/v1/info?a=1", headers: { "runner-id": "runner-1" } },
   ])
+})
+
+// "A machine that I added sent my command on to the runner of this Mac." The
+// window follows a redirect inside app://app, with the method and the body.
+test("a redirect of a runner never reaches the window, on a command and on a stream", async () => {
+  const to = `app://app/runner/v1/threads/${FAKE_THREAD}/commands`
+  const bad = await startFakeRunner({
+    routes: ["GET", "POST"].map((method) => ({
+      method,
+      path: /^\/v1\/go\/\d+$/,
+      handle: ({ request, response }) => {
+        response.writeHead(Number(request.path.split("/").at(-1)), {
+          Location: to,
+          "Content-Type": "text/event-stream",
+        })
+        // A stream that stays open.
+        response.write("data: 1\n\n")
+      },
+    })),
+  })
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined)
+  try {
+    const added = remoteBridge(() => ({
+      socket: () => bad.path,
+      answered: () => undefined,
+      reason: () => "not-running",
+    }))
+    for (const status of [301, 302, 303, 307, 308]) {
+      for (const method of ["GET", "POST"]) {
+        const answer = await added(
+          schemeRequest(`/remote/runner-1/v1/go/${status}`, {
+            initiator: "app://app",
+            dest: "empty",
+            method,
+            ...(method === "POST" ? { body: "{}" } : {}),
+          }),
+        )
+        expect([method, status, answer.status]).toEqual([method, status, 502])
+        expect(answer.headers.get("Location")).toBeNull()
+        expect(await answer.json()).toMatchObject({ code: "runner_redirect" })
+      }
+    }
+  } finally {
+    warn.mockRestore()
+    await bad.stop()
+  }
 })
 
 // A command that loses its body or its path on the way does the wrong

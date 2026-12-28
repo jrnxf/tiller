@@ -3,7 +3,9 @@
 // home holds fake runner binaries in `~/.tiller/runner/versions/`, as an
 // install leaves them.
 
+import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, expect, spyOn, test } from "bun:test"
+import { createHash } from "node:crypto"
 import {
   chmodSync,
   mkdirSync,
@@ -48,7 +50,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 shift
-exec env -i HOME='${home}' PATH=/usr/bin:/bin /bin/sh -c "$*"
+exec env -i HOME='${home}' PATH='${home}/bin':/usr/bin:/bin /bin/sh -c "$*"
 `,
   )
   chmodSync(ssh, 0o755)
@@ -408,6 +410,69 @@ esac
         left: [expect.stringContaining("push-keys.json")],
       })
     }
+  } finally {
+    await local.stop(true)
+  }
+})
+
+// "I added one host under two names, and a message for the first went to the
+// second." "I added this Mac, and its threads showed as those of a machine."
+test("an add of a host whose runner has a card, or is the one of this Mac, keeps the list and tells the host nothing", async () => {
+  const { home, folder, ssh } = host()
+  const version = "0.1.0-pre.9"
+  runner(home, version, { ...UP, takesHome: true })
+  // The install finds this binary in the release, so it downloads only the sums.
+  const bin = join(home, REMOTE_FOLDER, "versions", version, "tiller-runner")
+  const hash = createHash("sha256").update(readFileSync(bin)).digest("hex")
+  const sums = ["linux-x64", "linux-arm64", "darwin-arm64"]
+    .map((asset) => `${hash}  tiller-runner-${asset}\n`)
+    .join("")
+  writeFileSync(join(home, "sums"), sums)
+  mkdirSync(join(home, "bin"))
+  writeFileSync(
+    join(home, "bin", "curl"),
+    `#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = -o ] && cp "$HOME/sums" "$2"; shift; done
+printf 200
+`,
+    { mode: 0o755 },
+  )
+  const first = await known(folder, version, { runnerId: UP.id, state: "down" })
+  const call = deps(folder, ssh, version)
+  const refused = await addMachine(call, "dev@other-name")
+  expect(refused).toMatchObject({
+    ok: false,
+    machine: null,
+    fault: { kind: "duplicate" },
+  })
+  expect(JSON.stringify(refused)).toContain(first.host)
+  expect(readMachines(folder)).toEqual([first])
+
+  // The same host again is a Reinstall of its card.
+  expect(await addMachine(call, first.host)).toMatchObject({ ok: true })
+
+  await writeMachines(folder, [])
+  const asked: string[] = []
+  const local = Bun.serve({
+    unix: call.socket,
+    fetch(request) {
+      asked.push(`${request.method} ${new URL(request.url).pathname}`)
+      return Response.json({
+        kind: "runner",
+        id: UP.id,
+        name: "this-mac",
+        versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
+      })
+    },
+  })
+  try {
+    expect(await addMachine(call, "dev@localhost")).toMatchObject({
+      ok: false,
+      machine: null,
+      fault: { kind: "duplicate" },
+    })
+    expect(readMachines(folder)).toEqual([])
+    expect(asked).toEqual(["GET /v1/info"])
   } finally {
     await local.stop(true)
   }

@@ -7,8 +7,9 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
 
-import { type RemoteMachine } from "../../contract"
+import { type RemoteFault, type RemoteMachine } from "../../contract"
 import { save } from "../save"
+import { fault } from "./faults"
 
 export const MACHINES_FILE = "remote-machines.json"
 
@@ -26,6 +27,7 @@ const faultSchema = z.object({
     "start",
     "stop",
     "replaced",
+    "duplicate",
     "version",
     "other",
   ]),
@@ -104,4 +106,32 @@ export function withMachine(
   )
   if (index < 0) return [...machines, machine]
   return machines.map((item, at) => (at === index ? machine : item))
+}
+
+/**
+ * Why a card cannot have the runner that its host reported, or null. The id
+ * of a runner is its address in the window, so one card has it: the first
+ * in the list that holds it. `here` is the runner of this Mac.
+ */
+export function duplicateFault(
+  machines: readonly RemoteMachine[],
+  card: { id: string; host: string; runnerId: string | null },
+  here: string | null,
+): RemoteFault | null {
+  if (card.runnerId === null) return null
+  if (card.runnerId === here)
+    return fault(
+      "duplicate",
+      "start",
+      "The runner there is the one of this Mac.",
+    )
+  const first = machines.find((item) => item.runnerId === card.runnerId)
+  // A host has one card (`withMachine`), so its new card takes the old place.
+  return first === undefined || first.id === card.id || first.host === card.host
+    ? null
+    : fault(
+        "duplicate",
+        "start",
+        `${first.host} has this runner already. Use that machine, or remove it from this Mac first.`,
+      )
 }

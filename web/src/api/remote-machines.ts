@@ -32,6 +32,8 @@ export const remoteLinksQuery = queryOptions({
   queryKey: ["remote-links"],
   queryFn: (): Promise<RemoteLink[]> =>
     shell === undefined ? Promise.resolve([]) : shell.remoteLinks(),
+  // A change while no card shows reaches no listener.
+  staleTime: 0,
 })
 
 /**
@@ -41,14 +43,15 @@ export const remoteLinksQuery = queryOptions({
 export function useRemoteLinks(): RemoteLink[] {
   const client = useQueryClient()
   const { data } = useSuspenseQuery(remoteLinksQuery)
-  React.useEffect(
-    () =>
-      shell?.onRemoteLinks((links) => {
-        client.setQueryData(remoteLinksQuery.queryKey, links)
-        refreshRemoteMachines(client)
-      }),
-    [client],
-  )
+  React.useEffect(() => {
+    const stop = shell?.onRemoteLinks((links) => {
+      client.setQueryData(remoteLinksQuery.queryKey, links)
+      refreshRemoteMachines(client)
+    })
+    // The change between the first read and this listener.
+    void client.invalidateQueries({ queryKey: remoteLinksQuery.queryKey })
+    return stop
+  }, [client])
   return data
 }
 

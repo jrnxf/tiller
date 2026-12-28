@@ -362,9 +362,10 @@ rm -f "$DIR/check.sum" "$DIR/fetch.err"
 ${PRUNE}
 printf 'step start\\n'
 ${START_RUNNER}
-start_runner "$BIN" "$DIR/start.out"
+# Two starts can run at once, so each one has a file of its own.
+start_runner "$BIN" "$DIR/start.$$.out"
 START=$LINE
-rm -f "$DIR/start.out"
+rm -f "$DIR/start.$$.out"
 case "$START" in *'"status":"up"'*) PRUNED=$(prune) && [ -n "$PRUNED" ] && printf '%s\\n' "$PRUNED" ;; esac
 printf '%s\\n' "$START"
 exit "$RC"
@@ -406,7 +407,7 @@ if [ ! -x ${bin} ]; then
   exit 3
 fi
 ${START_RUNNER}
-OUT="$(dirname ${bin})/start.out"
+OUT="$(dirname ${bin})/start.$$.out"
 start_runner ${bin} "$OUT"
 rm -f "$OUT"
 printf '%s\\n' "$LINE"

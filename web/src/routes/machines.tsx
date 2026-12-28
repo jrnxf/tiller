@@ -431,6 +431,8 @@ function remoteState(machine: RemoteMachine): {
       return { label: "Host key not known", tone: "bad" }
     case "replaced":
       return { label: "Another runner", tone: "bad" }
+    case "duplicate":
+      return { label: "Same runner", tone: "bad" }
     case "version":
       return { label: "Version does not match", tone: "bad" }
     default:

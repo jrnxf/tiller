@@ -554,8 +554,17 @@ async function forward(
         )
       },
       answered(answer) {
-        watch.answered(answer.statusCode)
-        return null
+        const status = answer.statusCode ?? 502
+        watch.answered(status)
+        // The window would follow it inside the app, so an added machine could
+        // send a command of the owner on to the runner of this Mac.
+        if (!REDIRECTS.has(status)) return null
+        console.warn(`[bridge] refused a redirect ${status} of the runner`)
+        return problem(
+          502,
+          "runner_redirect",
+          "The runner answered a redirect.",
+        )
       },
     },
     NONE,

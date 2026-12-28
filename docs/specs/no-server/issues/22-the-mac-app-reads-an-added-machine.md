@@ -1,6 +1,6 @@
 # The Mac app reads an added machine over SSH
 
-Status: part 1 (the main process and the card) is built, part 2 (the web side) waits for the other machines of the phone (issue 17). Changed from the plan: the runner itself checks the id of each request (`Runner-Id`), so a runner from before this change counts as too old.
+Status: part 1 (the main process and the card) is built, part 2 (the web side) waits for the other machines of the phone (issue 17). Changed from the plan: the runner itself checks the id of each request (`Runner-Id`), so a runner from before this change counts as too old. One runner has one card: a second card with the same runner is refused.
 
 Wave 4. Spec: [tiller with no server](../spec.md), section 5.7. Desktop shell spec, sections 5.3 and 5.26.
 

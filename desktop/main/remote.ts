@@ -25,7 +25,7 @@ import {
 import { remoteBridge, runnerSocket } from "./bridge"
 import { type Feature, type ShellContext } from "./feature"
 import { fault, lastLine, scriptFault, sshFault } from "./remote/faults"
-import { shareHome, tidyPage } from "./remote/home"
+import { runnerIdHere, shareHome, tidyPage } from "./remote/home"
 import {
   assetOf,
   installScript,
@@ -41,6 +41,7 @@ import {
   type Probe,
 } from "./remote/install"
 import {
+  duplicateFault,
   MACHINES_FILE,
   readMachines,
   savedMachines,
@@ -89,6 +90,8 @@ export type RemoteDeps = {
 }
 
 const BROKEN_FILE = `The app cannot read its list of machines, so it changes nothing. Repair or delete ${MACHINES_FILE} in the data folder of the app.`
+
+const GONE = fault("other", "connect", "This Mac does not know the machine.")
 
 /** One write of the list at a time, so two calls never lose a change. */
 let writing: Promise<unknown> = Promise.resolve()
@@ -247,6 +250,65 @@ function machineOf(
   }
 }
 
+/** The card after a save, and why it could not have its runner. */
+type Saved = { machine: RemoteMachine | null; fault: RemoteFault | null }
+
+/**
+ * A card whose host reported a runner that it cannot have. It keeps the runner
+ * that it had, when that is another one.
+ */
+const refusedCard = (
+  card: RemoteMachine,
+  runnerId: string | null,
+  why: RemoteFault,
+  now = Date.now,
+): RemoteMachine => ({
+  ...card,
+  runnerId: card.runnerId === runnerId ? null : card.runnerId,
+  state: card.state === "removed" ? "removed" : "down",
+  managed: null,
+  fault: why,
+  checkedAt: now(),
+})
+
+/**
+ * Gives the runner that answered on a connection to its card, or says why the
+ * card cannot have it. The check and the save are one step of the list, so
+ * two connections never take one runner.
+ */
+export async function claimRunner(
+  deps: Pick<RemoteDeps, "folder" | "socket">,
+  id: string,
+  runner: { runnerId: string; name: string },
+): Promise<RemoteFault | null> {
+  const verdict: { fault: RemoteFault | null } = { fault: null }
+  try {
+    const here = await runnerIdHere(deps.socket)
+    await update(deps.folder, (machines) => {
+      const card = machines.find((item) => item.id === id)
+      if (card === undefined || card.state === "removed") {
+        verdict.fault = GONE
+        return machines
+      }
+      const next = { ...card, ...runner }
+      verdict.fault = duplicateFault(machines, next, here)
+      const saved: RemoteMachine =
+        verdict.fault === null
+          ? { ...next, state: "up", fault: null, checkedAt: Date.now() }
+          : refusedCard(card, runner.runnerId, verdict.fault)
+      return machines.map((item) => (item === card ? saved : item))
+    })
+    return verdict.fault
+  } catch (error) {
+    return fault(
+      "other",
+      "connect",
+      "The app could not save the machine.",
+      error instanceof Error ? error.message : String(error),
+    )
+  }
+}
+
 /**
  * Saves the machine, and tells it of this Mac when its runner is up. A try
  * that fails keeps what an earlier one reached.
@@ -259,19 +321,38 @@ async function saveMachine(
   installed: string,
   started: RemoteMachine,
   result: SshResult,
-): Promise<RemoteMachine> {
+): Promise<Saved> {
   const { folder, socket, ssh } = deps
   const start = parseScript(result.stdout).start
   const tells =
     started.state === "up" && start?.status === "up" && start.takesHome
   const machine = tells ? { ...started, homeVersion: installed } : started
-  await update(folder, (machines) => withMachine(machines, machine))
+  const here = machine.state === "up" ? await runnerIdHere(socket) : null
+  const saved: Saved = { machine, fault: null }
+  await update(folder, (machines) => {
+    if (machine.state === "up")
+      saved.fault = duplicateFault(machines, machine, here)
+    if (saved.fault === null) return withMachine(machines, machine)
+    const card = machines.find((item) => item.id === machine.id)
+    saved.machine =
+      card === undefined
+        ? null
+        : refusedCard(card, machine.runnerId, saved.fault, deps.now)
+    return machines.map((item) =>
+      item === card && saved.machine !== null ? saved.machine : item,
+    )
+  })
+  // Another card has this runner, so this one tells it nothing.
+  if (saved.fault !== null) return saved
   const pushKey = tells
     ? await shareHome({ socket, ssh, machine, version: installed })
     : null
   if (pushKey !== null) await patchMachine(folder, machine.id, { pushKey })
   await tidyPage(socket, folder)
-  return pushKey === null ? machine : { ...machine, pushKey }
+  return {
+    machine: pushKey === null ? machine : { ...machine, pushKey },
+    fault: null,
+  }
 }
 
 /** Changes a card. One that the owner removed in the meantime stays so. */
@@ -362,11 +443,13 @@ export async function addMachine(
     result,
     failed,
   )
-  const machine = await saveMachine(deps, deps.version, started, result)
-  step(current, failed === null ? "done" : "failed")
-  return failed === null
+  const kept = await saveMachine(deps, deps.version, started, result)
+  const { machine } = kept
+  const why = failed ?? kept.fault
+  step(current, why === null ? "done" : "failed")
+  return why === null && machine !== null
     ? { ok: true, machine }
-    : { ok: false, fault: failed, machine, key: null }
+    : { ok: false, fault: why ?? GONE, machine, key: null }
 }
 
 export async function reconnectMachine(
@@ -377,7 +460,7 @@ export async function reconnectMachine(
   if (known === undefined) {
     return {
       ok: false,
-      fault: fault("other", "connect", "This Mac does not know the machine."),
+      fault: GONE,
       machine: null,
       key: null,
     }
@@ -395,15 +478,21 @@ export async function reconnectMachine(
       ? sshFault(result.fault, "connect")
       : scriptFault(result, "start")
   const started = machineOf(deps, known.version, known, result, failed)
-  const machine = await saveMachine(deps, known.version, started, result)
+  const kept = await saveMachine(deps, known.version, started, result)
+  const { machine } = kept
   deps.emit({
     host: known.host,
     step: "start",
-    state: machine.state === "up" ? "done" : "failed",
+    state: machine?.state === "up" ? "done" : "failed",
   })
-  return machine.fault === null
+  return machine !== null && machine.fault === null
     ? { ok: true, machine }
-    : { ok: false, fault: machine.fault, machine, key: null }
+    : {
+        ok: false,
+        fault: kept.fault ?? machine?.fault ?? GONE,
+        machine,
+        key: null,
+      }
 }
 
 export async function removeMachine(
@@ -508,15 +597,12 @@ function openLinks(context: ShellContext): void {
       context
         .window()
         ?.webContents.send(channelOf("onRemoteLinks"), opened.list()),
-    connected: (id, runner) =>
-      patchMachine(context.dataDir, id, {
-        ...runner,
-        state: "up",
-        fault: null,
-        checkedAt: Date.now(),
-      }).catch((error: unknown) => {
-        console.warn(`[remote] the card did not save: ${String(error)}`)
-      }),
+    claim: (id, runner) =>
+      claimRunner(
+        { folder: context.dataDir, socket: runnerSocket() },
+        id,
+        runner,
+      ),
   })
   links = opened
   for (const machine of readMachines(context.dataDir))
@@ -531,35 +617,47 @@ function openLinks(context: ShellContext): void {
   })
 }
 
-/** Opens the connection again after an add, a Reinstall or a Reconnect. */
-async function withLink(call: Promise<RemoteAddResult>) {
-  const result = await call
-  // A failed one too: its card stays, and its machine can come back.
-  if (result.machine !== null) links?.open(result.machine)
-  return result
+/**
+ * Runs a call with the connection of its card closed, and opens it after. So
+ * no try of the connection starts the runner while the call starts, replaces
+ * or stops it. A call that failed keeps the card, and then its connection.
+ */
+async function withClosed<T>(
+  context: ShellContext,
+  its: (card: RemoteMachine) => boolean,
+  call: () => Promise<T>,
+): Promise<T> {
+  const card = () => readMachines(context.dataDir).find(its)
+  const before = card()
+  if (before !== undefined) links?.hold(before.id)
+  try {
+    return await call()
+  } finally {
+    const after = card()
+    if (after !== undefined && after.state !== "removed") links?.open(after)
+    else if (before !== undefined) links?.close(before.id)
+  }
 }
 
-async function dropMachine(
-  context: ShellContext,
-  id: string,
-  what: "mac" | "runner",
-) {
-  // First, so no new try starts the runner that the removal stops.
-  links?.close(id)
-  try {
-    return await removeMachine(depsOf(context), id, what)
-  } finally {
-    // A removal that failed keeps the card, and then its connection.
-    const kept = readMachines(context.dataDir).find((item) => item.id === id)
-    if (kept !== undefined && kept.state !== "removed") links?.open(kept)
-  }
+/**
+ * The runner of this Mac answers. While it was off, a machine could take its
+ * id, so such a machine connects again and is refused.
+ */
+async function recheckHere(context: ShellContext): Promise<void> {
+  const here = await runnerIdHere(runnerSocket())
+  if (here === null || !links?.at(here)) return
+  for (const card of readMachines(context.dataDir))
+    if (card.runnerId === here && card.state !== "removed") links.open(card)
 }
 
 export const remoteFeature: Feature = {
   name: "remote",
   start(context) {
     openLinks(context)
-    shellRunnerWatch.onUp(() => void tidyPage(runnerSocket(), context.dataDir))
+    shellRunnerWatch.onUp(() => {
+      void tidyPage(runnerSocket(), context.dataDir)
+      void recheckHere(context)
+    })
   },
   handlers: {
     remoteMachines: (context) => readMachines(context.dataDir),
@@ -634,7 +732,11 @@ export const remoteFeature: Feature = {
           key: null,
         })
       }
-      return withLink(addMachine(depsOf(context), value))
+      return withClosed(
+        context,
+        (card) => card.host === value,
+        () => addMachine(depsOf(context), value),
+      )
     },
     reconnectRemoteMachine: (context, id) => {
       const value = text(id)
@@ -646,14 +748,22 @@ export const remoteFeature: Feature = {
           key: null,
         })
       }
-      return withLink(reconnectMachine(depsOf(context), value))
+      return withClosed(
+        context,
+        (card) => card.id === value,
+        () => reconnectMachine(depsOf(context), value),
+      )
     },
     removeRemoteMachine: (context, id, what) => {
       const value = text(id)
       if (value === null || (what !== "mac" && what !== "runner")) {
         return Promise.resolve({ ok: false, fault: badArgument("start") })
       }
-      return dropMachine(context, value, what)
+      return withClosed(
+        context,
+        (card) => card.id === value,
+        () => removeMachine(depsOf(context), value, what),
+      )
     },
   },
 }

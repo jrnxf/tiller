@@ -69,6 +69,7 @@ const FINAL: ReadonlySet<RemoteFault["kind"]> = new Set([
   "no-sign-in",
   "missing",
   "replaced",
+  "duplicate",
   "version",
 ])
 
@@ -384,11 +385,14 @@ type Hooks = {
   ssh: string
   /** The state of a machine changed. */
   changed(): void
-  /** The runner of a machine answered on a new connection. */
-  connected(
+  /**
+   * The runner of a machine answered on a new connection. The card takes it,
+   * or the fault says why it cannot. No request goes there before.
+   */
+  claim(
     id: string,
     runner: { runnerId: string; name: string },
-  ): Promise<void>
+  ): Promise<RemoteFault | null>
 }
 
 function openLink(hooks: Hooks, first: Machine): Link {
@@ -434,22 +438,30 @@ function openLink(hooks: Hooks, first: Machine): Link {
           reason = result.fault
         } else {
           const { runnerId, name } = result
-          machine = { ...machine, runnerId }
-          await hooks.connected(machine.id, { runnerId, name })
+          const refused = await hooks.claim(machine.id, { runnerId, name })
           if (over) return
-          now = result
-          const since = performance.now()
-          set("up", null)
-          reason = await result.ended
-          now = null
-          if (over) return
-          if (performance.now() - since > STEADY_MS) fails = 0
-          // One quiet try: a short cut must not read as a machine that is off.
-          if (fails === 0) {
-            fails = 1
-            set("connecting", null)
-            await pause(false)
-            continue
+          if (refused !== null) {
+            current.kill()
+            // The address is the one of the other card.
+            if (machine.runnerId === runnerId)
+              machine = { ...machine, runnerId: null }
+            reason = refused
+          } else {
+            machine = { ...machine, runnerId }
+            now = result
+            const since = performance.now()
+            set("up", null)
+            reason = await result.ended
+            now = null
+            if (over) return
+            if (performance.now() - since > STEADY_MS) fails = 0
+            // One quiet try: a short cut must not read as a machine that is off.
+            if (fails === 0) {
+              fails = 1
+              set("connecting", null)
+              await pause(false)
+              continue
+            }
           }
         }
       } catch (error) {
@@ -515,6 +527,8 @@ function openLink(hooks: Hooks, first: Machine): Link {
     },
     end() {
       over = true
+      state = "connecting"
+      why = null
       now = null
       current?.kill()
       skip?.()
@@ -525,6 +539,8 @@ function openLink(hooks: Hooks, first: Machine): Link {
 export type MachineLinks = {
   /** Opens the connection to a machine, in place of the one that it has. */
   open(machine: Machine): void
+  /** Ends the connection to a machine and keeps its place, until an `open`. */
+  hold(id: string): void
   close(id: string): void
   /** The connection to the machine with this runner, for the bridge. */
   at(runnerId: string): RemoteTarget | null
@@ -547,17 +563,19 @@ export function machineLinks(hooks: Hooks): MachineLinks {
       links.set(id, openLink(hooks, { id, host, version, runnerId }))
       hooks.changed()
     },
+    hold(id) {
+      links.get(id)?.end()
+      hooks.changed()
+    },
     close(id) {
       links.get(id)?.end()
       if (links.delete(id)) hooks.changed()
     },
     at(runnerId) {
-      // Two cards can name one host in two ways: the one that is up counts.
-      const found = [...links.values()].filter(
-        (link) => link.view().runnerId === runnerId,
-      )
-      const up = found.find((link) => link.target.socket() !== null)
-      return (up ?? found[0])?.target ?? null
+      // One card has each id (`claim`), also for a host that has two names.
+      for (const link of links.values())
+        if (link.view().runnerId === runnerId) return link.target
+      return null
     },
     list: () => [...links.values()].map((link) => link.view()),
     wake() {
