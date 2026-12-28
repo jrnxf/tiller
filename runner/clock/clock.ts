@@ -10,11 +10,10 @@
 // command that starts it, and the send comes after the commit. The row keeps
 // the command until the core took it, and the core does a command once. So a
 // stop at any point starts each run once.
-import { nextDueTimes } from "../../shared/automations/trigger"
 import { act } from "./act"
 import { makeClockApi, type ClockApi } from "./api"
 import { settleEvents, takeEvents } from "./events"
-import { failDue, fireDue } from "./fire"
+import { failDue, fireDue, stepBack } from "./fire"
 import { failRun, isTooLate, takeSend, trackRun } from "./track"
 
 import type { Command, GitHubEvent, Receipt } from "@jrnxf/tiller/chat/protocol"
@@ -153,9 +152,9 @@ export function startClock({
     if (!started || stopped) return
     for (const row of store.automationRuns.allOpen()) {
       const { id, sends } = row
+      if (sends === null || sending.has(id)) continue
       // The next check of the run ends it as missed.
       if (isTooLate(row, new Date(time()))) continue
-      if (sends === null || sending.has(id)) continue
       // A send that got no answer waits for the next tick.
       if (!again && tries.has(id)) continue
       sending.add(id)
@@ -237,19 +236,13 @@ export function startClock({
   }
 
   /** Compares the last tick with now. */
-  function readTime({ store: { automations }, now }: Work): void {
+  function readTime(work: Work): void {
+    const { now } = work
+    const { automations } = store
     const last = automations.lastTick()
     const gap = last === null ? Infinity : now.getTime() - last.getTime()
     if (gap < 0 || gap > AWAY_MS) upSince = now
-    if (gap < 0) {
-      // The clock went back, so a due time can be nearer than the stored one.
-      for (const { id, nextAt, trigger } of automations.later(now)) {
-        const [first] = nextDueTimes(trigger, now, 1)
-        if (first === undefined || nextAt === null) continue
-        const at = new Date(first.at)
-        if (at < nextAt) automations.set(id, { nextAt: at })
-      }
-    }
+    if (gap < 0) stepBack(work)
     automations.ticked(now)
   }
 
