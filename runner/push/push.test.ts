@@ -22,7 +22,11 @@ import { UnknownProvider } from "../thread/host"
 import { isPublicAddress, isPushEndpoint, makePushAgent } from "./address"
 import { startPush } from "./push"
 
-import type { PushOutcome, PushTarget } from "../../shared/notify/web-push"
+import type {
+  PushOutcome,
+  PushTarget,
+  VapidDetails,
+} from "../../shared/notify/web-push"
 import type { AutomationNews } from "../clock/clock"
 import type { ApprovalAsk } from "../queue/types"
 
@@ -88,18 +92,23 @@ async function setup() {
   /** Each send, as `<name of the phone>: <title>, <body>`. */
   const sent: string[] = []
   const pages: string[] = []
+  /** The public key that signed each send. */
+  const signed: string[] = []
   /** What the push service answers to each phone that is not here: sent. */
   const answers = new Map<string, PushOutcome>()
   /** True: the next start of the runner finds no agent. */
   const agent = { gone: false }
+  /** How far the clock of the push is ahead, in ms. */
+  const clock = { ahead: 0 }
 
-  const send = (target: PushTarget, payload: string) => {
+  const send = (target: PushTarget, payload: string, vapid: VapidDetails) => {
     const phone = target.endpoint.split("/").pop() ?? ""
     const { notification } = JSON.parse(payload) as {
       notification: { title: string; body: string; navigate: string }
     }
     sent.push(`${phone}: ${notification.body}`)
     pages.push(notification.navigate)
+    signed.push(vapid.publicKey)
     return Promise.resolve<PushOutcome>(answers.get(phone) ?? { state: "sent" })
   }
 
@@ -127,7 +136,12 @@ async function setup() {
       folder,
       core,
       name: "test mac",
-      push: { lookMs: 50, retryMs: [300, 300, 300, 300], send },
+      push: {
+        lookMs: 50,
+        retryMs: [300, 300, 300, 300],
+        send,
+        now: () => Date.now() + clock.ahead,
+      },
     })
     await core.ready
     return { core, server }
@@ -143,7 +157,7 @@ async function setup() {
     "Protocol-Version": String(PROTOCOL_VERSION),
     "content-type": "application/json",
   }
-  const socket = (method: string, path: string, body: unknown) =>
+  const socket = (method: string, path: string, body?: unknown) =>
     fetch(`http://runner${path}`, {
       method,
       headers,
@@ -157,8 +171,11 @@ async function setup() {
     send,
     sent,
     pages,
+    signed,
+    socket,
     answers,
     agent,
+    clock,
     core: () => live.core,
     async restart() {
       await close()
@@ -180,23 +197,26 @@ async function setup() {
       })
       return thread
     },
-    /** Pairs a phone that turns its notifications on. */
-    async phone(name: string) {
+    /**
+     * Pairs a phone that turns its notifications on. `home`: its page comes
+     * from another machine, so it has a bearer and no cookie.
+     */
+    async phone(name: string, home?: string) {
       const made = await socket("POST", "/v1/pairings", {})
       const { code } = runnerPairingSchema.parse(await made.json())
       const call = (
         method: string,
         path: string,
         body?: unknown,
-        cookie?: string,
+        credential: Record<string, string> = {},
       ) =>
         fetch(`http://127.0.0.1:${port}${path}`, {
           method,
           headers: {
             ...headers,
             host: "tiller.example.com",
-            origin: ORIGIN,
-            ...(cookie === undefined ? {} : { cookie }),
+            origin: home ?? ORIGIN,
+            ...credential,
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         })
@@ -206,11 +226,21 @@ async function setup() {
         client: "browser",
         name,
       })
-      const { id } = (await paired.json()) as { id: string }
-      const cookie = paired.headers.get("set-cookie")?.split(";")[0]
+      const { id, credential } = (await paired.json()) as {
+        id: string
+        credential?: string
+      }
+      const cookie = paired.headers.get("set-cookie")?.split(";")[0] ?? ""
+      const mine: Record<string, string> =
+        credential === undefined
+          ? { cookie }
+          : { authorization: `Bearer ${credential}` }
       const push = (method: string, path = "", body?: unknown) =>
-        call(method, `/v1/push${path}`, body, cookie)
+        call(method, `/v1/push${path}`, body, mine)
+      const read = async () =>
+        pushStateSchema.parse(await (await push("GET")).json())
       const subscription = {
+        publicKey: (await read()).publicKey,
         endpoint: `https://push.example.com/${name}`,
         keys: browserKeys(),
       }
@@ -219,8 +249,7 @@ async function setup() {
         id,
         push,
         subscription,
-        state: async () =>
-          pushStateSchema.parse(await (await push("GET")).json()),
+        state: read,
       }
     },
   }
@@ -329,6 +358,7 @@ test("a reminder that comes again goes only to the device that missed it", async
       },
     },
     isOn: () => true,
+    origin: () => ORIGIN,
     send: h.send,
   })
   cleanups.push(() => push.stop())
@@ -358,6 +388,7 @@ test("a phone that removed the app gets no more pushes", async () => {
   await h.phone("kept")
   h.sent.length = 0
   h.answers.set("gone", { state: "gone", status: 410 })
+  h.clock.ahead = 120_000
   await h.thread("Bash")
   await waitFor(() => h.sent.length === 2, "the first pushes")
   expect((await gone.state()).subscription).toBeNull()
@@ -365,6 +396,99 @@ test("a phone that removed the app gets no more pushes", async () => {
   await h.thread("Edit")
   await waitFor(() => h.sent.length > 0, "the second push")
   expect(h.sent).toEqual(["kept: Wants to run Edit"])
+})
+
+// "I turned my notifications on, and my phone stayed quiet." The push service
+// of Chrome can answer 410 in the first seconds of a subscription.
+test("a phone that just turned its notifications on loses them", async () => {
+  const h = await setup()
+  const phone = await h.phone("phone")
+  h.answers.set("phone", { state: "gone", status: 410 })
+  await h.thread("Bash")
+  await waitFor(() => h.sent.length === 1, "the first try")
+  h.answers.delete("phone")
+  await waitFor(() => h.sent.length === 2, "the next try")
+  expect((await phone.state()).subscription).not.toBeNull()
+})
+
+// The phone has one subscription, made with the key of its home. A push
+// service takes no push of another key for it.
+test("my second machine finished and my phone stayed quiet", async () => {
+  const home = "https://home.example.com"
+  const h = await setup()
+  const keys = generateVAPIDKeys()
+  const share = async (push = keys) =>
+    (await (await h.socket("PUT", "/v1/home", { home, push })).json()) as object
+  // It made a key of its own before, and no device uses it.
+  await h.socket("GET", "/v1/push/keys")
+  expect(await share()).toMatchObject({ push: "shared" })
+  const phone = await h.phone("phone", home)
+  // The phone sees with this that one subscription serves both.
+  expect((await phone.state()).publicKey).toBe(keys.publicKey)
+
+  await h.restart()
+  const thread = await h.thread("fail")
+  await waitFor(() => h.sent.length > 0, "the push")
+  expect(h.signed).toEqual([keys.publicKey])
+  // A tap opens the page of the home, which must find the machine.
+  expect(h.pages).toEqual([`${home}/threads/${thread}?machine=${h.core().id}`])
+
+  // Another Mac takes it: the phone of the first one must not go quiet.
+  const other = generateVAPIDKeys()
+  expect(await share(other)).toMatchObject({ push: "own" })
+  expect((await phone.state()).publicKey).toBe(keys.publicKey)
+  // With no subscription left, the machine can change its key.
+  await phone.push("DELETE")
+  expect(await share(other)).toMatchObject({ push: "shared" })
+  // The page read the old key before, and its write comes after. No push would
+  // reach this subscription, and it would hold the key of the machine for ever.
+  const late = await phone.push("PUT", "", phone.subscription)
+  expect([late.status, await late.json()]).toEqual([
+    409,
+    expect.objectContaining({ code: "key_changed" }),
+  ])
+  expect((await phone.state()).subscription).toBeNull()
+  // A pair that is no pair would end each push with no word.
+  const broken = { ...keys, privateKey: other.privateKey }
+  const answer = await h.socket("PUT", "/v1/home", { push: broken })
+  expect(answer.status).toBe(400)
+  expect((await phone.state()).publicKey).toBe(other.publicKey)
+})
+
+// "I removed a machine, and it still sends notifications to my phone."
+test("a machine that I removed keeps the key and the phone of its home", async () => {
+  const home = "https://home.example.com"
+  const h = await setup()
+  const put = async (body: object) => {
+    const answer = await h.socket("PUT", "/v1/home", body)
+    return (await answer.json()) as object
+  }
+  const key = async () =>
+    ((await (await h.socket("GET", "/v1/push/keys")).json()) as VapidDetails)
+      .publicKey
+
+  // It never took the key, because a device of its own uses another.
+  const own = await h.phone("own")
+  await put({ home })
+  await h.phone("phone", home)
+  const before = await key()
+  const keys = generateVAPIDKeys()
+  expect(await put({ home, push: keys })).toMatchObject({ push: "own" })
+  expect(await put({ leave: true })).toMatchObject({ home: null })
+  expect(await key()).toBe(before)
+  h.sent.length = 0
+  await h.thread("Bash")
+  await waitFor(() => h.sent.length > 0, "the push of its own device")
+  expect(h.sent).toEqual(["own: Wants to run Bash"])
+
+  await own.push("DELETE")
+  expect(await put({ home, push: keys })).toMatchObject({ push: "shared" })
+  await h.phone("phone", home)
+  await h.restart()
+  await put({ leave: true })
+  await h.restart()
+  expect([keys.publicKey, before]).not.toContain(await key())
+  expect(h.core().push.list()).toEqual([])
 })
 
 // "One device reads or removes the subscription of another", and "a phone that
@@ -384,7 +508,8 @@ test("a device reaches only its own subscription, and its removal ends it", asyn
   )
   expect((await other.push("DELETE")).status).toBe(200)
   await other.push("PATCH", "", { threadEnds: true })
-  await other.push("POST", "/report", { id: crypto.randomUUID() })
+  const report = (runner: string) => ({ id: crypto.randomUUID(), runner })
+  await other.push("POST", "/report", report(h.core().id))
   expect(await mine.state()).toMatchObject({
     subscription: {
       endpoint: mine.subscription.endpoint,
@@ -392,7 +517,10 @@ test("a device reaches only its own subscription, and its removal ends it", asyn
     },
     lastPushAt: null,
   })
-  await mine.push("POST", "/report", { id: crypto.randomUUID() })
+  // Settings would say that the pushes of this machine come, while they fail.
+  await mine.push("POST", "/report", report("another-machine"))
+  expect((await mine.state()).lastPushAt).toBeNull()
+  await mine.push("POST", "/report", report(h.core().id))
   expect((await mine.state()).lastPushAt).toBeNumber()
 
   await other.push("PUT", "", other.subscription)

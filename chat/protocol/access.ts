@@ -510,3 +510,85 @@ export const doorTailscaleSchema = z.object({
   command: z.string().nullable(),
 })
 export type DoorTailscale = z.infer<typeof doorTailscaleSchema>
+
+// --- Several machines of one owner --------------------------------------------
+// One machine is the home: its runner serves the page of the phone. The page
+// reads each other machine at the door of that machine (no server spec 5.7).
+
+/**
+ * The origin of the door of a machine, as it stands in a header of another
+ * machine: in the `connect-src` of the page, and in the CORS answer. The URL
+ * parser takes a host such as `*` or `a;script-src`, which such a header would
+ * read as more than one origin, so only a plain name or an IPv4 address counts.
+ */
+export const machineOriginSchema = hubLink
+  .transform((value) => new URL(value).origin)
+  .refine(
+    (origin) => /^https?:\/\/[a-z\d][a-z\d.-]*(?::\d{1,5})?$/.test(origin),
+    { message: "The host of a machine is a plain name or an IPv4 address" },
+  )
+
+/**
+ * The answer of `GET /v1/push/keys` on the socket: the key pair that signs the
+ * pushes. Only a program of the owner reads it, to give it to another machine.
+ */
+export const pushKeysSchema = z.object({
+  publicKey: z.string().min(1).max(200),
+  privateKey: z.string().min(1).max(200),
+})
+export type PushKeys = z.infer<typeof pushKeysSchema>
+
+/** The body of `PUT /v1/home` on the socket. A field that is absent stays. */
+export const homePatchSchema = z.object({
+  /** The origin of the home. Null: no page of another origin reads this one. */
+  home: machineOriginSchema.nullable().optional(),
+  /** The key pair of the home. */
+  push: pushKeysSchema.optional(),
+  /**
+   * The owner removes this machine from the home. It forgets the home, the key
+   * pair of the home and the subscriptions of its page. No other field counts.
+   */
+  leave: z.literal(true).optional(),
+})
+export type HomePatch = z.infer<typeof homePatchSchema>
+
+/** The answer of `GET /v1/home` and `PUT /v1/home` on the socket. */
+export const homeSchema = z.object({
+  home: z.string().nullable(),
+  /** The origin of the door of this machine, or null while it is off. */
+  door: z.string().nullable(),
+  /**
+   * Whether this machine now signs with the pair of the request. `own`: it
+   * keeps its own pair, because a device here has a subscription that was made
+   * with it. Null: the request held no pair.
+   */
+  push: z.enum(["shared", "own"]).nullable(),
+})
+export type Home = z.infer<typeof homeSchema>
+
+/**
+ * One machine that the owner added to the home. `key` names who added it, such
+ * as `ssh:<id>` for the Mac app, so a machine that moves replaces its row.
+ */
+export const doorMachineSchema = z.object({
+  key: z.string().min(1).max(200),
+  origin: machineOriginSchema,
+})
+
+/** The body of `PUT /v1/door/machines` on the socket. Null removes the row. */
+export const doorMachinePutSchema = doorMachineSchema.extend({
+  origin: machineOriginSchema.nullable(),
+})
+export type DoorMachinePut = z.infer<typeof doorMachinePutSchema>
+
+/** The answer of `GET` and `PUT /v1/door/machines` on the socket. */
+export const doorMachinesSchema = z.object({
+  machines: z.array(doorMachineSchema),
+})
+export type DoorMachines = z.infer<typeof doorMachinesSchema>
+
+/** The answer of `GET /v1/door/machines` at the door: the origins only. */
+export const machineOriginsSchema = z.object({
+  machines: z.array(z.string()),
+})
+export type MachineOrigins = z.infer<typeof machineOriginsSchema>

@@ -67,6 +67,7 @@ import { openTerminals, type Terminals } from "../terminal/terminals"
 import { accessPaths } from "./access-paths"
 import { automationPaths } from "./automation-paths"
 import { doorSettingsPath, openDoor } from "./door"
+import { homePath } from "./home"
 import { runnerCommand } from "./runner-commands"
 import { terminalPaths } from "./terminal-paths"
 
@@ -1038,6 +1039,9 @@ export function startServer(options: ServerOptions): RunnerServer {
     // The settings of the door (no server spec 5.1), on the socket only.
     const doorAnswer = await doorSettingsPath(door, request, url)
     if (doorAnswer !== null) return doorAnswer
+    // The home and the push key (no server spec 5.7), on the socket only.
+    const homeAnswer = await homePath(door, push, request, url)
+    if (homeAnswer !== null) return homeAnswer
     // The terminals of a thread (runner spec 5.17), on the socket only: no
     // hub frame names them.
     const terminal = await terminalPaths(terminals, request, url)
@@ -1111,6 +1115,7 @@ export function startServer(options: ServerOptions): RunnerServer {
     folder,
     core,
     isOn: () => door.state().on,
+    origin: () => door.state().origin,
     ...options.push,
   })
 

@@ -11,11 +11,7 @@ import {
 
 import { shell } from "@/lib/shell"
 
-import type {
-  RemoteAddResult,
-  RemoteMachine,
-  RemoteRemoveResult,
-} from "../../../desktop/contract"
+import type { RemoteAddResult, RemoteMachine } from "../../../desktop/contract"
 
 export const remoteMachinesKey = ["remote-machines"] as const
 
@@ -69,10 +65,7 @@ export function useReinstallMachine() {
 export function useRemoveMachine() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async (input: {
-      id: string
-      what: "mac" | "runner"
-    }): Promise<RemoteRemoveResult> => {
+    mutationFn: async (input: { id: string; what: "mac" | "runner" }) => {
       const result = await needShell().removeRemoteMachine(input.id, input.what)
       if (!result.ok) throw new Error(result.fault.message)
       return result

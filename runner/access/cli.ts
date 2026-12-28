@@ -6,11 +6,20 @@
 //   code goes to the terminal of the owner and nowhere else: no log.
 // - `tiller-runner phone on|off|status` turns the door on or off, and says
 //   whether its public address reaches this runner.
+// - `tiller-runner home …` names the one other machine whose page may read this
+//   one, and `tiller-runner machine …` names the machines that the page of this
+//   one may read (no server spec 5.7). The Mac app does both for a machine that
+//   it adds, with `home --json`.
 import {
+  type DoorMachines,
   doorCheckSchema,
+  doorMachinePutSchema,
+  doorMachinesSchema,
   doorPatchSchema,
   doorSchema,
   doorTailscaleSchema,
+  homePatchSchema,
+  homeSchema,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
   runnerPairingCreateSchema,
@@ -25,6 +34,15 @@ const PHONE_USAGE = `Usage: tiller-runner phone on [--origin https://<host>] [--
        tiller-runner phone off
        tiller-runner phone status`
 
+const HOME_USAGE = `Usage: tiller-runner home https://<host>
+       tiller-runner home off
+       tiller-runner home status`
+const MACHINE_USAGE = `Usage: tiller-runner machine add https://<host>
+       tiller-runner machine remove https://<host>
+       tiller-runner machine list`
+const ORIGIN_SHAPE =
+  "The address must be an https URL with a plain host name, such as https://build.example.com, or http on this computer."
+
 const UNKNOWN_ANSWER =
   "The runner gave an answer that this version does not know."
 
@@ -37,7 +55,7 @@ const ANSWER_MS = 15_000
 /** The JSON answer of the runner, or the sentence that says what failed. */
 async function ask(
   socket: string,
-  method: "GET" | "POST" | "PATCH",
+  method: "GET" | "POST" | "PUT" | "PATCH",
   path: string,
   body?: unknown,
 ): Promise<{ value: unknown } | string> {
@@ -203,5 +221,122 @@ export async function runPhone(
       `Tailscale can serve it at ${tailscale.data.origin}. Run: ${tailscale.data.command}`,
     )
   }
+  return 0
+}
+
+const failed = (error: string) => ({ ok: false, error })
+
+/**
+ * `home --json`: the body of `PUT /v1/home` comes on stdin, because it holds
+ * the private push key, and arguments show in the list of processes. One JSON
+ * line goes out, with no key: `{ ok: true, home, door, push }`, or
+ * `{ ok: false, error }`.
+ */
+async function homeJson(
+  deps: Deps,
+  read: () => Promise<string>,
+): Promise<Record<string, unknown>> {
+  let given: unknown
+  try {
+    given = JSON.parse(await read())
+  } catch {
+    // Not the error: it can quote the input.
+    return failed("The input is not JSON.")
+  }
+  const body = homePatchSchema.safeParse(given)
+  if (!body.success) return failed("The input is not { home?, push?, leave? }.")
+  const answer = await ask(deps.socket, "PUT", "/v1/home", body.data)
+  if (typeof answer === "string") return failed(answer)
+  const home = homeSchema.safeParse(answer.value)
+  return home.success ? { ok: true, ...home.data } : failed(UNKNOWN_ANSWER)
+}
+
+export async function runHome(
+  args: readonly string[],
+  deps: Deps & { read?: () => Promise<string> },
+): Promise<number> {
+  const print = deps.print ?? ((line: string) => console.log(line))
+  const [word] = args
+  if (word === undefined || args.length !== 1) {
+    print(HOME_USAGE)
+    return 2
+  }
+  if (word === "--json") {
+    const line = await homeJson(deps, deps.read ?? (() => Bun.stdin.text()))
+    print(JSON.stringify(line))
+    return line.ok === true ? 0 : 1
+  }
+  const body = homePatchSchema.safeParse({ home: word === "off" ? null : word })
+  if (word !== "status" && !body.success) {
+    print(ORIGIN_SHAPE)
+    return 2
+  }
+  const answer =
+    word === "status"
+      ? await ask(deps.socket, "GET", "/v1/home")
+      : await ask(deps.socket, "PUT", "/v1/home", body.data)
+  const home =
+    typeof answer === "string" ? null : homeSchema.safeParse(answer.value)
+  if (!home?.success) {
+    print(typeof answer === "string" ? answer : UNKNOWN_ANSWER)
+    return 1
+  }
+  print(
+    home.data.home === null
+      ? "No page of another machine may read this one."
+      : `The page of ${home.data.home} may read this machine, after a pairing.`,
+  )
+  return 0
+}
+
+export async function runMachine(
+  args: readonly string[],
+  deps: Deps,
+): Promise<number> {
+  const print = deps.print ?? ((line: string) => console.log(line))
+  const [word, value] = args
+  const known =
+    word === "list"
+      ? args.length === 1
+      : (word === "add" || word === "remove") && args.length === 2
+  if (!known) {
+    print(MACHINE_USAGE)
+    return 2
+  }
+  const list = async (put?: unknown): Promise<DoorMachines | string> => {
+    const answer =
+      put === undefined
+        ? await ask(deps.socket, "GET", "/v1/door/machines")
+        : await ask(deps.socket, "PUT", "/v1/door/machines", put)
+    if (typeof answer === "string") return answer
+    const read = doorMachinesSchema.safeParse(answer.value)
+    return read.success ? read.data : UNKNOWN_ANSWER
+  }
+  let now = await list()
+  if (word !== "list") {
+    const put = doorMachinePutSchema.safeParse({ key: value, origin: value })
+    if (!put.success || put.data.origin === null) {
+      print(ORIGIN_SHAPE)
+      return 2
+    }
+    const { origin } = put.data
+    if (word === "add") now = await list({ key: origin, origin })
+    else if (typeof now !== "string") {
+      // The Mac app can have added the same machine under a key of its own.
+      for (const { key } of now.machines.filter((m) => m.origin === origin)) {
+        now = await list({ key, origin: null })
+      }
+    }
+  }
+  if (typeof now === "string") {
+    print(now)
+    return 1
+  }
+  const origins = [...new Set(now.machines.map(({ origin }) => origin))]
+  print(
+    origins.length === 0
+      ? "The page of this machine reads no other machine."
+      : ["The page of this machine may read:", ...origins].join("\n  "),
+  )
   return 0
 }

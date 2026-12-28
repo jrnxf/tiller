@@ -115,6 +115,21 @@ Measured on 2026-12-27 on Linux, with the spike of section 4.1. It is on the bra
 - The web build is 3.7 MB, or 0.9 MB in its Brotli files. The Linux binary of the runner is about 200 MB (decision 0020). So the build is small next to the binary.
 - The runner with the page inside is 0.99 MB larger than without it, or 0.4% (Linux x64, 2026-12-28: 258,947,248 bytes against 257,956,016). It holds the Brotli copy of each file, in one archive.
 
+### 2.6 One subscription, two senders
+
+Measured on 2026-12-28 on Linux, in the Chromium of Playwright 1.65.1 with the real push service of Google (FCM). Each sender was a process of its own.
+
+- **One subscription takes pushes from two senders that sign with one VAPID key pair.** Two runners, each with its own data folder and door, sent one push each to one subscription. The service worker showed both, and the one of the second runner linked to the page of the first.
+- 6 new subscriptions got 12 sends each over 50s, by turns from two senders. Each push that the service took (201) arrived.
+- A sender with another key gets 403: "the VAPID credentials in the authorization header do not correspond to the credentials used to create the subscriptions".
+- FCM can answer 410 for a subscription that is some seconds old, and take the next push for it. 5 of 11 new subscriptions got one, and the last 410 came about 4s after the start. So the runner does not remove a subscription for a 410 in its first 60s. It tries again.
+
+Not proven, because no iPhone took part:
+
+- Apple's push service takes two senders with one key. The standard ties a subscription to a key and not to a sender (RFC 8292, section 4), so nothing known speaks against it.
+- Safari shows a declarative push of the second machine, and a tap opens its link in the Home Screen app.
+- Mozilla's push service does the same. It was not tested with two senders.
+
 ## 3. Rules
 
 1. Only the machine that runs a thread writes its log. This rule of decision 0007 stays.
@@ -232,7 +247,7 @@ A device credential can already send a message to an agent, and the agent runs c
 - The runner makes a VAPID key pair on the first use and keeps it in its data folder with mode 0600.
 - The subscriptions move to the SQLite store. The rules of `platform/notify/` that decide when a thread needs the owner move to a shared folder.
 - The runner sends with `web-push`. It needs HTTPS out to the push services.
-- A push that fails with "gone" removes its subscription, as today.
+- A push that fails with "gone" removes its subscription, as today. In the first 60s of a subscription it counts as a failure that a later try can mend (section 2.6).
 
 ### 5.7 Several machines on one phone
 
@@ -241,7 +256,8 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 - The phone installs the app from one machine, its home.
 - Each other machine is a source that the page reads across origins, with a bearer from its own pairing. The door of that machine allows the home origin by name.
 - The page joins the lists, as the desktop app joins sources today.
-- For push, the owner's machines share one VAPID key pair, which the pairing of a second machine copies. Whether one subscription can serve several senders this way is a guess. The task proves it before it builds on it.
+- For push, the owner's machines share one VAPID key pair (section 2.6). The Mac app copies it from socket to socket when it adds a machine, and never the pairing: the private key does not go through the door or the phone.
+- The page of the home may connect only to the machines that the owner added. The home keeps that list, and only its socket changes it. A removed machine forgets the home, its push key and its subscriptions, when it answers. Only a new key pair ends the access of a host that somebody else controls. [Issue 17](issues/17-other-machines-on-the-phone.md) has the contract.
 
 ### 5.8 The automation clock in the runner
 

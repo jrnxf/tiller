@@ -13,7 +13,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query"
 
-import { api } from "@/api/client"
+import { api, ApiRequestError } from "@/api/client"
 import {
   activeRegistration,
   pushSupported,
@@ -32,9 +32,30 @@ export type DevicePush = PushState & {
   browser: "ready" | "unsupported" | "unavailable"
 }
 
-const put = async (subscription: PushSubscription) =>
-  // toJSON() has the endpoint and the two keys that the path reads.
-  pushStateSchema.parse(await api.put(PATH, subscription.toJSON()))
+/**
+ * A new subscription, in the browser and at the runner. The runner can take
+ * the key of another machine between the read of its key and the write here.
+ * It then refuses the subscription, and one with its new key works.
+ */
+async function subscribe(
+  registration: ServiceWorkerRegistration,
+  publicKey: string,
+  again = true,
+): Promise<PushState> {
+  const made = await subscribeWith(registration, publicKey)
+  try {
+    // toJSON() has the endpoint and the two keys that the path reads.
+    const body = { ...made.toJSON(), publicKey }
+    return pushStateSchema.parse(await api.put(PATH, body))
+  } catch (error) {
+    // 409: `key_changed`.
+    const changed = error instanceof ApiRequestError && error.status === 409
+    if (!again || !changed) throw error
+    await made.unsubscribe()
+    const state = pushStateSchema.parse(await api.get(PATH))
+    return await subscribe(registration, state.publicKey, false)
+  }
+}
 
 const drop = async () => pushStateSchema.parse(await api.delete(PATH))
 
@@ -77,8 +98,10 @@ async function readPush(): Promise<DevicePush> {
       return { ...state, browser: "ready" }
     }
     await held.unsubscribe()
-    const made = await subscribeWith(registration, state.publicKey)
-    return { ...(await put(made)), browser: "ready" }
+    return {
+      ...(await subscribe(registration, state.publicKey)),
+      browser: "ready",
+    }
   })
 }
 
@@ -107,7 +130,7 @@ async function turnOn(publicKey: string): Promise<PushState | null> {
   return await inTurn(async () => {
     const held = await registration.pushManager.getSubscription()
     await held?.unsubscribe()
-    return await put(await subscribeWith(registration, publicKey))
+    return await subscribe(registration, publicKey)
   })
 }
 

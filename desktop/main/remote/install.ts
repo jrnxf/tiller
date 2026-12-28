@@ -154,6 +154,16 @@ function binaryOf(version: string): string {
 }
 
 /**
+ * The command that tells a runner about this Mac (`home.ts`). Its input holds
+ * the private push key, so it is no script: `sh -s` would take the key as text
+ * of the script, and some shells keep a here-document in a file. The login
+ * shell of the host reads the words.
+ */
+export function homeCommand(version: string): string[] {
+  return [binaryOf(version), "home", "--json"]
+}
+
+/**
  * A sh function that runs `"$1" start --json` and sets LINE and RC (runner
  * issue 39). The line goes through the file `$2`, not a pipe: the detached
  * runner holds no end of it open. On Linux with systemd-run and linger on, it runs it in a user
@@ -448,11 +458,23 @@ const REMOVE_SERVICE = `remove_service() {
 }`
 
 /**
+ * The runner forgets this Mac and the push key of it (no server spec 5.7).
+ * Only a runner that runs can do it, so it comes before the stop. It names the
+ * version that this Mac told of itself: an older one takes the word as a start.
+ */
+const leaveHome = (version: string | null) =>
+  version === null
+    ? ""
+    : `line=$(printf '{"leave":true}' | ${binaryOf(version)} home --json 2>/dev/null)
+case "$line" in *'"ok":true'*) printf 'left home\\n' ;; esac`
+
+/**
  * Stops the runner, then removes the runner binaries. The data folder, with
  * the store, stays. `removed` comes only after a checked stop.
  */
-export const REMOVE_SCRIPT = `set -u
+export const removeScript = (homeVersion: string | null) => `set -u
 [ -n "\${HOME:-}" ] || { printf 'fail other HOME is not set.\\n'; exit 3; }
+${leaveHome(homeVersion)}
 ${STOP_LOOP}
 ${REMOVE_SERVICE}
 remove_service
@@ -462,8 +484,9 @@ printf 'removed\\n'
 `
 
 /** Stops the runner and leaves its binaries, before the app forgets it. */
-export const STOP_SCRIPT = `set -u
+export const stopScript = (homeVersion: string | null) => `set -u
 [ -n "\${HOME:-}" ] || { printf 'fail other HOME is not set.\\n'; exit 3; }
+${leaveHome(homeVersion)}
 ${STOP_LOOP}
 ${REMOVE_SERVICE}
 remove_service
@@ -494,6 +517,8 @@ export const startLineSchema = z.discriminatedUnion("status", [
     // What a reboot does to the automations. An older runner does not say.
     atReboot: z.enum(["starts", "stops"]).nullable().default(null),
     lostEnv: z.array(z.string()).default([]),
+    // Whether the command of the runner knows `home --json`.
+    takesHome: z.boolean().default(false),
   }),
   z.object({
     ok: z.literal(true),
@@ -514,6 +539,8 @@ export type StartLine = z.infer<typeof startLineSchema>
  * line of `start`.
  */
 export type ScriptOutput = {
+  /** The runner forgot the home, with its push key (`leaveHome`). */
+  leftHome: boolean
   fail: { kind: string; text: string } | null
   start: StartLine | null
   /** A JSON line of `start` with `ok: false`, or one with a wrong shape. */
@@ -530,6 +557,7 @@ export type ScriptOutput = {
 }
 
 export function parseScript(stdout: string): ScriptOutput {
+  let leftHome = false
   let fail: ScriptOutput["fail"] = null
   let start: StartLine | null = null
   let startError: string | null = null
@@ -542,6 +570,8 @@ export function parseScript(stdout: string): ScriptOutput {
     } else if (line === "scope none" || line.startsWith("scope none ")) {
       scope = "none"
       scopeError = line.slice("scope none".length).trim() || null
+    } else if (line === "left home") {
+      leftHome = true
     } else if (line.startsWith("fail ")) {
       const rest = line.slice(5)
       const space = rest.indexOf(" ")
@@ -568,5 +598,5 @@ export function parseScript(stdout: string): ScriptOutput {
       }
     }
   }
-  return { fail, start, startError, scope, scopeError }
+  return { leftHome, fail, start, startError, scope, scopeError }
 }

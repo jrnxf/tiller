@@ -30,22 +30,24 @@ function readPayload(event) {
 function notificationOf(payload) {
   const inner = payload.notification
   if (inner && typeof inner === "object") {
-    const id = inner.data && inner.data.id
-    return { title: inner.title, body: inner.body, url: inner.navigate, id }
+    const { title, body, navigate: url, data: send } = inner
+    return { title, body, url, send }
   }
   return payload
 }
 
 // Tells the runner that a push came (no server spec 5.6), so Settings can say
-// when. A push of the hub has no id. A report that fails is lost: the alert
-// is what counts.
-async function report(id) {
-  if (typeof id !== "string") return
+// when. `send` names the push and the runner that sent it: another machine of
+// the owner sends to this subscription too, and only the runner of this page
+// gets the report. A push of the hub has no id. A report that fails is lost:
+// the alert is what counts.
+async function report(send) {
+  if (!send || typeof send.id !== "string") return
   try {
     await fetch("/v1/push/report", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id: send.id, runner: send.runner }),
     })
   } catch {
     // The device is not on the network of the runner.
@@ -57,7 +59,7 @@ self.addEventListener("push", (event) => {
   // when this handler shows none. The event then has no data.
   if (event.notification) {
     const { data } = event.notification
-    event.waitUntil(report(data && data.id))
+    event.waitUntil(report(data))
     return
   }
   const payload = notificationOf(readPayload(event))
@@ -70,7 +72,7 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration
       .showNotification(title, { body, icon: "/favicon.svg", data: { url } })
-      .then(() => report(payload.id)),
+      .then(() => report(payload.send)),
   )
 })
 
