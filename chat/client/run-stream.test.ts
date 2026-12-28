@@ -14,7 +14,7 @@ import { buildTurns } from "./turns"
 
 import type { ApiRunDelta, ApiRunEnd, StoredEvent } from "../protocol"
 
-// A stored event goes in with its seq as the frame id, as the server sends it.
+// A stored event goes in with its seq as the frame id, as the runner sends it.
 function stored(event: StoredEvent): RunStreamFrame {
   return { event: event.type, id: event.seq, data: event }
 }
@@ -321,7 +321,7 @@ describe("reduceRunView stored events", () => {
     // A client that connects later learns the cut from the snapshot.
     const late = play([...start, output(line.repeat(300), true, true)])
     expect(late.steps[0]?.liveCut).toBe(true)
-    // A delta after a skip of the service replaces the output, with a cut.
+    // A delta after a skip of the runner replaces the output, with a cut.
     const skipped = reduceRunView(live, output("ok 9\n", undefined, true))
     expect(skipped.steps[0]).toMatchObject({
       liveOutput: "ok 9\n",
@@ -514,7 +514,7 @@ describe("reduceRunView stored events", () => {
       state: "denied",
       note: "The trip moved.\n\nNot now.",
     })
-    // The server gave the notes to the answer.
+    // The runner gave the notes to the answer.
     expect(view.notes).toEqual([])
     const ended = play(
       [
@@ -615,7 +615,7 @@ describe("reduceRunView stored events", () => {
   })
 
   // The budget asks on the row of the call that it held (askApproval takes
-  // the call id). A deny ends the run: the service cancels it, so the page
+  // the call id). A deny ends the run: the runner cancels it, so the page
   // must not say "Running" until the cancel. An approve resumes it.
   describe("a budget approval on a call row", () => {
     const update = (seq: number, id: string, state: "approved" | "denied") =>
@@ -866,7 +866,7 @@ describe("reduceRunView stored events", () => {
 })
 
 describe("reduceRunView step clock", () => {
-  // The service sends each stored event with the time that the log took it,
+  // The runner sends each stored event with the time that the log took it,
   // and the view counts the duration of a step from that.
   const at = (frame: RunStreamFrame, ms: number): RunStreamFrame =>
     "seq" in frame.data
@@ -905,7 +905,7 @@ describe("reduceRunView step clock", () => {
     expect(input.steps[0]?.startedAt).toBe(2_000)
   })
 
-  // Bug: a step time read 1.6s before a restart of the service and 1.5s
+  // Bug: a step time read 1.6s before a restart of the runner and 1.5s
   // after it, because each event got its time from the moment its frame
   // came, which differs on each load by the delay of the network.
   test("the same events give the same step and turn times on every load", () => {
@@ -959,7 +959,7 @@ describe("reduceRunView step clock", () => {
         13_350,
       ],
     ]
-    // Two loads: each frame comes a few milliseconds after the service sent
+    // Two loads: each frame comes a few milliseconds after the runner sent
     // it, and not by the same delay on both.
     const load = (delays: number[]) => {
       const view = play(
@@ -1026,7 +1026,7 @@ describe("reduceRunView step clock", () => {
     ])
     expect(old.endedAt).toBe(3_000)
 
-    // Bug: a service restart cut the stream before its count-0 event, so
+    // Bug: a runner restart cut the stream before its count-0 event, so
     // the run resumed by recovery kept a live subagent and never stopped.
     const resumed = play(
       [
@@ -1039,7 +1039,7 @@ describe("reduceRunView step clock", () => {
   })
 
   // Bug: a step that runs counts from the time of the browser, which need
-  // not match the clock of the service.
+  // not match the clock of the runner.
   test("a clock frame sets one offset for the clocks that run now", () => {
     const view = play([
       { event: "clock", data: { type: "clock", now: 95_000 }, at: 5_000 },
@@ -1296,7 +1296,7 @@ describe("reduceRunView step clock", () => {
 describe("reduceRunView reconnect", () => {
   test("an event with a seq at or below the last one is applied one time", () => {
     const first = play([stored(runStart), stored(textStart)])
-    // The server replays from the id that the client sent. A manual reconnect
+    // The runner replays from the id that the client sent. A manual reconnect
     // that passes no id replays the whole log, so every old seq returns.
     const replayed = play([stored(runStart), stored(textStart)], first)
     expect(replayed).toBe(first)
@@ -1446,7 +1446,7 @@ describe("reduceRunView cancel", () => {
 })
 
 describe("reduceRunView end", () => {
-  // Bug: a run that failed before the service stopped its open steps showed
+  // Bug: a run that failed before the runner stopped its open steps showed
   // the cut step as live for good.
   test("end sets the final state and stops the open step", () => {
     const view = play(

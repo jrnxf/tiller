@@ -265,7 +265,7 @@ export function AutomationForm({
   }
   const [tried, setTried] = React.useState(false)
   const [busy, setBusy] = React.useState<"save" | "delete" | null>(null)
-  /** What the service refused, until the owner changes a field. */
+  /** What the runner refused, until the owner changes a field. */
   const [refused, setRefused] = React.useState<{
     field: FormField | null
     text: string

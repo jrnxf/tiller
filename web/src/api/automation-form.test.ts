@@ -267,7 +267,7 @@ test("a reminder on a GitHub event has no Mac that reads GitHub", () => {
   )
   const patch = patchOf(values(watched, timed), timed)
   expect(patch).toMatchObject({ runner: "runner-1" })
-  // Back at a time, the service refuses a runner with no thread.
+  // Back at a time, the runner refuses a runner with no thread.
   const evented = { ...timed, trigger: values(watched, timed).trigger }
   const again = changed({ schedule: values(emptyForm, timed).schedule })
   expect(patchOf(values(again, evented), evented)).toEqual({

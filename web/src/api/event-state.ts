@@ -77,7 +77,7 @@ export function readWords(
   if (trouble !== null) return trouble
   if (fields.state !== "active") return "GitHub is not read while it is paused."
   const { eventReadAt: readAt } = fields
-  // An older service does not say.
+  // An older runner does not say.
   if (readAt === undefined) return null
   return readAt === null
     ? `${atStart(inside(runner))} did not read GitHub yet.`

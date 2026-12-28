@@ -278,7 +278,7 @@ function onSegment(
 /**
  * The view at the end of a replay. A replay that ends after the last
  * answer of a wait, with no `run.start` after it, shows a resume that the
- * service did not start: it waits in the queue, or a hold keeps it. The run
+ * runner did not start: it waits in the queue, or a hold keeps it. The run
  * still waits, as its row says, so the page shows that until the resume
  * starts. A live answer keeps its `running`, so the page changes once.
  */
@@ -551,7 +551,7 @@ export function reduceSessionView(
 ------------------------------------------------------------------ */
 
 /**
- * Reads one SSE body into frames. Each frame of the chat server stream
+ * Reads one SSE body into frames. Each frame of the session stream
  * (chat/server/stream.ts) is one SSE message: a stored event has an `id:`
  * line, its cursor. A delta of text, thinking or tool output becomes a delta
  * frame. The other frames go as they are.
@@ -572,7 +572,7 @@ export function parseSseFrame(
   }
   const record = data as Record<string, unknown>
   if (typeof record.type !== "string" || record.type !== name) return null
-  // The server wrote each frame. Only its type is checked here.
+  // The runner wrote each frame. Only its type is checked here.
   if (id !== null) {
     return { type: "event", cursor: id, event: data as SessionEvent }
   }

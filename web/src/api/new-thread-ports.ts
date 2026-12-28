@@ -28,7 +28,7 @@ export const FAKE_FOLDER = "/home/user/code/sketches"
 /**
  * The folder dialog of the window: the preload call of the desktop shell.
  * A dev build in the browser gets a fake that gives one folder, so the
- * fake source can start a thread there. A browser app has none.
+ * fake source can start a thread there. A page at a door has none.
  */
 export const appChooseFolder: ChooseFolder | null = shell
   ? shell.chooseFolder.bind(shell)

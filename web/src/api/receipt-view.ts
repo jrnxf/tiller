@@ -2,7 +2,7 @@
 // facts of the card, the words of a folded one, and what each time says.
 // The card draws it (`components/automations/receipt-card.tsx`).
 //
-// The rule in words is the text of the service, so the first load of a
+// The rule in words is the text of the runner, so the first load of a
 // thread does not bring `cronstrue`.
 import {
   modeName,

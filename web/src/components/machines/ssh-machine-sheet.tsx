@@ -413,7 +413,7 @@ export function machineNotices(
     )
     if (machine.lostEnv.length > 0) {
       notices.push(
-        `tiller does not run as a service on ${machine.host}, because the service would not have ${machine.lostEnv.join(", ")}. Export it in the profile of your login shell there, such as ~/.profile. The next change of an automation tries again.`,
+        `tiller does not run as a service on ${machine.host}, because the runner would not have ${machine.lostEnv.join(", ")}. Export it in the profile of your login shell there, such as ~/.profile. The next change of an automation tries again.`,
       )
     }
   }

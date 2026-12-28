@@ -140,7 +140,7 @@ export type Turn = {
   calls: CallGroup[]
   /** One line for the turn: its first text line, else its tools. */
   title: string
-  /** When the turn began, on the service clock. */
+  /** When the turn began, on the runner clock. */
   startedAt: number | null
   /**
    * The waits of its run for the owner, so a clock inside the turn can
@@ -151,7 +151,7 @@ export type Turn = {
   durationMs: number | null
   /** The part of `durationMs` before the model call ended. */
   modelMs: number | null
-  /** The rest: the tools ran, or the service waited for them. */
+  /** The rest: the tools ran, or the runner waited for them. */
   toolMs: number | null
   /** Null until a cost event names a step of the turn. */
   costUsd: number | null
@@ -178,7 +178,7 @@ function readInput(step: StreamStep): number {
 }
 
 /**
- * The steps in turns. The service names the first step of each model call
+ * The steps in turns. The runner names the first step of each model call
  * on step.start (`turn`). An older event has none, so two fallbacks:
  * - the first block of a model call holds what the call read, so a step
  *   with input tokens starts a turn;
@@ -642,7 +642,7 @@ export function buildTurns(input: TurnsInput, cache?: TurnsCache): Turn[] {
 /**
  * The result sentence of the run. The run row cuts it to 200 characters, so
  * the StructuredOutput call of the turn gives the whole of it. The call
- * counts only when the run row holds its sentence: the service can refuse
+ * counts only when the run row holds its sentence: the runner can refuse
  * the output with the result schema of the agent, and then keeps the text.
  */
 function resultSentence(
@@ -722,7 +722,7 @@ export function toolResultLine(output: string | null): string {
 /** One turn of a reply, with the step where the run failed in it. */
 export type ReplyTurn = { turn: Turn; failedStep: number | null }
 
-/** The call that hands the result of the run to the service. */
+/** The call that hands the result of the run to the runner. */
 export const RESULT_TOOL = "StructuredOutput"
 
 /**

@@ -33,10 +33,10 @@ export type FileLimits =
   | { kinds: readonly ("image" | "file")[]; maxBytes: number }
 
 /**
- * A file whose last put is older than this goes up again before a send
- * (hub copy issue 11). The runner keeps an unsent file 24h after its last put, so a
- * draft that waits a day still sends a file that the runner holds. A younger
- * put needs no second one: the command reaches the runner well inside the 24h.
+ * A file whose last put is older than this goes up again before a send. The
+ * runner keeps an unsent file 24h after its last put, so a draft that waits a
+ * day still sends a file that the runner holds. A younger put needs no second
+ * one: the command reaches the runner well inside the 24h.
  */
 export const PUT_AGAIN_AFTER_MS = 60 * 60 * 1000
 

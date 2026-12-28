@@ -222,7 +222,7 @@ export function ScreenError({
   const message = error instanceof Error ? error.message : ""
   return (
     <p role="alert" className="px-6 py-5 text-[0.8125rem] text-destructive">
-      {notFound ? missing : `The service did not give ${what}. ${message}`}
+      {notFound ? missing : `The machine did not give ${what}. ${message}`}
     </p>
   )
 }

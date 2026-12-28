@@ -187,7 +187,7 @@ export function todayWords(
   const used = history.runs.filter(
     (run) =>
       isToday(run) &&
-      // The service clears the thread of a run that it took back.
+      // The runner clears the thread of a run that it took back.
       run.thread !== null &&
       (run.outcome !== "failed" || run.startedAt !== null),
   ).length
@@ -303,7 +303,7 @@ export function historyRow(
   now: number,
 ): HistoryRow {
   const { outcome, startedAt, endedAt, waitsSince, waitedMs, lateMs } = run
-  // An older service does not send these.
+  // An older runner does not send these.
   const events = run.events ?? null
   const base = {
     id: run.id,
@@ -324,7 +324,7 @@ export function historyRow(
     ],
     late:
       lateMs === null || lateMs < MINUTE ? null : `${ageWords(lateMs)} late`,
-    // A service that does not say has no such field.
+    // A runner that does not say has no such field.
     thread: run.threadOpens === false ? null : run.thread,
   }
   if (outcome === null) {

@@ -55,7 +55,7 @@ const resumeChoices: readonly Choice<"default" | "on" | "off">[] = [
 function ResumeRow({ repository }: { repository: string }) {
   const view = useRunnerView()
   const { values, failed, retry, change } = useSavedRunnerSettings()
-  // The browser app has no runner, and a runner that does not answer gives
+  // A page at a door shows none, and a runner that does not answer gives
   // no settings (spec 5.14).
   if (!readsMacRunner || view.state !== "ok") return null
   if (failed) return <RunnerSettingsFailed retry={retry} />

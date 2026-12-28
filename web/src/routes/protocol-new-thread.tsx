@@ -1074,8 +1074,6 @@ function NewThreadPage({
     if (draftFiles.old() && !(await putFirst(draftFiles.putAgain))) return
     const message = firstMessage(up)
     if (tooLarge(message)) return
-    // TODO(desktop shell issue 10): send the place chip with the command.
-    // Each thread runs on this Mac until a host runner speaks the protocol.
     const command = createOrRetry(kept.current, {
       runner,
       place: placeOf(item),

@@ -13,7 +13,7 @@ const THINKING_COUNT_FROM_SECS = 3
 /**
  * "Thinking 4s": the live label while the agent thinks. The light of the
  * shimmer is the full text color, so it shows on muted text in both themes.
- * `since` is a time of the service, so a reload or a new label keeps the
+ * `since` is a time of the runner, so a reload or a new label keeps the
  * count. The count shows from `THINKING_COUNT_FROM_SECS` on, and not at all
  * when `since` is null. `since` must stay the same until the row goes away:
  * a later `since` takes the count away or starts it again.
