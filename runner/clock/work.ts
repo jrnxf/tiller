@@ -14,16 +14,20 @@ import type { Store } from "../store/store"
  * - reminder: a reminder is due. `thread` is null when no thread gets its
  *   line. This one comes again until a listener took it (`Clock.onNews`), so
  *   the sender claims it by its `run`.
+ * - reads_stopped: no GitHub event starts these automations until the owner
+ *   signs in, or can read the repository (event triggers spec 5.11).
  */
 export type AutomationNews = {
-  automation: string
   /** The words for the lock screen, and the page that a tap opens. */
   push: AutomationPush
 } & (
-  | { kind: "missed" }
-  | { kind: "failed"; run: string; thread: string | null }
-  | { kind: "asks"; run: string; thread: string; again: boolean }
-  | { kind: "reminder"; run: string; thread: string | null }
+  | ({ automation: string } & (
+      | { kind: "missed" }
+      | { kind: "failed"; run: string; thread: string | null }
+      | { kind: "asks"; run: string; thread: string; again: boolean }
+      | { kind: "reminder"; run: string; thread: string | null }
+    ))
+  | { kind: "reads_stopped"; automations: string[] }
 )
 
 /** The part of the store that the clock works with. */
@@ -32,6 +36,7 @@ export type ClockStore = Pick<
   | "automationEvents"
   | "automationRuns"
   | "automations"
+  | "eventReads"
   | "events"
   | "queue"
   | "receipt"

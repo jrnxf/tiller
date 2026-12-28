@@ -378,6 +378,8 @@ export type RunnerPairingCreate = z.infer<typeof runnerPairingCreateSchema>
  * place that the code leaves it. The runner keeps only its digest.
  */
 export const runnerPairingSchema = z.looseObject({
+  /** For `GET` (a `pairingStatusSchema`) and `DELETE /v1/pairings/:id`. */
+  id: z.uuid(),
   /** The 12 characters of the code, with no dashes. */
   code: z.string().min(1),
   /** `https://<origin>/pair#<code>`, or null when no origin is known. */
@@ -385,6 +387,27 @@ export const runnerPairingSchema = z.looseObject({
   expiresAt: time,
 })
 export type RunnerPairing = z.infer<typeof runnerPairingSchema>
+
+/** One row of `GET /v1/devices` on the socket of a runner. */
+export const runnerDeviceRowSchema = deviceRowSchema.extend({
+  /** The last push that reached the device, or null with none. */
+  lastPushAt: time.nullable(),
+})
+export type RunnerDeviceRow = z.infer<typeof runnerDeviceRowSchema>
+
+/** The answer of `GET /v1/devices` on the socket of a runner. */
+export const runnerDeviceListSchema = z.object({
+  devices: z.array(runnerDeviceRowSchema),
+})
+export type RunnerDeviceList = z.infer<typeof runnerDeviceListSchema>
+
+/**
+ * The name of the event of `GET /v1/devices/events` on the socket of a
+ * runner. One comes when the stream opens, and one for each new device. Its
+ * data is `{}`: the reader reads the list again, so it also learns of a
+ * device that paired while it was away.
+ */
+export const DEVICES_EVENT = "devices"
 
 // --- The door of a runner, on its socket --------------------------------------
 
@@ -432,3 +455,58 @@ export const doorPatchSchema = z.object({
     .optional(),
 })
 export type DoorPatch = z.infer<typeof doorPatchSchema>
+
+/**
+ * The results of the check of the public origin (no server spec 5.3).
+ * - ok: this runner answered at the origin.
+ * - off: the door does not listen, so nothing was asked.
+ * - no_answer: no server answered in time, or the name has none.
+ * - certificate: a device would not trust the certificate.
+ * - other_server: a server answered, and it is not this runner.
+ * - host_changed: the front reaches the door under another `Host`.
+ */
+export const DOOR_CHECK_RESULTS = [
+  "ok",
+  "off",
+  "no_answer",
+  "certificate",
+  "other_server",
+  "host_changed",
+] as const
+
+/** The answer of `POST /v1/door/check` on the socket. The body is empty. */
+export const doorCheckSchema = z.object({
+  result: z.enum(DOOR_CHECK_RESULTS),
+  /** One sentence for the owner: what is wrong, or that it works. */
+  message: z.string(),
+})
+export type DoorCheck = z.infer<typeof doorCheckSchema>
+
+/**
+ * What the `tailscale` command of the machine says.
+ * - missing: the machine has no such command.
+ * - failed: the command gave no answer that this runner knows.
+ * - signed_out, stopped: Tailscale is not in use now.
+ * - no_certificates: its network has no HTTPS certificates.
+ * - ready: it can serve the door, and `command` starts that.
+ * - serving: it serves the door at `origin`.
+ */
+export const TAILSCALE_STATES = [
+  "missing",
+  "failed",
+  "signed_out",
+  "stopped",
+  "no_certificates",
+  "ready",
+  "serving",
+] as const
+
+/** The answer of `GET /v1/door/tailscale` on the socket. */
+export const doorTailscaleSchema = z.object({
+  state: z.enum(TAILSCALE_STATES),
+  /** The origin that it gives the door, in `ready` and `serving`. */
+  origin: z.string().nullable(),
+  /** What the owner runs in a terminal, in `ready`. The runner never runs it. */
+  command: z.string().nullable(),
+})
+export type DoorTailscale = z.infer<typeof doorTailscaleSchema>

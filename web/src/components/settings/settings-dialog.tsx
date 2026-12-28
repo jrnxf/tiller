@@ -56,6 +56,7 @@ import {
   DevicesSection,
   GeneralSection,
   NotificationsSection,
+  PhoneSection,
   ProvidersSection,
   sectionShows,
   ShortcutSection,
@@ -129,6 +130,7 @@ const panes: Record<SettingsSectionId, Pane> = {
   approvals: groups("approvals", ApprovalsSection),
   shortcut: groups("shortcut", ShortcutSection),
   machines: { Screen: MachinesPane, Skeleton: MachinesSkeleton },
+  phone: groups("phone", PhoneSection),
   repositories: { Screen: RepositoriesPane, Skeleton: RepositoriesSkeleton },
   providers: groups("providers", ProvidersSection),
   automations: groups("automations", AutomationsSection),
@@ -144,6 +146,14 @@ function shownSections() {
     ]
     return shows === undefined || shows()
   })
+}
+
+/** The place to show: General for a section that this build hides. */
+function shownPlace(place: SettingsPlace): SettingsPlace {
+  if (place.kind === "list") return place
+  return shownSections().some(({ id }) => id === place.section)
+    ? place
+    : { kind: "section", section: "general", detail: null }
 }
 
 const sectionGroups = ["App", "Where work runs", "Account"] as const
@@ -409,7 +419,11 @@ function PhoneSettings({ place }: { place: SettingsPlace }) {
  * empty during the closing motion.
  */
 export function SettingsDialog() {
-  const place = useSettingsPlace()
+  const asked = useSettingsPlace()
+  const place = React.useMemo(
+    () => (asked === null ? null : shownPlace(asked)),
+    [asked],
+  )
   const settings = useSettings()
   const phone = useIsPhone()
   const popup = React.useRef<HTMLDivElement>(null)

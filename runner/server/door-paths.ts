@@ -4,6 +4,8 @@
 // here. The terminals, the pairings, the removal of a device, the settings of
 // the runner, the door itself, the hub and the repositories have no line on
 // purpose.
+import { DOOR_CHECK_PATH } from "./door-check"
+
 import type { Command } from "@jrnxf/tiller/chat/protocol"
 
 export type DoorPath = {
@@ -13,7 +15,7 @@ export type DoorPath = {
    * first line that fits serves, so a fixed part stands before an `:id`.
    */
   path: string
-  /** Answers with no credential. Only a redeem has it. */
+  /** Answers with no credential. Only a redeem and the check have it. */
   public?: true
   /**
    * How the door serves the path:
@@ -23,7 +25,7 @@ export type DoorPath = {
    * - command: as absent, for a command of `DOOR_COMMANDS`.
    * - automation-settings: as absent, for a patch that names no `modes`.
    * - upload: the handler reads the raw bytes, under the upload bounds.
-   * - redeem, device: the door answers itself.
+   * - redeem, check, device: the door answers itself.
    */
   serve?:
     | "stream"
@@ -31,6 +33,7 @@ export type DoorPath = {
     | "automation-settings"
     | "upload"
     | "redeem"
+    | "check"
     | "device"
   /** The most bytes of a JSON body. With none, the path takes no body. */
   maxBody?: number
@@ -40,7 +43,9 @@ const KIB = 1024
 
 export const DOOR_PATHS: readonly DoorPath[] = [
   { method: "GET", path: "/v1/info" },
-  { method: "GET", path: "/v1/providers" },
+  // The providers too. `/v1/providers` names the arguments of an ACP agent,
+  // and those can hold a key.
+  { method: "GET", path: "/v1/new-thread" },
   { method: "GET", path: "/v1/limits" },
   { method: "GET", path: "/v1/search" },
   { method: "GET", path: "/v1/threads" },
@@ -65,6 +70,13 @@ export const DOOR_PATHS: readonly DoorPath[] = [
     public: true,
     maxBody: 4 * KIB,
   },
+  // The proof of a check of the public origin, only while that check runs.
+  {
+    method: "GET",
+    path: `${DOOR_CHECK_PATH}/:id`,
+    serve: "check",
+    public: true,
+  },
   { method: "GET", path: "/v1/devices", serve: "device" },
   { method: "GET", path: "/v1/automations" },
   { method: "POST", path: "/v1/automations", maxBody: 64 * KIB },
@@ -88,12 +100,9 @@ export const DOOR_PATHS: readonly DoorPath[] = [
 ]
 
 /**
- * The commands that a device may send: a message, an approval, an answer, a
- * stop and a new thread. A message and a new thread can name the model, the
- * effort and the permission mode, as the composer sends them. The others stay
- * closed, as a path does, until a task adds them: `option.set`, which changes
- * the options of a thread with no message, a rename, a delete, git and the
- * pull request.
+ * The commands that a device may send: what a phone could send through the
+ * hub. The handler of each one checks its input by itself. A command with no
+ * line here is refused, so a new one stays closed until a task adds it.
  */
 export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "thread.create",
@@ -104,6 +113,23 @@ export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "turn.cancel",
   "turn.retry",
   "task.stop",
+  // Only a known effort or permission mode. The model is any text that is not
+  // blank, because an agent can take a name that its list does not hold.
+  "option.set",
+  // The title and the archive mark, on its own thread only.
+  "thread.update",
+  "thread.delete",
+  // The four git commands run only in a trusted folder, with no turn in
+  // flight, and on the commit and the branch that the device saw.
+  "git.draft",
+  "git.commit",
+  "git.push",
+  "pr.create",
+  // Only a pull request that is linked to the thread. A merge also names the
+  // head commit that the device saw.
+  "pr.ready",
+  "pr.merge",
+  "pr.fix",
 ])
 
 const lines = DOOR_PATHS.map((line) => ({

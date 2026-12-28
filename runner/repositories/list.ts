@@ -40,7 +40,7 @@ import type { Setting } from "./git-config"
 /** The folder is not an absolute path of a folder that exists on the Mac. */
 export class FolderMissing extends Error {
   constructor(folder: string) {
-    super(`${folder} is not a folder on this Mac.`)
+    super(`${folder} is not a folder on the machine that runs the agents.`)
     this.name = "FolderMissing"
   }
 }

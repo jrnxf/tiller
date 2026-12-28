@@ -15,7 +15,8 @@
 // service (`service/cli.ts`, runner spec 5.18). `runner start --json` and
 // `runner stop --json` start and stop it as a plain process, for a machine
 // that the Mac app adds over SSH (`remote/start.ts`, runner spec 5.19).
-// `runner pair` prints a code that pairs a device (`access/cli.ts`).
+// `runner pair` prints a code that pairs a device, and `runner phone
+// on|off|status` turns the door for the devices on or off (`access/cli.ts`).
 import {
   approvalEventSchema,
   deltaEventSchema,
@@ -60,9 +61,7 @@ import {
 } from "./drivers/codex/driver"
 import { makeFakeDriver, type FakeTurn } from "./drivers/fake"
 import { startEventLoop } from "./events/loop"
-import { makeTriggerList } from "./events/triggers"
 import { makeGithubClient } from "./github/client"
-import { makeGitHubReportApi } from "./hub/automations"
 import { openRunnerHubLine } from "./hub/line"
 import { runnerName } from "./identity"
 import { openRunnerLog, type RunnerLog } from "./launchd/log"
@@ -525,12 +524,10 @@ async function main() {
   })
   tools.bind(core)
   // The line to the hub (hub copy issue 04). The socket serves its pairing.
-  const triggers = makeTriggerList()
   const hub = openRunnerHubLine({
     folder,
     core,
     name,
-    triggers,
     providers: () => providers(core.acpAgents, sandbox?.reason() ?? null),
     // The read can start a Codex process: not for a fake runner of a test.
     ...(script === null ? { limits: readLimits } : {}),
@@ -543,14 +540,13 @@ async function main() {
     await core.stop()
     throw error
   }
-  // Before the line: its first list starts the reads.
   const events = startEventLoop({
-    triggers,
+    clock: core.clock,
     github,
+    machine: name,
     signIn: () => core.github(),
     checkSignIn: () => core.checkGithub(),
     store: core.events,
-    report: makeGitHubReportApi({ hub: () => hub.target() }).report,
   })
   hub.start()
   const served = server
@@ -601,10 +597,11 @@ if (process.argv[2] === "mcp-bridge") {
   // Only a compiled runner installs itself: from source, execPath is Bun.
   const bundled = typeof RUNNER_BUILD === "string" ? process.execPath : null
   process.exit(await runService(process.argv.slice(3), { bundled }))
-} else if (process.argv[2] === "pair") {
-  const { runPair } = await import("./access/cli")
+} else if (process.argv[2] === "pair" || process.argv[2] === "phone") {
+  const { runPair, runPhone } = await import("./access/cli")
+  const command = process.argv[2] === "pair" ? runPair : runPhone
   process.exit(
-    await runPair(process.argv.slice(3), {
+    await command(process.argv.slice(3), {
       socket: join(dataFolder(), SOCKET_FILE),
     }),
   )

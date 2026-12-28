@@ -1,6 +1,10 @@
 # GitHub events to the local clock
 
-Status: not started.
+Status: built in PR 1162. Changed from the plan:
+
+- The runner no longer reads GitHub for an automation of the hub, and it does not name `triggers.github` to the hub. Such an automation shows the state "too old" until the hub goes.
+- The store keeps how the reads go and when the owner heard that they stopped (version 22). So a restart does not tell the owner twice.
+- The push of stopped reads ends at `clock.onNews`, with the kind `reads_stopped`. The push task sends it.
 
 Wave 3. Spec: [tiller with no server](../spec.md), section 5.9.
 

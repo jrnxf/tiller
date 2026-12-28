@@ -113,6 +113,7 @@ Measured on 2026-12-27 on Linux, with the spike of section 4.1. It is on the bra
 - The front closed its connection to the door within 100ms after the browser closed a stream.
 - With two proxies, `X-Forwarded-Proto` said `http` at the door while the browser used HTTPS. So the door compares the `Origin` header with the stored public origin (section 5.1), and never with the forwarded headers.
 - The web build is 3.7 MB, or 0.9 MB in its Brotli files. The Linux binary of the runner is about 200 MB (decision 0020). So the build is small next to the binary.
+- The runner with the page inside is 0.99 MB larger than without it, or 0.4% (Linux x64, 2026-12-28: 258,947,248 bytes against 257,956,016). It holds the Brotli copy of each file, in one archive.
 
 ## 3. Rules
 
@@ -179,7 +180,7 @@ Each part is proposed. The gate can change it.
 
 - The rules of the sign-in spec carry over: a one-time pairing with a short life, a credential of 32 random bytes, and only its hash in the store.
 - The tables move to the SQLite store of the runner. The pure code of `platform/access/` moves to a shared folder.
-- The Mac app shows the pairing as a code to scan. A machine with no screen prints the link with `tiller-runner pair`.
+- The Mac app shows the pairing as a code to scan. A machine with no screen turns the door on with `tiller-runner phone on --origin https://<host>`, and prints the link with `tiller-runner pair`.
 - A browser holds the credential in the `__Host-` cookie. A source on another origin sends it as a bearer (section 5.7).
 - Settings lists each device with its name, its last use and its last push. "Remove" deletes the credential and closes its streams in the same process.
 - The identity headers of Tailscale are not a sign-in. The credential is the check.
@@ -191,7 +192,7 @@ A device credential can already send a message to an agent, and the agent runs c
 | Paths | Remote device |
 |---|---|
 | The thread list, the streams, one thread, history, seen | Yes |
-| Commands: a message, an approval, an answer, a stop, a new thread | Yes |
+| Commands: a message, an approval, an answer, a stop, a new thread, the options of a thread, a rename, an archive, a delete, git and the pull request | Yes. Each handler checks its own input |
 | Automations and reminders | Yes. The default permission mode of a run changes on the socket only |
 | Search, the providers, the limits, the info | Yes |
 | The files of a thread and uploads, by the rules of today's hub (`platform/hub/files.ts`, `uploads.ts`) | Yes |
@@ -205,6 +206,9 @@ A device credential can already send a message to an agent, and the agent runs c
 - The runner serves the built web UI at the door. The Mac app carries the build. The release asset of the runner carries it too, for a machine added over SSH.
 - The page picks its source by where it runs: in the shell the bridge, else the runner at the page origin. The hub source goes in the last wave.
 - The runner and the page it serves are one version, so no version check runs between them at the door.
+- The door adds one tag to the page, `tiller-source`, so the page knows its source before its first request. The page and its files need no credential, and hold no data of the machine.
+- `GET /v1/new-thread` gives the folders and the providers for a new thread. The door does not serve `/v1/providers`, because it names the arguments of an ACP agent, and those can hold a key.
+- The page shows the name of the machine where the Mac app says "This Mac". It hides each control that has no path at the door, and the automation screens until issue 13.
 
 ### 5.5 The saved copy and the outbox on the phone
 
@@ -245,7 +249,9 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 
 ### 5.9 GitHub triggers
 
-The read loop stays in the runner. It hands each new event to the local clock, not to the hub. The runner writes the seen key and the run in one transaction.
+The read loop stays in the runner. It hands each new event to the local clock, not to the hub. The runner writes the seen key and the run in one transaction. The loop takes what it reads from the active automations of the clock, and follows each change with no restart. An event that the clock did not take comes again at the next read.
+
+The runner keeps how the last read of each repository went, and when the owner heard that the reads stopped. So a restart does not tell the owner twice. The runner no longer reads GitHub for an automation of the hub: that one shows the state "too old" until the hub goes.
 
 ## 6. Decisions
 

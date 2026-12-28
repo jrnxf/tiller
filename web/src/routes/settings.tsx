@@ -1,7 +1,7 @@
 // The settings sections of the settings dialog (settings dialog spec 4):
-// General, Notifications, Approvals, Shortcut, Providers and Devices. The
-// dialog in components/settings/settings-dialog.tsx picks the pane. The
-// browser app hides Shortcut and Providers, and keeps the new thread
+// General, Notifications, Approvals, Shortcut, Phone, Providers and Devices.
+// The dialog in components/settings/settings-dialog.tsx picks the pane. The
+// browser app hides Shortcut, Phone and Providers, and keeps the new thread
 // defaults and the repository marks of the host.
 import { runsOnChoices } from "@jrnxf/tiller/chat/client"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -21,6 +21,7 @@ import { DevicesGroup } from "@/components/access/devices-group"
 import { AcpAgentsSetting } from "@/components/acp-agents-setting"
 import { AppIconSetting } from "@/components/app-icon-setting"
 import { NotificationsSetting } from "@/components/notifications-setting"
+import { PhoneSettings } from "@/components/phone-settings"
 import {
   ChoiceControl,
   ChoiceSkeleton,
@@ -37,7 +38,7 @@ import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import { PairHubLine } from "@/components/workspace/parts"
 import { setChatWidth, useChatWidth, type ChatWidth } from "@/lib/chat-width"
-import { readsHost, shell } from "@/lib/shell"
+import { atDoor, readsHost, shell } from "@/lib/shell"
 import {
   setDarkTheme,
   setTheme,
@@ -367,9 +368,12 @@ export function GeneralSection() {
           <OpenAtLoginSetting api={shell} />
         </SettingsGroup>
       )}
-      <SettingsGroup label="New threads" data-slot="new-threads">
-        <RunsOnSetting />
-      </SettingsGroup>
+      {/* The door serves one machine: there is nothing to choose. */}
+      {!atDoor && (
+        <SettingsGroup label="New threads" data-slot="new-threads">
+          <RunsOnSetting />
+        </SettingsGroup>
+      )}
     </>
   )
 }
@@ -435,9 +439,20 @@ export function DevicesSection() {
   )
 }
 
+/** Phone: the door of the runner of this Mac, and its paired phones. */
+export function PhoneSection() {
+  return <PhoneSettings />
+}
+
 /** Which sections have content in this build (spec, section 4). */
 export const sectionShows = {
+  // A page from a runner has none of these yet.
+  notifications: () => !atDoor,
+  approvals: () => !atDoor,
+  machines: () => !atDoor,
+  automations: () => !atDoor,
   shortcut: () => shell !== undefined,
   providers: () => readsMacRunner,
+  phone: () => readsMacRunner,
   devices: () => readsHub || readsHost,
 } as const

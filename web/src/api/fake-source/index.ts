@@ -45,6 +45,7 @@ import { limitsModule } from "./limits"
 import { listModule } from "./list"
 import { mailboxModule } from "./mailbox"
 import { FAKE_SOURCE_MARK } from "./mark"
+import { phoneModule } from "./phone"
 import { providersModule } from "./providers"
 import { repositoriesModule, setRepository, trustAll } from "./repositories"
 import { searchModule } from "./search"
@@ -83,6 +84,8 @@ const modules: FakeModule[] = [
   gitCommandsModule,
   // A sentence into a draft of an automation (automations issue 12).
   automationDraftModule,
+  // The phone access of Settings (no server issue 05).
+  phoneModule,
 ]
 
 /** The fixture threads. */

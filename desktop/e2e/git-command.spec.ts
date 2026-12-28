@@ -126,7 +126,7 @@ test.beforeAll(async () => {
                   reason: {
                     code: "git_command_unapproved",
                     message:
-                      "The git setting core.pager of this repository runs a shell command that needs your approval. Approve it on the Mac, or remove it from .git/config.",
+                      "The git setting core.pager of this repository runs a shell command that needs your approval. Approve it on the machine that runs the agents, or remove it from .git/config.",
                   },
                 }
               : { command: body.id, state: "accepted" },

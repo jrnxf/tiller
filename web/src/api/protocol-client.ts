@@ -129,7 +129,7 @@ export type ProtocolClient = {
    * away or too old to say, or the hub is older than the path.
    */
   newThreadFacts(
-    runner: string,
+    runner: string | null,
     signal?: AbortSignal,
   ): Promise<NewThreadFacts | null>
   /**
@@ -381,7 +381,9 @@ export function makeProtocolClient(
     },
     async newThreadFacts(runner, signal) {
       const response = await request(
-        `/v1/runners/${encodeURIComponent(runner)}/new-thread`,
+        runner === null
+          ? "/v1/new-thread"
+          : `/v1/runners/${encodeURIComponent(runner)}/new-thread`,
         signal === undefined ? {} : { signal },
       )
       if (response.status === 404) {
