@@ -11,6 +11,7 @@ import {
   suggestionSentence,
   type AutomationSuggestion,
 } from "@/api/automation-suggestions"
+import { macInSentence } from "@/api/automation-summary"
 import {
   automationSettingsQuery,
   awayWords,
@@ -192,8 +193,9 @@ function Body({
             className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
           >
             <p className="min-w-0 text-ui leading-5 text-pretty text-muted-foreground">
-              The agent of {made.defaults?.runnerName ?? "the machine"} does not
-              read a sentence, so a form has each field.
+              The agent of{" "}
+              {macInSentence(made.defaults?.runnerName ?? "the machine")} does
+              not read a sentence, so a form has each field.
             </p>
             <Button
               size="sm"

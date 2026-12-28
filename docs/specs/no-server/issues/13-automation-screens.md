@@ -1,6 +1,19 @@
 # The Automations screens on the runner source
 
-Status: not started.
+Status: items 1 and 4 built in PR <n>. Items 2 and 3 wait for the saved copy (issue 08) and the outbox (issue 09). Changed from the plan:
+
+- A machine is each source of the thread list that is a runner. The app follows one runner today, so the list joins two or more only after issue 17 adds the sources. The screens need no change for that.
+- Until item 2 is built, a machine that does not answer gets one line with its name. The rows that it gave before stay, with their buttons off.
+- Until item 3 is built, the form cannot pick a machine that is off, and a change for it is refused. It never goes to another machine.
+- An edit cannot move an automation to another machine.
+- The count shows the limit of active automations only with one machine, because each machine has its own.
+- At the door, the default permission mode shows as text, because the runner refuses its change there.
+- The service names no automation read in the `Link` header of a page. That header can send no protocol version, and the page now reads its runners.
+
+Where the rest goes:
+
+- Item 2: the read of one list, `automationsQuery` in `web/src/api/automations.ts`. `awayWords` in the same file is the line that the time of the last step replaces.
+- Item 3: the writes in the same file, `makeAutomation`, `actOnAutomation` and `changeAutomation`. The second test below goes with it. `RunnerControl` in `form-fields.tsx` turns a machine that is off away.
 
 Wave 3. Spec: [tiller with no server](../spec.md), section 5.8.
 
