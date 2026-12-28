@@ -1,6 +1,6 @@
 # The hub goes
 
-Status: the first half is built in PR NNNN. The second half, the removal, waits for the end of issue 19.
+Status: the first half is built in PR 1178. The second half, the removal, waits for the end of issue 19.
 
 Changed from the plan of the first half:
 
