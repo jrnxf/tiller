@@ -63,8 +63,11 @@ export function openRepositoryIcons(options: {
     return folders
   }
 
-  async function readNow(key: string): Promise<RepositoryIcon | null> {
-    for (const folder of foldersOf(key)) {
+  async function readNow(
+    key: string,
+    folders: ReadonlySet<string>,
+  ): Promise<RepositoryIcon | null> {
+    for (const folder of folders) {
       try {
         const icon = await read(folder)
         known.set(key, { icon, at: now() })
@@ -81,12 +84,19 @@ export function openRepositoryIcons(options: {
     async find(repository) {
       const key = repositoryKey(repository)
       if (key === null) return null
+      const folders = foldersOf(key)
+      if (folders.size === 0) {
+        // Its last thread or row is gone, so the runner knows it no more.
+        known.delete(key)
+        return null
+      }
       const last = known.get(key)
       if (last !== undefined && now() - last.at < ICON_FRESH_MS) {
         return last.icon
       }
       const running =
-        reading.get(key) ?? readNow(key).finally(() => reading.delete(key))
+        reading.get(key) ??
+        readNow(key, folders).finally(() => reading.delete(key))
       reading.set(key, running)
       return running
     },

@@ -111,9 +111,9 @@ export const DOOR_PATHS: readonly DoorPath[] = [
 ]
 
 /**
- * The commands that a device may send: what a phone needs. The
- * handler of each one checks its input by itself. A command with no
- * line here is refused, so a new one stays closed until a task adds it.
+ * The commands that a device may send: what a phone needs. The handler of each
+ * one checks its input by itself. A command with no line here is refused, so a
+ * new one stays closed until a task adds it.
  */
 export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "thread.create",
