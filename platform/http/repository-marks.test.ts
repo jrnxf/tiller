@@ -12,7 +12,7 @@ import {
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import { fetchAs, signIn } from "@/tests/support/sign-in"
+import { fetchAs, signIn } from "@/platform/testing/sign-in"
 
 import type { ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 

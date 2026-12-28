@@ -27,7 +27,6 @@
     "dist/types/",
     "web/dist/",
     "schemas/",
-    "scripts/fake-service.ts",
     ".env.example"
   ],
   "type": "module",
@@ -60,7 +59,7 @@
     }
   },
   "scripts": {
-    "dev": "vite --config web/vite.config.ts",
+    "dev": "bun scripts/dev.ts",
     "eval": "bun evals/agent/eval.ts",
     "shape": "bun e2e/shape.ts",
     "no-server": "xvfb-run -a -s '-screen 0 1280x800x24' bun e2e/no-server.ts",

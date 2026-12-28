@@ -31,7 +31,7 @@ import {
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import { signIn } from "@/tests/support/sign-in"
+import { signIn } from "@/platform/testing/sign-in"
 
 import type { Notification } from "./channel"
 

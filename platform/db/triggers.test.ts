@@ -3,12 +3,12 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { migrate } from "./migrate"
 import { createDb, type Db } from "./pool"
 import { claimDelivery, releaseDelivery, setDeliveryRun } from "./triggers"
+import { insertHookRun } from "@/platform/testing/hook-receiver"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import { insertHookRun } from "@/tests/support/hook-receiver"
 
 let postgres: TestPostgres
 let db: Db

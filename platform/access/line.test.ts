@@ -23,7 +23,7 @@ import {
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import { signIn, type SignedIn } from "@/tests/support/sign-in"
+import { signIn, type SignedIn } from "@/platform/testing/sign-in"
 
 let postgres: TestPostgres
 let db: Db
