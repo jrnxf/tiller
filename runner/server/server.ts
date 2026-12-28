@@ -61,6 +61,7 @@ import {
 } from "../repositories/list"
 import { openTerminals, type Terminals } from "../terminal/terminals"
 import { accessPaths } from "./access-paths"
+import { automationPaths } from "./automation-paths"
 import { runnerCommand } from "./runner-commands"
 import { terminalPaths } from "./terminal-paths"
 
@@ -267,6 +268,8 @@ function listMessage(frame: ListFrame): string {
       return sse("reset", { type: "reset" })
     case "info":
       return sse("info", { type: "info" })
+    case "automations":
+      return sse("automations", { type: "automations" })
   }
 }
 
@@ -909,6 +912,8 @@ export function startServer(options: ServerOptions): RunnerServer {
       // The app that goes away ends the read.
       return Response.json(await core.drafts.read(body.data, request.signal))
     }
+    const automation = await automationPaths(core.clock.api, request, url)
+    if (automation !== null) return automation
     if (url.pathname === "/v1/limits" && method === "GET") {
       return Response.json({ limits: await readLimits() })
     }

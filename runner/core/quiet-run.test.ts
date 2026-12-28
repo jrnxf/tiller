@@ -46,7 +46,6 @@ function setUp() {
   const server = startToolServer({
     registry: makeTokenRegistry(),
     tools: threadTools,
-    paired: () => true,
     log() {},
   })
   let driver: FakeDriver | undefined

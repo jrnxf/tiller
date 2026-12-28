@@ -1,6 +1,7 @@
 // The automations of this runner for its paths and its tools (automations
-// spec 5.12 and 5.14). It is the `AutomationApi` of the tools, with what only
-// the owner does: run now, the history, restore, the settings and the note.
+// spec 5.12 and 5.14). The tools use a part of it (`AutomationAccess`). Only
+// the owner does the rest: run now, the history, restore, the settings and
+// the note.
 //
 // Each write is one step of the clock. The rules of a write are in
 // shared/automations/.
@@ -70,10 +71,7 @@ export type ClockAnswer<T> =
 
 type Answer<T> = Promise<ClockAnswer<T>>
 
-/**
- * Each call answers a refusal of a rule, and rejects only on a fault. It fits
- * the `AutomationApi` of the tools (../hub/automations.ts).
- */
+/** Each call answers a refusal of a rule, and rejects only on a fault. */
 export type ClockApi = {
   list(): Answer<Automation[]>
   /** `deleted`: also one that a restore can take back. */
