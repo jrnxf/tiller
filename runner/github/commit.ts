@@ -23,6 +23,9 @@
 //   `[id].tsx` is not a glob.
 // - A path whose filter runs a `clean` or `process` command is refused, and
 //   the `noFilters` keys turn off each driver for the calls that remain.
+// - An untracked path that git ignores is refused, so a later push cannot
+//   publish a file such as `.env`. The changes list never shows one, but a
+//   command can name it. A tracked path commits, as with `git commit`.
 //
 // The known limits: an agent process can still add a filter driver between
 // the filter check and `update-index` (as in the reads of changes.ts). It
@@ -267,6 +270,49 @@ async function stagedRemovals(
 }
 
 /**
+ * The first of `names` (one char for each byte) that is on the disk, that
+ * git ignores and that the index of the place does not hold, or null.
+ */
+async function ignoredPath(
+  top: string,
+  names: readonly string[],
+  env: Record<string, string>,
+): Promise<string | null> {
+  const present: string[] = []
+  for (const name of names) {
+    const at = Buffer.concat([
+      Buffer.from(`${top}/`),
+      Buffer.from(name, "latin1"),
+    ])
+    // A path that is gone is a removal, which publishes nothing.
+    const gone = await lstat(at).then(
+      () => false,
+      () => true,
+    )
+    if (!gone) present.push(name)
+  }
+  if (present.length === 0) return null
+  // `check-ignore` takes no literal pathspecs. A name after `./` has no
+  // magic, and it reads no glob.
+  const checked = await git(top, ["check-ignore", "-z", "--stdin"], {
+    env: { ...env, GIT_LITERAL_PATHSPECS: "0" },
+    input: Buffer.from(present.map((name) => `./${name}\0`).join(""), "latin1"),
+  })
+  // 1: git ignores none.
+  if (checked.code === 1) return null
+  if (checked.code !== 0) throw new GitError("git check-ignore failed.")
+  // The output is UTF-8 text, so a name that is not UTF-8 is matched as text.
+  const [first] = checked.out.split("\0")
+  return (
+    present.find(
+      (name) => `./${Buffer.from(name, "latin1").toString()}` === first,
+    ) ??
+    first ??
+    null
+  )
+}
+
+/**
  * The message as `git commit -F` cleans it (`git stripspace`): no space at
  * the end of a line, no blank line at either end, no two blank lines in a
  * row, and a new line at the end. It is empty when only space is left.
@@ -474,6 +520,12 @@ async function commit(
       if (updated.code !== 0) {
         return failed(await updateIndexProblem(top, updated.err, named))
       }
+    }
+    const ignored = await ignoredPath(top, kept, env)
+    if (ignored !== null) {
+      return failed(
+        `Git ignores ${shown(named.get(ignored) ?? ignored)}, so the runner does not commit it. To commit it, run git add -f on it in a terminal first.`,
+      )
     }
     const written = await git(top, ["write-tree"], { env: index })
     const before = await git(top, ["rev-parse", `${command.head}^{tree}`], {
