@@ -1,9 +1,9 @@
 /* global fetch, self, URL */
 // The service worker of the web app (spec 5.12). It shows a notification for
 // every push, tells the runner that sent it that it came, and opens the URL
-// of the payload on a tap. Safari removes the permission of an app that gets a push and
-// shows nothing, so the push handler always calls showNotification, also for
-// an empty or a broken payload.
+// of the payload on a tap. Safari removes the permission of an app that gets a
+// push and shows nothing, so the push handler shows one also for an empty or a
+// broken payload.
 
 self.addEventListener("install", () => {
   void self.skipWaiting()
@@ -24,8 +24,8 @@ function readPayload(event) {
 }
 
 // The service sends a declarative push message: { web_push, notification:
-// { title, body, navigate } }. Safari 18.4 and later shows it with no push
-// event. This handler runs for a browser that does not know that format.
+// { title, body, navigate } }. Safari 18.4 and later shows it by itself. This
+// is for a browser that does not know that format.
 // It still reads the older flat { title, body, url } shape.
 function notificationOf(payload) {
   const inner = payload.notification

@@ -286,19 +286,20 @@ export function startPush(options: PushOptions): Push {
     }
     const { push, seq, seenSeq, endAt } = found
     let seen = false
-    if (push.silent !== true && core.watched(thread)) {
-      const look = looks.get(thread)
-      if (look?.key !== push.key) {
-        const next = { key: push.key, seq, over: false }
-        looks.set(thread, next)
-        later(lookMs, () => {
-          next.over = true
-          if (looks.get(thread) === next) attempt(thread)
-        })
-        return
-      }
+    const look = looks.get(thread)
+    if (look?.key === push.key) {
       if (!look.over) return
+      // The owner can look at the card and close the thread before the wait
+      // is over, so the mark counts also with no stream now.
       seen = seenSeq >= look.seq
+    } else if (push.silent !== true && core.watched(thread)) {
+      const next = { key: push.key, seq, over: false }
+      looks.set(thread, next)
+      later(lookMs, () => {
+        next.over = true
+        if (looks.get(thread) === next) attempt(thread)
+      })
+      return
     }
     looks.delete(thread)
     checked.set(thread, mark)
@@ -356,6 +357,11 @@ export function startPush(options: PushOptions): Push {
             again = true
             if (!stopped) core.push.release(claim)
           }
+        } catch (error) {
+          // No send went out: the file of the key pair cannot be read, say.
+          again = true
+          if (!stopped) core.push.release(claim)
+          console.error(`A push failed: ${textOf(error)}`)
         } finally {
           reminding.delete(claim)
         }

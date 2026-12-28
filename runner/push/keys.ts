@@ -1,3 +1,9 @@
+// The VAPID key pair of this runner (no server spec 5.6). A push service
+// takes a push for a subscription only from the key that made it, so a lost
+// key ends each subscription.
+//
+// The file is made on the first use. The private key leaves it only as the
+// signature of a push: no answer of the door and no line of the log holds it.
 import { randomUUID } from "node:crypto"
 import {
   closeSync,
@@ -9,12 +15,6 @@ import {
   writeSync,
 } from "node:fs"
 import { join } from "node:path"
-// The VAPID key pair of this runner (no server spec 5.6). A push service
-// takes a push for a subscription only from the key that made it, so a lost
-// key ends each subscription.
-//
-// The file is made on the first use. The private key leaves it only as the
-// signature of a push: no answer of the door and no line of the log holds it.
 import { generateVAPIDKeys } from "web-push"
 import { z } from "zod"
 
