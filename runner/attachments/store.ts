@@ -46,7 +46,6 @@ export type RefusedCode =
   | "body_invalid"
   | "file_too_large"
   | "image_too_large"
-  | "hash_mismatch"
 
 export class AttachmentRefused extends Error {
   constructor(
@@ -66,11 +65,6 @@ export type StoredAttachment = AttachmentRef & {
 }
 
 export type PutOptions = {
-  /**
-   * The hash that the bytes must have. Bytes with another hash are refused,
-   * and the store writes nothing (hub copy issue 10).
-   */
-  expect?: string
   /** The `Content-Length` of the upload. The body must have this length. */
   length?: number
 }
@@ -81,9 +75,9 @@ export type AttachmentStore = {
   /**
    * Stores bytes. It streams the body to a temp file and hashes it as it
    * reads, so it never holds a whole file. Throws `AttachmentRefused` for
-   * bytes over a limit, for a body that does not fit its length, and for a
-   * hash that is not `expect`: no file and no row of them stays. The same
-   * bytes give the same id, and keep one file.
+   * bytes over a limit and for a body that does not fit its length: no file
+   * and no row of them stays. The same bytes give the same id, and keep one
+   * file.
    */
   put(
     body: ReadableStream<Uint8Array> | Uint8Array,
@@ -95,15 +89,10 @@ export type AttachmentStore = {
    * whose size is not the size of its row.
    */
   open(id: string): Promise<OpenedAttachment | null>
-  /** Holds a file for an owner: a thread, or `hub` (spec 5.9, the sweep). */
-  hold(owner: string, id: string): void
-  release(owner: string, id: string): void
-  /** The ids that `owner` holds, in the order of their ids. */
-  held(owner: string): string[]
   /**
    * Removes the file and the row that `put` gave as `stored`, for a show
    * that did not commit (spec 5.10). It removes nothing when the row came
-   * before that put, another put of the same bytes came after it, an owner
+   * before that put, another put of the same bytes came after it, a thread
    * holds it, or a draft pins it. True when it removed them.
    */
   discard(stored: StoredAttachment): Promise<boolean>
@@ -314,7 +303,7 @@ export function makeAttachmentStore(
   async function put(
     body: ReadableStream<Uint8Array> | Uint8Array,
     name: string,
-    { expect, length }: PutOptions = {},
+    { length }: PutOptions = {},
   ): Promise<StoredAttachment> {
     if (!nameIsValid(name)) {
       throw refused(
@@ -335,12 +324,6 @@ export function makeAttachmentStore(
       const written = await writeBody(chunksOf(body), temp, length)
       if (written.bytes === 0)
         throw refused("body_invalid", "The file is empty.")
-      if (expect !== undefined && written.hash !== expect) {
-        throw refused(
-          "hash_mismatch",
-          "The bytes do not have the hash that the sender named.",
-        )
-      }
       // Only bytes with the first bytes of an image are read back, and the
       // write kept them under the limit of an image. A JPEG can hold its
       // size after large segments, so the sniff reads the whole image.
@@ -434,10 +417,6 @@ export function makeAttachmentStore(
       if (!(await file.exists()) || file.size !== row.bytes) return null
       return { row, file }
     },
-
-    hold: (owner, id) => rows.hold(owner, id),
-    release: (owner, id) => rows.release(owner, id),
-    held: (owner) => rows.heldBy(owner),
 
     discard(stored) {
       return exclusive(async () => {

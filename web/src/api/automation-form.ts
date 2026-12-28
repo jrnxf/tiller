@@ -294,15 +294,20 @@ export function valuesOf(
   }
 }
 
-/** The base of a new one, with what its form took when it opened. */
+/**
+ * The base of a new one: what its form took when it opened, and the defaults
+ * of the machine that the settings are of.
+ */
 export function baseOfPicked(
   base: FormBase,
   picked: FormPicked,
   settings: AutomationSettings,
 ): FormBase {
   const { runner, model, place } = picked
+  const { result, quiet } = settings.defaults
   const mode = ownerModeOf(settings, model.provider)
-  return { ...base, runner, model, place, mode }
+  const cap = settings.limits.runsPerDay
+  return { ...base, runner, model, place, result, quiet, mode, cap }
 }
 
 /** The live automation as the base of an edit. */
@@ -667,7 +672,7 @@ export function problemsOf(
   )
 }
 
-/** The code of a refusal of the service, and the field that it is about. */
+/** The code of a refusal of the runner, and the field that it is about. */
 const REFUSED_FIELD: Readonly<Record<string, FormField>> = {
   never_due: "schedule",
   too_far: "schedule",
@@ -736,7 +741,7 @@ export function createOf(values: FormValues): AutomationCreate | null {
 
 /**
  * The runner of a reminder with no thread: the one that reads GitHub for its
- * event. At a time it has none, and the service refuses one.
+ * event. At a time it has none, and the runner refuses one.
  */
 const readerOf = ({
   trigger,
@@ -747,7 +752,7 @@ const readerOf = ({
 /**
  * The body of `PATCH /v1/automations/:id`: only what differs from the live
  * automation, so a change of another device stays. It never names `thread`:
- * the service drops the thread of a run that moves, and a reminder keeps its
+ * the runner drops the thread of a run that moves, and a reminder keeps its
  * own.
  */
 export function patchOf(values: FormValues, live: FormBase): AutomationPatch {

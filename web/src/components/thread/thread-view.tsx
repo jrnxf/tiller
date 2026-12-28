@@ -14,6 +14,8 @@ import {
   threadStatus,
   threadTitle,
   threadTurns,
+  type SavedLog,
+  type SavedThreads,
   useThreadLog,
   turnKeys,
   withEarly,
@@ -54,14 +56,15 @@ import {
   PlaceLine,
 } from "./thread-phone"
 import { ThreadTurnView } from "./thread-turn"
-import { ownerOfState, waitsForItsMac } from "@/api/hub-owner"
+import { HOME, isOther } from "@/api/other-machines"
+import { ownMachine } from "@/api/own-machine"
 import {
-  hubArchivedThreadsQuery,
-  hubThreadsQuery,
   protocolArchivedThreadsQuery,
   protocolInfoQuery,
   protocolThreadsQuery,
 } from "@/api/protocol-source"
+import { useKeptThread } from "@/api/saved-threads"
+import { useMachineKey } from "@/app/machine"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import {
   Conversation,
@@ -149,6 +152,11 @@ export type ThreadViewState = {
    * summary, or null when the view has neither.
    */
   provider: string | null
+  /**
+   * When the log was last in step with its source, in ms of this device.
+   * Null while it is in step.
+   */
+  inStepAt: number | null
 }
 
 const ThreadViewContext = React.createContext<ThreadViewState | null>(null)
@@ -602,18 +610,18 @@ function setupOf(
 }
 
 /**
- * "This Mac" for a thread of the own runner, else "Mac" (spec 5.2). A copy
- * of the hub names its Mac, such as "Studio Mac" (hub copy spec 5.12). Null
- * until the info of the source loads, so the pill does not change its word.
+ * "This Mac" for a thread of the own runner (its name in a page from its
+ * door, and for a machine that the owner added), else "Mac" (spec 5.2). `key`:
+ * the key of the source of the info. Null until the info of the source loads,
+ * so the pill does not change its word.
  */
 function placeOf(
   runner: string | undefined,
   info: SourceInfo | null,
-  ownerName?: string,
+  key: string,
 ): string | null {
   if (info === null) return null
-  if (runner === info.id) return "This Mac"
-  return ownerName ?? "Mac"
+  return runner === info.id ? ownMachine(info.name, key).label : "Mac"
 }
 
 /**
@@ -631,11 +639,6 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
     ...protocolArchivedThreadsQuery,
     enabled: false,
   })
-  const { data: hubLoaded } = useQuery({ ...hubThreadsQuery, enabled: false })
-  const { data: hubArchived } = useQuery({
-    ...hubArchivedThreadsQuery,
-    enabled: false,
-  })
   const { data: loadedInfo } = useQuery({
     ...protocolInfoQuery,
     enabled: false,
@@ -647,26 +650,19 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
   const fromRunner = [...(loaded ?? []), ...(archived ?? [])].find(
     (one) => one.id === threadId,
   )
-  const fromHub = [...(hubLoaded ?? []), ...(hubArchived ?? [])].find(
-    (one) => one.id === threadId,
-  )
-  const summary = row?.summary ?? fromRunner ?? fromHub
+  const summary = row?.summary ?? fromRunner
   if (summary === undefined) return null
   // The same info as the view of its source, so the pill keeps its word.
-  const hub =
-    row === undefined ? fromRunner === undefined : row.sourceKind === "hub"
-  const info = hub
-    ? (snapshot.sources.find((source) => source.config.kind === "hub")?.info ??
-      null)
-    : (snapshot.sources.find((source) => source.config.kind === "runner")
-        ?.info ??
-      loadedInfo ??
-      null)
+  const key = row?.source ?? HOME
+  const info =
+    snapshot.sources.find((source) => source.config.key === key)?.info ??
+    (key === HOME ? loadedInfo : null) ??
+    null
   return {
     title: summary.title ?? "New thread",
     repository: summary.place.repository,
     label: repositoryLabel(summary.place),
-    place: placeOf(summary.runner, info, summary.owner?.name),
+    place: placeOf(summary.runner, info, key),
     setup: setupOf(summary.worktree),
     status:
       summaryStatus(
@@ -1588,6 +1584,8 @@ export function ThreadView({
   threadId,
   slots = {},
   openAt,
+  saved = null,
+  keepIn = null,
 }: {
   source: SessionSource
   /** Loads the pages before the tail of the view (thread protocol 5.14). */
@@ -1604,6 +1602,10 @@ export function ThreadView({
   slots?: ThreadSlots
   /** The entry to open at, from a hit of the log search, with its history key. */
   openAt?: { seq: number; key: string }
+  /** The copy of the thread on this device, to draw until the stream runs. */
+  saved?: SavedLog | null
+  /** Where the view keeps the log on this device, or null to keep none. */
+  keepIn?: SavedThreads | null
 }) {
   // A thread that the new thread page just started comes with its log,
   // read up to `live`, so the first frame shows the thread and its state.
@@ -1615,7 +1617,14 @@ export function ThreadView({
   React.useEffect(() => {
     if (threadId !== undefined) dropPrimedLog(threadId)
   }, [threadId])
-  const { log, connection, earlier } = useThreadLog(source, history, primed)
+  const machine = useMachineKey()
+  const { log, connection, earlier, inStepAt, sureAt } = useThreadLog(
+    source,
+    history,
+    primed,
+    saved,
+  )
+  useKeptThread(keepIn, threadId, log, connection, inStepAt, sureAt)
   // A sent message shows as its turn at once, with "Working", so nothing
   // moves when the stream returns it.
   const [early, showEarly] = React.useState<Outgoing | null>(null)
@@ -1633,7 +1642,12 @@ export function ThreadView({
     () => limitResetsOf(log.entries),
     [log.entries],
   )
-  const now = useRunnerNow(working, log.clockOffsetMs, limitResets)
+  // The log can draw: it is whole, or it is the copy of this device.
+  const draws = log.live || log.copied
+  const clock = useRunnerNow(working, log.clockOffsetMs, limitResets)
+  // The clock of a turn in the copy stops where the copy stops: no one knows
+  // if the turn still runs.
+  const now = log.live || inStepAt === null ? clock : Math.min(clock, inStepAt)
   const placeFolder = summary?.place.folder ?? null
   // The turns of the last fold, so a new entry folds only its own turn.
   // A turn of another log never matches: the key holds its entry objects.
@@ -1672,8 +1686,8 @@ export function ThreadView({
   const start = threadStartOf(log.entries)
   const provider = start?.provider ?? summary?.provider ?? null
   const slotState = React.useMemo(
-    () => ({ log, turns, toEnd, viewState, showEarly, provider }),
-    [log, turns, toEnd, viewState, showEarly, provider],
+    () => ({ log, turns, toEnd, viewState, showEarly, provider, inStepAt }),
+    [log, turns, toEnd, viewState, showEarly, provider, inStepAt],
   )
   const endScrollRef = React.useRef<(() => void) | null>(null)
   const dock = React.useRef<HTMLDivElement>(null)
@@ -1709,26 +1723,24 @@ export function ThreadView({
     : (threadTitle(log.entries) ?? (log.live ? "New thread" : ""))
   const runner = start?.runner ?? summary?.runner
   const threadPlace = start?.place ?? summary?.place
-  // "This Mac" for a thread of the own runner. Else "Mac": each thread of
-  // the protocol runs on a Mac until the host runner moves to it (5.2).
-  const place = placeOf(
-    runner,
-    info,
-    summary?.owner?.name ?? ownerOfState(log.state)?.name,
-  )
+  const place = placeOf(runner, info, machine)
   // "Open in" needs the shell and a folder of a thread of this Mac. The main
   // process takes the folder from the runner again (desktop shell 17).
   const thread = threadId ?? summary?.id
   const openIn =
     shell !== undefined &&
+    machine === HOME &&
     place === "This Mac" &&
     thread !== undefined &&
     threadPlace?.folder !== undefined
       ? thread
       : null
-  // The terminal needs the shell and a thread of this Mac (issue 17).
+  // The terminal needs the shell and a thread of this Mac (issue 17), or of a
+  // machine that the owner added.
   const terminalOn =
-    shell !== undefined && place === "This Mac" && thread !== undefined
+    shell !== undefined &&
+    thread !== undefined &&
+    (place === "This Mac" || isOther(machine))
   const { openLast } = useOpenInEditor(openIn ?? "")
   const openPath = React.useMemo(
     () =>
@@ -1757,12 +1769,7 @@ export function ThreadView({
   // the turns stay, with a notice in place of the state pill.
   const reconnecting = connection === "connecting"
   const label = repositoryLabel(threadPlace)
-  // A thread that waits for its Mac to make it (protocol 5.28) has no copy on
-  // the hub, so it did no work that can be "Done".
-  const status =
-    log.state === null || waitsForItsMac(log.state)
-      ? null
-      : threadStatus(shownLog, turns)
+  const status = log.state === null ? null : threadStatus(shownLog, turns)
 
   return (
     <ViewContexts view={context} entries={log.entries} openPath={openPath}>
@@ -1819,7 +1826,7 @@ export function ThreadView({
             )}
             <div className="flex min-h-0 flex-1">
               <div className="flex min-w-0 flex-1 flex-col">
-                {log.live ? (
+                {draws ? (
                   <Turns
                     // A new hit of the log search opens the view again.
                     key={
@@ -1848,7 +1855,7 @@ export function ThreadView({
                 </div>
                 {slots.planLine}
                 {slots.composer}
-                {log.live && <AfterComposer scrollRef={endScrollRef} />}
+                {draws && <AfterComposer scrollRef={endScrollRef} />}
                 {terminalOn && slots.terminal}
               </div>
               {!phone && panelOpen && slots.panel !== undefined && (

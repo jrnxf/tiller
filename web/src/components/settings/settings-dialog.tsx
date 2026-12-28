@@ -10,6 +10,7 @@ import * as React from "react"
 import { loadAcpAgents } from "@/api/acp-agents"
 import { startPlanLimits } from "@/api/limits"
 import { queryClient } from "@/api/queries"
+import { DoorMachines } from "@/components/door-machines"
 import {
   SETTINGS_DIALOG_ID,
   settingsSections,
@@ -45,17 +46,13 @@ import {
 } from "@/components/ui/dialog-panel"
 import { WorkspaceColumn } from "@/components/workspace/parts"
 import { useIsPhone } from "@/hooks/use-media-query"
-import {
-  MachinesScreen,
-  MachinesSkeleton,
-  OpenMachineContext,
-} from "@/routes/machines"
+import { atDoor } from "@/lib/shell"
+import { MachinesScreen, OpenMachineContext } from "@/routes/machines"
 import { RepositoriesScreen, RepositoriesSkeleton } from "@/routes/repositories"
 import {
-  ApprovalsSection,
-  DevicesSection,
   GeneralSection,
   NotificationsSection,
+  PhoneSection,
   ProvidersSection,
   sectionShows,
   ShortcutSection,
@@ -126,14 +123,15 @@ function UsagePane() {
 const panes: Record<SettingsSectionId, Pane> = {
   general: groups("general", GeneralSection),
   notifications: groups("notifications", NotificationsSection),
-  approvals: groups("approvals", ApprovalsSection),
   shortcut: groups("shortcut", ShortcutSection),
-  machines: { Screen: MachinesPane, Skeleton: MachinesSkeleton },
+  machines: atDoor
+    ? groups("machines", DoorMachines)
+    : { Screen: MachinesPane },
+  phone: groups("phone", PhoneSection),
   repositories: { Screen: RepositoriesPane, Skeleton: RepositoriesSkeleton },
   providers: groups("providers", ProvidersSection),
   automations: groups("automations", AutomationsSection),
   usage: { Screen: UsagePane },
-  devices: groups("devices", DevicesSection),
 }
 
 /** The sections that have content in this build, in their order. */
@@ -144,6 +142,14 @@ function shownSections() {
     ]
     return shows === undefined || shows()
   })
+}
+
+/** The place to show: General for a section that this build hides. */
+function shownPlace(place: SettingsPlace): SettingsPlace {
+  if (place.kind === "list") return place
+  return shownSections().some(({ id }) => id === place.section)
+    ? place
+    : { kind: "section", section: "general", detail: null }
 }
 
 const sectionGroups = ["App", "Where work runs", "Account"] as const
@@ -409,7 +415,11 @@ function PhoneSettings({ place }: { place: SettingsPlace }) {
  * empty during the closing motion.
  */
 export function SettingsDialog() {
-  const place = useSettingsPlace()
+  const asked = useSettingsPlace()
+  const place = React.useMemo(
+    () => (asked === null ? null : shownPlace(asked)),
+    [asked],
+  )
   const settings = useSettings()
   const phone = useIsPhone()
   const popup = React.useRef<HTMLDivElement>(null)

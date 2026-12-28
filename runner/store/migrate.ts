@@ -1,17 +1,14 @@
 // The schema version of the store, and the steps that reach it. The version
 // lives in the database as `PRAGMA user_version`.
-import { sql } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 import { canHoldMark, realFolder } from "../repositories/path"
 import { run } from "./run"
-import { threads } from "./schema"
+import { attachmentRefs, threads } from "./schema"
 
 import type { Database } from "bun:sqlite"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
-
-/** The schema version that this code reads and writes. */
-export const SCHEMA_VERSION = 20
 
 /**
  * The oldest SQLite that the steps run on: version 1 makes `STRICT` tables
@@ -114,7 +111,7 @@ ALTER TABLE pull_requests ADD COLUMN approved_head TEXT;
 `
 
 // Version 5: the attachment store (runner issue 09, spec 5.16). A ref names
-// no foreign key: the `hub` owner is no thread, and the sweep reads refs
+// no foreign key: an owner of then could be no thread, and the sweep reads refs
 // before it removes a file.
 const VERSION_5 = `
 CREATE TABLE attachments (
@@ -534,6 +531,87 @@ CREATE TABLE IF NOT EXISTS automation_clock (
 ) STRICT;
 `
 
+// Version 21: the push of a reminder that nobody took yet, and an index for
+// each thing that a run still sends (no server spec 5.8). To go back to
+// version 20: `DROP INDEX automation_runs_sends; DROP INDEX
+// automation_runs_tells; ALTER TABLE automation_runs DROP COLUMN tells; PRAGMA
+// user_version = 20;`. A step runs by its place in STEPS, so a dev store from
+// an earlier build of this branch, when this step had another number, skipped
+// the step of main that took that number. Delete such a store: it opens, but
+// it is broken.
+const VERSION_21 = `
+ALTER TABLE automation_runs ADD COLUMN tells TEXT;
+CREATE INDEX IF NOT EXISTS automation_runs_sends
+  ON automation_runs (due_at, id) WHERE sends IS NOT NULL;
+CREATE INDEX IF NOT EXISTS automation_runs_tells
+  ON automation_runs (due_at, id) WHERE tells IS NOT NULL;
+`
+
+// Version 22: how the reads of GitHub go, and what the owner heard of it
+// (event triggers spec 5.11). To go back to version 21: `DROP TABLE
+// event_reads; DROP TABLE event_sign_in; PRAGMA user_version = 21;`, and the
+// owner can hear of a lost sign-in once more. A step runs by its place in
+// STEPS, so a dev store from an earlier build of this branch, when this step
+// had another number, skipped the step of main that took that number. Delete
+// such a store: it opens, but it is broken.
+const VERSION_22 = `
+CREATE TABLE IF NOT EXISTS event_reads (
+  repository TEXT PRIMARY KEY NOT NULL,
+  state TEXT NOT NULL,
+  read_at INTEGER NOT NULL,
+  told_at INTEGER
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS event_sign_in (
+  id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+  state TEXT NOT NULL,
+  told_at INTEGER
+) STRICT;
+`
+
+// Version 23: the push of this runner (no server spec 5.6): the subscription of
+// each device, the facts that it sent already and the pushes that wait for
+// their next try. To go back to version 22: `DROP TABLE push_subscriptions;
+// DROP TABLE push_claims; DROP TABLE push_retries; PRAGMA user_version = 22;`,
+// and each device turns its notifications on again.
+const VERSION_23 = `
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  device TEXT PRIMARY KEY NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  made_at INTEGER NOT NULL,
+  reported_at INTEGER,
+  thread_ends_since INTEGER
+) STRICT;
+CREATE TABLE IF NOT EXISTS push_claims (
+  key TEXT PRIMARY KEY NOT NULL,
+  at INTEGER NOT NULL,
+  sent INTEGER
+) STRICT;
+CREATE TABLE IF NOT EXISTS push_retries (
+  id TEXT PRIMARY KEY NOT NULL,
+  device TEXT NOT NULL,
+  notice TEXT NOT NULL,
+  fact TEXT,
+  tries INTEGER NOT NULL,
+  at INTEGER NOT NULL
+) STRICT;
+`
+
+// Version 24: the keys of the writes of automations that a device sent (no
+// server spec 5.5), so a repeat of a lost answer has no second effect. To go
+// back to version 23: `DROP TABLE automation_receipts; PRAGMA user_version =
+// 23;`. A store from an earlier build of the branch of this step can miss a
+// step of main: delete that store.
+const VERSION_24 = `
+CREATE TABLE IF NOT EXISTS automation_receipts (
+  key TEXT PRIMARY KEY NOT NULL,
+  automation TEXT NOT NULL,
+  at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+`
+
 /**
  * The `repositories` table as version 14 made it. A step writes the columns
  * of its own version: Drizzle names each column of a table in an insert, and
@@ -595,11 +673,26 @@ function markFirstFolders(orm: BunSQLiteDatabase, now: number) {
   }
 }
 
+/**
+ * Version 25: the holds of the hub go, with the line to it (no server spec,
+ * issue 19). The hub had no table: its rows are the refs of the owner `hub`,
+ * and with no line nothing takes one back, so the sweep would keep those
+ * files with no end. A file that a thread holds too keeps the ref of the
+ * thread. To go back to version 24: `PRAGMA user_version = 24;` is enough. A
+ * store from an earlier build of the branch of this step can miss a step of
+ * main: delete that store.
+ */
+function dropHubHolds(orm: BunSQLiteDatabase) {
+  run(() =>
+    orm.delete(attachmentRefs).where(eq(attachmentRefs.owner, "hub")).run(),
+  )
+}
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
 // The step to each version, in order: STEPS[n] takes version n to n + 1.
-const STEPS: Step[][] = [
+export const STEPS: readonly Step[][] = [
   [VERSION_1],
   [VERSION_2],
   [VERSION_3],
@@ -620,7 +713,15 @@ const STEPS: Step[][] = [
   [VERSION_18],
   [VERSION_19],
   [VERSION_20],
+  [VERSION_21],
+  [VERSION_22],
+  [VERSION_23],
+  [VERSION_24],
+  [dropHubHolds],
 ]
+
+/** The schema version that this code reads and writes: the last step. */
+export const SCHEMA_VERSION = STEPS.length
 
 /**
  * The statements of a step, each one without its closing `;`. The scan skips
@@ -682,38 +783,40 @@ function statementsOf(step: string): string[] {
   return found
 }
 
-// The statements of each step. On Bun 1.4.3, `exec` with several statements
-// does not throw when a statement before the last one fails at run time (a
-// constraint, a trigger `RAISE`, a malformed JSON text), and it runs the
-// statements after it. Bun 1.4.4 throws. So the migration runs one statement
-// at a time, and a failure stops it. A function part stays as it is.
-const STEP_STATEMENTS: Step[][] = STEPS.map((parts) =>
-  parts.flatMap((part): Step[] =>
+// On Bun 1.4.3, `exec` with several statements does not throw when a statement
+// before the last one fails at run time (a constraint, a trigger `RAISE`, a
+// malformed JSON text), and it runs the statements after it. Bun 1.4.4 throws.
+// So the migration runs one statement at a time, and a failure stops it. A
+// function part stays as it is.
+const partsOf = (step: Step[]): Step[] =>
+  step.flatMap((part): Step[] =>
     typeof part === "string" ? statementsOf(part) : [part],
-  ),
-)
+  )
 
 /**
- * Brings the database to `SCHEMA_VERSION`, in one transaction, through each
- * step after its version. A database of a newer version stays as it is, and
+ * Brings the database to the version of the last step, in one transaction,
+ * through each step after its version. A database of a newer version stays as it is, and
  * the call throws: this code would write rows that the newer one does not
  * expect. A SQLite older than `SQLITE_FLOOR` throws too, before any step.
- * `now` is the clock of the store.
+ * `now` is the clock of the store. A test gives fewer `steps`, for the store
+ * of an older runner.
  */
 export function migrate(
   client: Database,
   orm: BunSQLiteDatabase,
   now: () => number,
+  steps: readonly Step[][] = STEPS,
 ): void {
+  const target = steps.length
   // `get` of a raw query gives the values of the row, so read it with `all`.
   function version(): number {
     const [row] = run(() =>
       orm.all<{ user_version: number }>(sql`PRAGMA user_version`),
     )
     const found = row?.user_version ?? 0
-    if (found > SCHEMA_VERSION) {
+    if (found > target) {
       throw new Error(
-        `The store has schema version ${found}, and this runner knows ${SCHEMA_VERSION}.`,
+        `The store has schema version ${found}, and this runner knows ${target}.`,
       )
     }
     return found
@@ -723,13 +826,13 @@ export function migrate(
   )
   const problem = sqliteFloorProblem(loaded?.version ?? "0")
   if (problem !== null) throw new Error(problem)
-  if (version() === SCHEMA_VERSION) return
+  if (version() === target) return
   client
     .transaction(() => {
       // Read again under the write lock: another process can open the same
       // file and migrate it first.
-      for (const statements of STEP_STATEMENTS.slice(version())) {
-        for (const statement of statements) {
+      for (const step of steps.slice(version())) {
+        for (const statement of partsOf(step)) {
           if (typeof statement !== "string") {
             statement(orm, now())
             continue
@@ -750,7 +853,7 @@ export function migrate(
           }
         }
       }
-      client.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+      client.exec(`PRAGMA user_version = ${target}`)
     })
     .immediate()
 }

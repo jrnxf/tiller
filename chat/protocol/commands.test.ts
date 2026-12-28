@@ -6,7 +6,6 @@ import {
   commandSchema,
   decide,
   type KeptCommand,
-  prCommandSchema,
   refuseUnknownCommand,
   type ThreadView,
 } from "./commands"
@@ -88,7 +87,7 @@ test("the same id with another body is refused, and the first receipt stays", ()
   expect(take(kept, send).receipt).toEqual(first.receipt)
 })
 
-// Bug: an old approval answer from the mailbox answers a new approval.
+// Bug: an old approval answer from a queue answers a new approval.
 test("an answer to an approval that has an answer is refused, and the new approval stays open", () => {
   const view: ThreadView = {
     turn: "turn-2",
@@ -140,8 +139,6 @@ test("a runner refuses a pull request command it cannot handle", () => {
     { ...pr, type: "pr.fix", on: true },
   ]
   for (const command of commands) {
-    const parsed: unknown = prCommandSchema.parse(command)
-    expect(parsed).toEqual(command)
     expect(refuseUnknownCommand(command)).toBeNull()
     expect(commandSchema.parse(command)).toMatchObject(command)
   }

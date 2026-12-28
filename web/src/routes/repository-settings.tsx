@@ -1,23 +1,17 @@
 // The repository detail of the settings dialog (desktop shell spec 5.14,
-// issue 10, items 3, 6 and 7, and settings dialog spec 4): where the new threads of one repository run,
-// its override of "resume a cut turn", and the default mode of its new
+// issue 10, items 6 and 7, and settings dialog spec 4): the override of
+// "resume a cut turn" of one repository, and the default mode of its new
 // threads. A folder with no repository has no detail: its new threads follow
-// "Where a new thread runs" and the default mode of the provider.
+// the default mode of the provider.
 import {
   CLAUDE_PROVIDER,
   modeName,
   repositoryMode,
-  runsOnChoices,
   withRepositorySettings,
   type RepositorySettings,
 } from "@jrnxf/tiller/chat/client"
 
-import {
-  HOST_SPEAKS,
-  RUNS_ON_LABELS,
-  appSettings,
-  useAppSettings,
-} from "@/api/new-thread-ports"
+import { appSettings, useAppSettings } from "@/api/new-thread-ports"
 import { readsMacRunner } from "@/api/runner-settings"
 import {
   NEEDS_NEWER_RUNNER,
@@ -28,7 +22,6 @@ import { useRunnerView } from "@/components/runner-state"
 import {
   ChoiceControl,
   ChoiceSkeleton,
-  PlainValue,
   SettingRow,
   SettingsGroup,
   type Choice,
@@ -49,52 +42,6 @@ function change(repository: string, next: RepositorySettings) {
   )
 }
 
-function RunsOnRow({ repository }: { repository: string }) {
-  const settings = useAppSettings()
-  const own = settings.repositories[repository]?.runsOn
-  const choices: Choice<string>[] = [
-    { value: DEFAULT, label: "Use the default" },
-    ...runsOnChoices(HOST_SPEAKS).map((value) => ({
-      value,
-      label: RUNS_ON_LABELS[value],
-    })),
-  ]
-  // A "Host" kept from before reads as This Mac while no host runner speaks
-  // the protocol, as the place chip does.
-  const value =
-    own === undefined ? DEFAULT : own === "host" && !HOST_SPEAKS ? "mac" : own
-  // While no host runner speaks the protocol, each choice means This Mac.
-  if (!HOST_SPEAKS) {
-    return (
-      <SettingRow
-        data-slot="repository-runs-on"
-        title="New threads run on"
-        description="The host runs no threads yet."
-      >
-        <PlainValue>{RUNS_ON_LABELS.mac}</PlainValue>
-      </SettingRow>
-    )
-  }
-  return (
-    <SettingRow
-      data-slot="repository-runs-on"
-      title="New threads run on"
-      description={`The default: ${RUNS_ON_LABELS[settings.newThreadRunsOn]}, from Settings.`}
-    >
-      <ChoiceControl
-        label="New threads run on"
-        value={value}
-        choices={choices}
-        onChange={(picked) =>
-          change(repository, {
-            runsOn: picked === "mac" || picked === "host" ? picked : undefined,
-          })
-        }
-      />
-    </SettingRow>
-  )
-}
-
 const resumeChoices: readonly Choice<"default" | "on" | "off">[] = [
   { value: "default", label: "Use the default" },
   { value: "on", label: "On" },
@@ -108,7 +55,7 @@ const resumeChoices: readonly Choice<"default" | "on" | "off">[] = [
 function ResumeRow({ repository }: { repository: string }) {
   const view = useRunnerView()
   const { values, failed, retry, change } = useSavedRunnerSettings()
-  // The browser app has no runner, and a runner that does not answer gives
+  // A page at a door shows none, and a runner that does not answer gives
   // no settings (spec 5.14).
   if (!readsMacRunner || view.state !== "ok") return null
   if (failed) return <RunnerSettingsFailed retry={retry} />
@@ -202,7 +149,6 @@ export function RepositorySettingsGroups({
 }) {
   return (
     <SettingsGroup label="New threads" data-slot="repository-new-threads">
-      <RunsOnRow repository={repository} />
       <ModeRow repository={repository} />
       <ResumeRow repository={repository} />
     </SettingsGroup>

@@ -23,8 +23,8 @@ describe("api client", () => {
   test("a GET reads JSON and sends no body or content type", async () => {
     const { fetcher, seen } = fakeFetch(() => jsonResponse({ agents: [] }))
     const client = createClient(fetcher)
-    expect(await client.get("/api/agents")).toEqual({ agents: [] })
-    expect(seen[0]?.url).toBe("/api/agents")
+    expect(await client.get("/v1/agents")).toEqual({ agents: [] })
+    expect(seen[0]?.url).toBe("/v1/agents")
     expect(seen[0]?.init?.method).toBe("GET")
     expect(seen[0]?.init?.credentials).toBe("same-origin")
     expect(seen[0]?.init?.body).toBeUndefined()
@@ -35,7 +35,7 @@ describe("api client", () => {
   test("a POST sends JSON with the content type, same origin", async () => {
     const { fetcher, seen } = fakeFetch(() => jsonResponse({ ok: 1 }, 201))
     const client = createClient(fetcher)
-    await client.post("/api/runs", { agentId: "echo", input: "alpha" })
+    await client.post("/v1/runs", { agentId: "echo", input: "alpha" })
     const init = seen[0]?.init
     expect(init?.method).toBe("POST")
     expect(init?.credentials).toBe("same-origin")
@@ -44,7 +44,7 @@ describe("api client", () => {
     )
     expect(init?.body).toBe('{"agentId":"echo","input":"alpha"}')
     // A POST with no body still sends the content type.
-    await client.post("/api/runs/x/cancel")
+    await client.post("/v1/runs/x/cancel")
     expect(new Headers(seen[1]?.init?.headers).get("Content-Type")).toBe(
       "application/json",
     )
@@ -52,13 +52,10 @@ describe("api client", () => {
 
   test("the error body becomes a typed error", async () => {
     const { fetcher } = fakeFetch(() =>
-      jsonResponse(
-        { error: { code: "not_found", message: 'No run with id "x".' } },
-        404,
-      ),
+      jsonResponse({ code: "not_found", message: 'No run with id "x".' }, 404),
     )
     const error = await createClient(fetcher)
-      .get("/api/runs/x")
+      .get("/v1/runs/x")
       .catch((caught: unknown) => caught)
     expect(error).toBeInstanceOf(ApiRequestError)
     const typed = error as ApiRequestError
@@ -72,7 +69,7 @@ describe("api client", () => {
       () => new Response("<html>bad gateway</html>", { status: 502 }),
     )
     const error = (await createClient(fetcher)
-      .get("/api/agents")
+      .get("/v1/agents")
       .catch((caught: unknown) => caught)) as ApiRequestError
     expect(error).toBeInstanceOf(ApiRequestError)
     expect(error.code).toBe("internal")
@@ -82,7 +79,7 @@ describe("api client", () => {
       () => new Response("nope", { status: 200 }),
     )
     const bad = (await createClient(ok)
-      .get("/api/agents")
+      .get("/v1/agents")
       .catch((caught: unknown) => caught)) as ApiRequestError
     expect(bad.code).toBe("internal")
   })
@@ -92,7 +89,7 @@ describe("api client", () => {
       throw new TypeError("Failed to fetch")
     }) as unknown as typeof fetch
     const error = (await createClient(fetcher)
-      .get("/api/agents")
+      .get("/v1/agents")
       .catch((caught: unknown) => caught)) as ApiRequestError
     expect(error).toBeInstanceOf(ApiRequestError)
     expect(error.code).toBe("network")

@@ -174,6 +174,15 @@ test("a started runner outlives the hangup of its session, a second start reuses
   expect(run === null ? false : alive(run.pid)).toBe(false)
 }, 60_000)
 
+// Bug: the app and a terminal start the runner at the same moment. One runner
+// serves, and the app says that the runner exited.
+test("starts at the same moment each report the one runner that serves", async () => {
+  const { env } = runnerEnv()
+  const all = await Promise.all([1, 2, 3, 4].map(() => cli("start", env)))
+  expect(all.map(({ line }) => line.status)).toEqual(["up", "up", "up", "up"])
+  expect(new Set(all.map(({ line }) => line.id)).size).toBe(1)
+}, 60_000)
+
 test("stop refuses a runner that start did not start, and start reports it", async () => {
   const { data, env } = runnerEnv()
   // A runner that runs by hand, as a service or a terminal runs it.
@@ -341,6 +350,63 @@ test("a read of a runner that does not answer runs 5s past the start wait", asyn
   // well under the 5s of a read with its own limit.
   expect(performance.now() - began).toBeLessThan(3500)
 }, 20_000)
+
+test("start with the service of the runner on the host starts that service, and a plain runner only when systemd does not", async () => {
+  // Bug: after a reboot, the app connects while systemd starts the runner. A
+  // second plain runner fails on the store of the first, or takes its place,
+  // and the next reboot starts none of them.
+  const { data } = runnerEnv()
+  mkdirSync(data, { recursive: true })
+  const plain = join(data, "plain-ran")
+  const socket = join(data, SOCKET_FILE)
+  const startedAt = await processStart(process.pid)
+  if (startedAt === null) throw new Error("ps gave no start time.")
+  const options = {
+    folder: data,
+    command: ["sh", "-c", `: > "${plain}"; exit 1`],
+    execPath: process.execPath,
+  }
+  const service = {
+    settle: async () => true,
+    state: async () => "runs" as const,
+    start: async () => {
+      const server = Bun.serve({
+        unix: socket,
+        fetch: () => Response.json({ id: "of-the-service" }),
+      })
+      cleanups.push(() => void server.stop(true))
+      writeRunFile(data, {
+        // This process has the pid, so the cleanup must not find the file.
+        pid: process.pid,
+        startedAt,
+        build: "test",
+        binary: process.execPath,
+        socket,
+        atReboot: "starts",
+      })
+      return true
+    },
+  }
+  try {
+    expect(await startRunner({ ...options, service })).toMatchObject({
+      status: "up",
+      id: "of-the-service",
+      managed: "plain",
+      started: true,
+      atReboot: "starts",
+    })
+    expect(existsSync(plain)).toBe(false)
+  } finally {
+    rmSync(join(data, RUN_FILE), { force: true })
+    for (const cleanup of cleanups.splice(1)) cleanup()
+  }
+
+  await startRunner({
+    ...options,
+    service: { ...service, start: async () => false },
+  })
+  expect(existsSync(plain)).toBe(true)
+})
 
 // A newer runner may have migrated the store. An older runner on it fails at
 // each start, uses up the start limit, and the host is down for every Mac.

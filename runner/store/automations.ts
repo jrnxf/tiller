@@ -23,12 +23,18 @@ import {
   type ChangedSettings,
 } from "../../shared/automations/settings"
 import { run } from "./run"
-import { automationClock, automations, automationSettings } from "./schema"
+import {
+  automationClock,
+  automationReceipts,
+  automations,
+  automationSettings,
+} from "./schema"
 
 import type {
   AutomationSettings,
   AutomationSettingsPatch,
 } from "@jrnxf/tiller/chat/protocol"
+import type { AnyColumn } from "drizzle-orm"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
 import type {
@@ -62,8 +68,17 @@ export type AutomationRows = {
   set(id: string, fields: AutomationFields): void
   /** Keeps the note of a run, unless the owner cleared a newer one. */
   setNote(id: string, note: RunNote): void
+  /** The automation that the write with this key made or changed, or null. */
+  written(key: string): string | null
+  /** Keeps the key of a write, in the transaction of that write. */
+  keepWritten(key: string, id: string, at: Date): void
   settings(): AutomationSettings
   changeSettings(patch: AutomationSettingsPatch): AutomationSettings
+  /**
+   * Moves each time of a save or a resume that comes after `now` back by
+   * `ms`, and to `now` at most. Gives the ids of what changed.
+   */
+  moveBack(now: Date, ms: number): string[]
   lastTick(): Date | null
   ticked(now: Date): void
 }
@@ -95,6 +110,24 @@ export function automationRows(
         orm.select().from(automations).where(eq(automations.id, id)).get(),
       )
       return row === undefined ? null : recordOf(row)
+    },
+
+    written: (key) =>
+      run(() =>
+        orm
+          .select({ automation: automationReceipts.automation })
+          .from(automationReceipts)
+          .where(eq(automationReceipts.key, key))
+          .get(),
+      )?.automation ?? null,
+
+    keepWritten(key, id, at) {
+      run(() =>
+        orm
+          .insert(automationReceipts)
+          .values({ key, automation: id, at })
+          .run(),
+      )
     },
 
     list: () =>
@@ -210,6 +243,22 @@ export function automationRows(
           )
           .run(),
       )
+    },
+
+    moveBack(now, ms) {
+      const back = (column: AnyColumn) =>
+        sql`min(${column} - ${ms}, ${now.getTime()})`
+      const moved = (["createdAt", "eventsSince"] as const).flatMap((field) =>
+        run(() =>
+          orm
+            .update(automations)
+            .set({ [field]: back(automations[field]) })
+            .where(gt(automations[field], now))
+            .returning({ id: automations.id })
+            .all(),
+        ),
+      )
+      return [...new Set(moved.map(({ id }) => id))]
     },
 
     settings: () => settingsOf(changed()),

@@ -1,9 +1,8 @@
 // The approvals of the git shell settings of a repository, from the app
 // (runner spec 5.11): `GET` and `POST /v1/repository-commands`, and `DELETE
-// /v1/repository-commands/:id`. The paths are on the socket of the Mac only,
-// so a hub answers 404, as an older runner does: the client then gives null,
-// and the screen shows no approve action. Pure over a request function, so
-// `bun test` covers it.
+// /v1/repository-commands/:id`. An older runner answers 404: the client
+// then gives null, and the screen shows no approve action. Pure over a request
+// function, so `bun test` covers it.
 import { diffWordsWithSpace } from "diff"
 
 import {
@@ -36,8 +35,8 @@ async function refusalOf(response: Response): Promise<RepositoryRefusal> {
 
 /**
  * The shell settings of the repository of a folder. Null for a source with
- * no such path: a hub, or a runner from before the approvals (404). Another
- * failure throws a `RepositoryRefusal`.
+ * no such path: a runner from before the approvals (404). Another failure
+ * throws a `RepositoryRefusal`.
  */
 export async function readGitCommands(
   request: RepositoryRequest,

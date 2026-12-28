@@ -128,11 +128,7 @@ function miss(
 ): void {
   const { upSince, store } = work
   const automationId = automation.id
-  // This runner is the hub of its own automations.
-  const reasonOf = (event: TakenEvent) => {
-    const reason = missedReason(event, state, upSince)
-    return reason === "hub_away" ? "runner_away" : reason
-  }
+  const reasonOf = (event: TakenEvent) => missedReason(event, state, upSince)
   let told = false
   for (const reason of new Set(old.map(reasonOf))) {
     const events = old.filter((event) => reasonOf(event) === reason)

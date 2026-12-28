@@ -7,16 +7,13 @@ import {
   newThreadModelPick,
   type AppSettings,
 } from "@jrnxf/tiller/chat/client"
-import {
-  readsSentences,
-  type HubRunner,
-  type ProviderInfo,
-} from "@jrnxf/tiller/chat/protocol"
+import { readsSentences, type ProviderInfo } from "@jrnxf/tiller/chat/protocol"
 import { useQuery, type QueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
-import { automationRunnersQuery } from "./automations"
+import { useAutomationMachines } from "./automation-machines"
 import { useAppSettings } from "./new-thread-ports"
+import { ownMachine } from "./own-machine"
 import {
   hasProtocolSource,
   protocolInfoQuery,
@@ -27,16 +24,26 @@ import { useThreadListSnapshot } from "@/app/thread-list"
 import type { ThreadPlace, ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 
 import type { DraftDefaults } from "./automation-draft-view"
+import type { AutomationMachine } from "./automation-machines"
 
 export type NewAutomationDefaults = {
-  /** Null: no Mac is known, so nothing reads and no agent can run. */
+  /** Null: no machine is known, so nothing reads and no agent can run. */
   defaults: Omit<DraftDefaults, "madeBy"> | null
-  /** Who reads a sentence: the runner of this Mac, or a Mac over the hub. */
-  source: "runner" | "hub"
-  /** The hub says that no Mac is paired with it. */
+  /** The app is connected to no machine. */
   noMac: boolean
   /** False: the provider reads no sentence, so the form opens instead. */
   reads: boolean
+}
+
+/** What the choice of a machine reads of each one. */
+export type RunnerFact = {
+  id: string
+  name: string
+  /** It answers now. */
+  open: boolean
+  removed: boolean
+  /** When it was heard last, in ms. */
+  heardAt: number
 }
 
 /** The names of the providers that read, where no provider list is at hand. */
@@ -58,7 +65,7 @@ function lastPlace(newest: readonly ThreadSummary[]): ThreadPlace | undefined {
 }
 
 /** The threads, with the one of the last work first. */
-export const lastFirst = (threads: readonly ThreadSummary[]) =>
+const lastFirst = (threads: readonly ThreadSummary[]) =>
   threads.toSorted((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
 
 /**
@@ -68,11 +75,11 @@ export const lastFirst = (threads: readonly ThreadSummary[]) =>
  */
 export function pickRunner(
   own: string | null,
-  runners: readonly HubRunner[] | undefined,
+  runners: readonly RunnerFact[] | undefined,
   newest: readonly ThreadSummary[],
 ): string | null {
   const paired = runners?.filter(({ removed }) => !removed)
-  // Until the hub names its Macs, this one is good.
+  // Until the machines are known, this one is good.
   if (own !== null && (paired?.some(({ id }) => id === own) ?? true)) return own
   if (paired === undefined) return null
   const online = paired.filter(({ open }) => open)
@@ -130,15 +137,18 @@ function pickOfThreads(own: readonly ThreadSummary[]): ModelPick {
 /** The page and the form both take their defaults from here. */
 export function newAutomationDefaults({
   own,
+  ownName,
   runners,
   providers,
   threads,
   settings,
 }: {
-  /** The runner of this Mac, or null in a browser. */
+  /** The runner of the page, or null while it is not known. */
   own: string | null
-  /** The Macs of the hub. Undefined until it names them. */
-  runners: readonly HubRunner[] | undefined
+  /** "This Mac", or its name at the door. */
+  ownName: string
+  /** The machines. Undefined until one says who it is. */
+  runners: readonly RunnerFact[] | undefined
   /** What the runner of this Mac named, or null when it did not. */
   providers: readonly ProviderInfo[] | null
   threads: readonly ThreadSummary[]
@@ -146,11 +156,9 @@ export function newAutomationDefaults({
 }): NewAutomationDefaults {
   const newest = lastFirst(threads)
   const runner = pickRunner(own, runners, newest)
-  const source = runner !== null && runner === own ? "runner" : "hub"
   if (runner === null) {
     return {
       defaults: null,
-      source,
       noMac: runners !== undefined,
       reads: true,
     }
@@ -166,19 +174,16 @@ export function newAutomationDefaults({
       runner,
       runnerName:
         runner === own
-          ? "This Mac"
-          : (runners?.find(({ id }) => id === runner)?.name ?? "Another Mac"),
+          ? ownName
+          : (runners?.find(({ id }) => id === runner)?.name ??
+            "Another machine"),
       ...model,
       ...(place !== undefined && { place }),
     },
-    source,
     noMac: false,
     reads,
   }
 }
-
-/** The page and the form follow which Mac is online. */
-export const RUNNERS_POLL_MS = 15_000
 
 const SLOW_MS = 3000
 
@@ -189,54 +194,64 @@ const SLOW_MS = 3000
 export async function loadNewAutomationDefaults(
   client: QueryClient,
 ): Promise<void> {
-  // This Mac goes first, so its own window does not wait for the hub.
-  const reads = hasProtocolSource()
-    ? [
-        client.ensureQueryData(protocolInfoQuery),
-        client.ensureQueryData(protocolProvidersQuery),
-      ]
-    : [client.ensureQueryData(automationRunnersQuery)]
+  if (!hasProtocolSource()) return
   await Promise.race([
-    Promise.allSettled(reads),
+    Promise.allSettled([
+      client.ensureQueryData(protocolInfoQuery),
+      client.ensureQueryData(protocolProvidersQuery),
+    ]),
     new Promise((resolve) => setTimeout(resolve, SLOW_MS)),
   ])
+}
+
+/** The machines, as the defaults and the form read them. */
+export function runnerFacts(
+  machines: readonly AutomationMachine[],
+): RunnerFact[] | undefined {
+  const known = machines.flatMap(({ runner, name, open }) =>
+    runner === null
+      ? []
+      : [{ id: runner, name, open, removed: false, heardAt: 0 }],
+  )
+  // A machine that did not answer yet has no id.
+  return known.length === 0 && machines.length > 0 ? undefined : known
 }
 
 export function useNewAutomationDefaults(): NewAutomationDefaults & {
   /** The threads came, so the place that the owner used last is known. */
   settled: boolean
-  /** The name of a Mac, for the owner: "This Mac". */
+  /** The name of a machine, for the owner: "This Mac". */
   runnerName: (id: string | null) => string
 } {
   const here = hasProtocolSource()
   const info = useQuery({ ...protocolInfoQuery, enabled: here })
   const providers = useQuery({ ...protocolProvidersQuery, enabled: here })
-  const { data: runners } = useQuery({
-    ...automationRunnersQuery,
-    refetchInterval: RUNNERS_POLL_MS,
-  })
+  const machines = useAutomationMachines()
+  const runners = React.useMemo(() => runnerFacts(machines), [machines])
   const settings = useAppSettings()
   const { all, loaded } = useThreadListSnapshot()
   const own = info.data?.id ?? null
+  const ownName = ownMachine(info.data?.name).label
   const known = providers.data ?? null
-  // The runner of this Mac can be down. Then what the hub knows is enough.
+  // The runner can be down. Then what its threads tell is enough.
   const waits =
     here && (info.isPending || (own !== null && providers.isPending))
   const made = React.useMemo((): NewAutomationDefaults => {
     if (waits) {
-      return { defaults: null, source: "runner", noMac: false, reads: true }
+      return { defaults: null, noMac: false, reads: true }
     }
     return newAutomationDefaults({
       own,
+      ownName,
       runners,
       providers: known,
       threads: all.map(({ summary }) => summary),
       settings,
     })
-  }, [waits, own, runners, known, all, settings])
+  }, [waits, own, ownName, runners, known, all, settings])
   const runnerName = (id: string | null) =>
     id !== null && id === own
-      ? "This Mac"
-      : (runners?.find((one) => one.id === id)?.name ?? "Another Mac")
+      ? ownName
+      : (runners?.find((one) => one.id === id)?.name ?? "Another machine")
   return { ...made, settled: loaded, runnerName }
 }

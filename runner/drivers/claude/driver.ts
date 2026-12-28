@@ -31,9 +31,9 @@
 // a notice turn ran, each gave a result with no queued turn (measured on
 // claude 2.1.332, recordings steer-late and notice-prompt).
 //
-// It imports nothing from platform/. Its mapper has no costWeight, so each
-// weight is 0: the cost of a thread on the Mac belongs to the limits of a
-// subscription, which the drivers spec owns.
+// Its mapper has no costWeight, so each weight is 0: the cost of a thread on
+// the Mac belongs to the limits of a subscription, which the drivers spec
+// owns.
 //
 // When steers start queued turns in Claude Code, the driver keeps only the
 // last result, so its usage and cost cover only the last of those turns.

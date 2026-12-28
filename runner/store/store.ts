@@ -45,8 +45,10 @@ import {
 } from "./automation-events"
 import { automationRunRows, type AutomationRunRows } from "./automation-runs"
 import { automationRows, type AutomationRows } from "./automations"
+import { eventReadRows, type EventReadRows } from "./event-reads"
 import { eventRows, type EventRows } from "./events"
 import { migrate } from "./migrate"
+import { pushRows, type PushRows } from "./push"
 import { receiptKey } from "./receipt-key"
 import { run } from "./run"
 import { runLogReads, type RunLogReads } from "./run-log"
@@ -463,8 +465,12 @@ export type Store = {
   readonly approvedCommands: ApprovedCommandRows
   /** What the runner remembers of its reads of GitHub (event triggers 5.6). */
   readonly events: EventRows
+  /** How those reads go, and what the owner heard of it (its 5.11). */
+  readonly eventReads: EventReadRows
   /** The pairings and the paired devices (no server spec 5.2). */
   readonly access: AccessRows
+  /** The push subscriptions and claims (no server spec 5.6). */
+  readonly push: PushRows
   /** The automations, their settings and the last tick (no server 5.8). */
   readonly automations: AutomationRows
   /** The history of the automations. */
@@ -1162,8 +1168,8 @@ export function openStore(options: StoreOptions): Store {
   }
 
   // Drizzle builds the SQL of a query each time it runs, which costs more
-  // than the read itself on the small reads below. A hub line open reads
-  // each thread once, so these two are built once and run with values.
+  // than the read itself on the small reads below, so these two are built
+  // once and run with values.
   const threadById = orm
     .select()
     .from(threads)
@@ -1195,7 +1201,9 @@ export function openStore(options: StoreOptions): Store {
     attachments: files,
     approvedCommands: approvedCommandRows(orm, now),
     events: eventRows(orm, now),
+    eventReads: eventReadRows(orm),
     access: accessRows(orm),
+    push: pushRows(orm),
     automations: automationRows(orm, id),
     automationRuns: automationRunRows(orm, automationEvents),
     automationEvents,
@@ -1237,8 +1245,8 @@ export function openStore(options: StoreOptions): Store {
         return { kind: "reset" }
       }
       // A commit writes the entries and `last_seq` in one transaction, so
-      // no entry comes after it. A caller at the end of the log (each
-      // thread of a hub line open) needs no read of the entries.
+      // no entry comes after it. A caller at the end of the log needs no
+      // read of the entries.
       if (cursor.seq === row.lastSeq) return { kind: "entries", entries: [] }
       const rows = run(() =>
         entriesAfter.all({ thread, seq: cursor.seq, limit: limit ?? -1 }),

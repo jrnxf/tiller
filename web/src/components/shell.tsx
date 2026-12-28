@@ -8,11 +8,13 @@ import {
 import * as React from "react"
 
 import { type MenuCommand } from "../../../desktop/contract"
-import { useLiveChanges } from "@/api/live-changes"
+import { useAutomationChanges } from "@/api/automations"
+import { useDevicePush, useMachinePushes } from "@/api/device-push"
+import { keepAutomations } from "@/api/keep-automations"
+import { useOutboxWake } from "@/api/outbox"
 import { hasProtocolSource } from "@/api/protocol-source"
 import {
   ThreadListProvider,
-  useHasHub,
   useThreadList,
   useThreadListSnapshot,
 } from "@/app/thread-list"
@@ -20,11 +22,9 @@ import { ArchivedView } from "@/components/archived-view"
 import { bandsOpenMs, useFullList } from "@/components/full-list"
 import { KeyList } from "@/components/key-list"
 import { newThreadTo, screens } from "@/components/nav"
-import { usePushState } from "@/components/notifications-setting"
 import { SidebarHiddenContext, SidebarSheetContext } from "@/components/page"
 import { Palette, type PaletteActions } from "@/components/palette"
 import { PhoneHomeContext } from "@/components/phone-home"
-import { MarkHubContext } from "@/components/repo-mark"
 import { RowMenu, useRowActions } from "@/components/row-menu"
 import { useRunnerSlots } from "@/components/runner-state"
 import { SettingsDialog } from "@/components/settings/settings-dialog"
@@ -54,7 +54,7 @@ import {
   menuKeys,
   type KeyRow,
 } from "@/lib/keys"
-import { shell } from "@/lib/shell"
+import { atDoor, shell } from "@/lib/shell"
 import { openLayer, shortcutKey } from "@/lib/shortcut"
 import {
   clampWidth,
@@ -283,16 +283,18 @@ function threadAfter(open: string | undefined, step: 1 | -1): string | null {
 }
 
 function ShellBody() {
-  // This browser posts its push subscription again on each page load, so
-  // the row of the service stays the one of this browser.
-  usePushState()
-  useLiveChanges()
+  // A page from the door of a runner posts its push subscription again on each
+  // load, to that runner and to each other machine. So the row of each one
+  // stays the one of this browser.
+  useDevicePush()
+  useMachinePushes()
+  useAutomationChanges(keepAutomations)
+  useOutboxWake()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const openId = openThreadId(pathname)
   const sidebar = useSidebarHidden()
   const box = React.useRef<HTMLDivElement>(null)
   const sidebarWidth = useSidebarWidth(sidebar, box)
-  const hub = useHasHub()
   const navigate = useNavigate()
   const router = useRouter()
   const settingsDialog = useSettings()
@@ -576,7 +578,7 @@ function ShellBody() {
         ? { "new-thread-no-folder": () => runCommand("new-thread-no-folder") }
         : {}),
       settings: () => settingsDialog.open(),
-      machines: () => settingsDialog.open("machines"),
+      ...(atDoor ? {} : { machines: () => settingsDialog.open("machines") }),
       usage: () => settingsDialog.open("usage"),
       repositories: () => settingsDialog.open("repositories"),
       archived: () => {
@@ -618,115 +620,113 @@ function ShellBody() {
     },
   }
   return (
-    <MarkHubContext.Provider value={hub}>
-      <OpenGroupContext.Provider value={openGroup}>
-        <SidebarSheetContext.Provider value={openSheet}>
-          <SidebarHiddenContext.Provider value={hiddenValue}>
-            {/* The full list grows over the page from the left edge of this box. */}
-            <div
-              ref={box}
-              className="relative flex h-full min-w-0"
-              style={
-                {
-                  "--sidebar-width": sidebarWidth.css,
-                } as React.CSSProperties
-              }
-            >
-              <WindowCorner
-                hidden={sidebar.hidden}
-                onToggle={() => {
-                  if (sidebar.hidden) {
-                    sidebar.set(false)
-                    return
-                  }
-                  fullList.shrink()
-                  sidebar.set(true)
-                }}
-              />
-              <aside
-                data-slot="sidebar-aside"
-                className={cn(
-                  "hidden w-(--sidebar-width) shrink-0 border-r",
-                  !sidebar.hidden && "md:flex",
-                )}
-              >
-                {archivedOpen ? (
-                  <ArchivedView
-                    selectedThread={openId}
-                    onBack={() => setArchivedOpen(false)}
-                    className="w-full"
-                  />
-                ) : (
-                  <ThinSidebar
-                    {...sidebarProps}
-                    fullList={fullList}
-                    className="w-full"
-                  />
-                )}
-              </aside>
-              {!fullList.mounted && sidebarWidth.edge}
-              {/* The full list covers the page: no focus, no click, no key. */}
-              <div
-                data-slot="main-column"
-                inert={fullList.full}
-                className="flex min-w-0 flex-1 flex-col"
-              >
-                <main data-slot="main" className="min-h-0 min-w-0 flex-1">
-                  <PhoneHomeContext.Provider value={phoneHome}>
-                    <Outlet />
-                  </PhoneHomeContext.Provider>
-                </main>
-              </div>
-            </div>
-            <Sheet
-              open={sheetOpen}
-              onOpenChange={(next) => (next ? openSheet() : closeSheet())}
-            >
-              <SheetContent
-                side="left"
-                showCloseButton={false}
-                data-slot="sidebar-sheet"
-                className="max-w-[calc(100%-3.5rem)] gap-0 bg-sidebar data-[side=left]:w-64"
-              >
-                <SheetTitle className="sr-only">Menu</SheetTitle>
-                <SheetDescription className="sr-only">
-                  The threads by repository, and Settings.
-                </SheetDescription>
-                {archivedOpen ? (
-                  <ArchivedView
-                    selectedThread={openId}
-                    onBack={() => setArchivedOpen(false)}
-                    onNavigate={closeSheet}
-                    className="h-full"
-                  />
-                ) : (
-                  <ThinSidebar
-                    {...sidebarProps}
-                    slots={{
-                      ...sidebarProps.slots,
-                      quota: <QuotaButton onOpen={closeSheet} />,
-                    }}
-                    onSearch={() => {
-                      closeSheet()
-                      openMenu()
-                    }}
-                    onNavigate={closeSheet}
-                    className="h-full"
-                  />
-                )}
-              </SheetContent>
-            </Sheet>
-            <Palette
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
-              actions={paletteActions}
+    <OpenGroupContext.Provider value={openGroup}>
+      <SidebarSheetContext.Provider value={openSheet}>
+        <SidebarHiddenContext.Provider value={hiddenValue}>
+          {/* The full list grows over the page from the left edge of this box. */}
+          <div
+            ref={box}
+            className="relative flex h-full min-w-0"
+            style={
+              {
+                "--sidebar-width": sidebarWidth.css,
+              } as React.CSSProperties
+            }
+          >
+            <WindowCorner
+              hidden={sidebar.hidden}
+              onToggle={() => {
+                if (sidebar.hidden) {
+                  sidebar.set(false)
+                  return
+                }
+                fullList.shrink()
+                sidebar.set(true)
+              }}
             />
-            <KeyList open={keysOpen} onOpenChange={setKeysOpen} />
-            <SettingsDialog />
-          </SidebarHiddenContext.Provider>
-        </SidebarSheetContext.Provider>
-      </OpenGroupContext.Provider>
-    </MarkHubContext.Provider>
+            <aside
+              data-slot="sidebar-aside"
+              className={cn(
+                "hidden w-(--sidebar-width) shrink-0 border-r",
+                !sidebar.hidden && "md:flex",
+              )}
+            >
+              {archivedOpen ? (
+                <ArchivedView
+                  selectedThread={openId}
+                  onBack={() => setArchivedOpen(false)}
+                  className="w-full"
+                />
+              ) : (
+                <ThinSidebar
+                  {...sidebarProps}
+                  fullList={fullList}
+                  className="w-full"
+                />
+              )}
+            </aside>
+            {!fullList.mounted && sidebarWidth.edge}
+            {/* The full list covers the page: no focus, no click, no key. */}
+            <div
+              data-slot="main-column"
+              inert={fullList.full}
+              className="flex min-w-0 flex-1 flex-col"
+            >
+              <main data-slot="main" className="min-h-0 min-w-0 flex-1">
+                <PhoneHomeContext.Provider value={phoneHome}>
+                  <Outlet />
+                </PhoneHomeContext.Provider>
+              </main>
+            </div>
+          </div>
+          <Sheet
+            open={sheetOpen}
+            onOpenChange={(next) => (next ? openSheet() : closeSheet())}
+          >
+            <SheetContent
+              side="left"
+              showCloseButton={false}
+              data-slot="sidebar-sheet"
+              className="max-w-[calc(100%-3.5rem)] gap-0 bg-sidebar data-[side=left]:w-64"
+            >
+              <SheetTitle className="sr-only">Menu</SheetTitle>
+              <SheetDescription className="sr-only">
+                The threads by repository, and Settings.
+              </SheetDescription>
+              {archivedOpen ? (
+                <ArchivedView
+                  selectedThread={openId}
+                  onBack={() => setArchivedOpen(false)}
+                  onNavigate={closeSheet}
+                  className="h-full"
+                />
+              ) : (
+                <ThinSidebar
+                  {...sidebarProps}
+                  slots={{
+                    ...sidebarProps.slots,
+                    quota: <QuotaButton onOpen={closeSheet} />,
+                  }}
+                  onSearch={() => {
+                    closeSheet()
+                    openMenu()
+                  }}
+                  onNavigate={closeSheet}
+                  className="h-full"
+                />
+              )}
+            </SheetContent>
+          </Sheet>
+          <Palette
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            actions={paletteActions}
+          />
+          <KeyList open={keysOpen} onOpenChange={setKeysOpen} />
+          <SettingsDialog />
+        </SidebarHiddenContext.Provider>
+      </SidebarSheetContext.Provider>
+    </OpenGroupContext.Provider>
   )
 }
 

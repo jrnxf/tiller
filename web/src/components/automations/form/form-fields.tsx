@@ -252,34 +252,42 @@ function PlaceControl() {
 
 const lostWords = ({ label, why }: LostPlace, runner: string) =>
   why === "folder"
-    ? `The folder ${label} is on another Mac`
+    ? `The folder ${label} is on another machine`
     : why === "untrusted"
       ? `${runner} does not trust ${label} yet`
       : `${runner} has no ${label} that tiller knows`
 
 const RUNNER_LINES: Record<RunnerOption["state"], string> = {
   online: "Online",
-  offline: "Offline. A run waits until it is back.",
-  unpaired: "Not paired with the hub yet",
-  removed: "Removed from the hub",
+  silent: "No answer yet",
+  offline: "Offline",
+  removed: "Not connected to this app",
 }
+
+/** What the machine does for this automation. */
+const placeTitle = ({ kind, schedule }: FormView["values"]) =>
+  kind === "run"
+    ? "Runs on"
+    : schedule.start === "event"
+      ? "Checks GitHub on"
+      : "Sent from"
 
 function RunnerControl() {
   const { values, runners, pickRunner } = useForm()
   return (
     <OptionCards
-      label={values.kind === "run" ? "Runs on" : "Checks GitHub on"}
+      label={placeTitle(values)}
       row
       value={values.runner}
-      options={runners.map(({ id, name, own, state }) => ({
+      options={runners.map(({ id, name, own, state, takes }) => ({
         value: id,
         title: name,
         line:
-          state === "offline" && values.kind === "reminder"
-            ? "Offline. Nothing starts until it is back."
+          state === "offline" && takes
+            ? "Offline, so the save waits"
             : RUNNER_LINES[state],
         icon: own ? <LaptopIcon /> : <ServerIcon />,
-        disabled: state === "unpaired" || state === "removed",
+        disabled: !takes,
       }))}
       onChange={pickRunner}
     />
@@ -610,22 +618,28 @@ export const GROUPS: readonly GroupDef[] = [
       },
       {
         field: "runner",
-        title: (view) => (isRun(view) ? "Runs on" : "Checks GitHub on"),
+        title: ({ values }) => placeTitle(values),
         hint: (view) =>
           isRun(view)
-            ? "A run waits while its Mac sleeps, and starts late."
-            : "It reads GitHub with its own gh sign-in. No model runs.",
+            ? "A run waits while its machine sleeps, and starts late."
+            : onEvent(view)
+              ? "It reads GitHub with its own gh sign-in. No model runs."
+              : "A push waits while its machine sleeps, and comes late.",
         value: ({ values, names }) =>
           values.runner === null ? "Not set" : names.runner(values.runner),
         Control: RunnerControl,
         wide: true,
-        // A reminder of a thread has the runner of that thread.
-        shows: (view) => isRun(view) || (onEvent(view) && !view.base.line),
+        // A reminder of a thread has the runner of that thread. Another one
+        // at a time asks only when there is a choice.
+        shows: (view) =>
+          isRun(view) ||
+          (!view.base.line &&
+            (onEvent(view) || (!view.edit && view.runners.length > 1))),
       },
       {
         field: "model",
         title: () => "Model",
-        // Another Mac tells only what its threads used.
+        // Another machine tells only what its threads used.
         hint: ({ values, runners }) =>
           runners.some(({ id, own }) => id === values.runner && !own)
             ? "The list holds what the threads there used."

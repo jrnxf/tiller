@@ -1,10 +1,10 @@
 // What the runner remembers of its reads of GitHub (event triggers spec
-// 5.6): which events it watches, and which ones need no report. It holds
+// 5.6): which events it watches, and which ones start nothing more. It holds
 // keys and times, and no title and no login.
 import { and, eq, inArray, lt, notInArray } from "drizzle-orm"
 
 import { run } from "./run"
-import { eventSeen, eventWatches } from "./schema"
+import { eventReads, eventSeen, eventWatches } from "./schema"
 
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
@@ -28,14 +28,14 @@ export type FoundEvent = {
 /**
  * How far back the first read of a watch counts. The Mac can sleep between
  * the save of an automation and this read, and an event of that time must
- * start a run. The service drops the ones from before the save, and an event
+ * start a run. The filter drops the ones from before the save, and an event
  * of 12h ago is too old to start a run (event triggers spec 5.8).
  */
 export const FIRST_READ_BACK_MS = 12 * 60 * 60_000
 
 export type EventRows = {
   /**
-   * The keys of `found` that the service must get. `watches` is each watch of
+   * The keys of `found` that the clock must get. `watches` is each watch of
    * the repository, and `readAt` is when the read started.
    *
    * A watch with no row gets one, and this is its first read. An event from
@@ -55,12 +55,13 @@ export type EventRows = {
     found: readonly FoundEvent[],
     readAt: number,
   ): Set<string>
-  /** Writes the keys that the service took. */
+  /** Writes the keys that the clock took. */
   take(repository: string, keys: Iterable<string>): void
   /**
-   * Removes the row of each watch that is not in `wanted`. When the watch
-   * comes back, it starts with a first read again. The keys stay, less the
-   * old ones of a repository that nobody reads any more.
+   * Removes the row of each watch that is not in `wanted`, and how the last
+   * read went of a repository that is not. When the watch comes back, it
+   * starts with a first read again. The keys stay, less the old ones of a
+   * repository that nobody reads any more.
    */
   keep(wanted: ReadonlyMap<string, readonly EventWatch[]>): void
   /**
@@ -197,12 +198,19 @@ export function eventRows(
                 .run(),
             )
           }
+          const repositories = [...wanted.keys()]
+          run(() =>
+            tx
+              .delete(eventReads)
+              .where(notInArray(eventReads.repository, repositories))
+              .run(),
+          )
           run(() =>
             tx
               .delete(eventSeen)
               .where(
                 and(
-                  notInArray(eventSeen.repository, [...wanted.keys()]),
+                  notInArray(eventSeen.repository, repositories),
                   lt(eventSeen.seenAt, now() - KEEP_KEYS_MS),
                 ),
               )

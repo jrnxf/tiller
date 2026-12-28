@@ -13,8 +13,8 @@ import { readRequestVersion } from "@jrnxf/tiller/chat/protocol"
 import { acpAgentsModule } from "./acp-agents"
 import { attachmentsModule, seedFile } from "./attachments"
 import { automationDraftModule } from "./automation-draft"
+import { automationsModule } from "./automations"
 import { filesModule, threadHomeModule } from "./files"
-import { asleep } from "./fixtures/asleep"
 import { automationRuns } from "./fixtures/automation-runs"
 import { cards } from "./fixtures/cards"
 import { bugChild, childSteps, testsChild } from "./fixtures/child-steps"
@@ -23,8 +23,9 @@ import { cutRetry, cutWaits } from "./fixtures/cut-turns"
 import { entryLimit } from "./fixtures/entry-limit"
 import { failed } from "./fixtures/failed"
 import { folderOnly } from "./fixtures/folder-only"
+import { fromPhone } from "./fixtures/from-phone"
 import { ownerCases } from "./fixtures/owner-cases"
-import { ownerGit, ownerGitAsleep } from "./fixtures/owner-git"
+import { ownerGit, ownerGitZone } from "./fixtures/owner-git"
 import { plans } from "./fixtures/plan"
 import {
   panelChild,
@@ -43,8 +44,8 @@ import { problem, type FakeModule } from "./http"
 import { infoModule } from "./info"
 import { limitsModule } from "./limits"
 import { listModule } from "./list"
-import { mailboxModule } from "./mailbox"
 import { FAKE_SOURCE_MARK } from "./mark"
+import { phoneModule } from "./phone"
 import { providersModule } from "./providers"
 import { repositoriesModule, setRepository, trustAll } from "./repositories"
 import { searchModule } from "./search"
@@ -61,8 +62,6 @@ const modules: FakeModule[] = [
   infoModule,
   providersModule,
   listModule,
-  // Before the thread module: it takes the commands of a Mac that sleeps.
-  mailboxModule,
   threadModule,
   attachmentsModule,
   // The settings path of the runner (tools for threads issue 07).
@@ -83,6 +82,10 @@ const modules: FakeModule[] = [
   gitCommandsModule,
   // A sentence into a draft of an automation (automations issue 12).
   automationDraftModule,
+  // The list and the settings of the automations (no server issue 13).
+  automationsModule,
+  // The phone access of Settings (no server issue 05).
+  phoneModule,
 ]
 
 /** The fixture threads. */
@@ -102,7 +105,7 @@ export const fixtures: FakeFixture[] = [
   ...plans,
   cutWaits,
   cutRetry,
-  asleep,
+  fromPhone,
   failed,
   // The owner label cases that no fixture above gives (desktop shell
   // issue 07).
@@ -115,7 +118,7 @@ export const fixtures: FakeFixture[] = [
   entryLimit,
   // The owner's git buttons (owner git issue 05).
   ownerGit,
-  ownerGitAsleep,
+  ownerGitZone,
   // The background tasks of the agent (thread screens issue 13).
   ...taskThreads,
   ...reminderThreads,
@@ -155,12 +158,6 @@ export function loadFixture(
     can: { ...state.can, ...fixture.can },
     ...(fixture.reason === undefined ? {} : { reason: fixture.reason }),
     ...(fixture.changes === undefined ? {} : { changes: fixture.changes }),
-    ...(fixture.mailbox === undefined ? {} : { mailbox: fixture.mailbox(now) }),
-    ...(fixture.lineOpen === undefined
-      ? {}
-      : {
-          owner: { runner: store.runner, open: fixture.lineOpen, heardAt: now },
-        }),
   })
   const first = fixture.lines[0]?.ago ?? 0
   store.append(

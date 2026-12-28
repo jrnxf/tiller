@@ -1,5 +1,6 @@
 import {
   type RemoteAddResult,
+  type RemoteLink,
   type RemoteMachine,
   type RemoteRemoveResult,
   type RemoteStep,
@@ -18,6 +19,8 @@ export const remoteCalls: Pick<
   | "onRemoteAddStep"
   | "reconnectRemoteMachine"
   | "removeRemoteMachine"
+  | "remoteLinks"
+  | "onRemoteLinks"
 > = {
   remoteMachines: () => invoke("remoteMachines") as Promise<RemoteMachine[]>,
   trustRemoteHost: (host, fingerprint) =>
@@ -32,4 +35,9 @@ export const remoteCalls: Pick<
     invoke("reconnectRemoteMachine", id) as Promise<RemoteAddResult>,
   removeRemoteMachine: (id, what) =>
     invoke("removeRemoteMachine", id, what) as Promise<RemoteRemoveResult>,
+  remoteLinks: () => invoke("remoteLinks") as Promise<RemoteLink[]>,
+  onRemoteLinks: (callback) =>
+    listen("onRemoteLinks", (value) => {
+      callback(value as RemoteLink[])
+    }),
 }

@@ -1,0 +1,271 @@
+import { expect, test, type Page } from "@playwright/test"
+
+import {
+  startDoorRunner,
+  textStep,
+  type DoorRunner,
+  type DoorScript,
+} from "./support/door"
+
+type Steps = DoorScript["start"]
+
+// A thread of a runner, from a paired browser at its door. The file has a
+// runner of its own: one test restarts it.
+test.describe.configure({ mode: "default" })
+
+let runner: DoorRunner
+
+const half = "The login form drops the last"
+const whole = `${half} character of the password.`
+
+/**
+ * A reply that waits for the test in the middle of its text. Its first words
+ * come right after the start of the step, as those of a real agent.
+ */
+const reply = (step: number): Steps => [
+  { kind: "event", event: { type: "step.start", step, kind: "text" } },
+  {
+    kind: "live",
+    // The runner holds back a word that has no end yet: it can be the start
+    // of a token (runner/mcp/redact.ts).
+    delta: { type: "text.delta", step, text: `${half} `, stored: false },
+  },
+  { kind: "hold" },
+  ...textStep(step, whole).slice(1),
+]
+
+const approval: Steps = [
+  {
+    kind: "approval",
+    request: {
+      step: null,
+      toolUseId: "tool-1",
+      toolName: "Bash",
+      input: { command: "bun run deploy" },
+      reason: null,
+      question: "Run the deploy?",
+      effect: "It deploys the site.",
+      fields: [],
+      body: null,
+      calls: 1,
+    },
+  },
+  ...textStep(1, "The deploy is done."),
+]
+
+/** A reply that fills more than a short window. */
+const plan = Array.from(
+  { length: 20 },
+  (_, index) => `${index + 1}. Move the notes of day ${index + 1}.`,
+).join("\n")
+
+test.beforeAll(async () => {
+  runner = await startDoorRunner({
+    start: reply(1),
+    resume: [],
+    messages: [
+      { has: "deploy", steps: approval },
+      { has: "plan", steps: textStep(1, plan) },
+      // The steps of a thread never repeat a number.
+      { has: "signup", steps: reply(2) },
+    ],
+  })
+})
+
+test.afterAll(async () => {
+  await runner?.stop()
+})
+
+/** Pairs the page, and gives the errors of its console. */
+async function pair(page: Page): Promise<string[]> {
+  const problems: string[] = []
+  page.on("console", (message) => {
+    if (message.type() === "error") problems.push(message.text())
+  })
+  page.on("pageerror", (error) => problems.push(error.message))
+  await page.goto(await runner.pair())
+  await expect(page).toHaveURL(`${runner.url}/`)
+  return problems
+}
+
+/** What the log of a thread says of its turns, in order. */
+async function story(thread: string): Promise<unknown[]> {
+  return (await runner.log(thread)).flatMap((event) =>
+    event.type === "user.message"
+      ? [event.text]
+      : event.type === "step.start"
+        ? [`step ${event.step}`]
+        : event.type === "result"
+          ? [event.terminalReason]
+          : [],
+  )
+}
+
+// Value 95: the core promise of the app, on a thread. The page, the door and
+// the runner core are all real, and each control crosses them all. No lower
+// test shows a live reply on a page.
+//
+// The bugs: a thread that starts in the browser shows no text while the agent
+// writes it, or loses its first words until the step ends. A reload in the
+// middle of a turn loses the text. A message that waits behind a turn is gone
+// after Stop, or Stop loses the text of the turn. The production build prints
+// an error in the console.
+test("a new thread streams, survives a reload, and goes on with the queued message after Stop", async ({
+  page,
+}) => {
+  test.setTimeout(60_000)
+  const problems = await pair(page)
+  // An old link names an agent in code. It opens the same page.
+  await page.goto(`${runner.url}/?agent=echo`)
+  await page.getByText("Pick a folder").click()
+  await page.locator('[data-slot="new-thread-no-folder"]').click()
+  await page.getByRole("textbox").fill("Fix the login form")
+  // A runner that just started looks for its agents first, about a second.
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeEnabled()
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/\/threads\/[0-9a-f-]{36}$/)
+  const thread = new URL(page.url()).pathname.split("/").at(-1) ?? ""
+  const view = page.locator('[data-slot="thread-view"]')
+  const messages = view.locator('[data-slot="thread-message"]')
+  await expect(view).toContainText(half)
+
+  await page.reload()
+  await expect(view).toContainText(half)
+  await expect(messages).toHaveText(["Fix the login form"])
+
+  // A message in a turn waits for the next one.
+  await page.getByRole("textbox").fill("Check the signup form too")
+  await page.keyboard.press("Enter")
+  await expect(view.getByText("1 queued for the next turn")).toBeVisible()
+  await page.getByRole("button", { name: "Stop the turn" }).click()
+  // The log takes a message when it comes. The stop ended the first turn, and
+  // the message started one more turn.
+  await expect
+    .poll(() => story(thread))
+    .toEqual([
+      "Fix the login form",
+      "step 1",
+      "Check the signup form too",
+      "aborted_streaming",
+      "step 2",
+    ])
+  await expect(messages).toHaveText([
+    "Fix the login form",
+    "Check the signup form too",
+  ])
+
+  // The text of the stopped turn stays, and the new turn writes its own.
+  await expect(view.getByText(half)).toHaveCount(2)
+  await runner.release()
+  await expect(view).toContainText(whole)
+  await expect(page.locator('[data-slot="thread-state"]')).toHaveText("Done")
+  expect(problems).toEqual([])
+})
+
+// Value 62: only a browser lays out a page with scroll anchoring (PR 828).
+// While the thread follows the end, the scroller turns scroll anchoring off on
+// its viewport. A key that stops the follow must turn it on again.
+//
+// The bug: a scroll away from the end stopped the follow and left anchoring
+// off, so the text moved 120px down when a block above the view grew by
+// 120px.
+test.describe("in a short window", () => {
+  test.use({ viewport: { width: 800, height: 420 } })
+
+  test("a scroll away from the end keeps the text in place when a block above grows", async ({
+    page,
+  }) => {
+    await pair(page)
+    const thread = await runner.start("Write the plan")
+    await expect
+      .poll(() => story(thread))
+      .toEqual(["Write the plan", "step 1", "completed"])
+    await page
+      .locator(`[data-slot="thin-row"][data-thread="${thread}"]`)
+      .click()
+    const view = page.locator(
+      '[data-slot="thread-view"] [data-slot="message-scroller-viewport"]',
+    )
+    await expect(view).toContainText("Move the notes of day 20.")
+    const place = () =>
+      view.evaluate((node) => {
+        const ask = node.querySelector("[data-slot=thread-message]")
+        return {
+          // The message of the owner is wholly above the view.
+          above:
+            ask !== null &&
+            ask.getBoundingClientRect().bottom <
+              node.getBoundingClientRect().top,
+          end: node.scrollHeight - node.clientHeight - node.scrollTop < 2,
+        }
+      })
+    // The thread opens at its end.
+    await expect.poll(place).toEqual({ above: true, end: true })
+
+    await view.focus()
+    await page.keyboard.press("ArrowUp")
+    await expect.poll(place).toEqual({ above: true, end: false })
+
+    // The message above the view grows by 120px, as a late image does. The
+    // reply in the view must stay where it is.
+    const moved = await view.evaluate(async (node) => {
+      // The scroll of the key ends.
+      for (let at = -1; at !== node.scrollTop;) {
+        at = node.scrollTop
+        await new Promise((done) => setTimeout(done, 100))
+      }
+      const ask = node.querySelector<HTMLElement>("[data-slot=thread-message]")
+      const last = [...node.querySelectorAll("li")].at(-1)
+      if (ask === null || last === undefined) throw new Error("No text shows.")
+      const before = last.getBoundingClientRect().top
+      ask.style.paddingBottom = "120px"
+      for (let index = 0; index < 6; index++) {
+        await new Promise((done) => requestAnimationFrame(done))
+      }
+      return Math.round(last.getBoundingClientRect().top - before)
+    })
+    expect(moved).toBe(0)
+  })
+})
+
+// Value 85: the phone answers for the machine. The approval must reach the
+// agent, and a restart of the runner must lose neither the thread nor the
+// pairing of the phone. It is the last test of the file.
+//
+// The bugs: Approve on the phone never reaches the agent, so the turn waits
+// for good. After an update of the runner, the thread is empty, or the phone
+// must pair again.
+test.describe("on the phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test("Approve lets the turn go on, and a restart of the runner keeps the thread", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000)
+    await pair(page)
+    const thread = await runner.start("Run the deploy")
+    // The home list of the phone. A tap on its row opens the thread.
+    await page
+      .locator(`[data-slot="phone-card"][data-thread="${thread}"]`)
+      .locator('[data-slot="phone-card-title"]')
+      .click()
+    const view = page.locator('[data-slot="thread-view"]')
+    const card = view.locator('[data-slot="approval-card"]')
+    await expect(card).toContainText("Run the deploy?")
+    await card.getByRole("button", { name: "Approve" }).click()
+    await expect(view).toContainText("The deploy is done.")
+    await expect(card).toHaveCount(0)
+    expect(await runner.log(thread)).toContainEqual(
+      expect.objectContaining({ type: "approval.update", state: "approved" }),
+    )
+
+    await runner.restart()
+    await page.reload()
+    await expect(view).toContainText("The deploy is done.")
+    await expect(view.locator('[data-slot="thread-message"]')).toHaveText([
+      "Run the deploy",
+    ])
+  })
+})

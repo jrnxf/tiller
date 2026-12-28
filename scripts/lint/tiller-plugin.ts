@@ -29,25 +29,17 @@ type Rule = {
 }
 
 // A failed Drizzle query throws an error whose message holds every parameter,
-// and a route logs it. `run` throws the driver error. The rule knows a query by
-// `db.orm`, or by a Drizzle instance in a variable named `orm` or `tx`, in a
-// method call. A plain call such as run() or inTransaction() is not checked.
-// The service has run() in platform/db/pool (Postgres). The runner has its
-// own in runner/store/run (SQLite), which takes the query as a function.
+// and a route logs it. The run() of runner/store/run throws the driver error.
+// The rule knows a query by `db.orm`, or by a Drizzle instance in a variable
+// named `orm` or `tx`, in a method call. A plain call such as run() or
+// inTransaction() is not checked. .oxlintrc.json turns it on for runner/.
 const drizzleQuery =
   "CallExpression[callee.type='MemberExpression'] :matches(MemberExpression[property.name='orm'], MemberExpression[object.name=/^(orm|tx)$/])"
 
-// Runner files: the bun-sqlite driver runs a query at once, so nobody awaits
-// it. The rule reports each call that runs a query (`.all()`, `.get()`,
-// `.run()`, `.values()`) on a chain that starts at `orm` or `tx`, unless it
-// sits in a function given to a `run(...)` call.
-// A file under runner/ of this repository. The test reads the path from the
-// package root, so a checkout under a folder named runner (as on a CI
-// machine) does not make every file a runner file.
-function isRunnerFile(file: string): boolean {
-  const root = packageRoot(dirname(file))
-  return root !== null && inside(resolve(root, "runner"), file)
-}
+// The bun-sqlite driver runs a query at once, so nobody awaits it. The rule
+// reports each call that runs a query (`.all()`, `.get()`, `.run()`,
+// `.values()`) on a chain that starts at `orm` or `tx`, unless it sits in a
+// function given to a `run(...)` call.
 const RUNS_QUERY = /^(all|get|run|values)$/
 
 function chainRoot(node: Node | undefined): Node | undefined {
@@ -77,76 +69,50 @@ function insideRun(node: Node): boolean {
   return false
 }
 
-type Handlers = Record<string, (node: Node) => void>
-
-function runnerQueries(context: Context): Handlers {
-  return {
-    // An awaited builder runs its query too, outside run().
-    [`AwaitExpression > ${drizzleQuery}`](node) {
-      if (insideRun(node)) return
-      context.report({
-        node,
-        message:
-          "Run a Drizzle query of the runner inside run() from runner/store/run.",
-      })
-    },
-    "CallExpression[callee.type='MemberExpression']"(node) {
-      const name = node.callee?.property?.name
-      if (!name || !RUNS_QUERY.test(name)) return
-      // `.values(rows)` of an insert builds the query. Only `.values()`
-      // with no argument runs one.
-      if (name === "values" && (node.arguments?.length ?? 0) > 0) return
-      const root = chainRoot(node.callee)
-      if (root?.type !== "Identifier" || !/^(orm|tx)$/.test(root.name ?? ""))
-        return
-      if (insideRun(node)) return
-      context.report({
-        node,
-        message:
-          "Run a Drizzle query of the runner inside run() from runner/store/run.",
-      })
-    },
-  }
-}
-
 const drizzleRun: Rule = {
   meta: { type: "problem" },
   create(context) {
-    if (isRunnerFile(context.filename)) return runnerQueries(context)
+    const message =
+      "Run a Drizzle query of the runner inside run() from runner/store/run."
     return {
+      // An awaited builder runs its query too, outside run().
       [`AwaitExpression > ${drizzleQuery}`](node) {
-        context.report({
-          node,
-          message: "Await a Drizzle query with run() from platform/db/pool.",
-        })
+        if (insideRun(node)) return
+        context.report({ node, message })
       },
-      [`ReturnStatement > ${drizzleQuery}`](node) {
-        context.report({
-          node,
-          message:
-            "Return a Drizzle query through run() from platform/db/pool.",
-        })
+      "CallExpression[callee.type='MemberExpression']"(node) {
+        const name = node.callee?.property?.name
+        if (!name || !RUNS_QUERY.test(name)) return
+        // `.values(rows)` of an insert builds the query. Only `.values()`
+        // with no argument runs one.
+        if (name === "values" && (node.arguments?.length ?? 0) > 0) return
+        const root = chainRoot(node.callee)
+        if (root?.type !== "Identifier" || !/^(orm|tx)$/.test(root.name ?? ""))
+          return
+        if (insideRun(node)) return
+        context.report({ node, message })
       },
     }
   },
 }
 
-// Service code writes its queries with Drizzle (AGENTS.md). A `.query()` call
-// on a pg pool, client or Db sends a SQL string, so the rule reports it. A
-// query that Drizzle cannot write well keeps it, with a disable comment that
-// says why. The GitHub GraphQL client also has a `query` method.
+// The runner writes its queries with Drizzle (AGENTS.md). A `.query()` call on
+// a database sends a SQL string, so the rule reports it. A query that Drizzle
+// cannot write well keeps it, with a disable comment that says why. The GitHub
+// GraphQL client also has a `query` method.
 const noRawSql: Rule = {
   meta: { type: "problem" },
   create(context) {
-    const message = isRunnerFile(context.filename)
-      ? "Write this query with Drizzle in runner/store/. If Drizzle cannot write it, disable this rule on the line and say why."
-      : "Write this query with Drizzle (db.orm) in platform/db/. If Drizzle cannot write it, disable this rule on the line and say why."
     return {
       "CallExpression[callee.type='MemberExpression']:matches([callee.property.name='query'], [callee.property.value='query'])"(
         node,
       ) {
         if (node.callee?.object?.name === "graphql") return
-        context.report({ node, message })
+        context.report({
+          node,
+          message:
+            "Write this query with Drizzle in runner/store/. If Drizzle cannot write it, disable this rule on the line and say why.",
+        })
       },
     }
   },
@@ -199,9 +165,6 @@ function importTarget(specifier: string, file: string, root: string) {
     const base = inside(web, file) ? resolve(web, "src") : root
     return resolve(base, specifier.slice(2))
   }
-  if (specifier.startsWith("@platform/")) {
-    return resolve(root, "platform", specifier.slice("@platform/".length))
-  }
   if (specifier.startsWith("@shared/")) {
     return resolve(root, "shared", specifier.slice("@shared/".length))
   }
@@ -219,7 +182,6 @@ function chatWallMessage(specifier: string, file: string) {
       (target !== null && !inside(chat, target)) ||
       // An alias works only with the tsconfig of this repository.
       specifier.startsWith("@/") ||
-      specifier.startsWith("@platform/") ||
       specifier.startsWith("#") ||
       ((specifier === PACKAGE || specifier.startsWith(`${PACKAGE}/`)) &&
         !specifier.startsWith(CHAT_DOOR))
@@ -436,7 +398,7 @@ const chatWall: Rule = {
 //   chat doors and the launch agent door (LAUNCHD_DOOR), whose functions the
 //   main process calls to install and drive the runner (desktop shell spec
 //   5.6). A path out of desktop/, a path alias of this repository, or another
-//   door of the package would pull service code into the app.
+//   door of the package would pull runner code into the app.
 // - A file outside desktop/ imports only desktop/contract.ts, the type of the
 //   preload object, and never `electron`. So the web UI stays a web page
 //   that also runs in a browser.
@@ -472,7 +434,6 @@ function desktopWallMessage(specifier: string, file: string): string | null {
       packageOf(specifier) === DESKTOP_PACKAGE ||
       // An alias works only with the tsconfig of this repository.
       specifier.startsWith("@/") ||
-      specifier.startsWith("@platform/") ||
       specifier.startsWith("#") ||
       ((specifier === PACKAGE || specifier.startsWith(`${PACKAGE}/`)) &&
         !specifier.startsWith(CHAT_DOOR) &&

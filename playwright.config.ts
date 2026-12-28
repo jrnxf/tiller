@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test"
 import { availableParallelism, loadavg } from "node:os"
 
 // One worker for each two free processors, from one to four. Each worker has
-// its own browser, and the service and its Postgres run on the same machine.
+// its own browser, and the runners of the tests run on the same machine.
 // A GitHub runner for a private repository has two processors, and four
 // workers there took the longest tests over their 30 s limit. A processor
 // that other work keeps busy is not free: with 12 processors at a load of
@@ -11,11 +11,14 @@ import { availableParallelism, loadavg } from "node:os"
 const free = availableParallelism() - (loadavg()[0] ?? 0)
 const workers = Math.min(4, Math.max(1, Math.floor(free / 2)))
 
-// The service starts in the global setup, on a free port, and the setup
-// publishes its address in E2E_BASE_URL (see e2e/support/service.ts).
+// The tests run on real runners at their doors, with a scripted agent. The
+// global setup starts the runner of the tests that need only a page, on a free
+// port, and publishes its address in E2E_BASE_URL (see e2e/support/runner.ts).
 export default defineConfig({
   testDir: "./e2e",
-  globalSetup: "./e2e/support/service.ts",
+  globalSetup: "./e2e/support/runner.ts",
+  // Each run clears its folder at its start, so each has a folder of its own.
+  outputDir: "test-results/door",
   // The tests are independent of each other.
   fullyParallel: true,
   workers,
@@ -31,6 +34,10 @@ export default defineConfig({
   reporter: [["list"]],
   use: {
     trace: "retain-on-failure",
+    // The door of a test has a certificate of its own. The first option does
+    // not cover the script of a service worker, and the second one does.
+    ignoreHTTPSErrors: true,
+    launchOptions: { args: ["--ignore-certificate-errors"] },
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 })

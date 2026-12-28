@@ -125,7 +125,9 @@ export function makeAlertWatch(): (
     seen = next
     loaded = new Set(
       snapshot.sources
-        .filter((source) => source.loaded)
+        // The rows of the saved copy are old news: what changed while the
+        // page was closed gives no alert when the source answers.
+        .filter((source) => source.loaded && !source.saved)
         .map((source) => source.config.key),
     )
     return events

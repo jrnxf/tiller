@@ -1,7 +1,8 @@
 // The repository list of a runner and its trust marks, from the app (thread
-// screens issue 12, runner spec 5.11): `GET` and `POST /v1/repositories`.
-// The paths are on the socket of the Mac only, so a hub answers 404, as an
-// older runner does. Pure over a request function, so `bun test` covers it.
+// screens issue 12, runner spec 5.11): `GET` and `POST /v1/repositories`, and
+// `PATCH` and `DELETE /v1/repositories/:id`.
+// An older runner answers 404. Pure over a request function, so `bun test`
+// covers it.
 import {
   repositoryListSchema,
   repositorySchema,
@@ -46,8 +47,8 @@ async function refusalOf(response: Response): Promise<RepositoryRefusal> {
 }
 
 /**
- * The list of the runner. Null for a source with no list: a hub, or a
- * runner from before the trust mark (404). Another failure throws a
+ * The list of the runner. Null for a source with no list: a runner from
+ * before the trust mark (404). Another failure throws a
  * `RepositoryRefusal`.
  */
 export async function readRepositories(
@@ -75,6 +76,21 @@ export async function addRepository(
   })
   if (!response.ok) throw await refusalOf(response)
   return repositorySchema.parse(await response.json())
+}
+
+/**
+ * Takes a row off the list, with its mark (`DELETE /v1/repositories/:id`).
+ * A row that is gone already (404) is no failure. Another non-2xx answer
+ * throws a `RepositoryRefusal`.
+ */
+export async function removeRepository(
+  request: RepositoryRequest,
+  id: string,
+): Promise<void> {
+  const response = await request(`/v1/repositories/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  })
+  if (!response.ok && response.status !== 404) throw await refusalOf(response)
 }
 
 /**

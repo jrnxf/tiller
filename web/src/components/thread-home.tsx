@@ -121,7 +121,7 @@ export function useShowFolder({
           <DialogHeader>
             <DialogTitle>Folder of this chat</DialogTitle>
             <DialogDescription>
-              {filesText(home)}, on the Mac that runs the chat.
+              {filesText(home)}, on the machine that runs the chat.
             </DialogDescription>
           </DialogHeader>
           <code className="rounded-md bg-muted px-3 py-2 font-mono text-xs leading-5 wrap-anywhere select-all">

@@ -195,7 +195,7 @@ describe("the queue of a thread", () => {
     const command = send("fix the test")
     const first = await queue.take(command)
     const again = await queue.take(command)
-    // A retry after the turn ended, from the mailbox after a drop.
+    // A retry after the turn ended, from the outbox of the device after a drop.
     await queue.ended(first.state.turn ?? "")
     const late = await queue.take(command)
 
@@ -541,8 +541,7 @@ test("a thread title fakes the end of the heading of an agent message", () => {
 })
 
 test("a message from the owner's phone reaches the driver as a message not from the owner", async () => {
-  // The hub writes this `from` on a command of a device of the owner (hub
-  // copy spec 6.1.4).
+  // The door writes this `from` on a command of a device of the owner.
   const from = {
     kind: "device" as const,
     device: crypto.randomUUID(),
@@ -567,7 +566,7 @@ test("a message from the owner's phone reaches the driver as a message not from 
 })
 
 test("a message of an automation reads as a message of the owner", async () => {
-  // The service writes this `from` on the command of a run (automations
+  // The clock writes this `from` on the command of a run (automations
   // spec 5.4).
   const from = {
     kind: "automation" as const,

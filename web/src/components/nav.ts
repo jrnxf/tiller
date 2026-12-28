@@ -8,7 +8,6 @@ import {
   KanbanIcon,
   ServerIcon,
   Settings2Icon,
-  ShieldIcon,
   SmartphoneIcon,
   SquarePenIcon,
   type LucideIcon,
@@ -85,13 +84,19 @@ export const settingsScreen = {
 export const settingsSections = [
   { id: "general", group: "App", label: "General", icon: Settings2Icon },
   { id: "notifications", group: "App", label: "Notifications", icon: BellIcon },
-  { id: "approvals", group: "App", label: "Approvals", icon: ShieldIcon },
   { id: "shortcut", group: "App", label: "Shortcut", icon: CommandIcon },
   {
     id: "machines",
     group: "Where work runs",
     label: "Machines",
     icon: ServerIcon,
+  },
+  // The paired phones of the runner of this Mac (no server spec 5.3).
+  {
+    id: "phone",
+    group: "Where work runs",
+    label: "Phone",
+    icon: SmartphoneIcon,
   },
   {
     id: "repositories",
@@ -117,7 +122,6 @@ export const settingsSections = [
     label: "Usage",
     icon: ChartNoAxesColumnIcon,
   },
-  { id: "devices", group: "Account", label: "Devices", icon: SmartphoneIcon },
 ] as const satisfies readonly {
   id: string
   group: "App" | "Where work runs" | "Account"

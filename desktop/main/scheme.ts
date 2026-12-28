@@ -5,20 +5,20 @@
 import { readFile, stat } from "node:fs/promises"
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
-import { HUB_BRIDGE_PATH } from "../contract"
+import { REMOTE_BRIDGE_PATH } from "../contract"
 
 /** The scheme and the host of the app origin. */
 export const APP_SCHEME = "app"
 const APP_HOST = "app"
 
-// The policy of each answer outside /runner/ and /hub/. `frame-src 'none'`
+// The policy of each answer outside /runner/ and /remote/. `frame-src 'none'`
 // still lets a `srcdoc` frame load (the agent HTML part): the hidden
-// Electron check proves it. The window reads the hub through app://app/hub/
-// (sign-in spec 5.7), so no hub origin joins `connect-src` or `img-src`.
+// Electron check proves it. The window reads each machine through the app
+// origin, so no other origin joins `connect-src` or `img-src`.
 //
-// `style-src` allows inline styles, as the service policy does
-// (platform/http/server.ts), for the style attributes that Base UI and the
-// positioning code set at run time. Scripts stay locked to 'self'.
+// `style-src` allows inline styles, as the door of a runner does, for the style
+// attributes that Base UI and the positioning code set at run time. Scripts
+// stay locked to 'self'.
 //
 // `frame-src 'none'` holds part of the page frame boundary (notes spec 5.5):
 // the sandbox lets an agent page navigate its own frame, and this policy
@@ -63,9 +63,8 @@ const TYPES: Record<string, string> = {
 export type Target =
   | { kind: "file"; path: string }
   | { kind: "index" }
-  | { kind: "api" }
   | { kind: "runner" }
-  | { kind: "hub" }
+  | { kind: "remote" }
   | { kind: "missing" }
 
 function inside(dir: string, path: string): boolean {
@@ -94,8 +93,7 @@ export async function targetOf(
   if (path.includes("\0") || path.includes("\\")) return { kind: "missing" }
   if (path === "/runner" || path.startsWith("/runner/"))
     return { kind: "runner" }
-  if (isHubPath(path)) return { kind: "hub" }
-  if (path === "/api" || path.startsWith("/api/")) return { kind: "api" }
+  if (isRemotePath(path)) return { kind: "remote" }
 
   const file = resolve(root, `.${path}`)
   if (!inside(root, file)) return { kind: "missing" }
@@ -128,20 +126,23 @@ async function file(path: string): Promise<Response> {
   return new Response(await readFile(path), { headers: headers(type) })
 }
 
-/** A decoded path under /hub/. */
-function isHubPath(path: string): boolean {
-  return path === HUB_BRIDGE_PATH || path.startsWith(`${HUB_BRIDGE_PATH}/`)
+/** A decoded path under /remote/. */
+function isRemotePath(path: string): boolean {
+  return (
+    path === REMOTE_BRIDGE_PATH || path.startsWith(`${REMOTE_BRIDGE_PATH}/`)
+  )
 }
 
 /**
  * The handler of `protocol.handle('app', …)`. `root` is the web build
- * folder. `runner` takes the paths under `/runner/` and `hub` the paths
- * under `/hub/` (the bridges, bridge.ts). With none, they answer 404.
+ * folder. `runner` takes the paths under `/runner/` and `remote` the paths
+ * under `/remote/` (the bridges, bridge.ts).
+ * With none, they answer 404.
  */
 export function appScheme(
   root: string,
   runner?: (request: Request) => Promise<Response>,
-  hub?: (request: Request) => Promise<Response>,
+  remote?: (request: Request) => Promise<Response>,
 ) {
   const base = resolve(root)
   return async (request: Request): Promise<Response> => {
@@ -155,19 +156,10 @@ export function appScheme(
         return file(target.path)
       case "index":
         return file(join(base, "index.html"))
-      case "api":
-        // As the service answers an unknown /api path
-        // (platform/http/server.ts).
-        return new Response(
-          JSON.stringify({
-            error: { code: "not_found", message: "No such path." },
-          }),
-          { status: 404, headers: headers("application/json") },
-        )
       case "runner":
         return runner ? runner(request) : notFound()
-      case "hub":
-        return hub ? hub(request) : notFound()
+      case "remote":
+        return remote ? remote(request) : notFound()
       case "missing":
         return notFound()
     }
@@ -196,14 +188,11 @@ function appPathOf(raw: string): string | null {
   }
 }
 
-/** True for a URL under app://app/runner/. */
+/** True for a URL of a runner: under app://app/runner/ or app://app/remote/. */
 export function isRunnerUrl(raw: string): boolean {
   const path = appPathOf(raw)
-  return path !== null && (path === "/runner" || path.startsWith("/runner/"))
-}
-
-/** True for a URL under app://app/hub/. */
-export function isHubUrl(raw: string): boolean {
-  const path = appPathOf(raw)
-  return path !== null && isHubPath(path)
+  return (
+    path !== null &&
+    (path === "/runner" || path.startsWith("/runner/") || isRemotePath(path))
+  )
 }

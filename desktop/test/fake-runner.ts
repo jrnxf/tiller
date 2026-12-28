@@ -17,12 +17,9 @@ import {
   readArchived,
   readRequestVersion,
   receiptSchema,
-  runnerHubPairSchema,
-  runnerHubSchema,
   seenBodySchema,
   sourceInfoSchema,
   threadSummarySchema,
-  type RunnerHub,
   type RunnerReason,
   type SeenBody,
   type ThreadSummary,
@@ -124,11 +121,6 @@ export type FakeRunner = {
   append(thread: string, entry: FakeEntry): void
   /** The versions that `GET /v1/info` gives. A check may change them. */
   versions: { min: number; max: number }
-  /**
-   * The hub of `GET /v1/hub` (sign-in spec 5.8). `PUT /v1/hub` pairs it
-   * with no hub call, and `DELETE /v1/hub` sets none.
-   */
-  hub: RunnerHub
   /**
    * The cursor of each list frame that the summary script wrote, in order.
    * The last one is the cursor that a reconnect must send.
@@ -580,47 +572,6 @@ export const ROUTES: FakeRoute[] = [
   },
   {
     method: "GET",
-    path: /^\/v1\/hub$/,
-    handle: ({ response, runner }) => {
-      json(response, 200, runnerHubSchema.parse(runner.hub))
-    },
-  },
-  {
-    // As the real runner, with no hub to call: a valid body pairs.
-    method: "PUT",
-    path: /^\/v1\/hub$/,
-    handle: ({ request, response, runner }) => {
-      let url: string
-      try {
-        ;({ url } = runnerHubPairSchema.parse(JSON.parse(request.body)))
-      } catch {
-        problem(
-          response,
-          400,
-          "body_invalid",
-          "The body must be { url, code }.",
-        )
-        return
-      }
-      runner.hub = runnerHubSchema.parse({
-        state: "paired",
-        url,
-        hub: { id: "hub", name: new URL(url).host },
-        line: false,
-      })
-      json(response, 200, runner.hub)
-    },
-  },
-  {
-    method: "DELETE",
-    path: /^\/v1\/hub$/,
-    handle: ({ response, runner }) => {
-      runner.hub = { state: "none" }
-      json(response, 200, runnerHubSchema.parse(runner.hub))
-    },
-  },
-  {
-    method: "GET",
     path: /^\/v1\/attachments\/([^/]+)$/,
     handle: ({ response, match }) => {
       if (match[1] !== HTML_ATTACHMENT) {
@@ -776,7 +727,6 @@ export async function startFakeRunner(
       }
     },
     versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
-    hub: { state: "none" },
     written: [],
     write(summary) {
       const parsed = threadSummarySchema.parse(summary)

@@ -4,31 +4,22 @@
 // one-time link with a QR code and a typed code.
 //
 // Security (spec section 4): the sheet shows the code only while the
-// pairing is open, Copy link copies the link of the hub with the code after
-// `#`, and closing an open sheet ends the pairing (`DELETE
+// pairing is open, Copy link copies the link of the runner with the code
+// after `#`, and closing an open sheet ends the pairing (`DELETE
 // /v1/pairings/:id`), so a code that the owner no longer shows stops working.
 // A close or a reload of the tab ends it too, and so does the end time on the
-// clock of the browser, which can run ahead of the clock of the hub.
+// clock of the browser, which can run ahead of the clock of the runner.
 import {
   deviceClientOf,
   pairingStateOf,
-  type AccessKind,
   type PairedBy,
-  type Pairing,
 } from "@jrnxf/tiller/chat/protocol"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { CircleCheckIcon, CopyIcon, TimerOffIcon } from "lucide-react"
 import * as React from "react"
 import { encode } from "uqr"
 
-import {
-  CLIENT_LABEL,
-  createPairing,
-  endPairing,
-  endPairingOnPageHide,
-  readPairing,
-  refreshAccess,
-} from "@/api/access"
+import { CLIENT_LABEL, type Pairing, type PairingSource } from "@/api/access"
 import { ApiRequestError } from "@/api/client"
 import { Button } from "@/components/ui/button"
 import {
@@ -41,7 +32,6 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
 import { useNow } from "@/hooks/use-now"
-import { cn } from "@/lib/utils"
 
 /** The sheet reads the pairing this often, so "Paired" shows within 2s. */
 export const PAIRING_POLL_MS = 1_000
@@ -66,25 +56,7 @@ export function timeLeft(ms: number): string {
 
 /** The client after the name, so a name that draws blank still reads. */
 function pairedLabel(by: PairedBy): string {
-  const client =
-    by.client === "runner" ? "Runner" : CLIENT_LABEL[deviceClientOf(by.client)]
-  return `${by.name} · ${client}`
-}
-
-const copy: Record<
-  AccessKind,
-  { title: string; line: string; description: string }
-> = {
-  device: {
-    title: "Pair a device",
-    line: "Open the link on the new device, or type the code in its sign-in page.",
-    description: "A code for a phone, a browser or a Mac app.",
-  },
-  runner: {
-    title: "Pair a machine",
-    line: "On that Mac, open Settings → Hub in the app, and paste the link or type the code.",
-    description: "A code for the runner of another Mac.",
-  },
+  return `${by.name} · ${CLIENT_LABEL[deviceClientOf(by.client)]}`
 }
 
 /** The QR code of the link, drawn as one path. Dark on white, for a camera. */
@@ -158,7 +130,7 @@ function OpenPairing({ pairing }: { pairing: Pairing }) {
   )
 }
 
-/** The middle of the sheet while the hub makes the pairing: the same size. */
+/** The middle of the sheet while the runner makes the pairing: the same size. */
 function MakingPairing() {
   return (
     <>
@@ -204,14 +176,14 @@ function Outcome({
   )
 }
 
-/** A 404 on the read: the hub holds the pairing no more. */
+/** A 404 on the read: the runner holds the pairing no more. */
 function isGone(error: unknown): boolean {
   return error instanceof ApiRequestError && error.status === 404
 }
 
 /** Ends a pairing that the sheet no longer shows. It still ends at its time. */
-function endQuietly(id: string): void {
-  endPairing(id).catch((error: unknown) => {
+function endQuietly(source: PairingSource, id: string): void {
+  source.end(id).catch((error: unknown) => {
     console.warn(`[pairing] the end of ${id} failed: ${String(error)}`)
   })
 }
@@ -221,14 +193,11 @@ function endQuietly(id: string): void {
  * sheet closes while it is open (`active` turns false), or on unmount.
  */
 function PairingBody({
-  kind,
+  source,
   active,
-  inPane = false,
 }: {
-  kind: AccessKind
+  source: PairingSource
   active: boolean
-  /** In the pane of the settings dialog, which gives its own padding. */
-  inPane?: boolean
 }) {
   const client = useQueryClient()
   const [phase, setPhase] = React.useState<Phase>({ kind: "making" })
@@ -244,11 +213,11 @@ function PairingBody({
   const start = React.useCallback(() => {
     generation.current += 1
     const mine = generation.current
-    // No abort: a pairing that the hub made after a close must still end.
-    createPairing(kind).then(
+    // No abort: a pairing that the runner made after a close must still end.
+    source.create().then(
       (pairing) => {
         if (mine !== generation.current || !live.current) {
-          endQuietly(pairing.id)
+          endQuietly(source, pairing.id)
           return
         }
         held.current = pairing.id
@@ -256,11 +225,11 @@ function PairingBody({
       },
       (error: unknown) => {
         if (mine !== generation.current) return
-        console.warn(`[pairing] the hub made no pairing: ${String(error)}`)
+        console.warn(`[pairing] no pairing was made: ${String(error)}`)
         setPhase({ kind: "failed" })
       },
     )
-  }, [kind])
+  }, [source])
 
   React.useEffect(() => {
     start()
@@ -268,17 +237,17 @@ function PairingBody({
       generation.current += 1
       const id = held.current
       held.current = null
-      if (id !== null) endQuietly(id)
+      if (id !== null) endQuietly(source, id)
     }
-  }, [start])
+  }, [source, start])
 
   // The close: the pairing ends at once, while the sheet slides out.
   React.useEffect(() => {
     if (active) return
     const id = held.current
     held.current = null
-    if (id !== null) endQuietly(id)
-  }, [active])
+    if (id !== null) endQuietly(source, id)
+  }, [active, source])
 
   // A close or a reload of the tab runs no cleanup of React, so the code
   // would stay live until its end time.
@@ -286,18 +255,18 @@ function PairingBody({
     const onPageHide = () => {
       const id = held.current
       held.current = null
-      if (id !== null) endPairingOnPageHide(id)
+      if (id !== null) source.endOnPageHide(id)
     }
     window.addEventListener("pagehide", onPageHide)
     return () => window.removeEventListener("pagehide", onPageHide)
-  }, [])
+  }, [source])
 
   const now = useNow()
   const open = phase.kind === "open" ? phase.pairing : null
   const { data: status, error } = useQuery({
     queryKey: ["access", "pairing", open?.id],
     queryFn: ({ signal }) =>
-      open === null ? null : readPairing(open.id, signal),
+      open === null ? null : source.read(open.id, signal),
     enabled: open !== null && active && open.expiresAt > now,
     refetchInterval: (query) =>
       isGone(query.state.error) ? false : PAIRING_POLL_MS,
@@ -312,30 +281,31 @@ function PairingBody({
   const read =
     open !== null && status != null && status.id === open.id ? status : null
   const state = read === null ? "open" : pairingStateOf(read.state)
-  // The hub itself says the pairing is used or ended. A 404 does not count:
-  // a proxy can answer it while the hub restarts, and the code may still
-  // work there.
-  const hubEnded = state !== "open"
+  // The runner itself says the pairing is used or ended. A 404 does not
+  // count: a proxy can answer it while the runner restarts, and the code may
+  // still work there.
+  const runnerEnded = state !== "open"
   const shown: Phase =
     open === null
       ? phase
       : state === "used" && read?.usedBy != null
         ? { kind: "used", by: read.usedBy }
-        : hubEnded || gone || open.expiresAt <= now
+        : runnerEnded || gone || open.expiresAt <= now
           ? { kind: "ended" }
           : phase
 
-  // A pairing that the hub used or ended needs no end, and after a redeem
+  // A pairing that the runner used or ended needs no end, and after a redeem
   // the list reads the new row. A pairing that ended only on the clock of
-  // the browser, or on a 404, may still be open on the hub, so it ends there
-  // too. A DELETE that gets a 404 does no harm.
+  // the browser, or on a 404, may still be open on the runner, so it ends
+  // there too. A DELETE that gets a 404 does no harm.
   React.useEffect(() => {
     if (shown.kind === "open") return
     const id = held.current
     held.current = null
-    if (id !== null && shown.kind === "ended" && !hubEnded) endQuietly(id)
-    if (shown.kind === "used") refreshAccess(client, kind)
-  }, [client, hubEnded, kind, shown.kind])
+    if (id !== null && shown.kind === "ended" && !runnerEnded)
+      endQuietly(source, id)
+    if (shown.kind === "used") source.onUsed(client)
+  }, [client, runnerEnded, source, shown.kind])
 
   const again = (
     <Button
@@ -352,10 +322,7 @@ function PairingBody({
   )
 
   return (
-    <div
-      data-slot="pairing-body"
-      className={cn("flex flex-col gap-4", !inPane && "px-4 pb-4")}
-    >
+    <div data-slot="pairing-body" className="flex flex-col gap-4 px-4 pb-4">
       {shown.kind === "making" && <MakingPairing />}
       {shown.kind === "open" && <OpenPairing pairing={shown.pairing} />}
       {shown.kind === "used" && (
@@ -363,7 +330,7 @@ function PairingBody({
           slot="pairing-paired"
           icon={<CircleCheckIcon aria-hidden className="size-6 text-pass" />}
           title={`Paired: ${pairedLabel(shown.by)}`}
-          line="The code no longer works. You can rename or remove the new one in the list."
+          line={source.pairedLine}
         />
       )}
       {shown.kind === "ended" && (
@@ -389,52 +356,27 @@ function PairingBody({
               className="size-6 text-muted-foreground"
             />
           }
-          title="The hub made no code"
+          title={source.failedTitle}
           line="Check the connection, then try again."
           action={again}
         />
       )}
       {(shown.kind === "making" || shown.kind === "open") && (
         <p className="text-center text-xs leading-4.5 text-muted-foreground">
-          {copy[kind].line}
+          {source.line}
         </p>
       )}
     </div>
   )
 }
 
-/**
- * Pair a machine as a step in the pane of the settings dialog (settings
- * dialog spec 5.3): its line, then the code. A move away ends the pairing,
- * as a close of the sheet does.
- */
-export function PairingStep({ kind }: { kind: AccessKind }) {
-  return (
-    <div
-      data-slot="pairing-step"
-      data-kind={kind}
-      className="flex flex-col gap-4"
-    >
-      <p className="text-ui leading-5 text-muted-foreground">
-        {copy[kind].description}
-      </p>
-      <PairingBody kind={kind} active inPane />
-    </div>
-  )
-}
-
-/** The title of the pairing of a device or a runner. */
-export function pairingTitle(kind: AccessKind): string {
-  return copy[kind].title
-}
-
-/** The pairing sheet, for a device (Settings) or a runner (Machines). */
+/** The pairing sheet of a `source`: the machine that makes the code. */
 export function PairingSheet({
-  kind,
+  source,
   open,
   onOpenChange,
 }: {
-  kind: AccessKind
+  source: PairingSource
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -460,14 +402,14 @@ export function PairingSheet({
     >
       <SheetContent
         data-slot="pairing-sheet"
-        data-kind={kind}
+        data-kind={source.id}
         className="w-full overflow-y-auto sm:max-w-sm"
       >
         <SheetHeader>
-          <SheetTitle>{copy[kind].title}</SheetTitle>
-          <SheetDescription>{copy[kind].description}</SheetDescription>
+          <SheetTitle>{source.title}</SheetTitle>
+          <SheetDescription>{source.description}</SheetDescription>
         </SheetHeader>
-        {shown && <PairingBody key={session} kind={kind} active={open} />}
+        {shown && <PairingBody key={session} source={source} active={open} />}
       </SheetContent>
     </Sheet>
   )

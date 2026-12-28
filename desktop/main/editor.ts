@@ -4,7 +4,7 @@
 //
 // The window gives only the id of the thread and a path. The folder comes
 // from the runner of this Mac, on its socket, so a thread of another runner
-// or a copy from the hub opens nothing. The real path of the file must stay
+// opens nothing. The real path of the file must stay
 // inside the work tree of that folder, so a `..` part, an absolute path
 // elsewhere or a symbolic link out of it opens nothing. A path names a file
 // only: a folder or a `.code-workspace` file would open as a workspace.

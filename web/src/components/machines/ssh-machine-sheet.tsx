@@ -358,6 +358,8 @@ function faultTitle(fault: RemoteFault, host: string): string {
       return "The download does not match SHA256SUMS"
     case "download":
       return "The download failed"
+    case "duplicate":
+      return `This Mac has the runner on ${host} already`
     case "start":
       return "The runner did not start"
     default:
@@ -365,16 +367,17 @@ function faultTitle(fault: RemoteFault, host: string): string {
   }
 }
 
-/**
- * The notices of a machine: a runner that the app did not start, a runner of
- * another version than the app, a host that ends it at logout.
- */
 /** The user of an ssh host such as `dev@build-box`, or a placeholder. */
 function loginUser(host: string): string {
   const at = host.lastIndexOf("@")
   return at > 0 ? host.slice(0, at) : "<user>"
 }
 
+/**
+ * The notices of a machine: a runner that the app did not start, a runner of
+ * another version than the app, one that sends no push to the phone of this
+ * Mac, a host that ends it at logout, and automations that stop at a reboot.
+ */
 export function machineNotices(
   machine: RemoteMachine,
   appVersion = "",
@@ -389,6 +392,31 @@ export function machineNotices(
       `${machine.host} runs runner ${machine.version}, and this app is ${appVersion}. To run ${appVersion}, remove the runner from the host, then add the machine again.`,
     )
   }
+  if (machine.pushKey === "own") {
+    notices.push(
+      `${machine.host} sends no notifications to a phone that uses tiller through this Mac. A device of ${machine.host} has notifications with the key of that host. Turn them off on that device, then reconnect ${machine.host}.`,
+    )
+  } else if (
+    machine.pushKey === null &&
+    machine.state === "up" &&
+    machine.version === appVersion
+  ) {
+    notices.push(
+      `${machine.host} sends no notifications to a phone that uses tiller through this Mac yet. Reconnect ${machine.host}.`,
+    )
+  }
+  // A service runs outside each session, so a logout does not end it.
+  if (machine.atReboot === "starts") return notices
+  if (machine.atReboot === "stops") {
+    notices.push(
+      `The automations on ${machine.host} stop at a reboot, until this app connects again.`,
+    )
+    if (machine.lostEnv.length > 0) {
+      notices.push(
+        `tiller does not run as a service on ${machine.host}, because the runner would not have ${machine.lostEnv.join(", ")}. Export it in the profile of your login shell there, such as ~/.profile. The next change of an automation tries again.`,
+      )
+    }
+  }
   if (machine.stopsAtLogout && machine.logoutScope === "no-linger") {
     notices.push(
       `${machine.host} ends your processes at logout, and linger is off for your user, so the runner stops at logout. To keep it, run loginctl enable-linger on the host. At its next start, the runner moves to a user scope that lives past a logout. With no polkit on the host, the host admin runs sudo loginctl enable-linger ${loginUser(machine.host)}.`,
@@ -399,6 +427,13 @@ export function machineNotices(
     )
   }
   return notices
+}
+
+/** What the app says when the runner made itself a service there, or null. */
+export function serviceNote(machine: RemoteMachine): string | null {
+  return machine.atReboot === "starts"
+    ? `tiller runs there as a service. It starts again after ${machine.host} reboots.`
+    : null
 }
 
 function AddBody({
@@ -596,7 +631,7 @@ function AddBody({
               {phase.machine.host.replace(/^.*@/, "")} is ready
             </div>
             <div className="text-xs leading-4 text-muted-foreground">
-              Runner up in the background.
+              {serviceNote(phase.machine) ?? "Runner up in the background."}
             </div>
             {machineNotices(phase.machine, version).map((notice) => (
               <p

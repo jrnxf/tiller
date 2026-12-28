@@ -51,7 +51,6 @@ test("a thread row shows a hidden character as a chip that model text cannot fak
   }
   const thread: ListThread = {
     source: "runner",
-    sourceKind: "runner",
     place: "mac",
     summary,
   }

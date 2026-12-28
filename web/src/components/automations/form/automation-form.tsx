@@ -1,7 +1,7 @@
 // The form of an automation, "Say it, then check it" (automations spec 5.15):
 // the sentence, what tiller understood, then each field in the groups of a
 // settings page. The route gives it loaded data.
-import { placeOf, providerLabelOf } from "@jrnxf/tiller/chat/client"
+import { CannotWait, placeOf, providerLabelOf } from "@jrnxf/tiller/chat/client"
 import {
   readsSentences,
   withEventRepository,
@@ -90,38 +90,32 @@ const TRY = [
 ]
 
 /** What the route loaded for the form. */
-export type FormData = Pick<
-  FormView,
-  "base" | "settings" | "runners" | "device"
-> & {
+export type FormData = Pick<FormView, "base" | "runners" | "device"> & {
+  /** The limits and the defaults of a machine. Each one has its own. */
+  settingsOf: (runner: string | null) => FormView["settings"]
   names: Omit<FormView["names"], "model">
   /** The live automation, also a deleted one. Null for a new one. */
   live: Automation | null
-  /** The runner of this Mac, or null in a browser. */
-  ownRunner: string | null
   /** The runner that reads the sentence of a reminder. */
   reader: string | null
   /** The folders and the providers of a runner. */
   placesOf: (runner: string | null) => PlaceOption[]
   providersOf: (runner: string | null) => FormView["providers"]
-  /** The runner told its providers. For another Mac, its threads tell some. */
+  /** The runner told its providers. For another machine, its threads tell some. */
   knowsProviders: (runner: string) => boolean
 }
 
-/** False for no Mac, and for one that the owner removed from the hub. */
-const isPaired = (runners: FormData["runners"], runner: string | null) =>
-  runners.some(
-    ({ id, state }) =>
-      id === runner && (state === "online" || state === "offline"),
-  )
+/** False for no machine, and for one that the app is not connected to. */
+const isConnected = (runners: FormData["runners"], runner: string | null) =>
+  runners.some(({ id, state }) => id === runner && state !== "removed")
 
 /**
- * A new form on a Mac that the hub still has. The folder of a removed one
+ * A new form on a machine that is still there. The folder of a removed one
  * means nothing on the next one, so the same repository there replaces it.
  */
-function onPaired(form: FormState, data: FormData): FormState {
+function onConnected(form: FormState, data: FormData): FormState {
   const old = form.picked
-  if (old !== undefined && isPaired(data.runners, old.runner)) return form
+  if (old !== undefined && isConnected(data.runners, old.runner)) return form
   const { runner, model, place } = data.base
   const next = { ...form, picked: { runner, model, place } }
   const said = form.hand.place ?? form.draft?.fields.place
@@ -146,7 +140,8 @@ function startOf(
   start: AutomationFormStart | null,
   data: FormData,
 ): Start {
-  const fit = (form: FormState) => (id === null ? onPaired(form, data) : form)
+  const fit = (form: FormState) =>
+    id === null ? onConnected(form, data) : form
   const found = keptForm(id)
   const kept = found === null ? null : fit(found)
   const aside = asideForms(id).map(fit)
@@ -237,7 +232,7 @@ export function AutomationForm({
   start: AutomationFormStart | null
   data: FormData
 }) {
-  const { live, settings, runners, device } = data
+  const { live, runners, device } = data
   const edit = id !== null
   const phone = useIsPhone()
   const navigate = useNavigate()
@@ -255,11 +250,14 @@ export function AutomationForm({
   const [back, setBack] = React.useState(first.back)
   const [aside, setAside] = React.useState(first.aside)
   const other = aside.at(-1)
-  const { picked } = form
-  const base =
-    picked !== undefined && isPaired(runners, picked.runner)
-      ? baseOfPicked(data.base, picked, settings)
+  const picked =
+    form.picked !== undefined && isConnected(runners, form.picked.runner)
+      ? form.picked
       : data.base
+  const settings = data.settingsOf(form.hand.runner ?? picked.runner)
+  // An edit starts from the automation. A new one takes the defaults of the
+  // machine that the owner chose.
+  const base = edit ? data.base : baseOfPicked(data.base, picked, settings)
   const names: FormView["names"] = {
     ...data.names,
     model: (provider, model) =>
@@ -267,7 +265,7 @@ export function AutomationForm({
   }
   const [tried, setTried] = React.useState(false)
   const [busy, setBusy] = React.useState<"save" | "delete" | null>(null)
-  /** What the service refused, until the owner changes a field. */
+  /** What the runner refused, until the owner changes a field. */
   const [refused, setRefused] = React.useState<{
     field: FormField | null
     text: string
@@ -434,7 +432,7 @@ export function AutomationForm({
   }
 
   /** Saves what the summary shows. It rejects with words for the owner. */
-  const save = async (): Promise<Automation> => {
+  const save = async (): Promise<Automation | null> => {
     // Enter in the sentence comes here too, with the Save button off.
     if (live?.deletedAt != null) throw new Error("Restore it to change it.")
     setTried(true)
@@ -455,14 +453,14 @@ export function AutomationForm({
     try {
       const saved =
         body !== null
-          ? await acts.create(body)
+          ? await acts.create(body, values.runner)
           : live !== null && Object.keys(patch).length === 0
             ? live
             : await acts.change(id ?? "", patch)
       done.current = true
       keepForm(id, null)
       // The owner can be on another page when the answer comes.
-      if (mounted.current) leave(saved.id)
+      if (mounted.current) leave(saved?.id ?? id)
       return saved
     } catch (error) {
       const cause = error instanceof Error ? error.cause : null
@@ -471,9 +469,9 @@ export function AutomationForm({
         refusal !== null && refusal.status >= 400 && refusal.status < 500
       const field = sent ? fieldOfRefusal(refusal.code) : null
       const text =
-        sent || edit
+        sent || edit || cause instanceof CannotWait
           ? wordsOf(error)
-          : "The hub did not answer. The automation can be there already, so look at the list before you try again."
+          : "The machine did not answer. The automation can be there already, so look at the list before you try again."
       setRefused({ field, text })
       if (field !== null) goTo(field)
       throw error
@@ -482,9 +480,14 @@ export function AutomationForm({
     }
   }
 
-  /** To the automation after a save, with no way back into the form. */
-  const leave = (saved: string) => {
+  /**
+   * To the automation after a save, with no way back into the form. Null: a
+   * new one that waits for the machine. The list shows it.
+   */
+  const leave = (saved: string | null) => {
     if (edit && canGoBack) router.history.back()
+    else if (saved === null)
+      void navigate({ to: "/automations", replace: true })
     else {
       void navigate({
         to: "/automations/$id",
@@ -531,8 +534,9 @@ export function AutomationForm({
     if (id === null || busy !== null) return
     setBusy("delete")
     setRefused(null)
+    let deleted: boolean
     try {
-      await acts.act(id, "delete")
+      deleted = await acts.act(id, "delete")
     } catch (error) {
       setRefused({ field: null, text: wordsOf(error) })
       setBusy(null)
@@ -541,6 +545,8 @@ export function AutomationForm({
     done.current = true
     keepForm(id, null)
     void navigate({ to: "/automations", replace: true })
+    // The list shows a delete that waits.
+    if (!deleted) return
     toast.add({
       id: `automation-deleted-${id}`,
       title: `Deleted “${base.name}”`,
@@ -572,12 +578,7 @@ export function AutomationForm({
     defaults,
     limits: settings.limits,
     read: (text, signal) =>
-      readSentence(
-        reader.runner === data.ownRunner ? "runner" : "hub",
-        { ...reader, timeZone: values.timeZone },
-        text,
-        signal,
-      ),
+      readSentence({ ...reader, timeZone: values.timeZone }, text, signal),
     create: save,
     created: () => {},
     failed: () => {},

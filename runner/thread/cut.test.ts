@@ -650,7 +650,7 @@ test("a question whose labels the redact makes the same is refused", async () =>
   const registry = makeTokenRegistry()
   const token = registry.issue(thread)
   const sink = redactedSink(host, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })

@@ -1,15 +1,8 @@
 // The list of what a runner must read on GitHub (event triggers spec 5.13).
-// The hub makes it from the active automations of the runner and sends it in
-// the frame `triggers` (line.ts). It names repositories, events and branches,
-// and nothing of an automation: no id, no name and no prompt.
-import { z } from "zod"
-
-import {
-  type EventTrigger,
-  gitHubEventNameSchema,
-  type GitHubEventName,
-} from "./automation-events"
-import { isBranchName, repositoryKey } from "./repository-name"
+// The clock of the runner makes it from the active automations. It names
+// repositories, events and branches, and nothing of an automation: no id, no
+// name and no prompt.
+import type { EventTrigger, GitHubEventName } from "./automation-events"
 
 /** Where the runner looks for a failed check. */
 export type GitHubCheckPlaces = {
@@ -61,60 +54,4 @@ export function gitHubTriggerList(
         ? { checks: { ...checks, branches: checks.branches.toSorted() } }
         : {}),
     }))
-}
-
-// The runner puts the repository and each branch in a call of `gh`, so it
-// checks them again. An event stays a text here: a newer hub can name one
-// that this runner does not know.
-const entrySchema = z.object({
-  repository: z.string().refine((name) => repositoryKey(name) === name),
-  events: z.array(z.string()),
-  checks: z
-    .object({
-      defaultBranch: z.boolean(),
-      branches: z.array(z.string().refine(isBranchName)),
-      pullRequests: z.boolean(),
-    })
-    .optional(),
-})
-
-/**
- * Reads the list of a `triggers` frame. `refused` counts the entries that are
- * not valid and the events that this side does not know. The rest of the list
- * holds. Null when the value is no list at all.
- */
-export function readGitHubTriggerList(
-  value: unknown,
-): { list: GitHubTriggers[]; refused: number } | null {
-  if (!Array.isArray(value)) return null
-  const list: GitHubTriggers[] = []
-  let refused = 0
-  for (const item of value) {
-    const entry = entrySchema.safeParse(item)
-    if (!entry.success) {
-      refused += 1
-      continue
-    }
-    const { repository, checks } = entry.data
-    const events: GitHubEventName[] = []
-    for (const name of entry.data.events) {
-      const event = gitHubEventNameSchema.safeParse(name)
-      // A check with no place to look for it gives nothing to read.
-      if (
-        event.success &&
-        (event.data !== "check.failed" || checks !== undefined)
-      ) {
-        events.push(event.data)
-      } else refused += 1
-    }
-    if (events.length === 0) continue
-    list.push({
-      repository,
-      events,
-      ...(checks !== undefined && events.includes("check.failed")
-        ? { checks }
-        : {}),
-    })
-  }
-  return { list, refused }
 }

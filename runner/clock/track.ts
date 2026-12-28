@@ -53,9 +53,6 @@ const FAILURE = {
   },
 } satisfies Record<string, Refusal>
 
-/** Where a run is. */
-export type Tracked = Exclude<RunState, "held">
-
 /**
  * Brings the row of a run up to date with its command and its thread.
  * `receipt` is what the core just answered: it keeps none of a command to a
@@ -65,9 +62,10 @@ export function trackRun(
   work: Work,
   run: string,
   receipt: Receipt | null = null,
-): Tracked {
+): RunState {
   const row = work.store.automationRuns.get(run)
   if (row === null || row.thread === null) return "ended"
+  if (row.sends?.type === "reminder.post") return trackLine(work, row, receipt)
   if (row.outcome !== null && row.outcome !== "waits") return "ended"
   return (
     (row.sends === null ? null : trackSend(work, row, receipt)) ??
@@ -75,12 +73,47 @@ export function trackRun(
   )
 }
 
+/** A reminder is over from the start. Only its line can still be on its way. */
+function trackLine(
+  work: Work,
+  { id, thread, automationId }: AutomationRunRow,
+  given: Receipt | null,
+): "ended" {
+  const receipt =
+    given ?? (thread === null ? null : work.store.receipt(thread, id))
+  if (receipt === null) return "ended"
+  if (receipt.state === "refused") {
+    console.error(
+      `The line of the reminder ${id} was refused: ${receipt.reason.code}`,
+    )
+  }
+  return endLine(work, { id, automationId }, receipt.state !== "refused")
+}
+
+/**
+ * The line of a reminder landed, or never will. A push that no device gets
+ * waits for this, and only then does the history say that it reached nobody.
+ */
+function endLine(
+  work: Work,
+  { id, automationId }: Pick<AutomationRunRow, "id" | "automationId">,
+  landed: boolean,
+): "ended" {
+  work.store.automationRuns.set(id, {
+    sends: null,
+    ...(landed ? {} : { thread: null }),
+  })
+  if (!landed) work.changed.push(automationId)
+  work.reminders.push(id)
+  return "ended"
+}
+
 /** The state of a run whose command the core may not have, or null. */
 function trackSend(
   work: Work,
   row: AutomationRunRow,
   given: Receipt | null,
-): Tracked | null {
+): RunState | null {
   const { store, now } = work
   const { id, sends } = row
   if (sends === null) return null
@@ -116,11 +149,16 @@ function trackSend(
   return "ended"
 }
 
-/** Whether a run that did not start yet is too old to start (spec 5.5). */
+/**
+ * Whether a run that did not start yet is too old to start (spec 5.5). The
+ * line of a reminder never is.
+ */
 export const isTooLate = (
-  { dueAt }: Pick<AutomationRunRow, "dueAt">,
+  { dueAt, sends }: Pick<AutomationRunRow, "dueAt" | "sends">,
   now: Date,
-): boolean => now.getTime() - dueAt.getTime() >= CATCH_UP_MS
+): boolean =>
+  sends?.type !== "reminder.post" &&
+  now.getTime() - dueAt.getTime() >= CATCH_UP_MS
 
 /** Why a due time of `late` ms ago started no run. */
 export const missedWords = (late: number) =>
@@ -151,7 +189,7 @@ function trackTurns(
   work: Work,
   row: AutomationRunRow,
   thread: string,
-): Tracked {
+): RunState {
   const { store, now } = work
   const { id, dueAt } = row
   // A delete of the thread takes its log too, so only the row says how long
@@ -194,7 +232,7 @@ function trackTurns(
   // one. So the note of an older run never goes over a newer one.
   const note = noteOf(entries, row.automationId, now)
   if (note !== null) store.automations.setNote(row.automationId, note)
-  return endRun(work, row, { ...end, waitedMs: waitedUntil(asks, now) })
+  return endRun(work, row, { ...end, waitedMs: waitedUntil(asks, now) }, true)
 }
 
 /**
@@ -233,7 +271,7 @@ function setAsk(
   { id, automationId, outcome, waitsSince, detail, toldAt }: AutomationRunRow,
   thread: string,
   { open, waitedMs }: RunAsks,
-): Tracked {
+): RunState {
   const { store, now, changed } = work
   if (open === null) {
     if (outcome === null) return "works"
@@ -283,6 +321,19 @@ function setAsk(
   return "waits"
 }
 
+/** Ends a run whose command the core never answered. */
+export function giveUp(work: Work, row: AutomationRunRow): void {
+  // The push of a reminder does not wait for its line.
+  if (row.sends?.type === "reminder.post") {
+    endLine(work, row, false)
+    return
+  }
+  failRun(work, row, {
+    code: "fire_failed",
+    message: "The runner could not start the run.",
+  })
+}
+
 /** Ends a run as failed, with a code and a sentence. */
 export function failRun(
   work: Work,
@@ -297,6 +348,7 @@ function endRun(
   work: Work,
   { id, automationId, thread }: AutomationRunRow,
   { failed, quiet, detail, waitedMs }: RunEnd,
+  turn = false,
 ): "ended" {
   const { store, now } = work
   store.automationRuns.set(id, {
@@ -311,7 +363,7 @@ function endRun(
   work.changed.push(automationId)
   const automation = store.automations.get(automationId)
   if (failed !== null && automation !== null) {
-    tellFailed(work, automation, { run: id, thread })
+    tellFailed(work, automation, { run: id, thread, turn })
   }
   return "ended"
 }
@@ -320,7 +372,7 @@ function endRun(
 export function tellFailed(
   work: Work,
   automation: AutomationRecord,
-  { run, thread }: { run: string; thread: string | null },
+  { run, thread, turn }: { run: string; thread: string | null; turn: boolean },
 ): void {
   const opens = thread !== null && work.store.thread(thread) !== null
   tell(work, automation, {
@@ -328,6 +380,7 @@ export function tellFailed(
     automation: automation.id,
     run,
     thread,
+    turn,
     push: {
       title: automation.name,
       body: PUSH_TEXT.failed,

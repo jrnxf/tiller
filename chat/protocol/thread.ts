@@ -1,11 +1,9 @@
-// The log of a thread and its entries (thread protocol spec 5.1), the
-// fields that the hub adds to the state of a thread (spec 5.3), and the
-// summary of a thread in the list of threads (spec 5.8). New
+// The log of a thread and its entries (thread protocol spec 5.1), and
+// the summary of a thread in the list of threads (spec 5.8). New
 // messages: their types come from these schemas. Each object schema is
 // loose, so a reader keeps the fields that it does not know (rule 7).
 import { z } from "zod"
 
-import { mailboxCommandSchema } from "./mailbox"
 import {
   sessionInfoSchema,
   sessionStateSchema,
@@ -21,7 +19,6 @@ import type { Cursor } from "./session"
  * gives it a new id, and each reader then starts from the beginning.
  */
 export const logIdSchema = z.string().min(1)
-export type LogId = z.infer<typeof logIdSchema>
 
 /**
  * One entry of a log. An entry never changes after the runner wrote it
@@ -112,63 +109,8 @@ export function parseCursor(text: Cursor): LogCursor | null {
   return parsed.success ? parsed.data : null
 }
 
-// --- What the hub adds to the state (spec 5.3) ------------------------------
-
-/**
- * The `runner` of a host thread in the list of the hub (hub copy spec
- * 5.14): a run chain of the agents in code, with no copy, no log and no
- * stream of the hub. No reader asks for one any longer, and no hub from
- * 0.1.0-pre.39 on needs to send it. The name stays, because an app can still
- * read an older hub: it leaves such a row out.
- */
-export const HOST_RUNNER = "host"
-
-/** The runner of a thread, as the hub sees it. */
-export const threadOwnerSchema = z.looseObject({
-  /** The id of the runner. */
-  runner: z.string(),
-  /**
-   * The name of the runner, as its `hello` gives it, such as "Studio Mac"
-   * (hub copy spec 5.12). A hub of today leaves it out.
-   */
-  name: z.string().optional(),
-  /** Whether the line of the runner to the hub is open now. */
-  open: z.boolean(),
-  /** When the hub last heard from the runner, in ms, or null for never. */
-  heardAt: z.number().nullable(),
-  /**
-   * The owner removed the runner from the hub (hub copy spec 5.9): the copy
-   * stays readable, and the hub refuses each new command. A hub of today
-   * leaves it out.
-   */
-  removed: z.boolean().optional(),
-})
-export type ThreadOwner = z.infer<typeof threadOwnerSchema>
-
-/** The last entry that the copy of the hub holds. */
-export const copyMarkSchema = z.looseObject({
-  seq: z.number().int().positive(),
-  /** The `at` of that entry. */
-  at: z.number(),
-})
-export type CopyMark = z.infer<typeof copyMarkSchema>
-
-/**
- * The state of a thread: the `session` frame of today, plus the fields that
- * the hub adds when it serves the thread from its copy. A runner leaves the
- * three out.
- */
-export const threadStateSchema = z.looseObject({
-  ...sessionInfoSchema.shape,
-  owner: threadOwnerSchema.optional(),
-  /** Null when the copy holds no entry yet. */
-  copy: copyMarkSchema.nullable().optional(),
-  /**
-   * The commands of the thread that the mailbox of the hub holds (spec 5.6):
-   * waiting, sent or refused. The whole list, as `queued` is.
-   */
-  mailbox: z.array(mailboxCommandSchema).optional(),
-})
+/** The state of a thread: the `session` frame, as any reader takes it. */
+export const threadStateSchema = z.looseObject(sessionInfoSchema.shape)
 export type ThreadState = z.infer<typeof threadStateSchema>
 
 // --- The pull requests of a thread (tools for threads spec 5.9) ------------
@@ -297,7 +239,7 @@ const latestKnownSchema = z.discriminatedUnion("kind", [
 /**
  * The latest event of a thread, as a kind and its values (spec 5.17). A
  * known kind with a bad value is invalid. A kind that this version does not
- * know passes as it came, so a hub that stores the summary keeps it (rule
+ * know passes as it came, so the saved copy of a device keeps it (rule
  * 7), and a reader reads it as absent (`knownLatestEvent`).
  */
 export const latestEventSchema = z.union([
@@ -421,9 +363,8 @@ export const startedBySchema = z.looseObject({
 })
 
 /**
- * One thread in the list of threads: `GET /v1/threads`, `GET
- * /v1/threads/events`, and the `index` frame of the line. A runner leaves
- * out the two fields of the hub.
+ * One thread in the list of threads: `GET /v1/threads` and
+ * `GET /v1/threads/events`.
  */
 export const threadSummarySchema = z.looseObject({
   /** The id of the thread. */
@@ -530,10 +471,6 @@ export const threadSummarySchema = z.looseObject({
    * say leaves it out.
    */
   spent: threadSpentSchema.optional(),
-  /** Hub only: the runner of the thread and whether its line is open now. */
-  owner: threadOwnerSchema.optional(),
-  /** Hub only: how many commands of the thread wait in the mailbox. */
-  mailboxWaiting: z.number().int().nonnegative().optional(),
 })
 export type ThreadSummary = z.infer<typeof threadSummarySchema>
 

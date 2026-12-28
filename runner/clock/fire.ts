@@ -5,18 +5,19 @@
 //
 // Due times that pass while the machine sleeps or the runner is off fold: the
 // newest one can start a run, and the others are one missed row.
-import { CATCH_UP_MS } from "../../shared/automations/late"
+import { CATCH_UP_MS, LATE_AFTER_MS } from "../../shared/automations/late"
 import { capSince, isCapReached } from "../../shared/automations/limits"
 import { missedPush } from "../../shared/automations/push"
 import { detailOf } from "../../shared/automations/text"
 import { dueTimesUntil, nextDueTimes } from "../../shared/automations/trigger"
-import { missedWords, tellFailed, trackRun, type Tracked } from "./track"
+import { missedWords, tellFailed, trackRun } from "./track"
 import { tell, type Work } from "./work"
 
 import type { AutomationRecord } from "../../shared/automations/record"
 import type {
   AutomationPassReason,
   AutomationRunBy,
+  RunState,
 } from "../../shared/automations/run"
 import type { DueSlot } from "../store/automation-runs"
 import type { Act, Fire } from "./act"
@@ -54,7 +55,7 @@ export function failDue(
     detail: detailOf(error instanceof Error ? error.message : String(error)),
     endedAt: work.now,
   })
-  tellFailed(work, automation, { run, thread: null })
+  tellFailed(work, automation, { run, thread: null, turn: false })
 }
 
 /** Sets the next due time, and gives the ones up to now that did not fire. */
@@ -81,11 +82,15 @@ function takeSlots(work: Work, automation: AutomationRecord): DueSlot[] {
 /**
  * The clock of the machine went back, so it was ahead before. Due times that
  * it passed then with no run are to come again. One that started a run
- * stays fired.
+ * stays fired. `last` is the time of the last tick, which was ahead.
+ *
+ * A save or a resume from then moves back as far as the clock did. Else its
+ * automation takes no event of GitHub until the clock comes to that time.
  */
-export function stepBack(work: Work): void {
+export function stepBack(work: Work, last: Date): void {
   const { store, now, changed } = work
   const { automations, automationRuns } = store
+  changed.push(...automations.moveBack(now, last.getTime() - now.getTime()))
   for (const row of automationRuns.passedAfter(now)) {
     const { id, automationId, dueAt } = row
     const automation = automations.get(automationId)
@@ -197,7 +202,7 @@ function stopOf(
 }
 
 /** Where the open run of an automation is now, or null with none. */
-export function openRun(work: Work, automation: string): Tracked | null {
+export function openRun(work: Work, automation: string): RunState | null {
   const open = work.store.automationRuns.open(automation)
   return open === null ? null : trackRun(work, open.id)
 }
@@ -254,6 +259,22 @@ export function startRun(
     store.automationRuns.add({ ...row, thread: command.thread, sends: command })
     return run
   }
+  if (acted.kind === "reminds") {
+    const { line, tells } = acted
+    const late = now.getTime() - due.dueAt.getTime()
+    store.automationRuns.add({
+      ...row,
+      outcome: "ran",
+      startedAt: now,
+      endedAt: now,
+      lateMs: late > LATE_AFTER_MS ? late : null,
+      thread: line?.thread ?? null,
+      sends: line,
+      tells,
+    })
+    work.reminders.push(run)
+    return run
+  }
   store.automationRuns.add({
     ...row,
     outcome: "failed",
@@ -261,6 +282,6 @@ export function startRun(
     detail: detailOf(acted.message),
     endedAt: now,
   })
-  tellFailed(work, automation, { run, thread: null })
+  tellFailed(work, automation, { run, thread: null, turn: false })
   return run
 }

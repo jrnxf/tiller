@@ -1063,7 +1063,7 @@ describe("readChanges", () => {
   })
 })
 
-// The bug: the panel, the hub copy and the phone showed the owner's home
+// The bug: the panel and the phone showed the owner's home
 // folder ("line 3 of the git config file /home/<name>/.gitconfig"). Rounds
 // of rules that guessed where a path starts and ends each broke real git
 // lines, and one ended the runner. Exact spellings guess nothing, and every
@@ -1557,8 +1557,8 @@ describe("the watch", () => {
     }
   })
 
-  // The bug: a repo that git refuses for good sent a frame, and wrote the
-  // hub copy, every 5s: 24 a minute for each open thread. An agent at work
+  // The bug: a repo that git refuses for good sent a frame
+  // every 5s: 24 a minute for each open thread. An agent at work
   // sent one for each turn end too: 60 in two minutes at one every 2s.
   // And a turn end during a failed read doubled the wait once more, so the
   // first frame said 20s to 60s, not 10s.

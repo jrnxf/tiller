@@ -21,7 +21,7 @@ import {
   readPairingCode,
 } from "../../shared/access/pairing"
 
-import type { DeviceClient } from "@jrnxf/tiller/chat/protocol"
+import type { DeviceClient, PairingState } from "@jrnxf/tiller/chat/protocol"
 
 import type { AccessRows } from "../store/access"
 
@@ -36,23 +36,45 @@ export type PairedDevice = {
   expired: boolean
 }
 
+/** The device that a pairing or a signal names. It holds no secret. */
+export type NewDevice = { id: string; name: string; client: DeviceClient }
+
+/** What became of a pairing. It has no field for the code. */
+export type PairingView = {
+  id: string
+  state: PairingState
+  expiresAt: number
+  /** The device that used it, or null. */
+  usedBy: NewDevice | null
+}
+
 export type RedeemResult =
   | { ok: true; device: string; credential: string }
   | { ok: false; error: "pairing_invalid" | "pairing_limit" }
 
 export type Access = {
-  /** Makes a pairing. Its code works one time, until `expiresAt`. */
-  makePairing(): { code: string; expiresAt: number }
+  /**
+   * Makes a pairing. Its code works one time, until `expiresAt` or the end
+   * of this process.
+   */
+  makePairing(): { id: string; code: string; expiresAt: number }
+  /** A pairing of this process, or null when none has the id. */
+  pairing(id: string): PairingView | null
+  /** Ends an open pairing: its code works no more. False with no such id. */
+  endPairing(id: string): boolean
   /**
    * Redeems a typed code for the credential of a new device. The caller
    * checks the name and the client with `deviceRedeemSchema`. A wrong, a used
    * and an ended code all give `pairing_invalid`. After 10 failures in a
-   * minute, from all callers together, each redeem gives `pairing_limit`.
+   * minute, from all callers together, they give `pairing_limit`. An open
+   * code always works. A code that works removes the device `replaces`, before
+   * the listeners of `onPaired` hear of the new one.
    */
   redeem(input: {
     code: string
     name: string
     client: DeviceClient
+    replaces?: string | null
   }): RedeemResult
   /**
    * The id of the device of a credential, or null when the credential is
@@ -74,43 +96,149 @@ export type Access = {
    * at once. Gives the leave, which the stream calls at its own end.
    */
   onRemoved(device: string, close: () => void): () => void
+  /** Runs `listener` for each new device, after its row is written. Gives the leave. */
+  onPaired(listener: (device: NewDevice) => void): () => void
+}
+
+/** A pairing of this process. The store holds only its digest and its end. */
+type Pairing = {
+  id: string
+  expiresAt: number
+  /** Its end, on the clock of `elapsed`. */
+  end: number
+  ended: boolean
+  usedBy: NewDevice | null
 }
 
 export function openAccess(options: {
   rows: AccessRows
   now?: () => number
+  /**
+   * Ms on a clock that no person and no time server sets. It measures the
+   * window of the failed redeems and the life of a code.
+   */
+  elapsed?: () => number
 }): Access {
   const { rows } = options
   const now = options.now ?? Date.now
+  const elapsed = options.elapsed ?? (() => performance.now())
   const limiter = createRedeemLimiter()
+  // Each pairing by the digest of its code, with its end on the clock of
+  // `elapsed`. The store checks the end on the wall clock too, and a code works
+  // only while both say so: a wall clock that steps back cannot give a code
+  // more time, and the time that the machine sleeps, which `elapsed` can miss,
+  // counts. A code of an earlier process is not here, so a restart ends it. A
+  // used one stays until its end, so the screen that shows the code reads who
+  // used it.
+  const pairings = new Map<string, Pairing>()
+  const listeners = new Set<(device: NewDevice) => void>()
   const open = new Map<string, Set<() => void>>()
+
+  function byId(id: string): Pairing | null {
+    for (const pairing of pairings.values()) {
+      if (pairing.id === id) return pairing
+    }
+    return null
+  }
+
+  function remove(device: string): boolean {
+    if (!rows.deleteDevice(device)) return false
+    const closers = open.get(device)
+    open.delete(device)
+    for (const close of closers ?? []) {
+      try {
+        close()
+      } catch (error) {
+        // The other streams of the device must still close.
+        console.error(
+          `A stream of a removed device failed to close: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
+    return true
+  }
 
   return {
     makePairing() {
       const at = now()
       const code = makePairingCode()
       const expiresAt = at + PAIRING_LIFETIME_MS
-      rows.addPairing({ digest: secretDigest(code), expiresAt }, at)
-      return { code, expiresAt }
+      const digest = secretDigest(code)
+      rows.addPairing({ digest, expiresAt }, at)
+      const start = elapsed()
+      for (const [old, { end }] of pairings) {
+        if (end <= start) pairings.delete(old)
+      }
+      const id = crypto.randomUUID()
+      pairings.set(digest, {
+        id,
+        expiresAt,
+        end: start + PAIRING_LIFETIME_MS,
+        ended: false,
+        usedBy: null,
+      })
+      return { id, code, expiresAt }
     },
 
-    redeem({ code: typed, name, client }) {
-      const at = now()
-      const release = limiter.take(at)
-      if (release === null) return { ok: false, error: "pairing_limit" }
+    pairing(id) {
+      const pairing = byId(id)
+      if (pairing === null) return null
+      const { expiresAt, usedBy } = pairing
+      const over =
+        pairing.ended || pairing.end <= elapsed() || expiresAt <= now()
+      const state = usedBy !== null ? "used" : over ? "ended" : "open"
+      return { id, state, expiresAt, usedBy }
+    },
+
+    endPairing(id) {
+      const pairing = byId(id)
+      if (pairing === null) return false
+      pairing.ended = true
+      return true
+    },
+
+    redeem({ code: typed, name, client, replaces = null }) {
+      const time = elapsed()
+      const wrong = () =>
+        ({
+          ok: false,
+          error:
+            limiter.take(time) === null ? "pairing_limit" : "pairing_invalid",
+        }) as const
       const code = readPairingCode(typed)
-      if (code === null) return { ok: false, error: "pairing_invalid" }
+      if (code === null) return wrong()
+      const digest = secretDigest(code)
+      const pairing = pairings.get(digest)
+      // An open code passes at the limit too, or a stranger who sends wrong
+      // codes would keep the owner's phone out. Its 60 bits, its 10 minutes
+      // and its one use stop a guess, not the limit.
+      if (pairing === undefined || pairing.ended || pairing.end <= time) {
+        return wrong()
+      }
       const device = crypto.randomUUID()
-      const credential = makeCredential("device")
-      const made = rows.usePairing(secretDigest(code), {
+      const credential = makeCredential()
+      const made = rows.usePairing(digest, {
         id: device,
         name,
         client,
         digest: secretDigest(credential),
-        madeAt: at,
+        madeAt: now(),
       })
-      if (!made) return { ok: false, error: "pairing_invalid" }
-      release()
+      if (!made) return wrong()
+      const paired = { id: device, name, client }
+      pairing.ended = true
+      pairing.usedBy = paired
+      if (replaces !== null) remove(replaces)
+      for (const listener of listeners) {
+        try {
+          listener(paired)
+        } catch (error) {
+          // The device has its row, so it must get its credential.
+          console.error(
+            `The notice of a new device failed: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+      }
       return { ok: true, device, credential }
     },
 
@@ -144,22 +272,7 @@ export function openAccess(options: {
       }))
     },
 
-    remove(device) {
-      if (!rows.deleteDevice(device)) return false
-      const closers = open.get(device)
-      open.delete(device)
-      for (const close of closers ?? []) {
-        try {
-          close()
-        } catch (error) {
-          // The other streams of the device must still close.
-          console.error(
-            `A stream of a removed device failed to close: ${error instanceof Error ? error.message : String(error)}`,
-          )
-        }
-      }
-      return true
-    },
+    remove,
 
     onRemoved(device, close) {
       if (!rows.hasDevice(device)) {
@@ -177,6 +290,13 @@ export function openAccess(options: {
           open.delete(device)
         }
       }
+    },
+
+    onPaired(listener) {
+      // A function of its own, as in `onRemoved`.
+      const entry = (device: NewDevice) => listener(device)
+      listeners.add(entry)
+      return () => listeners.delete(entry)
     },
   }
 }

@@ -53,7 +53,11 @@ function ToastList() {
   ))
 }
 
-/** The toasts, at the bottom right on a wide screen and the bottom on a phone. */
+/**
+ * The toasts, at the bottom right on a wide screen and the bottom on a phone.
+ * They sit one layer over the dialogs (z-50): a dialog mounts later, so on the
+ * same layer the open Settings would hide a toast of its own.
+ */
 export function Toaster({ children }: { children?: React.ReactNode }) {
   return (
     <ToastPrimitive.Provider toastManager={toast} limit={3}>
@@ -61,7 +65,7 @@ export function Toaster({ children }: { children?: React.ReactNode }) {
       <ToastPrimitive.Portal>
         <ToastPrimitive.Viewport
           data-slot="toast-viewport"
-          className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex flex-col gap-2 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-88"
+          className="pointer-events-none fixed inset-x-4 bottom-4 z-60 flex flex-col gap-2 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-88"
         >
           <ToastList />
         </ToastPrimitive.Viewport>

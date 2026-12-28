@@ -8,7 +8,6 @@ import { externalFeature } from "./external"
 import { type Feature } from "./feature"
 import { folderFeature } from "./folder"
 import { goFeature } from "./go"
-import { hubFeature } from "./hub"
 import { loginFeature } from "./login"
 import { menusFeature } from "./menus"
 import { remoteFeature } from "./remote"
@@ -35,6 +34,5 @@ export const features: readonly Feature[] = [
   trayFeature,
   // After the tray: the Dock icon goes on the tile that the policy left.
   appIconFeature,
-  hubFeature,
   remoteFeature,
 ]

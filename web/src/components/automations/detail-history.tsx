@@ -1,6 +1,6 @@
 // The history of an automation (automations spec 5.11 and 5.15): one row for
 // each run and for each time with no run, newest first, in the pages of the
-// hub. A row takes its wide or its narrow form by the width of the list, not
+// machine. A row takes its wide or its narrow form by the width of the list, not
 // of the window.
 import { Link } from "@tanstack/react-router"
 import { ChevronRightIcon, Clock3Icon } from "lucide-react"
@@ -27,7 +27,7 @@ export type DetailHistoryProps = {
   events?: boolean
   /** The zone of the times, when it is not the zone of the device. */
   zone: string | null
-  /** More pages wait at the hub. */
+  /** More pages wait at the machine. */
   more: boolean
   loadingMore: boolean
   /** Why the list or its next page did not load, or null. */

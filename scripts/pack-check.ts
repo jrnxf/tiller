@@ -1,17 +1,16 @@
-// Checks the package as an installer gets it. It packs the app with
-// `bun pm pack` (which runs prepack: the declarations and the console build),
-// and installs the tarball in a folder of its own. There it checks the types
-// of the chat doors and loads them, then it starts `tiller dev` and reads the
-// console and the API. A file that the package leaves out, or a door that
-// only resolves inside this repository, fails here.
+// Checks the package as another app gets it. The package holds the four chat
+// doors only, because the items of registry.json name its .tgz file as a
+// dependency. The check packs it with `bun pm pack` (which runs prepack: the
+// declarations), and installs the tarball in a folder of its own. There it
+// checks the types of the chat doors and loads them. A file that the package
+// leaves out, or a door that only resolves inside this repository, fails
+// here. Then it builds the web app and reads the build.
 //
 // Run it with `bun run pack:check`. It needs the network for `bun install`,
-// or a warm Bun cache, and Postgres 17 for `tiller dev` (on PATH or in
-// PG_BIN).
+// or a warm Bun cache.
 
 import { $ } from "bun"
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, relative, resolve } from "node:path"
 
@@ -31,16 +30,6 @@ if (typeof releaseAge !== "number") {
   throw new Error("bunfig.toml sets no install.minimumReleaseAge")
 }
 const packageName = "@jrnxf/tiller"
-
-// Files of the app that a command or an editor reads, not through an import.
-const runtimeFiles = [
-  "web/dist/index.html",
-  "platform/db/migrations/0001_init.sql",
-  "scripts/fake-service.ts",
-  // The install of docs/host.md copies it to the env file.
-  ".env.example",
-  "dist/types/chat/protocol/index.d.ts",
-]
 
 function fail(message: string): never {
   throw new Error(`pack check: ${message}`)
@@ -66,48 +55,6 @@ async function inventory(dir: string): Promise<string[]> {
     .map((entry) => relative(root, join(entry.parentPath, entry.name)))
 }
 
-async function freePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
-  const address = server.address()
-  await new Promise<void>((done) => server.close(() => done()))
-  if (address === null || typeof address === "string") fail("no free port")
-  return address.port
-}
-
-/**
- * Polls a URL until it answers 200, for up to `ms` milliseconds. Stops at
- * once when the process that should serve it has exited. With
- * `redirect: "manual"`, a redirect is the answer too.
- */
-async function waitFor(
-  url: string,
-  ms: number,
-  server: { exitCode: number | null },
-  init: { headers?: Record<string, string>; redirect?: "manual" } = {},
-): Promise<Response> {
-  const end = Date.now() + ms
-  for (;;) {
-    if (server.exitCode !== null) {
-      fail(`the service exited with code ${server.exitCode}`)
-    }
-    try {
-      const response = await fetch(url, {
-        ...init,
-        signal: AbortSignal.timeout(2_000),
-      })
-      if (response.ok) return response
-      if (init.redirect === "manual" && response.status === 303) {
-        return response
-      }
-    } catch {
-      // Not listening yet.
-    }
-    if (Date.now() > end) fail(`${url} did not answer in ${ms} ms`)
-    await Bun.sleep(200)
-  }
-}
-
 const work = await mkdtemp(join(tmpdir(), "tiller-pack-check-"))
 try {
   const packDir = join(work, "pack")
@@ -124,10 +71,9 @@ try {
     tarball = join(packDir, name)
   })
 
-  // The app on its own, as an owner installs it.
+  // Another app, with the package as its one dependency.
   const app = join(work, "app")
   const installed = join(app, "node_modules", packageName)
-  const bin = join(app, "node_modules/.bin")
 
   await step("install", async () => {
     await mkdir(app)
@@ -176,17 +122,11 @@ for (const door of [modelLabel, sniff]) {
   })
 
   await step("files of the package", async () => {
-    // Every built console file and every migration, so a later file that
-    // the files list of package.json leaves out fails here.
-    const required = [
-      ...runtimeFiles,
-      ...(await inventory("web/dist")),
-      ...(await inventory("platform/db/migrations")),
-    ]
-    for (const file of required) {
-      if (!(await exists(join(installed, file)))) {
-        fail(`${file} is not in the installed package`)
-      }
+    // The types of a door. With no such file, TypeScript reads the source, so
+    // the step above still passes.
+    const types = "dist/types/chat/protocol/index.d.ts"
+    if (!(await exists(join(installed, types)))) {
+      fail(`${types} is not in the installed package`)
     }
     // A fixture file is test data too: no screen imports it.
     const testFiles = (await readdir(installed, { recursive: true })).filter(
@@ -204,57 +144,20 @@ for (const door of [modelLabel, sniff]) {
     }
   })
 
-  await step("the console leaves out the fake thread source", async () => {
+  await step("the web app leaves out the fake thread source", async () => {
     // The fake source runs in dev and test builds only (thread screens spec
     // 6.3, item 9). Its mark in a built file means a production import.
-    for (const file of await inventory("web/dist")) {
+    await $`bun run build`.cwd(root).quiet()
+    const built = await inventory("web/dist")
+    if (!built.includes("web/dist/index.html")) {
+      fail("the build made no web/dist/index.html")
+    }
+    for (const file of built) {
       if (
         (await Bun.file(join(root, file)).text()).includes(FAKE_SOURCE_MARK)
       ) {
         fail(`${file} holds the fake thread source`)
       }
-    }
-  })
-
-  await step("tiller dev serves the console", async () => {
-    const port = await freePort()
-    // The bin of the package, as the host doc runs it, with no `bun run`
-    // between, so the stop signal reaches the service.
-    const dev = Bun.spawn(["bun", join(bin, "tiller"), "dev"], {
-      cwd: app,
-      env: { ...process.env, LISTEN_PORT: String(port) },
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    try {
-      const origin = `http://127.0.0.1:${port}`
-      const page = await (await waitFor(`${origin}/`, 60_000, dev)).text()
-      if (!page.includes('<div id="root">')) {
-        fail("the console page is not the built index.html")
-      }
-      // Each /api/ route needs a credential: sign in as the dev browser does.
-      const signIn = await waitFor(`${origin}/dev/sign-in`, 5_000, dev, {
-        redirect: "manual",
-      })
-      const cookie = signIn.headers.get("set-cookie")?.split(";")[0]
-      if (cookie === undefined) fail("tiller dev set no sign-in cookie")
-      await waitFor(`${origin}/api/machine`, 5_000, dev, {
-        headers: { cookie },
-      })
-    } catch (error) {
-      // SIGTERM, so the service stops its throwaway database too.
-      dev.kill("SIGTERM")
-      await dev.exited
-      console.error(await new Response(dev.stderr).text())
-      throw error
-    }
-    dev.kill("SIGTERM")
-    const code = await dev.exited
-    if (code !== 0) {
-      console.error(await new Response(dev.stderr).text())
-      fail(
-        `tiller dev did not stop cleanly: exit ${code}, signal ${dev.signalCode}`,
-      )
     }
   })
 } catch (error) {

@@ -154,6 +154,16 @@ function binaryOf(version: string): string {
 }
 
 /**
+ * The command that tells a runner about this Mac (`home.ts`). Its input holds
+ * the private push key, so it is no script: `sh -s` would take the key as text
+ * of the script, and some shells keep a here-document in a file. The login
+ * shell of the host reads the words.
+ */
+export function homeCommand(version: string): string[] {
+  return [binaryOf(version), "home", "--json"]
+}
+
+/**
  * A sh function that runs `"$1" start --json` and sets LINE and RC (runner
  * issue 39). The line goes through the file `$2`, not a pipe: the detached
  * runner holds no end of it open. On Linux with systemd-run and linger on, it runs it in a user
@@ -352,9 +362,10 @@ rm -f "$DIR/check.sum" "$DIR/fetch.err"
 ${PRUNE}
 printf 'step start\\n'
 ${START_RUNNER}
-start_runner "$BIN" "$DIR/start.out"
+# Two starts can run at once, so each one has a file of its own.
+start_runner "$BIN" "$DIR/start.$$.out"
 START=$LINE
-rm -f "$DIR/start.out"
+rm -f "$DIR/start.$$.out"
 case "$START" in *'"status":"up"'*) PRUNED=$(prune) && [ -n "$PRUNED" ] && printf '%s\\n' "$PRUNED" ;; esac
 printf '%s\\n' "$START"
 exit "$RC"
@@ -375,8 +386,19 @@ export function versionOf(binary: string): string | null {
   return VERSION.test(version) ? version : null
 }
 
-/** Runs `start --json` with the binary of `version`, as Reconnect does. */
-export function startScript(version: string): string {
+/**
+ * The start of a runner for its connection (`tunnel.ts`): the start script,
+ * then a wait for the end of stdin. The wait keeps ssh open, and the end of
+ * the app closes stdin.
+ */
+export const tunnelScript = (version: string) =>
+  startScript(version, `[ "$RC" -eq 0 ] || exit "$RC"\nexec cat >/dev/null`)
+
+/**
+ * Runs `start --json` with the binary of `version`, as Reconnect does. `end`
+ * runs after the start line.
+ */
+export function startScript(version: string, end = 'exit "$RC"'): string {
   const bin = binaryOf(version)
   return `set -u
 [ -n "\${HOME:-}" ] || { printf 'fail other HOME is not set.\\n'; exit 3; }
@@ -385,11 +407,11 @@ if [ ! -x ${bin} ]; then
   exit 3
 fi
 ${START_RUNNER}
-OUT="$(dirname ${bin})/start.out"
+OUT="$(dirname ${bin})/start.$$.out"
 start_runner ${bin} "$OUT"
 rm -f "$OUT"
 printf '%s\\n' "$LINE"
-exit "$RC"
+${end}
 `
 }
 
@@ -428,21 +450,58 @@ stop_runner() {
 }`
 
 /**
+ * Removes the service that a runner installed itself for an automation (no
+ * server spec 5.8). It comes before the stop: a service that stays starts the
+ * runner again at the next boot, with nobody who knows of it. An older version
+ * does not know the command and prints its usage. A service of the owner
+ * stays, and the stop then says so.
+ */
+const REMOVE_SERVICE = `remove_service() {
+  for bin in "$ROOT"/versions/*/tiller-runner; do
+    [ -x "$bin" ] || continue
+    line=$("$bin" service remove --added --json 2>/dev/null </dev/null)
+    case "$line" in
+      *'"ok":true'*) return 0 ;;
+      *'"error":"Usage:'*) ;;
+      *) printf 'fail stop %s\\n' "\${line:-The remove of the service by $bin printed nothing.}"; exit 3 ;;
+    esac
+  done
+  return 0
+}`
+
+/**
+ * The runner forgets this Mac and the push key of it (no server spec 5.7).
+ * Only a runner that runs can do it, so it comes before the stop. It names the
+ * version that this Mac told of itself: an older one takes the word as a start.
+ */
+const leaveHome = (version: string | null) =>
+  version === null
+    ? ""
+    : `line=$(printf '{"leave":true}' | ${binaryOf(version)} home --json 2>/dev/null)
+case "$line" in *'"ok":true'*) printf 'left home\\n' ;; esac`
+
+/**
  * Stops the runner, then removes the runner binaries. The data folder, with
  * the store, stays. `removed` comes only after a checked stop.
  */
-export const REMOVE_SCRIPT = `set -u
+export const removeScript = (homeVersion: string | null) => `set -u
 [ -n "\${HOME:-}" ] || { printf 'fail other HOME is not set.\\n'; exit 3; }
+${leaveHome(homeVersion)}
 ${STOP_LOOP}
+${REMOVE_SERVICE}
+remove_service
 stop_runner
 rm -rf "$ROOT"
 printf 'removed\\n'
 `
 
 /** Stops the runner and leaves its binaries, before the app forgets it. */
-export const STOP_SCRIPT = `set -u
+export const stopScript = (homeVersion: string | null) => `set -u
 [ -n "\${HOME:-}" ] || { printf 'fail other HOME is not set.\\n'; exit 3; }
+${leaveHome(homeVersion)}
 ${STOP_LOOP}
+${REMOVE_SERVICE}
+remove_service
 stop_runner
 exit 0
 `
@@ -467,6 +526,11 @@ export const startLineSchema = z.discriminatedUnion("status", [
       .union([z.literal(-1), z.literal(0), z.literal(1)])
       .nullable()
       .default(null),
+    // What a reboot does to the automations. An older runner does not say.
+    atReboot: z.enum(["starts", "stops"]).nullable().default(null),
+    lostEnv: z.array(z.string()).default([]),
+    // Whether the command of the runner knows `home --json`.
+    takesHome: z.boolean().default(false),
   }),
   z.object({
     ok: z.literal(true),
@@ -487,6 +551,8 @@ export type StartLine = z.infer<typeof startLineSchema>
  * line of `start`.
  */
 export type ScriptOutput = {
+  /** The runner forgot the home, with its push key (`leaveHome`). */
+  leftHome: boolean
   fail: { kind: string; text: string } | null
   start: StartLine | null
   /** A JSON line of `start` with `ok: false`, or one with a wrong shape. */
@@ -503,6 +569,7 @@ export type ScriptOutput = {
 }
 
 export function parseScript(stdout: string): ScriptOutput {
+  let leftHome = false
   let fail: ScriptOutput["fail"] = null
   let start: StartLine | null = null
   let startError: string | null = null
@@ -515,6 +582,8 @@ export function parseScript(stdout: string): ScriptOutput {
     } else if (line === "scope none" || line.startsWith("scope none ")) {
       scope = "none"
       scopeError = line.slice("scope none".length).trim() || null
+    } else if (line === "left home") {
+      leftHome = true
     } else if (line.startsWith("fail ")) {
       const rest = line.slice(5)
       const space = rest.indexOf(" ")
@@ -541,5 +610,5 @@ export function parseScript(stdout: string): ScriptOutput {
       }
     }
   }
-  return { fail, start, startError, scope, scopeError }
+  return { leftHome, fail, start, startError, scope, scopeError }
 }

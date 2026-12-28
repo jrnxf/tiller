@@ -1,6 +1,7 @@
 // The automations of this runner for its paths and its tools (automations
-// spec 5.12 and 5.14). It is the `AutomationApi` of the tools, with what only
-// the owner does: run now, the history, restore, the settings and the note.
+// spec 5.12 and 5.14). The tools use a part of it (`AutomationAccess`). Only
+// the owner does the rest: run now, the history, restore, the settings and
+// the note.
 //
 // Each write is one step of the clock. The rules of a write are in
 // shared/automations/.
@@ -15,6 +16,7 @@ import {
   type AutomationRunPage,
   type AutomationSettings,
   type AutomationSettingsPatch,
+  type ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
 import { automationAnswer, runAnswer } from "../../shared/automations/answers"
@@ -48,6 +50,7 @@ import {
 } from "../../shared/automations/shape"
 import { act } from "./act"
 import { fireNow } from "./fire"
+import { gitHubOf } from "./reads"
 
 import type { z } from "zod"
 
@@ -71,8 +74,11 @@ export type ClockAnswer<T> =
 type Answer<T> = Promise<ClockAnswer<T>>
 
 /**
- * Each call answers a refusal of a rule, and rejects only on a fault. It fits
- * the `AutomationApi` of the tools (../hub/automations.ts).
+ * Each call answers a refusal of a rule, and rejects only on a fault.
+ *
+ * `key`: the id that a device gave a write. A write with a key that this
+ * runner did before does nothing, and answers with the automation of now. A
+ * refused write did nothing, so its key stays free.
  */
 export type ClockApi = {
   list(): Answer<Automation[]>
@@ -80,18 +86,18 @@ export type ClockApi = {
   read(id: string, options?: { deleted?: boolean }): Answer<Automation>
   settings(): Answer<AutomationSettings>
   /** The body can come from a request: the call checks it. */
-  create(body: AutomationCreate): Answer<Automation>
-  change(id: string, patch: AutomationPatch): Answer<Automation>
-  act(id: string, act: "pause" | "resume"): Answer<Automation>
-  remove(id: string): Answer<Automation>
-  restore(id: string): Answer<Automation>
+  create(body: AutomationCreate, key?: string): Answer<Automation>
+  change(id: string, patch: AutomationPatch, key?: string): Answer<Automation>
+  act(id: string, act: "pause" | "resume", key?: string): Answer<Automation>
+  remove(id: string, key?: string): Answer<Automation>
+  restore(id: string, key?: string): Answer<Automation>
   /**
    * Starts a run now, also of a paused or an ended one. The checks of a due
    * time hold, so the last row of the history can be a skipped one.
    */
   runNow(id: string): Answer<Automation>
   /** Clears the note that the last run left for the next one. */
-  clearNote(id: string): Answer<Automation>
+  clearNote(id: string, key?: string): Answer<Automation>
   /** A page of the history, the newest first. `before`: the id of a row. */
   history(
     id: string,
@@ -127,6 +133,20 @@ const named = (patch: AutomationPatch): AutomationPatch =>
     Object.entries(patch).filter(([, value]) => value !== undefined),
   )
 
+/**
+ * Refuses a place that names a main checkout. Only the runner writes
+ * `worktree`, for a worktree that it made: the agent takes its hooks, its
+ * permissions and its MCP servers from the `main` of it, and the trust check
+ * of a run reads `folder` only.
+ */
+function checkPlace(place: ThreadPlace | null | undefined): void {
+  if (place?.worktree === undefined) return
+  throw new AutomationError(
+    "invalid",
+    "An automation cannot name the main checkout of its place. Give the folder of that checkout.",
+  )
+}
+
 export function makeClockApi({
   store,
   runner,
@@ -147,14 +167,11 @@ export function makeClockApi({
 }): ClockApi {
   const { automations, automationRuns } = store
 
-  // The read loop of GitHub tells nobody of its trouble yet.
-  const github = { eventTrouble: null, eventReadAt: null }
-
   const view = (record: AutomationRecord): Automation =>
     automationAnswer(
       record,
       automationRuns.last(record.id) ?? undefined,
-      github,
+      gitHubOf(store, record),
       now(),
     )
 
@@ -198,13 +215,30 @@ export function makeClockApi({
     throw new Unknown()
   }
 
+  /**
+   * One step that writes, and the id of its automation. The key goes in the
+   * same transaction, so no crash leaves a write without it.
+   */
+  function once(key: string | undefined, does: (work: Work) => string): string {
+    return step((work) => {
+      const before = key === undefined ? null : automations.written(key)
+      if (before !== null) return before
+      const id = does(work)
+      if (key !== undefined) automations.keepWritten(key, id, work.now)
+      return id
+    })
+  }
+
   /** One write of the owner, and the automation after it. */
   function write(
-    id: string,
+    of: string,
     does: (work: Work, row: AutomationRecord) => void,
-    options?: { deleted?: boolean },
+    { key, ...options }: { deleted?: boolean; key?: string | undefined } = {},
   ): Automation {
-    step((work) => does(work, found(id, options)))
+    const id = once(key, (work) => {
+      does(work, found(of, options))
+      return of
+    })
     // Events that wait can fit no more, or have no run before them now.
     settle(id)
     const after = automations.get(id)
@@ -281,6 +315,7 @@ export function makeClockApi({
       const { provider } = body
       const mode = body.permissionMode ?? ownerModeOf(settings, provider)
       const dailyCap = body.dailyCap ?? limits.runsPerDay
+      checkPlace(body.place)
       checkAutomationMode({ provider, mode }, settings)
       checkRunRule(trigger, limits, at)
       checkDailyCap(dailyCap, limits)
@@ -325,6 +360,7 @@ export function makeClockApi({
     before: AutomationRecord,
     body: AutomationPatch,
   ): void {
+    checkPlace(body.place)
     const patch = movedPatch(before, body)
     checkTarget({
       runner: patch.runner,
@@ -351,39 +387,47 @@ export function makeClockApi({
     read: (id, options) => answer(() => view(found(id, options))),
     settings: () => answer(() => automations.settings()),
 
-    create: (body) =>
+    create: (body, key) =>
       answer(() => {
         const checked = parsed(automationCreateSchema, body)
-        const id = step((work) => make(work, checked))
-        return view(found(id))
+        const id = once(key, (work) => make(work, checked))
+        // The owner can have deleted it before a repeat.
+        return view(found(id, { deleted: true }))
       }),
 
-    change: (id, body) =>
+    change: (id, body, key) =>
       answer(() => {
         const patch = named(parsed(automationPatchSchema, body))
-        return write(id, (work, row) => patchRow(work, row, patch))
+        return write(id, (work, row) => patchRow(work, row, patch), { key })
       }),
 
-    act: (id, action) =>
+    act: (id, action, key) =>
       answer(() =>
-        write(id, (work, row) =>
-          apply(
-            work,
-            row,
-            action === "pause" ? pauseOf(row) : resumeOf(row, work.now),
-          ),
+        write(
+          id,
+          (work, row) =>
+            apply(
+              work,
+              row,
+              action === "pause" ? pauseOf(row) : resumeOf(row, work.now),
+            ),
+          { key },
         ),
       ),
 
-    remove: (id) =>
+    remove: (id, key) =>
       answer(() =>
-        write(id, (work, row) => {
-          const set = { deletedAt: work.now, nextAt: null }
-          apply(work, row, { set, starts: false })
-        }),
+        write(
+          id,
+          (work, row) => {
+            const set = { deletedAt: work.now, nextAt: null }
+            apply(work, row, { set, starts: false })
+          },
+          { key },
+        ),
       ),
 
-    restore: (id) =>
+    restore: (id, key) =>
       answer(() =>
         write(
           id,
@@ -391,24 +435,28 @@ export function makeClockApi({
             checkTwin(row, row.name)
             apply(work, row, restoreOf(row, work.now))
           },
-          { deleted: true },
+          { deleted: true, key },
         ),
       ),
 
     runNow: (id) =>
       answer(() => write(id, (work, row) => fireNow(work, row, act))),
 
-    clearNote: (id) =>
+    clearNote: (id, key) =>
       answer(() =>
-        write(id, ({ now: at, changed }) => {
-          automations.set(id, {
-            note: null,
-            noteAt: null,
-            noteClearedAt: at,
-            updatedAt: at,
-          })
-          changed.push(id)
-        }),
+        write(
+          id,
+          ({ now: at, changed }) => {
+            automations.set(id, {
+              note: null,
+              noteAt: null,
+              noteClearedAt: at,
+              updatedAt: at,
+            })
+            changed.push(id)
+          },
+          { key },
+        ),
       ),
 
     history: (id, { before, limit = HISTORY_PAGE } = {}) =>

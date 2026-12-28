@@ -14,6 +14,9 @@ import type {
   AutomationTrigger,
   Command,
   GitHubEvent,
+  GitHubReadState,
+  GitHubRepositoryState,
+  ReminderPost,
   ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -25,12 +28,16 @@ import type {
   AutomationOutcome,
   AutomationRunBy,
 } from "../../shared/automations/run"
+import type { PushNotice } from "../../shared/notify/web-push"
 
 /** The command that starts a run: a new thread, or a message in one. */
 export type RunCommand = Extract<
   Command,
   { type: "thread.create" | "message.send" }
 >
+
+/** The words of a push that waits, as its due time fixed them. */
+export type ReminderTells = { name: string; prompt: string }
 
 /** One row for each thread that the runner owns. */
 export const threads = sqliteTable("threads", {
@@ -203,13 +210,13 @@ export const attachments = sqliteTable("attachments", {
 })
 
 /**
- * Who holds a file: a thread that sent it, or `hub` while the line to the
- * hub owes the hub the file. The sweep keeps each file that a row names.
+ * Which thread holds a file: it sent the file or shows it. The sweep keeps
+ * each file that a row names.
  */
 export const attachmentRefs = sqliteTable(
   "attachment_refs",
   {
-    /** The thread, or `hub`. */
+    /** The id of the thread. */
     owner: text("owner").notNull(),
     hash: text("hash").notNull(),
   },
@@ -415,8 +422,8 @@ export const eventWatches = sqliteTable(
 )
 
 /**
- * The key of each GitHub event that needs no report: the service took it, or
- * it was there before the first read (event triggers spec 5.6).
+ * The key of each GitHub event that starts nothing more: the clock took it,
+ * or it was there before the first read (event triggers spec 5.6).
  */
 export const eventSeen = sqliteTable("event_seen", {
   key: text("key").primaryKey(),
@@ -455,6 +462,53 @@ export const devices = sqliteTable("devices", {
   madeAt: integer("made_at").notNull(),
   /** The last use, in ms, or null before one. At most one write a minute. */
   lastUsedAt: integer("last_used_at"),
+})
+
+/**
+ * The push subscription of a device (no server spec 5.6), at most one. The
+ * removal of the device deletes it.
+ */
+export const pushSubscriptions = sqliteTable("push_subscriptions", {
+  device: text("device").primaryKey(),
+  /** The URL that takes a push for the device. It is a secret. */
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  /** The origin of the page that subscribed. A tap opens a page on it. */
+  origin: text("origin").notNull(),
+  madeAt: integer("made_at").notNull(),
+  /** When the device last said that a push came, in ms, or null. */
+  reportedAt: integer("reported_at"),
+  /** Since when a thread that ends sends a push, in ms, or null for never. */
+  threadEndsSince: integer("thread_ends_since"),
+})
+
+/**
+ * The facts that a push told, by their key. A claim comes before the send, so
+ * a second check or a restart sends nothing.
+ */
+export const pushClaims = sqliteTable("push_claims", {
+  key: text("key").primaryKey(),
+  at: integer("at").notNull(),
+  /**
+   * How the push of a reminder to one device ended: true when the push service
+   * took it, false when it never will. Null for the fact of a thread, which is
+   * claimed before its sends.
+   */
+  sent: integer("sent", { mode: "boolean" }),
+})
+
+/** The pushes to one device that wait for their next try. */
+export const pushRetries = sqliteTable("push_retries", {
+  id: text("id").primaryKey(),
+  device: text("device").notNull(),
+  notice: text("notice", { mode: "json" }).$type<PushNotice>().notNull(),
+  /** The thread and the key of the fact that the push tells, or null. */
+  fact: text("fact", { mode: "json" }).$type<{ thread: string; key: string }>(),
+  /** How many tries failed. */
+  tries: integer("tries").notNull(),
+  /** The time of the first try, in ms. */
+  at: integer("at").notNull(),
 })
 
 const time = (name: string) => integer(name, { mode: "timestamp_ms" })
@@ -521,8 +575,13 @@ export const automationRuns = sqliteTable("automation_runs", {
   thread: text("thread"),
   /** The first turn of the run, once its message is in the log. */
   turn: text("turn"),
-  /** The command of the run, until the core of the runner took it. */
-  sends: text("sends", { mode: "json" }).$type<RunCommand>(),
+  /**
+   * The command of the run, or the line of a reminder, until the core of the
+   * runner took it.
+   */
+  sends: text("sends", { mode: "json" }).$type<RunCommand | ReminderPost>(),
+  /** The push of a reminder, until a listener of the clock took it. */
+  tells: text("tells", { mode: "json" }).$type<ReminderTells>(),
   by: text("by").$type<AutomationRunBy>().notNull(),
   /** How many events the row holds. Null for a due time and a "Run now". */
   events: integer("events"),
@@ -561,8 +620,39 @@ export const automationSettings = sqliteTable("automation_settings", {
     .notNull(),
 })
 
+/**
+ * The writes of a device that a repeat must not do again, by their key.
+ * Nothing prunes them: a person makes each change, so the table grows by one
+ * small row at a time, and a change can wait on a device for any time. With
+ * its key pruned, a late repeat would have a second effect.
+ */
+export const automationReceipts = sqliteTable("automation_receipts", {
+  key: text("key").primaryKey(),
+  /** The automation that the write made or changed. */
+  automation: text("automation").notNull(),
+  at: time("at").notNull(),
+})
+
 /** The last tick of the clock of the automations. One row. */
 export const automationClock = sqliteTable("automation_clock", {
   id: integer("id").primaryKey(),
   lastTickAt: time("last_tick_at").notNull(),
+})
+
+/** How the last read of each repository went (event triggers spec 5.11). */
+export const eventReads = sqliteTable("event_reads", {
+  /** `owner/name` in lowercase. */
+  repository: text("repository").primaryKey(),
+  state: text("state").$type<GitHubRepositoryState>().notNull(),
+  readAt: time("read_at").notNull(),
+  /** The last news to the owner that the sign-in cannot read it. */
+  toldAt: time("told_at"),
+})
+
+/** The GitHub sign-in, as the reads of the events found it. One row. */
+export const eventSignIn = sqliteTable("event_sign_in", {
+  id: integer("id").primaryKey(),
+  state: text("state").$type<GitHubReadState>().notNull(),
+  /** The last news to the owner that there is none. */
+  toldAt: time("told_at"),
 })

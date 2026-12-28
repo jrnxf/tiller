@@ -1,5 +1,6 @@
 // The settings of automations (automations spec 5.10) for the settings
-// dialog: the read, the save, and the automations that a limit now breaks.
+// dialog: the read, the save, and the automations that a limit now breaks. Each
+// machine has settings of its own.
 import {
   type Automation,
   type AutomationSettings,
@@ -31,7 +32,7 @@ function patched(
   settings: AutomationSettings,
   { limits, defaults, modes }: AutomationSettingsPatch,
 ): AutomationSettings {
-  // A null goes back to a default that only the service knows.
+  // A null goes back to a default that only the runner knows.
   const named = Object.entries(modes ?? {}).flatMap(([provider, mode]) =>
     mode === null ? [] : [[provider, mode] as const],
   )
@@ -45,12 +46,12 @@ function patched(
 
 export type AutomationSettingsView = {
   /**
-   * The settings with each change that the hub has not answered yet. They
+   * The settings with each change that the machine has not answered yet. They
    * wait for the list, so no notice of it moves a control that is in use.
    */
   settings: AutomationSettings | undefined
-  /** Null in a shell with no hub. Undefined until the list comes. */
-  automations: readonly Automation[] | null | undefined
+  /** Undefined until the list comes. */
+  automations: readonly Automation[] | undefined
   /**
    * Why the first read of the settings failed, in words, or null. It stays
    * during a retry, so the line does not swap for a skeleton and back.
@@ -61,38 +62,39 @@ export type AutomationSettingsView = {
 }
 
 export function useAutomationSettings(
+  /** The key of the machine. */
+  machine: string,
   /** A change did not save. It also comes after the dialog closed. */
   onFailed: (words: string) => void,
 ): AutomationSettingsView {
   const client = useQueryClient()
-  const list = useQuery(automationsQuery())
+  const list = useQuery(automationsQuery(machine))
   const automations = list.data
-  const { data, error, refetch } = useQuery({
-    ...automationSettingsQuery,
-    enabled: automations !== null,
-  })
+  const { data, error, refetch } = useQuery(automationSettingsQuery(machine))
+  const save = [...SAVE, machine]
+  const settingsKey = keys.automationSettings(machine)
   // A retry clears the error of the query.
   const [lastError, setLastError] = React.useState<Error | null>(null)
   if (error !== null && error !== lastError) setLastError(error)
   const failure = error ?? lastError
   const waiting = useMutationState({
-    filters: { mutationKey: SAVE, status: "pending" },
+    filters: { mutationKey: save, status: "pending" },
     select: ({ state }) => state.variables as AutomationSettingsPatch,
   })
   const { mutate } = useMutation({
-    mutationKey: SAVE,
+    mutationKey: save,
     // One after the other, so the last pick of the owner is the last write.
-    scope: { id: SAVE.join("/") },
-    // The hub can be on this machine, so a device with no network tries too.
+    scope: { id: save.join("/") },
+    // The app is often on this machine, so a device with no network tries too.
     networkMode: "always",
-    mutationFn: patchAutomationSettings,
+    mutationFn: (patch: AutomationSettingsPatch) =>
+      patchAutomationSettings(machine, patch),
     onSuccess: async (settings) => {
       // A read that left before the write must not land after it.
-      await client.cancelQueries({ queryKey: keys.automationSettings })
-      client.setQueryData(keys.automationSettings, settings)
+      await client.cancelQueries({ queryKey: settingsKey })
+      client.setQueryData(settingsKey, settings)
     },
     onError: (error) => onFailed(actProblem(error)),
-    // The shell gets no frame of the change.
     onSettled: () => {
       void refresh(client, keys.automations)
     },
@@ -123,9 +125,9 @@ export type BrokenLimits = {
 }
 
 /**
- * What a lower limit leaves behind. The service refuses a new rule that
+ * What a lower limit leaves behind. The runner refuses a new rule that
  * breaks a limit, and it changes no existing automation
- * (`platform/triggers/automation.ts`). An event has no due times, so no one
+ * (`runner/clock/api.ts`). An event has no due times, so no one
  * knows whether it breaks the limit of a day.
  */
 export function brokenLimits(

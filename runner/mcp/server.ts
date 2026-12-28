@@ -1,9 +1,9 @@
 // The tool server of the runner (tools for threads spec, section 5.2). One
 // `Bun.serve` on 127.0.0.1 at a port that the system picks, with one MCP path
 // for each name of `TOOL_SERVERS`: `/mcp/thread`, `/mcp/pr`, `/mcp/chat`
-// (runner spec 5.10), `/mcp/automations` (automations spec 5.12), which
-// needs a hub, and `/mcp/run` (automations spec 5.7), whose tools only a turn
-// of an automation gets. Each request carries the bearer token of one thread, so the
+// (runner spec 5.10), `/mcp/automations` (automations spec 5.12) and
+// `/mcp/run` (automations spec 5.7), whose tools only a turn of an automation
+// gets. Each request carries the bearer token of one thread, so the
 // server keeps no MCP session: each request gets a new
 // MCP server and a new stateless transport, as the MCP SDK 1.32.2 asks ("a
 // stateless transport cannot be reused across requests").
@@ -46,11 +46,6 @@ export type ToolServerOptions = {
   tools: Record<ToolServerName, readonly ThreadTool[]>
   /** The text that each path gives the agent at `initialize`. */
   instructions?: Partial<Record<ToolServerName, string>>
-  /**
-   * The runner is paired with a hub now, so it serves the `automations`
-   * tools. Left out: it has no hub.
-   */
-  paired?: () => boolean
   /** A log line. It never holds a header, a token or a body. */
   log?: (line: string) => void
   /** The port. 0, the default, lets the system pick a free one. */
@@ -137,7 +132,6 @@ function firstLine(error: unknown): string {
 
 export function startToolServer(options: ToolServerOptions): ToolServer {
   const { registry, secrets } = options
-  const paired = options.paired ?? (() => false)
   const write = options.log ?? ((line: string) => console.log(line))
   const log = (line: string) => write(registry.redact(line))
   let runner: ToolServerRunner | null = null
@@ -247,9 +241,6 @@ export function startToolServer(options: ToolServerOptions): ToolServer {
       return refuse(403, "This host is refused.", "a wrong Host")
     }
     if (name === null) return refuse(404, "No such path.", "no such path")
-    if (name === "automations" && !paired()) {
-      return refuse(404, "This runner has no hub.", "no hub")
-    }
     const token = bearer(request.headers.get("authorization"))
     const thread = token === null ? null : registry.resolve(token)
     if (token === null || thread === null) {
@@ -317,9 +308,7 @@ export function startToolServer(options: ToolServerOptions): ToolServer {
           thread: `${url}/mcp/thread`,
           pr: `${url}/mcp/pr`,
           chat: `${url}/mcp/chat`,
-          get automations() {
-            return paired() ? `${url}/mcp/automations` : undefined
-          },
+          automations: `${url}/mcp/automations`,
           get run() {
             const names = runTools(automation()).map((tool) => tool.name)
             return names.length === 0

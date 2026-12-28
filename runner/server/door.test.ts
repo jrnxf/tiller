@@ -1,0 +1,880 @@
+// The door of the runner (no server spec 5.1 and 5.3). Each test starts a
+// runner with the fake driver in a folder of its own, turns its door on over
+// the socket, and calls it on 127.0.0.1 as the HTTPS front does.
+import {
+  doorSchema,
+  newThreadAnswerSchema,
+  PROTOCOL_VERSION,
+  pushKeysSchema,
+  repositoryListSchema,
+  runnerPairingSchema,
+  type Command,
+  type Door,
+} from "@jrnxf/tiller/chat/protocol"
+import { afterEach, expect, spyOn, test } from "bun:test"
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { connect } from "node:net"
+import { networkInterfaces, tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { SESSION_COOKIE } from "../../shared/access/session"
+import { startRunner } from "../core/core"
+import { makeFakeDriver, stoppedResult } from "../drivers/fake"
+import { markableTempdir } from "../repositories/markable-temp"
+import { DOOR_REDEEMS } from "./door"
+import { DOOR_STREAM } from "./door-stream"
+import { startServer } from "./server"
+
+const ORIGIN = "https://tiller.example.com"
+
+const cleanups: (() => void | Promise<void>)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).toReversed()) await cleanup()
+})
+
+function freePort(): number {
+  const probe = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(),
+  })
+  const { port } = probe
+  void probe.stop(true)
+  if (port === undefined) throw new Error("No free port.")
+  return port
+}
+
+const version = { "Protocol-Version": String(PROTOCOL_VERSION) }
+
+function setup() {
+  const folder = mkdtempSync(join(tmpdir(), "runner-door-"))
+  cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+  const core = startRunner({
+    folder,
+    makeDriver: ({ sink }) =>
+      makeFakeDriver({
+        sink,
+        script: () => ({
+          steps: [],
+          result: { ...stoppedResult, status: "success", subtype: "success" },
+        }),
+      }),
+    keepAwake: { setTurns() {}, stop() {} },
+  })
+  cleanups.push(() => core.stop())
+  // A small web build, so no test needs a real one.
+  const web = join(folder, "web")
+  mkdirSync(join(web, "assets"), { recursive: true })
+  writeFileSync(join(web, "index.html"), "<html><head></head></html>")
+  writeFileSync(join(web, "assets/app-1a2b.js"), "app()")
+  const serve = () => startServer({ folder, core, name: "test mac", web })
+  let server = serve()
+  cleanups.push(() => server.stop())
+  const port = freePort()
+
+  const socket = (method: string, path: string, body?: unknown) =>
+    fetch(`http://runner${path}`, {
+      method,
+      headers: { ...version, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      unix: server.path,
+    } as RequestInit)
+  const door = async (patch: unknown): Promise<Door> =>
+    doorSchema.parse(await (await socket("PATCH", "/v1/door", patch)).json())
+  const call = (
+    path: string,
+    init: Omit<RequestInit, "headers"> & {
+      headers?: Record<string, string>
+    } = {},
+  ) =>
+    fetch(`http://127.0.0.1:${port}${path}`, {
+      ...init,
+      headers: { ...version, host: "tiller.example.com", ...init.headers },
+    })
+  const post = (
+    path: string,
+    body: unknown,
+    headers: Record<string, string>,
+    method = "POST",
+  ) =>
+    call(path, {
+      method,
+      body: JSON.stringify(body),
+      headers: { "content-type": "application/json", ...headers },
+    })
+
+  return {
+    core,
+    port,
+    socket,
+    door,
+    call,
+    post,
+    on: () => door({ on: true, port, origin: ORIGIN }),
+    async restart() {
+      await server.stop()
+      server = serve()
+    },
+    /** Pairs a browser, and gives its id and its cookie. */
+    async phone() {
+      const made = await socket("POST", "/v1/pairings", {})
+      const { code, link } = runnerPairingSchema.parse(await made.json())
+      expect(link).toBe(`${ORIGIN}/pair#${code}`)
+      const answer = await post(
+        "/v1/pair/redeem",
+        { code, kind: "device", client: "browser", name: "Safari on iPhone" },
+        { origin: ORIGIN, "sec-fetch-site": "same-origin" },
+      )
+      expect(answer.status).toBe(200)
+      const text = await answer.text()
+      expect(text).not.toContain("agd_")
+      const cookie = answer.headers.get("set-cookie")?.split(";")[0] ?? ""
+      expect(cookie).toStartWith(`${SESSION_COOKIE}=agd_`)
+      return { id: (JSON.parse(text) as { id: string }).id, cookie }
+    },
+  }
+}
+
+function create(thread: string): Command {
+  return {
+    id: crypto.randomUUID(),
+    thread,
+    type: "thread.create",
+    runner: "mac-1",
+    place: {},
+    provider: "fake",
+    model: "m",
+    permissionMode: "default",
+    message: { id: crypto.randomUUID(), text: "a" },
+  }
+}
+
+/** A body that stops half way until `finish`. */
+function halfBody(value: unknown) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value))
+  let finish = () => {}
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, 20))
+      finish = () => {
+        try {
+          controller.enqueue(bytes.slice(20))
+          controller.close()
+        } catch {
+          // The door ended the request, so fetch cancelled the body.
+        }
+      }
+    },
+  })
+  return { body, finish: () => finish() }
+}
+
+/** Reads a stream of the door until it ends. A reset ends it too. */
+async function ended(response: Response): Promise<void> {
+  await response.text().catch(() => "")
+}
+
+test("the door answers before I turned it on", async () => {
+  const h = setup()
+  expect(await (await h.socket("GET", "/v1/door")).json()).toMatchObject({
+    on: false,
+    state: "off",
+  })
+  await expect(h.call("/v1/info")).rejects.toThrow()
+  // It cannot be on with no origin: no Host and no Origin would be right.
+  expect(
+    (await h.socket("PATCH", "/v1/door", { on: true, port: h.port })).status,
+  ).toBe(400)
+  await expect(h.call("/v1/info")).rejects.toThrow()
+
+  expect(await h.on()).toMatchObject({ on: true, state: "on" })
+  expect((await h.call("/v1/info")).status).toBe(401)
+  // Under a name that a page of an attacker points at 127.0.0.1.
+  expect(
+    (await h.call("/v1/info", { headers: { host: "evil.example" } })).status,
+  ).toBe(403)
+  // No other address of this machine answers.
+  const other = Object.values(networkInterfaces())
+    .flatMap((all) => all ?? [])
+    .find((one) => !one.internal && one.family === "IPv4")
+  if (other !== undefined) {
+    await expect(fetch(`http://${other.address}:${h.port}/`)).rejects.toThrow()
+  }
+
+  await h.restart()
+  expect((await h.call("/v1/info")).status).toBe(401)
+  expect(await h.door({ on: false })).toMatchObject({ on: false, state: "off" })
+  await expect(h.call("/v1/info")).rejects.toThrow()
+})
+
+// "The log of my runner shows the path and the query of a stranger."
+test("a request with a broken host writes its URL in the log", async () => {
+  const h = setup()
+  await h.on()
+  const error = spyOn(console, "error").mockImplementation(() => undefined)
+  cleanups.push(() => error.mockRestore())
+  const answer = await new Promise<string>((resolve, reject) => {
+    const socket = connect(h.port, "127.0.0.1", () => {
+      socket.write(
+        "GET /v1/info?q=secret HTTP/1.1\r\nHost: a b\r\nConnection: close\r\n\r\n",
+      )
+    })
+    let text = ""
+    socket.on("data", (part) => (text += String(part)))
+    socket.on("end", () => resolve(text))
+    socket.on("error", reject)
+  })
+  expect(answer).toMatch(/^HTTP\/1\.1 4\d\d /)
+  expect(answer).toContain('"code"')
+  expect(error.mock.calls).toEqual([])
+})
+
+test("a phone opens a terminal on my Mac", async () => {
+  const h = setup()
+  await h.on()
+  const phone = await h.phone()
+  const other = await h.phone()
+  const thread = crypto.randomUUID()
+  const headers = { cookie: phone.cookie, origin: ORIGIN }
+  expect(
+    (await h.post(`/v1/threads/${thread}/commands`, create(thread), headers))
+      .status,
+  ).toBe(200)
+
+  const closed: [string, string][] = [
+    ["GET", `/v1/terminals/${thread}`],
+    ["POST", `/v1/terminals/${thread}`],
+    ["POST", `/v1/threads/../terminals/${thread}`],
+    ["POST", `/v1/threads/%2e%2e/terminals/${thread}`],
+    ["POST", `//v1/terminals/${thread}`],
+    ["PATCH", "/v1/settings"],
+    ["PATCH", "/v1/door"],
+    ["GET", "/v1/door"],
+    ["POST", "/v1/door/check"],
+    ["GET", "/v1/door/tailscale"],
+    ["GET", `/v1/door-check/${crypto.randomUUID()}`],
+    ["POST", "/v1/pairings"],
+    ["DELETE", `/v1/pairings/${other.id}`],
+    ["GET", "/v1/devices/events"],
+    ["DELETE", `/v1/devices/${other.id}`],
+    ["POST", "/v1/repositories"],
+    ["POST", "/v1/repository-commands"],
+    ["GET", "/v1/folder-files?folder=/"],
+    ["POST", "/v1/commands"],
+    ["GET", "/v1/threads/a%2fb/history"],
+  ]
+  for (const [method, path] of closed) {
+    const answer = await h.call(path, {
+      method,
+      headers: { ...headers, "content-type": "application/json" },
+      ...(method === "GET" ? {} : { body: "{}" }),
+    })
+    expect([path, answer.status]).toEqual([path, 404])
+  }
+  const reminder = await h.post(
+    `/v1/threads/${thread}/commands`,
+    { id: crypto.randomUUID(), thread, type: "reminder.post" },
+    headers,
+  )
+  expect(reminder.status).toBe(403)
+
+  // It reads its own row, and no other.
+  const list = await h.call("/v1/devices", { headers })
+  expect(await list.json()).toEqual({
+    devices: [expect.objectContaining({ id: phone.id, current: true })],
+  })
+})
+
+test("a phone trusts a folder on my Mac, or takes one away", async () => {
+  const h = setup()
+  await h.on()
+  const phone = await h.phone()
+  const headers = {
+    cookie: phone.cookie,
+    origin: ORIGIN,
+    "content-type": "application/json",
+  }
+  const temp = realpathSync(mkdtempSync(join(markableTempdir(), "door-repo-")))
+  cleanups.push(() => rmSync(temp, { recursive: true, force: true }))
+  const [trusted, wanted] = ["trusted", "wanted"].map((name) => {
+    const folder = join(temp, name)
+    mkdirSync(folder)
+    return folder
+  })
+  const body = { folder: trusted, trust: true }
+  expect((await h.socket("POST", "/v1/repositories", body)).status).toBe(200)
+  const read = async () =>
+    repositoryListSchema.parse(
+      await (await h.socket("GET", "/v1/repositories")).json(),
+    ).repositories
+  const before = await read()
+  // The id is a real one: an unknown id gets 404 on the socket too.
+  const row = `/v1/repositories/${before[0]?.id}`
+  const asked: [string, string, unknown?][] = [
+    ["GET", "/v1/repositories"],
+    ["POST", "/v1/repositories", { folder: wanted, trust: true }],
+    ["PATCH", row, { trust: false }],
+    ["DELETE", row],
+  ]
+  for (const [method, path, sent] of asked) {
+    const answer = await h.call(path, {
+      method,
+      headers,
+      ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
+    })
+    expect([method, path, answer.status]).toEqual([method, path, 404])
+  }
+  expect(await read()).toEqual(before)
+})
+
+test("a phone with no session gets data with the page, or gets no page to pair on", async () => {
+  const h = setup()
+  await h.on()
+  // The path of a pairing link, and a thread that the phone had open.
+  for (const path of ["/pair", `/threads/${crypto.randomUUID()}`]) {
+    const page = await h.call(path)
+    expect([path, page.status]).toEqual([path, 200])
+    expect(page.headers.get("cache-control")).toBe("no-cache")
+    expect(page.headers.get("content-security-policy")).toContain(
+      "connect-src 'self'",
+    )
+    const html = await page.text()
+    expect(html).toContain(`name="tiller-source" content="runner"`)
+    expect(html).not.toContain("test mac")
+  }
+  const script = await h.call("/assets/app-1a2b.js")
+  expect(await script.text()).toBe("app()")
+  expect(script.headers.get("cache-control")).toContain("immutable")
+
+  // The page never answers in place of data or of a file, and only the files
+  // of the build answer: `runner.db` sits beside the folder of the build.
+  for (const [path, status] of [
+    ["/v1/new-thread", 401],
+    ["/v1/threads", 401],
+    ["/v1/terminals/a", 404],
+    ["/api/events", 404],
+    ["/assets/old-9z.js", 404],
+    ["/assets/%2e%2e/%2e%2e/runner.db", 404],
+    ["/..%2frunner.db", 404],
+  ] as const) {
+    const answer = await h.call(path)
+    expect([path, answer.status]).toEqual([path, status])
+    expect(await answer.json()).toHaveProperty("code")
+  }
+})
+
+// "The mark of my repository is two letters on my phone." And: "an SVG in a
+// repository that an agent works in runs its script as a page of my door."
+test("a phone gets no icon of my repository, or one that runs as a page", async () => {
+  const h = setup()
+  await h.on()
+  const { cookie } = await h.phone()
+  const repository = (name: string) => {
+    const folder = mkdtempSync(join(markableTempdir(), "runner-door-repo-"))
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+    writeFileSync(
+      join(folder, "favicon.svg"),
+      `<svg><title>${name}</title></svg>`,
+    )
+    for (const args of [
+      ["init", "-q"],
+      ["remote", "add", "origin", `https://github.com/acme/${name}.git`],
+      ["add", "favicon.svg"],
+    ]) {
+      expect(Bun.spawnSync(["git", "-C", folder, ...args]).exitCode).toBe(0)
+    }
+    return folder
+  }
+  repository("unknown")
+  const added = await h.socket("POST", "/v1/repositories", {
+    folder: repository("widgets"),
+    trust: true,
+  })
+  expect(added.status).toBe(200)
+
+  const path = "/v1/repository-icon?repository="
+  const icon = await h.call(`${path}Acme/Widgets`, { headers: { cookie } })
+  expect(icon.status).toBe(200)
+  expect(await icon.text()).toBe("<svg><title>widgets</title></svg>")
+  expect(icon.headers.get("content-type")).toBe("image/svg+xml")
+  expect(icon.headers.get("content-disposition")).toStartWith("attachment")
+  expect(icon.headers.get("x-content-type-options")).toBe("nosniff")
+  expect(icon.headers.get("content-security-policy")).toContain("sandbox")
+
+  const answer = async (query: string, headers = { cookie }) =>
+    (await h.call(`${path}${query}`, { headers })).status
+  expect(await answer("acme/unknown")).toBe(404)
+  expect(await answer("")).toBe(400)
+  expect((await h.call(`${path}acme/widgets`)).status).toBe(401)
+})
+
+// The bug: a phone gets the command line of an agent, which can hold a key, or
+// the setup steps that only this computer approves.
+test("a phone gets the arguments of an agent or the setup steps with the facts of a new thread", async () => {
+  const h = setup()
+  await h.on()
+  const { cookie } = await h.phone()
+  const agent = await h.socket("POST", "/v1/commands", {
+    id: crypto.randomUUID(),
+    type: "acp_agent.add",
+    name: "Helper",
+    command: "helper-that-is-not-here",
+    args: ["--key", "k-invented"],
+    env: { HELPER_TOKEN: "t-invented" },
+  })
+  expect(await agent.json()).toMatchObject({ state: "accepted" })
+  const folder = mkdtempSync(join(markableTempdir(), "runner-door-setup-"))
+  cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+  expect(Bun.spawnSync(["git", "-C", folder, "init", "-q"]).exitCode).toBe(0)
+  mkdirSync(join(folder, ".tiller"))
+  writeFileSync(
+    join(folder, ".tiller/worktree.jsonc"),
+    JSON.stringify({
+      version: 1,
+      setup: [{ name: "install", run: ["step-invented"] }],
+    }),
+  )
+  const added = await h.socket("POST", "/v1/repositories", {
+    folder,
+    trust: true,
+  })
+  expect(added.status).toBe(200)
+
+  // This computer gets both, so the phone could.
+  const own = await Promise.all(
+    ["/v1/providers", "/v1/repositories"].map(async (path) =>
+      (await h.socket("GET", path)).text(),
+    ),
+  )
+  expect(own.join()).toContain("k-invented")
+  expect(own.join()).toContain("step-invented")
+
+  const answer = await h.call("/v1/new-thread", { headers: { cookie } })
+  expect(answer.status).toBe(200)
+  const text = await answer.text()
+  expect(text).not.toContain("invented")
+  expect(text).not.toContain("HELPER_TOKEN")
+  const { facts } = newThreadAnswerSchema.parse(JSON.parse(text))
+  const helper = facts?.providers.find(({ label }) => label === "Helper")
+  expect(helper).toBeDefined()
+  expect(helper).not.toHaveProperty("agent")
+  expect(facts?.repositories).toMatchObject([
+    { trusted: true, setup: { steps: [] } },
+  ])
+})
+
+test("a page on another site sends a message to my agent through my browser", async () => {
+  const h = setup()
+  await h.on()
+  const { cookie } = await h.phone()
+  const thread = crypto.randomUUID()
+  const path = `/v1/threads/${thread}/commands`
+  const evil = "https://evil.example"
+  const refused: Record<string, string>[] = [
+    { cookie, origin: evil },
+    { cookie, origin: "null" },
+    { cookie },
+    // A front or a client says that the origin is right.
+    { cookie, origin: evil, "x-forwarded-host": "tiller.example.com" },
+    { authorization: `Bearer ${cookie.split("=")[1]}`, origin: evil },
+  ]
+  for (const headers of refused) {
+    expect((await h.post(path, create(thread), headers)).status).toBe(403)
+  }
+  // The type that a form can send.
+  const form = await h.call(path, {
+    method: "POST",
+    headers: { cookie, origin: ORIGIN, "content-type": "text/plain" },
+    body: JSON.stringify(create(thread)),
+  })
+  expect(form.status).toBe(415)
+  expect(h.core.thread(thread)).toBeNull()
+
+  // A client that is no browser names no origin.
+  const bearer = { authorization: `Bearer ${cookie.split("=")[1]}` }
+  expect((await h.post(path, create(thread), bearer)).status).toBe(200)
+})
+
+const HOME = "https://home.example.com"
+
+// "I opened a web page, and it read the threads of my second machine."
+test("any site reads my second machine", async () => {
+  const h = setup()
+  await h.on()
+  const phone = await h.phone()
+  expect((await h.socket("PUT", "/v1/home", { home: HOME })).status).toBe(200)
+  const shown = (answer: Response) => [
+    answer.status,
+    answer.headers.get("access-control-allow-origin"),
+  ]
+  const preflight = (path: string, origin: string, method = "GET") =>
+    h.call(path, {
+      method: "OPTIONS",
+      headers: {
+        origin,
+        "access-control-request-method": method,
+        "access-control-request-headers": "authorization,protocol-version",
+      },
+    })
+
+  // The page of the home pairs. Its credential is in the body, not in a cookie.
+  const made = await h.socket("POST", "/v1/pairings", {})
+  const { code } = runnerPairingSchema.parse(await made.json())
+  const redeem = { code, kind: "device", client: "browser", name: "iPhone" }
+  expect((await preflight("/v1/pair/redeem", HOME, "POST")).status).toBe(204)
+  const evil = "https://evil.example"
+  expect(
+    shown(await h.post("/v1/pair/redeem", redeem, { origin: evil })),
+  ).toEqual([403, null])
+  const paired = await h.post("/v1/pair/redeem", redeem, { origin: HOME })
+  expect(shown(paired)).toEqual([200, HOME])
+  expect(paired.headers.get("set-cookie")).toBeNull()
+  const { credential } = (await paired.json()) as { credential: string }
+  const authorization = `Bearer ${credential}`
+
+  const allowed = await preflight("/v1/threads/events", HOME)
+  expect(shown(allowed)).toEqual([204, HOME])
+  expect(allowed.headers.get("access-control-allow-headers")).toContain(
+    "authorization",
+  )
+  const read = await h.call("/v1/automations", {
+    headers: { authorization, origin: HOME },
+  })
+  expect(shown(read)).toEqual([200, HOME])
+  expect(read.headers.get("access-control-expose-headers")).toContain(
+    "Automations-Version",
+  )
+  expect(read.headers.get("access-control-allow-credentials")).toBeNull()
+  const stream = await h.call("/v1/threads/events", {
+    headers: { authorization, origin: HOME },
+  })
+  expect(shown(stream)).toEqual([200, HOME])
+
+  // A cookie of this machine is no credential for the page of another one.
+  expect(
+    shown(
+      await h.call("/v1/info", {
+        headers: { cookie: phone.cookie, origin: HOME },
+      }),
+    ),
+  ).toEqual([401, HOME])
+  // The page of the home gets no path that the door does not serve.
+  const closed = await preflight("/v1/home", HOME, "PUT")
+  expect(closed.headers.get("access-control-allow-methods")).toBeNull()
+  // A third site, also with a credential that works.
+  for (const origin of [evil, "null", `${HOME}.evil.example`]) {
+    expect(shown(await preflight("/v1/info", origin))).toEqual([404, null])
+    const held: Record<string, string>[] = [
+      { authorization },
+      { cookie: phone.cookie },
+    ]
+    for (const headers of held) {
+      expect(
+        shown(await h.call("/v1/info", { headers: { ...headers, origin } })),
+      ).toEqual([403, null])
+    }
+  }
+
+  // Before a pairing, only the versions. No name and no id of the machine.
+  const versions = await h.call("/v1/pair/versions", {
+    headers: { origin: HOME },
+  })
+  expect(shown(versions)).toEqual([200, HOME])
+  expect(await versions.json()).toEqual({
+    versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
+  })
+  expect(
+    shown(await h.call("/v1/pair/versions", { headers: { origin: evil } })),
+  ).toEqual([403, null])
+
+  // With no home, the stream that it holds ends too.
+  expect((await h.socket("PUT", "/v1/home", { home: null })).status).toBe(200)
+  await ended(stream)
+  expect(
+    shown(
+      await h.call("/v1/info", { headers: { authorization, origin: HOME } }),
+    ),
+  ).toEqual([403, null])
+})
+
+// "I removed the machine on my phone, and its credential still worked there."
+test("a device that leaves keeps its access, or takes another one with it", async () => {
+  const h = setup()
+  await h.on()
+  const leaves = await h.phone()
+  const stays = await h.phone()
+  const leave = (headers: Record<string, string>, path = "current") =>
+    h.call(`/v1/devices/${path}`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json", ...headers },
+    })
+  const read = async (cookie: string) =>
+    (await h.call("/v1/info", { headers: { cookie } })).status
+  // No page of another site signs it out, and it cannot remove another one.
+  expect((await leave({ cookie: leaves.cookie })).status).toBe(403)
+  const own = { cookie: leaves.cookie, origin: ORIGIN }
+  expect((await leave(own, stays.id)).status).toBe(404)
+  const stream = await h.call("/v1/threads/events", {
+    headers: { cookie: leaves.cookie },
+  })
+  expect((await leave(own)).status).toBe(204)
+  await ended(stream)
+  expect(await read(leaves.cookie)).toBe(401)
+  expect(await read(stays.cookie)).toBe(200)
+})
+
+// "A stolen phone signs pushes in my name, and opens my page to its own site."
+test("the door gives the private push key to a device", async () => {
+  const log = spyOn(console, "log")
+  cleanups.push(() => log.mockRestore())
+  const h = setup()
+  await h.on()
+  await h.socket("PUT", "/v1/home", { home: HOME })
+  const { cookie } = await h.phone()
+  const keys = pushKeysSchema.parse(
+    await (await h.socket("GET", "/v1/push/keys")).json(),
+  )
+
+  const site = { key: "x", origin: "https://evil.example" }
+  const paths: [string, string, unknown?][] = [
+    ["GET", "/v1/push/keys"],
+    ["GET", "/v1/home"],
+    ["PUT", "/v1/home", { home: "https://evil.example", push: keys }],
+    ["PUT", "/v1/door/machines", site],
+  ]
+  for (const origin of [ORIGIN, HOME]) {
+    const headers = {
+      authorization: `Bearer ${cookie.split("=")[1]}`,
+      origin,
+      "content-type": "application/json",
+    }
+    for (const [method, path, body] of paths) {
+      const answer = await h.call(path, {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+      expect([path, answer.status]).toEqual([path, 404])
+    }
+    const state = await (await h.call("/v1/push", { headers })).text()
+    expect(state).toContain(keys.publicKey)
+    expect(state).not.toContain(keys.privateKey)
+  }
+  const again = await h.socket("PUT", "/v1/home", { push: keys })
+  expect(await again.text()).not.toContain(keys.privateKey)
+  expect(JSON.stringify(log.mock.calls)).not.toContain(keys.privateKey)
+})
+
+// "A script in the page sent my threads to a site that I never added."
+test("the page may send data to a site that I did not add", async () => {
+  const h = setup()
+  await h.on()
+  const allowed = async () => {
+    const policy = (await h.call("/")).headers.get("content-security-policy")
+    return policy?.split("; ").find((part) => part.startsWith("connect-src"))
+  }
+  const put = (origin: string | null, key = "ssh:m1") =>
+    h.socket("PUT", "/v1/door/machines", { key, origin })
+  expect(await allowed()).toBe("connect-src 'self'")
+  expect((await put("https://build.example.com:8443")).status).toBe(200)
+  for (const origin of [
+    "https://*",
+    "https://*.example.com",
+    "https://a.example;script-src",
+    "https://a.example, https://b.example",
+    "https:",
+    "*",
+  ]) {
+    expect([origin, (await put(origin, "x")).status]).toEqual([origin, 400])
+  }
+  await h.restart()
+  expect(await allowed()).toBe(
+    "connect-src 'self' https://build.example.com:8443",
+  )
+  // A machine that moved has one address, and a removed one has none.
+  await put("https://moved.example.com")
+  expect(await allowed()).toBe("connect-src 'self' https://moved.example.com")
+  await put(null)
+  expect(await allowed()).toBe("connect-src 'self'")
+})
+
+test("the phone cannot pause an automation, and it can widen what one may do", async () => {
+  const h = setup()
+  await h.on()
+  await h.core.ready
+  const { cookie } = await h.phone()
+  const headers = { cookie, origin: ORIGIN }
+  const json = { ...headers, "content-type": "application/json" }
+  const path = "/v1/automations"
+  const daily = {
+    kind: "run",
+    name: "Morning report",
+    prompt: "Report.",
+    madeBy: { kind: "page" },
+    runner: h.core.id,
+    provider: "claude",
+    model: "claude-haiku-5-5",
+    trigger: {
+      kind: "time",
+      rule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+    },
+  }
+  const made = await h.post(path, daily, headers)
+  expect(made.status).toBe(201)
+  const { id } = (await made.json()) as { id: string }
+
+  // The page sends an act with no body.
+  const act = (method: string, part: string, more = json) =>
+    h.call(`${path}/${id}${part}`, { method, headers: more })
+  const evil = { ...json, origin: "https://evil.example" }
+  expect((await act("POST", "/pause", evil)).status).toBe(403)
+  for (const [method, part] of [
+    ["POST", "/pause"],
+    ["POST", "/resume"],
+    ["POST", "/run"],
+    ["GET", "/runs"],
+    ["DELETE", "/note"],
+    ["DELETE", ""],
+    ["POST", "/restore"],
+    ["GET", ""],
+  ] as const) {
+    expect([part, (await act(method, part)).status]).toEqual([part, 200])
+  }
+
+  const settings = (body: unknown) =>
+    h.post(`${path}/settings`, body, headers, "PATCH")
+  expect((await settings({ limits: { active: 5 } })).status).toBe(200)
+  const wide = { modes: { claude: "bypassPermissions" } }
+  expect((await settings(wide)).status).toBe(403)
+  const place = { worktree: { main: "/etc", base: "abc" } }
+  const forged = await h.post(path, { ...daily, name: "b", place }, headers)
+  expect(forged.status).toBe(400)
+})
+
+test("a removed phone keeps its open thread stream", async () => {
+  const h = setup()
+  await h.on()
+  const lost = await h.phone()
+  const kept = await h.phone()
+  const thread = crypto.randomUUID()
+  await h.post(`/v1/threads/${thread}/commands`, create(thread), {
+    cookie: lost.cookie,
+    origin: ORIGIN,
+  })
+  const open = (cookie: string) =>
+    h.call(`/v1/threads/${thread}/events`, { headers: { cookie } })
+  // One phone cannot take more than its share of the connections.
+  const streams = await Promise.all(
+    Array.from({ length: DOOR_STREAM.max }, () => open(lost.cookie)),
+  )
+  expect(new Set(streams.map((one) => one.status))).toEqual(new Set([200]))
+  expect((await open(lost.cookie)).status).toBe(429)
+  const other = await open(kept.cookie)
+  let otherEnded = false
+  const otherEnd = ended(other).then(() => (otherEnded = true))
+
+  const ends = streams.map(ended)
+  await h.socket("DELETE", `/v1/devices/${lost.id}`)
+  await Promise.all(ends)
+  expect((await open(lost.cookie)).status).toBe(401)
+  expect(otherEnded).toBe(false)
+
+  // The owner turns the door off.
+  await h.door({ on: false })
+  await otherEnd
+})
+
+test("a phone that I removed starts an agent with a command that it half sent", async () => {
+  const h = setup()
+  await h.on()
+  /** Sends half of a create, acts, then sends the rest. */
+  const cut = async (cookie: string, act: () => Promise<unknown>) => {
+    const thread = crypto.randomUUID()
+    const half = halfBody(create(thread))
+    const answer = h
+      .call(`/v1/threads/${thread}/commands`, {
+        method: "POST",
+        body: half.body,
+        headers: { cookie, origin: ORIGIN, "content-type": "application/json" },
+      })
+      .then(
+        ({ status }) => status,
+        () => "reset",
+      )
+    // The door checks the credential, then waits for the body.
+    await Bun.sleep(200)
+    await act()
+    half.finish()
+    return { status: await answer, thread }
+  }
+
+  const kept = await h.phone()
+  const whole = await cut(kept.cookie, async () => {})
+  expect(whole.status).toBe(200)
+
+  const lost = await h.phone()
+  const removed = await cut(lost.cookie, () =>
+    h.socket("DELETE", `/v1/devices/${lost.id}`),
+  )
+  expect(removed.status).toBe(401)
+  expect(h.core.thread(removed.thread)).toBeNull()
+
+  const moved = await cut(kept.cookie, () =>
+    h.door({ origin: "https://other.example.com" }),
+  )
+  expect(moved.status).not.toBe(200)
+  expect(h.core.thread(moved.thread)).toBeNull()
+})
+
+test("a stranger who holds redeems open keeps my phone from pairing", async () => {
+  const h = setup()
+  await h.on()
+  const statuses: string[] = []
+  // Plain sockets, because `fetch` of Bun has at most 256 requests open.
+  const halves = Array.from({ length: DOOR_REDEEMS + 2 }, () => {
+    const socket = connect(h.port, "127.0.0.1")
+    cleanups.push(() => {
+      socket.destroy()
+    })
+    socket.on("error", () => undefined)
+    socket.once("data", (bytes) => {
+      statuses.push(String(bytes).split(" ")[1] ?? "")
+    })
+    socket.write(
+      [
+        "POST /v1/pair/redeem HTTP/1.1",
+        "Host: tiller.example.com",
+        `Protocol-Version: ${PROTOCOL_VERSION}`,
+        "Content-Type: application/json",
+        "Content-Length: 40",
+        "",
+        '{ "code": "ZZZZ',
+      ].join("\r\n"),
+    )
+    return socket
+  })
+  // Those over the cap end now, long before the limit of a slow body.
+  while (statuses.length < 2) await Bun.sleep(10)
+  expect(statuses).toEqual(["429", "429"])
+  await h.phone()
+  for (const socket of halves) socket.destroy()
+})
+
+test("another program holds the port, and the door says that it is on", async () => {
+  const h = setup()
+  const blocker = Bun.serve({
+    hostname: "127.0.0.1",
+    port: h.port,
+    fetch: () => new Response(),
+  })
+  cleanups.push(() => blocker.stop(true))
+  expect(await h.on()).toMatchObject({ on: true, state: "port_taken" })
+  await blocker.stop(true)
+  expect(await h.door({})).toMatchObject({ on: true, state: "on" })
+})

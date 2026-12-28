@@ -11,7 +11,6 @@ const MINUTE = 60_000
 function row(more: Partial<ThreadRow>): ListThread {
   return {
     source: "runner",
-    sourceKind: "runner",
     place: "mac",
     summary: summary(more),
   }

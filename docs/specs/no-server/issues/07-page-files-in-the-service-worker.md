@@ -1,6 +1,12 @@
 # The page files in the service worker
 
-Status: not started.
+Status: built in PR 1170. Changed from the plan:
+
+- The page and the files with a fixed name (icons, manifest) come from the machine first. The saved ones open after 2 s with no answer, or at an answer of 500 or more. Only the files under `assets/` come from the cache first. With the cache first for the page, a new version would need two reloads.
+- The files of two older builds stay, so a tab that is still open on an old build can load a screen that it did not open before.
+- `theme.js` gets the hash of its content in its name at the build. It was the one script of the page that two builds shared by name.
+- `page-layer.js` is not saved, because the frame of a note loads it from an opaque origin. A note that is a page does not draw while the machine is away.
+- WebKit did not run, because its system libraries are missing on the test machine.
 
 Wave 2. Spec: [tiller with no server](../spec.md), section 5.5.
 

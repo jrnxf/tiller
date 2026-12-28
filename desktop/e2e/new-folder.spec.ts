@@ -193,7 +193,7 @@ test("a folder that the runner cannot find starts no thread", async () => {
   nextAdd = {
     status: 400,
     code: "folder_missing",
-    message: `${GONE_REPO} is not a folder on this Mac.`,
+    message: `${GONE_REPO} is not a folder on the machine that runs the agents.`,
   }
   const before = creates().length
   await page

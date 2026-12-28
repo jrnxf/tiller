@@ -79,7 +79,6 @@ import type {
 
 import type { Ask } from "../drivers/ask"
 import type { GithubClient } from "../github/client"
-import type { AutomationApi } from "../hub/automations"
 import type {
   ApprovalAsk,
   ApprovalReply,
@@ -88,6 +87,7 @@ import type {
   DriverModes,
 } from "../queue/types"
 import type { EventRows } from "../store/events"
+import type { PushRows } from "../store/push"
 import type {
   AutomationAccess,
   Caller,
@@ -155,8 +155,6 @@ export type RunnerOptions = {
    * `pullRequests`.
    */
   github?: GithubClient
-  /** The automations of the hub (automations spec 5.12). */
-  automations?: AutomationApi
   /**
    * The model call of the owner's drafts (owner git spec 5.4). With none,
    * `git.draft` is refused with `command_unknown`.
@@ -208,13 +206,6 @@ export type Runner = {
   /** Does one command of a thread, after the restart rule of that thread. */
   command(command: Command): Promise<Receipt>
   /**
-   * The refusal of `command` that needs no work and no file, or null: a
-   * message over the limit, or a thread that the runner does not hold. The
-   * hub line asks it before it fetches the files of the command, and
-   * `command` gives the same refusal.
-   */
-  refuseFirst(command: Command): Receipt | null
-  /**
    * The last slash commands of a provider in a folder, for a composer that
    * has no thread yet. Empty until a thread of that provider ran there since
    * the start of the runner. No folder: a thread with no folder.
@@ -263,6 +254,8 @@ export type Runner = {
    * cursor, only the threads that match the filter (protocol 5.21).
    */
   followThreads(cursor: string | null, filter?: ArchivedFilter): ListFollow
+  /** The version of the automations, as `live` of the list gives it. */
+  automationsVersion(): string
   /** The whole log of a thread, archived ones too, or null. */
   log(thread: string): Entry[] | null
   /** A queued message of the thread starts a turn later (ThreadHost). */
@@ -294,6 +287,13 @@ export type Runner = {
    * 5.2). It throws after `stop`, as `events` does.
    */
   readonly access: Access
+  /**
+   * The push subscriptions of the devices and the facts that a push told (no
+   * server spec 5.6). It throws after `stop`, as `events` does.
+   */
+  readonly push: PushRows
+  /** True while a window or a phone has the stream of the thread open. */
+  watched(thread: string): boolean
   /**
    * The automations of this runner: their due times, their runs and their
    * settings (no server spec 5.8). After `stop` it takes no more work.
@@ -327,24 +327,14 @@ export type Runner = {
    * changed. Gives back the stop.
    */
   watch(listener: (thread: string) => void): () => void
-  /**
-   * The id of the log of a thread and its entries after `after`, at most
-   * `limit` (hub copy spec 5.6). Null for a thread that the store lacks, or
-   * for an `after` past the end of the log.
-   */
-  logAfter(
-    thread: string,
-    after: number,
-    limit: number,
-  ): { id: string; entries: Entry[] } | null
   /** The waits, the notices and the chains of the child threads. */
   readonly children: Children
   /** The pull requests for the `pr` tools, or null with no GitHub client. */
   readonly pulls: PullRequestAccess | null
   /** The files that a thread shows with `chat.show` (runner spec 5.10). */
   readonly shows: ShowAccess
-  /** The automations for their tools, or null with no hub client. */
-  readonly automations: AutomationAccess | null
+  /** The automations of this runner, for their tools. */
+  readonly automations: AutomationAccess
   /** Writes the note of a run for the next one (automations spec 5.8). */
   readonly note: ToolRunner["note"]
   /** The secret cards for `chat.request_secret` (secret prompt spec 5.3). */
@@ -1173,7 +1163,7 @@ export function startRunner(options: RunnerOptions): Runner {
   )
 
   // The sweep of the attachments, at the start and then each hour (spec
-  // 5.9). A file that a thread or the hub holds stays.
+  // 5.9). A file that a thread holds stays.
   let sweeping: Promise<unknown> = Promise.resolve()
   let sweepRuns = false
   const sweepStop = new AbortController()
@@ -1285,16 +1275,6 @@ export function startRunner(options: RunnerOptions): Runner {
     return kept === undefined ? null : kept.receipt
   }
 
-  function refuseFirst(command: Command): Receipt | null {
-    if (stopped) return null
-    const tooLarge = refuseLargeMessage(command)
-    if (tooLarge !== null) return tooLarge
-    if (hosts.has(command.thread)) return null
-    const kept = keptReceipt(command)
-    if (kept !== null) return kept
-    return command.type === "thread.create" ? null : unknown(command)
-  }
-
   function live(thread: string): boolean {
     const host = hosts.get(thread)
     return host !== undefined && !host.deleting
@@ -1352,26 +1332,6 @@ export function startRunner(options: RunnerOptions): Runner {
     }
   }
 
-  // The tools of the automations write the receipt of each change in the
-  // log of the thread (automations spec 5.12).
-  const automations: AutomationAccess | null =
-    options.automations === undefined
-      ? null
-      : {
-          api: options.automations,
-          async record(thread, turn, event) {
-            const host = hosts.get(thread)
-            if (host === undefined || host.closed || host.deleting) return false
-            return host.automation(turn, event).catch((error: unknown) => {
-              console.error(
-                "The receipt of an automation was not written:",
-                error,
-              )
-              return false
-            })
-          },
-        }
-
   // chat.show (runner spec 5.10). A thread shows a file from the folder of
   // its place and from the folder of its copies. When the place names none,
   // a Codex or ACP driver starts in the home folder (runner/main.ts), and
@@ -1416,9 +1376,29 @@ export function startRunner(options: RunnerOptions): Runner {
     now: clock,
   })
 
+  // Each open list hears of a change, whoever made it: the owner, the agent of
+  // a thread, or the clock itself.
+  automationClock.onChange(() => list.automations())
+
+  // The tools of the automations write the receipt of each change in the
+  // log of the thread (automations spec 5.12).
+  const automations: AutomationAccess = {
+    api: automationClock.api,
+    async record(thread, turn, event) {
+      const host = hosts.get(thread)
+      if (host === undefined || host.closed || host.deleting) return false
+      return host.automation(turn, event).catch((error: unknown) => {
+        console.error("The receipt of an automation was not written:", error)
+        return false
+      })
+    },
+  }
+
   return {
     id,
     ready,
+    push: store.push,
+    watched: (thread) => shown.has(thread),
     recovered,
     children,
     pulls,
@@ -1439,12 +1419,12 @@ export function startRunner(options: RunnerOptions): Runner {
     acpAgents,
     drafts,
     command,
-    refuseFirst,
     slashCommands: (provider, folder) =>
       commandLists.get(commandKey(provider, folder)) ?? [],
     threads: (filter) => list.summaries(filter),
     thread: (thread) => list.summary(thread),
     followThreads: (cursor, filter) => list.follow(cursor, filter),
+    automationsVersion: () => list.automationsVersion(),
     state: (thread) => {
       const host = hosts.get(thread)
       if (host === undefined) return null
@@ -1584,23 +1564,6 @@ export function startRunner(options: RunnerOptions): Runner {
         return host.askSecret(turn, request, signal)
       },
     },
-    // The log id of a thread never changes after its create, so one read
-    // of the rows serves each later call.
-    logAfter: (() => {
-      const logIds = new Map<string, string>()
-      return (thread: string, after: number, limit: number) => {
-        if (stopped) return null
-        if (!logIds.has(thread)) {
-          for (const row of store.threads()) logIds.set(row.id, row.logId)
-        }
-        const log = logIds.get(thread)
-        if (log === undefined) return null
-        const read = store.readAfter(thread, { log, seq: after }, limit)
-        return read?.kind === "entries"
-          ? { id: log, entries: read.entries }
-          : null
-      }
-    })(),
     watch: watchThreads,
     stop() {
       stopping ??= (async () => {

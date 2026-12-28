@@ -16,7 +16,7 @@ import {
   COMMANDS_ON_CHANGE,
   deviceListSchema,
 } from "@jrnxf/tiller/chat/protocol"
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -33,7 +33,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { runPair } from "../access/cli"
+import { runDevice, runPair, runPhone } from "../access/cli"
 import { keepAwakeOnPower } from "../awake/fake"
 import { startRunner, type Runner, type RunnerOptions } from "../core/core"
 import {
@@ -168,6 +168,37 @@ test("an app of version 1 shows a blank thread on a runner of version 2", async 
   })
   const info = await h.get("/v1/info")
   expect(await info.json()).toMatchObject({ versions: { min: 2, max: 2 } })
+})
+
+// The Mac app keeps the id of the runner that it added. "I typed a message for
+// the old machine, and the new one at that address ran it."
+test("a command for another runner starts no thread here", async () => {
+  const h = harness()
+  const thread = crypto.randomUUID()
+  const send = (runner: string) =>
+    h.get(`/v1/threads/${thread}/commands`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "Runner-Id": runner },
+      body: JSON.stringify(create(thread, "a")),
+    })
+  const answer = await send("another-runner")
+  expect(answer.status).toBe(410)
+  expect(await answer.json()).toMatchObject({ code: "machine_replaced" })
+  expect(h.drivers).toEqual([])
+  // Nor does it trust a folder that was for the old machine.
+  const place = mkdtempSync(join(markableTempdir(), "runner-server-place-"))
+  cleanups.push(() => rmSync(place, { recursive: true, force: true }))
+  const trust = await h.get("/v1/repositories", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "Runner-Id": "another-runner",
+    },
+    body: JSON.stringify({ folder: place, trust: true }),
+  })
+  expect(trust.status).toBe(410)
+  expect(h.core.repositories.list()).toEqual([])
+  expect((await send(h.core.id)).status).toBe(200)
 })
 
 test("an invalid question answer gives the owner a correction instead of validation JSON", async () => {
@@ -675,6 +706,20 @@ describe("the server on the Unix socket", () => {
     expect((await h.get(`/v1/threads/${body}/events`)).status).toBe(404)
   })
 
+  // Bug: Claude Code takes the hooks, the permissions and `.mcp.json` of a
+  // worktree from its main checkout, and the trust check reads the folder only.
+  test("an app makes the agent load the config of a folder that I never trusted", async () => {
+    const h = harness()
+    const thread = crypto.randomUUID()
+    const answer = await h.post(`/v1/threads/${thread}/commands`, {
+      ...create(thread, "a"),
+      place: { worktree: { main: "/etc", base: "abc" } },
+    })
+    expect(answer.status).toBe(403)
+    expect(await answer.json()).toMatchObject({ code: "place_refused" })
+    expect(h.core.threads()).toEqual([])
+  })
+
   // Bug: only the tool server and the runner may mark a message as from an
   // agent. An app that sends `from` puts words in another thread's mouth.
   test("an app can forge a sender by passing `from` through the socket", async () => {
@@ -690,7 +735,7 @@ describe("the server on the Unix socket", () => {
     expect(made.status).toBe(403)
     expect(((await made.json()) as { code?: string }).code).toBe("from_refused")
     expect(h.core.threads()).toEqual([])
-    // Only the hub writes a device `from`: an app on the Mac cannot claim
+    // Only the door writes a device `from`: an app on the Mac cannot claim
     // the owner's phone.
     const device = { kind: "device", device: other, name: "x", client: "x" }
     expect(
@@ -701,7 +746,7 @@ describe("the server on the Unix socket", () => {
         })
       ).status,
     ).toBe(403)
-    // The line of a reminder comes from the service only.
+    // The line of a reminder comes from the clock only.
     expect(
       (
         await h.post(`/v1/threads/${forged}/commands`, {
@@ -1429,8 +1474,7 @@ describe("the terminals of a thread", () => {
   // Bug: the paths answer for a thread that does not exist, or the shell's
   // output never reaches the app. And: a sandboxed agent reaches a shell of
   // the owner through the tool server, which listens on TCP for each thread
-  // with a token. The line to the hub routes frames by type and has no
-  // terminal frame (runner/hub/line.ts), so it has no path to test.
+  // with a token.
   test("a shell answers on the socket, and on no other server", async () => {
     const folder = tempFolder()
     const home = tempFolder()
@@ -1707,4 +1751,93 @@ test("the link of the pair command pairs a phone, and the owner removes it", asy
   printed.length = 0
   expect(await pair("--origin", "http://tiller.example.com")).toBe(2)
   expect(printed.join("\n")).not.toContain("pair#")
+})
+
+// The bug: on a machine with no screen I cannot end the access of a phone that
+// I lost, or a part of an id ends the access of another one.
+test("the device command lists my phones and ends the access of the one that I name", async () => {
+  const h = harness()
+  const device = async (...args: string[]) => {
+    const printed: string[] = []
+    const print = (line: string) => printed.push(line)
+    const code = await runDevice(args, { socket: h.server.path, print })
+    return { code, text: printed.join("\n") }
+  }
+  const phone = (name: string) => {
+    const { code } = h.core.access.makePairing()
+    const made = h.core.access.redeem({ code, name, client: "browser" })
+    if (!made.ok) throw new Error(made.error)
+    return made
+  }
+  const lost = phone("Safari on iPhone")
+  const kept = phone("Pixel")
+
+  const { text } = await device("list")
+  expect(text).toMatch(
+    new RegExp(
+      `${lost.device.slice(0, 8)}  Safari on iPhone  paired \\d+s ago`,
+    ),
+  )
+  expect(text).toContain(kept.device.slice(0, 8))
+  expect(text).not.toContain(lost.credential)
+
+  expect((await device("remove", lost.device.slice(0, 3))).code).toBe(2)
+  expect((await device("remove", crypto.randomUUID())).code).toBe(1)
+  expect(h.core.access.check(lost.credential)).not.toBeNull()
+
+  // Two ids can start with the same characters: the command removes neither.
+  const twins = ["1", "2"].map((end) => {
+    const id = `aaaaaaaa-0000-4000-8000-00000000000${end}` as const
+    const next = spyOn(crypto, "randomUUID")
+    // The first id is the one of the pairing.
+    next.mockReturnValueOnce(`bbbbbbbb-0000-4000-8000-00000000000${end}`)
+    next.mockReturnValueOnce(id)
+    try {
+      const made = phone("Twin")
+      expect(made.device).toBe(id)
+      return made
+    } finally {
+      next.mockRestore()
+    }
+  })
+  expect((await device("remove", "aaaaaaaa")).code).toBe(1)
+  for (const { credential } of twins) {
+    expect(h.core.access.check(credential)).not.toBeNull()
+  }
+
+  expect((await device("remove", lost.device.slice(0, 8))).code).toBe(0)
+  expect(h.core.access.check(lost.credential)).toBeNull()
+  expect(h.core.access.check(kept.credential)).not.toBeNull()
+})
+
+// The bug: on a machine with no screen, no command turns the phone access on,
+// or the command says that all is well while the address reaches nothing.
+test("the phone command turns the access on, and says that my address is dead", async () => {
+  const h = harness()
+  const phone = async (...args: string[]) => {
+    const printed: string[] = []
+    const print = (line: string) => printed.push(line)
+    const code = await runPhone(args, { socket: h.server.path, print })
+    return { code, text: printed.join("\n") }
+  }
+  const free = Bun.serve({ port: 0, fetch: () => new Response() })
+  const port = String(free.port)
+  void free.stop(true)
+
+  expect((await phone("on")).code).toBe(1)
+  expect((await phone("on", "--origin", "http://example.com")).code).toBe(2)
+  const on = await phone(
+    "on",
+    "--origin",
+    "https://localhost:1",
+    "--port",
+    port,
+  )
+  expect(on.code).toBe(0)
+  expect(on.text).toContain("No server answers at https://localhost:1.")
+  expect((await fetch(`http://127.0.0.1:${port}/v1/info`)).status).toBe(403)
+
+  expect((await phone("off")).code).toBe(0)
+  expect((await phone("status")).text).toBe("Phone access is off.")
+  await expect(fetch(`http://127.0.0.1:${port}/v1/info`)).rejects.toThrow()
 })

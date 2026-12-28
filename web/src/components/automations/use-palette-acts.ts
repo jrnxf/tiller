@@ -4,8 +4,9 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import * as React from "react"
 
-import { useAutomationActs } from "@/api/automation-acts"
-import { automationsQuery } from "@/api/automations"
+import { useAutomationActs, WAITS } from "@/api/automation-acts"
+import { automationMachines } from "@/api/automation-machines"
+import { NO_ANSWER, readAutomations } from "@/api/automations"
 import { keys } from "@/api/keys"
 import { actOnEach, failedWords, pausable, pausedWords } from "@/api/pause-all"
 import { refresh } from "@/api/refresh"
@@ -18,11 +19,14 @@ const RUN_STARTS_MS = 2000
 /** Undo of a pause of many. It has more to read than the Undo of one. */
 const UNDO_MS = 20_000
 const FAILED_MS = 8000
+/** A machine that gives no list in this time does not hold the others. */
+const LIST_WAIT_MS = 5000
 
 export type PaletteActs = {
   run: (automation: Automation) => Promise<void>
   pauseAll: () => Promise<void>
-  created: (automation: Automation) => void
+  /** Null: it waits on this device for the machine. */
+  created: (automation: Automation | null) => void
   /** A save failed after the owner typed the next text. */
   failed: (message: string) => void
 }
@@ -35,6 +39,10 @@ export function usePaletteActs(): PaletteActs {
   const starting = React.useRef(new Set<string>())
   const pausing = React.useRef(false)
   return React.useMemo(() => {
+    // "Paused" must be true, so a pause that waits does not count.
+    const reach = async (id: string, what: "pause" | "resume") => {
+      if (!(await act(id, what))) throw new Error(WAITS)
+    }
     const showAct = (id: string) => {
       const shown: { id?: string } = {}
       return {
@@ -50,6 +58,14 @@ export function usePaletteActs(): PaletteActs {
     }
     return {
       created: (automation) => {
+        if (automation === null) {
+          toast.add({
+            title: "The machine did not answer yet",
+            description: "The new automation waits on this device.",
+            timeout: FAILED_MS,
+          })
+          return
+        }
         const { shown, actionProps } = showAct(automation.id)
         shown.id = toast.add({
           title: `Created “${automation.name}”`,
@@ -98,12 +114,25 @@ export function usePaletteActs(): PaletteActs {
         if (pausing.current) return
         pausing.current = true
         try {
-          // The list of now: another device can have changed it.
-          const list = await client.fetchQuery({
-            ...automationsQuery(),
-            staleTime: 0,
-          })
-          const active = pausable(list ?? [])
+          // The lists of now: another device can have changed them. No query
+          // reads them, because the close of the palette can cancel its read.
+          const limit = AbortSignal.timeout(LIST_WAIT_MS)
+          const lists = await Promise.allSettled(
+            automationMachines.keys().map((key) => readAutomations(key, limit)),
+          )
+          const read = lists.flatMap((list) =>
+            list.status === "fulfilled" ? [list.value] : [],
+          )
+          if (read.length === 0) throw new Error(NO_ANSWER)
+          const active = pausable(read.flat())
+          // "Pause all" must not claim more than it did.
+          if (read.length < lists.length) {
+            toast.add({
+              title: "A machine did not answer",
+              description: "Its automations are not paused.",
+              timeout: FAILED_MS,
+            })
+          }
           if (active.length === 0) {
             toast.add({
               title: "No automation is active",
@@ -112,11 +141,13 @@ export function usePaletteActs(): PaletteActs {
             })
             return
           }
-          const paused = await actOnEach(active, (id) => act(id, "pause"))
+          const paused = await actOnEach(active, (id) => reach(id, "pause"))
           const undo = async () => {
             // Only what this pause reached: one that the owner paused before
             // stays paused.
-            const back = await actOnEach(paused.done, (id) => act(id, "resume"))
+            const back = await actOnEach(paused.done, (id) =>
+              reach(id, "resume"),
+            )
             if (back.failed.length === 0) return
             toast.add({
               title: "Not each automation is active again",
@@ -140,7 +171,7 @@ export function usePaletteActs(): PaletteActs {
         } catch {
           toast.add({
             title: "Nothing was paused",
-            description: "The hub did not answer. Try again.",
+            description: NO_ANSWER,
             timeout: FAILED_MS,
           })
         } finally {

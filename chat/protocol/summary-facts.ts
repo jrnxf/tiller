@@ -1,6 +1,6 @@
 // The facts of the log that a summary carries (spec 5.17): the latest
 // event, the last result, the last card answer, the limit and the spend.
-// One fold, so the runner, the hub copy and the screens of the app give the
+// One fold, so the runner, the saved copy and the screens of the app give the
 // same values.
 import {
   emptyTurnEnds,

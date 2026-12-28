@@ -55,13 +55,6 @@ test("the scheme serves a file, the page for a route, and 404 for the rest", asy
   expect((await get("/missing.js")).status).toBe(404)
   expect((await get("/runner/threads")).status).toBe(404)
 
-  const api = await get("/api/x")
-  expect(api.status).toBe(404)
-  expect(api.headers.get("Content-Type")).toBe("application/json")
-  expect(await api.json()).toEqual({
-    error: { code: "not_found", message: "No such path." },
-  })
-
   const other = await handle(new Request("app://other/index.html"))
   expect(other.status).toBe(404)
 })

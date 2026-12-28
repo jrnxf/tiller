@@ -2,11 +2,10 @@
 // Usage: bun run scripts/record-sdk.ts [--raw <folder>] [name...]
 //        bun run scripts/record-sdk.ts --rescrub <folder>
 //
-// This is a development tool, not the service. It runs under the stored
+// This is a development tool, not a part of the runner. It runs under the stored
 // Claude login of the development machine: it removes every CLAUDE* and
 // ANTHROPIC* variable from the child env and sets no config directory, as
-// the checks C1 and C2 did. The service builds its env and its config
-// directory differently (spec 5.11).
+// the checks C1 and C2 did.
 //
 // Each stream is scrubbed (scripts/scrub.ts) and written to
 // tests/fixtures/sdk/<name>.jsonl, one SDK message per line. The script
@@ -810,7 +809,18 @@ async function recordThreadList(): Promise<void> {
       discard: refused,
       record: refused,
     },
-    automations: null,
+    automations: {
+      api: {
+        list: refused,
+        read: refused,
+        settings: refused,
+        create: refused,
+        change: refused,
+        act: refused,
+        remove: refused,
+      },
+      record: refused,
+    },
     note: async () => false,
     secrets: { ask: refused },
     quiet: async () => false,

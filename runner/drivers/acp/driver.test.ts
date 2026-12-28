@@ -575,6 +575,7 @@ test("a token prefix in one ACP update and the whole token in a changed update r
           thread: "http://127.0.0.1:9/mcp/thread",
           pr: "http://127.0.0.1:9/mcp/pr",
           chat: "http://127.0.0.1:9/mcp/chat",
+          automations: "http://127.0.0.1:9/mcp/automations",
         },
         token,
         redact: registry.redact,
@@ -878,6 +879,7 @@ test.each([
           thread: "http://127.0.0.1:9/mcp/thread",
           pr: "http://127.0.0.1:9/mcp/pr",
           chat: "http://127.0.0.1:9/mcp/chat",
+          automations: "http://127.0.0.1:9/mcp/automations",
         },
         token,
         redact: registry.redact,
@@ -908,8 +910,8 @@ const LIST_BYTES_MAX = 128 * 1024
 const points = (text: string) => [...text].length
 
 // Bug: an OpenCode with a 5 MB model name in a repository `opencode.json`
-// gave a list that went whole into the store and into the state, and the
-// state frame closed the hub line with 1009 again and again.
+// gave a list that went whole into the store and into each
+// state frame.
 test("an ACP agent with a 5 MB model name gives a clean list", async () => {
   const record = recordingSink()
   const told: unknown[] = []

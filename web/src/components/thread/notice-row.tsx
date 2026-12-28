@@ -1,5 +1,5 @@
 // The row of a message that the owner did not write (tools for threads spec
-// 5.8): in a turn, and while it waits at the hub.
+// 5.8): in a turn, and while it waits on this device.
 import {
   type NoticeFrom,
   type ThreadNotice,

@@ -10,17 +10,21 @@ import {
 import * as React from "react"
 
 import { useAutomationActs } from "@/api/automation-acts"
+import {
+  automationMachines,
+  useAutomationMachines,
+} from "@/api/automation-machines"
 import { newOwnRun, ownRuns } from "@/api/automation-view"
 import {
   automationQuery,
-  automationRunnersQuery,
   automationRunsQuery,
   automationSettingsQuery,
+  inStepAt,
   type AutomationAct,
 } from "@/api/automations"
 import { ApiRequestError } from "@/api/client"
 import { keys } from "@/api/keys"
-import { protocolInfoQuery } from "@/api/protocol-source"
+import { HOME } from "@/api/other-machines"
 import { refresh } from "@/api/refresh"
 import { useThreadListValue } from "@/app/thread-list"
 
@@ -46,8 +50,14 @@ export type DetailHistoryState = {
 
 export type AutomationDetail = {
   automation: Automation
-  /** The hub did not answer the last read, so the acts do not work. */
+  /** Its machine did not answer the last read. */
   away: boolean
+  /** The key of its machine, for the changes that wait there. */
+  machine: string
+  /** A change waits on this device while the machine is away. */
+  keeps: boolean
+  /** When the view was last in step with the machine. */
+  inStepAt: number
   runner: string
   threadTitle: string | null
   settings: AutomationSettings | null | undefined
@@ -67,14 +77,13 @@ export type AutomationDetail = {
 
 export type AutomationDetailState =
   | { state: "loading" }
-  | { state: "no_hub" }
   | { state: "missing" }
   | { state: "error" }
   | { state: "ready"; detail: AutomationDetail }
 
 /** The automation in a list that the page holds, to show it at once. */
 function heldAutomation(client: QueryClient, id: string) {
-  for (const [, list] of client.getQueriesData<Automation[] | null>({
+  for (const [, list] of client.getQueriesData<Automation[]>({
     queryKey: keys.automationLists,
   })) {
     const found = list?.find((one) => one.id === id)
@@ -86,7 +95,7 @@ function heldAutomation(client: QueryClient, id: string) {
 export function useAutomationDetail(id: string): AutomationDetailState {
   const client = useQueryClient()
   // What a list of the page holds shows until the first answer, also when the
-  // hub does not give one.
+  // machine does not give one.
   const [held] = React.useState(() => heldAutomation(client, id))
   const query = useQuery(automationQuery(id))
   const { dataUpdatedAt, errorUpdatedAt } = query
@@ -98,20 +107,19 @@ export function useAutomationDetail(id: string): AutomationDetailState {
     setLastError(query.error)
   }
   const failed = errorUpdatedAt > dataUpdatedAt
-  const runnerName = useRunnerName(automation?.runner)
+  const { key, name, keeps, lost } = useHome(automation)
   const { data: settings, isError: noSettings } = useQuery({
-    ...automationSettingsQuery,
-    // A reminder has no limits, and a shell with no hub has none to read.
-    enabled: automation !== null && automation?.kind !== "reminder",
+    ...automationSettingsQuery(key ?? ""),
+    // A reminder has no limits.
+    enabled: key !== null && automation?.kind !== "reminder",
   })
   const thread = automation?.thread ?? null
   const threadTitle = useThreadListValue(({ all }) => {
     const row = all.find(({ summary }) => summary.id === thread)
     return row === undefined ? null : titleOf(row.summary)
   })
-  const acts = useDetailActs(id, automation !== null)
+  const acts = useDetailActs(id)
 
-  if (automation === null) return { state: "no_hub" }
   if (
     failed &&
     lastError instanceof ApiRequestError &&
@@ -122,13 +130,15 @@ export function useAutomationDetail(id: string): AutomationDetailState {
   if (automation === undefined) {
     return { state: failed ? "error" : "loading" }
   }
-  if (runnerName === null) return { state: "loading" }
   return {
     state: "ready",
     detail: {
       automation,
-      away: failed,
-      runner: runnerName,
+      away: failed || (keeps && lost),
+      keeps,
+      inStepAt: key === null ? dataUpdatedAt : inStepAt(key, dataUpdatedAt),
+      runner: name,
+      machine: key ?? HOME,
       threadTitle,
       settings: settings ?? (noSettings ? null : undefined),
       ...acts,
@@ -136,22 +146,23 @@ export function useAutomationDetail(id: string): AutomationDetailState {
   }
 }
 
-/**
- * "This Mac", the name of another one, or "another Mac", inside a sentence.
- * Null until it is known.
- */
-function useRunnerName(runner: string | null | undefined): string | null {
-  const own = useQuery(protocolInfoQuery)
-  const named = runner !== undefined && runner !== null
-  const others = useQuery({
-    ...automationRunnersQuery,
-    enabled: named && !own.isPending && own.data?.id !== runner,
-  })
-  if (!named) return "another Mac"
-  if (own.isPending) return null
-  if (own.data?.id === runner) return "This Mac"
-  if (others.data === undefined && !others.isError) return null
-  return others.data?.find((one) => one.id === runner)?.name ?? "another Mac"
+/** The machine that keeps an automation: its key, and its name. */
+function useHome(automation: Automation | undefined): {
+  key: string | null
+  name: string
+  keeps: boolean
+  lost: boolean
+} {
+  const machines = useAutomationMachines()
+  const key =
+    automation === undefined ? null : automationMachines.homeOf(automation.id)
+  const home = machines.find((one) => one.key === key)
+  return {
+    key,
+    name: home?.name ?? "another machine",
+    keeps: home?.keeps === true,
+    lost: home?.lost === true,
+  }
 }
 
 type Start = {
@@ -164,7 +175,6 @@ type Start = {
 /** The history and the acts. A press of "Run now" ties the two. */
 function useDetailActs(
   id: string,
-  hub: boolean,
 ): Pick<
   AutomationDetail,
   "history" | "busy" | "starting" | "late" | "arrived" | "problem" | "act"
@@ -179,7 +189,6 @@ function useDetailActs(
   const options = automationRunsQuery(id)
   const query = useInfiniteQuery({
     ...options,
-    enabled: hub,
     refetchInterval:
       start === null || start.late ? options.refetchInterval : STARTING_POLL_MS,
   })
@@ -219,8 +228,8 @@ function useDetailActs(
       setStart({ before: ownRuns(newest), late: false })
     }
     try {
-      await write(id, what)
-      return true
+      // False: it waits, and the view says so.
+      return await write(id, what)
     } catch (error) {
       if (what === "run") setStart(null)
       setProblem(error instanceof Error ? error.message : String(error))
@@ -238,7 +247,7 @@ function useDetailActs(
       error:
         runs === null
           ? query.errorUpdateCount > 0
-            ? "The hub did not give the history. This page tries again."
+            ? "The machine did not give the history. This page tries again."
             : null
           : isFetchNextPageError
             ? "The older ones did not load. Try again."

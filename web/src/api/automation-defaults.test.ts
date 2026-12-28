@@ -2,12 +2,12 @@
 // spec 5.13).
 import { expect, test } from "bun:test"
 
-import { newAutomationDefaults } from "./automation-defaults"
+import { newAutomationDefaults, type RunnerFact } from "./automation-defaults"
 
-import type { HubRunner, ThreadSummary } from "@jrnxf/tiller/chat/protocol"
+import type { ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 
 const mac = (id: string, open: boolean) =>
-  ({ id, name: id, open, removed: false, heardAt: 1 }) as HubRunner
+  ({ id, name: id, open, removed: false, heardAt: 1 }) satisfies RunnerFact
 
 const thread = (runner: string, lastAt: number) =>
   ({
@@ -18,9 +18,10 @@ const thread = (runner: string, lastAt: number) =>
     place: { folder: `/home/user/${runner}`, repository: "acme/web" },
   }) as ThreadSummary
 
-const pick = (runners: HubRunner[]) =>
+const pick = (runners: RunnerFact[]) =>
   newAutomationDefaults({
     own: null,
+    ownName: "",
     runners,
     providers: null,
     threads: [thread("laptop", 2), thread("studio", 1)],

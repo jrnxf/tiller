@@ -17,8 +17,8 @@ import {
 } from "./schema"
 import { PLACE_FILES_CAP } from "./session"
 
-// A reader keeps the fields it does not know (rule 7), so an older hub that
-// stores a parsed command keeps a newer optional field. Each schema of a
+// A reader keeps the fields it does not know (rule 7), so a store that
+// keeps a parsed command keeps a newer optional field. Each schema of a
 // command, and each object in one, is loose. The draft and its attachments
 // come from `./schema`, which proves them against their types, and so does
 // the place, which `thread.start` shares.
@@ -58,9 +58,9 @@ export const threadCreateSchema = z.looseObject({
   parent: z.uuid().optional(),
   /**
    * Who sent the first message, when it is not the owner. Only the tool
-   * server and the watch set it (tools for threads spec 5.8). The hub sets
-   * the `device` kind on a message of the owner (hub copy spec 6.1.4), and
-   * the `automation` kind on its own (automations spec 5.4).
+   * server and the watch set it (tools for threads spec 5.8). The door
+   * sets the `device` kind on a message of the owner, and the clock the
+   * `automation` kind (automations spec 5.4).
    */
   from: messageFromSchema.optional(),
   /**
@@ -86,9 +86,9 @@ export const messageSendSchema = z.looseObject({
   how: sendHowSchema,
   /**
    * Who sent the message, when it is not the owner. Only the tool server
-   * and the watch set it (tools for threads spec 5.8). The hub sets the
-   * `device` kind on a message of the owner (hub copy spec 6.1.4), and the
-   * `automation` kind on its own (automations spec 5.4).
+   * and the watch set it (tools for threads spec 5.8). The door sets the
+   * `device` kind on a message of the owner, and the clock the `automation`
+   * kind (automations spec 5.4).
    */
   from: messageFromSchema.optional(),
   /**
@@ -167,7 +167,7 @@ export const SECRET_SEALED_MAX = 48_000
 /**
  * The answer of the owner to a secret card (secret prompt spec 5.3 and 5.4).
  * The values are sealed in the app to the key of the request, so the
- * command rows of the runner and of the hub hold no value in the clear.
+ * command rows of the runner hold no value in the clear.
  */
 export const secretAnswerSchema = z.looseObject({
   ...base,
@@ -222,14 +222,15 @@ export const threadDeleteSchema = z.looseObject({
 export const REMINDER_TEXT_MAX = 200
 
 /**
- * The line of a reminder (automations spec 5.6). Only the hub sends it. The
- * runner writes one `reminder` entry with no turn, and starts nothing.
+ * The line of a reminder (automations spec 5.6). The clock of the runner
+ * sends it, never an app. The runner writes one `reminder` entry with no
+ * turn, and starts nothing.
  */
 export const reminderPostSchema = z.looseObject({
   ...base,
   type: z.literal("reminder.post"),
   text: z.string().min(1).max(REMINDER_TEXT_MAX),
-  /** The due time, in ms on the clock of the hub. */
+  /** The due time, in ms on the clock of the sender. */
   dueAt: z.number().int().nonnegative(),
   /** The automation that fired, and its name then. */
   automation: z.looseObject({ id: z.uuid(), name: z.string() }),
@@ -326,8 +327,8 @@ export const gitPushSchema = z.looseObject({
 
 /**
  * Opens a pull request for the current branch, through the path of the
- * agent's `pr_open` tool. It is not in `prCommandSchema`: it names no pull
- * request, and the watch does not run it.
+ * agent's `pr_open` tool. It names no pull request, and the watch does
+ * not run it.
  */
 export const prCreateSchema = z.looseObject({
   ...base,
@@ -338,14 +339,6 @@ export const prCreateSchema = z.looseObject({
   draft: z.boolean(),
   head: commitShaSchema,
 })
-
-export const prCommandSchema = z.discriminatedUnion("type", [
-  prMergeSchema,
-  prReadySchema,
-  prFixSchema,
-])
-
-export type PrCommand = z.infer<typeof prCommandSchema>
 
 export const commandSchema = z.discriminatedUnion("type", [
   threadCreateSchema,
@@ -403,7 +396,6 @@ export function commandErrorMessage(body: unknown, error: z.ZodError): string {
 }
 
 export type Command = z.infer<typeof commandSchema>
-export type CommandType = Command["type"]
 
 /** Why the runner refused a command. */
 export const refusalSchema = z.looseObject({
@@ -415,8 +407,8 @@ export const refusalSchema = z.looseObject({
 export type Refusal = z.infer<typeof refusalSchema>
 
 /**
- * The codes of the refusals of a thread, and of the errors of the hub that
- * name a thread or a file. This file decides the first five.
+ * The codes of the refusals of a thread, and of the errors that name a
+ * thread or a file. This file decides the first five.
  */
 export const REFUSAL = {
   /** The id of a known command came again with another body. */
@@ -449,17 +441,6 @@ export const REFUSAL = {
    * that the card lacks, or lacks a required one. The card stays open.
    */
   secretInvalid: "secret_invalid",
-  /**
-   * The owner removed the runner of the thread from the hub (hub copy spec
-   * 5.9). The hub refuses each command of the mailbox of that runner, and
-   * answers a new command with 409.
-   */
-  runnerRemoved: "runner_removed",
-  /**
-   * The hub has no bytes of the file yet: the runner has not sent them
-   * (hub copy spec 5.10). `GET /v1/attachments/:id` answers 404.
-   */
-  filePending: "file_pending",
   // Runner issue 09: the limits of a message.
   /** An attachment of the draft names no file that the runner holds. */
   attachmentUnknown: "attachment_unknown",
@@ -644,8 +625,8 @@ export type ThreadView = {
 
 /**
  * The refusal of a command that names a state the thread has left, or null
- * when the state lets the command run. So an old command from the mailbox
- * cannot hit a new state.
+ * when the state lets the command run. So an old command from the outbox of a
+ * device cannot hit a new state.
  */
 export function refuseForState(
   view: ThreadView,
@@ -715,7 +696,7 @@ export function refuseForState(
     if (secret !== "open") {
       return refuse(command, {
         code: REFUSAL.secretClosed,
-        message: "The card closed before the Mac got your answer.",
+        message: "The card closed before your answer arrived.",
       })
     }
   }
@@ -750,7 +731,7 @@ const commandTypes: ReadonlySet<string> = new Set(
 )
 
 /**
- * The refusal of a command that only the service makes, when a device or an
+ * The refusal of a command that only the runner makes, when a device or an
  * app sends it: the line of a reminder names an automation, and the owner
  * cannot take it back. Null for each other command.
  */
@@ -760,7 +741,7 @@ export function refuseServiceCommand(
   return command.type === "reminder.post"
     ? {
         code: "service_command",
-        message: "Only the service sends the line of a reminder.",
+        message: "Only the runner sends the line of a reminder.",
       }
     : null
 }

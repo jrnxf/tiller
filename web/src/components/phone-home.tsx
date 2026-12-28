@@ -19,6 +19,7 @@ import {
   type ListThread,
   type OwnerLabel,
   type PhoneCardKind,
+  type RunnerView,
   type ThreadListSnapshot,
   type WorkLine,
 } from "@jrnxf/tiller/chat/client"
@@ -39,16 +40,26 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { HOME, useOtherMachines } from "@/api/other-machines"
+import { useOwnMachine } from "@/api/own-machine"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
 import { AutomationMark } from "@/components/automation-mark"
 import { OwnerButtons, useRowCommands } from "@/components/full-list"
+import { LostCommands } from "@/components/lost-commands"
 import { screens } from "@/components/nav"
 import { SidebarSheetContext } from "@/components/page"
 import { PlaceLabel } from "@/components/place-chip"
 import { RepoMark } from "@/components/repo-mark"
+import {
+  isAway,
+  RunnerBanner,
+  useRunnerView,
+  useRunnerViews,
+} from "@/components/runner-state"
 import { useSettings } from "@/components/settings/use-settings"
 import { TaskMark } from "@/components/task-mark"
 import { RowStatus } from "@/components/thin-sidebar"
+import { WaitingThreads } from "@/components/thread/waiting-threads"
 import { Skeleton } from "@/components/ui/skeleton"
 import { QuotaMeta, useQuota } from "@/components/workspace/parts"
 import { useClock } from "@/lib/clock"
@@ -134,6 +145,7 @@ function RepoLabel({ thread }: { thread: ListThread }) {
       <RepoMark
         label={label}
         repository={place.repository}
+        machine={thread.source}
         className="size-3.5"
       />
       <span className="truncate">{label}</span>
@@ -522,10 +534,44 @@ export function PhoneHomeSkeleton() {
   )
 }
 
+/** The home list with no row: no threads, or a machine that is away. */
+function EmptyHome({ view }: { view: RunnerView }) {
+  const machine = useOwnMachine()
+  if (isAway(view, HOME)) {
+    return (
+      <div
+        data-slot="phone-home-away"
+        role="status"
+        className="flex flex-col gap-1 py-6 text-center"
+      >
+        <p className="text-sm text-foreground">
+          {machine.label} does not answer.
+        </p>
+        <p className="text-xs text-muted-foreground">
+          The threads show again when it answers.
+        </p>
+      </div>
+    )
+  }
+  // Each other state has its words in the banner above.
+  if (view.state !== "ok" && view.state !== "restarting") return null
+  return (
+    <p className="py-6 text-center text-sm text-muted-foreground">
+      No threads yet.
+    </p>
+  )
+}
+
 /** The phone home list. */
 export function PhoneHome() {
   const snapshot = useThreadListSnapshot()
   const now = useClock()
+  const runner = useRunnerView()
+  const views = useRunnerViews()
+  // With one machine, an empty list says in its place that it is away. With
+  // more, the lines above name each one.
+  const alone = useOtherMachines().length === 0
+  const settled = [...views.values()].every(({ state }) => state === "ok")
   const groups = phoneGroupsOf(snapshot.threads, snapshot.needsYou)
   const scroller = React.useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = React.useState(false)
@@ -541,6 +587,7 @@ export function PhoneHome() {
       className="relative flex h-full min-h-0 flex-col"
     >
       <HomeHeader scrolled={scrolled} />
+      {!(alone && empty && isAway(runner, HOME)) && <RunnerBanner />}
       <div
         ref={scroller}
         onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
@@ -549,12 +596,12 @@ export function PhoneHome() {
       >
         <AutomationsRow />
         <UsageLine />
+        <WaitingThreads phone />
+        <LostCommands phone />
         {!snapshot.loaded ? (
           <ListSkeleton />
         ) : empty ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            No threads yet.
-          </p>
+          (alone || settled) && <EmptyHome view={runner} />
         ) : (
           <>
             {groups.needsYou.length > 0 && (

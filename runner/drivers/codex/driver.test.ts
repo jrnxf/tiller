@@ -1463,6 +1463,7 @@ test("no event or failure line of a Codex thread holds its bearer token", async 
           thread: "http://127.0.0.1:9/mcp/thread",
           pr: "http://127.0.0.1:9/mcp/pr",
           chat: "http://127.0.0.1:9/mcp/chat",
+          automations: "http://127.0.0.1:9/mcp/automations",
         },
         token,
         redact: registry.redact,

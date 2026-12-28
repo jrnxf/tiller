@@ -1,6 +1,6 @@
 # Spec: the tiller identifiers
 
-Status: draft. The owner answered the questions of section 9 on 2026-12-23 and 2026-12-24. The issue files are in `issues/`.
+Status: draft. The owner answered the questions of section 9 on 2026-12-23 and 2026-12-24. The issue files are in `issues/`. The host steps are closed as not done: the host is gone, because tiller needs no server (decision [0024](../../decisions/0024-tiller-needs-no-server.md)).
 Date: 2026-12-22.
 
 Decision [0016](../../decisions/0016-the-app-is-named-tiller.md) names the app tiller. A separate change does the visible brand. This spec plans the rename of each identifier, the move of the running install on the owner's Mac, and the move off npm. It ships no code. The layout is in [the issue tracker note](../../agents/issue-tracker.md).

@@ -59,7 +59,7 @@ test("a field that fails its check becomes a part that was not read", async () =
         {
           said: "example/blog",
           field: "place",
-          problem: "This Mac has no such repository.",
+          problem: "No repository of the runner has this name.",
         },
         { field: "result", problem: "The place of the result was not read." },
         // Only words of the owner: the model says nothing of its own here.

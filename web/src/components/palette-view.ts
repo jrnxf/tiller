@@ -293,9 +293,9 @@ export function paletteGroups(input: {
   now: number
   /** The log search of the query. Left out, the palette has none. */
   logSearch?: PaletteLogSearch
-  /** False with no hub: nothing makes or runs an automation then. */
+  /** False with no machine: nothing makes or runs an automation then. */
   hasAutomations?: boolean
-  /** The automations of the hub, or undefined until it gives them. */
+  /** The automations of each machine that gave its list. */
   automations?: readonly Automation[] | undefined
 }): PaletteGroup[] {
   const words = wordsOf(input.query)

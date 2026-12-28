@@ -2,8 +2,8 @@
 // an MCP server of a folder runs code on the Mac on the first turn, so the
 // thread host refuses `thread.create` in a folder that the owner did not
 // trust. Each test runs the core with the fake driver, and sends commands as
-// the app does (the socket) and as the line to the hub will (`command` of
-// the core).
+// the app does (the socket) and as the runner itself does (`command` of the
+// core).
 import {
   PROTOCOL_VERSION,
   holdsHidden,
@@ -264,31 +264,32 @@ describe("the trust mark", () => {
     }
   })
 
-  test("a thread from the hub starts in a folder that the owner never trusted", async () => {
+  test("a thread that starts past the socket starts in a folder that the owner never trusted", async () => {
     const h = harness()
     const folder = tempFolder("runner-trust-place-")
     const fromApp = create(h.core, folder)
-    const fromHub = create(h.core, folder)
+    const direct = create(h.core, folder)
 
     expect(refusal(await sendOnSocket(h, fromApp))).toBe(
       REFUSAL.folderUntrusted,
     )
-    const receipt = await h.core.command(fromHub)
+    const receipt = await h.core.command(direct)
     expect(receipt).toEqual({
-      command: fromHub.id,
+      command: direct.id,
       state: "refused",
       reason: {
         code: REFUSAL.folderUntrusted,
-        message: "This folder is not trusted. Trust it on the Mac.",
+        message:
+          "This folder is not trusted. Trust it on the machine that runs the agents.",
       },
     })
     expect(h.core.threads()).toEqual([])
     expect(h.core.log(fromApp.thread)).toBeNull()
-    expect(h.core.log(fromHub.thread)).toBeNull()
+    expect(h.core.log(direct.thread)).toBeNull()
 
     // A mark through the socket lets the same command start.
     await trust(h, folder)
-    expect((await h.core.command(fromHub)).state).toBe("accepted")
+    expect((await h.core.command(direct)).state).toBe("accepted")
   })
 
   test("a command sets a trust mark", async () => {
@@ -457,7 +458,9 @@ describe("the trust mark", () => {
     )
     expect(ends.at(-1)?.event).toMatchObject({
       subtype: REFUSAL.folderUntrusted,
-      errors: ["This folder is not trusted. Trust it on the Mac."],
+      errors: [
+        "This folder is not trusted. Trust it on the machine that runs the agents.",
+      ],
     })
   })
 
@@ -587,7 +590,9 @@ describe("the trust mark", () => {
     expect(result?.event).toMatchObject({
       status: "error",
       subtype: REFUSAL.folderUntrusted,
-      errors: ["This folder is not trusted. Trust it on the Mac."],
+      errors: [
+        "This folder is not trusted. Trust it on the machine that runs the agents.",
+      ],
     })
     // The stopped turn ends after the refused one, and the row still reads
     // failed: the refused turn is the newer one.
@@ -2296,7 +2301,7 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitCommandUnapproved,
-        message: `The git settings core.editor, alias.st and core.pager of this repository run shell commands that need your approval. Approve them on the Mac, or remove each core.editor and alias.st line from ${config} and each core.pager line from ${included}.`,
+        message: `The git settings core.editor, alias.st and core.pager of this repository run shell commands that need your approval. Approve them on the machine that runs the agents, or remove each core.editor and alias.st line from ${config} and each core.pager line from ${included}.`,
       },
     })
     expect(h.core.log(inFolder.thread)).toBeNull()
@@ -2307,7 +2312,7 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitCommandUnapproved,
-        message: `The git setting core.editor of this repository runs a shell command that needs your approval. Approve it on the Mac, or remove each core.editor line from ${config}.`,
+        message: `The git setting core.editor of this repository runs a shell command that needs your approval. Approve it on the machine that runs the agents, or remove each core.editor line from ${config}.`,
       },
     })
     unsetAll([config, "core.editor"])
@@ -2372,7 +2377,7 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitCommandUnapproved,
-        message: `The git setting alias.co of this repository runs a shell command that needs your approval. Approve it on the Mac, or remove each alias.co line from ${config}.`,
+        message: `The git setting alias.co of this repository runs a shell command that needs your approval. Approve it on the machine that runs the agents, or remove each alias.co line from ${config}.`,
       },
     })
     expect(await commandsOf(h, folder)).toMatchObject([
@@ -2442,7 +2447,7 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitCommandUnapproved,
-        message: `A file that the git setting core.pager of this repository runs changed after your approval. Approve it again on the Mac, or remove each core.pager line from ${config}.`,
+        message: `A file that the git setting core.pager of this repository runs changed after your approval. Approve it again on the machine that runs the agents, or remove each core.pager line from ${config}.`,
       },
     })
     expect(await commandsOf(h, folder)).toMatchObject([
@@ -2648,7 +2653,7 @@ describe("a git folder that another thread can write", () => {
               }
             : {
                 code: REFUSAL.gitCommandUnapproved,
-                message: `The git setting ${said} of this repository runs a shell command that needs your approval. Approve it on the Mac, or remove each ${said} line from ${folder}/.git/config.`,
+                message: `The git setting ${said} of this repository runs a shell command that needs your approval. Approve it on the machine that runs the agents, or remove each ${said} line from ${folder}/.git/config.`,
               },
       })
       expect(h.core.log(inFolder.thread)).toBeNull()
@@ -3811,6 +3816,7 @@ describe("the marks of the first start", () => {
         JSON.stringify({ folder: place }),
       )
     }
+    db.exec("DROP TABLE automation_runs")
     db.exec("PRAGMA user_version = 13")
     db.close()
     return folder

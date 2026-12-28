@@ -33,10 +33,10 @@ export type FileLimits =
   | { kinds: readonly ("image" | "file")[]; maxBytes: number }
 
 /**
- * A file whose last put is older than this goes up again before a send
- * (hub copy issue 11). The hub keeps a file 24h after its last put, so a
- * draft that waits a day still sends a file that the hub holds. A younger
- * put needs no second one: the command reaches the hub well inside the 24h.
+ * A file whose last put is older than this goes up again before a send. The
+ * runner keeps an unsent file 24h after its last put, so a draft that waits a
+ * day still sends a file that the runner holds. A younger put needs no second
+ * one: the command reaches the runner well inside the 24h.
  */
 export const PUT_AGAIN_AFTER_MS = 60 * 60 * 1000
 
@@ -104,6 +104,45 @@ export function useDraftFiles({
     [],
   )
 
+  /** Starts the upload of a file. */
+  function put(file: File, kind: DraftFile["kind"]): DraftFile {
+    const entry: DraftFile = {
+      key: crypto.randomUUID(),
+      name: file.name,
+      kind,
+      bytes: file.size,
+      preview: kind === "image" ? URL.createObjectURL(file) : null,
+      ref: null,
+      abort: new AbortController(),
+      file,
+    }
+    client.upload(file, file.name, entry.abort.signal).then(
+      (ref) =>
+        setFiles((all) =>
+          all.map((f) => (f.key === entry.key ? { ...f, ref } : f)),
+        ),
+      (failure: unknown) => {
+        // A removed file aborts its upload: that is no failure to show.
+        const removed = entry.abort.signal.aborted
+        freeFile(entry)
+        setFiles((all) => all.filter((f) => f.key !== entry.key))
+        if (!removed) onError(`${file.name}: ${reasonOf(failure)}`)
+      },
+    )
+    return entry
+  }
+
+  // The owner picked another machine. It has none of the files yet, and the
+  // reference of one machine means nothing at another one.
+  const target = React.useRef(client)
+  React.useEffect(() => {
+    if (target.current === client) return
+    target.current = client
+    for (const f of filesNow.current) freeFile(f)
+    putAt.current.clear()
+    setFiles(filesNow.current.map((f) => put(f.file, f.kind)))
+  })
+
   function add(picked: File[]) {
     if (picked.length === 0) return
     if (limits === false) {
@@ -123,30 +162,8 @@ export function useDraftFiles({
         )
         continue
       }
-      const entry: DraftFile = {
-        key: crypto.randomUUID(),
-        name: file.name,
-        kind,
-        bytes: file.size,
-        preview: kind === "image" ? URL.createObjectURL(file) : null,
-        ref: null,
-        abort: new AbortController(),
-        file,
-      }
+      const entry = put(file, kind)
       setFiles((all) => [...all, entry])
-      client.upload(file, file.name, entry.abort.signal).then(
-        (ref) =>
-          setFiles((all) =>
-            all.map((f) => (f.key === entry.key ? { ...f, ref } : f)),
-          ),
-        (failure: unknown) => {
-          // A removed file aborts its upload: that is no failure to show.
-          const removed = entry.abort.signal.aborted
-          freeFile(entry)
-          setFiles((all) => all.filter((f) => f.key !== entry.key))
-          if (!removed) onError(`${file.name}: ${reasonOf(failure)}`)
-        },
-      )
     }
   }
 

@@ -17,7 +17,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router"
 import { BellIcon, BotIcon, PlayIcon } from "lucide-react"
 import * as React from "react"
 
-import { automationHubQuery, automationsQuery } from "@/api/automations"
+import { useAutomations } from "@/api/automations"
 import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
 import {
   READING,
@@ -175,7 +175,12 @@ function ItemBody({ item }: { item: PaletteItem }) {
       hint = keyLabel(keyRow(item.goTo.key).chord)
     }
   } else if (item.kind === "thread" || item.kind === "hit") {
-    lead = <PlaceMark place={item.thread.summary.place} />
+    lead = (
+      <PlaceMark
+        place={item.thread.summary.place}
+        machine={item.thread.source}
+      />
+    )
   } else if (item.kind === "command") {
     lead = <item.icon aria-hidden />
   } else if (item.kind === "run") {
@@ -209,17 +214,14 @@ function PaletteBody({
   /** Closes the palette, then does the item. */
   onPick: (item: PaletteItem) => void
   /** The sentence made an automation. `done`: the palette can close. */
-  onCreated: (automation: Automation, done: boolean) => void
+  onCreated: (automation: Automation | null, done: boolean) => void
   onFailed: (message: string) => void
   /** Closes the palette, then opens the form with what was read. */
   openForm: (start: AutomationFormStart) => void
 }) {
   const snapshot = useThreadListSnapshot()
-  const automationHub = useQuery(automationHubQuery).data === true
-  const automations = useQuery({
-    ...automationsQuery(),
-    enabled: automationHub,
-  }).data
+  const { parts, automations } = useAutomations()
+  const hasMachine = parts.length > 0
   const [query, setQuery] = React.useState("")
   const sentence = React.useRef<PaletteSentenceHandle>(null)
   // A key that came before the row was there. The row takes it on its mount.
@@ -252,8 +254,8 @@ function PaletteBody({
         actions: handled,
         now,
         logSearch,
-        hasAutomations: automationHub,
-        automations: automations ?? undefined,
+        hasAutomations: hasMachine,
+        automations,
       }),
     [
       query,
@@ -262,7 +264,7 @@ function PaletteBody({
       handled,
       now,
       logSearch,
-      automationHub,
+      hasMachine,
       automations,
     ],
   )

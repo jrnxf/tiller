@@ -8,13 +8,9 @@ import {
   entrySchema,
   fileAnswerSchema,
   followEntries,
-  gapFrameSchema,
   historyPageSchema,
-  hubFrameSchema,
   lastSeq,
-  prCommandSchema,
   receiptSchema,
-  runnerFrameSchema,
   runnerSettingsPatchSchema,
   runnerSettingsSchema,
   searchAnswerSchema,
@@ -33,14 +29,10 @@ const schemas: Record<string, z.ZodType> = {
   entries: entrySchema,
   commands: commandSchema,
   receipts: receiptSchema,
-  "frames-runner": runnerFrameSchema,
-  "frames-hub": hubFrameSchema,
   summaries: threadSummarySchema,
-  "commands-pr": prCommandSchema,
   info: sourceInfoSchema,
   settings: runnerSettingsSchema,
   "settings-patch": runnerSettingsPatchSchema,
-  gap: gapFrameSchema,
   history: historyPageSchema,
   search: searchAnswerSchema,
   "file-list": fileAnswerSchema,
@@ -79,8 +71,8 @@ describe("a message that the schema must refuse passes", () => {
     })
   }
 
-  // Bug: a reader drops or changes a field of a message that it passes, so
-  // a hub that stores the parsed message loses a newer field (rule 7).
+  // Bug: a schema drops or changes a field of a message that it passes, so a
+  // reader that stores the parsed message loses a newer field (rule 7).
   test("parsing a valid fixture preserves every field, including newer ones", () => {
     for (const file of files.filter((name) => name.endsWith(".valid.jsonl"))) {
       const schema = schemas[file.split(".")[0] ?? ""]
@@ -101,23 +93,18 @@ describe("a message that the schema must refuse passes", () => {
 })
 
 // Bug: a reader stops, or throws, at an event type from a newer runner, so
-// the thread of an older app freezes at that entry. The hub takes the batch
-// through the copy rules (spec section 9, item 5): it keeps each entry,
-// unknown ones too, and its copy moves on to the last one.
+// the thread of an older app freezes at that entry. The saved copy of
+// a device keeps each entry, unknown ones too, and moves on to the last one.
 test("a reader stops at an event type that it does not know", () => {
   const entries = lines("entries.unknown-event.valid.jsonl").map((line) =>
     entrySchema.parse(line),
   )
-  const move = followEntries(
-    null,
-    {
-      type: "entries",
-      thread: "5b0c3e9a-1f2d-4c6b-8a7e-9d0f1e2a3b4c",
-      log: "log-1",
-      entries,
-    },
-    { runner: "mac-1", owner: "mac-1" },
-  )
+  const move = followEntries(null, {
+    type: "entries",
+    thread: "5b0c3e9a-1f2d-4c6b-8a7e-9d0f1e2a3b4c",
+    log: "log-1",
+    entries,
+  })
   if (move.kind !== "followed") throw new Error(`refused: ${move.reason}`)
   expect(move.added).toEqual(entries)
   expect(lastSeq(move.copy)).toBe(5)

@@ -11,70 +11,82 @@ import {
   repositoryItems,
   repositoryLabel,
   trustedFolders,
+  type AppSettings,
   type RepositoryItem,
 } from "@jrnxf/tiller/chat/client"
 import { defaultModeOf, rankedModesOf } from "@jrnxf/tiller/chat/protocol"
 
 import type {
-  HubRunner,
   ProviderInfo,
   Repository,
   ThreadPlace,
   ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 
-/** A Mac or a host that can run an automation. */
+import type { RunnerFact } from "./automation-defaults"
+
+/** A machine that can run an automation. */
 export type RunnerOption = {
   id: string
   name: string
   own: boolean
-  state: "online" | "offline" | "unpaired" | "removed"
+  /**
+   * `silent`: it is connected, but its settings did not come yet. `removed`:
+   * the app is not connected to it.
+   */
+  state: "online" | "silent" | "offline" | "removed"
+  /** A save works: the machine answers, or the save waits for it. */
+  takes: boolean
 }
-
-/** An SSH machine of the shell (`remoteMachinesQuery`). */
-type Machine = { id: string; host: string; runnerId: string | null }
 
 export function runnerOptions({
   runners,
-  machines,
   own,
   current,
   nameOf,
+  isSilent = () => false,
+  keeps = () => false,
 }: {
-  runners: readonly HubRunner[]
-  machines: readonly Machine[]
-  /** The runner of this Mac, or null in a browser. */
+  runners: readonly RunnerFact[]
+  /** The runner of the page, or null while it is not known. */
   own: string | null
   /** The runner of the automation. It always shows. */
   current: string | null
   nameOf: (id: string) => string
+  /** The settings of a runner did not come yet. */
+  isSilent?: (id: string) => boolean
+  /** A change for a runner waits on this device while it is offline. */
+  keeps?: (id: string) => boolean
 }): RunnerOption[] {
   const live = runners.filter(({ removed }) => !removed)
   const options = live
-    .map((runner): RunnerOption => ({
-      id: runner.id,
-      name: runner.id === own ? "This Mac" : runner.name,
-      own: runner.id === own,
-      state: runner.open ? "online" : "offline",
-    }))
+    .map((runner): RunnerOption => {
+      const state = !runner.open
+        ? "offline"
+        : isSilent(runner.id)
+          ? "silent"
+          : "online"
+      return {
+        id: runner.id,
+        name: nameOf(runner.id),
+        own: runner.id === own,
+        state,
+        takes: state === "online" || (state === "offline" && keeps(runner.id)),
+      }
+    })
     .toSorted(
       (a, b) =>
         Number(b.own) - Number(a.own) ||
         Number(b.state === "online") - Number(a.state === "online"),
     )
   const listed = new Set(options.map(({ id }) => id))
-  for (const { id, host, runnerId } of machines) {
-    const key = runnerId ?? id
-    if (listed.has(key)) continue
-    listed.add(key)
-    options.push({ id: key, name: host, own: false, state: "unpaired" })
-  }
   if (current !== null && !listed.has(current)) {
     options.push({
       id: current,
       name: nameOf(current),
       own: current === own,
       state: "removed",
+      takes: false,
     })
   }
   return options
@@ -142,6 +154,34 @@ export function providerOptions(
 }
 
 /**
+ * What a machine that does not answer can run: the models of its threads, and
+ * the last pick of the owner on this device. The first message waits, and it
+ * must start with that pick. The machine refuses an effort that it does not
+ * have, and the thread that waits then shows why.
+ */
+export function guessedProviders(
+  threads: readonly ThreadSummary[],
+  { lastModels, lastEfforts }: AppSettings,
+): ProviderInfo[] {
+  return providerOptions(threads, null).map((provider) => {
+    const model = lastModels[provider.id]
+    if (model === undefined) return provider
+    const effort = lastEfforts[provider.id]
+    const picked = {
+      value: model,
+      label: modelLabelOf(model),
+      efforts: effort ? [effort] : [],
+    }
+    return {
+      ...provider,
+      models: provider.models.some(({ value }) => value === model)
+        ? provider.models.map((one) => (one.value === model ? picked : one))
+        : [...provider.models, picked],
+    }
+  })
+}
+
+/**
  * The folder of another runner that holds the same repository, or null. A
  * folder path of one Mac means nothing on the next one.
  */
@@ -157,7 +197,7 @@ export function samePlaceOn(
 }
 
 /**
- * Why a move to another Mac left the place behind. `folder`: a folder with no
+ * Why a move to another machine left the place behind. `folder`: a folder with no
  * repository belongs to one Mac. `untrusted`: the Mac has the repository, and
  * the runner refuses a run in it. `unknown`: tiller knows none there.
  */

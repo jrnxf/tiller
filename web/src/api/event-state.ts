@@ -9,7 +9,7 @@ const MINUTE = 60_000
 
 /** The name of a Mac inside a sentence. The page has it for a start too. */
 const inside = (runner: string) =>
-  runner.replace(/^Another Mac$/, "another Mac")
+  runner.replace(/^Another machine$/, "another machine")
 
 /** "40s", then the largest unit: "4m", "3h". */
 const readAge = (ms: number): string =>
@@ -23,19 +23,16 @@ const READS_ON: ReadonlySet<string> = new Set([
 
 /**
  * What is wrong with the GitHub events, or null for nothing. A code span is
- * in backticks. `now` is the time of the hub.
+ * in backticks.
  */
 export function troubleWords(
   fields: ShownFields,
   runner: string,
-  now: number,
 ): string | null {
-  const { eventTrouble: trouble, eventReadAt: readAt } = fields
+  const { eventTrouble: trouble } = fields
   if (trouble === undefined || trouble === null || !isEvent(fields)) return null
   const mac = inside(runner)
   switch (trouble) {
-    case "runner_too_old":
-      return `Update tiller on ${mac} to use GitHub events.`
     case "github_signed_out":
       return `Sign in to GitHub with \`gh auth login\` on ${mac}.`
     case "github_missing":
@@ -47,12 +44,6 @@ export function troubleWords(
           ? trigger.filter.repository
           : "the repository of the event"
       return `The GitHub sign-in of ${mac} cannot read ${repository}.`
-    }
-    case "runner_offline": {
-      const offline = `${atStart(mac)} is offline.`
-      return readAt === undefined || readAt === null
-        ? offline
-        : `${offline} GitHub was read ${readAge(now - readAt)} ago.`
     }
     case "github_limited":
       return "GitHub is read every 5m: the limit of the sign-in is near."
@@ -73,11 +64,11 @@ export function readWords(
   now: number,
 ): string | null {
   if (!isEvent(fields) || typeof fields.deletedAt === "number") return null
-  const trouble = troubleWords(fields, runner, now)
+  const trouble = troubleWords(fields, runner)
   if (trouble !== null) return trouble
   if (fields.state !== "active") return "GitHub is not read while it is paused."
   const { eventReadAt: readAt } = fields
-  // An older service does not say.
+  // An older runner does not say.
   if (readAt === undefined) return null
   return readAt === null
     ? `${atStart(inside(runner))} did not read GitHub yet.`

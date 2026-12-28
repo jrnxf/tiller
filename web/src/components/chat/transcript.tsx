@@ -418,12 +418,12 @@ export function Transcript<I extends ChatItem>({
   failure?: TurnFailure | null
   /** True while the model works on its next turn. */
   thinking: boolean
-  /** When the model began to work on its next turn, on the service clock. */
+  /** When the model began to work on its next turn, on the runner clock. */
   thinkingSince: number | null
   /** The session is live: running, or waiting for an answer. */
   active: boolean
   /**
-   * The ticking clock of the page, on the service clock, when the page shows a
+   * The ticking clock of the page, on the runner clock, when the page shows a
    * clock of its own. The live reply then reads it, so its time and the
    * clock of the page change in the same draw. Unset: the reply ticks alone.
    */

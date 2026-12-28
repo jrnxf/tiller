@@ -3,7 +3,7 @@
 // and the palette share it.
 //
 // The words and the times come from `describeTrigger`, as in each answer of
-// the service. The refusals come from the checks of the save. So the preview
+// the runner. The refusals come from the checks of the save. So the preview
 // and the made automation cannot differ.
 import { repositoryLabel } from "@jrnxf/tiller/chat/client"
 import {

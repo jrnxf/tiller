@@ -18,12 +18,24 @@ import { KindTile } from "./kind-tile"
 import { LABEL, LIST, ROW } from "./page-layout"
 import { triggerIcon } from "./trigger-icon"
 import {
+  useHeldAutomations,
+  useWaitingChanges,
+  WaitingAutomations,
+  WaitingChanges,
+} from "./waiting-changes"
+import {
   activeCount,
   automationRows,
   runLabel,
   runOff,
   type AutomationRow,
 } from "@/api/automation-rows"
+import {
+  awayWords,
+  isSilent,
+  type JoinedAutomations,
+  type MachineAutomations,
+} from "@/api/automations"
 import { useThreadTitles } from "@/app/thread-list"
 import { RepoMark } from "@/components/repo-mark"
 import { Badge } from "@/components/ui/badge"
@@ -42,7 +54,7 @@ import type { Automation } from "@jrnxf/tiller/chat/protocol"
 
 import type { PageActs } from "./use-page-acts"
 
-/** "5 of 20 active". With no limits read, "5 active". */
+/** "5 of 20 active". With no limit that fits the list, "5 active". */
 export const countWords = (
   automations: readonly Automation[],
   limit: number | null,
@@ -53,24 +65,36 @@ export const countWords = (
 
 export function AutomationList({
   heading,
-  automations,
+  joined: { parts, automations },
   limit,
   fresh,
   acts,
-  away,
 }: {
   /** It takes the focus after a delete. */
   heading: React.Ref<HTMLHeadingElement>
-  automations: readonly Automation[]
-  /** The most active automations, or null while it is not known. */
+  joined: JoinedAutomations
+  /** The most active automations, or null for none that fits the list. */
   limit: number | null
   /** The automations that the owner made on this visit. */
   fresh: ReadonlySet<string>
   acts: PageActs
-  /** The hub does not answer, so no act works. */
-  away: boolean
 }) {
   const now = useMinute()
+  const homes = React.useMemo(
+    () =>
+      new Map(
+        parts.flatMap((part) =>
+          (part.automations ?? []).map(({ id }) => [id, part] as const),
+        ),
+      ),
+    [parts],
+  )
+  const away = parts.filter(isSilent)
+  const keepers = parts.filter(({ machine }) => machine.keeps)
+  const held = useHeldAutomations()
+  const newWaits = useWaitingChanges().some(
+    ({ change }) => change.automation === null,
+  )
   const rows = React.useMemo(
     () => automationRows(automations, now),
     [automations, now],
@@ -90,19 +114,30 @@ export function AutomationList({
           </span>
         )}
       </div>
-      {away && (
-        <p role="status" className="mt-1 text-xs leading-4.5 text-attn">
-          The hub does not answer, so the buttons do not work. The page tries
-          again.
-        </p>
+      {away.length > 0 && (
+        <div role="status" className="mt-1 text-xs leading-4.5 text-attn">
+          {away.map((part) => (
+            <p key={part.machine.key}>{awayWords(part, now)}</p>
+          ))}
+        </div>
       )}
+      {keepers.map(({ machine, away }) => (
+        <WaitingAutomations
+          key={machine.key}
+          machine={machine}
+          away={away}
+          className={LIST}
+        />
+      ))}
       {rows.length === 0 ? (
-        <p className="mt-1.5 rounded-xl border border-dashed border-border-strong px-4 py-3.5 text-ui leading-5 text-pretty text-muted-foreground">
-          Nothing yet. You can also say it in any thread:{" "}
-          <code className="rounded-sm bg-muted box-decoration-clone px-1 py-0.5 font-mono text-xs text-foreground">
-            remind me to check the deploy every weekday at 9
-          </code>
-        </p>
+        newWaits ? null : (
+          <p className="mt-1.5 rounded-xl border border-dashed border-border-strong px-4 py-3.5 text-ui leading-5 text-pretty text-muted-foreground">
+            Nothing yet. You can also say it in any thread:{" "}
+            <code className="rounded-sm bg-muted box-decoration-clone px-1 py-0.5 font-mono text-xs text-foreground">
+              remind me to check the deploy every weekday at 9
+            </code>
+          </p>
+        )
       ) : (
         <ul className={LIST}>
           {rows.map((row) => (
@@ -111,7 +146,9 @@ export function AutomationList({
               row={row}
               isNew={fresh.has(row.automation.id)}
               acts={acts}
-              away={away}
+              held={held.has(row.automation.id)}
+              home={homes.get(row.automation.id)}
+              named={parts.length > 1}
             />
           ))}
         </ul>
@@ -130,13 +167,23 @@ function Row({
   row: { automation, state, when, ask, failedAge },
   isNew,
   acts,
-  away,
+  held,
+  home,
+  named,
 }: {
   row: AutomationRow
   isNew: boolean
   acts: PageActs
-  away: boolean
+  /** A change of it waits for the machine. */
+  held: boolean
+  /** The machine that keeps it. */
+  home: MachineAutomations | undefined
+  /** The list has two machines or more, so the row names its own. */
+  named: boolean
 }) {
+  const away = home?.away ?? true
+  // No second change goes over one that waits.
+  const noChange = (away && home?.machine.keeps !== true) || held
   const { id, name, place, thread } = automation
   const reminder = automation.kind === "reminder"
   const quiet = state.kind === "paused" || state.kind === "ended"
@@ -190,12 +237,22 @@ function Row({
           <span className="num @xl/automations:min-w-0 @xl/automations:truncate">
             {when}
           </span>
+          {named && home !== undefined && (
+            <>
+              <Dot />
+              {/* A narrow row is one text: it wraps after the dot. */}{" "}
+              <span data-part="machine" className="shrink-0">
+                {home.machine.name}
+              </span>
+            </>
+          )}
           {label !== null && !reminder && (
             <span className="contents @max-xl/automations:hidden">
               <Dot />
               <RepoMark
                 label={label}
                 repository={place?.repository}
+                machine={home?.machine.key}
                 className="mr-1 size-3.5 shrink-0"
               />
               <span className="min-w-0 truncate">{label}</span>
@@ -231,6 +288,9 @@ function Row({
             {error}
           </span>
         )}
+        {home?.machine.keeps === true && (
+          <WaitingChanges automation={id} machine={home.machine} away={away} />
+        )}
       </div>
       <div className="flex flex-col items-end text-ui leading-5 whitespace-nowrap num @xl/automations:flex-row @xl/automations:text-xs">
         {failedAge !== null && (
@@ -264,7 +324,7 @@ function Row({
             variant="outline"
             data-command="resume-automation"
             aria-label={`Resume ${name}`}
-            disabled={away || acts.busy.has(id)}
+            disabled={noChange || acts.busy.has(id)}
             focusableWhenDisabled
             onClick={() => {
               // The button leaves with the answer. The menu stays.
@@ -283,6 +343,7 @@ function Row({
         waits={state.kind === "waits" ? state.thread : null}
         acts={acts}
         away={away}
+        noChange={noChange}
       />
     </li>
   )
@@ -320,16 +381,19 @@ function RowMenu({
   waits,
   acts,
   away,
+  noChange,
 }: {
   ref: React.Ref<HTMLButtonElement>
   automation: Automation
   /** The thread of the run that waits on the owner. */
   waits: string | null
   acts: PageActs
+  /** Its machine does not answer, so no run starts. */
   away: boolean
+  noChange: boolean
 }) {
   const { id, name, state } = automation
-  const off = away || acts.busy.has(id)
+  const off = noChange || acts.busy.has(id)
   const noRun = runOff(automation)
   const item = "max-md:min-h-11 pointer-coarse:min-h-11"
   return (
@@ -367,7 +431,9 @@ function RowMenu({
         <DropdownMenuItem
           className={item}
           data-command="run-automation"
-          disabled={off || acts.starting.has(id) || noRun !== null}
+          disabled={
+            away || acts.busy.has(id) || acts.starting.has(id) || noRun !== null
+          }
           onClick={() => acts.act(automation, "run")}
         >
           <PlayIcon />
