@@ -27,13 +27,13 @@ import { cn } from "@/lib/utils"
 const titleOf = ({ command }: WaitingThread) =>
   command.message.text.trim().split("\n")[0] || "New thread"
 
-/** "Waiting", or why the thread did not start. */
+/** What the heading of the group does not say, or null. */
 const stateOf = ({ row }: WaitingThread) =>
   row.state === "refused"
     ? "Not started"
     : row.starts > 0
       ? "No answer yet"
-      : "Waiting"
+      : null
 
 /** The group over the thread list. With no thread that waits, nothing. */
 export function WaitingThreads({
@@ -188,8 +188,14 @@ export function WaitingThreadPage({ threadId }: { threadId: string }) {
       className="flex h-full min-h-0 flex-col"
     >
       <PageHeader title={titleOf(shown)} />
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4.5">
-        <div className="mx-auto flex max-w-(--chat-width) flex-col gap-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4.5">
+        {/* At the foot, where the thread shows the message once it starts. */}
+        <div className="mx-auto mt-auto flex w-full max-w-(--chat-width) flex-col gap-4">
+          {!refused && place !== undefined && (
+            <p className="text-center text-xs text-muted-foreground">
+              The thread starts in {place}.
+            </p>
+          )}
           <PendingMessage
             message={outgoing}
             delivery={delivery}
@@ -216,13 +222,6 @@ export function WaitingThreadPage({ threadId }: { threadId: string }) {
           {error !== null && (
             <p role="alert" className="self-end text-xs text-destructive">
               {error}
-            </p>
-          )}
-          {!refused && (
-            <p className="text-center text-xs text-muted-foreground">
-              The thread starts
-              {place === undefined ? "" : ` in ${place}`} when {machine}{" "}
-              answers.
             </p>
           )}
         </div>

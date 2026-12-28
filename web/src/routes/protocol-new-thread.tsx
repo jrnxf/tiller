@@ -599,9 +599,11 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : "The thread did not start."
 }
 
-/** The first message waits at the hub for a Mac that is off (hub copy 5.8). */
-const waitsFor = (name: string) =>
-  `${name} is off. The message waits until it is back.`
+/**
+ * The first message waits for a machine that does not answer (hub copy 5.8,
+ * no server spec 5.5). The keys of the field stand beside it, so it is short.
+ */
+const waitsFor = (name: string) => `The message waits for ${name}.`
 
 const NO_PROVIDERS: never[] = []
 
