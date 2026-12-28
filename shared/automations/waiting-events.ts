@@ -47,7 +47,7 @@ export const MISSED_WORDS = {
   runner_away: "The Mac was away.",
   waits_on_you: "The last run waits on you.",
   still_working: "The last run still works.",
-  hub_away: "The hub was away.",
+  hub_away: "The machine was away.",
 } satisfies Partial<Record<AutomationPassReason, string>>
 
 export function missedReason(

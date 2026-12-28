@@ -22,7 +22,7 @@ import type { AutomationFormStart } from "@/api/automation-form-start"
 /** A thread list that does not come holds a preview back no longer than this. */
 const PLACE_WAIT_MS = 3000
 
-const NO_MAC = "No Mac is paired with this hub. Fill in the fields."
+const NO_MAC = "No machine is connected to this app. Fill in the fields."
 
 export type NewAutomationDraft = SentenceField & {
   /** What the preview takes where the text names nothing, for the form. */
@@ -92,13 +92,12 @@ export function useNewAutomationDraft({
       // Before the threads came, the place is not known yet.
       setHeld(made.settled ? made : null)
       const answer = await readSentence(
-        made.source,
         { runner: now.runner, provider: now.provider },
         said,
         signal,
       )
       if (answer.state === "none") {
-        // Another Mac can answer by now. A newer read has a place of its own.
+        // Another machine can answer by now. A newer read has a place of its own.
         if (!signal.aborted) setHeld(null)
       } else if (!made.settled) {
         await Promise.race([
@@ -115,6 +114,7 @@ export function useNewAutomationDraft({
           isOfSuggestion(body)
             ? { ...body, madeBy: { kind: "suggestion" } }
             : body,
+          (held ?? newest.current).defaults?.runner ?? null,
         )
       } catch (error) {
         if (!here.current) {

@@ -11,7 +11,6 @@
 // repositories that a thread names.
 
 import { namesARepository } from "../db/repository-marks"
-import { uuidPattern } from "./request"
 
 import type { Db } from "../db/pool"
 
@@ -51,9 +50,6 @@ const settingsSectionReads: Record<string, readonly string[]> = {
   machines: machinesReads,
   // The marks of the host.
   repositories: [marksRead],
-  // The limits and the defaults, the automations that break a limit, and the
-  // Mac of a new one.
-  automations: ["/v1/automations/settings", "/v1/automations", "/v1/runners"],
   // The Devices group: devicesQuery of web/src/api/access.ts.
   devices: ["/v1/devices"],
 }
@@ -136,49 +132,7 @@ export async function pageReads(
   }
   const dialog = settingsReadsOf(search)
   const named = await namesARepository(db)
-  return [
-    ...new Set([
-      ...automationReads(first, second, rest.length),
-      ...dialog,
-      ...shellReads,
-      ...(named ? [marksRead] : []),
-    ]),
-  ]
-}
-
-function automationReads(
-  first: string | undefined,
-  second: string | undefined,
-  extra: number,
-): string[] {
-  if (first !== "automations") return []
-  // The form that makes or changes an automation (automations spec 5.15):
-  // the limits and the defaults, the run places, and the one that it changes.
-  if (second === "new" || extra === 1) {
-    if (second === "new" ? extra > 0 : !uuidPattern.test(second ?? "")) {
-      return []
-    }
-    return [
-      "/v1/automations/settings",
-      "/v1/runners",
-      ...(second === "new"
-        ? []
-        : [`/v1/automations/${encodeURIComponent(second ?? "")}`]),
-    ]
-  }
-  if (extra > 0) return []
-  // The Automations page (automations spec 5.15). Its settings give the limit
-  // of the count line. The runners give the Mac that a new one runs on
-  // (loadNewAutomationDefaults of web/src/api/automation-defaults.ts).
-  if (second === undefined) {
-    return ["/v1/automations", "/v1/automations/settings", "/v1/runners"]
-  }
-  // The detail of an automation, with the first page of its history, the
-  // limits of the owner, and the name of the Mac that it runs on.
-  const path = `/v1/automations/${encodeURIComponent(second)}`
-  return uuidPattern.test(second)
-    ? [path, `${path}/runs`, "/v1/automations/settings", "/v1/runners"]
-    : []
+  return [...new Set([...dialog, ...shellReads, ...(named ? [marksRead] : [])])]
 }
 
 /** The value of the Link header that names these reads. */

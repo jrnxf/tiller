@@ -261,6 +261,8 @@ export type Runner = {
    * cursor, only the threads that match the filter (protocol 5.21).
    */
   followThreads(cursor: string | null, filter?: ArchivedFilter): ListFollow
+  /** The version of the automations, as `live` of the list gives it. */
+  automationsVersion(): string
   /** The whole log of a thread, archived ones too, or null. */
   log(thread: string): Entry[] | null
   /** A queued message of the thread starts a turn later (ThreadHost). */
@@ -1450,6 +1452,7 @@ export function startRunner(options: RunnerOptions): Runner {
     threads: (filter) => list.summaries(filter),
     thread: (thread) => list.summary(thread),
     followThreads: (cursor, filter) => list.follow(cursor, filter),
+    automationsVersion: () => list.automationsVersion(),
     state: (thread) => {
       const host = hosts.get(thread)
       if (host === undefined) return null

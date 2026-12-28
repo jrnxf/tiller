@@ -208,7 +208,7 @@ A device credential can already send a message to an agent, and the agent runs c
 - The runner and the page it serves are one version, so no version check runs between them at the door.
 - The door adds one tag to the page, `tiller-source`, so the page knows its source before its first request. The page and its files need no credential, and hold no data of the machine.
 - `GET /v1/new-thread` gives the folders and the providers for a new thread. The door does not serve `/v1/providers`, because it names the arguments of an ACP agent, and those can hold a key.
-- The page shows the name of the machine where the Mac app says "This Mac". It hides each control that has no path at the door, and the automation screens until issue 13.
+- The page shows the name of the machine where the Mac app says "This Mac". It hides each control that has no path at the door.
 
 ### 5.5 The saved copy and the outbox on the phone
 

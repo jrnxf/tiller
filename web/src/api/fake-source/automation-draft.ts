@@ -7,7 +7,7 @@
 // - "pull request" gives an event, in the repository "example/web".
 // - "sometime" gives a text with no time.
 // - "slow" never answers, so the skeleton stays.
-// - "away" answers as a hub with no line to the Mac.
+// - "away" answers that no machine could read it.
 import {
   automationDraftRequestSchema,
   noDraft,

@@ -455,7 +455,7 @@ export const sectionShows = {
   // A page from a runner has none of these yet.
   approvals: () => !atDoor,
   machines: () => !atDoor,
-  automations: () => !atDoor,
+  automations: () => true,
   shortcut: () => shell !== undefined,
   providers: () => readsMacRunner,
   phone: () => readsMacRunner,

@@ -4,6 +4,7 @@
 // 0600 in a folder of mode 0700, so only the processes of the owner reach
 // it. It serves the paths of protocol 5.11 that a runner serves today.
 import {
+  AUTOMATIONS_VERSION_HEADER,
   automationDraftRequestSchema,
   COMMANDS_HEADER,
   COMMANDS_ON_CHANGE,
@@ -271,13 +272,16 @@ function listMessage(frame: ListFrame): string {
         frame.cursor,
       )
     case "live":
-      return sse("live", { type: "live" })
+      return sse("live", { type: "live", automations: frame.automations })
     case "reset":
       return sse("reset", { type: "reset" })
     case "info":
       return sse("info", { type: "info" })
     case "automations":
-      return sse("automations", { type: "automations" })
+      return sse("automations", {
+        type: "automations",
+        automations: frame.automations,
+      })
   }
 }
 
@@ -946,8 +950,13 @@ export function startServer(options: ServerOptions): RunnerServer {
       // The app that goes away ends the read.
       return Response.json(await core.drafts.read(body.data, request.signal))
     }
+    // The version comes before the read, so the answer is never older than it.
+    const automationsVersion = core.automationsVersion()
     const automation = await automationPaths(core.clock.api, request, url)
-    if (automation !== null) return automation
+    if (automation !== null) {
+      automation.headers.set(AUTOMATIONS_VERSION_HEADER, automationsVersion)
+      return automation
+    }
     if (url.pathname === "/v1/limits" && method === "GET") {
       return Response.json({ limits: await readLimits() })
     }

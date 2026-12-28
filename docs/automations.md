@@ -7,9 +7,9 @@ Tell tiller what to do and when, and it does it without you. There are two kinds
 
 Each one starts at a time or on a GitHub event.
 
-The Automations page and the palette need a hub, and a Mac that is paired with it. The hub keeps the clock of those, also while your Mac sleeps. An app with no hub shows "Automations need a hub" on the page.
+Each automation lives on one machine: the one that runs it. That machine keeps its clock, and starts a run when it is awake. You need no server. An automation never moves to another machine.
 
-An agent in a thread needs no hub. The Mac of the thread keeps the clock of what the agent makes, and starts a run when it is awake. The Automations page does not show these yet. A reminder that an agent makes puts one line in its thread at its time. It also sends a push to each paired phone or browser that has push notifications on. To list, change or delete one, ask the agent in its thread.
+The Automations page shows the automations of each machine that the app reads, also the ones that an agent made in a thread. With two machines or more, each row names its machine. When a machine does not answer, the page says which one. You cannot change its automations until it answers.
 
 ## Make one
 
@@ -24,21 +24,21 @@ On the page and in the palette, tiller first shows what it understood, with the 
 There are two more ways, both on the Automations page:
 
 - **A suggestion.** Select one under "Suggested". It fills the field, and you can change it before you create it.
-- **The form.** Select "Customize a blank one". The form has each setting: the prompt, the time, the folder, the Mac, the model, the result, the permission mode and the runs a day.
+- **The form.** Select "Customize a blank one". The form has each setting: the prompt, the time, the folder, the machine, the model, the result, the permission mode and the runs a day.
 
 A cron rule works in place of the words, such as `0 9 * * 1-5 write my standup`. Times are in the time zone of the device that you use. Each automation keeps its own zone, and you can change it in the form.
 
 ## When a run starts
 
-A run starts at its time when its Mac is awake and online. When it is not:
+A run starts at its time when its machine is awake. When it is not:
 
-| Your Mac | What happens |
+| The machine | What happens |
 |---|---|
 | Comes back within 12h | The run starts then, with a mark such as "37m late" |
 | Stays away for longer | The run is missed. The history says "Missed", and you get one push |
 | Misses many times in a row | You get at most one run for them, not one for each |
 
-A reminder at a time does not wait for your Mac. Its push comes on time. A reminder that you made in a thread also puts a line in that thread, when the Mac is back.
+A reminder waits for its machine too, however long that takes. A late one says when it was due. A reminder that you made in a thread also puts a line in that thread. The push goes to each paired phone or browser that has push notifications on. When no device takes it, a reminder with no thread fails, and its history says why.
 
 An automation has one run at a time. When a run still works at the next due time, that time is skipped.
 
@@ -76,11 +76,11 @@ The history of an automation shows each run: when it was due, how it ended and i
 | Runs a day, for each automation | 24 | 1 to 96 |
 | Active automations | 20 | 1 to 100 |
 
-Change them in Settings, under Automations. A lower limit does not change the automations that you have. Settings names each one that breaks it. In the form, you can give one automation fewer runs a day.
+Each machine has its own limits. Change them in Settings, under Automations. A lower limit does not change the automations that you have. Settings names each one that breaks it. In the form, you can give one automation fewer runs a day.
 
 Reminders have none of these limits.
 
-**Permission mode.** No automation gets a wider permission mode than the one in Settings, under Automations. One that you make in a thread also gets no wider mode than that thread.
+**Permission mode.** No automation gets a wider permission mode than the one in Settings, under Automations. You can change that mode only in the app on that machine, not on a phone or in a browser. One that you make in a thread also gets no wider mode than that thread.
 
 ## Pause, change or delete
 
