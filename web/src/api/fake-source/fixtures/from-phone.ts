@@ -9,7 +9,7 @@ import {
   type FakeFixture,
 } from "./lines"
 
-export const FROM_PHONE_ID = "6f3d9b27-1a4c-4e85-b0f6-2d8c5e7a1b94"
+const FROM_PHONE_ID = "6f3d9b27-1a4c-4e85-b0f6-2d8c5e7a1b94"
 
 /** The phone of the owner, as the runner writes it in `from`. */
 const PHONE = {

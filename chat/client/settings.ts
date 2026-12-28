@@ -63,9 +63,7 @@ function parse(text: string | null): AppSettings {
     if (!parsed.success) return DEFAULT_SETTINGS
     const repositories: Record<string, RepositorySettings> = {}
     for (const [name, value] of Object.entries(parsed.data.repositories)) {
-      repositories[name] = {
-        ...(value.mode === undefined ? {} : { mode: value.mode }),
-      }
+      repositories[name] = value.mode === undefined ? {} : { mode: value.mode }
     }
     return {
       repositories,
@@ -175,13 +173,7 @@ export function withRepositorySettings(
   repository: string,
   change: RepositorySettings,
 ): AppSettings {
-  const next: RepositorySettings = {
-    ...settings.repositories[repository],
-    ...change,
-  }
-  const kept: RepositorySettings = {
-    ...(next.mode === undefined ? {} : { mode: next.mode }),
-  }
+  const { mode } = { ...settings.repositories[repository], ...change }
   const others = Object.fromEntries(
     Object.entries(settings.repositories).filter(
       ([name]) => name !== repository,
@@ -190,8 +182,6 @@ export function withRepositorySettings(
   return {
     ...settings,
     repositories:
-      Object.keys(kept).length === 0
-        ? others
-        : { ...others, [repository]: kept },
+      mode === undefined ? others : { ...others, [repository]: { mode } },
   }
 }

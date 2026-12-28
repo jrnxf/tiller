@@ -74,6 +74,8 @@ export type DoorRunner = {
   silent(work: () => Promise<void>): Promise<void>
   /** `last` runs after the runner stopped, while its folder is still there. */
   stop(last?: () => void): Promise<void>
+  /** The socket of the runner. */
+  socket: string
   /** Holds `data/` and `logs/` of the runner. The stop removes it. */
   folder: string
 }
@@ -400,6 +402,7 @@ export async function startDoorRunner(
         readLog(await send("GET", `/v1/threads/${thread}/events`)),
       release: () => writeFile(released, ""),
       folder,
+      socket,
       restart: async (away, { crash } = { crash: false }) => {
         const code = await stopRunner(crash ? "kill" : "stop")
         // 128 and the number of SIGKILL.

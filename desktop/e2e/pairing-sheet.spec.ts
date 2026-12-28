@@ -5,10 +5,9 @@
 // sheet reads the redeem of another device, or that it ends its code.
 
 import { expect, test } from "@playwright/test"
-import { join } from "node:path"
 
+// oxlint-disable-next-line tiller/desktop-wall -- the check needs a real door, and the fake runner has none
 import { startDoorRunner, type DoorRunner } from "../../e2e/support/door"
-import { SOCKET_FILE } from "../../runner/launchd/paths"
 import { startHiddenApp, type HiddenApp } from "./app"
 
 let runner: DoorRunner
@@ -17,9 +16,7 @@ let hidden: HiddenApp
 test.beforeAll(async () => {
   runner = await startDoorRunner({ start: [], resume: [] })
   hidden = await startHiddenApp({
-    env: {
-      TILLER_DESKTOP_RUNNER_SOCKET: join(runner.folder, "data", SOCKET_FILE),
-    },
+    env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.socket },
   })
 })
 

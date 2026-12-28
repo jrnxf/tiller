@@ -37,6 +37,42 @@ describe("the stream of a thread", () => {
   })
 })
 
+describe("the icon of a repository", () => {
+  const read = (answer: () => Response) =>
+    makeProtocolClient(async () => answer()).repositoryIcon(
+      "owner/name",
+      new AbortController().signal,
+    )
+
+  // Bug: an added machine that is not honest sends a page as the icon, and the
+  // blob URL then opens as a page of tiller. Or it sends bytes with no end, and
+  // the tab runs out of memory.
+  test("a page or an endless file of a machine shows as its icon", async () => {
+    const page = await read(
+      () =>
+        new Response("<script>alert(1)</script>", {
+          headers: { "content-type": "text/html" },
+        }),
+    )
+    expect(page?.type).toBe("image/svg+xml")
+
+    let sent = 0
+    const endless = await read(
+      () =>
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              sent += 64 * 1024
+              controller.enqueue(new Uint8Array(64 * 1024))
+            },
+          }),
+        ),
+    )
+    expect(endless).toBeNull()
+    expect(sent).toBeLessThan(1024 * 1024)
+  })
+})
+
 describe("the whole text of a cut", () => {
   // Bug: a tool output that the runner cut over the entry limit shows only
   // its cut text, though the runner keeps the whole text in a file.

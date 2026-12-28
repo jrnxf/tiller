@@ -26,7 +26,7 @@ export function placeLabel(place: ThreadPlace): string {
 }
 
 /** The key of the group of a place. */
-export function groupKey(place: ThreadPlace): string {
+function groupKey(place: ThreadPlace): string {
   return place.repository ?? place.folder ?? ""
 }
 
