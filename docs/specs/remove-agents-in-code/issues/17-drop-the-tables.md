@@ -1,6 +1,6 @@
 # Drop the tables of the agents in code
 
-Status: open. Gate: the owner's explicit word, after a backup. The word "start now" of 2026-12-27 does not cover this issue. Do not build the migration into `main` before the word.
+Status: closed as replaced. The whole database leaves the repository with the hub (decision [0024](../../../decisions/0024-tiller-needs-no-server.md)), so no migration drops the tables.
 
 Wave 6. Spec: [remove the agents in code](../spec.md), section 2.2 and section 5, task 9. This is the one pull request of the build that deletes data, and the only one-way door.
 

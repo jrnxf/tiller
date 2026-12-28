@@ -2,6 +2,8 @@
 
 Status: the owner made these picks on 2026-12-19, in a review of the list of specs. The owner approved the record for the repository on 2026-12-20.
 
+Amended on 2026-12-28. The hub copy goes with the hub. The host runner of items 2 and 4 is not needed (decision [0024](0024-tiller-needs-no-server.md)).
+
 ## Context
 
 Decisions 0007 to 0013 give one system: threads that a runner owns, a hub that has a copy, a desktop shell, and one note mechanic. This record keeps the choices about how the system is specified and built, with the option that lost.
