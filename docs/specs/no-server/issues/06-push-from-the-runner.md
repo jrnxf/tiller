@@ -1,6 +1,6 @@
 # Push from the runner
 
-Status: built in PR NNNN. Changed from the plan:
+Status: built in PR 1167. Changed from the plan:
 
 - The id of a push is in the `data` of its notification, not beside it. Safari reads the message by itself and gives the service worker the notification alone, so an id beside it would never come back.
 - An open thread holds its push back for 3s, and then the seen mark decides. The rule of the hub (an open thread gets no push) would let a window that stays open on a desk mute the phone.
