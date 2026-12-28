@@ -285,6 +285,7 @@ test("a phone that removed the app gets no more pushes", async () => {
   const h = await setup()
   const gone = await h.phone("gone")
   await h.phone("kept")
+  h.sent.length = 0
   h.answers.set("gone", { state: "gone", status: 410 })
   await h.thread("Bash")
   await waitFor(() => h.sent.length === 2, "the first pushes")
@@ -301,6 +302,11 @@ test("a device reaches only its own subscription, and its removal ends it", asyn
   const h = await setup()
   const mine = await h.phone("mine")
   const other = await h.phone("other")
+  // A pairing that the owner did not start shows on each other device.
+  expect(h.sent).toEqual([
+    "mine: Not you? Remove it in Settings → Phone on your computer.",
+  ])
+  h.sent.length = 0
 
   expect((await other.state()).subscription?.endpoint).toBe(
     other.subscription.endpoint,

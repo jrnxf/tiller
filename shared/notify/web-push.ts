@@ -98,7 +98,8 @@ const declarativeWebPush = 8030
  * `id` names one send, so the device can report that the push came. The
  * message is then `mutable` too: with that field Safari also starts the
  * service worker, which reports. Safari still shows the declared alert when
- * the worker shows none.
+ * the worker shows none. It gives the worker the notification and not the
+ * message, so the id is in the `data` of the notification.
  */
 export function buildPayload(
   notification: PushNotice,
@@ -110,8 +111,13 @@ export function buildPayload(
   const encode = () =>
     JSON.stringify({
       web_push: declarativeWebPush,
-      notification: { title, body, navigate },
-      ...(id === undefined ? {} : { mutable: true, id }),
+      notification: {
+        title,
+        body,
+        navigate,
+        ...(id === undefined ? {} : { data: { id } }),
+      },
+      ...(id === undefined ? {} : { mutable: true }),
     })
   // The body gives way first, then the title. The URL stays whole, as a cut
   // URL opens the wrong page. The room is what the JSON of the other fields

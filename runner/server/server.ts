@@ -1021,6 +1021,7 @@ export function startServer(options: ServerOptions): RunnerServer {
     const access = await accessPaths(
       core.access,
       door.state().origin,
+      push.lastReports,
       request,
       url,
     )

@@ -377,6 +377,23 @@ export function startPush(options: PushOptions): Push {
   }
 
   const offThreads = core.watch(attempt)
+  // The owner hears of a pairing on each other device (sign-in spec 5.2).
+  const offPaired = core.access.onPaired(({ id, name }) => {
+    try {
+      sendAll(
+        targets().filter(({ device }) => device !== id),
+        {
+          notice: {
+            title: `A new device paired: ${name}`,
+            body: "Not you? Remove it in Settings → Phone on your computer.",
+            url: "/",
+          },
+        },
+      )
+    } catch (error) {
+      console.error(`The push of a pairing failed: ${textOf(error)}`)
+    }
+  })
   const offNews = core.clock.onNews((news): Taken | Promise<Taken> => {
     if (stopped) return undefined
     if (news.kind === "reminder") {
@@ -442,6 +459,7 @@ export function startPush(options: PushOptions): Push {
       if (stopped) return
       offThreads()
       offNews()
+      offPaired()
       clearInterval(pruning)
       for (const timer of timers) clearTimeout(timer)
       timers.clear()
