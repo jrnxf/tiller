@@ -711,7 +711,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
           }
         }
         // The default mode is the widest one of a run with nobody present, and
-        // it stays after the device is removed. So only the Mac widens it.
+        // it stays after the device is removed. So only the socket widens it.
         if (
           line.serve === "automation-settings" &&
           typeof json.value === "object" &&
@@ -720,7 +720,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
         ) {
           const code = "modes_refused"
           const message =
-            "A paired device cannot change the default mode of automations. Change it on the Mac."
+            "A paired device cannot change the default mode of automations. Change it on the machine that runs the agents."
           // The shape that the Automations page reads (./automation-paths.ts).
           return Response.json({ error: { code, message } }, { status: 403 })
         }

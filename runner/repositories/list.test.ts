@@ -279,7 +279,8 @@ describe("the trust mark", () => {
       state: "refused",
       reason: {
         code: REFUSAL.folderUntrusted,
-        message: "This folder is not trusted. Trust it on the Mac.",
+        message:
+          "This folder is not trusted. Trust it on the machine that runs the agents.",
       },
     })
     expect(h.core.threads()).toEqual([])
@@ -457,7 +458,9 @@ describe("the trust mark", () => {
     )
     expect(ends.at(-1)?.event).toMatchObject({
       subtype: REFUSAL.folderUntrusted,
-      errors: ["This folder is not trusted. Trust it on the Mac."],
+      errors: [
+        "This folder is not trusted. Trust it on the machine that runs the agents.",
+      ],
     })
   })
 
@@ -587,7 +590,9 @@ describe("the trust mark", () => {
     expect(result?.event).toMatchObject({
       status: "error",
       subtype: REFUSAL.folderUntrusted,
-      errors: ["This folder is not trusted. Trust it on the Mac."],
+      errors: [
+        "This folder is not trusted. Trust it on the machine that runs the agents.",
+      ],
     })
     // The stopped turn ends after the refused one, and the row still reads
     // failed: the refused turn is the newer one.
@@ -2296,7 +2301,7 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitCommandUnapproved,
-        message: `The git settings core.editor, alias.st and core.pager of this repository run shell commands that need your approval. Approve them on the Mac, or remove each core.editor and alias.st line from ${config} and each core.pager line from ${included}.`,
+        message: `The git settings core.editor, alias.st and core.pager of this repository run shell commands that need your approval. Approve them on the machine that runs the agents, or remove each core.editor and alias.st line from ${config} and each core.pager line from ${included}.`,
       },
     })
     expect(h.core.log(inFolder.thread)).toBeNull()
@@ -2307,7 +2312,7 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitCommandUnapproved,
-        message: `The git setting core.editor of this repository runs a shell command that needs your approval. Approve it on the Mac, or remove each core.editor line from ${config}.`,
+        message: `The git setting core.editor of this repository runs a shell command that needs your approval. Approve it on the machine that runs the agents, or remove each core.editor line from ${config}.`,
       },
     })
     unsetAll([config, "core.editor"])
@@ -2372,7 +2377,7 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitCommandUnapproved,
-        message: `The git setting alias.co of this repository runs a shell command that needs your approval. Approve it on the Mac, or remove each alias.co line from ${config}.`,
+        message: `The git setting alias.co of this repository runs a shell command that needs your approval. Approve it on the machine that runs the agents, or remove each alias.co line from ${config}.`,
       },
     })
     expect(await commandsOf(h, folder)).toMatchObject([
@@ -2442,7 +2447,7 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitCommandUnapproved,
-        message: `A file that the git setting core.pager of this repository runs changed after your approval. Approve it again on the Mac, or remove each core.pager line from ${config}.`,
+        message: `A file that the git setting core.pager of this repository runs changed after your approval. Approve it again on the machine that runs the agents, or remove each core.pager line from ${config}.`,
       },
     })
     expect(await commandsOf(h, folder)).toMatchObject([
@@ -2648,7 +2653,7 @@ describe("a git folder that another thread can write", () => {
               }
             : {
                 code: REFUSAL.gitCommandUnapproved,
-                message: `The git setting ${said} of this repository runs a shell command that needs your approval. Approve it on the Mac, or remove each ${said} line from ${folder}/.git/config.`,
+                message: `The git setting ${said} of this repository runs a shell command that needs your approval. Approve it on the machine that runs the agents, or remove each ${said} line from ${folder}/.git/config.`,
               },
       })
       expect(h.core.log(inFolder.thread)).toBeNull()

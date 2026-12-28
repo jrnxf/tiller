@@ -511,7 +511,7 @@ async function hasChanges(
   ])
   if (fetched.code !== 0) {
     throw new GitError(
-      `git could not fetch the branch ${base} from origin. Check that it exists and that this Mac can reach the remote.`,
+      `git could not fetch the branch ${base} from origin. Check that it exists and that the machine that runs the agents can reach the remote.`,
     )
   }
   // Include trees and blobs so a missing object fails here, before Git
@@ -547,7 +547,7 @@ async function checkRemoteBranch(
   ])
   if (listed.code !== 0) {
     throw new GitError(
-      "git could not list the branches of origin. Check that this Mac can reach the remote.",
+      "git could not list the branches of origin. Check that the machine that runs the agents can reach the remote.",
     )
   }
   const lines = listed.out.split("\n")
@@ -596,7 +596,7 @@ async function push(bare: Bare, { url, branch }: Push, sha: string) {
     )
   }
   throw new GitError(
-    "git push failed. Check that this Mac can push to origin with its own git credentials.",
+    "git push failed. Check that the machine that runs the agents can push to origin with its own git credentials.",
   )
 }
 
