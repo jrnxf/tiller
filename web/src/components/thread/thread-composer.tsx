@@ -1403,7 +1403,7 @@ function OtherWaitingMessage({
         data-slot="thread-pending-message"
         data-state="held"
         data-from={notice.kind}
-        className="flex flex-col gap-1"
+        className={cn("flex flex-col gap-1", TURN_INSET)}
       >
         <div className="opacity-60">
           <NoticeRow
@@ -1426,7 +1426,7 @@ function OtherWaitingMessage({
       data-slot="thread-pending-message"
       data-state="held"
       data-from="device"
-      className="flex flex-col items-end gap-1"
+      className={cn("flex flex-col items-end gap-1", TURN_INSET)}
     >
       {waiting.from !== null && (
         <span
@@ -1447,6 +1447,12 @@ function OtherWaitingMessage({
     </div>
   )
 }
+
+/**
+ * From the edge of the box of the composer to the edge of the turns, so a
+ * waiting message does not move when it lands (14px on a phone, else 8px).
+ */
+const TURN_INSET = "px-3.5 md:px-2"
 
 /**
  * A message on its way: faded until the stream returns it. A refused one
@@ -1486,7 +1492,7 @@ export function PendingMessage({
     <div
       data-slot="thread-pending-message"
       data-state={message.state}
-      className="flex flex-col items-end gap-1"
+      className={cn("flex flex-col items-end gap-1", TURN_INSET)}
     >
       <p
         className={cn(
