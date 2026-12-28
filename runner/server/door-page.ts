@@ -55,7 +55,11 @@ const PAGE_HEADERS = {
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
 } as const
 
-type PageFile = { type: string; bytes: Uint8Array; brotli: boolean }
+type PageFile = {
+  type: string
+  bytes: Uint8Array<ArrayBuffer>
+  brotli: boolean
+}
 type PageFiles = ReadonlyMap<string, PageFile>
 
 /** Each file of the archive or of the folder, by its name in the build. */
@@ -103,7 +107,7 @@ async function readPage(folder: string): Promise<PageFiles | null> {
   return files
 }
 
-async function plain(file: PageFile): Promise<Uint8Array> {
+async function plain(file: PageFile): Promise<Uint8Array<ArrayBuffer>> {
   return file.brotli ? decompress(file.bytes) : file.bytes
 }
 
