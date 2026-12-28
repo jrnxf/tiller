@@ -106,11 +106,6 @@ function eachString<T>(json: string, fix: (text: string) => string): T {
  * turn, a task list and the text of a command) has the rule run on each
  * string and key.
  *
- * A live secret value of the thread (secret prompt spec 5.7) goes by the
- * rule of a token of another thread: `access.redact` marks it whole, and the
- * longest end of a live text that is the start of a live value
- * (`access.hold`) waits for the next delta.
- *
  * A token of another thread stays as on main: the registry keeps only the
  * hash of each token (`access.redact`), so the sink can find only a whole
  * one. The sink holds back the trailing run of token characters of each
@@ -138,11 +133,6 @@ export function redactedSink(
   const redact = tokenRedactor(access)
   const { token } = access
   const hold = token.length - 1
-  const secretHold = access.hold ?? (() => 0)
-  // While the thread holds a live secret value, no check of the JSON text
-  // decides that a value is clean: JSON escapes a `"`, a `\\` or a tab, so
-  // the text holds another form of the value (secret prompt spec 5.7).
-  const holdsSecret = access.live ?? (() => false)
   const scan = tokenScan(token, mark)
   // The tokens of other threads.
   const others = (text: string) => access.redact?.(text) ?? text
@@ -153,8 +143,7 @@ export function redactedSink(
   // token character. So a JSON with no match holds no token.
   function clean<T>(value: T): T {
     const json = JSON.stringify(value)
-    if (json === undefined) return value
-    if (!holdsSecret() && redact(json) === json) return value
+    if (json === undefined || redact(json) === json) return value
     return eachString(json, redact)
   }
 
@@ -165,7 +154,7 @@ export function redactedSink(
   function cleanStored<T>(value: T): T {
     const json = JSON.stringify(value)
     if (json === undefined) return value
-    const other = holdsSecret() || others(json) !== json
+    const other = others(json) !== json
     if (!other && !scan.holds(json)) return value
     return eachString(
       json,
@@ -223,10 +212,7 @@ export function redactedSink(
     stream.taken += delta.text.length
     stream.delta = delta
     const text = others(stream.held + delta.text)
-    // The end that can still grow into a token of another thread, or into
-    // a live secret value of this thread (secret prompt spec 5.7), waits.
-    const kept = Math.max(tailOf(text, hold).length, secretHold(text))
-    const tail = text.slice(text.length - kept)
+    const tail = tailOf(text, hold)
     stream.held = tail
     const now = scan.feed(stream.scan, text.slice(0, text.length - tail.length))
     // A delta with no text to send yet sends nothing, unless it cuts.

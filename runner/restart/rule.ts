@@ -5,7 +5,6 @@ import type {
   ApprovalUpdateEvent,
   QuestionUpdateEvent,
   ResultEvent,
-  SecretUpdateEvent,
 } from "@jrnxf/tiller/chat/protocol"
 
 /** A turn of the log with no `result`. */
@@ -22,11 +21,6 @@ export type CutTurn = {
   unreadApproval: boolean
   /** The ids of the questions of the turn with no `question.update`. */
   pendingQuestions: string[]
-  /**
-   * The ids of the secret cards of the turn with no `secret.update`. The
-   * key of each one died with the process, so each one closes.
-   */
-  pendingSecrets?: string[]
 }
 
 /** What the rule reads from the log of the thread (see `readLog`). */
@@ -68,12 +62,7 @@ export type TurnEnd = {
    * each pending question, then the `result`. The last event of a turn is
    * its `result` (thread protocol 5.2).
    */
-  events: (
-    | ResultEvent
-    | ApprovalUpdateEvent
-    | QuestionUpdateEvent
-    | SecretUpdateEvent
-  )[]
+  events: (ResultEvent | ApprovalUpdateEvent | QuestionUpdateEvent)[]
 }
 
 export type RestartPlan = {
@@ -169,12 +158,6 @@ export function endTurn(
         state: "cancelled",
         answers: null,
       })),
-      ...(cut.pendingSecrets ?? []).map((id): SecretUpdateEvent => ({
-        type: "secret.update",
-        id,
-        state: "cancelled",
-        given: [],
-      })),
       restartResult(subtype),
     ],
   }
@@ -210,8 +193,7 @@ function waitReason(ran: CutTurn, input: RestartInput): WaitReason | null {
   if (
     ran.pendingApprovals.length > 0 ||
     ran.unreadApproval ||
-    ran.pendingQuestions.length > 0 ||
-    (ran.pendingSecrets ?? []).length > 0
+    ran.pendingQuestions.length > 0
   ) {
     return RESTART_SUBTYPE.approval
   }

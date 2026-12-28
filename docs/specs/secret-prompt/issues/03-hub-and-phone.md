@@ -1,6 +1,6 @@
 # The hub and the phone
 
-Status: planned.
+Status: dropped, never built. The owner dropped the tool on 2026-12-27, so that no path collects secrets where an agent could go rogue. The agent gives the owner exact steps instead (the status of [the spec](../spec.md)).
 
 Wave 2. Spec: [a secret prompt for an agent](../spec.md), sections 5.9 and 5.11.
 
