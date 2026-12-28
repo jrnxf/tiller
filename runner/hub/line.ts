@@ -37,7 +37,6 @@ import {
   type ProviderInfo,
   RUNNER_FEATURES,
   readFrame,
-  readGitHubTriggerList,
   type HubFrame,
   type RunnerFrame,
   type RunnerHub,
@@ -84,7 +83,6 @@ import {
 } from "./pairing"
 
 import type { Runner } from "../core/core"
-import type { TriggerList } from "../events/triggers"
 
 /** The path of the line on the hub (`LINE_PATH` of `platform/hub/line.ts`). */
 const LINE_PATH = "/v1/runner/line"
@@ -199,11 +197,6 @@ export type HubLineOptions = {
   name: string
   /** The data folder, for the free disk of the `machine` frame. */
   folder: string
-  /**
-   * Holds what the hub wants read on GitHub, for the loop of the reads. With
-   * none, no loop runs, and `hello` does not name `triggers.github`.
-   */
-  triggers?: TriggerList
   /**
    * The providers of `GET /v1/providers`, for the new thread page of a phone.
    * With none, `hello` does not name `thread.new`.
@@ -395,7 +388,7 @@ const URGENT: ReadonlySet<RunnerFrame["type"]> = new Set([
 ])
 
 export function openHubLine(options: HubLineOptions): HubLine {
-  const { core, pairing, name, folder, triggers, providers } = options
+  const { core, pairing, name, folder, providers } = options
   const { repositories } = core
   const connect = options.connect ?? bunConnect
   const probe = options.probe ?? fetchProbe
@@ -594,9 +587,6 @@ export function openHubLine(options: HubLineOptions): HubLine {
   function endWake(): void {
     stopWake?.()
     stopWake = null
-    // No hub takes an event now. The stop of the runner comes here too, so
-    // this is not an empty list: that one clears the memory of the reads.
-    triggers?.set(null)
   }
 
   /**
@@ -754,8 +744,8 @@ export function openHubLine(options: HubLineOptions): HubLine {
             name,
             features: Object.values(RUNNER_FEATURES).filter(
               (one) =>
-                (one !== RUNNER_FEATURES.triggersGithub ||
-                  triggers !== undefined) &&
+                // The clock of this runner takes the events, not the hub.
+                one !== RUNNER_FEATURES.triggersGithub &&
                 (one !== RUNNER_FEATURES.threadNew ||
                   (providers !== undefined && repositories !== undefined)),
             ),
@@ -1081,7 +1071,7 @@ export function openHubLine(options: HubLineOptions): HubLine {
         line.drafts.get(each.id)?.abort()
         return
       case "triggers":
-        takeTriggers(line, each.github)
+        // Only for a runner that names `triggers.github`.
         return
       case "icon.want":
         icons.want(each.repository)
@@ -1093,25 +1083,6 @@ export function openHubLine(options: HubLineOptions): HubLine {
         pong(line)
         return
     }
-  }
-
-  /**
-   * Holds the new list. A value that is no list changes nothing: the last
-   * list still holds, and a stop of its reads would lose events.
-   */
-  function takeTriggers(line: Connection, value: unknown): void {
-    if (triggers === undefined) return
-    const read = readGitHubTriggerList(value)
-    if (read === null || read.refused > 0) {
-      logOnce(
-        line,
-        "triggers",
-        read === null
-          ? "The hub sent a list of GitHub events that is not valid. The runner keeps the last one."
-          : `The hub asked for ${read.refused} GitHub events or repositories that this runner cannot read. They are skipped.`,
-      )
-    }
-    if (read !== null) triggers.set(read.list)
   }
 
   /**
@@ -1708,7 +1679,6 @@ export function openHubLine(options: HubLineOptions): HubLine {
       const now = after.state === "paired" ? after.hub.id : null
       if (was === null || was !== now) {
         files?.forget()
-        triggers?.set([])
       }
       if (running) restart()
       return state()
@@ -1724,7 +1694,6 @@ export function openHubLine(options: HubLineOptions): HubLine {
       replaced = false
       // The files that wait for the hub stay on the Mac.
       files?.forget()
-      triggers?.set([])
       return pairing.leave()
     },
     line: () => pairing.line(),
@@ -1756,16 +1725,14 @@ export function openRunnerHubLine(input: {
   folder: string
   core: LineCore
   name: string
-  triggers?: TriggerList
   providers?: HubLineOptions["providers"]
   limits?: HubLineOptions["limits"]
 }): HubLine {
-  const { folder, core, name, triggers, providers, limits } = input
+  const { folder, core, name, providers, limits } = input
   return openHubLine({
     core,
     name,
     folder,
-    ...(triggers === undefined ? {} : { triggers }),
     ...(providers === undefined ? {} : { providers }),
     ...(limits === undefined ? {} : { limits }),
     pairing: openHubPairing({

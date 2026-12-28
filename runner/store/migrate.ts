@@ -534,6 +534,27 @@ CREATE TABLE IF NOT EXISTS automation_clock (
 ) STRICT;
 `
 
+// Version 21: how the reads of GitHub go, and what the owner heard of it
+// (event triggers spec 5.11). To go back to version 20: `DROP TABLE
+// event_reads; DROP TABLE event_sign_in; PRAGMA user_version = 20;`, and the
+// owner can hear of a lost sign-in once more. A step runs by its place in
+// STEPS, so a dev store from an earlier build of this branch, when this step
+// had another number, skipped the step of main that took that number. Delete
+// such a store: it opens, but it is broken.
+const VERSION_21 = `
+CREATE TABLE IF NOT EXISTS event_reads (
+  repository TEXT PRIMARY KEY NOT NULL,
+  state TEXT NOT NULL,
+  read_at INTEGER NOT NULL,
+  told_at INTEGER
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS event_sign_in (
+  id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+  state TEXT NOT NULL,
+  told_at INTEGER
+) STRICT;
+`
+
 /**
  * The `repositories` table as version 14 made it. A step writes the columns
  * of its own version: Drizzle names each column of a table in an insert, and
@@ -620,6 +641,7 @@ const STEPS: Step[][] = [
   [VERSION_18],
   [VERSION_19],
   [VERSION_20],
+  [VERSION_21],
 ]
 
 /**

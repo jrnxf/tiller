@@ -48,6 +48,7 @@ import {
 } from "../../shared/automations/shape"
 import { act } from "./act"
 import { fireNow } from "./fire"
+import { gitHubOf } from "./reads"
 
 import type { z } from "zod"
 
@@ -147,14 +148,11 @@ export function makeClockApi({
 }): ClockApi {
   const { automations, automationRuns } = store
 
-  // The read loop of GitHub tells nobody of its trouble yet.
-  const github = { eventTrouble: null, eventReadAt: null }
-
   const view = (record: AutomationRecord): Automation =>
     automationAnswer(
       record,
       automationRuns.last(record.id) ?? undefined,
-      github,
+      gitHubOf(store, record),
       now(),
     )
 

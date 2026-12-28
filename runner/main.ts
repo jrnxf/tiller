@@ -60,7 +60,6 @@ import {
 } from "./drivers/codex/driver"
 import { makeFakeDriver, type FakeTurn } from "./drivers/fake"
 import { startEventLoop } from "./events/loop"
-import { makeTriggerList } from "./events/triggers"
 import { makeGithubClient } from "./github/client"
 import { makeAutomationApi } from "./hub/automations"
 import { openRunnerHubLine, type HubLine } from "./hub/line"
@@ -552,12 +551,10 @@ async function main() {
   })
   tools.bind(core)
   // The line to the hub (hub copy issue 04). The socket serves its pairing.
-  const triggers = makeTriggerList()
   const hub = openRunnerHubLine({
     folder,
     core,
     name,
-    triggers,
     providers: () => providers(core.acpAgents, sandbox?.reason() ?? null),
     // The read can start a Codex process: not for a fake runner of a test.
     ...(script === null ? { limits: readLimits } : {}),
@@ -571,14 +568,13 @@ async function main() {
     await core.stop()
     throw error
   }
-  // Before the line: its first list starts the reads.
   const events = startEventLoop({
-    triggers,
+    clock: core.clock,
     github,
+    machine: name,
     signIn: () => core.github(),
     checkSignIn: () => core.checkGithub(),
     store: core.events,
-    report: automations.report,
   })
   hub.start()
   const served = server

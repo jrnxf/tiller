@@ -15,9 +15,15 @@ import { act } from "./act"
 import { makeClockApi, type ClockApi } from "./api"
 import { settleEvents, takeEvents } from "./events"
 import { failDue, fireDue } from "./fire"
+import { takeRead, wantedReads, type GitHubRead } from "./reads"
 import { failRun, takeSend, trackRun } from "./track"
 
-import type { Command, GitHubEvent, Receipt } from "@jrnxf/tiller/chat/protocol"
+import type {
+  Command,
+  GitHubEvent,
+  GitHubTriggers,
+  Receipt,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationRecord } from "../../shared/automations/record"
 import type { AutomationRunRow } from "../store/automation-runs"
@@ -25,11 +31,22 @@ import type { RunCommand } from "../store/schema"
 import type { AutomationNews, ClockStore, Work } from "./work"
 
 export type { ClockAnswer, ClockApi } from "./api"
+export type { GitHubRead } from "./reads"
 export type { AutomationNews } from "./work"
 
 export type Clock = {
   /** The automations of this runner, for its paths and its tools. */
   readonly api: ClockApi
+  /**
+   * What the active automations want read on GitHub. A change of it comes
+   * with a call of `onChange`.
+   */
+  wanted(): GitHubTriggers[]
+  /**
+   * Keeps how a read of GitHub went, for the state that an automation shows.
+   * The first one that says that the reads stopped gives news.
+   */
+  read(read: GitHubRead): void
   /**
    * Takes the new events of a read of GitHub. One transaction keeps their
    * keys as seen and writes the runs that they start, so a crash loses no
@@ -335,6 +352,10 @@ export function startClock({
       settingsChanged: () => emit(changes, null),
       now: () => new Date(time()),
     }),
+    wanted: () => wantedReads(store),
+    read(read) {
+      if (!stopped) step((work) => takeRead(work, read))
+    },
     take(repository, events) {
       if (stopped || events.length === 0) return { taken: [] }
       return step((work) => {
