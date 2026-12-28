@@ -22,7 +22,7 @@ test.afterAll(async () => {
 // test shows that the page and the runner agree on the paths.
 //
 // The bugs: a new phone sees no pairing screen, or its link pairs nothing. The
-// page still asks for a path of the hub, so it prints an error and shows no
+// page still asks for a path that no runner has, so it prints an error and shows no
 // thread. One message starts two turns. A reload asks for a new pairing, or
 // loses the thread.
 test("a phone pairs with a runner, starts a thread, and keeps it after a reload", async ({

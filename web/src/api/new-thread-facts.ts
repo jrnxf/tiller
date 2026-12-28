@@ -103,6 +103,52 @@ function failedSoFar(
   return query.isError || query.data === undefined
 }
 
+/** The longest that the page waits for a machine under its skeleton. */
+const MAC_WAIT_MS = 1000
+
+/** When the read of each machine that runs now began. */
+const askedAt = new Map<string, number>()
+
+/** True while `waiting`, from `MAC_WAIT_MS` after the machine got the question. */
+function useQuiet(key: string, waiting: boolean): boolean {
+  const [quiet, setQuiet] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    if (!waiting) return
+    // The loader of the page asked first, and waited too.
+    const asked = askedAt.get(key) ?? Date.now()
+    const timer = setTimeout(
+      () => setQuiet(key),
+      Math.max(0, asked + MAC_WAIT_MS - Date.now()),
+    )
+    return () => clearTimeout(timer)
+  }, [key, waiting])
+  return waiting && quiet === key
+}
+
+/**
+ * Waits for `reads` of the home, but at the door no longer than
+ * `MAC_WAIT_MS`: a machine can take a connection and never answer. `kept`:
+ * this device holds the list of the machine, so the page can show without it.
+ * False: no answer came.
+ */
+export async function homeAnswers(
+  reads: Promise<unknown>,
+  kept: boolean,
+): Promise<boolean> {
+  askedAt.set(HOME, Date.now())
+  const answered = reads.then(
+    () => true,
+    () => false,
+  )
+  if (!atDoor || !kept) return answered
+  return Promise.race([
+    answered,
+    new Promise<boolean>((resolve) =>
+      setTimeout(() => resolve(false), MAC_WAIT_MS),
+    ),
+  ])
+}
+
 /**
  * The facts of the runner of the page. `down`: the loader got no answer.
  * `away`: the machine at the door does not answer now.
@@ -146,14 +192,17 @@ export function useRunnerFacts(
     providers.data === undefined
   const failed =
     down || providersFailed || failedSoFar(info) || failedSoFar(threads)
-  // At the door, the machine can be off. The first message then waits on
-  // this device, and the page takes what the kept thread list says.
+  // At the door, the machine can be off, or take a connection and never
+  // answer. The first message then waits on this device, and the page takes
+  // what the kept thread list says.
   const list = useThreadList()
-  const retrying = useThreadListValue(
-    ({ sources }) => sources[0]?.connection === "retrying",
+  const connection = useThreadListValue(
+    ({ sources }) => sources[0]?.connection ?? null,
   )
-  const kept = away ? (list.snapshot().sources[0]?.info ?? null) : null
-  const gone = kept !== null && (down || failed || retrying)
+  const late = useQuiet(HOME, atDoor && !away && missing)
+  const kept = away || late ? (list.snapshot().sources[0]?.info ?? null) : null
+  const gone =
+    kept !== null && (late || down || failed || connection === "retrying")
   const summaries = React.useMemo(
     () =>
       gone
@@ -170,10 +219,18 @@ export function useRunnerFacts(
   const self = info.data ?? kept
   const { inline: name } = ownMachine(self?.name)
   if (gone && self !== null) {
+    // A list that is open says that the machine is there, only slow.
+    const silent = away || connection !== "open"
     return {
-      runner: { id: self.id, name, away: true },
+      runner: { id: self.id, name, away: silent },
       runners: [
-        { id: self.id, name, own: true, state: "offline", takes: true },
+        {
+          id: self.id,
+          name,
+          own: true,
+          state: silent ? "offline" : "online",
+          takes: true,
+        },
       ],
       pickRunner: () => {},
       summariesOf: () => summaries,
@@ -257,9 +314,6 @@ export async function readPhoneShape(
   ])
 }
 
-/** The longest that the page waits for a machine under its skeleton. */
-const MAC_WAIT_MS = 1000
-
 /** The machine of a new thread, and what the page knows of it. */
 export type DoorFacts = {
   /** The key of its source. */
@@ -281,25 +335,6 @@ function openingMachine({ all }: Pick<ThreadListSnapshot, "all">): string {
   return newest !== undefined && otherMachines.at(newest.source) !== null
     ? newest.source
     : HOME
-}
-
-/** When the read of each machine that runs now began. */
-const askedAt = new Map<string, number>()
-
-/** True while `waiting`, from `MAC_WAIT_MS` after the machine got the question. */
-function useQuiet(key: string, waiting: boolean): boolean {
-  const [quiet, setQuiet] = React.useState<string | null>(null)
-  React.useEffect(() => {
-    if (!waiting) return
-    // The loader of the page asked first, and waited too.
-    const asked = askedAt.get(key) ?? Date.now()
-    const timer = setTimeout(
-      () => setQuiet(key),
-      Math.max(0, asked + MAC_WAIT_MS - Date.now()),
-    )
-    return () => clearTimeout(timer)
-  }, [key, waiting])
-  return waiting && quiet === key
 }
 
 /**

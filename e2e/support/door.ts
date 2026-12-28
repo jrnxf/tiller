@@ -67,6 +67,11 @@ export type DoorRunner = {
    * It opens again on the same port.
    */
   offline(work: () => Promise<void>): Promise<void>
+  /**
+   * Holds each request at the front while `work` runs: the page gets a
+   * connection and no answer. The held ones go on after it.
+   */
+  silent(work: () => Promise<void>): Promise<void>
   /** `last` runs after the runner stopped, while its folder is still there. */
   stop(last?: () => void): Promise<void>
   /** Holds `data/` and `logs/` of the runner. The stop removes it. */
@@ -115,12 +120,13 @@ export async function makeCertificate(folder: string) {
 }
 
 /**
- * The HTTPS front of the door. `to` gives the port of the door. `port` is the
- * port of the front: 0 takes a free one.
+ * The HTTPS front of the door. `to` gives the port of the door. Each request
+ * waits for `answers`. `port` is the port of the front: 0 takes a free one.
  */
 function startFront(
   tls: { cert: Bun.BunFile; key: Bun.BunFile },
   to: () => number,
+  answers: () => Promise<void>,
   port = 0,
 ) {
   return Bun.serve({
@@ -135,6 +141,7 @@ function startFront(
       const url = new URL(request.url)
       const headers = new Headers(request.headers)
       headers.set("host", `localhost:${server.port}`)
+      await answers()
       try {
         return await fetch(
           `http://127.0.0.1:${to()}${url.pathname}${url.search}`,
@@ -305,7 +312,15 @@ export async function startDoorRunner(
   try {
     const port = await freePort()
     const certificate = await makeCertificate(folder)
-    let front = startFront(certificate, () => port)
+    let answers = Promise.resolve()
+    const open = (at?: number) =>
+      startFront(
+        certificate,
+        () => port,
+        () => answers,
+        at,
+      )
+    let front = open()
     cleanups.push(() => front.stop(true))
     const origin = `https://localhost:${front.port}`
 
@@ -404,7 +419,16 @@ export async function startDoorRunner(
         try {
           await work()
         } finally {
-          front = startFront(certificate, () => port, at)
+          front = open(at)
+        }
+      },
+      silent: async (work) => {
+        const held = Promise.withResolvers<void>()
+        answers = held.promise
+        try {
+          await work()
+        } finally {
+          held.resolve()
         }
       },
       stop: async (last) => {
