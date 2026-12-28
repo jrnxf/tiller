@@ -2,12 +2,13 @@
 
 Status: dropped. The owner dropped it on 2026-12-27: "I'd rather give the user explicit instructions of how to do the secret stuff themselves than provide an avenue for the secrets collection where an agent could go rogue." This replaces the picks of 2026-12-26 (section 7.4). The code of issue 01 was in 0.1.0-pre.36 to 0.1.0-pre.39, and it is removed. Issues 02 and 03 were never built. The rest of this file is history.
 
-What replaces it: a rule in the `chat` text for the agent (`toolInstructions` in `runner/tools/index.ts`). When a step needs a secret, the agent gives the owner the exact steps to do it in their own terminal or on the page of the service. It never asks for the value in the chat, and it goes on after the owner says that it is done.
+What replaces it: a rule in the `chat` text for the agent (`toolInstructions` in `runner/tools/index.ts`). When a step needs a secret, the agent gives the owner the exact steps to do it in their own terminal or on the page of the service. The command does not print the value. The agent never asks for the value in the chat and never reads or prints it, and it goes on after the owner says that it is done.
 
 What stays from the old releases:
 
 - A stored log can hold `secret.request` and `secret.update`. Each reader keeps them as unknown events (protocol rule 7) and shows nothing. No migration removes them.
 - No secret file can be left. Only a `secret.answer` command wrote one, and no released app sent that command, because issue 02 was not built. So the sweep at the start of the runner is removed too.
+
 Date: 2026-12-26.
 
 This spec builds on [tools for threads](../thread-tools/spec.md) (the tool server, the thread token, the redact sink), [the thread protocol](../thread-protocol/spec.md) and [the hub copy](../hub-copy/spec.md). The layout is in [the issue tracker note](../../agents/issue-tracker.md).

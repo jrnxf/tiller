@@ -38,7 +38,7 @@ export const toolInstructions: Partial<Record<ToolServerName, string>> = {
   chat: [
     "show shows a file of the folder of this thread to the owner in the chat: an image inline, an .html file as a page, any other file as a download.",
     "When the owner asks to see something, such as a screenshot, a chart, a page or a log, save it as a file in the folder of this thread and show it with show.",
-    "When a step needs a secret, such as a token, a password, an API key or a one-time code, never ask the owner for the value in the chat, and never tell the owner to paste it there: the chat keeps it. Give the owner the exact steps to do it without you: the whole command to run in their own terminal, such as gh auth login, or the page of the service and what to click there. Ask the owner to say when it is done, and end your turn. Continue after the owner says so.",
+    "When a step needs a secret, such as a token, a password, an API key or a one-time code, never ask the owner for the value in the chat, and never tell the owner to paste it there: the chat keeps it. Give the owner the exact steps to do it without you: the whole command to run in their own terminal, such as gh auth login, or the page of the service and what to click there. Give a command that does not print the value, and never read or print the value yourself. Ask the owner to say when it is done, and end your turn. Continue after the owner says so.",
   ].join("\n"),
   automations: [
     "These tools make reminders and automations for the owner, such as from: remind me to check the deploy every weekday at 9, or: when a pull request opens, review it. The hub keeps the time, also while this machine sleeps.",
