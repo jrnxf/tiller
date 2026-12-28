@@ -1,13 +1,13 @@
 # Folders of an added machine, and the paired devices in the terminal
 
-Status: built in PR NNNN. Changed from the plan: no path is new on the runner, the door or the bridge, because the socket had each one. So the tests check that the door refuses the paths that exist, and that a write reaches one machine only. The owner types the path of a folder, because the app has no browser for the disk of another machine.
+Status: built in PR 1182. Changed from the plan: no path is new on the runner, the door or the bridge, because the socket had each one. So the tests check that the door refuses the paths that exist, and that a write reaches one machine only. The owner types the path of a folder, because the app has no browser for the disk of another machine.
 
 Wave 5. Spec: [tiller with no server](../spec.md), sections 5.2 and 5.3. Desktop shell spec, section 5.26. Runner spec, section 5.11.
 
 ## What
 
 1. In the Mac app, Settings, Repositories shows a group "Folders on <name>" for each machine that the owner added over SSH. Each row has the name, the path and a "Not trusted" or "The folder is gone" note.
-2. "Add…" takes a full path on that machine and the trust in one dialog. A path that the machine refuses stays in the field, with the reason of the runner below it. When the path is a link, or the machine trusted the folder already, the row says which folder it trusts.
+2. "Add…" takes a full path on that machine and the trust in one dialog. A path that the machine refuses stays in the field, with the reason of the runner below it. When the path is a link, or the machine trusted the folder already, the "Add a repository" row says which folder it trusts.
 3. "Remove" asks first. It says when the machine no longer trusts the folder.
 4. A machine that is off shows "<name> does not answer." and no button. An open dialog keeps its path and offers no act until the machine answers.
 5. New thread reads the same list, so it offers a folder as soon as the owner trusts it, and drops one that the owner removes.
