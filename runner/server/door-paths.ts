@@ -3,13 +3,15 @@
 // names, so a new path of the socket stays closed until a task adds its line
 // here. The terminals, the pairings, the removal of a device, the settings,
 // the door itself, the hub and the repositories have no line on purpose.
+import { DOOR_CHECK_PATH } from "./door-check"
+
 import type { Command } from "@jrnxf/tiller/chat/protocol"
 
 export type DoorPath = {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
   /** The exact path. `:id` takes one part of letters, digits, `-` and `_`. */
   path: string
-  /** Answers with no credential. Only a redeem has it. */
+  /** Answers with no credential. Only a redeem and the check have it. */
   public?: true
   /**
    * How the door serves the path:
@@ -18,9 +20,9 @@ export type DoorPath = {
    * - stream: the handler answers with events, under the stream bounds.
    * - command: as absent, for a command of `DOOR_COMMANDS`.
    * - upload: the handler reads the raw bytes, under the upload bounds.
-   * - redeem, device: the door answers itself.
+   * - redeem, check, device: the door answers itself.
    */
-  serve?: "stream" | "command" | "upload" | "redeem" | "device"
+  serve?: "stream" | "command" | "upload" | "redeem" | "check" | "device"
   /** The most bytes of a JSON body. A path that takes a body needs it. */
   maxBody?: number
 }
@@ -53,6 +55,13 @@ export const DOOR_PATHS: readonly DoorPath[] = [
     serve: "redeem",
     public: true,
     maxBody: 4 * KIB,
+  },
+  // The proof of a check of the public origin, only while that check runs.
+  {
+    method: "GET",
+    path: `${DOOR_CHECK_PATH}/:id`,
+    serve: "check",
+    public: true,
   },
   { method: "GET", path: "/v1/devices", serve: "device" },
 ]
