@@ -419,6 +419,29 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
       })
       return accepted(command, entry.seq)
     }
+    // As the runner: the children go with their parent.
+    case "thread.settle":
+    case "thread.snooze": {
+      const at = Date.now()
+      for (const row of store.summaries()) {
+        const child = row.parent === thread.id && !row.archived
+        const one = store.thread(row.id)
+        if (one === undefined || (one !== thread && !child)) continue
+        const { settled: _was, snooze, returnedAt: _back, ...gaps } = one.gaps
+        if (command.type === "thread.snooze") {
+          one.gaps =
+            command.until === null
+              ? { ...one.gaps, returnedAt: at, snooze: undefined }
+              : { ...gaps, snooze: { until: command.until, at } }
+        } else {
+          one.gaps = command.settled
+            ? { ...gaps, settled: { at, seq: row.newsSeq ?? row.seq } }
+            : { ...gaps, returnedAt: at, snooze }
+        }
+        store.setGaps(row.id, {})
+      }
+      return accepted(command)
+    }
     case "option.set": {
       // As in the host, a listed choice or a custom model name.
       // The entry writes the change, and the

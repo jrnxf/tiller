@@ -1,6 +1,6 @@
 # Settle
 
-Status: not started.
+Status: done, less the Settled section on screen (item 8).
 
 Wave 2. Spec: [thread sections](../spec.md), sections 4.1, 4.2, 4.7, 4.9 and 4.10. Needs: task 1.
 

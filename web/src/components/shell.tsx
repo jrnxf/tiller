@@ -476,10 +476,16 @@ function ShellBody() {
         }
         return
       }
-      // S snoozes the open thread until tomorrow (spec 5.17).
+      // S snoozes the open thread until tomorrow, and wakes a snoozed one.
       if (isKey(key, "snooze") && openThread !== undefined) {
         event.preventDefault()
-        void rowActions.snooze(openThread)
+        void rowActions.toggleSnoozed(openThread)
+        return
+      }
+      // E settles the open thread, and takes a settled one back.
+      if (isKey(key, "settle") && openThread !== undefined) {
+        event.preventDefault()
+        void rowActions.toggleSettled(openThread)
         return
       }
       // The one-key N is for the browser, where ⌘N opens a window. The

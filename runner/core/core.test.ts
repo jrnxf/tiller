@@ -42,6 +42,7 @@ import { installCodex } from "../providers/codex"
 import { makeRepositories } from "../repositories/list"
 import { markableTempdir } from "../repositories/markable-temp"
 import { RESTART_SUBTYPE } from "../restart/rule"
+import { dropSectionColumns } from "../store/older-store"
 import { openStore, STORE_FILE, type Store } from "../store/store"
 import { CHOICE_ROWS_MAX } from "../thread/choices"
 import { HOST_REFUSAL, makeThreadHost, PAUSED_REASON } from "../thread/host"
@@ -4357,6 +4358,7 @@ describe("the summary facts", () => {
     side.exec("ALTER TABLE threads DROP COLUMN state_name")
     side.exec("ALTER TABLE threads DROP COLUMN state_since")
     side.exec("DROP TABLE automation_runs")
+    dropSectionColumns(side)
     side.exec("PRAGMA user_version = 7")
     side.close()
 

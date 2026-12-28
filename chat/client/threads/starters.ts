@@ -1,4 +1,4 @@
-import { pullRequestStatus } from "../../protocol"
+import { isSettled, pullRequestStatus } from "../../protocol"
 // The starters of the new thread page: up to three threads of the picked
 // repository whose next step is the owner's. A failed check that no agent
 // fixes comes first, then a thread that needs you, then a pull request
@@ -40,6 +40,7 @@ function withAge(text: string, summary: ThreadRow, now: number): string {
 function starterOf(thread: ListThread, context: ThreadContext): Starter | null {
   const { summary } = thread
   if (isSnoozed(thread, context.marks, context.now)) return null
+  if (isSettled(summary)) return null
   const owner = ownerOf(
     ownerInputOf(summary, {
       seenSeq: seenSeqOf(summary, context.marks),

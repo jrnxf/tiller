@@ -170,10 +170,11 @@ export function useFullList(): FullList {
 
 /**
  * ↑ and ↓ (or k and j) move the keyboard mark, Enter opens the marked row,
- * S snoozes it, and Esc shrinks the list (spec 5.8). The keys work only while the list is
- * wide, outside a field and with no open layer. The list covers the page,
- * so it takes each one-key shortcut first (capture) and the page under it
- * does not get it: a question card does not take Esc or a number.
+ * S snoozes it, E settles it, and Esc shrinks the list (spec 5.8). The keys
+ * work only while the list is wide, outside a field and with no open layer.
+ * The list covers the page, so it takes each one-key shortcut first
+ * (capture) and the page under it does not get it: a question card does not
+ * take Esc or a number.
  */
 export function useFullListKeys({
   active,
@@ -183,6 +184,7 @@ export function useFullListKeys({
   open,
   shrink,
   snooze,
+  settle,
 }: {
   active: boolean
   /** The ids of the rows, in the order they show. */
@@ -193,6 +195,8 @@ export function useFullListKeys({
   shrink: () => void
   /** S: snoozes the marked thread until tomorrow (spec 5.17). */
   snooze?: (id: string) => void
+  /** E: settles the marked thread, or takes a settled one back. */
+  settle?: (id: string) => void
 }) {
   React.useEffect(() => {
     if (!active) return
@@ -226,6 +230,11 @@ export function useFullListKeys({
         snooze(mark)
         return
       }
+      if (isKey(key, "settle") && mark !== null && settle !== undefined) {
+        event.preventDefault()
+        settle(mark)
+        return
+      }
       // Enter on a focused link or button clicks it by itself.
       const target = event.target
       const onControl =
@@ -237,7 +246,7 @@ export function useFullListKeys({
     }
     window.addEventListener("keydown", onKey, { capture: true })
     return () => window.removeEventListener("keydown", onKey, { capture: true })
-  }, [active, rows, mark, setMark, open, shrink, snooze])
+  }, [active, rows, mark, setMark, open, shrink, snooze, settle])
 }
 
 // --- The top row --------------------------------------------------------------

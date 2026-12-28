@@ -1,6 +1,6 @@
 # The snooze in the runner
 
-Status: not started.
+Status: done.
 
 Wave 3. Spec: [thread sections](../spec.md), sections 4.1, 4.2, 4.4 and 4.8. Needs: task 2.
 

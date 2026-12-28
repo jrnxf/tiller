@@ -19,10 +19,11 @@ type Context = { needsYou: ReadonlySet<string>; marks: LocalMarks }
 export function treeTimeOf(
   node: TreeNode,
   needsYou: ReadonlySet<string>,
+  now: number,
 ): number {
   const [first, ...rest] = threadsOfTree(node)
   const timeOf = ({ summary }: ListThread) =>
-    sectionTimeOf({ summary, needs: needsYou.has(summary.id), snoozed: false })
+    sectionTimeOf({ summary, needs: needsYou.has(summary.id) }, now)
   return Math.max(
     timeOf(first),
     ...rest.filter(({ summary }) => needsYou.has(summary.id)).map(timeOf),
@@ -33,25 +34,27 @@ export function treeTimeOf(
 export function byTreeTime(
   nodes: readonly TreeNode[],
   needsYou: ReadonlySet<string>,
+  now: number,
 ): TreeNode[] {
   return nodes
-    .map((node) => ({ node, at: treeTimeOf(node, needsYou) }))
+    .map((node) => ({ node, at: treeTimeOf(node, needsYou, now) }))
     .toSorted((a, b) => b.at - a.at)
     .map(({ node }) => node)
 }
 
 const waits = ({ summary }: ListThread) => (summary.state === "waiting" ? 1 : 0)
-const needsAt = ({ summary }: ListThread) =>
-  sectionTimeOf({ summary, needs: true, snoozed: false })
 
 /** The threads that need the owner, for the cards: the ones that wait first. */
 export function needsRowsOf(
   threads: readonly ListThread[],
   needsYou: ReadonlySet<string>,
+  now: number,
 ): ListThread[] {
+  const at = ({ summary }: ListThread) =>
+    sectionTimeOf({ summary, needs: true }, now)
   return threads
     .filter(({ summary }) => needsYou.has(summary.id))
-    .toSorted((a, b) => waits(b) - waits(a) || needsAt(b) - needsAt(a))
+    .toSorted((a, b) => waits(b) - waits(a) || at(b) - at(a))
 }
 
 /** The pinned trees in the order of their pins, and the others. */
@@ -99,8 +102,11 @@ export function partsByState(
 /** The trees by day. `today` is the start of the day of the owner. */
 export function partsByDay(
   nodes: readonly TreeNode[],
-  needsYou: ReadonlySet<string>,
-  today: number,
+  {
+    needsYou,
+    now,
+    today,
+  }: { needsYou: ReadonlySet<string>; now: number; today: number },
 ): ListPart[] {
   const date = new Date(today)
   // By the calendar: a day is not 24 hours when the clock changes.
@@ -108,7 +114,7 @@ export function partsByDay(
   const week = date.getTime()
   const within = (from: number, to: number) =>
     nodes.filter((node) => {
-      const at = treeTimeOf(node, needsYou)
+      const at = treeTimeOf(node, needsYou, now)
       return at >= from && at < to
     })
   return filled([

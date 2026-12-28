@@ -172,6 +172,28 @@ export type StoredSettings = {
   paused: boolean
 }
 
+/**
+ * What the owner decided about the section of a thread (thread sections spec
+ * 4.1). State of the reader, not of the log.
+ */
+export type SectionMarks = {
+  /** The settle: its time, and the `newsSeq` of the thread then. */
+  settled: { at: number; seq: number } | null
+  /** When the owner took the thread back into the active list. */
+  returnedAt: number | null
+  /** The `newsSeq` at that return: with no news since, no rule settles it. */
+  keptSeq: number | null
+  /** The snooze: when it ends, and when the owner set it. */
+  snooze: { until: number; at: number } | null
+}
+
+export const NO_SECTION_MARKS: SectionMarks = Object.freeze({
+  settled: null,
+  returnedAt: null,
+  keptSeq: null,
+  snooze: null,
+})
+
 /** The state name of a thread, and the time in ms that it got it. */
 export type StateMark = { name: string; since: number }
 
@@ -224,6 +246,8 @@ export type StepWrite = {
    * owner. A smaller mark than the stored one keeps the stored one.
    */
   seen?: number
+  /** The section marks after the step, all of them. */
+  section?: SectionMarks
   /**
    * Links a pull request to the thread, with the `pr.link` entry of the
    * same step. A pull request that the thread has keeps its row.
@@ -389,6 +413,8 @@ export type Store = {
    * stored one. It gives the mark after the write, or null for no thread.
    */
   raiseSeen(thread: string, seq: number): number | null
+  /** The section marks of a thread: none for no thread. */
+  sectionMarks(thread: string): SectionMarks
   /**
    * The state name of a thread and the time it got it (protocol 5.17), or
    * null for no thread or no mark yet.
@@ -772,6 +798,19 @@ function storedThread(row: typeof threads.$inferSelect): StoredThread {
   }
 }
 
+/** The columns of the section marks. */
+function sectionColumns(marks: SectionMarks) {
+  const { settled, returnedAt, keptSeq, snooze } = marks
+  return {
+    settledAt: settled?.at ?? null,
+    settledSeq: settled?.seq ?? null,
+    returnedAt,
+    keptSeq,
+    snoozedUntil: snooze?.until ?? null,
+    snoozedAt: snooze?.at ?? null,
+  }
+}
+
 function pullRequestOf(
   row: typeof pullRequests.$inferSelect,
 ): StoredPullRequest {
@@ -978,6 +1017,9 @@ export function openStore(options: StoreOptions): Store {
                 ...(step.seen === undefined
                   ? {}
                   : { seenSeq: sql`max(${threads.seenSeq}, ${step.seen})` }),
+                ...(step.section === undefined
+                  ? {}
+                  : sectionColumns(step.section)),
               })
               .where(eq(threads.id, thread))
               .returning({ id: threads.id })
@@ -1609,6 +1651,27 @@ export function openStore(options: StoreOptions): Store {
           .all(),
       )
       return row?.seenSeq ?? null
+    },
+
+    sectionMarks(thread) {
+      const row = run(() =>
+        orm.select().from(threads).where(eq(threads.id, thread)).get(),
+      )
+      if (row === undefined) return NO_SECTION_MARKS
+      const { settledAt, settledSeq, returnedAt, keptSeq } = row
+      const { snoozedUntil, snoozedAt } = row
+      return {
+        settled:
+          settledAt === null || settledSeq === null
+            ? null
+            : { at: settledAt, seq: settledSeq },
+        returnedAt,
+        keptSeq,
+        snooze:
+          snoozedUntil === null || snoozedAt === null
+            ? null
+            : { until: snoozedUntil, at: snoozedAt },
+      }
     },
 
     stateMark(thread) {

@@ -331,6 +331,8 @@ export async function searchLog(
 /** A thread command of the row menu, with no `id` and no `thread` yet. */
 export type RowCommand =
   | { type: "thread.update"; title?: string; archived?: boolean }
+  | { type: "thread.settle"; settled: boolean }
+  | { type: "thread.snooze"; until: number | null }
   | { type: "thread.delete" }
 
 /**

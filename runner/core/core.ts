@@ -668,6 +668,15 @@ export function startRunner(options: RunnerOptions): Runner {
       seq: facts.seq,
       ...(facts.workSeq < facts.seq ? { workSeq: facts.workSeq } : {}),
       seenSeq: facts.seenSeq,
+      ...(facts.section.settled === null
+        ? {}
+        : { settled: facts.section.settled }),
+      ...(facts.section.snooze === null
+        ? {}
+        : { snooze: facts.section.snooze }),
+      ...(facts.section.returnedAt === null
+        ? {}
+        : { returnedAt: facts.section.returnedAt }),
       stateSince: facts.stateSince,
       ...(reason === undefined ? {} : { reason }),
       latestEvent: facts.latestEvent,
@@ -1207,6 +1216,13 @@ export function startRunner(options: RunnerOptions): Runner {
         // The children stay. The turn of each one that runs stops.
         children.deleted(thread)
       }
+      if (
+        (command.type === "thread.settle" ||
+          command.type === "thread.snooze") &&
+        receipt.state === "accepted"
+      ) {
+        await toChildren(command)
+      }
       return receipt
     }
     const kept = keptReceipt(command)
@@ -1243,6 +1259,25 @@ export function startRunner(options: RunnerOptions): Runner {
       throw error
     } finally {
       countTurns()
+    }
+  }
+
+  /**
+   * Sends a section command of a parent to each child that is not archived
+   * (thread sections spec 4.2). The id comes from the command, so a retry
+   * has no second effect.
+   */
+  async function toChildren(
+    sent: Extract<Command, { type: "thread.settle" | "thread.snooze" }>,
+  ) {
+    for (const { id: child } of list
+      .summaries()
+      .filter((one) => one.parent === sent.thread && !one.archived)) {
+      await command({
+        ...sent,
+        id: causeId(`section:${sent.id}:${child}`),
+        thread: child,
+      })
     }
   }
 

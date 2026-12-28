@@ -164,6 +164,26 @@ export const keyTable = [
     action: "Snooze until tomorrow",
     places: ["thread", "full-list"],
   },
+  // One key for both ways: S wakes a snoozed thread.
+  {
+    id: "wake",
+    chord: { key: "s" },
+    action: "Wake a snoozed thread",
+    places: ["thread", "full-list"],
+  },
+  // One key for both ways: E settles a thread, and takes a settled one back.
+  {
+    id: "settle",
+    chord: { key: "e" },
+    action: "Settle the thread",
+    places: ["thread", "full-list"],
+  },
+  {
+    id: "unsettle",
+    chord: { key: "e" },
+    action: "Un-settle a settled thread",
+    places: ["thread", "full-list"],
+  },
   // "Open in" of the thread view (desktop shell issue 17): the split button
   // binds it. A browser has no way to start an editor.
   {

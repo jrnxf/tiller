@@ -163,12 +163,16 @@ const OPEN_CHILDREN_MAX = 200
 /** The most cards before "N more". */
 const CARDS_MAX = 3
 
+/** The most settled rows before "Show more". */
+const SETTLED_MAX = 10
+
 /**
  * The parts that open at the end of the list, from the strip over the foot,
  * each with its stable id.
  */
 const lowParts = [
   { id: "section-snoozed", section: "snoozed", label: "Snoozed" },
+  { id: "section-settled", section: "settled", label: "Settled" },
 ] as const
 
 type LowPart = (typeof lowParts)[number]["id"]
@@ -618,8 +622,8 @@ type ListItem = { key: string; low: boolean } & (
     }
   | { kind: "heading"; id: string; label: string; count: number }
   | { kind: "card"; thread: ListThread }
-  /** The button that shows each card, or only the first ones. */
-  | { kind: "more"; hidden: number }
+  /** The button that shows each card or each settled row. */
+  | { kind: "more"; id: "more-cards" | "more-settled"; hidden: number }
   | {
       kind: "node"
       node: TreeNode
@@ -738,6 +742,7 @@ export function ThinSidebar({
   const pins = usePins()
   const [openLow, setOpenLow] = React.useState<ReadonlySet<LowPart>>(new Set())
   const [allCards, setAllCards] = React.useState(false)
+  const [allSettled, setAllSettled] = React.useState(false)
   // A project with no thread left filters nothing: its button could not say
   // why the list is empty.
   const [keptProject, keepProject] = useKept(PROJECT_KEY)
@@ -776,7 +781,7 @@ export function ThinSidebar({
     () =>
       needsOnly || rows.needsYou !== "cards"
         ? []
-        : needsRowsOf(threads, needsYou),
+        : needsRowsOf(threads, needsYou, now),
     [needsOnly, rows.needsYou, threads, needsYou],
   )
   const sections = React.useMemo(() => {
@@ -789,7 +794,7 @@ export function ThinSidebar({
   const { pinned, rest } = React.useMemo(
     () =>
       splitPins(
-        byTreeTime([...sections.active, ...sections.working], needsYou),
+        byTreeTime([...sections.active, ...sections.working], needsYou, now),
         pins,
       ),
     [sections, needsYou, pins],
@@ -916,10 +921,10 @@ export function ThinSidebar({
         const ids = new Set(pinned)
         return partsByState(
           {
-            active: byTreeTime(sections.active, needsYou).filter(
+            active: byTreeTime(sections.active, needsYou, now).filter(
               (node) => !ids.has(node),
             ),
-            working: byTreeTime(sections.working, needsYou).filter(
+            working: byTreeTime(sections.working, needsYou, now).filter(
               (node) => !ids.has(node),
             ),
           },
@@ -927,7 +932,7 @@ export function ThinSidebar({
         )
       }
       case "day":
-        return partsByDay(rest, needsYou, today)
+        return partsByDay(rest, { needsYou, now, today })
     }
   }, [rows.groupBy, pinned, rest, sections, needsYou, marks, today])
   // The list as flat items, for the virtual list: only the items in view
@@ -959,7 +964,7 @@ export function ThinSidebar({
     }
     // The filter is a flat list: each thread that needs the owner is its own
     // row, and no fold can hide one.
-    if (needsOnly) addNodes(flat(needsRowsOf(threads, needsYou)))
+    if (needsOnly) addNodes(flat(needsRowsOf(threads, needsYou, now)))
     else {
       if (cards.length > 0) addHeading("needs-cards", "Needs you", cards.length)
       // A row of the wide list has the buttons of a card in its band.
@@ -975,7 +980,13 @@ export function ThinSidebar({
           })
         }
         if (hidden > 0) {
-          items.push({ kind: "more", key: "more-cards", low: false, hidden })
+          items.push({
+            kind: "more",
+            key: "more-cards",
+            id: "more-cards",
+            low: false,
+            hidden,
+          })
         }
       }
       if (pinned.length > 0) addHeading("pinned", "Pinned", pinned.length)
@@ -984,7 +995,7 @@ export function ThinSidebar({
         const closed = folds.has(group.key)
         const nodes = closed
           ? []
-          : byTreeTime(threadTree(group.threads), needsYou)
+          : byTreeTime(threadTree(group.threads), needsYou, now)
         items.push({
           kind: "group",
           key: `group:${group.key}`,
@@ -1003,7 +1014,20 @@ export function ThinSidebar({
         const nodes = sections[section]
         if (!openLow.has(id) || nodes.length === 0) continue
         addHeading(id, label, nodes.length, true)
-        addNodes(nodes, { low: true })
+        const hidden =
+          section === "settled" && !allSettled ? nodes.length - SETTLED_MAX : 0
+        addNodes(hidden > 0 ? nodes.slice(0, SETTLED_MAX) : nodes, {
+          low: true,
+        })
+        if (hidden > 0) {
+          items.push({
+            kind: "more",
+            key: "more-settled",
+            id: "more-settled",
+            low: true,
+            hidden,
+          })
+        }
       }
     }
     const indexOfKey = new Map<string, number>()
@@ -1030,6 +1054,7 @@ export function ThinSidebar({
     needsYou,
     cards,
     allCards,
+    allSettled,
     pinned,
     groups,
     parts,
@@ -1568,7 +1593,7 @@ export function ThinSidebar({
         pinned={depth > 0 || item.low || needsOnly ? null : pins.includes(id)}
         wakesAt={
           isSnoozed(thread, marks, now)
-            ? (marks.snoozes[id]?.until ?? null)
+            ? (thread.summary.snooze?.until ?? null)
             : null
         }
         onNavigate={onRowNavigate}
@@ -1749,12 +1774,22 @@ export function ThinSidebar({
                     ) : item.kind === "more" ? (
                       <button
                         type="button"
-                        data-command="more-cards"
-                        aria-expanded={allCards}
-                        onClick={() => setAllCards((all) => !all)}
+                        data-command={item.id}
+                        aria-expanded={
+                          item.id === "more-cards" ? allCards : undefined
+                        }
+                        onClick={() =>
+                          item.id === "more-cards"
+                            ? setAllCards((all) => !all)
+                            : setAllSettled(true)
+                        }
                         className={textButton}
                       >
-                        {allCards ? "Show less" : `${item.hidden} more`}
+                        {item.id === "more-settled"
+                          ? "Show more"
+                          : allCards
+                            ? "Show less"
+                            : `${item.hidden} more`}
                       </button>
                     ) : (
                       <TreeRows
