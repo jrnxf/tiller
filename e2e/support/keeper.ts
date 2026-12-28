@@ -4,7 +4,8 @@
 //
 // A run that is stopped hard runs no cleanup, and a runner never ends by
 // itself. So this process holds the read end of a pipe from the test process.
-// A line on it stops the runner, and the folder stays. The end of the pipe
+// A line on it stops the runner, and the folder stays. The line "kill" ends the
+// runner as a crash does, with no word to it. The end of the pipe
 // means that the test process is gone: the runner stops, and the folder goes.
 import { rm } from "node:fs/promises"
 import { join } from "node:path"
@@ -29,9 +30,9 @@ const runner = Bun.spawn(
 )
 
 let ending = false
-async function end(): Promise<number> {
+async function end(signal: "SIGTERM" | "SIGKILL"): Promise<number> {
   ending = true
-  runner.kill("SIGTERM")
+  runner.kill(signal)
   const timer = setTimeout(() => runner.kill("SIGKILL"), STOP_MS)
   const code = await runner.exited
   clearTimeout(timer)
@@ -45,7 +46,8 @@ void runner.exited.then(async (code) => {
   if (!ending) process.exit(code)
 })
 
-const { done } = await Bun.stdin.stream().getReader().read()
-const code = await end()
+const { done, value } = await Bun.stdin.stream().getReader().read()
+const crash = !done && new TextDecoder().decode(value).trim() === "kill"
+const code = await end(crash ? "SIGKILL" : "SIGTERM")
 if (done) await rm(folder, { recursive: true, force: true })
 process.exit(code)
