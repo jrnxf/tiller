@@ -33,7 +33,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { runPair } from "../access/cli"
+import { runPair, runPhone } from "../access/cli"
 import { keepAwakeOnPower } from "../awake/fake"
 import { startRunner, type Runner, type RunnerOptions } from "../core/core"
 import {
@@ -1721,4 +1721,36 @@ test("the link of the pair command pairs a phone, and the owner removes it", asy
   printed.length = 0
   expect(await pair("--origin", "http://tiller.example.com")).toBe(2)
   expect(printed.join("\n")).not.toContain("pair#")
+})
+
+// The bug: on a machine with no screen, no command turns the phone access on,
+// or the command says that all is well while the address reaches nothing.
+test("the phone command turns the access on, and says that my address is dead", async () => {
+  const h = harness()
+  const phone = async (...args: string[]) => {
+    const printed: string[] = []
+    const print = (line: string) => printed.push(line)
+    const code = await runPhone(args, { socket: h.server.path, print })
+    return { code, text: printed.join("\n") }
+  }
+  const free = Bun.serve({ port: 0, fetch: () => new Response() })
+  const port = String(free.port)
+  void free.stop(true)
+
+  expect((await phone("on")).code).toBe(1)
+  expect((await phone("on", "--origin", "http://example.com")).code).toBe(2)
+  const on = await phone(
+    "on",
+    "--origin",
+    "https://localhost:1",
+    "--port",
+    port,
+  )
+  expect(on.code).toBe(0)
+  expect(on.text).toContain("No server answers at https://localhost:1.")
+  expect((await fetch(`http://127.0.0.1:${port}/v1/info`)).status).toBe(403)
+
+  expect((await phone("off")).code).toBe(0)
+  expect((await phone("status")).text).toBe("Phone access is off.")
+  await expect(fetch(`http://127.0.0.1:${port}/v1/info`)).rejects.toThrow()
 })
