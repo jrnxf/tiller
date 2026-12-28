@@ -98,7 +98,9 @@ async function start(github = client): Promise<Runner> {
       }),
   })
   runner = started
-  started.clock.onNews((one) => news.push(one))
+  started.clock.onNews((one) => {
+    news.push(one)
+  })
   await started.ready
   startLoop({ clock: started.clock, store: started.events, github })
   return started

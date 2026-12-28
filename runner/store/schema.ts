@@ -16,6 +16,7 @@ import type {
   GitHubEvent,
   GitHubReadState,
   GitHubRepositoryState,
+  ReminderPost,
   ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -33,6 +34,9 @@ export type RunCommand = Extract<
   Command,
   { type: "thread.create" | "message.send" }
 >
+
+/** The words of a push that waits, as its due time fixed them. */
+export type ReminderTells = { name: string; prompt: string }
 
 /** One row for each thread that the runner owns. */
 export const threads = sqliteTable("threads", {
@@ -523,8 +527,13 @@ export const automationRuns = sqliteTable("automation_runs", {
   thread: text("thread"),
   /** The first turn of the run, once its message is in the log. */
   turn: text("turn"),
-  /** The command of the run, until the core of the runner took it. */
-  sends: text("sends", { mode: "json" }).$type<RunCommand>(),
+  /**
+   * The command of the run, or the line of a reminder, until the core of the
+   * runner took it.
+   */
+  sends: text("sends", { mode: "json" }).$type<RunCommand | ReminderPost>(),
+  /** The push of a reminder, until a listener of the clock took it. */
+  tells: text("tells", { mode: "json" }).$type<ReminderTells>(),
   by: text("by").$type<AutomationRunBy>().notNull(),
   /** How many events the row holds. Null for a due time and a "Run now". */
   events: integer("events"),

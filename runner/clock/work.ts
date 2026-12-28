@@ -11,6 +11,9 @@ import type { Store } from "../store/store"
  * - failed: a run failed, or could not start.
  * - asks: a run waits on an approval or an answer. `again` is true for each
  *   one after the first, one a day (automations spec 5.9).
+ * - reminder: a reminder is due. `thread` is null when no thread gets its
+ *   line. This one comes again until a listener took it (`Clock.onNews`), so
+ *   the sender claims it by its `run`.
  * - reads_stopped: no GitHub event starts these automations until the owner
  *   signs in, or can read the repository (event triggers spec 5.11).
  */
@@ -22,6 +25,7 @@ export type AutomationNews = {
       | { kind: "missed" }
       | { kind: "failed"; run: string; thread: string | null }
       | { kind: "asks"; run: string; thread: string; again: boolean }
+      | { kind: "reminder"; run: string; thread: string | null }
     ))
   | { kind: "reads_stopped"; automations: string[] }
 )
@@ -56,6 +60,11 @@ export type Work = {
   /** The automations that changed, or whose history did. */
   changed: string[]
   news: AutomationNews[]
+  /**
+   * The rows of the reminders that fired. The clock reads each row again after
+   * the commit, so one that was taken back tells nothing.
+   */
+  reminders: string[]
 }
 
 /**

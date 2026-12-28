@@ -1,20 +1,23 @@
 // What a due time of an automation does (automations spec 5.4). The act
-// writes nothing: a run gives the command that starts it, and the row of the
-// run keeps that command until the core took it (./clock.ts).
+// writes nothing: a run gives the command that starts it, and a reminder its
+// line and its push. The row of the run keeps each one until it was taken
+// (./clock.ts).
 import { firstMessageOf } from "../../shared/automations/first-message"
 import { AutomationError } from "../../shared/automations/limits"
 import { checkAutomationMode } from "../../shared/automations/modes"
+import { reminderLine } from "../../shared/automations/reminder"
 import { runTitle } from "../../shared/automations/run"
 
 import type {
   AutomationFrom,
   Refusal,
+  ReminderPost,
   TurnOptions,
 } from "@jrnxf/tiller/chat/protocol"
 
 import type { FiredEvents } from "../../shared/automations/first-message"
 import type { AutomationRecord } from "../../shared/automations/record"
-import type { RunCommand } from "../store/schema"
+import type { ReminderTells, RunCommand } from "../store/schema"
 import type { ClockStore, Work } from "./work"
 
 /** One firing of an automation. */
@@ -29,23 +32,42 @@ export type Fire = {
 
 export type Acted =
   | { kind: "sends"; command: RunCommand }
+  /**
+   * A reminder: it is over at once. `line` is null when no thread gets one,
+   * and nothing about the line stops the push.
+   */
+  | { kind: "reminds"; line: ReminderPost | null; tells: ReminderTells }
   /** It cannot start. The history says why, and nothing tries it again. */
   | ({ kind: "refused" } & Refusal)
 
 export type Act = (work: Work, fire: Fire) => Acted
 
 export const act: Act = (work, fire) =>
-  fire.automation.kind === "run" ? startRun(work, fire) : remind()
+  fire.automation.kind === "run" ? startRun(work, fire) : remind(work, fire)
 
 /**
- * The place of the reminders: one line in a thread and one push, with no
- * turn of a model (automations spec 5.6). They are not built yet.
+ * One line in a thread and one push, with no turn of a model (automations
+ * spec 5.6). A reminder has no limit of 12h: a late one says so.
  */
-function remind(): Acted {
+function remind(
+  { store }: Work,
+  { automation, run, dueAt, events }: Fire,
+): Acted {
+  const { id, name, prompt, thread } = automation
   return {
-    kind: "refused",
-    code: "not_built",
-    message: "This version of tiller cannot send a reminder yet.",
+    kind: "reminds",
+    line:
+      thread === null || store.thread(thread) === null
+        ? null
+        : {
+            type: "reminder.post",
+            id: run,
+            thread,
+            text: reminderLine({ prompt, events }),
+            dueAt: dueAt.getTime(),
+            automation: { id, name },
+          },
+    tells: { name, prompt },
   }
 }
 

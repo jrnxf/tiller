@@ -531,14 +531,30 @@ CREATE TABLE IF NOT EXISTS automation_clock (
 ) STRICT;
 `
 
-// Version 21: how the reads of GitHub go, and what the owner heard of it
-// (event triggers spec 5.11). To go back to version 20: `DROP TABLE
-// event_reads; DROP TABLE event_sign_in; PRAGMA user_version = 20;`, and the
+// Version 21: the push of a reminder that nobody took yet, and an index for
+// each thing that a run still sends (no server spec 5.8). To go back to
+// version 20: `DROP INDEX automation_runs_sends; DROP INDEX
+// automation_runs_tells; ALTER TABLE automation_runs DROP COLUMN tells; PRAGMA
+// user_version = 20;`. A step runs by its place in STEPS, so a dev store from
+// an earlier build of this branch, when this step had another number, skipped
+// the step of main that took that number. Delete such a store: it opens, but
+// it is broken.
+const VERSION_21 = `
+ALTER TABLE automation_runs ADD COLUMN tells TEXT;
+CREATE INDEX IF NOT EXISTS automation_runs_sends
+  ON automation_runs (due_at, id) WHERE sends IS NOT NULL;
+CREATE INDEX IF NOT EXISTS automation_runs_tells
+  ON automation_runs (due_at, id) WHERE tells IS NOT NULL;
+`
+
+// Version 22: how the reads of GitHub go, and what the owner heard of it
+// (event triggers spec 5.11). To go back to version 21: `DROP TABLE
+// event_reads; DROP TABLE event_sign_in; PRAGMA user_version = 21;`, and the
 // owner can hear of a lost sign-in once more. A step runs by its place in
 // STEPS, so a dev store from an earlier build of this branch, when this step
 // had another number, skipped the step of main that took that number. Delete
 // such a store: it opens, but it is broken.
-const VERSION_21 = `
+const VERSION_22 = `
 CREATE TABLE IF NOT EXISTS event_reads (
   repository TEXT PRIMARY KEY NOT NULL,
   state TEXT NOT NULL,
@@ -639,6 +655,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_19],
   [VERSION_20],
   [VERSION_21],
+  [VERSION_22],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

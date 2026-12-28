@@ -319,6 +319,7 @@ describe("the store", () => {
     side.exec("DROP TABLE runner_receipts")
     side.exec("DROP TABLE approved_commands")
     side.exec("DROP INDEX entries_turn")
+    side.exec("DROP TABLE automation_runs")
     side.exec("PRAGMA user_version = 1")
     side.close()
 
@@ -400,6 +401,7 @@ describe("the store", () => {
     ]) {
       side.exec(`DROP TABLE ${table}`)
     }
+    side.exec("DROP TABLE automation_runs")
     side.exec("PRAGMA user_version = 9")
     side.close()
 
@@ -791,6 +793,7 @@ describe("the store", () => {
       side.exec("DROP TABLE search_threads")
       side.exec("DROP TABLE acp_agents")
       side.exec("DROP TABLE runner_receipts")
+      side.exec("DROP TABLE automation_runs")
       side.exec("PRAGMA user_version = 9")
       side.close()
 
