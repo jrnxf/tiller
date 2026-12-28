@@ -195,17 +195,14 @@ The section rule never reads local storage. The last task removes the mover and 
 
 ### 4.10 The screens
 
-**The sidebar.** Sections are the default. From the top: the Active rows with no header, then Working, Snoozed and Settled, each with a header of 12px that shows the name and the count. A section with no thread shows no header.
+**The sidebar.** The list has the groups that the owner picked in the filter panel (4.11). A thread that is snoozed or settled leaves the groups.
 
-- **The place of the sections.** With free space in the list, Working, Snoozed and Settled sit at its bottom, over the foot bar, as in T3. With no free space they follow the active rows and scroll with them.
-- **Folds.** A click on a header folds the section. The device keeps the folds under a new key. Working starts open. Snoozed and Settled start folded, so the list opens on what matters now.
-- **The tree.** Children stay under their parent, with the fold of today.
-- **The virtual list.** A section is a header item, as a repository group is today. Settled shows its first 10 rows and one "Show more" item.
+- **The strip.** Over the foot bar, "1 snoozed" and "38 settled" are text buttons. A press opens that part at the end of the list, and a second press closes it. A part with no thread has no button. The open parts are not kept.
+- **The tree.** Children stay under their parent and are closed by default. A closed parent shows the count of its children and the most urgent mark under it. The device keeps the open parents.
+- **The virtual list.** A heading, a card and a tree are each one item. Settled shows its first 10 rows and one "Show more" item.
 - **Keys.** "Next thread" and "Previous thread" walk the rows in the order on screen. A new key settles the open thread. `S` snoozes it, as today.
-- **Stable ids.** The commands `settle`, `unsettle` and `wake` in `web/src/lib/keys.ts`. The sections `section-working`, `section-snoozed` and `section-settled`.
-- **Group order by drag.** Sections have a fixed order. No drag.
-
-**The view by repository.** It stays as a choice of each device, in the menu of the filter button: "Sections" (default) or "Repository". In the repository view, the groups hold the Active and Working threads, with the drag order of today. Snoozed and Settled show as sections under the groups. Section 8 has the reason.
+- **Stable ids.** The commands `settle`, `unsettle` and `wake` in `web/src/lib/keys.ts`. The parts `section-snoozed` and `section-settled`.
+- **Group order by drag.** Only the projects have one.
 
 **The row menu.** "Settle" replaces "Dismiss". A settled row offers "Un-settle". "Snooze until tomorrow" and "Wake now" stay. "Archive" stays. "Settle" is off while a turn runs, because the next entry would bring the thread back.
 
@@ -219,33 +216,50 @@ The section rule never reads local storage. The last task removes the mover and 
 
 **The full list.** It is the sidebar at full width, so it gets the same sections.
 
-**The phone list.** From the top: the cards of "Needs you", the other Active rows, then Working, Snoozed and Settled. `phoneGroupsOf` calls `sectionOf`. A long press opens the same menu.
+**The phone list.** The row builder is for the sidebar only. From the top: the cards of "Needs you", the other Active rows, then Working, Snoozed and Settled. `phoneGroupsOf` calls `sectionOf`. A long press opens the same menu.
 
 **The board.** Its four columns stay. It leaves out each settled and each snoozed thread, so "Landed" holds only what the owner did not settle yet.
 
-**The search row.** It has the look of T3: a 16px search icon and "Search" at 14px, with no fill and no key hint. The key is in the tooltip. A click opens the palette, as today. At the right are two 28px buttons: the filter and "New thread".
+**The search row.** "New thread" is at the left. The filter button and the search icon are at the right, 28px each. The key of the search is in its tooltip.
 
 **The top row.** The button that hides the sidebar comes first, then the logo.
 
-**The filter button.** It opens a menu with a project search, "All projects", each project with its icon, and "No project". A choice filters each section and its count, and the button then shows the icon of the project. The badge of "Needs you" still counts every project, and its list shows every project. The menu also holds the choice "Show the list by": Sections or Repository. Both choices are kept on the device.
+**The filter button.** It opens the panel of 4.11. With a project picked, the button shows the icon of the project. The badge of "Needs you" still counts every project, and its list shows every project.
 
-### 4.11 The row
+### 4.11 Build your row
 
-A row in the active list and in Working has three lines, as in T3:
+The panel opens at the right of the sidebar, so the list stays in view while the owner changes it. It has the project, the groups, the form of the threads that need the owner, and the rows. The device keeps each choice.
 
-1. The mark and the short name of the repository (`placeLabel`), with the age or the status at the end.
-2. The title, at the full width.
-3. The machine with its icon and the child count, with the pull request and the agent mark at the end.
+**Group by.** Project (default), None, State or Day.
 
-A thread with no project shows the dashed square (`PlaceMark`) and "No project". The spacing is the one of T3: 8px of padding above and below, 10px at the sides, lines of 20px, 20px and 16px with 4px and 2px between them, and 5px between rows and around a section name. A row is 78px.
+- Project keeps the drag order and the folds. A closed project shows its count and its most urgent mark. An open one shows no count.
+- State has the headings "Needs you", "Working", "New results" and "Earlier".
+- Day has "Today", "This week" and "Older".
+- None has no heading. With a pinned thread, the others are under "Recent".
 
-A row in Snoozed and Settled is one line of 36px, as in T3: the mark, the title and the time, with 1px between rows. Its children have the same form.
+**Needs you.** Rows (default) or Cards. As a row, the thread stays in its place, with an amber mark and an amber age. As a card, it moves to the top with its buttons. Three cards show, then "N more". The wide list shows the same threads as rows, because its bands have the buttons.
 
-The mark is the icon file of the repository (`RepoMark`). Two letters show only for a repository with no icon file. The runner reads SVG, PNG and ICO files (`runner/repositories/icon.ts`), as T3 does.
+**The fields.** Each field has one place: line 1, line 2 or the hover card. Latest activity has no form for line 1. There is no line 3: a list of 600px shows about 18 threads with one line, 12 with two and 9 with three.
 
-The look is mock B of the research: a title at rest steps back, the open row and a row with news stay bright.
+| Field | Clean (default) | Live | Detailed |
+|---|---|---|---|
+| Pull request | Line 1 | Line 2 | Line 2 |
+| Time | Line 1 | Line 1 | Line 1 |
+| Computer | Line 1 | Line 1 | Line 2 |
+| Agent | Hover | Hover | Line 1 |
+| Changes | Hover | Hover | Line 2 |
+| Branch | Hover | Hover | Line 2 |
+| Latest activity | Hover | Line 2 | Hover |
 
-A row in Working, Snoozed or Settled uses the title color of a row at rest. A snoozed row shows its wake time in place of the age (`9h`, `2d`).
+Line 1 has icons and numbers. Line 2 has words. The computer hides by itself while there is only one. Changes are `+42 −8` from a source that counts the lines, else `3 files`.
+
+**The sizes.** A row is 32px, or 48px with a field on line 2. A child row is 28px: its mark, its title and its time.
+
+**The mark.** A ring runs, a bright dot has a new result, an amber dot waits, and a red dot failed. A failure is red only while it needs the owner or is new. A row of two lines outside a project group has the icon of the project at 26px, with the mark on its corner.
+
+**Pins.** The pin button shows on hover, beside the row menu. The pinned threads are under "Pinned" at the top of each grouping. The device keeps them.
+
+**The icon.** It is the icon file of the repository (`RepoMark`). Two letters show only for a repository with no icon file. A thread with no project shows the dashed square.
 
 ## 5. Waves
 
@@ -255,6 +269,7 @@ Each task is one pull request, and each ships alone. The times are agent wall-cl
 |---|---|---|---|---|
 | 1 | [Sections in the sidebar](issues/01-sections-in-the-sidebar.md) | Active, Working and Snoozed, with the repository on each row | - | 1h30m |
 | 2 | [Settle](issues/02-settle.md) | The Settled section, the settle action, Undo, and old threads out of the way | 1 | 1h30m |
+| 2 | [Build your row](issues/07-build-your-row.md) | Each device picks the groups and the fields of a row | 1 | 1h |
 | 3 | [The snooze in the runner](issues/03-the-snooze-in-the-runner.md) | A snooze on each device, with the wake rule of T3 | 2 | 1h |
 | 4 | [Automatic settling](issues/04-automatic-settling.md) | A thread settles when its pull request ends or after 7 days | 2 | 1h30m |
 | 5 | [The phone list, the board and the search](issues/05-the-phone-list-the-board-and-the-search.md) | The same sections on each screen | 2 | 1h |
@@ -270,14 +285,14 @@ Tasks 3, 4 and 5 can run side by side after task 2. The whole build takes about 
 4. A snoozed thread stays hidden through a run that completes, and returns on a new question.
 5. A thread whose pull request merged settles within 6 minutes, with each app closed.
 6. After the update, no thread older than 7 days is in the active list.
-7. Each row names its repository.
+7. Each row shows its project: in its group, or as its icon where the row has two lines.
 8. `bun preflight` and `bun run test:desktop` pass.
 
 ## 7. Out of scope
 
 T3 has these, and tiller does not need them now:
 
-- Thread groups, and pins.
+- Thread groups that the owner names, and pins that each device shares.
 - Drag to order the active list, and drag to settle a range.
 - Worktree cleanup and scripts on settle.
 - Snooze choices, custom times and "indefinitely". The one choice of today stays.
@@ -290,11 +305,11 @@ T3 has these, and tiller does not need them now:
 
 Each line has a pick. No data from the owner's own use stands behind them: the counts of threads in each state were not measured.
 
-1. **Does the view by repository stay?** Decided by the owner: yes, as a choice of each device, with Sections as the default. Reason: T3 keeps the same choice ("group by project"), the code shipped in PR 1019 one day ago by the owner's own pick, and the virtual list serves both views with one item model. If the owner does not use it, its removal is one small task.
+1. **How does the owner group the list?** Decided by the owner on a live demo: each user picks the groups and the fields of a row. Project is the default.
 2. **Which pull request links count for a settle?** Pick: each kind. T3 leaves out a link that an agent made. In tiller, the link tool is also how a thread takes its own pull request from another worktree. A wrong settle costs one click, and the thread is at the top of Settled.
 3. **Does an open pull request block the 7-day rule?** Decided by the owner: no by default, with a setting to keep such a thread. T3 does the same.
 4. **7 days.** Pick: 7, the T3 default, as a setting.
-5. **The row with the repository.** Decided by the owner on a mock: three lines, with the order and the spacing of T3.
+5. **The row.** Decided by the owner on a live demo: the row builder of 4.11, with no line 3. The threads that need the owner are rows by default, and cards are a choice.
 6. **The settle key.** Pick: `E`. It is free in `web/src/lib/keys.ts`.
 
 ## 9. Tests
