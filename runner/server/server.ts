@@ -61,6 +61,7 @@ import {
 } from "../repositories/list"
 import { openTerminals, type Terminals } from "../terminal/terminals"
 import { accessPaths } from "./access-paths"
+import { doorSettingsPath, openDoor } from "./door"
 import { runnerCommand } from "./runner-commands"
 import { terminalPaths } from "./terminal-paths"
 
@@ -311,6 +312,8 @@ function stream<F>(
     headers: {
       "content-type": "text/event-stream",
       "cache-control": "no-store",
+      // A proxy in front of the door must not hold the frames back.
+      "x-accel-buffering": "no",
     },
   })
 }
@@ -558,6 +561,20 @@ export function startServer(options: ServerOptions): RunnerServer {
     const ofService = refuseServiceCommand(parsed.data)
     if (ofService !== null) {
       return problem(403, ofService.code, ofService.message)
+    }
+    // The runner writes `place.worktree` itself, for a worktree that it
+    // made. The agent takes its hooks, its permissions and its MCP servers
+    // from the `main` of it, and the trust check reads `place.folder` only.
+    // A child thread of the tool server carries it, in process.
+    if (
+      parsed.data.type === "thread.create" &&
+      parsed.data.place.worktree !== undefined
+    ) {
+      return problem(
+        403,
+        "place_refused",
+        "A command from an app cannot name the main checkout of its place. Ask for a worktree with `worktree`.",
+      )
     }
     try {
       return Response.json(await core.command(parsed.data))
@@ -979,8 +996,16 @@ export function startServer(options: ServerOptions): RunnerServer {
     const paired = await hubPath(hub, request, url)
     if (paired !== null) return paired
     // The paired devices (no server spec 5.2), on the socket only.
-    const access = await accessPaths(core.access, request, url)
+    const access = await accessPaths(
+      core.access,
+      door.state().origin,
+      request,
+      url,
+    )
     if (access !== null) return access
+    // The settings of the door (no server spec 5.1), on the socket only.
+    const doorAnswer = await doorSettingsPath(door, request, url)
+    if (doorAnswer !== null) return doorAnswer
     // The terminals of a thread (runner spec 5.17), on the socket only: no
     // hub frame names them.
     const terminal = await terminalPaths(terminals, request, url)
@@ -1039,11 +1064,15 @@ export function startServer(options: ServerOptions): RunnerServer {
     void server.stop(true)
     throw error
   }
+  // The second listener, for the paired devices. It is off until the owner
+  // turns it on, and it passes only the paths of its own list to `handle`.
+  const door = openDoor({ folder, access: core.access, handle })
 
   return {
     path,
     // Each shell ends first, so no shell outlives the runner (spec 5.17).
     stop: async () => {
+      await door.stop()
       await terminals.stopAll()
       await server.stop(true)
     },
