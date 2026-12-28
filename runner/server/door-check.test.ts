@@ -73,7 +73,7 @@ function setup() {
     /** Sends a request on to the door, as the front of the owner does. */
     pass:
       (host?: string): Answer =>
-      (request, url) =>
+      (_, url) =>
         fetch(`http://127.0.0.1:${port}${url.pathname}`, {
           headers: { host: host ?? url.host },
         }),

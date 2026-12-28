@@ -403,10 +403,11 @@ export type RunnerDeviceList = z.infer<typeof runnerDeviceListSchema>
 
 /**
  * The name of the event of `GET /v1/devices/events` on the socket of a
- * runner, one for each new device. Its data is a `pairedBySchema`. The stream
- * keeps no past, so a reader reads the list again after each new connection.
+ * runner. One comes when the stream opens, and one for each new device. Its
+ * data is `{}`: the reader reads the list again, so it also learns of a
+ * device that paired while it was away.
  */
-export const DEVICE_PAIRED_EVENT = "device.paired"
+export const DEVICES_EVENT = "devices"
 
 // --- The door of a runner, on its socket --------------------------------------
 

@@ -5,9 +5,8 @@
 // check of `/v1/` ran before this.
 import {
   runnerPairingCreateSchema,
-  DEVICE_PAIRED_EVENT,
+  DEVICES_EVENT,
   type DeviceRow,
-  type PairedBy,
   type PairingStatus,
   type RunnerDeviceList,
   type RunnerPairing,
@@ -15,17 +14,10 @@ import {
 
 import { pairingLink } from "../../shared/access/pairing"
 
-import type { Access, NewDevice, PairedDevice } from "../access/access"
+import type { Access, PairedDevice } from "../access/access"
 
 const DEVICE_PATH = /^\/v1\/devices\/([^/]+)$/
 const PAIRING_PATH = /^\/v1\/pairings\/([^/]+)$/
-
-const pairedBy = ({ id, name, client }: NewDevice): PairedBy => ({
-  id,
-  kind: "device",
-  name,
-  client,
-})
 
 function problem(status: number, code: string, message: string): Response {
   return Response.json({ code, message }, { status })
@@ -98,7 +90,7 @@ export async function accessPaths(
       kind: "device",
       state,
       expiresAt,
-      usedBy: usedBy === null ? null : pairedBy(usedBy),
+      usedBy: usedBy === null ? null : { ...usedBy, kind: "device" },
     }
     return Response.json(answer)
   }
@@ -126,23 +118,19 @@ export async function accessPaths(
 /** A comment on the stream now and then, so a dead reader is found. */
 const KEEPALIVE_MS = 15_000
 
-/** An event for each new device, until the reader leaves. */
+/** An event at the start and for each new device, until the reader leaves. */
 function pairedEvents(access: Access, request: Request): Response {
   const encoder = new TextEncoder()
-  let close = () => {}
+  let close: (() => void) | null = null
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       const send = (text: string) => controller.enqueue(encoder.encode(text))
-      // The reader reads the list after this, so no device falls between.
-      const leave = access.onPaired((device) =>
-        send(
-          `event: ${DEVICE_PAIRED_EVENT}\ndata: ${JSON.stringify(pairedBy(device))}\n\n`,
-        ),
-      )
-      send(": open\n\n")
+      const tell = () => send(`event: ${DEVICES_EVENT}\ndata: {}\n\n`)
+      const leave = access.onPaired(tell)
+      tell()
       const keepalive = setInterval(() => send(": keepalive\n\n"), KEEPALIVE_MS)
       close = () => {
-        close = () => {}
+        close = null
         leave()
         clearInterval(keepalive)
         try {
@@ -151,9 +139,9 @@ function pairedEvents(access: Access, request: Request): Response {
           // The reader cancelled it.
         }
       }
-      request.signal.addEventListener("abort", () => close(), { once: true })
+      request.signal.addEventListener("abort", () => close?.(), { once: true })
     },
-    cancel: () => close(),
+    cancel: () => close?.(),
   })
   return new Response(body, {
     headers: {
