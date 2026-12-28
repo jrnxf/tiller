@@ -10,6 +10,7 @@ import * as React from "react"
 import { loadAcpAgents } from "@/api/acp-agents"
 import { startPlanLimits } from "@/api/limits"
 import { queryClient } from "@/api/queries"
+import { DoorMachines } from "@/components/door-machines"
 import {
   SETTINGS_DIALOG_ID,
   settingsSections,
@@ -45,6 +46,7 @@ import {
 } from "@/components/ui/dialog-panel"
 import { WorkspaceColumn } from "@/components/workspace/parts"
 import { useIsPhone } from "@/hooks/use-media-query"
+import { atDoor } from "@/lib/shell"
 import {
   MachinesScreen,
   MachinesSkeleton,
@@ -129,7 +131,9 @@ const panes: Record<SettingsSectionId, Pane> = {
   notifications: groups("notifications", NotificationsSection),
   approvals: groups("approvals", ApprovalsSection),
   shortcut: groups("shortcut", ShortcutSection),
-  machines: { Screen: MachinesPane, Skeleton: MachinesSkeleton },
+  machines: atDoor
+    ? groups("machines", DoorMachines)
+    : { Screen: MachinesPane, Skeleton: MachinesSkeleton },
   phone: groups("phone", PhoneSection),
   repositories: { Screen: RepositoriesPane, Skeleton: RepositoriesSkeleton },
   providers: groups("providers", ProvidersSection),

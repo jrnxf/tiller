@@ -400,10 +400,6 @@ export const otherMachines = {
 export const useOtherMachines = (): readonly MachineFacts[] =>
   React.useSyncExternalStore(otherMachines.subscribe, otherMachines.all)
 
-/** The bearer that this device has at an origin, for a new pairing there. */
-export const bearerAt = (origin: string): string | null =>
-  readRecords().find((one) => one.origin === origin)?.credential ?? null
-
 const noFetch: Fetch = () => Promise.reject(new TypeError("No machine."))
 
 /** Drops what an older machine at this address left on the device. */

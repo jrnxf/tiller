@@ -77,7 +77,8 @@ export function deviceName(
   return system === undefined ? browser : `${browser} on ${system}`
 }
 
-function thisDeviceName(): string {
+/** The name of this device for a new pairing. */
+export function thisDeviceName(): string {
   const standalone =
     window.matchMedia("(display-mode: standalone)").matches ||
     // Safari on iOS marks the installed web app here.
