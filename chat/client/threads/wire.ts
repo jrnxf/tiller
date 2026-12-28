@@ -199,12 +199,18 @@ export async function readThreads(
 export type ListFrame =
   | { type: "thread"; summary: ThreadSummary; cursor: string | null }
   | { type: "thread.gone"; thread: string; cursor: string | null }
-  | { type: "live" }
+  /** `automations`: their version, or null from an older source. */
+  | { type: "live"; automations: string | null }
   | { type: "reset" }
   /** The info of the source changed (a runner's GitHub sign-in). */
   | { type: "info" }
   /** An automation or a setting of them changed (no server spec 5.8). */
-  | { type: "automations" }
+  | { type: "automations"; automations: string | null }
+
+const versionOf = (data: object): string | null =>
+  "automations" in data && typeof data.automations === "string"
+    ? data.automations
+    : null
 
 function listFrameOf(
   event: string,
@@ -223,13 +229,13 @@ function listFrameOf(
         ? { type: "thread.gone", thread: data.thread, cursor: id }
         : null
     case "live":
-      return { type: "live" }
+      return { type: "live", automations: versionOf(data) }
     case "reset":
       return { type: "reset" }
     case "info":
       return { type: "info" }
     case "automations":
-      return { type: "automations" }
+      return { type: "automations", automations: versionOf(data) }
     default:
       // A frame of a newer protocol: the app keeps reading (rule 7).
       return null

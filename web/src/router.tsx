@@ -15,7 +15,11 @@ import * as React from "react"
 
 import { loadNewAutomationDefaults } from "@/api/automation-defaults"
 import { automationMachines } from "@/api/automation-machines"
-import { automationSettingsQuery, automationsQuery } from "@/api/automations"
+import {
+  automationSettingsQuery,
+  automationsQuery,
+  MACHINE_WAIT_MS,
+} from "@/api/automations"
 import { ApiRequestError, signinGate } from "@/api/client"
 import { loadHubFacts } from "@/api/new-thread-facts"
 import { appChooseFolder, appSettings } from "@/api/new-thread-ports"
@@ -333,13 +337,20 @@ const automationsRoute = createRoute({
   path: "/automations",
   // The page says a failed read by itself, so the loader never throws.
   loader: async () => {
-    await Promise.all([
-      ...automationMachines
+    const machines = Promise.all(
+      automationMachines
         .keys()
         .flatMap((key) => [
           queryClient.prefetchQuery(automationsQuery(key)),
           queryClient.prefetchQuery(automationSettingsQuery(key)),
         ]),
+    )
+    await Promise.all([
+      // A machine that gives no answer must not hold the page.
+      Promise.race([
+        machines,
+        new Promise((resolve) => setTimeout(resolve, MACHINE_WAIT_MS)),
+      ]),
       loadNewAutomationDefaults(queryClient),
     ])
   },

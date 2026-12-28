@@ -11,6 +11,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 
+import { automationReads, type AutomationReads } from "./automation-versions"
 import { ApiRequestError, createClient, type ApiClient } from "./client"
 import { useOwnMachine } from "./own-machine"
 import { makeProtocolClient, type ProtocolClient } from "./protocol-client"
@@ -25,6 +26,12 @@ export const AUTOMATIONS_PATH = "/v1/automations"
 export const automationPath = (id: string) =>
   `${AUTOMATIONS_PATH}/${encodeURIComponent(id)}`
 
+// A machine can take a request and never answer. The caller then gets the same
+// error as for a machine that is off.
+const READ_LIMIT_MS = 10_000
+/** A write can wait for the work of the runner. */
+const WRITE_LIMIT_MS = 30_000
+
 type Source = Pick<SourceState, "config" | "info">
 
 /** The sources that are a runner. The first one is the runner of the page. */
@@ -38,6 +45,21 @@ const notConnected = () =>
     0,
   )
 
+const isMissing = (error: unknown) =>
+  error instanceof ApiRequestError && error.status === 404
+
+/** The first machine that says yes, or why none did. */
+async function firstOf(asks: readonly Promise<string>[]): Promise<string> {
+  try {
+    return await Promise.any(asks)
+  } catch (error) {
+    const failures: unknown[] =
+      error instanceof AggregateError ? error.errors : [error]
+    // "Not here" of one machine says less than no answer of another.
+    throw failures.find((one) => !isMissing(one)) ?? failures[0]
+  }
+}
+
 export type AutomationMachines = ReturnType<typeof createAutomationMachines>
 
 export function createAutomationMachines({
@@ -48,9 +70,16 @@ export function createAutomationMachines({
   fetch: Fetch
 }) {
   const clients = new Map<string, ApiClient>()
+  const reads = new Map<string, AutomationReads>()
   /** The machine of each automation that an answer named. */
   const homes = new Map<string, string>()
   const all = () => runnersOf(sources())
+
+  const readsOf = (base: string): AutomationReads => {
+    const held = reads.get(base) ?? automationReads()
+    reads.set(base, held)
+    return held
+  }
 
   const clientOf = (base: string): ApiClient => {
     const held = clients.get(base)
@@ -58,7 +87,14 @@ export function createAutomationMachines({
     const client = createClient((path, init) => {
       const headers = new Headers(init.headers)
       headers.set(PROTOCOL_VERSION_HEADER, String(PROTOCOL_VERSION))
-      return fetch(`${base}${path}`, { ...init, headers })
+      const isRead = init.method === "GET"
+      const limit = AbortSignal.timeout(isRead ? READ_LIMIT_MS : WRITE_LIMIT_MS)
+      const answer = fetch(`${base}${path}`, {
+        ...init,
+        headers,
+        signal: init.signal ? AbortSignal.any([init.signal, limit]) : limit,
+      })
+      return isRead ? readsOf(base).follow(path, answer) : answer
     })
     clients.set(base, client)
     return client
@@ -79,16 +115,24 @@ export function createAutomationMachines({
   const ofRunner = async (runner: string): Promise<string> => {
     const found = all().find(({ info }) => info?.id === runner)
     if (found !== undefined) return found.config.key
-    for (const { config } of all().filter(({ info }) => info === null)) {
-      const info = await readInfo(fetch, config.baseUrl).catch(() => null)
-      if (info?.id === runner) return config.key
-    }
-    throw notConnected()
+    const limit = AbortSignal.timeout(READ_LIMIT_MS)
+    return firstOf(
+      all()
+        .filter(({ info }) => info === null)
+        .map(async ({ config }) => {
+          const { id } = await readInfo(fetch, config.baseUrl, limit)
+          if (id !== runner) throw notConnected()
+          return config.key
+        }),
+    ).catch(() => {
+      throw notConnected()
+    })
   }
 
   /**
    * The machine of an automation. A link can name one that no list gave yet,
-   * so each machine then says whether it holds it.
+   * so each machine then says whether it holds it. The first one that does is
+   * enough: another one can be slow, or give no answer.
    */
   const ofAutomation = async (
     id: string,
@@ -100,27 +144,15 @@ export function createAutomationMachines({
     const [only] = machines
     if (only === undefined) throw notConnected()
     if (machines.length === 1) return only.config.key
-    let failure: unknown = null
-    const answers = await Promise.all(
+    return firstOf(
       machines.map(async ({ config }) => {
-        try {
-          const held = automationSchema.parse(
-            await clientOf(config.baseUrl).get(automationPath(id), signal),
-          )
-          learn(config.key, [held])
-          return config.key
-        } catch (error) {
-          // "Not here" of one machine says less than no answer of another.
-          const missing =
-            error instanceof ApiRequestError && error.status === 404
-          if (failure === null || !missing) failure = error
-          return null
-        }
+        const held = automationSchema.parse(
+          await clientOf(config.baseUrl).get(automationPath(id), signal),
+        )
+        learn(config.key, [held])
+        return config.key
       }),
     )
-    const found = answers.find((key) => key !== null)
-    if (found === undefined) throw failure
-    return found
   }
 
   return {
@@ -130,6 +162,17 @@ export function createAutomationMachines({
     ofAutomation,
     learn,
     homeOf: (id: string): string | null => homes.get(id) ?? null,
+    /** Each read of a machine holds the changes up to a version. */
+    hold: (key: string, version: string | null): Promise<boolean> => {
+      const source = all().find(({ config }) => config.key === key)
+      return source === undefined
+        ? Promise.resolve(false)
+        : readsOf(source.config.baseUrl).hold(version)
+    },
+    /** Each read of each machine starts again. */
+    forgetReads: () => {
+      for (const one of reads.values()) one.forget()
+    },
   }
 }
 

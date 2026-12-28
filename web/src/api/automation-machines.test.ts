@@ -49,3 +49,50 @@ test("a machine with no connection refuses, and no other one takes it", async ()
   })
   expect(sent.filter((line) => line.startsWith("POST"))).toEqual([])
 })
+
+// The bug: a link to an automation never opened, because another machine took
+// the request and gave no answer.
+test("a machine that gives no answer does not hide the machine of a link", async () => {
+  const automation = {
+    id: "standup",
+    kind: "run",
+    name: "Standup",
+    prompt: "Write my standup.",
+    trigger: {
+      kind: "time",
+      rule: { type: "cron", cron: "0 9 * * 1-5", timeZone: "UTC" },
+    },
+    words: "At 09:00 AM, Monday through Friday, UTC",
+    state: "active",
+    nextAt: 0,
+    next: [0],
+    runner: "laptop-id",
+    place: { folder: "/home/user/app" },
+    result: "fresh_session",
+    thread: null,
+    provider: "claude",
+    model: "",
+    effort: null,
+    permissionMode: null,
+    quiet: true,
+    dailyCap: 24,
+    note: null,
+    noteAt: null,
+    lastRun: null,
+    madeBy: { kind: "owner" },
+    createdAt: 0,
+    updatedAt: 0,
+    deletedAt: null,
+  }
+  const all = createAutomationMachines({
+    sources: () => [
+      source("studio", "studio-id"),
+      source("laptop", "laptop-id"),
+    ],
+    fetch: (input) =>
+      new URL(input).hostname.startsWith("studio")
+        ? new Promise(() => {})
+        : Promise.resolve(Response.json(automation)),
+  })
+  expect(await all.ofAutomation(automation.id)).toBe("laptop")
+})

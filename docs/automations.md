@@ -38,7 +38,7 @@ A run starts at its time when its machine is awake. When it is not:
 | Stays away for longer | The run is missed. The history says "Missed", and you get one push |
 | Misses many times in a row | You get at most one run for them, not one for each |
 
-A reminder waits for its machine too, however long that takes. A late one says when it was due. A reminder that you made in a thread also puts a line in that thread. The runner sends no push to a phone yet, so a reminder with no thread fails, and its history says why.
+A reminder waits for its machine too, however long that takes. A late one says when it was due. A reminder that you made in a thread also puts a line in that thread. The push goes to each paired phone or browser that has push notifications on. When no device takes it, a reminder with no thread fails, and its history says why.
 
 An automation has one run at a time. When a run still works at the next due time, that time is skipped.
 
