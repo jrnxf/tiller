@@ -40,10 +40,14 @@ async function makeCertificate(folder: string) {
   const key = join(folder, "front.key")
   const made = Bun.spawn(
     [
-      ...["openssl", "req", "-x509", "-nodes", "-days", "2"],
-      ...["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"],
-      ...["-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
-      ...["-keyout", key, "-out", cert],
+      "openssl",
+      ..."req -x509 -nodes -days 2".split(" "),
+      ..."-newkey ec -pkeyopt ec_paramgen_curve:prime256v1".split(" "),
+      ..."-subj /CN=localhost -addext subjectAltName=DNS:localhost".split(" "),
+      "-keyout",
+      key,
+      "-out",
+      cert,
     ],
     { stdout: "ignore", stderr: "pipe" },
   )
@@ -96,10 +100,9 @@ async function freePort(): Promise<number> {
   return port
 }
 
-/** Starts the runner from source, and waits until it serves its socket. */
-async function startRunner(folder: string, script: DoorScript) {
-  const file = join(folder, "script.json")
-  const turn = (steps: FakeStep[]) => ({
+/** One turn of the fake agent, which ends well. */
+function turn(steps: FakeStep[]) {
+  return {
     steps,
     result: {
       ...stoppedResult,
@@ -107,7 +110,12 @@ async function startRunner(folder: string, script: DoorScript) {
       subtype: "success",
       terminalReason: "completed",
     },
-  })
+  }
+}
+
+/** Starts the runner from source, and waits until it serves its socket. */
+async function startRunner(folder: string, script: DoorScript) {
+  const file = join(folder, "script.json")
   await writeFile(
     file,
     JSON.stringify({ start: turn(script.start), resume: turn(script.resume) }),
