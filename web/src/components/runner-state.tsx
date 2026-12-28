@@ -149,6 +149,16 @@ function wordsOf(view: RunnerView, key: string, machine: string): Words | null {
   }
 }
 
+/**
+ * Why a machine gives nothing now, in one line, or null: it answers, or it
+ * comes back at once.
+ */
+export const viewLine = (
+  view: RunnerView,
+  key: string,
+  machine: string,
+): string | null => wordsOf(view, key, machine)?.text ?? null
+
 function startRunner() {
   void shell?.startRunner()
 }

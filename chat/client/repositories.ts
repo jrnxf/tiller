@@ -1,5 +1,6 @@
 // The repository list of a runner and its trust marks, from the app (thread
-// screens issue 12, runner spec 5.11): `GET` and `POST /v1/repositories`.
+// screens issue 12, runner spec 5.11): `GET` and `POST /v1/repositories`, and
+// `PATCH` and `DELETE /v1/repositories/:id`.
 // An older runner answers 404. Pure over a request function, so `bun test`
 // covers it.
 import {
@@ -75,6 +76,21 @@ export async function addRepository(
   })
   if (!response.ok) throw await refusalOf(response)
   return repositorySchema.parse(await response.json())
+}
+
+/**
+ * Takes a row off the list, with its mark (`DELETE /v1/repositories/:id`).
+ * A row that is gone already (404) is no failure. Another non-2xx answer
+ * throws a `RepositoryRefusal`.
+ */
+export async function removeRepository(
+  request: RepositoryRequest,
+  id: string,
+): Promise<void> {
+  const response = await request(`/v1/repositories/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  })
+  if (!response.ok && response.status !== 404) throw await refusalOf(response)
 }
 
 /**

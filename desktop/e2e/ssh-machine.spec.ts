@@ -19,8 +19,8 @@ import {
   type Page,
   test,
 } from "@playwright/test"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
@@ -34,6 +34,8 @@ import { startHiddenApp, type HiddenApp } from "./app"
 
 let fake: FakeSsh
 let data: string
+/** The projects on the added machine. A runner trusts no folder in the temp folder. */
+let projects: string
 let hidden: HiddenApp | null = null
 /** The runner of this Mac. */
 let mac: FakeRunner
@@ -45,6 +47,9 @@ test.beforeAll(async () => {
   mac = await startFakeRunner({ threads: [fakeSummary()] })
   // One data folder for both runs of the app, so the list survives a restart.
   data = mkdtempSync(join(tmpdir(), "tiller-desktop-ssh-"))
+  const cache = join(homedir(), ".cache")
+  mkdirSync(cache, { recursive: true })
+  projects = realpathSync(mkdtempSync(join(cache, "tiller-desktop-ssh-")))
 })
 
 test.afterAll(async () => {
@@ -52,6 +57,9 @@ test.afterAll(async () => {
   fake?.stop()
   await mac?.stop()
   if (data !== undefined) rmSync(data, { recursive: true, force: true })
+  if (projects !== undefined) {
+    rmSync(projects, { recursive: true, force: true })
+  }
 })
 
 type TrustDialog = {
@@ -200,9 +208,11 @@ test("a new host is trusted, gets a runner, and keeps its card after a restart",
 const macWrites = () =>
   mac.requests.filter(({ method }) => method !== "GET").map(({ path }) => path)
 
-// Value score: 85. The bugs: a message or a key of the terminal for the added
-// machine that this Mac gets; two machines in one list with one name; and an
-// added machine that is off and holds back this Mac. The runner of the added
+// Value score: 85. The bugs: a message, a key of the terminal or a trusted
+// folder for the added machine that this Mac gets; a folder that I trusted in
+// Settings and New thread does not offer (no-server issue 23); two machines in
+// one list with one name; and an added machine that is off and holds back
+// this Mac. The runner of the added
 // machine is real, so the shell of its terminal is too.
 test("a thread starts on the added machine, and only that machine gets its message and its keys", async () => {
   test.setTimeout(120_000)
@@ -215,6 +225,8 @@ test("a thread starts on the added machine, and only that machine gets its messa
     },
   })
   const { page } = hidden
+  const folder = join(projects, "widgets")
+  mkdirSync(folder)
   const place = page.locator('[data-slot="new-thread-place"]')
   // The page opens on this Mac, also with another machine to pick.
   await expect(place).toHaveText("This Mac")
@@ -222,9 +234,19 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await page.getByRole("menuitemradio", { name: "build-box" }).click()
   await expect(place).toHaveText("build-box")
   await expect(page.locator('[data-slot="new-thread-no-folder"]')).toBeVisible()
-  // No thread ran there yet, so the machine names no folder.
+  // The owner trusts a folder there. New thread offers it at once.
+  await page.keyboard.press("ControlOrMeta+Comma")
+  const settings = page.locator('[data-slot="settings-dialog"]')
+  await settings.getByRole("link", { name: /Repositories/ }).click()
+  const folders = page.locator('[data-slot="machine-folders"]')
+  await folders.getByRole("button", { name: "Add…" }).click()
+  const add = page.getByRole("dialog", { name: "Trust a folder on build-box?" })
+  await add.getByRole("textbox", { name: "Folder" }).fill(folder)
+  await add.getByRole("button", { name: "Trust and add" }).click()
+  await expect(folders.locator(`[data-folder="${folder}"]`)).toBeVisible()
+  await page.keyboard.press("Escape")
   await page.getByRole("combobox", { name: "Change the repository" }).click()
-  await page.getByRole("option", { name: "No project" }).click()
+  await page.getByRole("option", { name: "widgets" }).click()
   await page.getByRole("textbox", { name: "Task" }).fill("Count the files")
   await page.keyboard.press("Enter")
   await page.waitForURL(/\/threads\/[^?]+\?machine=/)
@@ -253,6 +275,17 @@ test("a thread starts on the added machine, and only that machine gets its messa
   // Also after a load: the link names the machine.
   await page.reload()
   await expect(topBar).toContainText("build-box")
+  await expect(page.getByText("Now the folders").first()).toBeVisible()
+  // The folder leaves the list of that machine, and its thread stays.
+  await page.keyboard.press("ControlOrMeta+Comma")
+  await settings.getByRole("link", { name: /Repositories/ }).click()
+  await folders.getByRole("button", { name: `Remove ${folder}` }).click()
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Remove" })
+    .click()
+  await expect(folders.locator(`[data-folder="${folder}"]`)).toHaveCount(0)
+  await page.keyboard.press("Escape")
   await expect(page.getByText("Now the folders").first()).toBeVisible()
   expect(macWrites()).toEqual([])
 

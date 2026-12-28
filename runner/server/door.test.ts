@@ -6,12 +6,19 @@ import {
   newThreadAnswerSchema,
   PROTOCOL_VERSION,
   pushKeysSchema,
+  repositoryListSchema,
   runnerPairingSchema,
   type Command,
   type Door,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, spyOn, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { connect } from "node:net"
 import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -282,6 +289,48 @@ test("a phone opens a terminal on my Mac", async () => {
   expect(await list.json()).toEqual({
     devices: [expect.objectContaining({ id: phone.id, current: true })],
   })
+})
+
+test("a phone trusts a folder on my Mac, or takes one away", async () => {
+  const h = setup()
+  await h.on()
+  const phone = await h.phone()
+  const headers = {
+    cookie: phone.cookie,
+    origin: ORIGIN,
+    "content-type": "application/json",
+  }
+  const temp = realpathSync(mkdtempSync(join(markableTempdir(), "door-repo-")))
+  cleanups.push(() => rmSync(temp, { recursive: true, force: true }))
+  const [trusted, wanted] = ["trusted", "wanted"].map((name) => {
+    const folder = join(temp, name)
+    mkdirSync(folder)
+    return folder
+  })
+  const body = { folder: trusted, trust: true }
+  expect((await h.socket("POST", "/v1/repositories", body)).status).toBe(200)
+  const read = async () =>
+    repositoryListSchema.parse(
+      await (await h.socket("GET", "/v1/repositories")).json(),
+    ).repositories
+  const before = await read()
+  // The id is a real one: an unknown id gets 404 on the socket too.
+  const row = `/v1/repositories/${before[0]?.id}`
+  const asked: [string, string, unknown?][] = [
+    ["GET", "/v1/repositories"],
+    ["POST", "/v1/repositories", { folder: wanted, trust: true }],
+    ["PATCH", row, { trust: false }],
+    ["DELETE", row],
+  ]
+  for (const [method, path, sent] of asked) {
+    const answer = await h.call(path, {
+      method,
+      headers,
+      ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
+    })
+    expect([method, path, answer.status]).toEqual([method, path, 404])
+  }
+  expect(await read()).toEqual(before)
 })
 
 test("a phone with no session gets data with the page, or gets no page to pair on", async () => {

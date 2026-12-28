@@ -12,6 +12,7 @@ import {
   readLimits,
   readProviders,
   readRepositories,
+  removeRepository,
 } from "@jrnxf/tiller/chat/client"
 import {
   PROTOCOL_VERSION,
@@ -85,6 +86,11 @@ export type ProtocolClient = {
    * A non-2xx answer throws a `RepositoryRefusal`.
    */
   addRepository(folder: string, trust: boolean): Promise<Repository>
+  /**
+   * Takes a row off the list of the runner, with its mark (`DELETE
+   * /v1/repositories/:id`). Only the socket of a machine takes it.
+   */
+  removeRepository(id: string): Promise<void>
   /**
    * Approves the setup script of a row by its hash (`PATCH
    * /v1/repositories/:id`, runner issue 30). Only the socket of the Mac
@@ -368,6 +374,7 @@ export function makeProtocolClient(
     limits: () => readLimits(request),
     repositories: () => readRepositories(request),
     addRepository: (folder, trust) => addRepository(request, folder, trust),
+    removeRepository: (id) => removeRepository(request, id),
     approveSetup: (id, hash) => approveSetup(request, id, hash),
     gitCommands: (folder) => readGitCommands(request, folder),
     approveGitCommands: (folder, commands) =>

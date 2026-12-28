@@ -132,6 +132,46 @@ test("a path of an added machine reaches that machine only, with the id of its r
   ])
 })
 
+// "I trusted a folder on my second machine, and this Mac trusts it too", or the
+// other way round.
+test("a folder that I trust or remove on one machine changes no other one", async () => {
+  const other = await startFakeRunner()
+  try {
+    const here = runnerBridge(runner.path)
+    const there = remoteBridge((id) =>
+      id === "runner-1"
+        ? {
+            socket: () => other.path,
+            answered: () => undefined,
+            reason: () => "not-running",
+          }
+        : null,
+    )
+    const writes = [
+      { method: "POST", path: "/v1/repositories", body: "{}" },
+      { method: "DELETE", path: "/v1/repositories/a" },
+    ]
+    const asked = ({ requests }: FakeRunner) =>
+      requests.map(({ method, path }) => ({ method, path }))
+    const wanted = writes.map(({ method, path }) => ({ method, path }))
+    for (const { path, ...init } of writes) {
+      const send = { ...init, initiator: "app://app" }
+      await there(schemeRequest(`/remote/runner-1${path}`, send))
+    }
+    expect(asked(other)).toEqual(wanted)
+    expect(asked(runner)).toEqual([])
+    other.requests.length = 0
+    for (const { path, ...init } of writes) {
+      const send = { ...init, initiator: "app://app" }
+      await here(schemeRequest(`/runner${path}`, send))
+    }
+    expect(asked(runner)).toEqual(wanted)
+    expect(asked(other)).toEqual([])
+  } finally {
+    await other.stop()
+  }
+})
+
 // "A machine that I added sent my command on to the runner of this Mac." The
 // window follows a redirect inside app://app, with the method and the body.
 test("a redirect of a runner never reaches the window, on a command and on a stream", async () => {

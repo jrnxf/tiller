@@ -609,15 +609,21 @@ const machineWords = (key: string) =>
 const noStart = (why: string, machine: string) =>
   `No repository yet, and ${why}. Start the first thread on ${machine}.`
 
-/** The phone has no trust dialog: the Mac trusts a folder first. */
-const trustOn = (machine: string) => `Trust it on ${machine} first`
+/**
+ * This page has no trust dialog for the folder. The app trusts one of an added
+ * machine in its settings. A phone cannot: the machine trusts it first.
+ */
+const trustOn = (key: string) =>
+  shell !== undefined && isOther(key)
+    ? "Trust it in Settings, Repositories first"
+    : `Trust it on ${machineWords(key)} first`
 
 /**
  * The phone has no setup dialog: a thread starts with no setup, and the
  * Mac approves the script (runner issue 30).
  */
-const setupOn = (machine: string) =>
-  `Approve the setup script on ${machine} first`
+const setupOn = (key: string) =>
+  `Approve the setup script on ${machineWords(key)} first`
 
 /** The text of a refusal or a failed request. */
 function reasonOf(error: unknown): string {
@@ -646,6 +652,7 @@ function macLineOf(
   item: RepositoryItem,
   trusted: readonly string[],
   setup: { setup: RepositorySetup } | null,
+  /** The key of its source. */
   machine: string,
 ): MacLine | null {
   const step = sendStep(item, trusted, setup)
@@ -931,9 +938,7 @@ function NewThreadPage({
   const untrusted =
     item !== null && item.none !== true && needsTrust(item.folder, trusted)
   const macLine =
-    item === null
-      ? null
-      : macLineOf(item, trusted, setup, machineWords(machine))
+    item === null ? null : macLineOf(item, trusted, setup, machine)
   // Nothing keeps a message for the machine.
   const keepsNone = isOther(machine) && outboxAt(machine) === null
   const awayLine: MacLine | null =
@@ -944,12 +949,15 @@ function NewThreadPage({
           Icon: WifiOffIcon,
         }
       : null
-  // Only the machine itself trusts a folder, so "No project" is all it offers.
+  // With no trusted folder, "No project" is all that the machine offers.
   const folderLine: MacLine | null =
     isOther(machine) && !missing && !away && rows && listed.length === 0
       ? {
           slot: "new-thread-no-folder",
-          text: "It has no trusted folder yet.",
+          text:
+            shell === undefined
+              ? "It has no trusted folder yet."
+              : "No trusted folder yet. Add one in Settings, Repositories.",
           Icon: ShieldAlertIcon,
         }
       : null
@@ -1317,12 +1325,8 @@ function NewThreadPage({
   const firstLine =
     first === undefined
       ? (folderLine?.text ?? null)
-      : (macLineOf(
-          first,
-          trusted,
-          setupOf(rows, first.folder),
-          machineWords(machine),
-        )?.text ?? null)
+      : (macLineOf(first, trusted, setupOf(rows, first.folder), machine)
+          ?.text ?? null)
   // A plan limit of the provider that is close or reached.
   const planLimits = usePlanLimits()
   const minute = useMinute()
