@@ -123,7 +123,11 @@ test("the push texts of a runner thread", () => {
     [
       "an approval: the tool name only",
       base([secret], waiting),
-      { key: "entry:log-1:2", title: "Fix the login", body: "Wants to Bash" },
+      {
+        key: "entry:log-1:2",
+        title: "Fix the login",
+        body: "Wants to run Bash",
+      },
     ],
     [
       "an approval named by its title",
@@ -154,7 +158,11 @@ test("the push texts of a runner thread", () => {
         state: "failed",
         needsYou: true,
       }),
-      { key: "entry:log-1:3", title: "Fix the login", body: "Wants to Bash" },
+      {
+        key: "entry:log-1:3",
+        title: "Fix the login",
+        body: "Wants to run Bash",
+      },
     ],
     [
       "an approval left open before a failed turn",
@@ -392,7 +400,11 @@ test("the push texts of a runner thread", () => {
         stateSince: now - HOUR,
         lastAt: now - HOUR,
       }),
-      { key: "entry:log-1:2", title: "Fix the login", body: "Wants to Bash" },
+      {
+        key: "entry:log-1:2",
+        title: "Fix the login",
+        body: "Wants to run Bash",
+      },
     ],
     [
       // The owner stopped the turn: it did not fail, so the stop made the state.

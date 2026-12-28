@@ -8,12 +8,16 @@ import type { Store } from "../store/store"
  * What the owner should hear about an automation. The clock sends nothing.
  *
  * - missed: due times or events started no run, because it was too late.
- * - failed: a run failed, or could not start.
+ * - failed: a run failed, or could not start. `turn` is true when its turn
+ *   failed, so its thread tells the owner too. A run that was refused leaves
+ *   the thread as it was.
  * - asks: a run waits on an approval or an answer. `again` is true for each
  *   one after the first, one a day (automations spec 5.9).
  * - reminder: a reminder is due. `thread` is null when no thread gets its
  *   line. This one comes again until a listener took it (`Clock.onNews`), so
- *   the sender claims it by its `run`.
+ *   the sender notes it by its `run`. `over` is true from 24h after the
+ *   reminder fired: it is too old to send, and the listener only says whether
+ *   a device got it.
  * - reads_stopped: no GitHub event starts these automations until the owner
  *   signs in, or can read the repository (event triggers spec 5.11).
  */
@@ -23,9 +27,19 @@ export type AutomationNews = {
 } & (
   | ({ automation: string } & (
       | { kind: "missed" }
-      | { kind: "failed"; run: string; thread: string | null }
+      | {
+          kind: "failed"
+          run: string
+          thread: string | null
+          turn: boolean
+        }
       | { kind: "asks"; run: string; thread: string; again: boolean }
-      | { kind: "reminder"; run: string; thread: string | null }
+      | {
+          kind: "reminder"
+          run: string
+          thread: string | null
+          over: boolean
+        }
     ))
   | { kind: "reads_stopped"; automations: string[] }
 )
@@ -61,8 +75,8 @@ export type Work = {
   changed: string[]
   news: AutomationNews[]
   /**
-   * The rows of the reminders that fired, or whose line ended. The clock reads each row again after
-   * the commit, so one that was taken back tells nothing.
+   * The rows of the reminders that fired, or whose line ended. The clock reads
+   * each row again after the commit, so one that was taken back tells nothing.
    */
   reminders: string[]
 }

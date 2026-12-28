@@ -94,7 +94,7 @@ export function DevicePushSetting() {
       <SettingRow
         data-setting="push-thread-end"
         title={THREAD_END}
-        description="Says “Done” when an agent finishes. Not for child threads, quiet runs or a thread that you have open."
+        description="Says “Done” when an agent finishes. Not for child threads, quiet runs or a thread that you are reading."
       >
         {data === undefined && !lost ? (
           <SwitchSkeleton />

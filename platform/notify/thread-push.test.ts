@@ -272,7 +272,7 @@ test("a replayed batch pushes the same fact twice", async () => {
     log: () => {},
   })
   const first = await connect("mac-replay", [thread])
-  await fake.waitFor((n) => n.body === "Wants to pr.open")
+  await fake.waitFor((n) => n.body === "Wants to run pr.open")
   first.close()
   await first.closed
   await watch.stop()
@@ -283,10 +283,10 @@ test("a replayed batch pushes the same fact twice", async () => {
     const again = await connect("mac-replay", [thread])
     await again.next("ack")
     nextApproval(again, thread, "pr.open", "pr.merge")
-    await fake.waitFor((n) => n.body === "Wants to pr.merge")
+    await fake.waitFor((n) => n.body === "Wants to run pr.merge")
     expect(fake.sent.map(pushOf)).toEqual([
-      "Replay: Wants to pr.open",
-      "Replay: Wants to pr.merge",
+      "Replay: Wants to run pr.open",
+      "Replay: Wants to run pr.merge",
     ])
     expect(fake.sent[0]?.url).toBe(`/threads/${thread.summary.id}`)
     again.close()
@@ -320,8 +320,8 @@ test("a thread that an app streams still pushes", async () => {
     // The stream closed. The same fact comes again, as on a new line.
     append(runner, thread, [], { state: "waiting", needsYou: true })
     nextApproval(runner, thread, "git.push", "pr.open")
-    await fake.waitFor((n) => n.body === "Wants to pr.open")
-    expect(fake.sent.map(pushOf)).toEqual(["Watched: Wants to pr.open"])
+    await fake.waitFor((n) => n.body === "Wants to run pr.open")
+    expect(fake.sent.map(pushOf)).toEqual(["Watched: Wants to run pr.open"])
     runner.close()
   } finally {
     await watch.stop()
@@ -363,10 +363,10 @@ test("a rename on a stopped thread pushes Failed once", async () => {
       state: "waiting",
       needsYou: true,
     })
-    await fake.waitFor((n) => n.body === "Wants to pr.open")
+    await fake.waitFor((n) => n.body === "Wants to run pr.open")
     expect(fake.sent.map(pushOf)).toEqual([
       "Stopped: Failed",
-      "Stopped: Wants to pr.open",
+      "Stopped: Wants to run pr.open",
     ])
     runner.close()
   } finally {
@@ -478,12 +478,12 @@ test("a log that copies for the first time pushes each old approval", async () =
       needsYou: true,
     })
     nextApproval(runner, stale, "old", "pr.merge")
-    await fake.waitFor((n) => n.body === "Wants to pr.open")
-    await fake.waitFor((n) => n.body === "Wants to pr.merge")
+    await fake.waitFor((n) => n.body === "Wants to run pr.open")
+    await fake.waitFor((n) => n.body === "Wants to run pr.merge")
     expect(fake.sent.map(pushOf).toSorted()).toEqual([
       "Failed: Failed",
-      "Failed: Wants to pr.open",
-      "Stale: Wants to pr.merge",
+      "Failed: Wants to run pr.open",
+      "Stale: Wants to run pr.merge",
     ])
     runner.close()
   } finally {

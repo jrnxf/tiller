@@ -222,7 +222,8 @@ export function sendPush(
       end({
         state: "failed",
         message: error.code ?? "the request failed",
-        again: true,
+        // The agent of the runner refused the address of the host.
+        again: error.code !== "PRIVATE_ADDRESS",
       })
     })
     call.end(details.body)
