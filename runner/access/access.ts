@@ -67,12 +67,14 @@ export type Access = {
    * checks the name and the client with `deviceRedeemSchema`. A wrong, a used
    * and an ended code all give `pairing_invalid`. After 10 failures in a
    * minute, from all callers together, they give `pairing_limit`. An open
-   * code always works.
+   * code always works. A code that works removes the device `replaces`, before
+   * the listeners of `onPaired` hear of the new one.
    */
   redeem(input: {
     code: string
     name: string
     client: DeviceClient
+    replaces?: string | null
   }): RedeemResult
   /**
    * The id of the device of a credential, or null when the credential is
@@ -139,6 +141,23 @@ export function openAccess(options: {
     return null
   }
 
+  function remove(device: string): boolean {
+    if (!rows.deleteDevice(device)) return false
+    const closers = open.get(device)
+    open.delete(device)
+    for (const close of closers ?? []) {
+      try {
+        close()
+      } catch (error) {
+        // The other streams of the device must still close.
+        console.error(
+          `A stream of a removed device failed to close: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
+    return true
+  }
+
   return {
     makePairing() {
       const at = now()
@@ -178,7 +197,7 @@ export function openAccess(options: {
       return true
     },
 
-    redeem({ code: typed, name, client }) {
+    redeem({ code: typed, name, client, replaces = null }) {
       const time = elapsed()
       const wrong = () =>
         ({
@@ -209,6 +228,7 @@ export function openAccess(options: {
       const paired = { id: device, name, client }
       pairing.ended = true
       pairing.usedBy = paired
+      if (replaces !== null) remove(replaces)
       for (const listener of listeners) {
         try {
           listener(paired)
@@ -252,22 +272,7 @@ export function openAccess(options: {
       }))
     },
 
-    remove(device) {
-      if (!rows.deleteDevice(device)) return false
-      const closers = open.get(device)
-      open.delete(device)
-      for (const close of closers ?? []) {
-        try {
-          close()
-        } catch (error) {
-          // The other streams of the device must still close.
-          console.error(
-            `A stream of a removed device failed to close: ${error instanceof Error ? error.message : String(error)}`,
-          )
-        }
-      }
-      return true
-    },
+    remove,
 
     onRemoved(device, close) {
       if (!rows.hasDevice(device)) {

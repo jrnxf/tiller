@@ -568,10 +568,11 @@ CREATE TABLE IF NOT EXISTS event_sign_in (
 ) STRICT;
 `
 
-// Version 23: the push of this runner (no server spec 5.6), the subscription of
-// each device and the facts that it sent already. To go back to version 22:
-// `DROP TABLE push_subscriptions; DROP TABLE push_claims; PRAGMA user_version
-// = 22;`, and each device turns its notifications on again.
+// Version 23: the push of this runner (no server spec 5.6): the subscription of
+// each device, the facts that it sent already and the pushes that wait for
+// their next try. To go back to version 22: `DROP TABLE push_subscriptions;
+// DROP TABLE push_claims; DROP TABLE push_retries; PRAGMA user_version = 22;`,
+// and each device turns its notifications on again.
 const VERSION_23 = `
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   device TEXT PRIMARY KEY NOT NULL,
@@ -585,6 +586,15 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 ) STRICT;
 CREATE TABLE IF NOT EXISTS push_claims (
   key TEXT PRIMARY KEY NOT NULL,
+  at INTEGER NOT NULL,
+  sent INTEGER
+) STRICT;
+CREATE TABLE IF NOT EXISTS push_retries (
+  id TEXT PRIMARY KEY NOT NULL,
+  device TEXT NOT NULL,
+  notice TEXT NOT NULL,
+  fact TEXT,
+  tries INTEGER NOT NULL,
   at INTEGER NOT NULL
 ) STRICT;
 `

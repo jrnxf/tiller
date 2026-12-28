@@ -28,6 +28,7 @@ import type {
   AutomationOutcome,
   AutomationRunBy,
 } from "../../shared/automations/run"
+import type { PushNotice } from "../../shared/notify/web-push"
 
 /** The command that starts a run: a new thread, or a message in one. */
 export type RunCommand = Extract<
@@ -488,6 +489,25 @@ export const pushSubscriptions = sqliteTable("push_subscriptions", {
  */
 export const pushClaims = sqliteTable("push_claims", {
   key: text("key").primaryKey(),
+  at: integer("at").notNull(),
+  /**
+   * How the push of a reminder to one device ended: true when the push service
+   * took it, false when it never will. Null for the fact of a thread, which is
+   * claimed before its sends.
+   */
+  sent: integer("sent", { mode: "boolean" }),
+})
+
+/** The pushes to one device that wait for their next try. */
+export const pushRetries = sqliteTable("push_retries", {
+  id: text("id").primaryKey(),
+  device: text("device").notNull(),
+  notice: text("notice", { mode: "json" }).$type<PushNotice>().notNull(),
+  /** The thread and the key of the fact that the push tells, or null. */
+  fact: text("fact", { mode: "json" }).$type<{ thread: string; key: string }>(),
+  /** How many tries failed. */
+  tries: integer("tries").notNull(),
+  /** The time of the first try, in ms. */
   at: integer("at").notNull(),
 })
 

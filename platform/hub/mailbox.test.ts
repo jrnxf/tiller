@@ -567,7 +567,7 @@ test("a bad command of an automation keeps the Mac off the hub", async () => {
 })
 
 // Bug: the Mac refused the command of a run, and the phone of the owner said
-// "The Mac refused your message", for a message that the owner never sent.
+// "Your message was refused", for a message that the owner never sent.
 test("a refused run says that the Mac refused the owner's message", async () => {
   const runner = `mac-${crypto.randomUUID()}`
   const credential = await signIn(db, { runner })

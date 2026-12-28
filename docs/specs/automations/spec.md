@@ -275,7 +275,7 @@ The default mode of the owner is a setting of the service, by provider (`modes` 
 2. The run tracker sets the run to `waits`, with the time of the ask and its words. The automation shows "Waits on you" with the age. With two asks open, the older one counts.
 3. The ask waits with no limit, as each thread ask does.
 4. Each later due time is `skipped`, with the reason "waits on you".
-5. One more push goes each 24h while it waits, because a push lives 24h: "Still waits on you after 2d. Wants to Bash." It holds the name of the tool and no more, because it shows on the lock screen. The 24h count from the newest push about the thread, and a new ask starts them again. A thread that an app shows at that moment gets no push. One job for each run holds the next push. It ends when the owner answers, when the run ends, and when the automation or the thread is deleted. A restore brings it back.
+5. One more push goes each 24h while it waits, because a push lives 24h: "Still waits on you after 2d. Wants to run Bash." It holds the name of the tool and no more, because it shows on the lock screen. The 24h count from the newest push about the thread, and a new ask starts them again. A thread that an app shows at that moment gets no push. One job for each run holds the next push. It ends when the owner answers, when the run ends, and when the automation or the thread is deleted. A restore brings it back.
 
 When the owner answers, the run goes on, and its history line says how long it waited. The waits of one run add up, and two asks that are open at one time count once.
 

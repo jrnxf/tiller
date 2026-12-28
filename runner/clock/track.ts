@@ -235,7 +235,7 @@ function trackTurns(
   // one. So the note of an older run never goes over a newer one.
   const note = noteOf(entries, row.automationId, now)
   if (note !== null) store.automations.setNote(row.automationId, note)
-  return endRun(work, row, { ...end, waitedMs: waitedUntil(asks, now) })
+  return endRun(work, row, { ...end, waitedMs: waitedUntil(asks, now) }, true)
 }
 
 /**
@@ -351,6 +351,7 @@ function endRun(
   work: Work,
   { id, automationId, thread }: AutomationRunRow,
   { failed, quiet, detail, waitedMs }: RunEnd,
+  turn = false,
 ): "ended" {
   const { store, now } = work
   store.automationRuns.set(id, {
@@ -365,7 +366,7 @@ function endRun(
   work.changed.push(automationId)
   const automation = store.automations.get(automationId)
   if (failed !== null && automation !== null) {
-    tellFailed(work, automation, { run: id, thread })
+    tellFailed(work, automation, { run: id, thread, turn })
   }
   return "ended"
 }
@@ -374,7 +375,7 @@ function endRun(
 export function tellFailed(
   work: Work,
   automation: AutomationRecord,
-  { run, thread }: { run: string; thread: string | null },
+  { run, thread, turn }: { run: string; thread: string | null; turn: boolean },
 ): void {
   const opens = thread !== null && work.store.thread(thread) !== null
   tell(work, automation, {
@@ -382,6 +383,7 @@ export function tellFailed(
     automation: automation.id,
     run,
     thread,
+    turn,
     push: {
       title: automation.name,
       body: PUSH_TEXT.failed,
