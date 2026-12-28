@@ -107,10 +107,7 @@ export type FormData = Pick<FormView, "base" | "runners" | "device"> & {
 
 /** False for no machine, and for one that the app is not connected to. */
 const isConnected = (runners: FormData["runners"], runner: string | null) =>
-  runners.some(
-    ({ id, state }) =>
-      id === runner && (state === "online" || state === "offline"),
-  )
+  runners.some(({ id, state }) => id === runner && state !== "removed")
 
 /**
  * A new form on a machine that is still there. The folder of a removed one

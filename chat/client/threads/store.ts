@@ -758,8 +758,9 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     let infoAsked = 0
     /** A read of the info found a version problem: stop following. */
     let refused = false
-    const automationsChanged = () =>
+    const automationsChanged = (version: string | null) =>
       setState(key, {
+        automationVersion: version,
         automationChanges: (states.get(key)?.automationChanges ?? 0) + 1,
       })
     /** Reads the info again while the stream goes on. */
@@ -829,7 +830,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
               refreshInfo()
               break
             case "automations":
-              automationsChanged()
+              automationsChanged(frame.automations)
               break
             case "live":
               catchUp = false
@@ -838,7 +839,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
               // change while this stream was down reaches no reader, so each
               // connect reads the info again.
               refreshInfo()
-              automationsChanged()
+              automationsChanged(frame.automations)
               setState(key, {
                 connection: "open",
                 loaded: true,

@@ -29,8 +29,11 @@ export type RunnerOption = {
   id: string
   name: string
   own: boolean
-  /** `removed`: the app is not connected to it. */
-  state: "online" | "offline" | "removed"
+  /**
+   * `silent`: it is connected, but its settings did not come yet. `removed`:
+   * the app is not connected to it.
+   */
+  state: "online" | "silent" | "offline" | "removed"
 }
 
 export function runnerOptions({
@@ -38,6 +41,7 @@ export function runnerOptions({
   own,
   current,
   nameOf,
+  isSilent = () => false,
 }: {
   runners: readonly RunnerFact[]
   /** The runner of the page, or null while it is not known. */
@@ -45,6 +49,8 @@ export function runnerOptions({
   /** The runner of the automation. It always shows. */
   current: string | null
   nameOf: (id: string) => string
+  /** The settings of a runner did not come yet. */
+  isSilent?: (id: string) => boolean
 }): RunnerOption[] {
   const live = runners.filter(({ removed }) => !removed)
   const options = live
@@ -52,7 +58,11 @@ export function runnerOptions({
       id: runner.id,
       name: nameOf(runner.id),
       own: runner.id === own,
-      state: runner.open ? "online" : "offline",
+      state: !runner.open
+        ? "offline"
+        : isSilent(runner.id)
+          ? "silent"
+          : "online",
     }))
     .toSorted(
       (a, b) =>

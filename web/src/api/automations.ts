@@ -61,6 +61,18 @@ const AWAY_POLL_MS = 10_000
 /** No frame tells of a new read of GitHub (event triggers spec 5.13). */
 const EVENT_POLL_MS = 60_000
 
+/** Reads the list of one machine now. */
+export async function readAutomations(
+  machine: string,
+  signal: AbortSignal,
+): Promise<Automation[]> {
+  const { automations } = automationListSchema.parse(
+    await automationMachines.at(machine).get(AUTOMATIONS_PATH, signal),
+  )
+  automationMachines.learn(machine, automations)
+  return automations
+}
+
 /** The list of one machine. `after`: see `keys.automationList`. */
 export const automationsQuery = (
   machine: string,
@@ -68,19 +80,16 @@ export const automationsQuery = (
 ) =>
   queryOptions({
     queryKey: keys.automationList(machine, after),
-    queryFn: async ({ signal }): Promise<Automation[]> => {
-      const { automations } = automationListSchema.parse(
-        await automationMachines.at(machine).get(AUTOMATIONS_PATH, signal),
-      )
-      automationMachines.learn(machine, automations)
-      return automations
-    },
+    queryFn: ({ signal }) => readAutomations(machine, signal),
     // The card falls back to its entry, so it says soon that nothing answers.
     retry: 1,
     retryDelay: 500,
     refetchInterval: ({ state }) =>
       state.status === "error" ? AWAY_POLL_MS : false,
   })
+
+/** A screen waits this long for each machine, then shows those that answered. */
+export const MACHINE_WAIT_MS = 1000
 
 /** What one machine gave. */
 export type MachineAutomations = {
@@ -90,6 +99,10 @@ export type MachineAutomations = {
   /** It did not answer the last read, so no act on one of them works. */
   away: boolean
 }
+
+/** It gives no list, or not the list of now. */
+export const isSilent = ({ automations, away }: MachineAutomations) =>
+  away || automations === undefined
 
 /** One line for each machine that gives no list now. */
 export const awayWords = ({ machine, automations }: MachineAutomations) =>
@@ -146,28 +159,57 @@ export const partOf = (
   parts.find(({ automations }) => automations?.some((one) => one.id === id)) ??
   null
 
+type SourceChanges = {
+  key: string
+  changes: number
+  version: string | null
+  lost: boolean
+}
+
 /**
  * Reads the automations again after each change that a machine tells of, and
- * when a machine goes or comes back. One call for the app, at its root.
+ * when a machine goes or comes back. One call for the app, at its root. The
+ * first `live` of a stream is no change when each read is as new as it is.
  */
 export function useAutomationChanges(): void {
   const client = useQueryClient()
-  const changes = useThreadListValue(({ sources }) =>
-    sources
-      .filter(({ config }) => config.kind === "runner")
-      // A read after a lost connection finds out whether the machine is off.
-      .map(({ config, connection, automationChanges }) => {
-        const lost = connection === "retrying" || connection === "refused"
-        return `${config.key}:${automationChanges}:${lost}`
-      })
-      .join(),
+  const facts = useThreadListValue(({ sources }) =>
+    JSON.stringify(
+      sources
+        .filter(({ config }) => config.kind === "runner")
+        .map(
+          ({
+            config,
+            connection,
+            automationChanges,
+            automationVersion,
+          }): SourceChanges => ({
+            key: config.key,
+            changes: automationChanges,
+            version: automationVersion,
+            lost: connection === "retrying" || connection === "refused",
+          }),
+        ),
+    ),
   )
-  const seen = React.useRef(changes)
+  const seen = React.useRef(new Map<string, SourceChanges>())
   React.useEffect(() => {
-    if (seen.current === changes) return
-    seen.current = changes
-    void refresh(client, keys.automations)
-  }, [client, changes])
+    const again = () => {
+      automationMachines.forgetReads()
+      void refresh(client, keys.automations)
+    }
+    for (const now of JSON.parse(facts) as SourceChanges[]) {
+      const before = seen.current.get(now.key)
+      seen.current.set(now.key, now)
+      // A read after a lost connection finds out whether the machine is off.
+      if (now.lost !== (before?.lost ?? false)) again()
+      else if (now.changes !== (before?.changes ?? 0)) {
+        void automationMachines.hold(now.key, now.version).then((holds) => {
+          if (!holds) again()
+        })
+      }
+    }
+  }, [client, facts])
 }
 
 export const automationSettingsQuery = (machine: string) =>

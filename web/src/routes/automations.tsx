@@ -15,6 +15,7 @@ import { macInSentence } from "@/api/automation-summary"
 import {
   automationSettingsQuery,
   awayWords,
+  MACHINE_WAIT_MS,
   NO_MACHINE,
   partOf,
   useAutomations,
@@ -38,6 +39,7 @@ import {
 import { SuggestionGrid } from "@/components/automations/suggestion-grid"
 import { usePageActs } from "@/components/automations/use-page-acts"
 import { Button } from "@/components/ui/button"
+import { useLate } from "@/hooks/use-late"
 import { scrollMotion } from "@/hooks/use-media-query"
 
 import type { AutomationFormStart } from "@/api/automation-form-start"
@@ -45,6 +47,7 @@ import type { AutomationFormStart } from "@/api/automation-form-start"
 export function AutomationsScreen() {
   const joined = useAutomations()
   const { parts, automations, pending } = joined
+  const late = useLate(MACHINE_WAIT_MS)
   // Each machine has a limit of its own, so a joined count has none.
   const [only, second] = parts
   const single = second === undefined ? only?.machine.key : undefined
@@ -65,8 +68,10 @@ export function AutomationsScreen() {
       </AutomationsFrame>
     )
   }
-  // The first answer of each machine comes before the list, so no row moves.
-  if (pending) {
+  // The first answer of each machine comes before the list, so no row moves. A
+  // machine that is late gets a line, and the others show.
+  const some = parts.some((part) => part.automations !== undefined)
+  if (pending && !(late && some)) {
     return (
       <AutomationsFrame busy>
         <AutomationsBodySkeleton />

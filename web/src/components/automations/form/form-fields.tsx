@@ -259,6 +259,7 @@ const lostWords = ({ label, why }: LostPlace, runner: string) =>
 
 const RUNNER_LINES: Record<RunnerOption["state"], string> = {
   online: "Online",
+  silent: "No answer yet",
   offline: "Offline",
   removed: "Not connected to this app",
 }

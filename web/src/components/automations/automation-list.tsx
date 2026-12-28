@@ -26,6 +26,7 @@ import {
 } from "@/api/automation-rows"
 import {
   awayWords,
+  isSilent,
   type JoinedAutomations,
   type MachineAutomations,
 } from "@/api/automations"
@@ -82,7 +83,7 @@ export function AutomationList({
       ),
     [parts],
   )
-  const away = parts.filter((part) => part.away)
+  const away = parts.filter(isSilent)
   const rows = React.useMemo(
     () => automationRows(automations, now),
     [automations, now],

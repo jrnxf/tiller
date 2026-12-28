@@ -31,7 +31,6 @@ export type ReplayCache = {
 }
 
 const reset: SseMessage = { event: "reset", id: null, data: '{"type":"reset"}' }
-const live: SseMessage = { event: "live", id: null, data: '{"type":"live"}' }
 
 function liveCache(): ReplayCache {
   let snapshot: SseMessage | null = null
@@ -74,6 +73,21 @@ function threadOf(message: SseMessage): string | null {
   return null
 }
 
+/** A `live` with the version of the automations that a message names. */
+function liveOf({ data }: SseMessage): SseMessage {
+  let version: unknown
+  try {
+    version = (JSON.parse(data) as { automations?: unknown }).automations
+  } catch {
+    // With no version, the reader reads the automations again.
+  }
+  return {
+    event: "live",
+    id: null,
+    data: JSON.stringify({ type: "live", automations: version }),
+  }
+}
+
 type ListReplay = {
   rows: Map<string, SseMessage>
   cursor: string | null
@@ -89,6 +103,8 @@ function listCache(): ReplayCache {
   let rows = new Map<string, SseMessage>()
   let cursor: string | null = null
   let replay: ListReplay | null = null
+  /** The `live` for a late asker, with the last version of the automations. */
+  let live: SseMessage = { event: "live", id: null, data: '{"type":"live"}' }
 
   function mark(id: string | null) {
     if (id === null) return
@@ -126,7 +142,11 @@ function listCache(): ReplayCache {
           cursor = null
           replay = freshReplay()
           return
+        case "automations":
+          live = liveOf(message)
+          return
         case "live":
+          live = liveOf(message)
           if (replay !== null) {
             rows = replay.rows
             cursor = replay.cursor
