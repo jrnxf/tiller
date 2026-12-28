@@ -787,7 +787,7 @@ test("an ask that waits for three days sends one push", async () => {
   expect(pushes).toEqual(
     ["1d", "2d"].map((waited) => ({
       title: "Check the deploy",
-      body: `Still waits on you after ${waited}. Wants to Bash.`,
+      body: `Still waits on you after ${waited}. Wants to run Bash.`,
       url: expect.stringContaining(create.thread),
     })),
   )

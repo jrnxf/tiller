@@ -364,7 +364,7 @@ test("a phone that removed the app gets no more pushes", async () => {
   h.sent.length = 0
   await h.thread("Edit")
   await waitFor(() => h.sent.length > 0, "the second push")
-  expect(h.sent).toEqual(["kept: Wants to Edit"])
+  expect(h.sent).toEqual(["kept: Wants to run Edit"])
 })
 
 // "One device reads or removes the subscription of another", and "a phone that
@@ -399,7 +399,7 @@ test("a device reaches only its own subscription, and its removal ends it", asyn
   h.core().access.remove(mine.id)
   await h.thread("Bash")
   await waitFor(() => h.sent.length > 0, "the push")
-  expect(h.sent).toEqual(["other: Wants to Bash"])
+  expect(h.sent).toEqual(["other: Wants to run Bash"])
 })
 
 // "I left tiller open on my desk, and my phone says nothing", and "my phone
@@ -435,12 +435,12 @@ test("an open window holds the alert back only while the owner reads it", async 
   await Bun.sleep(200)
   await h.thread("Fence")
   await waitFor(() => h.sent.length > 0, "the push of another thread")
-  expect(h.sent).toEqual(["phone: Wants to Fence"])
+  expect(h.sent).toEqual(["phone: Wants to run Fence"])
   h.sent.length = 0
 
   await open("Left")
   await waitFor(() => h.sent.length > 0, "the push of the open thread")
-  expect(h.sent).toEqual(["phone: Wants to Left"])
+  expect(h.sent).toEqual(["phone: Wants to run Left"])
 })
 
 // "A stolen phone makes the runner call my router."
