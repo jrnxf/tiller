@@ -101,10 +101,12 @@ function touch({ key, inStep }: Kept) {
   void saveAutomations(key, runner, { ...kept, at })
 }
 
+const here = () => [...machines.values()].filter(isHere)
+
 function startTouch(client: QueryClient) {
-  const here = () => [...machines.values()].filter(isHere)
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") here().forEach(touch)
+    if (document.visibilityState === "hidden")
+      for (const one of here()) touch(one)
   })
   return setInterval(() => {
     for (const one of here()) {

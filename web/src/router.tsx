@@ -452,24 +452,27 @@ const settingsScreenRoutes = [repositorySettingsRoute] as const
 
 // --- The Automations screens (automations spec 5.15) ------------------------
 // They read `/v1/automations` of each machine that the app follows.
+// The copy of the device shows at once. A machine that is off can leave each
+// read of the loader with no answer.
+const showsCopy = (key: string) => savedAutomations(key) !== null && awayAt(key)
+
 const automationsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/automations",
   // The page says a failed read by itself, so the loader never throws.
   loader: async () => {
     await loadSavedAutomations()
-    // The copy of the device shows at once. A machine that is off can leave
-    // each read below with no answer.
-    const showsCopy = (key: string) =>
-      savedAutomations(key) !== null && awayAt(key)
     const machines = Promise.all(
       automationMachines
         .keys()
-        .filter((key) => !showsCopy(key))
-        .flatMap((key) => [
-          queryClient.prefetchQuery(automationsQuery(key)),
-          queryClient.prefetchQuery(automationSettingsQuery(key)),
-        ]),
+        .flatMap((key) =>
+          showsCopy(key)
+            ? []
+            : [
+                queryClient.prefetchQuery(automationsQuery(key)),
+                queryClient.prefetchQuery(automationSettingsQuery(key)),
+              ],
+        ),
     )
     await Promise.all([
       // A machine that gives no answer must not hold the page.
