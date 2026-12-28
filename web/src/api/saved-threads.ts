@@ -1,0 +1,84 @@
+// The saved copy of the threads of the machine on this device (no server
+// spec 5.5). Only a page from the door of a runner has one: the desktop shell
+// runs on the machine itself, so its runner is there when the page is, and
+// the hub is a copy already.
+import {
+  openSavedThreads,
+  type Connection,
+  type ListSeed,
+  type SavedThreads,
+  type ThreadLog,
+} from "@jrnxf/tiller/chat/client"
+import * as React from "react"
+
+import { atDoor } from "../lib/shell"
+import { requireSignin, signinGate } from "./client"
+
+/** The saved copy of the machine of this page, or null for a page with none. */
+export const savedThreads: SavedThreads | null = atDoor
+  ? openSavedThreads({
+      base: window.location.origin,
+      // Another tab found that this device was removed. This one reads the
+      // same cookie, so it shows the pairing screen too.
+      onCleared: requireSignin,
+    })
+  : null
+
+// A 401 is the only sign that this device was removed. A machine that does
+// not answer keeps the copy.
+if (savedThreads !== null) {
+  signinGate.subscribe(() => void savedThreads.clear())
+}
+
+let list: Promise<ListSeed | null> | null = null
+
+/** The kept list, read once, when the page opens. */
+export function savedList(): Promise<ListSeed | null> {
+  list ??= savedThreads?.readList() ?? Promise.resolve(null)
+  return list
+}
+
+/** Keeps the log of an open thread on the device while the view shows it. */
+export function useKeptThread(
+  store: SavedThreads | null,
+  thread: string | undefined,
+  log: ThreadLog,
+  connection: Connection,
+): void {
+  const follow = React.useRef<ReturnType<SavedThreads["follow"]> | null>(null)
+  React.useEffect(() => {
+    if (store === null || thread === undefined) return
+    const one = store.follow(thread)
+    follow.current = one
+    // A phone can end a hidden page with no more word.
+    const hide = () => {
+      if (document.visibilityState === "hidden") one.flush()
+    }
+    document.addEventListener("visibilitychange", hide)
+    window.addEventListener("pagehide", one.flush)
+    return () => {
+      document.removeEventListener("visibilitychange", hide)
+      window.removeEventListener("pagehide", one.flush)
+      one.stop()
+      follow.current = null
+    }
+  }, [store, thread])
+  const wasInStep = React.useRef(false)
+  React.useEffect(() => {
+    const one = follow.current
+    if (one === null || store === null || thread === undefined) return
+    if (connection === "not_found") {
+      void store.forget(thread)
+      return
+    }
+    if (log.entries.length === 0) return
+    const inStep = log.live && connection === "open"
+    if (wasInStep.current && !inStep) {
+      // A quiet thread wrote nothing for a while. It was in step until now.
+      one.keep(log, true)
+      one.flush()
+    }
+    wasInStep.current = inStep
+    one.keep(log, inStep)
+  }, [store, thread, log, connection])
+}

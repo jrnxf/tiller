@@ -668,8 +668,10 @@ export async function follow<E extends { type: string }>(
     connection: (connection: Connection) => void
   },
   clock: FollowClock = realClock,
+  /** The cursor of the first try: the end of the log that the page holds. */
+  start: Cursor | null = null,
 ): Promise<void> {
-  let cursor: Cursor | null = null
+  let cursor: Cursor | null = start
   let delay = firstRetryMs
   // The try before this one skipped its wait after a reset.
   let skipped = false

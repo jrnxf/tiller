@@ -14,6 +14,7 @@ import {
   browserSources,
   createThreadList,
   HTTP1_SHARED_TAIL_CAP,
+  keepSavedThreads,
   shellSources,
   type Fetch,
   type SourceConfig,
@@ -29,6 +30,8 @@ import {
 } from "../../../desktop/contract"
 import { atDoor, shell } from "../lib/shell"
 import { requireSignin } from "./client"
+import { makeProtocolClient } from "./protocol-client"
+import { savedList, savedThreads } from "./saved-threads"
 import { tabFetch } from "./tab-streams"
 
 import type { FakeSource } from "./fake-source"
@@ -205,8 +208,18 @@ export function appThreadList(): ThreadList {
     }),
     storage: windowStorage,
     fetch: windowFetch,
+    seed: savedList,
   })
   list = threads
+  if (savedThreads !== null) {
+    const client = makeProtocolClient(toDoor)
+    keepSavedThreads({
+      saved: savedThreads,
+      threads,
+      source: "runner",
+      stream: (thread) => client.thread(thread),
+    })
+  }
   void threads.start(new AbortController().signal)
   // The window does not wait for the hub: `getHub` asks the runner too, and
   // a runner that starts can answer late.

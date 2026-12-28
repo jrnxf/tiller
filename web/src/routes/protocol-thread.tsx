@@ -12,6 +12,7 @@ import {
   protocolInfoQuery,
   protocolThreadsQuery,
 } from "@/api/protocol-source"
+import { savedThreads } from "@/api/saved-threads"
 import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
 import { SendArrival } from "@/components/new-thread/send-motion"
 import {
@@ -24,6 +25,7 @@ import {
   HubDownNotice,
   HubLine,
 } from "@/components/thread/hub-line"
+import { SavedLine } from "@/components/thread/saved-line"
 import { TerminalDrawer } from "@/components/thread/terminal-drawer"
 import { ThreadActionsProvider } from "@/components/thread/thread-actions"
 import { ThreadCards } from "@/components/thread/thread-cards"
@@ -33,7 +35,7 @@ import { ThreadPlanLine } from "@/components/thread/thread-plan-line"
 import { ThreadView, ThreadViewSkeleton } from "@/components/thread/thread-view"
 import { atDoor } from "@/lib/shell"
 
-import type { ThreadRow } from "@jrnxf/tiller/chat/client"
+import type { SavedLog, ThreadRow } from "@jrnxf/tiller/chat/client"
 
 import type { ProtocolClient } from "@/api/protocol-client"
 
@@ -41,6 +43,7 @@ export function ProtocolThreadPage({
   client,
   kind,
   found,
+  saved = null,
   threadId,
 }: {
   /** The client that the loader of the route loaded. */
@@ -53,6 +56,8 @@ export function ProtocolThreadPage({
   kind: "runner" | "hub"
   /** The summary that the route found, for a thread that no list names. */
   found?: ThreadRow | undefined
+  /** The copy of the thread on this device, as the loader read it. */
+  saved?: SavedLog | null
   threadId: string
 }) {
   // The info and the summaries come from the thread list of the window,
@@ -124,8 +129,12 @@ export function ProtocolThreadPage({
     snapshot.archived,
   ])
   const runnerView = useRunnerView()
+  // At the door, the machine can be off for hours. A thread with no copy on
+  // this device then says so, not a skeleton that never ends.
+  const away =
+    atDoor && runnerView.state === "restarting" && runnerView.reconnecting
   const blocks =
-    kind === "hub" ? blocksHubThread(own) : blocksThread(runnerView)
+    kind === "hub" ? blocksHubThread(own) : away || blocksThread(runnerView)
   const down = !blocks ? undefined : kind === "hub" ? (
     <HubDownNotice />
   ) : (
@@ -150,6 +159,7 @@ export function ProtocolThreadPage({
       cards: (
         <>
           {kind === "hub" && <HubLine threadId={threadId} />}
+          {kind === "runner" && atDoor && <SavedLine />}
           <ThreadCards client={client} threadId={threadId} />
         </>
       ),
@@ -200,6 +210,8 @@ export function ProtocolThreadPage({
           threadId={threadId}
           slots={withDown}
           openAt={openAt}
+          saved={saved}
+          keepIn={kind === "runner" ? savedThreads : null}
         />
         <SendArrival threadId={threadId} />
       </div>

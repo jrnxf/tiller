@@ -14,6 +14,8 @@ import {
   threadStatus,
   threadTitle,
   threadTurns,
+  type SavedLog,
+  type SavedThreads,
   useThreadLog,
   turnKeys,
   withEarly,
@@ -63,6 +65,7 @@ import {
   protocolInfoQuery,
   protocolThreadsQuery,
 } from "@/api/protocol-source"
+import { useKeptThread } from "@/api/saved-threads"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import {
   Conversation,
@@ -150,6 +153,11 @@ export type ThreadViewState = {
    * summary, or null when the view has neither.
    */
   provider: string | null
+  /**
+   * When the log was last in step with its source, in ms of this device.
+   * Null while it is in step.
+   */
+  inStepAt: number | null
 }
 
 const ThreadViewContext = React.createContext<ThreadViewState | null>(null)
@@ -1590,6 +1598,8 @@ export function ThreadView({
   threadId,
   slots = {},
   openAt,
+  saved = null,
+  keepIn = null,
 }: {
   source: SessionSource
   /** Loads the pages before the tail of the view (thread protocol 5.14). */
@@ -1606,6 +1616,10 @@ export function ThreadView({
   slots?: ThreadSlots
   /** The entry to open at, from a hit of the log search, with its history key. */
   openAt?: { seq: number; key: string }
+  /** The copy of the thread on this device, to draw until the stream runs. */
+  saved?: SavedLog | null
+  /** Where the view keeps the log on this device, or null to keep none. */
+  keepIn?: SavedThreads | null
 }) {
   // A thread that the new thread page just started comes with its log,
   // read up to `live`, so the first frame shows the thread and its state.
@@ -1617,7 +1631,13 @@ export function ThreadView({
   React.useEffect(() => {
     if (threadId !== undefined) dropPrimedLog(threadId)
   }, [threadId])
-  const { log, connection, earlier } = useThreadLog(source, history, primed)
+  const { log, connection, earlier, inStepAt } = useThreadLog(
+    source,
+    history,
+    primed,
+    saved,
+  )
+  useKeptThread(keepIn, threadId, log, connection)
   // A sent message shows as its turn at once, with "Working", so nothing
   // moves when the stream returns it.
   const [early, showEarly] = React.useState<Outgoing | null>(null)
@@ -1635,7 +1655,12 @@ export function ThreadView({
     () => limitResetsOf(log.entries),
     [log.entries],
   )
-  const now = useRunnerNow(working, log.clockOffsetMs, limitResets)
+  // The log can draw: it is whole, or it is the copy of this device.
+  const draws = log.live || log.copied
+  const clock = useRunnerNow(working, log.clockOffsetMs, limitResets)
+  // The clock of a turn in the copy stops where the copy stops: no one knows
+  // if the turn still runs.
+  const now = log.live || inStepAt === null ? clock : Math.min(clock, inStepAt)
   const placeFolder = summary?.place.folder ?? null
   // The turns of the last fold, so a new entry folds only its own turn.
   // A turn of another log never matches: the key holds its entry objects.
@@ -1674,8 +1699,8 @@ export function ThreadView({
   const start = threadStartOf(log.entries)
   const provider = start?.provider ?? summary?.provider ?? null
   const slotState = React.useMemo(
-    () => ({ log, turns, toEnd, viewState, showEarly, provider }),
-    [log, turns, toEnd, viewState, showEarly, provider],
+    () => ({ log, turns, toEnd, viewState, showEarly, provider, inStepAt }),
+    [log, turns, toEnd, viewState, showEarly, provider, inStepAt],
   )
   const endScrollRef = React.useRef<(() => void) | null>(null)
   const dock = React.useRef<HTMLDivElement>(null)
@@ -1821,7 +1846,7 @@ export function ThreadView({
             )}
             <div className="flex min-h-0 flex-1">
               <div className="flex min-w-0 flex-1 flex-col">
-                {log.live ? (
+                {draws ? (
                   <Turns
                     // A new hit of the log search opens the view again.
                     key={
@@ -1850,7 +1875,7 @@ export function ThreadView({
                 </div>
                 {slots.planLine}
                 {slots.composer}
-                {log.live && <AfterComposer scrollRef={endScrollRef} />}
+                {draws && <AfterComposer scrollRef={endScrollRef} />}
                 {terminalOn && slots.terminal}
               </div>
               {!phone && panelOpen && slots.panel !== undefined && (

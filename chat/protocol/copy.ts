@@ -7,6 +7,9 @@
 //
 // A copy never leads (rule 4). When the copy and the log differ, the hub
 // drops the copy of that thread and takes the log from 1.
+//
+// The saved copy of a device (`chat/client/saved/`) follows by the same
+// rules. It holds a tail of the log, as the page reads one (`CopyLog`).
 import {
   frameBytes,
   type HubFrame,
@@ -55,18 +58,27 @@ export type CopyLine = { runner: string; owner: string | null }
 export type CopyMove =
   | {
       kind: "followed"
-      copy: Log | null
+      copy: CopyLog | null
       added: readonly Entry[]
       dropped: boolean
       reply: readonly HubFrame[]
     }
-  | { kind: "refused"; copy: Log | null; reason: Refusal }
+  | { kind: "refused"; copy: CopyLog | null; reason: Refusal }
 
 type Followed = Extract<CopyMove, { kind: "followed" }>
 
-/** The last `seq` of a copy or a log, or 0 when it holds no entry. */
-export function lastSeq(log: Log | null): number {
-  return log?.entries.at(-1)?.seq ?? 0
+/**
+ * A log, or a tail of one. `after` is the `seq` before the first entry of
+ * the tail. A log from its start leaves it out.
+ */
+export type CopyLog = Log & { after?: number }
+
+/**
+ * The last `seq` of a copy or a log. With no entry, it is the place that the
+ * next entry follows: 0, or the `after` of a tail.
+ */
+export function lastSeq(log: CopyLog | null): number {
+  return log?.entries.at(-1)?.seq ?? log?.after ?? 0
 }
 
 /**
@@ -107,7 +119,7 @@ export function followIndex(
  *   only in a batch within the limits.
  */
 export function followEntries(
-  copy: Log | null,
+  copy: CopyLog | null,
   frame: LineEntries,
   line: CopyLine,
 ): CopyMove {
@@ -137,11 +149,13 @@ export function followEntries(
  */
 export function nextBatch(
   thread: string,
-  log: Log,
+  log: CopyLog,
   after: number,
 ): LineEntries | null {
-  // A log has no gap, so the entry `seq` is at the index `seq - 1`.
-  const rest = log.entries.slice(after, after + MAX_BATCH_ENTRIES)
+  // A log has no gap, so the entry `seq` is at the index `seq - 1`, less the
+  // entries before a tail.
+  const from = Math.max(0, after - (log.after ?? 0))
+  const rest = log.entries.slice(from, from + MAX_BATCH_ENTRIES)
   if (rest.length === 0) return null
   const empty: LineEntries = {
     type: "entries",
@@ -160,7 +174,7 @@ export function nextBatch(
   return { ...empty, entries: rest.slice(0, count) }
 }
 
-function take(copy: Log, frame: LineEntries): Followed {
+function take(copy: CopyLog, frame: LineEntries): Followed {
   const { thread, entries } = frame
   const last = lastSeq(copy)
   const first = entries[0]
@@ -168,9 +182,12 @@ function take(copy: Log, frame: LineEntries): Followed {
     return followed(copy, [], false, [want(thread, last)])
   if (first.seq > last + 1)
     return followed(copy, [], false, [want(thread, last)])
+  const before = copy.after ?? 0
   for (const entry of entries) {
     if (entry.seq > last) break
-    if (!same(copy.entries[entry.seq - 1], entry)) {
+    // A tail says nothing of an entry before it.
+    if (entry.seq <= before) continue
+    if (!same(copy.entries[entry.seq - before - 1], entry)) {
       // The copy holds another entry at this place, so it is wrong. Take
       // the log again from 1: this batch, when it starts there.
       const move = take({ id: copy.id, entries: [] }, frame)
@@ -217,7 +234,7 @@ function refuseBatch(frame: LineEntries): Refusal | null {
 }
 
 function followed(
-  copy: Log | null,
+  copy: CopyLog | null,
   added: readonly Entry[],
   dropped: boolean,
   reply: readonly HubFrame[],

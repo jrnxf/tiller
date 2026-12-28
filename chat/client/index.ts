@@ -78,3 +78,7 @@ export * from "./limits"
 // The ACP agents of the owner (more drivers issue 11): the form of
 // Settings → Providers, and the runner commands it sends.
 export * from "./acp-agents"
+
+// The saved copy of the threads on this device (no server issue 08): the
+// list and the logs in IndexedDB, for a machine that is off.
+export * from "./saved"
