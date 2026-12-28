@@ -765,9 +765,10 @@ function NewThreadPage({
   facts: RunnerFacts
   /**
    * The thread starts on a Mac that this page is not on: the runner whose
-   * door serves the page, or one that the owner added. Only
-   * the machine itself trusts a folder and approves a script (runner rule 9),
-   * so no dialog opens here.
+   * door serves the page, or one that the owner added. Only the socket of
+   * that machine trusts a folder and approves a script (runner rule 9). The
+   * owner trusts a folder of an added machine in Settings, Repositories, so no
+   * dialog opens here.
    */
   remote?: boolean
 }) {

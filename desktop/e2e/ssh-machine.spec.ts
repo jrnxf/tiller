@@ -235,9 +235,8 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await expect(place).toHaveText("build-box")
   await expect(page.locator('[data-slot="new-thread-no-folder"]')).toBeVisible()
   // The owner trusts a folder there. New thread offers it at once.
-  await page.keyboard.press("ControlOrMeta+Comma")
-  const settings = page.locator('[data-slot="settings-dialog"]')
-  await settings.getByRole("link", { name: /Repositories/ }).click()
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await page.locator('[data-settings-section="repositories"]').click()
   const folders = page.locator('[data-slot="machine-folders"]')
   await folders.getByRole("button", { name: "Add…" }).click()
   const add = page.getByRole("dialog", { name: "Trust a folder on build-box?" })
@@ -277,8 +276,8 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await expect(topBar).toContainText("build-box")
   await expect(page.getByText("Now the folders").first()).toBeVisible()
   // The folder leaves the list of that machine, and its thread stays.
-  await page.keyboard.press("ControlOrMeta+Comma")
-  await settings.getByRole("link", { name: /Repositories/ }).click()
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await page.locator('[data-settings-section="repositories"]').click()
   await folders.getByRole("button", { name: `Remove ${folder}` }).click()
   await page
     .getByRole("alertdialog")
@@ -304,6 +303,13 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await message.press("Enter")
   await expect(message).toHaveText("For later")
   expect(await composer.boundingBox()).toEqual(box)
+
+  // Its folders cannot change now, so Settings offers no button for them.
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await page.locator('[data-settings-section="repositories"]').click()
+  await expect(folders).toContainText("build-box does not answer.")
+  await expect(folders.getByRole("button")).toHaveCount(0)
+  await page.keyboard.press("Escape")
 
   // This Mac still opens and takes a message.
   await page
