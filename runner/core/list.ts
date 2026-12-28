@@ -24,6 +24,8 @@ export type ListFrame =
   | { type: "live" }
   /** The info of `GET /v1/info` changed: the reader reads it again. */
   | { type: "info" }
+  /** An automation, its history or the settings changed: read them again. */
+  | { type: "automations" }
 
 export type ListFollow = {
   frames: AsyncIterable<ListFrame>
@@ -52,6 +54,11 @@ export type ThreadList = {
    * the list: a reader that comes later reads the info first.
    */
   info(): void
+  /**
+   * Tells each live reader that the automations changed. As with the info, a
+   * reader that comes later reads them first.
+   */
+  automations(): void
 }
 
 type Change = { n: number; summary: ThreadSummary | null; text: string }
@@ -96,6 +103,9 @@ export function makeThreadList(): ThreadList {
     info() {
       for (const reader of readers) reader({ type: "info" })
     },
+    automations() {
+      for (const reader of readers) reader({ type: "automations" })
+    },
     summaries(filter) {
       const list: ThreadSummary[] = []
       for (const { summary } of changes.values()) {
@@ -135,6 +145,13 @@ export function makeThreadList(): ThreadList {
       let done = false
       const reader = (frame: ListFrame) => {
         if (done) return
+        // One read covers each change before it.
+        if (
+          frame.type === "automations" &&
+          pending.at(-1)?.type === "automations"
+        ) {
+          return
+        }
         pending.push(frame)
         wake?.()
       }

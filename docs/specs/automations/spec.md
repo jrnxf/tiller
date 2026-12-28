@@ -326,7 +326,7 @@ The outcome words in the UI are exactly `Ran`, `Quiet`, `Failed`, `Skipped`, `Mi
 
 ### 5.12 A sentence in a thread
 
-A thread of the owner gets a new tool server, `automations`. It is served only when the runner is paired with a hub.
+A thread of the owner gets a new tool server, `automations`. The clock of the runner keeps what the tools make, so they need no hub ([no server spec](../no-server/spec.md), section 5.8).
 
 | Tool | What it does |
 |---|---|

@@ -269,7 +269,7 @@ async function readBody(
   }
 }
 
-/** The JSON of a body, or its refusal. */
+/** The JSON of a body, or its refusal. Undefined for a path with no body. */
 async function readJson(
   request: Request,
   line: DoorPath,
@@ -285,6 +285,7 @@ async function readJson(
   }
   const bytes = await readBody(request, line.maxBody ?? 0, stop)
   if (bytes instanceof Response) return bytes
+  if (line.maxBody === undefined) return { value: undefined }
   try {
     return { value: JSON.parse(new TextDecoder().decode(bytes)) as unknown }
   } catch {
@@ -669,8 +670,23 @@ export function openDoor(options: DoorOptions): RunnerDoor {
             )
           }
         }
+        // The default mode is the widest one of a run with nobody present, and
+        // it stays after the device is removed. So only the Mac widens it.
+        if (
+          line.serve === "automation-settings" &&
+          typeof json.value === "object" &&
+          json.value !== null &&
+          Object.hasOwn(json.value, "modes")
+        ) {
+          const code = "modes_refused"
+          const message =
+            "A paired device cannot change the default mode of automations. Change it on the Mac."
+          // The shape that the Automations page reads (./automation-paths.ts).
+          return Response.json({ error: { code, message } }, { status: 403 })
+        }
         const refusal = standing(from, device, credential)
         if (refusal !== null) return refusal
+        if (json.value === undefined) return forward(request, url)
         // Written again from what the door read, so the handler cannot read
         // another command from the same bytes.
         return forward(request, url, { value: JSON.stringify(json.value) })

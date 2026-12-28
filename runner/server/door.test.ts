@@ -282,6 +282,59 @@ test("a page on another site sends a message to my agent through my browser", as
   expect((await h.post(path, create(thread), bearer)).status).toBe(200)
 })
 
+test("the phone cannot pause an automation, and it can widen what one may do", async () => {
+  const h = setup()
+  await h.on()
+  await h.core.ready
+  const { cookie } = await h.phone()
+  const headers = { cookie, origin: ORIGIN }
+  const json = { ...headers, "content-type": "application/json" }
+  const path = "/v1/automations"
+  const daily = {
+    kind: "run",
+    name: "Morning report",
+    prompt: "Report.",
+    madeBy: { kind: "page" },
+    runner: h.core.id,
+    provider: "claude",
+    model: "claude-haiku-5-5",
+    trigger: {
+      kind: "time",
+      rule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+    },
+  }
+  const made = await h.post(path, daily, headers)
+  expect(made.status).toBe(201)
+  const { id } = (await made.json()) as { id: string }
+
+  // The page sends an act with no body.
+  const act = (method: string, part: string, more = json) =>
+    h.call(`${path}/${id}${part}`, { method, headers: more })
+  const evil = { ...json, origin: "https://evil.example" }
+  expect((await act("POST", "/pause", evil)).status).toBe(403)
+  for (const [method, part] of [
+    ["POST", "/pause"],
+    ["POST", "/resume"],
+    ["POST", "/run"],
+    ["GET", "/runs"],
+    ["DELETE", "/note"],
+    ["DELETE", ""],
+    ["POST", "/restore"],
+    ["GET", ""],
+  ] as const) {
+    expect([part, (await act(method, part)).status]).toEqual([part, 200])
+  }
+
+  const settings = (body: unknown) =>
+    h.post(`${path}/settings`, body, headers, "PATCH")
+  expect((await settings({ limits: { active: 5 } })).status).toBe(200)
+  const wide = { modes: { claude: "bypassPermissions" } }
+  expect((await settings(wide)).status).toBe(403)
+  const place = { worktree: { main: "/etc", base: "abc" } }
+  const forged = await h.post(path, { ...daily, name: "b", place }, headers)
+  expect(forged.status).toBe(400)
+})
+
 test("a removed phone keeps its open thread stream", async () => {
   const h = setup()
   await h.on()
