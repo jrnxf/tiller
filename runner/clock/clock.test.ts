@@ -246,6 +246,29 @@ test("a due time more than 12h late starts nothing, and tells the owner once", a
   expect(await h.rows(id)).toEqual(["missed 1", "ran 1"])
 })
 
+// "My Mac crashed at 9, and the morning report started at 22:30."
+test("a run whose start a crash cut is missed after 12h, for a due time and for an event", async () => {
+  const h = setUp("2026-12-01T08:00:00Z")
+  await h.start()
+  const daily = await h.make(cron("0 9 * * *"))
+  const issues = await h.make(onIssue, { name: "Issues" })
+  await h.stop()
+  h.set("2026-12-01T09:00:10Z")
+  await h.withStore(async (store) => {
+    const clock = h.deafClock(store)
+    clock.take("example/app", [opened(1, "2026-12-01T09:00:00Z")])
+    await waitFor(() => store.automationRuns.allOpen().length === 2, "the rows")
+    clock.stop()
+  })
+  h.set("2026-12-01T22:30:00Z")
+  await h.start()
+  await h.settled(daily)
+  await h.settled(issues)
+  expect(await h.rows(daily)).toEqual(["missed 1"])
+  expect(await h.rows(issues)).toEqual(["missed 1"])
+  expect(h.turns).toEqual([])
+})
+
 // "An automation started again while its last run waited for my approval."
 test("no run starts while the last one waits on the owner", async () => {
   const h = setUp("2026-12-01T08:30:00Z")
@@ -334,6 +357,50 @@ test("a clock that steps back fires no due time again, and one that was ahead lo
   h.tick("2026-12-03T10:00:00Z")
   await h.settled(ahead)
   expect(await h.rows(ahead)).toEqual(["ran 1"])
+})
+
+// "My clock was wrong for a minute, and my report did not come for a week."
+test("one tick of a clock that is ahead takes no later run away", async () => {
+  const h = setUp("2026-12-01T08:00:00Z")
+  await h.start()
+  const daily = await h.make(cron("0 9 * * *"))
+  const once = await h.make(
+    {
+      kind: "time",
+      rule: { type: "once", at: "2026-12-03T10:00", timeZone: "UTC" },
+    },
+    { name: "Once" },
+  )
+  const issues = await h.make(onIssue, { name: "Issues", dailyCap: 1 })
+  h.set("2026-12-08T10:00:00Z")
+  h.clock().take("example/app", [opened(1, "2026-12-08T09:59:00Z")])
+  h.clock().tick()
+  await h.settled(daily)
+  await h.settled(issues)
+  expect(await h.rows(daily)).toEqual(["missed 7", "ran 1"])
+  expect(await h.rows(once)).toEqual(["missed 1"])
+
+  // The clock is right again, after the first of the seven due times.
+  h.tick("2026-12-01T09:30:00Z")
+  expect(await h.rows(daily)).toEqual(["missed 1", "ran 1"])
+  expect(await h.rows(once)).toEqual([])
+  h.clock().take("example/app", [opened(2, "2026-12-01T09:29:00Z")])
+  await h.settled(issues)
+  expect(await h.rows(issues)).toEqual(["ran 1", "ran 1"])
+  for (const day of ["02", "03", "04"]) {
+    h.tick(`2026-12-${day}T09:00:00Z`)
+    await h.settled(daily)
+    h.tick(`2026-12-${day}T10:00:00Z`)
+    await h.settled(once)
+  }
+  expect(await h.rows(daily)).toEqual([
+    "missed 1",
+    "ran 1",
+    "ran 1",
+    "ran 1",
+    "ran 1",
+  ])
+  expect(await h.rows(once)).toEqual(["ran 1"])
 })
 
 const opened = (number: number, at: string): GitHubEvent => {
