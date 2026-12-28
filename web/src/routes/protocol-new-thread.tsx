@@ -34,7 +34,6 @@ import {
   trustedFolders,
   trustFolder,
   type RepositoryItem,
-  type RunsOn,
   type SettingsPort,
   type Starter,
   type ThreadCreate,
@@ -67,7 +66,7 @@ import {
   useRunnerFacts,
   type RunnerFacts,
 } from "@/api/new-thread-facts"
-import { HOST_SPEAKS, type ChooseFolder } from "@/api/new-thread-ports"
+import { type ChooseFolder } from "@/api/new-thread-ports"
 import { HOME, isOther } from "@/api/other-machines"
 import { keepsCommands, outboxAt } from "@/api/outbox"
 import { MachineProvider, useMachineKey } from "@/app/machine"
@@ -97,7 +96,7 @@ import {
   NoFolderMark,
   PlaceChip,
   RepositoryChip,
-  RUNS_ON,
+  THIS_MAC,
   type PlaceChoice,
 } from "@/components/thread/new-thread-chips"
 import { newThreadDraft } from "@/components/thread/new-thread-draft"
@@ -915,10 +914,6 @@ function NewThreadPage({
       : null
   const noProviders =
     facts.providers?.length === 0 ? "This runner has no providers." : null
-  const [pickedPlace, setPickedPlace] = React.useState<RunsOn | null>(null)
-  const place =
-    pickedPlace ?? placeDefault(saved, item?.repository, HOST_SPEAKS)
-  const places: RunsOn[] = HOST_SPEAKS ? ["mac", "host"] : ["mac"]
 
   const [asking, setAsking] = React.useState(false)
   // The trust step: the `POST` of the mark, and the line of a refusal that
@@ -1536,7 +1531,6 @@ function NewThreadPage({
                   if (choice === undefined) return
                   setWentBack(false)
                   setPicked(choice)
-                  setPickedPlace(null)
                   setPickedMode(null)
                 }}
               >
@@ -1667,7 +1661,6 @@ function NewThreadPage({
                 onPick={(next) => {
                   setWentBack(false)
                   setPicked(next)
-                  setPickedPlace(null)
                   setPickedMode(null)
                 }}
                 onChoose={chooseFolder === null ? null : () => void choose()}
@@ -1682,9 +1675,9 @@ function NewThreadPage({
               )}
               {!remote && facts.runners.length < 2 && (
                 <PlaceChip
-                  value={place}
-                  choices={places.map((one) => RUNS_ON[one])}
-                  onPick={(next) => setPickedPlace(next as RunsOn)}
+                  value={THIS_MAC.value}
+                  choices={[THIS_MAC]}
+                  onPick={() => undefined}
                 />
               )}
               {remote && (macLine ?? awayLine) !== null && (

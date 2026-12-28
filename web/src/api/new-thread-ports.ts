@@ -4,7 +4,6 @@
 import {
   storedSettings,
   type AppSettings,
-  type RunsOn,
   type SettingsPort,
 } from "@jrnxf/tiller/chat/client"
 import * as React from "react"
@@ -12,25 +11,13 @@ import * as React from "react"
 import { shell } from "../lib/shell"
 import { windowStorage } from "./thread-sources"
 
-/** The settings of the app: where new threads run, the mode of a repository. */
+/** The settings of the app: the mode of a repository and the last models. */
 export const appSettings: SettingsPort = storedSettings(windowStorage)
 
 /** The settings of the app, as a React store. */
 export function useAppSettings(): AppSettings {
   return React.useSyncExternalStore(appSettings.subscribe, appSettings.read)
 }
-
-/** The name of each place where a new thread runs. */
-export const RUNS_ON_LABELS: Readonly<Record<RunsOn, string>> = {
-  mac: "This Mac",
-  host: "Host",
-}
-
-/**
- * No host runner speaks the protocol yet (decision 0014, item 4), so "Host"
- * of "Where a new thread runs" counts as This Mac.
- */
-export const HOST_SPEAKS = false
 
 /** Opens the native folder dialog. Null on cancel. */
 export type ChooseFolder = () => Promise<string | null>

@@ -15,9 +15,7 @@ import {
   deviceZone,
   fixBox,
   formatDuration,
-  gitMailbox,
   gitStep,
-  STEP_HELD,
   formatTokens,
   keptStops,
   pullRequestPanel,
@@ -76,9 +74,7 @@ import * as React from "react"
 
 import { ChildMark, childStateWords } from "./child-mark"
 import { CommitDialog, PullRequestDialog, type SentState } from "./git-dialogs"
-import { keepSent } from "./sent-commands"
 import { PanelPlaceContext, useThreadView } from "./thread-context"
-import { ownerOfState } from "@/api/hub-owner"
 import { HOME } from "@/api/other-machines"
 import { ownMachine, useOwnMachine } from "@/api/own-machine"
 import { useMachineKey } from "@/app/machine"
@@ -1397,28 +1393,8 @@ function GitChanges({
   const foundAt = found.kind === "step" ? `${found.id} ${found.head}` : null
   // The step that went: it stays off until the next changes frame moves the
   // step or the head, so a second press sends nothing stale.
-  const [sent, setSent] = React.useState<{
-    at: string
-    command: string
-    waiting: boolean
-  } | null>(null)
-  // The mailbox of the hub holds a command while the Mac sleeps. It is in
-  // the session state, so the hold shows on each device and after a reload.
-  const mailbox = React.useMemo(() => gitMailbox(session), [session])
-  const sentRefused = sent !== null && mailbox.refused?.command === sent.command
-  const holding =
-    mailbox.held !== null ||
-    (sent !== null && sent.at === foundAt && !sentRefused)
-  // Until the first frame lists it, a command that waits holds by its answer.
-  const heldId =
-    mailbox.held ??
-    (holding && sent?.waiting === true && found.kind === "step"
-      ? found.id
-      : null)
-  const step: GitStep =
-    heldId !== null && found.kind === "step"
-      ? { ...found, waits: STEP_HELD[heldId] }
-      : found
+  const [sentAt, setSentAt] = React.useState<string | null>(null)
+  const holding = sentAt !== null && sentAt === foundAt
   const [dialog, setDialog] = React.useState<"commit" | "pr" | null>(null)
   const [pushing, setPushing] = React.useState(false)
   const [failure, setFailure] = React.useState<string | null>(null)
@@ -1426,11 +1402,9 @@ function GitChanges({
     (command: Command) => client.command(command),
     [client],
   )
-  const head = step.kind === "step" ? step.head : null
+  const head = found.kind === "step" ? found.head : null
   const at = foundAt
-  const went = (state: SentState, command: string) => {
-    if (at !== null) setSent({ at, command, waiting: state === "waiting" })
-  }
+  const went = () => setSentAt(at)
   // A failure line belongs to one step at one head.
   const [failedAt, setFailedAt] = React.useState<string | null>(null)
   if (failure !== null && failedAt !== at) {
@@ -1447,12 +1421,16 @@ function GitChanges({
     else if (id === "pr-create") setDialog("pr")
     else if (head !== null) {
       setPushing(true)
-      const command = crypto.randomUUID()
-      send({ id: command, thread: threadId, type: "git.push", head })
+      send({
+        id: crypto.randomUUID(),
+        thread: threadId,
+        type: "git.push",
+        head,
+      })
         .then(
           (answer) => {
             if (answer.state === "refused") fail(answer.reason.message)
-            else went(answer.state, command)
+            else went()
           },
           (error: unknown) =>
             fail(error instanceof Error ? error.message : String(error)),
@@ -1469,22 +1447,6 @@ function GitChanges({
       ? found.waits
       : "The agent is working. Wait for the turn to end."
     : null
-  const [removing, setRemoving] = React.useState(false)
-  const refused = mailbox.refused
-  const remove = () => {
-    if (refused === null) return
-    setRemoving(true)
-    client
-      .takeBack(threadId, refused.command)
-      .catch((error: unknown) =>
-        fail(error instanceof Error ? error.message : String(error)),
-      )
-      .finally(() => setRemoving(false))
-  }
-  const takeBack = React.useCallback(
-    (command: string) => client.takeBack(threadId, command),
-    [client, threadId],
-  )
   return (
     <>
       <Changes
@@ -1492,7 +1454,7 @@ function GitChanges({
         error={session?.changesError ?? null}
         offsetMs={offsetMs}
         reviewUrl={reviewUrl}
-        step={step}
+        step={found}
         stepPending={pushing || holding}
         onStep={onStep}
       />
@@ -1500,24 +1462,6 @@ function GitChanges({
         <p role="alert" className="-mt-3 text-xs wrap-anywhere text-fail">
           {failure}
         </p>
-      )}
-      {refused !== null && (
-        <div
-          data-slot="thread-panel-git-refused"
-          className="-mt-3 flex items-center gap-2 text-xs"
-        >
-          <p role="alert" className="min-w-0 flex-1 wrap-anywhere text-fail">
-            {refused.line}
-          </p>
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={remove}
-            disabled={removing}
-          >
-            Dismiss
-          </Button>
-        </div>
       )}
       {place !== null && place.head !== undefined && (
         <>
@@ -1531,7 +1475,6 @@ function GitChanges({
             draft={session?.gitDraft}
             waits={waits}
             send={send}
-            takeBack={takeBack}
             onSent={went}
           />
           <PullRequestDialog
@@ -1544,7 +1487,6 @@ function GitChanges({
             draft={session?.gitDraft}
             waits={waits}
             send={send}
-            takeBack={takeBack}
             onSent={went}
           />
         </>
@@ -2301,15 +2243,6 @@ export function ThreadPanel({
               setFailure(answer.reason.message)
               back?.()
             }
-            // The hub holds the message for a Mac that sleeps. Keep its id,
-            // so the composer shows it with its delivery line (spec 5.10).
-            // Stop gets no line (spec 5.14).
-            if (answer.state === "waiting" && command.type === "message.send")
-              keepSent(threadId, {
-                command: command.id,
-                draft: command.draft.id,
-                listed: false,
-              })
           },
           (error: unknown) => {
             setFailure(error instanceof Error ? error.message : String(error))

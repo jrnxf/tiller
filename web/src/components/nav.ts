@@ -6,10 +6,8 @@ import {
   ChartNoAxesColumnIcon,
   CommandIcon,
   KanbanIcon,
-  MonitorSmartphoneIcon,
   ServerIcon,
   Settings2Icon,
-  ShieldIcon,
   SmartphoneIcon,
   SquarePenIcon,
   type LucideIcon,
@@ -86,7 +84,6 @@ export const settingsScreen = {
 export const settingsSections = [
   { id: "general", group: "App", label: "General", icon: Settings2Icon },
   { id: "notifications", group: "App", label: "Notifications", icon: BellIcon },
-  { id: "approvals", group: "App", label: "Approvals", icon: ShieldIcon },
   { id: "shortcut", group: "App", label: "Shortcut", icon: CommandIcon },
   {
     id: "machines",
@@ -124,12 +121,6 @@ export const settingsSections = [
     group: "Account",
     label: "Usage",
     icon: ChartNoAxesColumnIcon,
-  },
-  {
-    id: "devices",
-    group: "Account",
-    label: "Devices",
-    icon: MonitorSmartphoneIcon,
   },
 ] as const satisfies readonly {
   id: string

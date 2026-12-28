@@ -1,6 +1,6 @@
 // The settings port of the app (desktop shell spec 5.14, its issue 10):
-// where a new thread runs, and for each repository where its new threads run
-// and its default mode. The new thread page reads it for the defaults of its
+// for each repository the default mode of its new threads, and the last model
+// of each provider. The new thread page reads it for the defaults of its
 // chips (thread screens issue 06 items 4 and 6), and the settings screens
 // write it. Until desktop shell issue 10 lands, the app gives a store in
 // `localStorage`, and tests give one in memory.
@@ -9,19 +9,12 @@ import { z } from "zod"
 import type { ProviderInfo } from "../protocol"
 import type { StoragePort } from "./threads"
 
-/** The runner that owns a new thread. */
-export type RunsOn = "mac" | "host"
-
 export type RepositorySettings = {
-  /** "New threads run on". Unset: use "Where a new thread runs". */
-  runsOn?: RunsOn
   /** "Default mode for new threads". Unset: the default of the provider. */
   mode?: string
 }
 
 export type AppSettings = {
-  /** "Where a new thread runs". */
-  newThreadRunsOn: RunsOn
   /** The settings of each repository, by its `repository` name. */
   repositories: Readonly<Record<string, RepositorySettings>>
   /**
@@ -34,7 +27,6 @@ export type AppSettings = {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  newThreadRunsOn: "mac",
   repositories: {},
   lastModels: {},
   lastEfforts: {},
@@ -51,15 +43,11 @@ export type SettingsPort = {
 /** The key of the settings in the storage port. */
 export const SETTINGS_KEY = "tiller.settings.v1"
 
-const runsOnSchema = z.enum(["mac", "host"])
-
 const settingsSchema = z.object({
-  newThreadRunsOn: runsOnSchema.catch("mac"),
   repositories: z
     .record(
       z.string(),
       z.object({
-        runsOn: runsOnSchema.optional().catch(undefined),
         mode: z.string().optional().catch(undefined),
       }),
     )
@@ -76,12 +64,10 @@ function parse(text: string | null): AppSettings {
     const repositories: Record<string, RepositorySettings> = {}
     for (const [name, value] of Object.entries(parsed.data.repositories)) {
       repositories[name] = {
-        ...(value.runsOn === undefined ? {} : { runsOn: value.runsOn }),
         ...(value.mode === undefined ? {} : { mode: value.mode }),
       }
     }
     return {
-      newThreadRunsOn: parsed.data.newThreadRunsOn,
       repositories,
       lastModels: parsed.data.lastModels,
       lastEfforts: parsed.data.lastEfforts,
@@ -131,25 +117,6 @@ export function storedSettings(storage: StoragePort): SettingsPort {
       return () => listeners.delete(listener)
     },
   }
-}
-
-/**
- * The runner of a new thread: the setting of its repository, else "Where a
- * new thread runs". "Host" counts only while a host runner speaks the
- * protocol (decision 0014, item 4). A folder with no repository has no
- * setting of its own.
- */
-export function placeDefault(
-  settings: AppSettings,
-  repository: string | undefined,
-  hostSpeaks: boolean,
-): RunsOn {
-  const own =
-    repository === undefined
-      ? undefined
-      : settings.repositories[repository]?.runsOn
-  const runsOn = own ?? settings.newThreadRunsOn
-  return runsOn === "host" && !hostSpeaks ? "mac" : runsOn
 }
 
 /**
@@ -228,13 +195,4 @@ export function withRepositorySettings(
         ? others
         : { ...others, [repository]: kept },
   }
-}
-
-/**
- * The runners that "Where a new thread runs" and "New threads run on" offer.
- * "Host" only while a host runner speaks the protocol (decision 0014, item
- * 4), as on the new thread page.
- */
-export function runsOnChoices(hostSpeaks: boolean): readonly RunsOn[] {
-  return hostSpeaks ? ["mac", "host"] : ["mac"]
 }

@@ -284,18 +284,7 @@ export function RowStatus({
   // The owner removed the Mac of the thread from the hub (hub copy spec
   // 5.9): the copy stays readable, and the row says so in place of a state
   // that no Mac moves any more.
-  if (thread.summary.owner?.removed === true) {
-    return (
-      <span
-        data-slot="row-status"
-        data-state="removed"
-        className="ml-auto flex shrink-0 items-center text-xs text-muted-foreground"
-      >
-        Removed
-      </span>
-    )
-  }
-  if (status === null && waiting === 0) return null
+  if (status === null) return null
   return (
     <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs num">
       {waiting > 0 && (
