@@ -11,29 +11,24 @@ import { pageFiles } from "./page-files"
 import { precompress } from "./precompress"
 import { preloadFonts } from "./preload-fonts"
 
-// The service listens here by default. `/api` carries the JSON routes and the
-// SSE streams, so one proxy rule covers both.
-const local = `http://127.0.0.1:${process.env.LISTEN_PORT ?? "3000"}`
-// TILLER_API points the console at a service that runs elsewhere, such as
-// the real one, so a UI edit shows on real agents and runs at once. Each
-// click is real there. The service takes only its own Host, and a write only
-// with its own Origin, so the proxy sends both as the service's.
+// `bun run dev` sends `/v1` to a throwaway runner (scripts/dev.ts). TILLER_API
+// points the page at a hub in place of it. The hub takes only its own Host, and
+// a write only with its own Origin, so the proxy sends both as those of the hub.
 const remote = process.env.TILLER_API
-const service: ProxyOptions | string =
-  remote === undefined || remote === ""
-    ? local
-    : {
-        target: remote,
-        changeOrigin: true,
-        configure: (proxy) => {
-          const origin = new URL(remote).origin
-          proxy.on("proxyReq", (request) => {
-            if (request.getHeader("origin") !== undefined) {
-              request.setHeader("origin", origin)
-            }
-          })
-        },
-      }
+const hub: ProxyOptions | null = remote
+  ? {
+      target: remote,
+      changeOrigin: true,
+      configure: (proxy) => {
+        const origin = new URL(remote).origin
+        proxy.on("proxyReq", (request) => {
+          if (request.getHeader("origin") !== undefined) {
+            request.setHeader("origin", origin)
+          }
+        })
+      },
+    }
+  : null
 
 // The package ships web/dist with the service, so the version of the build is
 // the version that runs.
@@ -76,9 +71,9 @@ export default defineConfig({
     },
   },
   server: {
-    // `/dev/sign-in` of the fake service sets the session cookie for the
-    // host of this dev server (scripts/fake-service.ts).
-    proxy: { "/api": service, "/v1": service, "/dev": local },
+    // `/dev/sign-in` of the fake hub sets the session cookie for the host of
+    // this dev server (platform/testing/fake-service.ts).
+    proxy: hub === null ? undefined : { "/api": hub, "/v1": hub, "/dev": hub },
   },
   build: {
     outDir: "dist",

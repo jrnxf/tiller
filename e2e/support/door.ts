@@ -29,8 +29,11 @@ import type { Command, Entry } from "@jrnxf/tiller/chat/protocol"
 export type DoorScript = {
   start: FakeStep[]
   resume: FakeStep[]
-  /** Other steps for a message that holds a text. The first that fits plays. */
-  messages?: { has: string; steps: FakeStep[] }[]
+  /**
+   * Other steps for a message that holds a text. The first that fits plays.
+   * With `failed`, the turn ends with that error.
+   */
+  messages?: { has: string; steps: FakeStep[]; failed?: string }[]
 }
 
 /** An event of the log of a thread, as the stream of the thread sends it. */
@@ -166,18 +169,24 @@ async function freePort(): Promise<number> {
   return port
 }
 
-/** One turn of the fake agent, which ends well. `until` ends its holds. */
-function turn(steps: FakeStep[], until: string): FakeTurn {
+/**
+ * One turn of the fake agent, which ends well, or with the error `failed`.
+ * `until` ends its holds.
+ */
+function turn(steps: FakeStep[], until: string, failed?: string): FakeTurn {
   return {
     steps: steps.map((step) =>
       step.kind === "hold" ? { ...step, until } : step,
     ),
-    result: {
-      ...stoppedResult,
-      status: "success",
-      subtype: "success",
-      terminalReason: "completed",
-    },
+    result:
+      failed === undefined
+        ? {
+            ...stoppedResult,
+            status: "success",
+            subtype: "success",
+            terminalReason: "completed",
+          }
+        : { ...stoppedResult, terminalReason: null, errors: [failed] },
   }
 }
 
@@ -188,9 +197,9 @@ async function writeSetup(folder: string, script: DoorScript, until: string) {
     JSON.stringify({
       start: turn(script.start, until),
       resume: turn(script.resume, until),
-      messages: (script.messages ?? []).map(({ has, steps }) => ({
+      messages: (script.messages ?? []).map(({ has, steps, failed }) => ({
         has,
-        turn: turn(steps, until),
+        turn: turn(steps, until, failed),
       })),
     }),
   )
