@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
-import type { AutomationLimits } from "@platform/automations/limits"
+import type { AutomationLimits } from "@shared/automations/limits"
 
 import type { NewAutomationDefaults } from "@/api/automation-defaults"
 import type { AutomationFormStart } from "@/api/automation-form-start"

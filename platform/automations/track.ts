@@ -10,22 +10,30 @@
 // run. So a write that the tracker missed never leaves a run open for good.
 
 import {
-  AUTOMATION_NOTE_MAX_BYTES,
-  type AutomationNoteEvent,
-  EMPTY_QUIET_FOLD,
   type Entry,
-  foldQuiet,
   foldTurn,
-  quietReason,
   type Refusal,
   RESUMED_SUBTYPE,
   type ResultEvent,
   type ThreadState,
   type ThreadSummary,
-  type TurnEndFacts,
   turnEndFacts,
 } from "@jrnxf/tiller/chat/protocol"
 
+import {
+  asksOf,
+  waitedUntil,
+  type OpenAsk,
+  type RunAsks,
+} from "../../shared/automations/asks"
+import { LATE_AFTER_MS } from "../../shared/automations/late"
+import {
+  endOfTurns,
+  noteOf,
+  type RunNote,
+  type TurnEnd,
+} from "../../shared/automations/run-end"
+import { detailOf } from "../../shared/automations/text"
 import {
   addAskJobIn,
   addExpireJobIn,
@@ -34,8 +42,6 @@ import {
   wakeEventsIn,
 } from "../db/automation-jobs"
 import {
-  columnText,
-  detailOf,
   endRunIn,
   failRunIn,
   lockAutomationIn,
@@ -48,7 +54,6 @@ import {
   startRunIn,
   type AutomationRunRow,
   type HeldRunCommand,
-  type RunEnd,
 } from "../db/automation-runs"
 import { setAutomationNoteIn } from "../db/automations"
 import {
@@ -59,15 +64,12 @@ import {
   type CopyListRow,
 } from "../db/copy-reads"
 import { inTransaction, ormOf } from "../db/transaction"
-import { asksOf, waitedUntil, type OpenAsk, type RunAsks } from "./asks"
 import { publishAutomationChange } from "./changes"
 import { REFUSED_AT_SEND } from "./send-check"
 
+import type { RunState } from "../../shared/automations/run"
 import type { Db, Orm } from "../db/pool"
 import type { CopyBus } from "../hub/bus"
-
-/** A start later than this after its due time has a late mark. */
-export const LATE_AFTER_MS = 60_000
 
 /** A run whose thread never comes to the hub ends this long after its due time. */
 const NEVER_STARTED_MS = 12 * 3_600_000
@@ -96,13 +98,7 @@ const FAILURE = {
 } satisfies Record<string, Refusal>
 
 export type Tracked = {
-  /**
-   * - held: the command waits for its runner, or for the receipt of it.
-   * - works: the runner has it, or can have it.
-   * - waits: its turn asks the owner, and nobody answered.
-   * - ended: the run has an end.
-   */
-  state: "held" | "works" | "waits" | "ended"
+  state: RunState
   /** What the run asks. Only in the state `waits`. */
   ask?: OpenAsk
   /** The row of the run changed. */
@@ -110,6 +106,12 @@ export type Tracked = {
   /** A refused command left the mailbox, so its thread has news. */
   removed: boolean
 }
+
+const still = (state: RunState): Tracked => ({
+  state,
+  changed: false,
+  removed: false,
+})
 
 /**
  * Brings one run up to date with its command and the copy of its thread. The
@@ -120,11 +122,6 @@ export async function trackRunIn(
   row: AutomationRunRow,
   now: Date,
 ): Promise<Tracked> {
-  const still = (state: Tracked["state"]): Tracked => ({
-    state,
-    changed: false,
-    removed: false,
-  })
   if (row.outcome !== null && row.outcome !== "waits") return still("ended")
   const { id, command, thread } = row
   // A command and its thread come together, and a reminder has neither.
@@ -308,37 +305,6 @@ function sendsNoMessage(
   return (heardAt?.getTime() ?? 0) - since >= MESSAGE_WAIT_MS
 }
 
-type RunNote = { text: string; at: Date }
-
-/**
- * The last note that a run left, or null. A run that failed keeps its note
- * too: the note says how far the work came.
- */
-function noteOf(
-  entries: readonly Entry[],
-  automation: string,
-  now: Date,
-): RunNote | null {
-  const last = entries.findLast(
-    ({ event }) =>
-      event.type === "automation.note" &&
-      (event as AutomationNoteEvent).automation === automation,
-  )
-  if (last === undefined) return null
-  // The text column refuses U+0000, and a throw here would keep the run open
-  // for ever.
-  const text = columnText(String((last.event as AutomationNoteEvent).text))
-  // The tool of the runner refuses both. A cut note would read as a whole one.
-  if (text.trim() === "") return null
-  if (Buffer.byteLength(text) > AUTOMATION_NOTE_MAX_BYTES) return null
-  // The clock of the Mac can be ahead. The start of the run is no lower limit:
-  // a Mac that was away tells of it late, and a note from before a clear of
-  // the owner would then count as a new one.
-  return { text, at: new Date(Math.min(last.at, now.getTime())) }
-}
-
-type TurnEnd = Pick<RunEnd, "failed" | "detail" | "quiet">
-
 /**
  * The entries of the turns of a run, from its first one, and how its work
  * ended. The end is null while the work goes on.
@@ -365,30 +331,7 @@ async function readTurns(
       turn = next
       continue
     }
-    const reason = quietReason(all.reduce(foldQuiet, EMPTY_QUIET_FOLD))
-    const end: TurnEnd =
-      reason === null
-        ? endOf(facts, result)
-        : { failed: null, quiet: true, detail: reason }
-    return { entries: all, end }
-  }
-}
-
-function endOf(facts: TurnEndFacts, result: ResultEvent): TurnEnd {
-  if (facts.status === "success") {
-    return { failed: null, detail: result.text ?? undefined }
-  }
-  // The owner ended the run, so it did not fail.
-  if (facts.cancelled || facts.subtype === "runner_restart_cancel") {
-    return { failed: null, detail: "You stopped the run." }
-  }
-  // Unlike the label of a thread (`turnFailed`), a run that a limit or a
-  // restart cut has failed: nothing starts it again. So has one that ends
-  // in an error after a deny: the agent goes on after a deny, so the error
-  // can be of any later work.
-  return {
-    failed: facts.limited ? "rate_limited" : facts.subtype,
-    detail: result.errors[0] ?? result.text ?? undefined,
+    return { entries: all, end: endOfTurns(all, facts, result) }
   }
 }
 

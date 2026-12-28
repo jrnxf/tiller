@@ -70,6 +70,7 @@ export default defineConfig({
       // Only for types, which the build erases. The alias keeps a value
       // import from this path working too.
       "@platform": resolve(import.meta.dirname, "../platform"),
+      "@shared": resolve(import.meta.dirname, "../shared"),
     },
   },
   server: {

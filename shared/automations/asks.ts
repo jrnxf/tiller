@@ -9,9 +9,10 @@ import {
   questionEventSchema,
 } from "@jrnxf/tiller/chat/protocol"
 
-import { approvalText, PUSH_TEXT } from "../notify/thread-push"
+import { approvalText, PUSH_TEXT } from "../notify/push-text"
 
-import type { RunAsk } from "../db/automation-runs"
+/** The ask that a run waits on: when it came, and its words. */
+export type RunAsk = { since: Date; words: string }
 
 export type OpenAsk = RunAsk & {
   /** The words for the lock screen: no input of a tool, and no question. */

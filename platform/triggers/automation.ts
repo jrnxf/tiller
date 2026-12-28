@@ -9,13 +9,23 @@
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 
+import {
+  CATCH_UP_MS,
+  LATE_AFTER_MS,
+  lateWords,
+} from "../../shared/automations/late"
+import {
+  capSince,
+  defaultLimits,
+  isCapReached,
+  type AutomationLimits,
+} from "../../shared/automations/limits"
+import { missedPush } from "../../shared/automations/push"
+import { dueTimesUntil, nextDueTimes } from "../../shared/automations/trigger"
 import { actReminder } from "../automations/act-reminder"
 import { actRun } from "../automations/act-run"
 import { publishAutomationChange } from "../automations/changes"
-import { lateWords } from "../automations/late"
-import { defaultLimits, type AutomationLimits } from "../automations/limits"
-import { LATE_AFTER_MS, trackRunIn, type Tracked } from "../automations/track"
-import { dueTimesUntil, nextDueTimes } from "../automations/trigger"
+import { trackRunIn } from "../automations/track"
 import {
   addAskJobIn,
   addExpireJobIn,
@@ -39,33 +49,26 @@ import {
   readRunTimesIn,
   setRunCommandIn,
   takeBackRunIn,
-  type AutomationPassReason,
-  type AutomationRunBy,
   type AutomationRunRow,
 } from "../db/automation-runs"
-import {
-  AUTOMATION_TASK,
-  syncJob,
-  type AutomationRecord,
-} from "../db/automations"
+import { AUTOMATION_TASK, syncJob } from "../db/automations"
 import { claimThreadPush, readLastPushAt } from "../db/push"
 import { inTransaction, ormOf } from "../db/transaction"
-import { automationUrl, threadUrl } from "../notify/urls"
-import { localDay } from "./slots"
+import { threadUrl } from "../notify/urls"
 
-import type { GitHubEvent } from "@jrnxf/tiller/chat/protocol"
-
+import type { FiredEvents } from "../../shared/automations/first-message"
+import type { AutomationRecord } from "../../shared/automations/record"
+import type {
+  AutomationPassReason,
+  AutomationRunBy,
+  RunState,
+} from "../../shared/automations/run"
 import type { Db, Orm } from "../db/pool"
 import type { Notification, NotificationChannel } from "../notify/channel"
 
 export { AUTOMATION_ASK_TASK, AUTOMATION_EXPIRE_TASK, AUTOMATION_TASK }
 
 const MINUTE = 60_000
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
-
-/** A run starts at most this long after its due time (spec 5.3). */
-export const CATCH_UP_MS = 12 * HOUR
 
 // The queue reads the clock of the database, so a job can come a moment
 // before its time on the clock of the service.
@@ -86,16 +89,6 @@ export type AutomationFire = {
   now: Date
   /** What an event trigger fires on. Absent for a due time and "Run now". */
   events?: FiredEvents
-}
-
-/** The GitHub events of one run (event triggers spec 5.8 and 5.9). */
-export type FiredEvents = {
-  /** Oldest first, and at least one. */
-  list: readonly GitHubEvent[]
-  /** When the newest report of them came. */
-  readAt: Date
-  /** The events in one line, as the history shows them. */
-  words: string
 }
 
 export type AutomationActed =
@@ -574,22 +567,8 @@ export async function isCapped(
   dueAt: Date,
   limits: AutomationLimits,
 ): Promise<boolean> {
-  // A run counts on the local day of its due time. No local day is longer
-  // than two days. An event has no zone, so its day is the 24h before now.
-  const { trigger } = automation
-  const sameDay = (at: Date) =>
-    trigger.kind === "event"
-      ? dueAt.getTime() - at.getTime() < DAY
-      : localDay(trigger.rule.timeZone, at.getTime()) ===
-        localDay(trigger.rule.timeZone, dueAt.getTime())
-  const since = new Date(dueAt.getTime() - 2 * DAY)
-  const times = await readRunTimesIn(tx, automation.id, since)
-  const today = times.filter(sameDay).length
-  const cap = Math.min(
-    automation.dailyCap ?? limits.runsPerDay,
-    limits.runsPerDay,
-  )
-  return today >= cap
+  const times = await readRunTimesIn(tx, automation.id, capSince(dueAt))
+  return isCapReached(automation, times, dueAt, limits)
 }
 
 /**
@@ -600,7 +579,7 @@ export async function isCapped(
 export async function settleCommand(
   work: Work,
   row: AutomationRunRow,
-): Promise<Tracked["state"]> {
+): Promise<RunState> {
   const { tx, now, automation, effects } = work
   const { state, changed, removed } = await trackRunIn(tx, row, now)
   if (changed) effects.changed = true
@@ -642,15 +621,4 @@ async function awayWords(
   if (found === null) return `The runner did not take it for ${waited}.`
   const since = Math.min(found.heardAt.getTime(), dueAt.getTime())
   return `${found.name} was offline for ${lateWords(now.getTime() - since)}.`
-}
-
-export function missedPush(
-  automation: AutomationRecord,
-  why: string,
-): Notification {
-  return {
-    title: automation.name,
-    body: `Missed. ${why}`,
-    url: automationUrl(automation.id),
-  }
 }

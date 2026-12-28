@@ -184,6 +184,35 @@
       }
     },
     {
+      "files": ["shared/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@/**",
+                  "@platform/**",
+                  "@shared/**",
+                  "**/platform/**",
+                  "**/runner/**",
+                  "**/web/**",
+                  "**/evals/**",
+                  "**/desktop/**",
+                  "**/relay/**",
+                  "**/scripts/**",
+                  "**/tests/**",
+                  "**/e2e/**"
+                ],
+                "message": "The service, the runner and the web app all read shared/. It imports only shared/ by a relative path, npm packages and the chat doors. Pass what it needs in from the caller."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["chat/client/threads/**"],
       "rules": {
         "no-restricted-imports": [

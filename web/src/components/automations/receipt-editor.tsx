@@ -22,9 +22,9 @@ import {
   AutomationError,
   checkRunRule,
   dueAfter,
-} from "@platform/automations/limits"
-import { ownerModeOf } from "@platform/automations/modes"
-import { describeTrigger, dueTimesUntil } from "@platform/automations/trigger"
+} from "@shared/automations/limits"
+import { ownerModeOf } from "@shared/automations/modes"
+import { describeTrigger, dueTimesUntil } from "@shared/automations/trigger"
 import { useQuery } from "@tanstack/react-query"
 import { CalendarClockIcon, PencilIcon } from "lucide-react"
 import * as React from "react"

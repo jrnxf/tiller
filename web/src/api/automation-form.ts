@@ -32,8 +32,8 @@ import {
   AutomationError,
   checkRunRule,
   dueAfter,
-} from "@platform/automations/limits"
-import { ownerModeOf } from "@platform/automations/modes"
+} from "@shared/automations/limits"
+import { ownerModeOf } from "@shared/automations/modes"
 import { z } from "zod"
 
 import { isOfSuggestion } from "./automation-suggestions"
