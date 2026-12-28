@@ -6,6 +6,8 @@
 //   code goes to the terminal of the owner and nowhere else: no log.
 // - `tiller-runner phone on|off|status` turns the door on or off, and says
 //   whether its public address reaches this runner.
+// - `tiller-runner device list|remove <id>` lists the paired devices, and ends
+//   the access of one. The socket never gives a credential, so none can show.
 // - `tiller-runner home …` names the one other machine whose page may read this
 //   one, and `tiller-runner machine …` names the machines that the page of this
 //   one may read (no server spec 5.7). The Mac app does both for a machine that
@@ -22,6 +24,8 @@ import {
   homeSchema,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
+  runnerDeviceListSchema,
+  type RunnerDeviceRow,
   runnerPairingCreateSchema,
   runnerPairingSchema,
 } from "@jrnxf/tiller/chat/protocol"
@@ -33,6 +37,9 @@ const PAIR_USAGE = "Usage: tiller-runner pair [--origin https://<host>]"
 const PHONE_USAGE = `Usage: tiller-runner phone on [--origin https://<host>] [--port <port>]
        tiller-runner phone off
        tiller-runner phone status`
+
+const DEVICE_USAGE = `Usage: tiller-runner device list
+       tiller-runner device remove <id>`
 
 const HOME_USAGE = `Usage: tiller-runner home https://<host>
        tiller-runner home off
@@ -55,7 +62,7 @@ const ANSWER_MS = 15_000
 /** The JSON answer of the runner, or the sentence that says what failed. */
 async function ask(
   socket: string,
-  method: "GET" | "POST" | "PUT" | "PATCH",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
 ): Promise<{ value: unknown } | string> {
@@ -221,6 +228,99 @@ export async function runPhone(
       `Tailscale can serve it at ${tailscale.data.origin}. Run: ${tailscale.data.command}`,
     )
   }
+  return 0
+}
+
+/** The length of the id that `device list` prints, and the least to remove. */
+const SHORT_ID = 8
+
+const SEE_DEVICES = "See the ids with: tiller-runner device list"
+
+/**
+ * An age in one unit, as the app shows it. The `shortAge` of the app lives in
+ * the browser half of the chat code, which the runner does not load.
+ */
+function shortAge(ms: number): string {
+  const secs = Math.max(0, Math.floor(ms / 1000))
+  if (secs < 60) return `${secs}s`
+  if (secs < 3600) return `${Math.floor(secs / 60)}m`
+  if (secs < 86_400) return `${Math.floor(secs / 3600)}h`
+  return `${Math.floor(secs / 86_400)}d`
+}
+
+function deviceLine(device: RunnerDeviceRow, now: number): string {
+  const ago = (at: number) => `${shortAge(now - at)} ago`
+  const seen =
+    device.lastUsedAt === null
+      ? "never seen"
+      : `last seen ${ago(device.lastUsedAt)}`
+  return [
+    device.id.slice(0, SHORT_ID),
+    device.name,
+    `paired ${ago(device.createdAt)}`,
+    device.expired ? `${seen}, access ended` : seen,
+  ].join("  ")
+}
+
+export async function runDevice(
+  args: readonly string[],
+  deps: Deps,
+): Promise<number> {
+  const print = deps.print ?? ((line: string) => console.log(line))
+  const [word, value = ""] = args
+  const known =
+    word === "list"
+      ? args.length === 1
+      : word === "remove" && args.length === 2 && value !== ""
+  if (!known) {
+    print(DEVICE_USAGE)
+    return 2
+  }
+  const answer = await ask(deps.socket, "GET", "/v1/devices")
+  const list =
+    typeof answer === "string"
+      ? null
+      : runnerDeviceListSchema.safeParse(answer.value)
+  if (!list?.success) {
+    print(typeof answer === "string" ? answer : UNKNOWN_ANSWER)
+    return 1
+  }
+  const { devices } = list.data
+  if (word === "list") {
+    const now = Date.now()
+    print(
+      devices.length === 0
+        ? "No device is paired. Pair one with: tiller-runner pair"
+        : [
+            "The paired devices:",
+            ...devices.map((device) => deviceLine(device, now)),
+          ].join("\n  "),
+    )
+    return 0
+  }
+  if (value.length < SHORT_ID) {
+    print(`The id needs at least ${SHORT_ID} characters. ${SEE_DEVICES}`)
+    return 2
+  }
+  const [device, second] = devices.filter(({ id }) =>
+    id.startsWith(value.toLowerCase()),
+  )
+  if (device === undefined) {
+    print(`No device has the id ${value}. ${SEE_DEVICES}`)
+    return 1
+  }
+  if (second !== undefined) {
+    print(
+      `More than one device has an id that starts with ${value}: ${device.id} and ${second.id}. Give the whole id.`,
+    )
+    return 1
+  }
+  const removed = await ask(deps.socket, "DELETE", `/v1/devices/${device.id}`)
+  if (typeof removed === "string") {
+    print(removed)
+    return 1
+  }
+  print(`Removed ${device.name}. Its access ended.`)
   return 0
 }
 

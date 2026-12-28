@@ -16,7 +16,7 @@ import {
   COMMANDS_ON_CHANGE,
   deviceListSchema,
 } from "@jrnxf/tiller/chat/protocol"
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -33,7 +33,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { runPair, runPhone } from "../access/cli"
+import { runDevice, runPair, runPhone } from "../access/cli"
 import { keepAwakeOnPower } from "../awake/fake"
 import { startRunner, type Runner, type RunnerOptions } from "../core/core"
 import {
@@ -185,6 +185,19 @@ test("a command for another runner starts no thread here", async () => {
   expect(answer.status).toBe(410)
   expect(await answer.json()).toMatchObject({ code: "machine_replaced" })
   expect(h.drivers).toEqual([])
+  // Nor does it trust a folder that was for the old machine.
+  const place = mkdtempSync(join(markableTempdir(), "runner-server-place-"))
+  cleanups.push(() => rmSync(place, { recursive: true, force: true }))
+  const trust = await h.get("/v1/repositories", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "Runner-Id": "another-runner",
+    },
+    body: JSON.stringify({ folder: place, trust: true }),
+  })
+  expect(trust.status).toBe(410)
+  expect(h.core.repositories.list()).toEqual([])
   expect((await send(h.core.id)).status).toBe(200)
 })
 
@@ -1738,6 +1751,63 @@ test("the link of the pair command pairs a phone, and the owner removes it", asy
   printed.length = 0
   expect(await pair("--origin", "http://tiller.example.com")).toBe(2)
   expect(printed.join("\n")).not.toContain("pair#")
+})
+
+// The bug: on a machine with no screen I cannot end the access of a phone that
+// I lost, or a part of an id ends the access of another one.
+test("the device command lists my phones and ends the access of the one that I name", async () => {
+  const h = harness()
+  const device = async (...args: string[]) => {
+    const printed: string[] = []
+    const print = (line: string) => printed.push(line)
+    const code = await runDevice(args, { socket: h.server.path, print })
+    return { code, text: printed.join("\n") }
+  }
+  const phone = (name: string) => {
+    const { code } = h.core.access.makePairing()
+    const made = h.core.access.redeem({ code, name, client: "browser" })
+    if (!made.ok) throw new Error(made.error)
+    return made
+  }
+  const lost = phone("Safari on iPhone")
+  const kept = phone("Pixel")
+
+  const { text } = await device("list")
+  expect(text).toMatch(
+    new RegExp(
+      `${lost.device.slice(0, 8)}  Safari on iPhone  paired \\d+s ago`,
+    ),
+  )
+  expect(text).toContain(kept.device.slice(0, 8))
+  expect(text).not.toContain(lost.credential)
+
+  expect((await device("remove", lost.device.slice(0, 3))).code).toBe(2)
+  expect((await device("remove", crypto.randomUUID())).code).toBe(1)
+  expect(h.core.access.check(lost.credential)).not.toBeNull()
+
+  // Two ids can start with the same characters: the command removes neither.
+  const twins = ["1", "2"].map((end) => {
+    const id = `aaaaaaaa-0000-4000-8000-00000000000${end}` as const
+    const next = spyOn(crypto, "randomUUID")
+    // The first id is the one of the pairing.
+    next.mockReturnValueOnce(`bbbbbbbb-0000-4000-8000-00000000000${end}`)
+    next.mockReturnValueOnce(id)
+    try {
+      const made = phone("Twin")
+      expect(made.device).toBe(id)
+      return made
+    } finally {
+      next.mockRestore()
+    }
+  })
+  expect((await device("remove", "aaaaaaaa")).code).toBe(1)
+  for (const { credential } of twins) {
+    expect(h.core.access.check(credential)).not.toBeNull()
+  }
+
+  expect((await device("remove", lost.device.slice(0, 8))).code).toBe(0)
+  expect(h.core.access.check(lost.credential)).toBeNull()
+  expect(h.core.access.check(kept.credential)).not.toBeNull()
 })
 
 // The bug: on a machine with no screen, no command turns the phone access on,

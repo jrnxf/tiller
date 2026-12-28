@@ -198,6 +198,7 @@ Each part is proposed. The gate can change it.
 - The Mac app shows the pairing as a code to scan. A machine with no screen turns the door on with `tiller-runner phone on --origin https://<host>`, and prints the link with `tiller-runner pair`.
 - A browser holds the credential in the `__Host-` cookie. A source on another origin sends it as a bearer (section 5.7).
 - Settings lists each device with its name, its last use and its last push. "Remove" deletes the credential and closes its streams in the same process.
+- On a machine with no screen, `tiller-runner device list` prints the name of each device, when it paired, its last use and a short id. `tiller-runner device remove <id>` does the same as "Remove". Both use the socket, and neither prints a credential.
 - The identity headers of Tailscale are not a sign-in. The credential is the check.
 
 ### 5.3 What a remote device may reach

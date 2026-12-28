@@ -26,6 +26,7 @@ import { readsMacRunner } from "@/api/runner-settings"
 import { type RepositoryRow } from "@/api/workspace-view"
 import { useRepositoryRows } from "@/app/repository-rows"
 import { GitCommandsGroup } from "@/components/git-commands-setting"
+import { MachineFolderGroups } from "@/components/machine-folders"
 import { PageHeader } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
 import { useSettings } from "@/components/settings/use-settings"
@@ -356,6 +357,7 @@ export function RepositoriesScreen() {
         )}
         {/* The approvals live on the runner of this Mac (runner spec 5.11). */}
         {readsMacRunner && <GitCommandsGroup className="mt-6" />}
+        <MachineFolderGroups className="mt-6" />
       </WorkspaceColumn>
     </div>
   )

@@ -19,6 +19,7 @@
 // that the Mac app adds over SSH (`remote/start.ts`, runner spec 5.19).
 // `runner pair` prints a code that pairs a device, and `runner phone
 // on|off|status` turns the door for the devices on or off (`access/cli.ts`).
+// `runner device list|remove` lists the paired devices, and removes one.
 // `runner home` and `runner machine` name the other machines of the owner.
 import {
   approvalEventSchema,
@@ -782,14 +783,16 @@ if (process.argv[2] === "mcp-bridge") {
 } else if (
   process.argv[2] === "pair" ||
   process.argv[2] === "phone" ||
+  process.argv[2] === "device" ||
   process.argv[2] === "home" ||
   process.argv[2] === "machine"
 ) {
-  const { runHome, runMachine, runPair, runPhone } =
+  const { runDevice, runHome, runMachine, runPair, runPhone } =
     await import("./access/cli")
   const command = {
     pair: runPair,
     phone: runPhone,
+    device: runDevice,
     home: runHome,
     machine: runMachine,
   }[process.argv[2]]
