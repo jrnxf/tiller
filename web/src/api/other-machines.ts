@@ -17,6 +17,11 @@
 // - A 401 `signin_required` ends this machine only: its bearer, its saved copy
 //   and its outbox go. The home and each other machine stay. Any other 401 is
 //   from a proxy at that address: the machine is away, and nothing goes.
+//
+// In the desktop shell, the other machines are the ones that the owner added
+// over SSH (`./shell-machines`). The app holds the connection to each one, so
+// the page has no bearer, no saved copy and no outbox for them. The path of
+// each one names its runner, and that runner refuses a request for another.
 import {
   openOutbox,
   openSavedThreads,
@@ -32,8 +37,11 @@ import {
 import * as React from "react"
 import { z } from "zod"
 
+import { APP_ORIGIN, REMOTE_BRIDGE_PATH } from "../../../desktop/contract"
 import { atDoor } from "../lib/shell"
 import { doorFetch } from "./door-fetch"
+
+import type { RemoteLink } from "../../../desktop/contract"
 
 /** The key of the machine of this page: its source in the thread list. */
 export const HOME = "runner"
@@ -68,20 +76,26 @@ export type MachineFacts = Omit<MachineRecord, "credential" | "from"> & {
   signedOut: boolean
   /** Another runner answers at its address. */
   replaced: boolean
+  /** The state of the connection of the app. Only in the shell. */
+  link?: RemoteLink["state"]
 }
 
-/** A machine that this device can reach with its bearer. */
+/** A machine that this page can reach. */
 export type OtherMachine = {
   key: string
+  /** The base URL of its paths: its origin, or its path in the shell. */
   origin: string
   runner: string
   fetch: Fetch
-  outbox: Outbox
-  saved: SavedThreads
+  /** Null in the shell, as for the runner of this Mac. */
+  outbox: Outbox | null
+  saved: SavedThreads | null
 }
 
+type PairedMachine = OtherMachine & { outbox: Outbox; saved: SavedThreads }
+
 type Held = {
-  machine: OtherMachine
+  machine: PairedMachine
   credential: string
   /** Ends each request and each stream of the machine. */
   stop: AbortController
@@ -90,6 +104,9 @@ type Held = {
 }
 
 export const machineKey = (runner: string) => `runner:${runner}`
+
+/** The source is a machine that the owner added, not the one of the page. */
+export const isOther = (key: string) => key.startsWith(machineKey(""))
 
 /** The words for an address that another runner took. */
 export const REPLACED =
@@ -367,7 +384,7 @@ const soon = (work: Promise<unknown>) =>
 async function clearCopies({
   outbox,
   saved,
-}: Pick<OtherMachine, "outbox" | "saved">): Promise<void> {
+}: Pick<PairedMachine, "outbox" | "saved">): Promise<void> {
   await soon(
     Promise.all([
       // The outbox closes after its delete, which it tries until it works.
@@ -410,13 +427,55 @@ if (atDoor) {
   })
 }
 
+/** A machine that the app reaches over SSH. */
+export type ShellMachine = {
+  runner: string
+  name: string
+  link: RemoteLink["state"]
+}
+
+let overSsh: ReadonlyMap<string, OtherMachine> = new Map()
+
+/** Sets the machines of the shell. One that stays keeps its object. */
+export function setShellMachines(machines: readonly ShellMachine[]): void {
+  overSsh = new Map(
+    machines.map(({ runner }) => {
+      const key = machineKey(runner)
+      return [
+        key,
+        overSsh.get(key) ?? {
+          key,
+          origin: `${APP_ORIGIN}${REMOTE_BRIDGE_PATH}/${encodeURIComponent(runner)}`,
+          runner,
+          fetch: (input, init) => window.fetch(input, init),
+          outbox: null,
+          saved: null,
+        },
+      ]
+    }),
+  )
+  reachable = [...overSsh.values()]
+  facts = machines.map(({ runner, name, link }) => ({
+    key: machineKey(runner),
+    origin: overSsh.get(machineKey(runner))?.origin ?? "",
+    runner,
+    name,
+    device: "",
+    signedOut: false,
+    replaced: false,
+    link,
+  }))
+  for (const listener of listeners) listener()
+}
+
 export const otherMachines = {
   /** Each machine that the owner added. The value is stable. */
   all: (): readonly MachineFacts[] => facts,
   /** The machines that this device can reach. The value is stable. */
   open: (): readonly OtherMachine[] => reachable,
   /** The machine of a source of the thread list, or null for the home. */
-  at: (key: string): OtherMachine | null => held.get(key)?.machine ?? null,
+  at: (key: string): OtherMachine | null =>
+    held.get(key)?.machine ?? overSsh.get(key) ?? null,
   /** The machine at the origin of a URL. */
   of: (url: string): OtherMachine | null => {
     if (reachable.length === 0) return null

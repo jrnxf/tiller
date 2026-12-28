@@ -8,6 +8,11 @@
 // under app://app/hub/ to the paired hub, with the same checks. It adds the
 // device credential, so the window never holds it.
 //
+// The bridge to an added machine (no-server issue 22) passes each request
+// under app://app/remote/<runner id>/ to the local end of the SSH connection
+// to it, with the checks of the runner bridge. The page names a runner id, and
+// only the main process knows its socket.
+//
 // This file imports no Electron, so a unit test runs it on a socket of its
 // own.
 //
@@ -21,6 +26,7 @@ import {
   COMMANDS_HEADER,
   PROTOCOL_VERSION_HEADER,
   RUNNER_DATA_FOLDER,
+  RUNNER_ID_HEADER,
   RUNNER_SOCKET_FILE,
 } from "@jrnxf/tiller/chat/protocol"
 import {
@@ -33,7 +39,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { createBrotliDecompress, createGunzip } from "node:zlib"
 
-import { APP_ORIGIN, HUB_BRIDGE_PATH } from "../contract"
+import { APP_ORIGIN, HUB_BRIDGE_PATH, REMOTE_BRIDGE_PATH } from "../contract"
 import { runnerWatch, type RunnerWatch } from "./runner-watch"
 
 import type { Transform } from "node:stream"
@@ -179,11 +185,19 @@ export function refusal(request: SchemeRequest): string | null {
  * prefix, such as `/runner%2Fv1/info`: the scheme decodes it to a runner
  * path, but the runner would read another one.
  */
-export function runnerPath(url: URL): string | null {
+export const runnerPath = (url: URL): string | null =>
+  pathUnder(BRIDGE_PATH, url)
+
+function pathUnder(prefix: string, url: URL): string | null {
   const { pathname, search } = url
-  if (pathname === BRIDGE_PATH) return `/${search}`
-  if (!pathname.startsWith(`${BRIDGE_PATH}/`)) return null
-  return `${pathname.slice(BRIDGE_PATH.length)}${search}`
+  if (pathname === prefix) return `/${search}`
+  if (!pathname.startsWith(`${prefix}/`)) return null
+  return `${pathname.slice(prefix.length)}${search}`
+}
+
+/** What the bridge asks and tells the state of a runner. */
+type Watch = Pick<RunnerWatch, "reason"> & {
+  answered(status: number | undefined): void
 }
 
 function forwardHeaders(request: Request): Record<string, string> {
@@ -464,10 +478,13 @@ async function forward(
   path: string,
   timeoutMs: number,
   sendIdleMs: number,
-  watch: RunnerWatch,
+  watch: Watch,
   budget: BodyBudget,
+  /** The runner that the request is for. Another one refuses it. */
+  runnerId?: string,
 ): Promise<Response> {
   const headers = forwardHeaders(request)
+  if (runnerId !== undefined) headers[RUNNER_ID_HEADER.toLowerCase()] = runnerId
   // Chromium sends the body with no `Content-Length`, and the upload of the
   // runner answers 411 to a body with none (`wholeBody`).
   let body: Whole | undefined
@@ -536,14 +553,84 @@ async function forward(
           { reason: watch.reason() },
         )
       },
-      answered() {
-        watch.answered()
-        return null
+      answered(answer) {
+        const status = answer.statusCode ?? 502
+        watch.answered(status)
+        // The window would follow it inside the app, so an added machine could
+        // send a command of the owner on to the runner of this Mac.
+        if (!REDIRECTS.has(status)) return null
+        console.warn(`[bridge] refused a redirect ${status} of the runner`)
+        return problem(
+          502,
+          "runner_redirect",
+          "The runner answered a redirect.",
+        )
       },
     },
     NONE,
     body?.chunks,
   )
+}
+
+/** The refusal of a path that only the main process calls, or null. */
+function ownerPath(request: Request, path: string): Response | null {
+  if (!OWNER_PATHS.has(new URL(path, "http://runner").pathname)) return null
+  console.warn(`[bridge] refused ${request.method} ${path.split("?")[0]}`)
+  return problem(403, "forbidden", "The window may not call this path.")
+}
+
+/** The connection to an added machine, for the bridge (remote/tunnel.ts). */
+export type RemoteTarget = Watch & {
+  /** The local end of the connection, or null while there is none. */
+  socket(): string | null
+}
+
+/**
+ * The handler of the paths under app://app/remote/<runner id>/. `machine`
+ * gives the connection to the added machine with this runner, or null. A
+ * machine with no connection answers at once, as a runner that is off.
+ */
+export function remoteBridge(
+  machine: (runnerId: string) => RemoteTarget | null,
+  options: { answerTimeoutMs?: number; sendIdleMs?: number } = {},
+) {
+  const budget: BodyBudget = { held: 0 }
+  return async (raw: Request): Promise<Response> => {
+    const request = raw as SchemeRequest
+    const why = refusal(request)
+    if (why !== null) {
+      console.warn(`[bridge] refused ${request.method}: ${why}`)
+      return problem(403, "forbidden", "Only the app may call the runner.")
+    }
+    const url = new URL(request.url)
+    // An id has no character that a URL escapes, so the raw segment is the id.
+    const runnerId = pathUnder(REMOTE_BRIDGE_PATH, url)?.split(/[/?]/)[1] ?? ""
+    const target = machine(runnerId)
+    const path = pathUnder(`${REMOTE_BRIDGE_PATH}/${runnerId}`, url)
+    if (target === null || path === null)
+      return problem(404, "machine_unknown", "This Mac has no such machine.")
+    const owned = ownerPath(request, path)
+    if (owned !== null) return owned
+    const socket = target.socket()
+    if (socket === null) {
+      return problem(
+        503,
+        "runner_unreachable",
+        "This Mac has no connection to the machine.",
+        { reason: target.reason() },
+      )
+    }
+    return forward(
+      socket,
+      request,
+      path,
+      options.answerTimeoutMs ?? ANSWER_TIMEOUT_MS,
+      options.sendIdleMs ?? SEND_IDLE_TIMEOUT_MS,
+      target,
+      budget,
+      runnerId,
+    )
+  }
 }
 
 /**
@@ -572,10 +659,8 @@ export function runnerBridge(
     }
     const path = runnerPath(new URL(request.url))
     if (path === null) return problem(404, "path_unknown", "No such path.")
-    if (OWNER_PATHS.has(new URL(path, "http://runner").pathname)) {
-      console.warn(`[bridge] refused ${request.method} ${path.split("?")[0]}`)
-      return problem(403, "forbidden", "The window may not call this path.")
-    }
+    const owned = ownerPath(request, path)
+    if (owned !== null) return owned
     return forward(
       socketPath,
       request,

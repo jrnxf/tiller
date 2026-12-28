@@ -20,6 +20,11 @@ export type SourceConfig = {
   /** The base URL of the paths, such as `app://app/runner`. */
   baseUrl: string
   /**
+   * The id of the runner of a machine that the owner added. The app takes no
+   * other id from its answers, and refuses the source when they give one.
+   */
+  runner?: string
+  /**
    * The source serves `PUT /v1/threads/:thread/seen` (protocol 5.16). The
    * app keeps its local seen mark as well, and takes the larger.
    */

@@ -143,7 +143,7 @@ export function ProtocolThreadPage({
   const blocks =
     kind === "hub"
       ? blocksHubThread(own)
-      : isAway(runnerView) || blocksThread(runnerView)
+      : isAway(runnerView, machine) || blocksThread(runnerView)
   const down = !blocks ? undefined : kind === "hub" ? (
     <HubDownNotice />
   ) : (
@@ -191,8 +191,8 @@ export function ProtocolThreadPage({
           summaries={summaries}
         />
       ),
-      // Only the runner of this Mac serves terminals: a hub and the door of a
-      // runner answer 404.
+      // The app reads the socket of the runner, on this Mac and on an added
+      // machine, and that serves terminals. A hub and a door answer 404.
       ...(kind === "runner" && !atDoor
         ? { terminal: <TerminalDrawer client={client} threadId={threadId} /> }
         : {}),

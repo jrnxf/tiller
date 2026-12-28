@@ -38,6 +38,7 @@ import {
 import { queryClient } from "@/api/queries"
 import { loadSavedAutomations, savedAutomations } from "@/api/saved-automations"
 import { savedList, savedThreads, savedThreadsAt } from "@/api/saved-threads"
+import { shellMachines } from "@/api/shell-machines"
 import { AutomationsSkeleton } from "@/components/automations/page-frame"
 import { PageHeader, ScreenError } from "@/components/page"
 import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
@@ -196,7 +197,8 @@ const newThreadRoute = createRoute({
 async function linkedMachine(
   runner: string | undefined,
 ): Promise<{ key: string } | { unknown: MachineFacts | null } | null> {
-  if (runner === undefined || savedThreads === null) return null
+  if (runner === undefined || (savedThreads === null && !shell)) return null
+  await shellMachines()
   const other = otherMachines.all().find((one) => one.runner === runner)
   if (other !== undefined) {
     return other.signedOut ? { unknown: other } : { key: other.key }
@@ -205,7 +207,9 @@ async function linkedMachine(
     (await savedList())?.info.id ??
     (await queryClient.ensureQueryData(protocolInfoQuery).catch(() => null))?.id
   if (home === undefined) return null
-  return home === runner ? { key: HOME } : { unknown: null }
+  if (home === runner) return { key: HOME }
+  // The hub of the shell can hold a thread of a machine that it does not follow.
+  return shell ? null : { unknown: null }
 }
 
 /** The copy of a thread on this device, from the machine that keeps it. */
@@ -326,7 +330,9 @@ const threadRoute = createRoute({
         // spec 5.19). In the shell, the thread list stays beside the line.
         missing={
           shell
-            ? "No such thread on this Mac or the hub."
+            ? otherMachines.all().length === 0
+              ? "No such thread on this Mac or the hub."
+              : "No such thread on your machines or the hub."
             : "No thread has this id."
         }
       />

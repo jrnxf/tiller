@@ -15,6 +15,7 @@ const machine = (change: Partial<RemoteMachine>): RemoteMachine => ({
   os: "Linux",
   cpu: "x86_64",
   version: "0.1.0-pre.9",
+  name: null,
   runnerId: "runner-1",
   state: "up",
   managed: "plain",

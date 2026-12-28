@@ -362,9 +362,10 @@ rm -f "$DIR/check.sum" "$DIR/fetch.err"
 ${PRUNE}
 printf 'step start\\n'
 ${START_RUNNER}
-start_runner "$BIN" "$DIR/start.out"
+# Two starts can run at once, so each one has a file of its own.
+start_runner "$BIN" "$DIR/start.$$.out"
 START=$LINE
-rm -f "$DIR/start.out"
+rm -f "$DIR/start.$$.out"
 case "$START" in *'"status":"up"'*) PRUNED=$(prune) && [ -n "$PRUNED" ] && printf '%s\\n' "$PRUNED" ;; esac
 printf '%s\\n' "$START"
 exit "$RC"
@@ -385,8 +386,19 @@ export function versionOf(binary: string): string | null {
   return VERSION.test(version) ? version : null
 }
 
-/** Runs `start --json` with the binary of `version`, as Reconnect does. */
-export function startScript(version: string): string {
+/**
+ * The start of a runner for its connection (`tunnel.ts`): the start script,
+ * then a wait for the end of stdin. The wait keeps ssh open, and the end of
+ * the app closes stdin.
+ */
+export const tunnelScript = (version: string) =>
+  startScript(version, `[ "$RC" -eq 0 ] || exit "$RC"\nexec cat >/dev/null`)
+
+/**
+ * Runs `start --json` with the binary of `version`, as Reconnect does. `end`
+ * runs after the start line.
+ */
+export function startScript(version: string, end = 'exit "$RC"'): string {
   const bin = binaryOf(version)
   return `set -u
 [ -n "\${HOME:-}" ] || { printf 'fail other HOME is not set.\\n'; exit 3; }
@@ -395,11 +407,11 @@ if [ ! -x ${bin} ]; then
   exit 3
 fi
 ${START_RUNNER}
-OUT="$(dirname ${bin})/start.out"
+OUT="$(dirname ${bin})/start.$$.out"
 start_runner ${bin} "$OUT"
 rm -f "$OUT"
 printf '%s\\n' "$LINE"
-exit "$RC"
+${end}
 `
 }
 

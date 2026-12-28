@@ -69,8 +69,8 @@ import {
   type RunnerFacts,
 } from "@/api/new-thread-facts"
 import { HOST_SPEAKS, type ChooseFolder } from "@/api/new-thread-ports"
-import { HOME } from "@/api/other-machines"
-import { keepsCommands } from "@/api/outbox"
+import { HOME, isOther } from "@/api/other-machines"
+import { keepsCommands, outboxAt } from "@/api/outbox"
 import { MachineProvider, useMachineKey } from "@/app/machine"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { Leaf } from "@/components/brand"
@@ -132,7 +132,7 @@ import { useMinute } from "@/hooks/use-minute"
 import { savedHeight, useSavedBox } from "@/hooks/use-saved-box"
 import { useClockValue } from "@/lib/clock"
 import { recall, remember } from "@/lib/remember"
-import { atDoor } from "@/lib/shell"
+import { atDoor, shell } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 import type { RunnerOption } from "@/api/automation-options"
@@ -602,21 +602,26 @@ const SECTION =
  */
 const PRIME_TIMEOUT_MS = 1500
 
-/** The machine of the runner. From its door it can be any machine. */
-const MACHINE = atDoor ? "that machine" : "the Mac"
+/**
+ * The machine of a new thread. From a door, and in the shell for a machine that
+ * the owner added, it can be any machine. `key`: the key of its source.
+ */
+const machineWords = (key: string) =>
+  atDoor || isOther(key) ? "that machine" : "the Mac"
 
 /** The phone cannot add a folder, and "No project" cannot start there. */
-const noStart = (why: string) =>
-  `No repository yet, and ${why}. Start the first thread on ${MACHINE}.`
+const noStart = (why: string, machine: string) =>
+  `No repository yet, and ${why}. Start the first thread on ${machine}.`
 
 /** The phone has no trust dialog: the Mac trusts a folder first. */
-const TRUST_ON_MAC = `Trust it on ${MACHINE} first`
+const trustOn = (machine: string) => `Trust it on ${machine} first`
 
 /**
  * The phone has no setup dialog: a thread starts with no setup, and the
  * Mac approves the script (runner issue 30).
  */
-const SETUP_ON_MAC = `Approve the setup script on ${MACHINE} first`
+const setupOn = (machine: string) =>
+  `Approve the setup script on ${machine} first`
 
 /** The text of a refusal or a failed request. */
 function reasonOf(error: unknown): string {
@@ -629,6 +634,12 @@ function reasonOf(error: unknown): string {
  */
 const waitsFor = (name: string) => `The message waits for ${name}.`
 
+/**
+ * The app keeps no message for a machine that the owner added over SSH, so Send
+ * is off. The chip beside the line has the name.
+ */
+const NO_ANSWER = "It does not answer."
+
 const NO_PROVIDERS: never[] = []
 
 /** What the Mac must do first, or that it is off. */
@@ -639,19 +650,20 @@ function macLineOf(
   item: RepositoryItem,
   trusted: readonly string[],
   setup: { setup: RepositorySetup } | null,
+  machine: string,
 ): MacLine | null {
   const step = sendStep(item, trusted, setup)
   if (step === "start") return null
   return step === "trust"
     ? {
         slot: "new-thread-trust-on-mac",
-        text: TRUST_ON_MAC,
+        text: trustOn(machine),
         Icon: ShieldAlertIcon,
       }
     : {
         // The thread starts with no setup: the line says where to approve it.
         slot: "new-thread-setup-on-mac",
-        text: SETUP_ON_MAC,
+        text: setupOn(machine),
         Icon: ShieldAlertIcon,
       }
 }
@@ -708,7 +720,11 @@ export function ProtocolNewThreadPage({
   ...page
 }: PageProps & { kind: "runner" | "hub" }) {
   if (kind === "hub") return <OnHub {...page} />
-  return atDoor ? <OnDoor {...page} /> : <OnRunner {...page} />
+  return atDoor || shell !== undefined ? (
+    <OnMachines {...page} />
+  ) : (
+    <OnRunner {...page} />
+  )
 }
 
 function OnRunner({ down, ...page }: PageProps) {
@@ -716,19 +732,27 @@ function OnRunner({ down, ...page }: PageProps) {
   return <NewThreadPage {...page} facts={facts} />
 }
 
-/** At a door, the thread can start on each machine of this device. */
-function OnDoor({ down, client: home, ...page }: PageProps) {
+/** At a door and in the shell, a thread can start on each machine it follows. */
+function OnMachines({ down, client: home, chooseFolder, ...page }: PageProps) {
   const startsIn = useRouterState({ select: (s) => s.location.state.startsIn })
   const views = useRunnerViews()
   const { machine, client, facts } = useDoorFacts({
     client: home,
     down,
-    isAway: (key) => isAway(views.get(key) ?? RUNNER_OK),
+    isAway: (key) => isAway(views.get(key) ?? RUNNER_OK, key),
     opensOn: startsIn?.runner,
   })
+  const remote = atDoor || isOther(machine)
   return (
     <MachineProvider value={machine}>
-      <NewThreadPage {...page} client={client} remote facts={facts} />
+      <NewThreadPage
+        {...page}
+        client={client}
+        // The dialog shows the folders of this Mac.
+        chooseFolder={remote ? null : chooseFolder}
+        remote={remote}
+        facts={facts}
+      />
     </MachineProvider>
   )
 }
@@ -749,8 +773,9 @@ function NewThreadPage({
   facts: RunnerFacts
   /**
    * The thread starts on a Mac that this page is not on: one of the hub, or
-   * the runner whose door serves the page. Only the Mac itself trusts a
-   * folder and approves a script (runner rule 9), so no dialog opens here.
+   * the runner whose door serves the page, or one that the owner added. Only
+   * the machine itself trusts a folder and approves a script (runner rule 9),
+   * so no dialog opens here.
    */
   remote?: boolean
 }) {
@@ -924,15 +949,31 @@ function NewThreadPage({
     item === null || item.none === true ? null : setupOf(rows, item.folder)
   const untrusted =
     item !== null && item.none !== true && needsTrust(item.folder, trusted)
-  const macLine = item === null ? null : macLineOf(item, trusted, setup)
+  const macLine =
+    item === null
+      ? null
+      : macLineOf(item, trusted, setup, machineWords(machine))
+  // Nothing on this device or at a hub keeps a message for the machine.
+  const keepsNone = isOther(machine) && outboxAt(machine) === null
   const awayLine: MacLine | null =
     away && facts.runner !== null
       ? {
           slot: "new-thread-mac-off",
-          text: waitsFor(facts.runner.name),
+          text: keepsNone ? NO_ANSWER : waitsFor(facts.runner.name),
           Icon: WifiOffIcon,
         }
       : null
+  // Only the machine itself trusts a folder, so "No project" is all it offers.
+  const folderLine: MacLine | null =
+    isOther(machine) && !missing && !away && rows && listed.length === 0
+      ? {
+          slot: "new-thread-no-folder",
+          text: "It has no trusted folder yet.",
+          Icon: ShieldAlertIcon,
+        }
+      : null
+  const phoneLine = macLine ?? folderLine
+  const remoteLine = macLine ?? awayLine ?? folderLine
   const [sending, setSending] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   // A refusal for a git shell setting with no approval (runner spec 5.11):
@@ -1052,6 +1093,7 @@ function NewThreadPage({
     item !== null &&
     runner !== null &&
     provider?.ready === true &&
+    !(away && keepsNone) &&
     !draftFiles.uploading &&
     filesOff === null &&
     !sending
@@ -1305,8 +1347,13 @@ function NewThreadPage({
   // the row, so the chips do not jump.
   const firstLine =
     first === undefined
-      ? null
-      : (macLineOf(first, trusted, setupOf(rows, first.folder))?.text ?? null)
+      ? (folderLine?.text ?? null)
+      : (macLineOf(
+          first,
+          trusted,
+          setupOf(rows, first.folder),
+          machineWords(machine),
+        )?.text ?? null)
   // A plan limit of the provider that is close or reached.
   const planLimits = usePlanLimits()
   const minute = useMinute()
@@ -1404,7 +1451,13 @@ function NewThreadPage({
   const folder = item === null || item.none === true ? null : item.folder
   const providerKey = provider?.id
   const { data: commands } = useQuery({
-    queryKey: ["protocol", "folder-commands", providerKey ?? null, folder],
+    queryKey: [
+      "protocol",
+      "folder-commands",
+      machine,
+      providerKey ?? null,
+      folder,
+    ],
     queryFn: ({ signal }) =>
       providerKey === undefined
         ? []
@@ -1503,7 +1556,10 @@ function NewThreadPage({
               data-slot="new-thread-no-repository"
               className="m-auto max-w-64 text-center text-sm text-muted-foreground"
             >
-              {noStart(`“No project” is off: ${noFolder}`)}
+              {noStart(
+                `“No project” is off: ${noFolder}`,
+                machineWords(machine),
+              )}
             </p>
           ) : (
             <>
@@ -1545,7 +1601,7 @@ function NewThreadPage({
                   </Radio.Root>
                 ))}
               </RadioGroup>
-              {macLine !== null && <MacRow line={macLine} />}
+              {phoneLine !== null && <MacRow line={phoneLine} />}
             </>
           )}
         </div>
@@ -1655,22 +1711,21 @@ function NewThreadPage({
                 onChoose={chooseFolder === null ? null : () => void choose()}
               />
               <ChipRule />
-              {remote ? (
+              {(remote || facts.runners.length > 1) && (
                 <PlaceChip
                   value={runner}
                   choices={facts.runners.map(macChoice)}
                   onPick={pickMac}
                 />
-              ) : (
+              )}
+              {!remote && facts.runners.length < 2 && (
                 <PlaceChip
                   value={place}
                   choices={places.map((one) => RUNS_ON[one])}
                   onPick={(next) => setPickedPlace(next as RunsOn)}
                 />
               )}
-              {remote && (macLine ?? awayLine) !== null && (
-                <MacNote line={macLine ?? awayLine} />
-              )}
+              {remote && <MacNote line={remoteLine} />}
               <KeyHints files={!remote} />
             </div>
             <NewThreadStarters item={item} />

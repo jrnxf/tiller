@@ -13,7 +13,7 @@ import * as React from "react"
 
 import { atDoor } from "../lib/shell"
 import { requireSignin, signinGate } from "./client"
-import { HOME, otherMachines } from "./other-machines"
+import { HOME, isOther, otherMachines } from "./other-machines"
 import { appThreadList, windowFetch } from "./thread-sources"
 import { useThreadListValue } from "@/app/thread-list"
 
@@ -54,7 +54,9 @@ function boxes(): Box[] {
     { machine: HOME, box: homeBox },
     ...otherMachines
       .open()
-      .map(({ key, outbox }) => ({ machine: key, box: outbox })),
+      .flatMap(({ key, outbox }) =>
+        outbox === null ? [] : [{ machine: key, box: outbox }],
+      ),
   ]
 }
 
@@ -110,7 +112,7 @@ export const runnerAt = (key: string): string | null =>
 
 /** The machine did not answer the last request of the list. */
 export const awayAt = (key: string): boolean =>
-  atDoor && sourceAt(key)?.connection === "retrying"
+  (atDoor || isOther(key)) && sourceAt(key)?.connection === "retrying"
 
 /** Sends a command that can wait for the machine. */
 export async function sendLater(

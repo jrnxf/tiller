@@ -55,7 +55,7 @@ function troubleOf(
       ? `This page is too old for it. Update tiller on ${home}, then load the page again.`
       : "Its tiller is too old for this page. Update it there."
   }
-  return isAway(view) ? "It does not answer." : null
+  return isAway(view, machine.key) ? "It does not answer." : null
 }
 
 function MachineRow({
@@ -258,7 +258,7 @@ export function DoorMachines() {
             <>
               <span className="wrap-anywhere">{window.location.host}</span>
               <span className="block">
-                {homeView !== undefined && isAway(homeView)
+                {homeView !== undefined && isAway(homeView, HOME)
                   ? "It does not answer."
                   : "This page comes from it."}
               </span>

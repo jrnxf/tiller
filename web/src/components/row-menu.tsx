@@ -23,6 +23,7 @@ import * as React from "react"
 import { flushSync } from "react-dom"
 
 import { LINK_SCHEME } from "../../../desktop/contract"
+import { HOME } from "@/api/other-machines"
 import { useOwnMachine } from "@/api/own-machine"
 import { sourceClient } from "@/api/protocol-source"
 import { useThreadList, useThreadListValue } from "@/app/thread-list"
@@ -295,7 +296,7 @@ function ArmedRowMenu({
   const folder = useShowFolder({
     thread: summary.id,
     home,
-    thisMac: thread.sourceKind === "runner",
+    thisMac: thread.source === HOME,
   })
   // An item that comes into an open menu moves Delete under the pointer. So
   // the menu waits a moment for the folder, and past that opens without it.

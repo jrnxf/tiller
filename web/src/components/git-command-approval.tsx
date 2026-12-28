@@ -21,6 +21,8 @@ import { FileIcon, FolderIcon, ShieldAlertIcon } from "lucide-react"
 import * as React from "react"
 
 import { gitCommandApprovalsQuery } from "@/api/git-commands"
+import { useOwnMachine } from "@/api/own-machine"
+import { useMachineKey } from "@/app/machine"
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -47,12 +49,15 @@ export type GitCommandClient = Pick<
   "gitCommands" | "approveGitCommands" | "gitCommandApprovals"
 >
 
-const listKey = (folder: string) => ["git-commands", folder] as const
-const approvalsKey = ["git-commands", "approvals"] as const
+// Two machines can have the same path, and each one has its own commands.
+const listKey = (machine: string, folder: string) =>
+  ["git-commands", machine, "folder", folder] as const
+const approvalsKey = (machine: string) =>
+  ["git-commands", machine, "approvals"] as const
 
-function listQuery(client: GitCommandClient, folder: string) {
+function listQuery(client: GitCommandClient, machine: string, folder: string) {
   return {
-    queryKey: listKey(folder),
+    queryKey: listKey(machine, folder),
     queryFn: () => client.gitCommands(folder),
     retry: false,
   }
@@ -70,9 +75,10 @@ export function useGitCommandReview(
   folder: string | null | undefined,
   active: boolean,
 ): boolean {
+  const machine = useMachineKey()
   const on = active && !atDoor && client !== null && Boolean(folder)
   const { data } = useQuery({
-    queryKey: listKey(folder ?? ""),
+    queryKey: listKey(machine, folder ?? ""),
     queryFn: () =>
       client === null || !folder ? null : client.gitCommands(folder),
     retry: false,
@@ -156,14 +162,16 @@ function ApprovalBody({
   onApproved: () => void
 }) {
   const queries = useQueryClient()
+  const machine = useMachineKey()
+  const { inline: machineName } = useOwnMachine()
   const list = useQuery({
-    ...listQuery(client, folder),
+    ...listQuery(client, machine, folder),
     enabled: open,
     refetchOnMount: "always",
   })
   // The times of the texts approved before. A failed read shows no time.
   const approvals = useQuery({
-    queryKey: approvalsKey,
+    queryKey: approvalsKey(machine),
     queryFn: () => client.gitCommandApprovals(),
     enabled: open,
     retry: false,
@@ -180,8 +188,8 @@ function ApprovalBody({
     setError(null)
     try {
       const next = await client.approveGitCommands(data.folder, picked)
-      queries.setQueryData(listKey(folder), next)
-      void queries.invalidateQueries({ queryKey: approvalsKey })
+      queries.setQueryData(listKey(machine, folder), next)
+      void queries.invalidateQueries({ queryKey: approvalsKey(machine) })
       // Settings lists the approvals too, under its own key.
       void queries.invalidateQueries({
         queryKey: gitCommandApprovalsQuery.queryKey,
@@ -282,8 +290,8 @@ function ApprovalBody({
             )}
             {waiting.length > 0 && (
               <p className="text-ui text-soft-foreground">
-                Approve lets git run this exact text in a shell on this Mac,
-                outside the thread sandbox. A new text asks again.
+                Approve lets git run this exact text in a shell on {machineName}
+                , outside the thread sandbox. A new text asks again.
               </p>
             )}
           </>

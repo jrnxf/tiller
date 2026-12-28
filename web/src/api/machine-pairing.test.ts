@@ -103,7 +103,9 @@ const facts = (id: string) => {
 const open = (id: string) => {
   const one = otherMachines.at(`runner:${id}`)
   if (one === null) throw new Error(`${id} is not open.`)
-  return one
+  const { outbox, saved } = one
+  if (outbox === null || saved === null) throw new Error(`${id} keeps nothing.`)
+  return { ...one, outbox, saved }
 }
 const until = async (what: () => boolean | Promise<boolean>) => {
   while (!(await what())) await new Promise((r) => setTimeout(r, 5))

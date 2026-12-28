@@ -170,6 +170,24 @@ test("an app of version 1 shows a blank thread on a runner of version 2", async 
   expect(await info.json()).toMatchObject({ versions: { min: 2, max: 2 } })
 })
 
+// The Mac app keeps the id of the runner that it added. "I typed a message for
+// the old machine, and the new one at that address ran it."
+test("a command for another runner starts no thread here", async () => {
+  const h = harness()
+  const thread = crypto.randomUUID()
+  const send = (runner: string) =>
+    h.get(`/v1/threads/${thread}/commands`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "Runner-Id": runner },
+      body: JSON.stringify(create(thread, "a")),
+    })
+  const answer = await send("another-runner")
+  expect(answer.status).toBe(410)
+  expect(await answer.json()).toMatchObject({ code: "machine_replaced" })
+  expect(h.drivers).toEqual([])
+  expect((await send(h.core.id)).status).toBe(200)
+})
+
 test("an invalid question answer gives the owner a correction instead of validation JSON", async () => {
   const h = harness()
   const thread = crypto.randomUUID()

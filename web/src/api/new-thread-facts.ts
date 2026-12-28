@@ -58,7 +58,7 @@ export type RunnerFacts = {
     /** The hub holds the first message until the Mac is back. */
     away: boolean
   } | null
-  /** The Macs of the hub, or the machine at the door. Empty in the shell. */
+  /** The Macs of the hub, or the machines that the page follows. */
   runners: readonly RunnerOption[]
   pickRunner: (id: string) => void
   /** The threads of a runner. */
@@ -276,9 +276,11 @@ export type DoorFacts = {
 
 /**
  * The machine of the newest thread, also while it is off: the message then
- * waits. A thread on another machine than the owner expects is worse.
+ * waits. A thread on another machine than the owner expects is worse. The
+ * shell sits on its home, so it opens on that one.
  */
 function openingMachine({ all }: Pick<ThreadListSnapshot, "all">): string {
+  if (!atDoor) return HOME
   const [newest] = all.toSorted(
     (a, b) => (b.summary.lastAt ?? 0) - (a.summary.lastAt ?? 0),
   )
@@ -307,8 +309,9 @@ function useQuiet(key: string, waiting: boolean): boolean {
 }
 
 /**
- * The facts of the machines of a page from a door: the home, and each other
- * machine that the owner added. `opensOn`: the runner that the page opens on.
+ * The facts of the machines of a page from a door or of the shell: the home,
+ * and each other machine that the owner added. `opensOn`: the runner that the
+ * page opens on.
  */
 export function useDoorFacts({
   client,
@@ -369,8 +372,17 @@ export function useDoorFacts({
   }, [all, others])
   const summariesOf = (runner: string | null) =>
     threadsOf.get(runner ?? "") ?? home.summariesOf(runner)
+  // The shell gives its home no option. With another machine, it is a pick. Its
+  // runner can be down, and the pick still shows.
+  const here: RunnerOption = {
+    id: home.runner?.id ?? HOME,
+    name: ownMachine(home.runner?.name).label,
+    own: true,
+    state: "online",
+    takes: true,
+  }
   const runners: RunnerOption[] = [
-    ...home.runners,
+    ...(atDoor || others.length === 0 ? home.runners : [here]),
     ...others.map(({ key, runner, name }): RunnerOption => ({
       id: runner,
       name,

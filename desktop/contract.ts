@@ -166,6 +166,12 @@ export type RemoteFaultKind =
   | "missing"
   | "start"
   | "stop"
+  /** Another runner serves the host than the one that the app knows. */
+  | "replaced"
+  /** The runner is the one of another card, or the one of this Mac. */
+  | "duplicate"
+  /** The runner is too old or too new for this app. */
+  | "version"
   | "other"
 
 export type RemoteFault = {
@@ -188,7 +194,10 @@ export type RemoteMachine = {
   cpu: string
   /** The version of the runner on the host. */
   version: string
+  /** The id of the runner there. A failed connect keeps the last one. */
   runnerId: string | null
+  /** The name that the runner gives itself, or null before the first read. */
+  name: string | null
   /** `removed`: the runner binaries left the host, and the card stays. */
   state: "up" | "down" | "removed"
   /** `other`: a runner that the app did not start serves the host. */
@@ -229,6 +238,26 @@ export type RemoteMachine = {
   fault: RemoteFault | null
   /** When the app last connected, in ms since the epoch. */
   checkedAt: number
+}
+
+/**
+ * The connection of the app to the runner of an added machine (no-server
+ * issue 22). The window reads that runner at `app://app/remote/<runnerId>`.
+ * It gets no socket path and no detail of ssh.
+ */
+export type RemoteLink = {
+  /** The id of the card (`RemoteMachine`). */
+  id: string
+  /** Null: the app does not know the runner there yet, so it reads nothing. */
+  runnerId: string | null
+  /**
+   * `connecting`: the first try, or a new try after a connection that worked.
+   * `up`: the runner answers. `away`: no answer, and the app tries again.
+   * `stopped`: the app does not try again before a Reconnect, a Reinstall or
+   * a wake of this Mac, and `fault` says why.
+   */
+  state: "connecting" | "up" | "away" | "stopped"
+  fault: RemoteFault | null
 }
 
 export type RemoteProbe = {
@@ -397,6 +426,11 @@ export type ShellApi = {
     id: string,
     what: "mac" | "runner",
   ): Promise<RemoteRemoveResult>
+  // No-server issue 22: the runner of an added machine.
+  /** The connection of each added machine. */
+  remoteLinks(): Promise<RemoteLink[]>
+  /** The whole list, after each change of one. */
+  onRemoteLinks(callback: (links: RemoteLink[]) => void): Unsubscribe
 }
 
 /**
@@ -439,6 +473,12 @@ export const APP_ORIGIN = "app://app"
  * (sign-in spec 5.7). The window reads the hub at `app://app/hub`.
  */
 export const HUB_BRIDGE_PATH = "/hub"
+
+/**
+ * The path of the app origin under which the main process serves the runners
+ * of the added machines, each at `/remote/<runner id>` (no-server issue 22).
+ */
+export const REMOTE_BRIDGE_PATH = "/remote"
 
 /**
  * The `sandbox` attribute of each frame of agent HTML (spec section 5.3, and

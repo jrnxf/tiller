@@ -51,7 +51,7 @@ export function savedList(): Promise<ListSeed | null> {
 export const savedListAt = (key: string): Promise<ListSeed | null> =>
   key === HOME
     ? savedList()
-    : (otherMachines.at(key)?.saved.readList() ?? Promise.resolve(null))
+    : (otherMachines.at(key)?.saved?.readList() ?? Promise.resolve(null))
 
 /** The name of the machine in the kept list, or null before its read. */
 export function savedMachineName(): string | null {

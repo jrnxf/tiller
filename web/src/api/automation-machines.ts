@@ -13,7 +13,7 @@ import * as React from "react"
 
 import { automationReads, type AutomationReads } from "./automation-versions"
 import { ApiRequestError, createClient, type ApiClient } from "./client"
-import { HOME } from "./other-machines"
+import { HOME, useOtherMachines } from "./other-machines"
 import { outboxAt } from "./outbox"
 import { useOwnMachine } from "./own-machine"
 import { machineClient } from "./protocol-source"
@@ -122,12 +122,14 @@ export function createAutomationMachines({
 
   /** The machine of a runner. Its id is not known until it answered once. */
   const ofRunner = async (runner: string): Promise<string> => {
-    const found = all().find(({ info }) => info?.id === runner)
+    const found = all().find(
+      ({ config, info }) => (config.runner ?? info?.id) === runner,
+    )
     if (found !== undefined) return found.config.key
     const limit = AbortSignal.timeout(READ_LIMIT_MS)
     return firstOf(
       all()
-        .filter(({ info }) => info === null)
+        .filter(({ config, info }) => info === null && !config.runner)
         .map(async ({ config }) => {
           const { id } = await readInfo(fetch, config.baseUrl, limit)
           if (id !== runner) throw notConnected()
@@ -221,11 +223,12 @@ export type AutomationMachine = {
 /** The machines, with the one of the page first. The value is stable. */
 export function useAutomationMachines(): readonly AutomationMachine[] {
   const { label } = useOwnMachine(HOME)
+  const others = useOtherMachines()
   const facts = useThreadListValue(({ sources }) =>
     JSON.stringify(
       runnersOf(sources).map(({ config, info, connection }, index) => ({
         key: config.key,
-        runner: info?.id ?? null,
+        runner: config.runner ?? info?.id ?? null,
         name: info?.name ?? null,
         own: index === 0,
         open: connection === "open",
@@ -242,8 +245,12 @@ export function useAutomationMachines(): readonly AutomationMachine[] {
         })[]
       ).map((machine) => ({
         ...machine,
-        name: machine.own ? label : (machine.name ?? "Another machine"),
+        name: machine.own
+          ? label
+          : (others.find(({ key }) => key === machine.key)?.name ??
+            machine.name ??
+            "Another machine"),
       })),
-    [facts, label],
+    [facts, label, others],
   )
 }

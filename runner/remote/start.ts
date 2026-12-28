@@ -63,6 +63,9 @@ const POLL_MS = 100
 /** The runner writes its run file at most 5s after it serves (`main.ts`). */
 const RUN_FILE_WAIT_MS = 6_000
 
+/** From the exit of a runner to the socket of one that started beside it. */
+const OTHER_START_MS = 2_000
+
 /** How often the start wait asks systemd for the state of our unit. */
 const STATE_MS = 500
 
@@ -627,6 +630,20 @@ export async function startRunner(options: Options): Promise<StartLine> {
   const up = await waitUp(folder, until, () => exit !== null)
   if (up !== null)
     return upLine(up.socket, up.id, up.run, true, false, options.version)
+  if (exit !== null) {
+    // Two starts at the same moment: one runner takes the store, and the other
+    // one exits. The first one can still be on its way up.
+    const grace = performance.now() + OTHER_START_MS
+    const other = await waitUp(
+      folder,
+      until,
+      async () => performance.now() >= grace && !(await listens(socket)),
+    )
+    if (other !== null) {
+      const { socket: at, id, run: its } = other
+      return upLine(at, id, its, false, false, options.version)
+    }
+  }
   if (exit === 0) return startLimit()
   if (exit !== null) {
     return {

@@ -49,10 +49,12 @@ import { useSuspenseMachine } from "@/api/queries"
 import {
   appVersionQuery,
   remoteMachinesQuery,
+  useRemoteLinks,
   useReconnectMachine,
   useReinstallMachine,
   useRemoveMachine,
 } from "@/api/remote-machines"
+import { hostName } from "@/api/shell-machines"
 import { useHasHub, useThreadListSnapshot } from "@/app/thread-list"
 import {
   machineNotices,
@@ -97,7 +99,7 @@ import { HostMetrics } from "@/routes/machine"
 import type { HubRunner, RunnerAccessRow } from "@jrnxf/tiller/chat/protocol"
 import type { MachineResponse } from "@platform/http/api-types"
 
-import type { RemoteMachine } from "../../../desktop/contract"
+import type { RemoteLink, RemoteMachine } from "../../../desktop/contract"
 
 /** The ids of the details of This Mac and the host in the dialog. */
 export const MAC_DETAIL = "this-mac"
@@ -381,11 +383,6 @@ export function ThisMacCard() {
 
 // --- Machines over SSH ------------------------------------------------------
 
-/** "build-box" for "dev@build-box". */
-function hostName(host: string): string {
-  return host.replace(/^.*@/, "")
-}
-
 /**
  * "dev@build-box · Linux · x86_64 · runner 0.1.0-pre.35". A runner that the
  * app did not start shows no version: the app does not know it.
@@ -397,7 +394,21 @@ function remoteSub(machine: RemoteMachine): string {
   return [machine.host, os, machine.cpu, ...runner].join(" · ")
 }
 
-/** The short state of a machine over SSH, from its last connect. */
+/**
+ * The card with what its connection says now. A machine with no connection
+ * keeps the result of the last start.
+ */
+function withLink(
+  machine: RemoteMachine,
+  link: RemoteLink | null,
+): RemoteMachine {
+  if (link === null || machine.state === "removed") return machine
+  return link.fault === null
+    ? { ...machine, state: "up", fault: null }
+    : { ...machine, state: "down", fault: link.fault }
+}
+
+/** The short state of a machine over SSH. */
 function remoteState(machine: RemoteMachine): {
   label: string
   tone: "on" | "off" | "bad"
@@ -412,6 +423,14 @@ function remoteState(machine: RemoteMachine): {
       return { label: "No sign-in", tone: "bad" }
     case "unreachable":
       return { label: "Unreachable", tone: "off" }
+    case "unknown-key":
+      return { label: "Host key not known", tone: "bad" }
+    case "replaced":
+      return { label: "Another runner", tone: "bad" }
+    case "duplicate":
+      return { label: "Same runner", tone: "bad" }
+    case "version":
+      return { label: "Version does not match", tone: "bad" }
     default:
       return { label: "Runner down", tone: "bad" }
   }
@@ -487,11 +506,16 @@ function showError(title: string) {
 }
 
 /**
- * The card of a machine over SSH. It shows the result of the last connect:
- * the numbers and the threads wait for the tunnel (spec 5.24). No store path
- * shows: the threads of the host stay on the host.
+ * The card of a machine over SSH, with the state of its connection. No store
+ * path shows: the threads of the host stay on the host.
  */
-export function RemoteMachineCard({ machine }: { machine: RemoteMachine }) {
+export function RemoteMachineCard({
+  machine: saved,
+}: {
+  machine: RemoteMachine
+}) {
+  const link = useRemoteLinks().find((each) => each.id === saved.id) ?? null
+  const machine = withLink(saved, link)
   const [confirm, setConfirm] = React.useState<"mac" | "runner" | null>(null)
   const reconnect = useReconnectMachine()
   const reinstall = useReinstallMachine()
@@ -499,11 +523,13 @@ export function RemoteMachineCard({ machine }: { machine: RemoteMachine }) {
   const version = useQuery(appVersionQuery).data ?? ""
   const name = hostName(machine.host)
   const busy = reconnect.isPending || reinstall.isPending || remove.isPending
-  const state = reconnect.isPending
-    ? { label: "Connecting…", tone: "off" as const }
-    : reinstall.isPending
-      ? { label: "Installing…", tone: "off" as const }
-      : remoteState(machine)
+  const connecting = link?.state === "connecting"
+  const state =
+    reconnect.isPending || (connecting && !busy)
+      ? { label: "Connecting…", tone: "off" as const }
+      : reinstall.isPending
+        ? { label: "Installing…", tone: "off" as const }
+        : remoteState(machine)
   const fault = machine.state === "removed" ? null : machine.fault
   const service = serviceNote(machine)
   return (
@@ -517,7 +543,13 @@ export function RemoteMachineCard({ machine }: { machine: RemoteMachine }) {
         name={name}
         detail={machine.host}
         sub={remoteSub(machine)}
-        state={<RemotePill label={state.label} tone={state.tone} busy={busy} />}
+        state={
+          <RemotePill
+            label={state.label}
+            tone={state.tone}
+            busy={busy || connecting}
+          />
+        }
         menu={
           <DropdownMenu>
             <DropdownMenuTrigger

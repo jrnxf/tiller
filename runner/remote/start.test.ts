@@ -174,6 +174,15 @@ test("a started runner outlives the hangup of its session, a second start reuses
   expect(run === null ? false : alive(run.pid)).toBe(false)
 }, 60_000)
 
+// Bug: the app and a terminal start the runner at the same moment. One runner
+// serves, and the app says that the runner exited.
+test("starts at the same moment each report the one runner that serves", async () => {
+  const { env } = runnerEnv()
+  const all = await Promise.all([1, 2, 3, 4].map(() => cli("start", env)))
+  expect(all.map(({ line }) => line.status)).toEqual(["up", "up", "up", "up"])
+  expect(new Set(all.map(({ line }) => line.id)).size).toBe(1)
+}, 60_000)
+
 test("stop refuses a runner that start did not start, and start reports it", async () => {
   const { data, env } = runnerEnv()
   // A runner that runs by hand, as a service or a terminal runs it.

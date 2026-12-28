@@ -79,7 +79,9 @@ import { CommitDialog, PullRequestDialog, type SentState } from "./git-dialogs"
 import { keepSent } from "./sent-commands"
 import { PanelPlaceContext, useThreadView } from "./thread-context"
 import { ownerOfState } from "@/api/hub-owner"
+import { HOME } from "@/api/other-machines"
 import { ownMachine, useOwnMachine } from "@/api/own-machine"
+import { useMachineKey } from "@/app/machine"
 import { Counts } from "@/components/review/parts"
 import { ChoiceControl } from "@/components/settings-row"
 import {
@@ -2010,9 +2012,10 @@ function noPullRequestWhy(
   turns: readonly ThreadTurn[],
   info: SourceInfo | null,
   hasGitStep: boolean,
+  machineKey: string,
 ) {
   const github = info === null ? "unknown" : githubSignInOf(info)
-  const machine = ownMachine(info?.name).inline
+  const machine = ownMachine(info?.name, machineKey).inline
   if (github === "signed_out")
     return `Sign in to GitHub with gh auth login on ${machine}.`
   if (github === "missing") return `Install the GitHub CLI (gh) on ${machine}.`
@@ -2133,6 +2136,7 @@ export function ThreadPanel({
   summaries: readonly ThreadRow[]
 }) {
   const view = useThreadView()
+  const machineKey = useMachineKey()
   const inSheet = React.use(PanelPlaceContext) === "sheet"
   const [picked, setPicked] = React.useState<number | null>(null)
   const [failure, setFailure] = React.useState<string | null>(null)
@@ -2417,7 +2421,7 @@ export function ThreadPanel({
   // A copy of the hub names its Mac, as the place pill does.
   const place =
     runner !== undefined && info !== null && runner === info.id
-      ? ownMachine(info.name).label
+      ? ownMachine(info.name, machineKey).label
       : (summary?.owner?.name ?? ownerOfState(log.state)?.name ?? "Mac")
   // "Open PR" names the pull request of the open card, the one in view.
   const reviewPr = panel.open ?? panel.items[0] ?? panel.merged.at(-1) ?? null
@@ -2458,6 +2462,7 @@ export function ThreadPanel({
             openPullRequest: panel.items.length > 0,
             mergedHeads,
           }).kind === "step",
+          machineKey,
         )}
       />
       {failure !== null && (
@@ -2517,7 +2522,7 @@ export function ThreadPanel({
             client={client}
             threadId={threadId}
             place={start?.place ?? summary?.place}
-            thisMac={place === "This Mac"}
+            thisMac={place === "This Mac" && machineKey === HOME}
             state={log.state?.state}
           />
         }

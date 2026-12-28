@@ -5,13 +5,13 @@
 import { readFile, stat } from "node:fs/promises"
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
-import { HUB_BRIDGE_PATH } from "../contract"
+import { HUB_BRIDGE_PATH, REMOTE_BRIDGE_PATH } from "../contract"
 
 /** The scheme and the host of the app origin. */
 export const APP_SCHEME = "app"
 const APP_HOST = "app"
 
-// The policy of each answer outside /runner/ and /hub/. `frame-src 'none'`
+// The policy of each answer outside /runner/, /hub/ and /remote/. `frame-src 'none'`
 // still lets a `srcdoc` frame load (the agent HTML part): the hidden
 // Electron check proves it. The window reads the hub through app://app/hub/
 // (sign-in spec 5.7), so no hub origin joins `connect-src` or `img-src`.
@@ -66,6 +66,7 @@ export type Target =
   | { kind: "api" }
   | { kind: "runner" }
   | { kind: "hub" }
+  | { kind: "remote" }
   | { kind: "missing" }
 
 function inside(dir: string, path: string): boolean {
@@ -95,6 +96,7 @@ export async function targetOf(
   if (path === "/runner" || path.startsWith("/runner/"))
     return { kind: "runner" }
   if (isHubPath(path)) return { kind: "hub" }
+  if (isRemotePath(path)) return { kind: "remote" }
   if (path === "/api" || path.startsWith("/api/")) return { kind: "api" }
 
   const file = resolve(root, `.${path}`)
@@ -133,15 +135,24 @@ function isHubPath(path: string): boolean {
   return path === HUB_BRIDGE_PATH || path.startsWith(`${HUB_BRIDGE_PATH}/`)
 }
 
+/** A decoded path under /remote/. */
+function isRemotePath(path: string): boolean {
+  return (
+    path === REMOTE_BRIDGE_PATH || path.startsWith(`${REMOTE_BRIDGE_PATH}/`)
+  )
+}
+
 /**
  * The handler of `protocol.handle('app', …)`. `root` is the web build
- * folder. `runner` takes the paths under `/runner/` and `hub` the paths
- * under `/hub/` (the bridges, bridge.ts). With none, they answer 404.
+ * folder. `runner` takes the paths under `/runner/`, `hub` the paths under
+ * `/hub/` and `remote` the paths under `/remote/` (the bridges, bridge.ts).
+ * With none, they answer 404.
  */
 export function appScheme(
   root: string,
   runner?: (request: Request) => Promise<Response>,
   hub?: (request: Request) => Promise<Response>,
+  remote?: (request: Request) => Promise<Response>,
 ) {
   const base = resolve(root)
   return async (request: Request): Promise<Response> => {
@@ -168,6 +179,8 @@ export function appScheme(
         return runner ? runner(request) : notFound()
       case "hub":
         return hub ? hub(request) : notFound()
+      case "remote":
+        return remote ? remote(request) : notFound()
       case "missing":
         return notFound()
     }
@@ -196,10 +209,13 @@ function appPathOf(raw: string): string | null {
   }
 }
 
-/** True for a URL under app://app/runner/. */
+/** True for a URL of a runner: under app://app/runner/ or app://app/remote/. */
 export function isRunnerUrl(raw: string): boolean {
   const path = appPathOf(raw)
-  return path !== null && (path === "/runner" || path.startsWith("/runner/"))
+  return (
+    path !== null &&
+    (path === "/runner" || path.startsWith("/runner/") || isRemotePath(path))
+  )
 }
 
 /** True for a URL under app://app/hub/. */

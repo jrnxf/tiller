@@ -45,7 +45,6 @@ import { PageHeader } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { useLate } from "@/hooks/use-late"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { atDoor } from "@/lib/shell"
 
 import type {
   AutomationSettings,
@@ -115,7 +114,7 @@ export function AutomationFormScreen({
   const facts = useQueries({
     queries: machines.map(({ key, own, open }) => ({
       ...machineFactsQuery(key),
-      enabled: atDoor && !own && open,
+      enabled: !own && open,
     })),
   })
   const threads = useThreadListSnapshot()

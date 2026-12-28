@@ -5,7 +5,8 @@
 // own origin. Another production build in the browser has no runner. The hub
 // source reads the copy of the hub (hub copy spec 5.12): the browser at its
 // own origin with the cookie, the shell through `app://app/hub` once it is
-// paired.
+// paired. Each machine that the owner added has a client of its own.
+import { NoAnswer } from "@jrnxf/tiller/chat/client"
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
 
 import { APP_ORIGIN, HUB_BRIDGE_PATH } from "../../../desktop/contract"
@@ -17,6 +18,7 @@ import {
   ProtocolError,
   type ProtocolClient,
 } from "./protocol-client"
+import { shellMachines } from "./shell-machines"
 import {
   appThreadList,
   fakeSource,
@@ -40,6 +42,34 @@ const NOW_MS = 15_000
 const AWAY_MS = 3000
 
 /**
+ * Sends a command once. A message or a new thread that got no answer can be on
+ * the machine: the bridge gives the same 503 for a connection that dropped
+ * before the send and after it. `NoAnswer` then tells the sender to keep the
+ * id, because the runner takes each id once.
+ */
+export async function sendOnce(
+  client: Pick<ProtocolClient, "command">,
+  command: Command,
+): Promise<CommandAnswer> {
+  try {
+    return await client.command(command)
+  } catch (error) {
+    if (command.type !== "message.send" && command.type !== "thread.create") {
+      throw error
+    }
+    // The machine said no. A 499 is a request that ended with no answer.
+    if (
+      error instanceof ProtocolError &&
+      error.status < 500 &&
+      error.status !== 499
+    ) {
+      throw error
+    }
+    throw new NoAnswer()
+  }
+}
+
+/**
  * Sends a command that is true only now: a Stop, an answer to a card, a pick,
  * a git step. Hours late, it would act on something else. So it never waits,
  * and the owner hears at once that the machine does not answer.
@@ -56,11 +86,12 @@ async function sendNow(
   // The end of the time ends the request too, so it does not land later.
   const signal = AbortSignal.timeout(ms)
   try {
-    return await makeProtocolClient((request) =>
+    const client = makeProtocolClient((request) =>
       send(new Request(request, { signal })),
-    ).command(command)
+    )
+    return await sendOnce(client, command)
   } catch (error) {
-    if (error instanceof ProtocolError) throw error
+    if (error instanceof ProtocolError || error instanceof NoAnswer) throw error
     const name = source?.info?.name ?? "The machine"
     throw new Error(`${name} did not answer. Try again when it is back.`, {
       cause: error,
@@ -97,7 +128,10 @@ function doorClient(
 let loading: Promise<ProtocolClient | null> | null = null
 
 async function load(): Promise<ProtocolClient | null> {
-  if (shell) return makeProtocolClient(toBridge)
+  if (shell) {
+    const client = makeProtocolClient(toBridge)
+    return { ...client, command: (command) => sendOnce(client, command) }
+  }
   if (atDoor) return doorClient(HOME, toDoor)
   // Vite makes this false in a production build, so the import and the fake
   // source leave the bundle (the package check proves it).
@@ -385,8 +419,11 @@ export async function machineSource(key: string): Promise<ThreadSource | null> {
   return client === null ? null : { kind: "runner", machine: key, client }
 }
 
-/** A machine that is on says in this time whether it holds a thread. */
-const HOLDS_MS = 10_000
+/**
+ * A machine that is on says in this time whether it holds a thread. A silent
+ * one holds the page back for no longer, as on the new thread page.
+ */
+const HOLDS_MS = 1000
 
 async function otherHolds(
   client: ProtocolClient,
@@ -403,6 +440,40 @@ async function otherHolds(
   return null
 }
 
+/** What a machine says of a thread. `down`: it gave no answer. */
+type Held = ThreadSource | "down" | null
+
+/** Asks each other machine for a thread, all at once. */
+const askOthers = (
+  threadId: string,
+): { key: string; runner: string; ask: Promise<Held> }[] => {
+  const ask = async (key: string): Promise<Held> => {
+    const source = await machineSource(key)
+    if (source === null) return null
+    try {
+      const summary = await otherHolds(source.client, threadId)
+      return summary === null ? null : { ...source, summary }
+    } catch {
+      return "down"
+    }
+  }
+  return otherMachines
+    .open()
+    .map(({ key, runner }) => ({ key, runner, ask: ask(key) }))
+}
+
+/** The first one that holds the thread. No other one holds it back. */
+const firstHolder = (
+  asks: readonly Promise<Held>[],
+): Promise<ThreadSource | null> =>
+  Promise.any(
+    asks.map(async (ask) => {
+      const answer = await ask
+      if (answer === null || answer === "down") throw new Error("Not here.")
+      return answer
+    }),
+  ).catch(() => null)
+
 /**
  * The machine of a thread that no list of the page names. Each one says
  * whether it holds it, and the first that does opens it: another one can be
@@ -413,31 +484,12 @@ async function doorSourceOf(
   queries: QueryClient,
   threadId: string,
 ): Promise<ThreadSource | null> {
-  const home = async (): Promise<ThreadSource | "down" | null> => {
+  const home = async (): Promise<Held> => {
     const holds = await runnerHolds(queries, threadId)
     return holds === "held" ? runnerSource() : holds === "down" ? "down" : null
   }
-  const other = async (key: string): Promise<ThreadSource | "down" | null> => {
-    const source = await machineSource(key)
-    if (source === null) return null
-    try {
-      const summary = await otherHolds(source.client, threadId)
-      return summary === null ? null : { ...source, summary }
-    } catch {
-      return "down"
-    }
-  }
-  const asks = [
-    { key: HOME, ask: home() },
-    ...otherMachines.open().map(({ key }) => ({ key, ask: other(key) })),
-  ]
-  const found = await Promise.any(
-    asks.map(async ({ ask }) => {
-      const answer = await ask
-      if (answer === null || answer === "down") throw new Error("Not here.")
-      return answer
-    }),
-  ).catch(() => null)
+  const asks = [{ key: HOME, ask: home() }, ...askOthers(threadId)]
+  const found = await firstHolder(asks.map(({ ask }) => ask))
   if (found !== null) return found
   for (const { key, ask } of asks) {
     if ((await ask) === "down") return machineSource(key)
@@ -461,8 +513,9 @@ async function hubSource(
 /**
  * The source of a thread for the thread route, or null when none holds it.
  * The runner of this Mac wins for a thread that it holds, as in the list
- * (`chat/client/threads/join.ts`). Else the copy of the hub opens it: a
- * thread of another Mac, or of a Mac that is off (hub copy issue 15).
+ * (`chat/client/threads/join.ts`). Else the machine that the owner added and
+ * that holds it opens it. Else the copy of the hub does: a thread of another
+ * Mac, or of a Mac that is off (hub copy issue 15).
  *
  * In the shell, a thread of this Mac always opens from its runner, also
  * while the runner is down or starts: the view then shows the state of the
@@ -474,6 +527,7 @@ export async function threadSourceOf(
   queries: QueryClient,
   threadId: string,
 ): Promise<ThreadSource | null> {
+  await shellMachines()
   // A row of the thread list already names its source: a tap opens it with
   // no read of the lists.
   const { all, archived } = appThreadList().snapshot()
@@ -495,16 +549,33 @@ export async function threadSourceOf(
   // The runner first: a local thread does not wait on the hub.
   const runner = await runnerHolds(queries, threadId)
   if (runner === "held") return runnerSource()
-  const hub = await hubHolds(queries, threadId)
   const own = ownRunnerId(queries)
-  if (runner === "down") {
-    if (hub === null || own === null || hub.runner === own) {
-      return runnerSource()
-    }
-    return hubSource(hub)
+  const others = askOthers(threadId)
+  const copy = hubHolds(queries, threadId)
+  /** The machine of the copy, when the app reads that machine itself. */
+  const machineOf = (hub: ThreadSummary) =>
+    others.find((one) => one.runner === hub.runner)
+  const foreign = async (): Promise<Held> => {
+    const hub = await copy
+    if (hub === null || machineOf(hub) !== undefined) return null
+    // A copy of a thread of this Mac opens from its runner, or it stays out,
+    // as in the list, when its runner dropped it.
+    const ours = own === null ? runner === "down" : hub.runner === own
+    return ours ? null : hubSource(hub)
   }
-  // The runner list does not hold it. A copy of a thread of this Mac that
-  // its runner dropped stays out, as in the list.
-  if (hub === null || (own !== null && hub.runner === own)) return null
-  return hubSource(hub)
+  const found = await firstHolder([...others.map(({ ask }) => ask), foreign()])
+  if (found !== null) return found
+  const hub = await copy
+  const machine = hub === null ? undefined : machineOf(hub)
+  if (hub !== null && machine !== undefined) {
+    // The machine gave no answer, so the copy is all that the app has. A
+    // machine that answered has dropped the thread.
+    return (await machine.ask) === "down" ? hubSource(hub) : null
+  }
+  if (runner === "down") return runnerSource()
+  if (hub !== null) return null
+  for (const { key, ask } of others) {
+    if ((await ask) === "down") return machineSource(key)
+  }
+  return null
 }

@@ -1,13 +1,15 @@
 // The place of a thread row: a laptop or server icon and "Mac", or the
 // name of the other Mac that the hub copies the thread from
 // (`owner.name`, hub copy spec 5.13). A hub of today gives no name, so the
-// label says "Remote". A page from the door of a runner shows the name of
-// the machine of the thread, because it is on another device. The thin sidebar, the phone
+// label says "Remote". A machine that the owner added has its name. A page from
+// the door of a runner shows the name of each machine, because it is on
+// another device. The thin sidebar, the phone
 // list and the Archived view show the same label, as T3 Code shows the machine
 // of a thread.
 import { type ListThread } from "@jrnxf/tiller/chat/client"
 import { LaptopIcon, ServerIcon } from "lucide-react"
 
+import { isOther } from "@/api/other-machines"
 import { useOwnMachine } from "@/api/own-machine"
 import { atDoor } from "@/lib/shell"
 import { cn } from "@/lib/utils"
@@ -41,7 +43,8 @@ export function remoteName(thread: ListThread): string | null {
 export function PlaceLabel({ thread }: { thread: ListThread }) {
   const PlaceIcon = thread.place === "mac" ? LaptopIcon : ServerIcon
   const machine = useOwnMachine(thread.source)
-  const name = atDoor ? machine.label : remoteName(thread)
+  const name =
+    atDoor || isOther(thread.source) ? machine.label : remoteName(thread)
   const place = thread.place === "mac" ? "Mac" : "Remote"
   return (
     <span

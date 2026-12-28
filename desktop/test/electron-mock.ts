@@ -332,6 +332,7 @@ const fake = {
       },
     },
   },
+  powerMonitor: new Emitter(),
   screen: {
     getAllDisplays: () => [
       { workArea: { x: 0, y: 0, width: 1512, height: 945 } },
