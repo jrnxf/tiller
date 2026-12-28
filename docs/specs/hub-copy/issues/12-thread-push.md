@@ -10,11 +10,11 @@ Wave 5. Spec: [the hub copy and the mailbox](../spec.md), section 5.11, decision
 
    | What changed | Push text | Setting |
    |---|---|---|
-   | `needsYou` is true with an open approval | Title, then "Wants to <tool name>", or "Wants approval" when the name does not have the shape of a tool name | "Push to the phone" |
+   | `needsYou` is true with an open approval | Title, then "Wants to run <tool name>", or "Wants approval" when the name does not have the shape of a tool name | "Push to the phone" |
    | `needsYou` is true with an open question | Title, then "Asks a question" | "Push to the phone" |
    | The state became `failed` when no open card is newer than the last result: a failed turn, or a host stop (a failed restart check writes one `restart.failed` entry). A provider that is gone sends no push: the summary carries its `reason` | Title, then "Failed" | "Push to the phone" |
    | A turn ended with `result` and no card waits | Title, then "Done" | "Push when a thread ends": off by default (issue 23) |
-   | A waiting command was refused | Title, then "The Mac refused your message" | "Push to the phone" |
+   | A waiting command was refused | Title, then "Your message was refused" | "Push to the phone" |
 
    The approval push names the tool only, as the push of host runs does. The input of the tool stays out: it can hold a secret, and a push shows on the lock screen.
 

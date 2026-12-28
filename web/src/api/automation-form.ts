@@ -294,15 +294,20 @@ export function valuesOf(
   }
 }
 
-/** The base of a new one, with what its form took when it opened. */
+/**
+ * The base of a new one: what its form took when it opened, and the defaults
+ * of the machine that the settings are of.
+ */
 export function baseOfPicked(
   base: FormBase,
   picked: FormPicked,
   settings: AutomationSettings,
 ): FormBase {
   const { runner, model, place } = picked
+  const { result, quiet } = settings.defaults
   const mode = ownerModeOf(settings, model.provider)
-  return { ...base, runner, model, place, mode }
+  const cap = settings.limits.runsPerDay
+  return { ...base, runner, model, place, result, quiet, mode, cap }
 }
 
 /** The live automation as the base of an edit. */

@@ -28,6 +28,7 @@ import type {
   AutomationOutcome,
   AutomationRunBy,
 } from "../../shared/automations/run"
+import type { PushNotice } from "../../shared/notify/web-push"
 
 /** The command that starts a run: a new thread, or a message in one. */
 export type RunCommand = Extract<
@@ -461,6 +462,53 @@ export const devices = sqliteTable("devices", {
   madeAt: integer("made_at").notNull(),
   /** The last use, in ms, or null before one. At most one write a minute. */
   lastUsedAt: integer("last_used_at"),
+})
+
+/**
+ * The push subscription of a device (no server spec 5.6), at most one. The
+ * removal of the device deletes it.
+ */
+export const pushSubscriptions = sqliteTable("push_subscriptions", {
+  device: text("device").primaryKey(),
+  /** The URL that takes a push for the device. It is a secret. */
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  /** The origin of the page that subscribed. A tap opens a page on it. */
+  origin: text("origin").notNull(),
+  madeAt: integer("made_at").notNull(),
+  /** When the device last said that a push came, in ms, or null. */
+  reportedAt: integer("reported_at"),
+  /** Since when a thread that ends sends a push, in ms, or null for never. */
+  threadEndsSince: integer("thread_ends_since"),
+})
+
+/**
+ * The facts that a push told, by their key. A claim comes before the send, so
+ * a second check or a restart sends nothing.
+ */
+export const pushClaims = sqliteTable("push_claims", {
+  key: text("key").primaryKey(),
+  at: integer("at").notNull(),
+  /**
+   * How the push of a reminder to one device ended: true when the push service
+   * took it, false when it never will. Null for the fact of a thread, which is
+   * claimed before its sends.
+   */
+  sent: integer("sent", { mode: "boolean" }),
+})
+
+/** The pushes to one device that wait for their next try. */
+export const pushRetries = sqliteTable("push_retries", {
+  id: text("id").primaryKey(),
+  device: text("device").notNull(),
+  notice: text("notice", { mode: "json" }).$type<PushNotice>().notNull(),
+  /** The thread and the key of the fact that the push tells, or null. */
+  fact: text("fact", { mode: "json" }).$type<{ thread: string; key: string }>(),
+  /** How many tries failed. */
+  tries: integer("tries").notNull(),
+  /** The time of the first try, in ms. */
+  at: integer("at").notNull(),
 })
 
 const time = (name: string) => integer(name, { mode: "timestamp_ms" })

@@ -5,7 +5,8 @@ import { useNavigate } from "@tanstack/react-router"
 import * as React from "react"
 
 import { useAutomationActs } from "@/api/automation-acts"
-import { automationsQuery } from "@/api/automations"
+import { automationMachines } from "@/api/automation-machines"
+import { NO_ANSWER, readAutomations } from "@/api/automations"
 import { keys } from "@/api/keys"
 import { actOnEach, failedWords, pausable, pausedWords } from "@/api/pause-all"
 import { refresh } from "@/api/refresh"
@@ -18,6 +19,8 @@ const RUN_STARTS_MS = 2000
 /** Undo of a pause of many. It has more to read than the Undo of one. */
 const UNDO_MS = 20_000
 const FAILED_MS = 8000
+/** A machine that gives no list in this time does not hold the others. */
+const LIST_WAIT_MS = 5000
 
 export type PaletteActs = {
   run: (automation: Automation) => Promise<void>
@@ -98,12 +101,25 @@ export function usePaletteActs(): PaletteActs {
         if (pausing.current) return
         pausing.current = true
         try {
-          // The list of now: another device can have changed it.
-          const list = await client.fetchQuery({
-            ...automationsQuery(),
-            staleTime: 0,
-          })
-          const active = pausable(list ?? [])
+          // The lists of now: another device can have changed them. No query
+          // reads them, because the close of the palette can cancel its read.
+          const limit = AbortSignal.timeout(LIST_WAIT_MS)
+          const lists = await Promise.allSettled(
+            automationMachines.keys().map((key) => readAutomations(key, limit)),
+          )
+          const read = lists.flatMap((list) =>
+            list.status === "fulfilled" ? [list.value] : [],
+          )
+          if (read.length === 0) throw new Error(NO_ANSWER)
+          const active = pausable(read.flat())
+          // "Pause all" must not claim more than it did.
+          if (read.length < lists.length) {
+            toast.add({
+              title: "A machine did not answer",
+              description: "Its automations are not paused.",
+              timeout: FAILED_MS,
+            })
+          }
           if (active.length === 0) {
             toast.add({
               title: "No automation is active",
@@ -140,7 +156,7 @@ export function usePaletteActs(): PaletteActs {
         } catch {
           toast.add({
             title: "Nothing was paused",
-            description: "The hub did not answer. Try again.",
+            description: NO_ANSWER,
             timeout: FAILED_MS,
           })
         } finally {

@@ -38,6 +38,7 @@ import {
 } from "./receipt-parts"
 import { useThreadAutomations } from "./thread-automations"
 import { triggerIcon } from "./trigger-icon"
+import { macInSentence } from "@/api/automation-summary"
 import {
   ageWords,
   factsOf,
@@ -237,16 +238,15 @@ type CardProps = {
 /** Why the buttons do not work, with the time of the shown state. */
 function useProblemLine({
   asOf: at,
-  automations: { problem },
+  automations: { problem, machine },
 }: Pick<CardProps, "asOf" | "automations">): string | null {
   const day = useClockValue((now) => new Date(now).toDateString())
   if (problem === null) return null
-  if (problem === "no_hub") {
-    return "This Mac has no hub, so these buttons do not work."
-  }
-  if (at === null) {
-    return "The hub does not answer, so these buttons do not work."
-  }
+  const why =
+    problem === "not_connected"
+      ? `This app is not connected to ${macInSentence(machine.name)}`
+      : `${machine.name} does not answer`
+  if (at === null) return `${why}, so these buttons do not work.`
   const when = new Date(at).toLocaleString([], {
     ...(new Date(at).toDateString() !== day && {
       month: "short",
@@ -255,7 +255,7 @@ function useProblemLine({
     hour: "numeric",
     minute: "2-digit",
   })
-  return `The hub does not answer, so these buttons do not work. The card shows the state of ${when}.`
+  return `${why}, so these buttons do not work. The card shows the state of ${when}.`
 }
 
 /**
@@ -626,7 +626,7 @@ function Times({ card, waits }: { card: CardProps; waits: boolean }) {
           ) : automations.problem === null ? (
             <Text>Now</Text>
           ) : (
-            <Text>Not known while the hub does not answer</Text>
+            <Text>Not known while the machine does not answer</Text>
           )}
         </ReceiptRow>
       )}

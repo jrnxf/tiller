@@ -94,7 +94,7 @@ export function runOff(automation: Automation): string | null {
   if (run.startedAt !== null) return "A run works now."
   return automation.kind === "reminder"
     ? "A push is on its way."
-    : "A run is on its way to its Mac."
+    : "A run is on its way to its machine."
 }
 
 /** The place of a row in the list: the smaller one is higher. */

@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test"
 
-import { textStep } from "../tests/support/mac-script"
-import { startDoorRunner, type DoorRunner } from "./support/door"
+import { startDoorRunner, textStep, type DoorRunner } from "./support/door"
 
 let runner: DoorRunner
 
@@ -17,8 +16,6 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await runner?.stop()
 })
-
-test.use({ ignoreHTTPSErrors: true })
 
 // Value 95: the core promise of the app with no server. The production build,
 // the door, the pairing, the cookie and the runner core are all real. No lower

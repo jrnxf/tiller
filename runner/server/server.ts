@@ -4,6 +4,7 @@
 // 0600 in a folder of mode 0700, so only the processes of the owner reach
 // it. It serves the paths of protocol 5.11 that a runner serves today.
 import {
+  AUTOMATIONS_VERSION_HEADER,
   automationDraftRequestSchema,
   COMMANDS_HEADER,
   COMMANDS_ON_CHANGE,
@@ -53,6 +54,8 @@ import {
 import { SOCKET_FILE } from "../launchd/paths"
 import { readLimits } from "../limits/read"
 import { providers } from "../providers"
+import { pushPath } from "../push/paths"
+import { startPush, type PushOptions } from "../push/push"
 import {
   CommandBlocked,
   CommandChanged,
@@ -98,6 +101,8 @@ export type ServerOptions = {
    * the core of this server. A test gives its own.
    */
   terminals?: Terminals
+  /** The send, the clock and the waits of the push, for a test. */
+  push?: Partial<Pick<PushOptions, "send" | "now" | "lookMs" | "retryMs">>
   /** The folder of the web build, for a test of the door. */
   web?: string
 }
@@ -267,13 +272,16 @@ function listMessage(frame: ListFrame): string {
         frame.cursor,
       )
     case "live":
-      return sse("live", { type: "live" })
+      return sse("live", { type: "live", automations: frame.automations })
     case "reset":
       return sse("reset", { type: "reset" })
     case "info":
       return sse("info", { type: "info" })
     case "automations":
-      return sse("automations", { type: "automations" })
+      return sse("automations", {
+        type: "automations",
+        automations: frame.automations,
+      })
   }
 }
 
@@ -942,8 +950,13 @@ export function startServer(options: ServerOptions): RunnerServer {
       // The app that goes away ends the read.
       return Response.json(await core.drafts.read(body.data, request.signal))
     }
+    // The version comes before the read, so the answer is never older than it.
+    const automationsVersion = core.automationsVersion()
     const automation = await automationPaths(core.clock.api, request, url)
-    if (automation !== null) return automation
+    if (automation !== null) {
+      automation.headers.set(AUTOMATIONS_VERSION_HEADER, automationsVersion)
+      return automation
+    }
     if (url.pathname === "/v1/limits" && method === "GET") {
       return Response.json({ limits: await readLimits() })
     }
@@ -1017,6 +1030,7 @@ export function startServer(options: ServerOptions): RunnerServer {
     const access = await accessPaths(
       core.access,
       door.state().origin,
+      push.lastReports,
       request,
       url,
     )
@@ -1088,7 +1102,16 @@ export function startServer(options: ServerOptions): RunnerServer {
     folder,
     access: core.access,
     handle,
+    push: (asked) => pushPath(push, asked),
     web: options.web,
+  })
+  // Before the core has its threads and the clock its first news, so none of
+  // them is missed.
+  const push = startPush({
+    folder,
+    core,
+    isOn: () => door.state().on,
+    ...options.push,
   })
 
   return {
@@ -1096,6 +1119,7 @@ export function startServer(options: ServerOptions): RunnerServer {
     // Each shell ends first, so no shell outlives the runner (spec 5.17).
     stop: async () => {
       await door.stop()
+      await push.stop()
       await terminals.stopAll()
       await server.stop(true)
     },

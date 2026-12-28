@@ -47,7 +47,7 @@ export function pollWords(
   name: string | null,
 ): string {
   const catchUp = kind === "run" ? "run" : "push"
-  return `${name ?? "The Mac that you choose"} checks GitHub every 60s. While ${name === null ? "it" : macInSentence(name)} sleeps, nothing starts. One catch-up ${catchUp} follows when it wakes.`
+  return `${name ?? "The machine that you choose"} checks GitHub every 60s. While ${name === null ? "it" : macInSentence(name)} sleeps, nothing starts. One catch-up ${catchUp} follows when it wakes.`
 }
 
 export function resultPart(
@@ -104,7 +104,7 @@ export function summaryOf(
             {
               text:
                 runner === null
-                  ? "A Mac that you choose"
+                  ? "A machine that you choose"
                   : names.runner(runner),
               field: "runner" as const,
             },
@@ -128,7 +128,8 @@ export function summaryOf(
     },
     { text: ". It runs on " },
     {
-      text: runner === null ? "a Mac that you choose" : names.runner(runner),
+      text:
+        runner === null ? "a machine that you choose" : names.runner(runner),
       field: "runner",
     },
     { text: " with " },

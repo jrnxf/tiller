@@ -5,7 +5,11 @@
     "types": ["bun"]
   },
   "files": [],
-  "include": ["./**/*", "../playwright.config.ts"],
+  "include": [
+    "./**/*",
+    "../playwright.config.ts",
+    "../playwright.hub.config.ts"
+  ],
   // The pages of the page notes, diff notes and owner commit tests are web code: the web typecheck reads them.
   "exclude": [
     "./support/page-notes-harness.tsx",

@@ -1,0 +1,76 @@
+// The `/v1/push` paths of the door (no server spec 5.6). The door gives the
+// device that its credential proved, so a device reaches only its own row.
+import {
+  pushPatchSchema,
+  pushReportSchema,
+  pushSubscribeSchema,
+} from "@jrnxf/tiller/chat/protocol"
+
+import { isPushEndpoint } from "./address"
+
+import type { Push } from "./push"
+
+function problem(status: number, code: string, message: string): Response {
+  return Response.json({ code, message }, { status })
+}
+
+const off = () =>
+  problem(409, "push_off", "This device has no push subscription.")
+
+/** One request of a device that the door checked. */
+export type PushRequest = {
+  method: string
+  pathname: string
+  device: string
+  /** The public origin of the door, where the page of the device lives. */
+  origin: string
+  /** The JSON of the body, or null for none. */
+  body: unknown
+}
+
+export function pushPath(push: Push, request: PushRequest): Response {
+  const { body, device, method, origin, pathname } = request
+  if (pathname === "/v1/push/report") {
+    const report = pushReportSchema.safeParse(body)
+    if (!report.success) {
+      return problem(400, "body_invalid", "The body must be { id }.")
+    }
+    return push.report(device, report.data.id)
+      ? new Response(null, { status: 204 })
+      : off()
+  }
+  switch (method) {
+    case "PUT": {
+      const asked = pushSubscribeSchema.safeParse(body)
+      if (!asked.success) {
+        return problem(
+          400,
+          "body_invalid",
+          "The body must be the subscription of a browser: { endpoint, keys: { p256dh, auth } }.",
+        )
+      }
+      if (!isPushEndpoint(asked.data.endpoint)) {
+        return problem(
+          400,
+          "endpoint_refused",
+          "The endpoint must be a public https host.",
+        )
+      }
+      if (!push.subscribe(device, origin, asked.data)) {
+        return problem(401, "signin_required", "This device was removed.")
+      }
+      break
+    }
+    case "PATCH": {
+      const patch = pushPatchSchema.safeParse(body)
+      if (!patch.success) {
+        return problem(400, "body_invalid", "The body must be { threadEnds }.")
+      }
+      if (!push.setThreadEnds(device, patch.data.threadEnds)) return off()
+      break
+    }
+    case "DELETE":
+      push.unsubscribe(device)
+  }
+  return Response.json(push.state(device))
+}

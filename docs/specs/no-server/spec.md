@@ -208,12 +208,16 @@ A device credential can already send a message to an agent, and the agent runs c
 - The runner and the page it serves are one version, so no version check runs between them at the door.
 - The door adds one tag to the page, `tiller-source`, so the page knows its source before its first request. The page and its files need no credential, and hold no data of the machine.
 - `GET /v1/new-thread` gives the folders and the providers for a new thread. The door does not serve `/v1/providers`, because it names the arguments of an ACP agent, and those can hold a key.
-- The page shows the name of the machine where the Mac app says "This Mac". It hides each control that has no path at the door, and the automation screens until issue 13.
+- The page shows the name of the machine where the Mac app says "This Mac". It hides each control that has no path at the door.
 
 ### 5.5 The saved copy and the outbox on the phone
 
 - The page keeps a copy of each thread that the owner opened, and of the thread list, in IndexedDB. It follows a log by the pure copy rules of `chat/protocol/copy.ts`, which the hub uses today.
 - The service worker caches the page files, so the installed app opens with no connection.
+  - The build writes the list of its files, with a hash of each one, into `sw.js` (`web/page-files.ts`). The `install` step saves the whole build or nothing. A first install with no room still starts the worker, because a push needs it.
+  - A saved file that the browser lost or cannot read comes from the machine. The worker then saves the build again, one time in its life.
+  - The page comes from the machine first. After 2 s with no answer, or at an answer of 500 or more, the saved page opens. So a new version shows at the first reload.
+  - Each script has the hash of its content in its name, so a page never runs a script of another build. The files of two older builds stay, for a tab that is still open on one.
 - A thread from the copy shows when it was last in step.
 - A message sent with no connection waits in an outbox on the device. The page shows it as waiting, and the owner can take it back. Each command keeps its receipt key, so a repeat sends it once.
 - The outbox sends when the page is open and the machine answers. This replaces the mailbox of the hub.
@@ -245,7 +249,7 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 - A rule keeps its IANA time zone. The zone of the machine plays no part.
 - A reminder sends a push and adds a line with no model, as today. It fires only while its machine is awake.
 - Each automation lives on the machine that runs it. The Automations page joins the machines. A change needs that machine, or waits in the outbox.
-- A machine added over SSH that holds an active automation gets the runner service (runner issue 32), so the clock survives a reboot. This is the case that decision 0020 names as its own reversal.
+- A machine added over SSH that holds an active automation gets a runner service (runner spec 5.20), so the clock survives a reboot. A Mac, or a Linux host where linger cannot be turned on, keeps the plain process, and the app says that its automations stop at a reboot. This is the case that decision 0020 names as its own reversal.
 
 ### 5.9 GitHub triggers
 

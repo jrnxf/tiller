@@ -203,6 +203,17 @@ export type RemoteMachine = {
    * session scope of the ssh login, or not on Linux.
    */
   logoutScope: "kept" | "no-linger" | null
+  /**
+   * What a reboot of the host does to its automations, at the last connect.
+   * `starts`: the runner is a service there, so they go on. `stops`: they
+   * wait for the next connect. Null: the host has no active automation.
+   */
+  atReboot: "starts" | "stops" | null
+  /**
+   * The names of the variables of the runner that a service there would not
+   * have. With one, the runner makes no service, and `atReboot` is `stops`.
+   */
+  lostEnv: string[]
   fault: RemoteFault | null
   /** When the app last connected, in ms since the epoch. */
   checkedAt: number

@@ -1,6 +1,7 @@
 // The receipts of automations (automations spec 5.12): a thread that made an
 // automation, one whose automation starts on a GitHub event, and a thread that
-// made a reminder and then changed it. The fake source has no automations, so a card reads the hub of the page.
+// made a reminder and then changed it. The fake source keeps no automation, so a
+// card says that its automation is deleted.
 import { describeTrigger } from "@shared/automations/trigger"
 
 import {

@@ -9,7 +9,7 @@ const MINUTE = 60_000
 
 /** The name of a Mac inside a sentence. The page has it for a start too. */
 const inside = (runner: string) =>
-  runner.replace(/^Another Mac$/, "another Mac")
+  runner.replace(/^Another machine$/, "another machine")
 
 /** "40s", then the largest unit: "4m", "3h". */
 const readAge = (ms: number): string =>
@@ -23,7 +23,7 @@ const READS_ON: ReadonlySet<string> = new Set([
 
 /**
  * What is wrong with the GitHub events, or null for nothing. A code span is
- * in backticks. `now` is the time of the hub.
+ * in backticks.
  */
 export function troubleWords(
   fields: ShownFields,

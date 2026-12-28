@@ -59,8 +59,14 @@ async function tap(windows: FakeWindow[], calls: Calls) {
 
 type Shown = { title: string; body: string; data: { url: string } }
 
-/** Runs the push handler on a JSON payload and gives the shown notification. */
-async function receive(payload: unknown): Promise<Shown[]> {
+/**
+ * Runs the push handler on an event and gives the shown notifications. The
+ * body of each request goes to `reports`.
+ */
+async function receive(
+  event: Record<string, unknown>,
+  reports: string[] = [],
+): Promise<Shown[]> {
   const listeners = new Map<string, (event: unknown) => void>()
   const shown: Shown[] = []
   const self = {
@@ -76,10 +82,13 @@ async function receive(payload: unknown): Promise<Shown[]> {
       },
     },
   }
-  new Function("self", "URL", source)(self, URL)
+  const fetch = async (path: string, init: { body: string }) => {
+    reports.push(`${path} ${init.body}`)
+  }
+  new Function("self", "URL", "fetch", source)(self, URL, fetch)
   let done: Promise<unknown> = Promise.resolve()
   listeners.get("push")?.({
-    data: { json: () => payload },
+    ...event,
     waitUntil: (promise: Promise<unknown>) => (done = promise),
   })
   await done
@@ -93,11 +102,15 @@ async function receive(payload: unknown): Promise<Shown[]> {
 test("a declarative push message in the push handler shows its text and keeps its page", async () => {
   expect(
     await receive({
-      web_push: 8030,
-      notification: {
-        title: "Ticket #3 needs you",
-        body: "acme/shop, attempt 1.",
-        navigate: "https://app.example.com/runs/1",
+      data: {
+        json: () => ({
+          web_push: 8030,
+          notification: {
+            title: "Ticket #3 needs you",
+            body: "acme/shop, attempt 1.",
+            navigate: "https://app.example.com/runs/1",
+          },
+        }),
       },
     }),
   ).toEqual([
@@ -107,6 +120,17 @@ test("a declarative push message in the push handler shows its text and keeps it
       data: { url: "https://app.example.com/runs/1" },
     },
   ])
+})
+
+// "My iPhone shows each alert two times", or "it gets alerts, and Settings says
+// that none came". Safari reads the message by itself, and its event has the
+// notification and no data. No test here runs Safari.
+test("a push that Safari read shows no second alert and is reported", async () => {
+  const reports: string[] = []
+  expect(
+    await receive({ data: null, notification: { data: { id: "a" } } }, reports),
+  ).toEqual([])
+  expect(reports).toEqual(['/v1/push/report {"id":"a"}'])
 })
 
 describe("a tap on a notification", () => {

@@ -85,6 +85,7 @@ import type {
   DriverModes,
 } from "../queue/types"
 import type { EventRows } from "../store/events"
+import type { PushRows } from "../store/push"
 import type {
   AutomationAccess,
   Caller,
@@ -252,6 +253,8 @@ export type Runner = {
    * cursor, only the threads that match the filter (protocol 5.21).
    */
   followThreads(cursor: string | null, filter?: ArchivedFilter): ListFollow
+  /** The version of the automations, as `live` of the list gives it. */
+  automationsVersion(): string
   /** The whole log of a thread, archived ones too, or null. */
   log(thread: string): Entry[] | null
   /** A queued message of the thread starts a turn later (ThreadHost). */
@@ -283,6 +286,13 @@ export type Runner = {
    * 5.2). It throws after `stop`, as `events` does.
    */
   readonly access: Access
+  /**
+   * The push subscriptions of the devices and the facts that a push told (no
+   * server spec 5.6). It throws after `stop`, as `events` does.
+   */
+  readonly push: PushRows
+  /** True while a window or a phone has the stream of the thread open. */
+  watched(thread: string): boolean
   /**
    * The automations of this runner: their due times, their runs and their
    * settings (no server spec 5.8). After `stop` it takes no more work.
@@ -1397,6 +1407,8 @@ export function startRunner(options: RunnerOptions): Runner {
   return {
     id,
     ready,
+    push: store.push,
+    watched: (thread) => shown.has(thread),
     recovered,
     children,
     pulls,
@@ -1423,6 +1435,7 @@ export function startRunner(options: RunnerOptions): Runner {
     threads: (filter) => list.summaries(filter),
     thread: (thread) => list.summary(thread),
     followThreads: (cursor, filter) => list.follow(cursor, filter),
+    automationsVersion: () => list.automationsVersion(),
     state: (thread) => {
       const host = hosts.get(thread)
       if (host === undefined) return null

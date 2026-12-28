@@ -87,7 +87,7 @@ export function CardTitle({ children }: { children: React.ReactNode }) {
 
 // --- The sentence -------------------------------------------------------------
 
-/** What it does, in one sentence. The words of the rule come from the hub. */
+/** What it does, in one sentence. The words of the rule come from its machine. */
 export function Sentence({ facts }: { facts: DetailFacts }) {
   const { automation, runner, threadTitle } = facts
   const { kind, place, permissionMode: mode, result, thread } = automation

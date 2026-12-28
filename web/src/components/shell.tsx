@@ -8,6 +8,8 @@ import {
 import * as React from "react"
 
 import { type MenuCommand } from "../../../desktop/contract"
+import { useAutomationChanges } from "@/api/automations"
+import { useDevicePush } from "@/api/device-push"
 import { useLiveChanges } from "@/api/live-changes"
 import { hasProtocolSource } from "@/api/protocol-source"
 import {
@@ -256,7 +258,6 @@ function layerOpen(): boolean {
 function menuCommandOf(event: KeyboardEvent): MenuCommand | null {
   for (const row of keyTable as readonly KeyRow[]) {
     if (row.shellOnly === true && !shell) continue
-    if (row.hubOnly === true && atDoor) continue
     if (row.menu !== undefined && matchesChord(event, row.chord)) {
       return row.menu
     }
@@ -285,9 +286,12 @@ function threadAfter(open: string | undefined, step: 1 | -1): string | null {
 
 function ShellBody() {
   // This browser posts its push subscription again on each page load, so
-  // the row of the service stays the one of this browser.
+  // the row of the service stays the one of this browser. A page from the
+  // door of a runner does so with that runner.
   usePushState()
+  useDevicePush()
   useLiveChanges()
+  useAutomationChanges()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const openId = openThreadId(pathname)
   const sidebar = useSidebarHidden()

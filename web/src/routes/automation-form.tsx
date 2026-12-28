@@ -3,27 +3,27 @@
 // the form needs, and says why when it cannot.
 import { CLAUDE_PROVIDER, titleOf } from "@jrnxf/tiller/chat/client"
 import { ownerModeOf } from "@shared/automations/modes"
-import { useQuery } from "@tanstack/react-query"
+import { useQueries, useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import * as React from "react"
 
-import {
-  newAutomationDefaults,
-  RUNNERS_POLL_MS,
-} from "@/api/automation-defaults"
+import { newAutomationDefaults, runnerFacts } from "@/api/automation-defaults"
 import { baseOfLive, type FormBase } from "@/api/automation-form"
-import { formRound } from "@/api/automation-form-drafts"
+import { formRound, keptForm } from "@/api/automation-form-drafts"
+import {
+  automationMachines,
+  useAutomationMachines,
+  type AutomationMachine,
+} from "@/api/automation-machines"
 import {
   placeOptions,
   providerOptions,
   runnerOptions,
 } from "@/api/automation-options"
 import {
-  automationHubQuery,
   automationQuery,
-  automationRunnersQuery,
   automationSettingsQuery,
-  NEEDS_HUB,
+  NO_MACHINE,
 } from "@/api/automations"
 import { ApiRequestError } from "@/api/client"
 import { appSettings } from "@/api/new-thread-ports"
@@ -34,7 +34,6 @@ import {
   protocolRepositoriesQuery,
 } from "@/api/protocol-source"
 import { ownZone } from "@/api/receipt-view"
-import { remoteMachinesQuery } from "@/api/remote-machines"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import {
   AutomationForm,
@@ -43,10 +42,21 @@ import {
 import { FormSkeleton } from "@/components/automations/form/form-skeleton"
 import { PageHeader } from "@/components/page"
 import { Button } from "@/components/ui/button"
+import { useLate } from "@/hooks/use-late"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { shell } from "@/lib/shell"
+
+import type { AutomationSettings } from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationFormStart } from "@/api/automation-form-start"
+
+/**
+ * The runner of the page can take long to name its providers, and another
+ * machine to give its threads.
+ */
+const OWN_WAIT_MS = 3000
+
+/** What a new automation takes, as it was when the form opened. */
+type Picked = ReturnType<typeof newAutomationDefaults>["defaults"]
 
 const isGone = (error: unknown) =>
   error instanceof ApiRequestError && error.status === 404
@@ -76,22 +86,14 @@ export function AutomationFormScreen({
   /** What the screen before it hands over. Null: a link, or a blank form. */
   start: AutomationFormStart | null
 }) {
-  const hub = useQuery(automationHubQuery)
-  const on = hub.data === true
-  const settings = useQuery({
-    ...automationSettingsQuery,
-    enabled: on,
-    retry: 1,
+  const machines = useAutomationMachines()
+  const settings = useQueries({
+    queries: machines.map(({ key }) => ({
+      ...automationSettingsQuery(key),
+      retry: 1,
+    })),
   })
-  const runners = useQuery({
-    ...automationRunnersQuery,
-    enabled: on,
-    refetchInterval: RUNNERS_POLL_MS,
-  })
-  const live = useQuery({
-    ...automationQuery(id ?? ""),
-    enabled: on && id !== null,
-  })
+  const live = useQuery({ ...automationQuery(id ?? ""), enabled: id !== null })
   const here = hasProtocolSource()
   const info = useQuery({ ...protocolInfoQuery, enabled: here, retry: 1 })
   const providers = useQuery({
@@ -104,25 +106,23 @@ export function AutomationFormScreen({
     enabled: here,
     retry: 1,
   })
-  const machines = useQuery({
-    ...remoteMachinesQuery,
-    enabled: shell !== undefined,
-    retry: false,
-  })
   const threads = useThreadListSnapshot()
   const missing = useFailure(live)
-  const failures = [
-    useFailure(hub),
-    useFailure(settings),
-    useFailure(runners),
-    missing,
-  ]
+  const late = useLate(OWN_WAIT_MS)
+  const [frozen, setFrozen] = React.useState<{ picked: Picked } | null>(null)
+  // An edit needs the settings of its machine. A new one needs those of any.
+  const home = id === null ? null : automationMachines.homeOf(id)
+  const needed = settings.filter(
+    (_, at) => home === null || machines[at]?.key === home,
+  )
+  const limits = needed.some(({ data }) => data !== undefined)
+  // `isError` falls back while the next try runs, and this one stays.
+  const noLimits =
+    !limits && needed.every(({ errorUpdatedAt }) => errorUpdatedAt > 0)
 
-  if (hub.data === false || live.data === null)
-    return <Message id={id}>{NEEDS_HUB}</Message>
-  const failure = failures.find((error) => error !== null)
-  if (failure !== undefined) {
-    const gone = failure === missing && isGone(missing)
+  if (machines.length === 0) return <Message id={id}>{NO_MACHINE}</Message>
+  if (missing !== null || noLimits) {
+    const gone = isGone(missing)
     return (
       <Message
         id={id}
@@ -131,31 +131,61 @@ export function AutomationFormScreen({
           gone
             ? undefined
             : () =>
-                Promise.all(
-                  [hub, settings, runners, live]
-                    .filter((_, at) => failures[at] !== null)
-                    .map((read) => read.refetch()),
-                )
+                Promise.all([
+                  ...(missing === null ? [] : [live.refetch()]),
+                  ...(noLimits ? needed.map((read) => read.refetch()) : []),
+                ])
         }
       >
         {gone
           ? "No automation has this id, or it was deleted more than 30 days ago."
-          : "The hub did not answer."}
+          : "The machine did not answer."}
       </Message>
     )
   }
+  const answered = settings.map(
+    ({ data, errorUpdatedAt }) => data !== undefined || errorUpdatedAt > 0,
+  )
+  const ownRunner =
+    info.data?.id ?? (here ? machines.find(({ own }) => own)?.runner : null)
+  const defaultsNow = (): Picked =>
+    newAutomationDefaults({
+      own: ownRunner ?? null,
+      ownName: machines.find(({ own }) => own)?.name ?? "",
+      // A machine whose settings did not come can not take a new one.
+      runners: runnerFacts(
+        machines.filter(
+          (_, at) => !answered[at] || settings[at]?.data !== undefined,
+        ),
+      ),
+      providers: providers.data ?? null,
+      threads: threads.all.map(({ summary }) => summary),
+      settings: appSettings.read(),
+    }).defaults
   // The runner of this Mac can be down: the form shows with what is known.
-  const waits = [
-    ...(here ? [info, providers, rows] : []),
-    ...(shell === undefined ? [] : [machines]),
-  ].some(({ isPending }) => isPending)
-  if (
-    waits ||
-    !threads.loaded ||
-    settings.data === undefined ||
-    runners.data === undefined ||
-    (id !== null && live.data === undefined)
-  ) {
+  const ownWaits =
+    here && !late && [info, providers, rows].some(({ isPending }) => isPending)
+  let shown = frozen
+  if (shown === null && !ownWaits && limits && (threads.loaded || late)) {
+    const picked = defaultsNow()
+    // The work that comes back, or the screen before, can name a machine.
+    const kept = id === null ? keptForm(id) : null
+    const runner =
+      start?.defaults?.runner ??
+      kept?.hand.runner ??
+      kept?.picked?.runner ??
+      picked?.runner
+    const at = machines.findIndex(
+      (one) => one.runner !== null && one.runner === runner,
+    )
+    // Only the machine of the form must answer. The others are off until then.
+    if (id !== null || at === -1 || answered[at]) {
+      // A machine that goes to sleep must not change it under the owner.
+      shown = { picked }
+      setFrozen(shown)
+    }
+  }
+  if (shown === null || !limits || (id !== null && live.data === undefined)) {
     return <FormSkeleton edit={id !== null} />
   }
   return (
@@ -163,10 +193,10 @@ export function AutomationFormScreen({
       id={id}
       start={start}
       live={live.data ?? null}
-      settings={settings.data}
-      runners={runners.data}
-      machines={machines.data ?? []}
-      ownRunner={info.data?.id ?? null}
+      machines={machines}
+      settings={settings.map(({ data }) => data)}
+      ownRunner={ownRunner ?? null}
+      picked={shown.picked}
       providers={providers.data ?? null}
       repositories={rows.data ?? null}
     />
@@ -177,24 +207,40 @@ function Loaded({
   id,
   start,
   live,
-  settings,
-  runners,
   machines,
+  settings,
   ownRunner,
+  picked,
   providers,
   repositories,
 }: {
   id: string | null
   start: AutomationFormStart | null
   live: FormData["live"]
-  settings: FormData["settings"]
-  runners: Parameters<typeof runnerOptions>[0]["runners"]
-  machines: Parameters<typeof runnerOptions>[0]["machines"]
+  machines: readonly AutomationMachine[]
+  /** The settings of each machine, in the same order. One is there. */
+  settings: readonly (AutomationSettings | undefined)[]
   ownRunner: string | null
+  picked: Picked
   providers: Parameters<typeof providerOptions>[1]
   repositories: Parameters<typeof placeOptions>[1]
 }) {
   const { all } = useThreadListSnapshot()
+  // An automation never moves, so an edit knows only its own machine.
+  const home = id === null ? null : automationMachines.homeOf(id)
+  const homeRunner = machines.find(({ key }) => key === home)?.runner ?? null
+  const runners = React.useMemo(() => runnerFacts(machines) ?? [], [machines])
+  const offered =
+    id === null ? runners : runners.filter((one) => one.id === homeRunner)
+  const [any] = settings.filter((one) => one !== undefined)
+  const settingsOf = (runner: string | null): AutomationSettings => {
+    const at = machines.findIndex(
+      (one) => one.runner !== null && one.runner === runner,
+    )
+    const found = settings[at] ?? any
+    if (found === undefined) throw new Error("No machine gave its settings.")
+    return found
+  }
   const [device] = React.useState(ownZone)
   // Another sentence for the same page, or a form that came back after a
   // cancel, starts the form again. The settings dialog hands over nothing.
@@ -205,30 +251,17 @@ function Loaded({
   const threadsOf = (runner: string | null) =>
     all.flatMap(({ summary }) => (summary.runner === runner ? [summary] : []))
   const nameOf = (runner: string) =>
-    runner === ownRunner
-      ? "This Mac"
-      : (runners.find((one) => one.id === runner)?.name ??
-        all.find(({ summary }) => summary.runner === runner)?.summary.owner
-          ?.name ??
-        "Another Mac")
+    machines.find((one) => one.runner === runner)?.name ??
+    all.find(({ summary }) => summary.runner === runner)?.summary.owner?.name ??
+    "Another machine"
 
-  // What a new automation takes, as it was when the form opened: a Mac that
-  // goes to sleep must not change it under the owner.
-  const [picked] = React.useState(
-    () =>
-      newAutomationDefaults({
-        own: ownRunner,
-        runners,
-        providers,
-        threads: all.map(({ summary }) => summary),
-        settings: appSettings.read(),
-      }).defaults,
-  )
   const model = {
     provider: picked?.provider ?? CLAUDE_PROVIDER.id,
     model: picked?.model ?? "",
     effort: picked?.effort ?? null,
   }
+  const runner = homeRunner ?? picked?.runner ?? null
+  const taken = settingsOf(runner)
   const defaults: FormBase = {
     kind: "run",
     name: "",
@@ -236,12 +269,12 @@ function Loaded({
     trigger: null,
     timeZone: device,
     place: picked?.place ?? null,
-    runner: picked?.runner ?? null,
+    runner,
     model,
-    result: settings.defaults.result,
-    quiet: settings.defaults.quiet,
-    mode: ownerModeOf(settings, model.provider),
-    cap: settings.limits.runsPerDay,
+    result: taken.defaults.result,
+    quiet: taken.defaults.quiet,
+    mode: ownerModeOf(taken, model.provider),
+    cap: taken.limits.runsPerDay,
     line: false,
   }
   const base = live === null ? defaults : baseOfLive(live, defaults)
@@ -259,16 +292,19 @@ function Loaded({
       data={{
         base,
         live,
-        settings,
+        settingsOf,
         device,
-        ownRunner,
-        reader: picked?.runner ?? null,
+        reader: runner,
         runners: runnerOptions({
-          runners,
-          machines,
+          runners: offered,
           own: ownRunner,
           current: base.runner,
           nameOf,
+          // Its limits and its defaults come with its settings.
+          isSilent: (runner) => {
+            const at = machines.findIndex((one) => one.runner === runner)
+            return settings[at] === undefined
+          },
         }),
         names: {
           runner: nameOf,

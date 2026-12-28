@@ -4,14 +4,16 @@
 // the real driver.
 //
 // Each turn plays the steps that the script gives for it, one step for each
-// task of the event loop, so a test can act between two steps. A `hold` step
-// stands still until `release()` or a stop. A stop during an `approval` step
-// stops the wait, as the Claude driver denies the call on a stop. A stopped
-// turn takes a few tasks to end, as a real agent does, and the stop resolves
-// only after the turn ended, as in the Claude driver. The fake takes the
-// files of a draft and ignores their bytes (runner issue 09). With
-// `attachments: false`, it takes none, and a draft with files rejects, as
-// in the Claude driver.
+// task of the event loop, so a test can act between two steps. A `hold`
+// step stands still until `release()`, its file or a stop. A stop during an
+// `approval` step stops the wait, as the Claude driver denies the call on a
+// stop. A stopped turn takes a few tasks to end, as a real agent does, and
+// the stop resolves only after the turn ended, as in the Claude driver. The
+// fake takes the files of a draft and ignores their bytes (runner issue
+// 09). With `attachments: false`, it takes none, and a draft with files
+// rejects, as in the Claude driver.
+
+import { existsSync } from "node:fs"
 
 import { claudeModelOptions, claudeModes } from "./claude/choices"
 
@@ -47,8 +49,11 @@ export type FakeStep =
   | { kind: "process"; pid: number }
   /** Asks the sink, and waits for the answer, the close or a stop. */
   | { kind: "approval"; request: ApprovalAsk }
-  /** Stands still until `release()` or a stop. */
-  | { kind: "hold" }
+  /**
+   * Stands still until `release()` or a stop. With `until`, it also goes on
+   * when that file exists, for a test outside the process of the runner.
+   */
+  | { kind: "hold"; until?: string }
 
 /** What one turn plays, and the result that ends it when nothing stops it. */
 export type FakeTurn = { steps: FakeStep[]; result: ResultEvent }
@@ -200,15 +205,24 @@ export function makeFakeDriver(options: {
           ])
           turn.cancelAsk = null
           break
-        case "hold":
+        case "hold": {
+          const { until } = step
+          const look =
+            until === undefined
+              ? undefined
+              : setInterval(() => {
+                  if (existsSync(until)) turn.wake?.()
+                }, 20)
           await new Promise<void>((resolve) => {
             turn.wake = resolve
             holding = turn
             for (const waiter of heldWaiters) waiter()
             heldWaiters = []
           })
+          clearInterval(look)
           holding = null
           break
+        }
       }
     }
     await nextTask()
