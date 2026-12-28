@@ -219,7 +219,8 @@ A device credential can already send a message to an agent, and the agent runs c
   - The page comes from the machine first. After 2 s with no answer, or at an answer of 500 or more, the saved page opens. So a new version shows at the first reload.
   - Each script has the hash of its content in its name, so a page never runs a script of another build. The files of two older builds stay, for a tab that is still open on one.
 - A thread from the copy shows when it was last in step.
-  - After a sleep of the phone, only a new frame moves this time, because the page sees a lost connection only after it wakes.
+  - This time is the last byte of the stream, keepalives too, because the page can see a lost connection long after the machine went away.
+  - A stream of the door with no byte for 45 s is lost: the page shows the line and opens the stream again from its cursor.
   - The copy holds at most 50 MiB. The thread that the owner used the longest time ago goes first.
   - A 401 clears the copy in each open tab. A machine that does not answer keeps it.
 - A message sent with no connection waits in an outbox on the device. The page shows it as waiting, and the owner can take it back. Each command keeps its receipt key, so a repeat sends it once.

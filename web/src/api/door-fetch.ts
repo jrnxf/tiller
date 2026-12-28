@@ -36,11 +36,13 @@ export const doorFetch: Fetch = async (input, init) => {
   let heardAt = Date.now()
   /** The page waits for a byte. A page that does not read hears nothing. */
   let waits = true
-  look = setInterval(() => {
+  /** Ends the stream when it was silent for too long. */
+  const check = () => {
     if (!waits || Date.now() - heardAt < DOOR_SILENT_MS) return
     end()
     request.abort(new TypeError("The machine is silent."))
-  }, LOOK_MS)
+  }
+  look = setInterval(check, LOOK_MS)
   if (outer?.aborted === true) stop()
   outer?.addEventListener("abort", stop, { once: true })
 
@@ -63,6 +65,10 @@ export const doorFetch: Fetch = async (input, init) => {
         waits = true
         heardAt = Date.now()
         const part = await reader.read()
+        // A page that slept can first read what came before the sleep. That
+        // part says nothing about now, so a new stream must tell.
+        check()
+        request.signal.throwIfAborted()
         waits = false
         if (!part.done) return controller.enqueue(part.value)
         end()

@@ -7,7 +7,8 @@ Status: built in PR 1171. Changed from the plan:
 - The bound is 50 MiB of entries. No data exists for this number. The thread used last always stays.
 - A thread that is archived or deleted leaves the copy, because the list of the machine cannot tell the two apart.
 - The phone home shows the saved list while the machine is away. With no copy, it says that the machine does not answer.
-- A new version of the stores drops the copy. The commands that wait (issue 09) exist only on the device, so they must not go in that step.
+- A new version of the stores drops the copy. The commands that wait (issue 09) exist only on the device, so they must not go in that step. An older page never deletes the database of a newer one: it works with no copy.
+- A stream of the door with no byte for 45 s (three keepalives) is lost. The page then says that the machine does not answer, also when no one closed the connection.
 
 Wave 2. Spec: [tiller with no server](../spec.md), section 5.5.
 
