@@ -192,7 +192,7 @@ function CheckRow({
       description={
         line === undefined ? (
           <span aria-hidden className="flex h-4.5 items-center">
-            <Skeleton className="h-3 w-56" />
+            <Skeleton render={<span />} className="h-3 w-56" />
           </span>
         ) : (
           <span
@@ -207,11 +207,15 @@ function CheckRow({
       <Button
         variant="outline"
         size="sm"
+        className="relative"
         disabled={!on || isFetching}
         onClick={() => void refetch()}
       >
-        {on && isFetching && <Spinner />}
-        Check again
+        {/* Over the words, so the button keeps its width. */}
+        {on && isFetching && <Spinner className="absolute" />}
+        <span className={on && isFetching ? "opacity-0" : undefined}>
+          Check again
+        </span>
       </Button>
     </SettingRow>
   )
@@ -483,6 +487,47 @@ export function PhoneSettings() {
   )
 }
 
+type AddressChange = { origin: string; turnOn: boolean }
+
+/** Says before the save what a new address does to the paired phones. */
+function AddressDialog({
+  asking,
+  onCancel,
+  onConfirm,
+}: {
+  asking: AddressChange | null
+  onCancel: () => void
+  onConfirm: (change: AddressChange) => void
+}) {
+  return (
+    <AlertDialog
+      open={asking !== null}
+      onOpenChange={(open) => {
+        if (!open) onCancel()
+      }}
+    >
+      <AlertDialogContent data-slot="change-address-dialog">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Change the address?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Each paired phone must open the new address and pair again.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={() => {
+              if (asking !== null) onConfirm(asking)
+            }}
+          >
+            Change
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
 function PhoneGroups({ door }: { door: Door }) {
   const tailscale = useQuery(tailscaleQuery(door))
   const check = useQuery(
@@ -498,6 +543,15 @@ function PhoneGroups({ door }: { door: Door }) {
   const [pairing, setPairing] = React.useState(false)
   // The owner turned the access on, so the code shows once a phone can use it.
   const [wantsCode, setWantsCode] = React.useState(false)
+  // A change of the address that waits for the owner, as it signs phones out.
+  const [asking, setAsking] = React.useState<AddressChange | null>(null)
+  // Another window or the command can turn the access off too.
+  const [wasOn, setWasOn] = React.useState(door.on)
+
+  if (wasOn !== door.on) {
+    setWasOn(door.on)
+    if (!door.on) setWantsCode(false)
+  }
 
   // An answer from before the access was off can still be here, so wait for
   // the door and for the check that runs now.
@@ -519,17 +573,32 @@ function PhoneGroups({ door }: { door: Door }) {
 
   const send = (what: string, patch: DoorPatch, onSuccess?: () => void) =>
     change.mutate(patch, {
-      onError: failed(what),
+      onError: (cause) => {
+        setWantsCode(false)
+        failed(what)(cause)
+      },
       ...(onSuccess === undefined ? {} : { onSuccess }),
     })
-  const saveOrigin = (patch: DoorPatch) => {
-    if (origin === null) {
+  const sendAddress = ({ origin: next, turnOn }: AddressChange) => {
+    setError(null)
+    if (turnOn) setWantsCode(true)
+    send(
+      turnOn ? "turn on the access" : "save the address",
+      { origin: next, ...(turnOn ? { on: true } : {}) },
+      () => setTyped(null),
+    )
+  }
+  const changeAddress = (next: string | null, turnOn: boolean) => {
+    if (next === null) {
       setError(shown.trim() === "" ? NO_ADDRESS : BAD_ADDRESS)
       address.current?.focus()
-      return false
+      return
     }
-    send("save the address", { ...patch, origin }, () => setTyped(null))
-    return true
+    // A list that did not load can hold phones.
+    const signsOut =
+      door.origin !== null && next !== door.origin && phones.data?.length !== 0
+    if (signsOut) setAsking({ origin: next, turnOn })
+    else sendAddress({ origin: next, turnOn })
   }
 
   // The switch moves at the click, and goes back when the runner refuses.
@@ -556,7 +625,7 @@ function PhoneGroups({ door }: { door: Door }) {
             checked={on}
             disabled={change.isPending}
             onCheckedChange={(next) => {
-              if (next) setWantsCode(saveOrigin({ on: true }))
+              if (next) changeAddress(origin, true)
               else {
                 setWantsCode(false)
                 send("turn off the access", { on: false })
@@ -580,7 +649,7 @@ function PhoneGroups({ door }: { door: Door }) {
             setTyped(event.target.value)
           }}
           canSave={!change.isPending && shown !== "" && origin !== door.origin}
-          onSave={() => saveOrigin({})}
+          onSave={() => changeAddress(origin, false)}
         />
         <CheckRow door={door} check={check} />
         <FieldRow
@@ -602,10 +671,7 @@ function PhoneGroups({ door }: { door: Door }) {
         <TailscaleRows
           tailscale={tailscale}
           door={door}
-          onUse={(next) => {
-            setError(null)
-            send("save the address", { origin: next }, () => setTyped(null))
-          }}
+          onUse={(next) => changeAddress(next, false)}
         />
       </SettingsGroup>
       <SettingsGroup label="Paired phones">
@@ -629,6 +695,14 @@ function PhoneGroups({ door }: { door: Door }) {
           </Button>
         </SettingRow>
       </SettingsGroup>
+      <AddressDialog
+        asking={asking}
+        onCancel={() => setAsking(null)}
+        onConfirm={(next) => {
+          setAsking(null)
+          sendAddress(next)
+        }}
+      />
       <PairingSheet
         source={phonePairing}
         open={pairing}

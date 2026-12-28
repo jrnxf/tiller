@@ -35,6 +35,7 @@ import {
   type DoorCheck,
   type DoorPatch,
   type DoorState,
+  type DoorTailscale,
 } from "@jrnxf/tiller/chat/protocol"
 import { randomUUID } from "node:crypto"
 import {
@@ -99,10 +100,23 @@ const doorFileSchema = z.object({
   on: z.boolean(),
   port: doorPatchSchema.shape.port.unwrap(),
   origin: doorPatchSchema.shape.origin.unwrap(),
+  /**
+   * The ports that the door had before, the newest first. A rule of the front
+   * can still point at one of them (`tailscale.ts`).
+   */
+  oldPorts: z.array(z.number()).default([]),
 })
 type DoorSettings = z.infer<typeof doorFileSchema>
 
-const OFF: DoorSettings = { on: false, port: DOOR_PORT, origin: null }
+const OFF: DoorSettings = {
+  on: false,
+  port: DOOR_PORT,
+  origin: null,
+  oldPorts: [],
+}
+
+/** More changes of the port than an owner makes before the front follows. */
+const OLD_PORTS = 8
 
 /** What the door adds to each answer, unless the handler set it. */
 const HEADERS = {
@@ -132,6 +146,8 @@ export type RunnerDoor = {
   change(patch: DoorPatch): Promise<Door>
   /** Asks the public origin for this runner, for `POST /v1/door/check`. */
   check(): Promise<DoorCheck>
+  /** What Tailscale does for the door, for `GET /v1/door/tailscale`. */
+  tailscale(): Promise<DoorTailscale>
   /** Stops the listener and each open stream. The settings stay. */
   stop(): Promise<void>
 }
@@ -744,12 +760,22 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     console.log("The door is closed.")
   }
 
-  const view = (): Door => ({ ...settings, state })
+  const view = (): Door => {
+    const { on, port, origin } = settings
+    return { on, port, origin, state }
+  }
 
   async function change(patch: DoorPatch): Promise<Door> {
+    const port = patch.port ?? settings.port
     const next: DoorSettings = {
       on: patch.on ?? settings.on,
-      port: patch.port ?? settings.port,
+      port,
+      oldPorts:
+        port === settings.port
+          ? settings.oldPorts
+          : [settings.port, ...settings.oldPorts]
+              .filter((old, at, all) => old !== port && all.indexOf(old) === at)
+              .slice(0, OLD_PORTS),
       origin: patch.origin === undefined ? settings.origin : patch.origin,
     }
     if (next.on && next.origin === null) {
@@ -800,6 +826,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     state: view,
     change: (patch) => serial(() => change(patch)),
     check,
+    tailscale: () => readTailscale(settings),
     stop: () => {
       stopped = true
       return serial(close)
@@ -821,7 +848,7 @@ export async function doorSettingsPath(
     return Response.json(await door.check())
   }
   if (url.pathname === "/v1/door/tailscale" && request.method === "GET") {
-    return Response.json(await readTailscale(door.state().port))
+    return Response.json(await door.tailscale())
   }
   if (url.pathname !== "/v1/door") return null
   if (request.method === "GET") return Response.json(door.state())

@@ -109,9 +109,18 @@ const plain = (state: DoorTailscale["state"]): DoorTailscale => ({
   command: null,
 })
 
-/** What Tailscale does for the door at `port`. */
+/** The settings of the door that this reads. */
+export type TailscaleDoor = {
+  port: number
+  /** The public origin, which the paired devices open. */
+  origin: string | null
+  /** The ports that the door had before. */
+  oldPorts: readonly number[]
+}
+
+/** What Tailscale does for the door. */
 export async function readTailscale(
-  port: number,
+  { port, origin, oldPorts }: TailscaleDoor,
   find: () => TailscaleCommand | null = findTailscale,
 ): Promise<DoorTailscale> {
   const command = find()
@@ -136,22 +145,33 @@ export async function readTailscale(
   if (!config.success) return plain("failed")
   const parts = [config.data, ...Object.values(config.data.Foreground ?? {})]
   const originOf = (https: number) => new URL(`https://${name}:${https}`).origin
-  const serving = parts.flatMap(({ TCP, Web }) =>
-    Object.entries(Web ?? {}).flatMap(([host, web]) => {
-      const https = host.slice(host.lastIndexOf(":") + 1)
-      return host === `${name}:${https}` &&
-        TCP?.[https]?.HTTPS === true &&
-        isDoor(web.Handlers?.["/"]?.Proxy, port)
-        ? [Number(https)]
-        : []
-    }),
-  )[0]
+  /** The HTTPS ports whose rule sends its requests to `target`. */
+  const portsTo = (from: typeof parts, target: number) =>
+    from.flatMap(({ TCP, Web }) =>
+      Object.entries(Web ?? {}).flatMap(([host, web]) => {
+        const https = host.slice(host.lastIndexOf(":") + 1)
+        return host === `${name}:${https}` &&
+          TCP?.[https]?.HTTPS === true &&
+          isDoor(web.Handlers?.["/"]?.Proxy, target)
+          ? [Number(https)]
+          : []
+      }),
+    )
+  const serving = portsTo(parts, port)[0]
   if (serving !== undefined) {
     return { state: "serving", origin: originOf(serving), command: null }
   }
-  const free = PORTS.find((https) =>
-    parts.every(({ TCP }) => TCP?.[String(https)] === undefined),
-  )
+  // After a change of the local port, the rule of the stored origin still
+  // points at the old one. The command replaces that rule, so the paired
+  // devices keep their address. A `serve` in a terminal cannot be replaced.
+  const stale = oldPorts
+    .flatMap((old) => portsTo([config.data], old))
+    .find((https) => originOf(https) === origin)
+  const free =
+    stale ??
+    PORTS.find((https) =>
+      parts.every(({ TCP }) => TCP?.[String(https)] === undefined),
+    )
   if (free === undefined) return plain("failed")
   const flag = free === 443 ? "" : ` --https=${free}`
   // On Linux only root changes the config, unless the owner gave it away.

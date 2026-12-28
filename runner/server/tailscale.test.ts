@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { readTailscale } from "./tailscale"
+import { readTailscale, type TailscaleDoor } from "./tailscale"
 
 const cleanups: (() => void)[] = []
 afterEach(() => {
@@ -19,7 +19,11 @@ const running = {
 }
 
 /** What the runner says when the command prints these answers. */
-function read(status: unknown, serve: unknown = {}) {
+function read(
+  status: unknown,
+  serve: unknown = {},
+  door: TailscaleDoor = { port: 7717, origin: null, oldPorts: [] },
+) {
   const folder = mkdtempSync(join(tmpdir(), "runner-tailscale-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
   const file = join(folder, "tailscale")
@@ -36,7 +40,7 @@ esac
 `,
     { mode: 0o755 },
   )
-  return readTailscale(7717, () => ({ file, typed: "tailscale" }))
+  return readTailscale(door, () => ({ file, typed: "tailscale" }))
 }
 
 function web(port: number, proxy: string) {
@@ -86,4 +90,25 @@ test("the command that Settings gave me replaced a site that I serve with Tailsc
   expect(await read({ BackendState: "NeedsLogin", Self: null })).toMatchObject({
     state: "signed_out",
   })
+})
+
+test("I changed the local port, and the command gave my phones another address", async () => {
+  const door = {
+    port: 7719,
+    origin: "https://mac.tail1234.ts.net",
+    oldPorts: [7718, 7717],
+  }
+  const stale = web(443, "http://127.0.0.1:7717")
+  const moved = await read(running, stale, door)
+  expect(moved).toMatchObject({ state: "ready", origin: door.origin })
+  expect(moved.command).toEndWith("tailscale serve --bg 7719")
+
+  // A rule that never was the door stays.
+  const other = await read(running, web(443, "http://127.0.0.1:3000"), door)
+  expect(other.origin).toBe("https://mac.tail1234.ts.net:8443")
+  // So does one of an address that is not the one of the door.
+  const elsewhere = { ...door, origin: "https://mac.example.com" }
+  expect((await read(running, stale, elsewhere)).origin).toBe(
+    "https://mac.tail1234.ts.net:8443",
+  )
 })
