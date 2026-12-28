@@ -692,3 +692,40 @@ test("a reminder comes again until its push went out, and fails when no device g
     "the history says that it reached nobody",
   )
 })
+
+// "The history says that a reminder was sent, but I had deleted its thread and
+// have no phone." The answer of the sender and the line come in either order.
+test.each(["the push", "the line"])(
+  "a reminder whose thread is gone reached nobody, and %s ends first",
+  async (first) => {
+    const h = setUp("2026-12-01T08:00:00Z")
+    await h.start()
+    const thread = await h.thread()
+    const id = await h.remind(thread)
+    const push = Promise.withResolvers<"nobody">()
+    h.takes = () => (first === "the push" ? "nobody" : push.promise)
+    // The delete is in the lane of the thread before the line is.
+    const gone = h.runner().command({
+      type: "thread.delete",
+      id: crypto.randomUUID(),
+      thread,
+    })
+    h.tick("2026-12-01T09:00:00Z")
+    await gone
+    // The host of the thread stopped with the line in its lane, so the next
+    // tick sends the line again.
+    h.tick("2026-12-01T09:01:00Z")
+    if (first === "the line") {
+      await waitFor(
+        async () => (await h.history(id))[0]?.thread === null,
+        "the history names no thread",
+      )
+      expect(await h.rows(id)).toEqual(["ran 1"])
+      push.resolve("nobody")
+    }
+    await waitFor(
+      async () => (await h.rows(id))[0] === "failed 1",
+      "the history says that it reached nobody",
+    )
+  },
+)

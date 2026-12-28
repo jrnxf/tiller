@@ -9,7 +9,7 @@ Each one starts at a time or on a GitHub event.
 
 The Automations page and the palette need a hub, and a Mac that is paired with it. The hub keeps the clock of those, also while your Mac sleeps. An app with no hub shows "Automations need a hub" on the page.
 
-An agent in a thread needs no hub. The Mac of the thread keeps the clock of what the agent makes, and starts a run when it is awake. The Automations page does not show these yet. A reminder that an agent makes puts one line in its thread at its time. It sends no push yet. To list, change or delete one, ask the agent in its thread.
+An agent in a thread needs no hub. The Mac of the thread keeps the clock of what the agent makes, and starts a run when it is awake. The Automations page does not show these yet. A reminder that an agent makes puts one line in its thread at its time. It also sends a push to each paired phone or browser that has push notifications on. To list, change or delete one, ask the agent in its thread.
 
 ## Make one
 

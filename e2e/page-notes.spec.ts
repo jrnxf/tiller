@@ -23,6 +23,8 @@ const baseURL = process.env.E2E_BASE_URL
 // snapshot at each step made the test run past its 30s timeout.
 test.use({
   baseURL,
+  // A route of a page does not see what a service worker asks for.
+  serviceWorkers: "block",
   viewport: { width: 390, height: 844 },
   trace: { mode: "retain-on-failure", snapshots: false },
 })

@@ -5,7 +5,7 @@ Status: built in PR 1045. Changed from the plan:
 - The function is `storeFromService` of `platform/hub/mailbox.ts`. It checks the schema and the size first, because a runner closes its line on a bad command, and the hub sends that command again on each new line.
 - The same command again, as after a restart of the service, is held once.
 - A command that the owner takes back stays as refused with `mailbox_taken_back`, until the service removes it. Without that, the service cannot tell it from a command that the runner took.
-- A refused command of the service sends no push that says "The Mac refused your message".
+- A refused command of the service sends no push that says "Your message was refused".
 - The thread view names the automation too: in the turn, on a message that waits at the hub, and in the queue. The queue now names each sender that is not the owner.
 
 Wave 2. Spec: [automations](../spec.md), section 5.4.

@@ -16,6 +16,8 @@ import { join } from "node:path"
 
 test.use({
   baseURL: process.env.E2E_BASE_URL,
+  // A route of a page does not see what a service worker asks for.
+  serviceWorkers: "block",
   viewport: { width: 390, height: 844 },
   hasTouch: true,
   isMobile: true,

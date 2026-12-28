@@ -45,6 +45,9 @@ const machineSchema = z.object({
   stopsAtLogout: z.boolean(),
   // A file from before runner issue 39 has no such field.
   logoutScope: z.enum(["kept", "no-linger"]).nullable().default(null),
+  // A file from before no-server issue 16 has no such field.
+  atReboot: z.enum(["starts", "stops"]).nullable().default(null),
+  lostEnv: z.array(z.string()).default([]),
   fault: faultSchema.nullable(),
   checkedAt: z.number(),
 })

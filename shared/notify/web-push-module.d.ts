@@ -1,7 +1,5 @@
-// web-push 4.0.0 ships no types. This is the part that the service uses.
+// web-push 4.0.0 ships no types. This is the part that tiller uses.
 declare module "web-push" {
-  import type { Agent } from "node:https"
-
   export type PushSubscription = {
     endpoint: string
     keys: { p256dh: string; auth: string }
@@ -10,26 +8,20 @@ declare module "web-push" {
     vapidDetails?: { subject: string; publicKey: string; privateKey: string }
     TTL?: number
     urgency?: "very-low" | "low" | "normal" | "high"
-    timeout?: number
-    agent?: Agent
-  }
-  export class WebPushError extends Error {
-    statusCode: number
-    headers: Record<string, string>
-    body: string
-    endpoint: string
   }
   export function generateVAPIDKeys(): {
     publicKey: string
     privateKey: string
   }
-  export function sendNotification(
+  /** The signed and encrypted request of one push. It sends nothing. */
+  export function generateRequestDetails(
     subscription: PushSubscription,
     payload?: string | Buffer | null,
     options?: SendOptions,
-  ): Promise<{
-    statusCode: number
-    body: string
-    headers: Record<string, string>
-  }>
+  ): {
+    method: "POST"
+    headers: Record<string, string | number>
+    body: Buffer | null
+    endpoint: string
+  }
 }

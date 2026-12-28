@@ -45,6 +45,7 @@ function setup() {
     folder,
     access: openAccess({ rows: store.access }),
     handle: () => Promise.resolve(new Response()),
+    push: () => new Response(),
     ca: [mine.cert],
   })
   cleanups.push(() => door.stop())

@@ -54,7 +54,7 @@ export function failDue(
     detail: detailOf(error instanceof Error ? error.message : String(error)),
     endedAt: work.now,
   })
-  tellFailed(work, automation, { run, thread: null })
+  tellFailed(work, automation, { run, thread: null, turn: false })
 }
 
 /** Sets the next due time, and gives the ones up to now that did not fire. */
@@ -281,6 +281,6 @@ export function startRun(
     detail: detailOf(acted.message),
     endedAt: now,
   })
-  tellFailed(work, automation, { run, thread: null })
+  tellFailed(work, automation, { run, thread: null, turn: false })
   return run
 }

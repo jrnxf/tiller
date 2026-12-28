@@ -78,17 +78,36 @@ export function trackRun(
 
 /** A reminder is over from the start. Only its line can still be on its way. */
 function trackLine(
-  { store }: Work,
-  { id, thread }: AutomationRunRow,
+  work: Work,
+  { id, thread, automationId }: AutomationRunRow,
   given: Receipt | null,
 ): "ended" {
-  const receipt = given ?? (thread === null ? null : store.receipt(thread, id))
-  if (receipt !== null) store.automationRuns.set(id, { sends: null })
-  if (receipt?.state === "refused") {
+  const receipt =
+    given ?? (thread === null ? null : work.store.receipt(thread, id))
+  if (receipt === null) return "ended"
+  if (receipt.state === "refused") {
     console.error(
       `The line of the reminder ${id} was refused: ${receipt.reason.code}`,
     )
   }
+  return endLine(work, { id, automationId }, receipt.state !== "refused")
+}
+
+/**
+ * The line of a reminder landed, or never will. A push that no device gets
+ * waits for this, and only then does the history say that it reached nobody.
+ */
+function endLine(
+  work: Work,
+  { id, automationId }: Pick<AutomationRunRow, "id" | "automationId">,
+  landed: boolean,
+): "ended" {
+  work.store.automationRuns.set(id, {
+    sends: null,
+    ...(landed ? {} : { thread: null }),
+  })
+  if (!landed) work.changed.push(automationId)
+  work.reminders.push(id)
   return "ended"
 }
 
@@ -216,7 +235,7 @@ function trackTurns(
   // one. So the note of an older run never goes over a newer one.
   const note = noteOf(entries, row.automationId, now)
   if (note !== null) store.automations.setNote(row.automationId, note)
-  return endRun(work, row, { ...end, waitedMs: waitedUntil(asks, now) })
+  return endRun(work, row, { ...end, waitedMs: waitedUntil(asks, now) }, true)
 }
 
 /**
@@ -309,7 +328,7 @@ function setAsk(
 export function giveUp(work: Work, row: AutomationRunRow): void {
   // The push of a reminder does not wait for its line.
   if (row.sends?.type === "reminder.post") {
-    work.store.automationRuns.set(row.id, { sends: null })
+    endLine(work, row, false)
     return
   }
   failRun(work, row, {
@@ -332,6 +351,7 @@ function endRun(
   work: Work,
   { id, automationId, thread }: AutomationRunRow,
   { failed, quiet, detail, waitedMs }: RunEnd,
+  turn = false,
 ): "ended" {
   const { store, now } = work
   store.automationRuns.set(id, {
@@ -346,7 +366,7 @@ function endRun(
   work.changed.push(automationId)
   const automation = store.automations.get(automationId)
   if (failed !== null && automation !== null) {
-    tellFailed(work, automation, { run: id, thread })
+    tellFailed(work, automation, { run: id, thread, turn })
   }
   return "ended"
 }
@@ -355,7 +375,7 @@ function endRun(
 export function tellFailed(
   work: Work,
   automation: AutomationRecord,
-  { run, thread }: { run: string; thread: string | null },
+  { run, thread, turn }: { run: string; thread: string | null; turn: boolean },
 ): void {
   const opens = thread !== null && work.store.thread(thread) !== null
   tell(work, automation, {
@@ -363,6 +383,7 @@ export function tellFailed(
     automation: automation.id,
     run,
     thread,
+    turn,
     push: {
       title: automation.name,
       body: PUSH_TEXT.failed,
