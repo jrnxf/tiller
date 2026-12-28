@@ -47,6 +47,7 @@ function setup() {
 
 const phone = { name: "Safari on iPhone", client: "browser" } as const
 const invalid = { ok: false, error: "pairing_invalid" } as const
+const limited = { ok: false, error: "pairing_limit" } as const
 
 function pair(access: Access) {
   const made = access.redeem({ ...phone, code: access.makePairing().code })
@@ -102,20 +103,19 @@ test("a restart of the runner signs my phone out", () => {
   expect(restart().check(credential)).toBe(device)
 })
 
-test("a person who guesses codes gets more than 10 tries in a minute", () => {
+test("a stranger who sends wrong codes keeps my phone from pairing", () => {
   const { access, clock } = setup()
   const { code } = access.makePairing()
-  for (let i = 0; i < 10; i++) {
-    expect(access.redeem({ ...phone, code: "ZZZZ-ZZZZ-ZZZZ" })).toEqual(invalid)
-  }
-  expect(access.redeem({ ...phone, code })).toEqual({
-    ok: false,
-    error: "pairing_limit",
-  })
-  // A step back of the wall clock must not lock the owner out for longer.
+  const wrong = () => access.redeem({ ...phone, code: "ZZZZ-ZZZZ-ZZZZ" })
+  for (let i = 0; i < 10; i++) expect(wrong()).toEqual(invalid)
+  expect(wrong()).toEqual(limited)
+  expect(access.redeem({ ...phone, code }).ok).toBe(true)
+  // A used code is a wrong one.
+  expect(access.redeem({ ...phone, code })).toEqual(limited)
+  // A step back of the wall clock must not make the limit last longer.
   clock.elapsed += MINUTE
   clock.now -= MINUTE
-  expect(access.redeem({ ...phone, code }).ok).toBe(true)
+  expect(wrong()).toEqual(invalid)
 })
 
 test("a phone in daily use is signed out after 30 days, or an unused one never is", () => {
