@@ -6,6 +6,7 @@ import {
   ChartNoAxesColumnIcon,
   CommandIcon,
   KanbanIcon,
+  MonitorSmartphoneIcon,
   ServerIcon,
   Settings2Icon,
   ShieldIcon,
@@ -93,6 +94,13 @@ export const settingsSections = [
     label: "Machines",
     icon: ServerIcon,
   },
+  // The paired phones of the runner of this Mac (no server spec 5.3).
+  {
+    id: "phone",
+    group: "Where work runs",
+    label: "Phone",
+    icon: SmartphoneIcon,
+  },
   {
     id: "repositories",
     group: "Where work runs",
@@ -117,7 +125,12 @@ export const settingsSections = [
     label: "Usage",
     icon: ChartNoAxesColumnIcon,
   },
-  { id: "devices", group: "Account", label: "Devices", icon: SmartphoneIcon },
+  {
+    id: "devices",
+    group: "Account",
+    label: "Devices",
+    icon: MonitorSmartphoneIcon,
+  },
 ] as const satisfies readonly {
   id: string
   group: "App" | "Where work runs" | "Account"

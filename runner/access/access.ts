@@ -21,7 +21,7 @@ import {
   readPairingCode,
 } from "../../shared/access/pairing"
 
-import type { DeviceClient } from "@jrnxf/tiller/chat/protocol"
+import type { DeviceClient, PairingState } from "@jrnxf/tiller/chat/protocol"
 
 import type { AccessRows } from "../store/access"
 
@@ -36,6 +36,18 @@ export type PairedDevice = {
   expired: boolean
 }
 
+/** The device that a pairing or a signal names. It holds no secret. */
+export type NewDevice = { id: string; name: string; client: DeviceClient }
+
+/** What became of a pairing. It has no field for the code. */
+export type PairingView = {
+  id: string
+  state: PairingState
+  expiresAt: number
+  /** The device that used it, or null. */
+  usedBy: NewDevice | null
+}
+
 export type RedeemResult =
   | { ok: true; device: string; credential: string }
   | { ok: false; error: "pairing_invalid" | "pairing_limit" }
@@ -45,7 +57,11 @@ export type Access = {
    * Makes a pairing. Its code works one time, until `expiresAt` or the end
    * of this process.
    */
-  makePairing(): { code: string; expiresAt: number }
+  makePairing(): { id: string; code: string; expiresAt: number }
+  /** A pairing of this process, or null when none has the id. */
+  pairing(id: string): PairingView | null
+  /** Ends an open pairing: its code works no more. False with no such id. */
+  endPairing(id: string): boolean
   /**
    * Redeems a typed code for the credential of a new device. The caller
    * checks the name and the client with `deviceRedeemSchema`. A wrong, a used
@@ -78,6 +94,18 @@ export type Access = {
    * at once. Gives the leave, which the stream calls at its own end.
    */
   onRemoved(device: string, close: () => void): () => void
+  /** Runs `listener` for each new device, after its row is written. Gives the leave. */
+  onPaired(listener: (device: NewDevice) => void): () => void
+}
+
+/** A pairing of this process. The store holds only its digest and its end. */
+type Pairing = {
+  id: string
+  expiresAt: number
+  /** Its end, on the clock of `elapsed`. */
+  end: number
+  ended: boolean
+  usedBy: NewDevice | null
 }
 
 export function openAccess(options: {
@@ -93,13 +121,23 @@ export function openAccess(options: {
   const now = options.now ?? Date.now
   const elapsed = options.elapsed ?? (() => performance.now())
   const limiter = createRedeemLimiter()
-  // The end of each open code by its digest, on the clock of `elapsed`. The
-  // store checks the end on the wall clock too, and a code works only while
-  // both say so: a wall clock that steps back cannot give a code more time,
-  // and the time that the machine sleeps, which `elapsed` can miss, counts.
-  // A code of an earlier process has no end here, so a restart ends it.
-  const ends = new Map<string, number>()
+  // Each pairing by the digest of its code, with its end on the clock of
+  // `elapsed`. The store checks the end on the wall clock too, and a code works
+  // only while both say so: a wall clock that steps back cannot give a code
+  // more time, and the time that the machine sleeps, which `elapsed` can miss,
+  // counts. A code of an earlier process is not here, so a restart ends it. A
+  // used one stays until its end, so the screen that shows the code reads who
+  // used it.
+  const pairings = new Map<string, Pairing>()
+  const listeners = new Set<(device: NewDevice) => void>()
   const open = new Map<string, Set<() => void>>()
+
+  function byId(id: string): Pairing | null {
+    for (const pairing of pairings.values()) {
+      if (pairing.id === id) return pairing
+    }
+    return null
+  }
 
   return {
     makePairing() {
@@ -109,9 +147,35 @@ export function openAccess(options: {
       const digest = secretDigest(code)
       rows.addPairing({ digest, expiresAt }, at)
       const start = elapsed()
-      for (const [old, end] of ends) if (end <= start) ends.delete(old)
-      ends.set(digest, start + PAIRING_LIFETIME_MS)
-      return { code, expiresAt }
+      for (const [old, { end }] of pairings) {
+        if (end <= start) pairings.delete(old)
+      }
+      const id = crypto.randomUUID()
+      pairings.set(digest, {
+        id,
+        expiresAt,
+        end: start + PAIRING_LIFETIME_MS,
+        ended: false,
+        usedBy: null,
+      })
+      return { id, code, expiresAt }
+    },
+
+    pairing(id) {
+      const pairing = byId(id)
+      if (pairing === null) return null
+      const { expiresAt, usedBy } = pairing
+      const over =
+        pairing.ended || pairing.end <= elapsed() || expiresAt <= now()
+      const state = usedBy !== null ? "used" : over ? "ended" : "open"
+      return { id, state, expiresAt, usedBy }
+    },
+
+    endPairing(id) {
+      const pairing = byId(id)
+      if (pairing === null) return false
+      pairing.ended = true
+      return true
     },
 
     redeem({ code: typed, name, client }) {
@@ -125,11 +189,13 @@ export function openAccess(options: {
       const code = readPairingCode(typed)
       if (code === null) return wrong()
       const digest = secretDigest(code)
-      const end = ends.get(digest)
+      const pairing = pairings.get(digest)
       // An open code passes at the limit too, or a stranger who sends wrong
       // codes would keep the owner's phone out. Its 60 bits, its 10 minutes
       // and its one use stop a guess, not the limit.
-      if (end === undefined || end <= time) return wrong()
+      if (pairing === undefined || pairing.ended || pairing.end <= time) {
+        return wrong()
+      }
       const device = crypto.randomUUID()
       const credential = makeCredential("device")
       const made = rows.usePairing(digest, {
@@ -140,7 +206,19 @@ export function openAccess(options: {
         madeAt: now(),
       })
       if (!made) return wrong()
-      ends.delete(digest)
+      const paired = { id: device, name, client }
+      pairing.ended = true
+      pairing.usedBy = paired
+      for (const listener of listeners) {
+        try {
+          listener(paired)
+        } catch (error) {
+          // The device has its row, so it must get its credential.
+          console.error(
+            `The notice of a new device failed: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+      }
       return { ok: true, device, credential }
     },
 
@@ -207,6 +285,13 @@ export function openAccess(options: {
           open.delete(device)
         }
       }
+    },
+
+    onPaired(listener) {
+      // A function of its own, as in `onRemoved`.
+      const entry = (device: NewDevice) => listener(device)
+      listeners.add(entry)
+      return () => listeners.delete(entry)
     },
   }
 }

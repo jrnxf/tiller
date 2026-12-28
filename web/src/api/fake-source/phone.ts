@@ -1,0 +1,164 @@
+// The phone access of the fake runner (no server issue 05): the door, the
+// check of its address, Tailscale, the pairings and the devices, in the
+// shapes of `runner/server/door.ts` and `runner/server/access-paths.ts`. The
+// fake opens no port. A code redeems itself after some seconds, as if a
+// phone scanned it.
+import {
+  DEVICES_EVENT,
+  DOOR_PORT,
+  doorPatchSchema,
+  type Door,
+  type DoorCheck,
+  type DoorTailscale,
+  type PairingStatus,
+  type RunnerDeviceRow,
+} from "@jrnxf/tiller/chat/protocol"
+
+import { problem, sse, stream, type FakeModule } from "./http"
+
+import type { FakeStore } from "./store"
+
+const REDEEM_MS = 12_000
+const PAIRING_MS = 10 * 60_000
+const CHECK_MS = 700
+const ORIGIN = "https://my-mac.example.ts.net"
+
+type FakePhone = {
+  door: Door
+  devices: RunnerDeviceRow[]
+  pairings: Map<string, PairingStatus>
+  listeners: Set<() => void>
+}
+
+const held = new WeakMap<FakeStore, FakePhone>()
+
+function phoneOf(store: FakeStore): FakePhone {
+  const made = held.get(store) ?? {
+    door: { on: false, port: DOOR_PORT, origin: null, state: "off" },
+    devices: [],
+    pairings: new Map(),
+    listeners: new Set(),
+  }
+  held.set(store, made)
+  return made
+}
+
+const none = () => new Response(null, { status: 204 })
+
+async function changeDoor(
+  request: Request,
+  phone: FakePhone,
+): Promise<Response> {
+  const body: unknown = await request.json().catch(() => null)
+  const patch = doorPatchSchema.safeParse(body)
+  if (!patch.success) {
+    return problem(400, "door_invalid", "The body is not a door change.")
+  }
+  const { on, port, origin } = patch.data
+  const { door } = phone
+  const next = {
+    on: on ?? door.on,
+    port: port ?? door.port,
+    origin: origin === undefined ? door.origin : origin,
+  }
+  if (next.on && next.origin === null) {
+    return problem(400, "origin_missing", "The door needs a public origin.")
+  }
+  phone.door = { ...next, state: next.on ? "on" : "off" }
+  return Response.json(phone.door)
+}
+
+async function check({ door }: FakePhone): Promise<Response> {
+  await new Promise((done) => setTimeout(done, CHECK_MS))
+  const answer: DoorCheck =
+    door.origin === ORIGIN
+      ? { result: "ok", message: `This runner answers at ${door.origin}.` }
+      : { result: "no_answer", message: `No server answers at ${door.origin}.` }
+  return Response.json(answer)
+}
+
+function pair(phone: FakePhone): Response {
+  const id = crypto.randomUUID()
+  const code = "K7QM2XWPR4TD"
+  const expiresAt = Date.now() + PAIRING_MS
+  const made = { id, kind: "device", expiresAt } as const
+  phone.pairings.set(id, { ...made, state: "open", usedBy: null })
+  setTimeout(() => {
+    if (phone.pairings.get(id)?.state !== "open") return
+    const device = { id: crypto.randomUUID(), name: "My phone" }
+    phone.pairings.set(id, {
+      ...made,
+      state: "used",
+      usedBy: { kind: "device", client: "browser", ...device },
+    })
+    const now = Date.now()
+    phone.devices.unshift({
+      ...device,
+      client: "browser",
+      createdAt: now,
+      lastUsedAt: now,
+      lastAddress: null,
+      expired: false,
+      current: false,
+      lastPushAt: null,
+    })
+    for (const tell of phone.listeners) tell()
+  }, REDEEM_MS)
+  return Response.json({
+    id,
+    code,
+    link: `${phone.door.origin}/pair#${code}`,
+    expiresAt,
+  })
+}
+
+export const phoneModule: FakeModule = {
+  name: "phone",
+  handle(request, url, store) {
+    const phone = phoneOf(store)
+    const [, , family, id] = url.pathname.split("/")
+    switch (`${request.method} ${url.pathname}`) {
+      case "GET /v1/door":
+        return Response.json(phone.door)
+      case "PATCH /v1/door":
+        return changeDoor(request, phone)
+      case "POST /v1/door/check":
+        return check(phone)
+      case "GET /v1/door/tailscale": {
+        const answer: DoorTailscale = {
+          state: "ready",
+          origin: ORIGIN,
+          command: `tailscale serve --bg ${phone.door.port}`,
+        }
+        return Response.json(answer)
+      }
+      case "POST /v1/pairings":
+        return pair(phone)
+      case "GET /v1/devices":
+        return Response.json({ devices: phone.devices })
+      case "GET /v1/devices/events":
+        return stream(request, [sse(DEVICES_EVENT, {})], (send) => {
+          const tell = () => send(sse(DEVICES_EVENT, {}))
+          phone.listeners.add(tell)
+          return () => phone.listeners.delete(tell)
+        })
+    }
+    if (id === undefined) return null
+    if (family === "pairings") {
+      const pairing = phone.pairings.get(id)
+      if (pairing === undefined) {
+        return problem(404, "pairing_unknown", "No such pairing.")
+      }
+      if (request.method === "GET") return Response.json(pairing)
+      if (pairing.state === "open") {
+        phone.pairings.set(id, { ...pairing, state: "ended" })
+      }
+      return none()
+    }
+    if (family === "devices" && request.method === "DELETE") {
+      phone.devices = phone.devices.filter((each) => each.id !== id)
+      return none()
+    }
+    return null
+  },
+}
