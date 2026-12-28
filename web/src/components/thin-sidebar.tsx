@@ -79,6 +79,7 @@ import {
   useRowCommands,
   type FullList,
 } from "@/components/full-list"
+import { LostCommands } from "@/components/lost-commands"
 import { screens } from "@/components/nav"
 import { PlaceLabel } from "@/components/place-chip"
 import { PlaceMark } from "@/components/repo-mark"
@@ -1701,6 +1702,7 @@ export function ThinSidebar({
               onNavigate={onRowNavigate}
             />
           )}
+          {!needsOnly && <LostCommands />}
           {!snapshot.loaded ? (
             <SkeletonRows />
           ) : groups.length === 0 ? (

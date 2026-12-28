@@ -44,6 +44,7 @@ import { useOwnMachine } from "@/api/own-machine"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
 import { AutomationMark } from "@/components/automation-mark"
 import { OwnerButtons, useRowCommands } from "@/components/full-list"
+import { LostCommands } from "@/components/lost-commands"
 import { screens } from "@/components/nav"
 import { SidebarSheetContext } from "@/components/page"
 import { PlaceLabel } from "@/components/place-chip"
@@ -585,6 +586,7 @@ export function PhoneHome() {
         <AutomationsRow />
         <UsageLine />
         <WaitingThreads phone />
+        <LostCommands phone />
         {!snapshot.loaded ? (
           <ListSkeleton />
         ) : empty ? (
