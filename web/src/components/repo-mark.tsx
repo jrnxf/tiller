@@ -11,10 +11,10 @@ import type { ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
 /**
  * The mark of a repository, or of an agent with no repository, in a fixed
- * 16px box. With an icon file in the repository, the image takes the place of the letters once it has
- * loaded. Until then, and with no image, two letters on a color from a hash
- * of the name show: the browser draws them, with no request. The box never
- * changes size, so the row does not shift.
+ * 16px box. With an icon file in the repository, the image takes the place of
+ * the letters once it has loaded. Until then, and with no image, two letters on
+ * a color from a hash of the name show: the browser draws them, with no
+ * request. The box never changes size, so the row does not shift.
  *
  * The image is in an img tag only (`@/api/repository-icons`).
  */

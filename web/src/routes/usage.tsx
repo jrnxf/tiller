@@ -1,6 +1,7 @@
 // The Usage section of the settings dialog (desktop shell spec 5.13): each
 // plan window of each provider, with its use and its reset time (more drivers
-// spec 5.8). The page reads each machine that it follows. The meters are the last part of the screen: the read can give more or fewer windows than the
+// spec 5.8). The page reads each machine that it follows. The meters are the
+// last part of the screen: the read can give more or fewer windows than the
 // skeleton has, and then nothing on the screen moves.
 import { useMacProviders, usePlanUsageRead } from "@/api/limits"
 import { codexSignInLine, limitMeters, skeletonMeters } from "@/api/limits-view"

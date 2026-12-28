@@ -412,8 +412,8 @@ type Whole = { chunks: Uint8Array[]; size: number }
  * runner answer 411 to a body with none. So the bridge reads the
  * body first, and sends its length. The read stops at a close of the window
  * (`closed`), a body over `max` (`too_large`), or the bodies in flight of
- * this bridge over two of the largest (`busy`). The bytes of a whole body stay in the budget
- * until the caller gives them back.
+ * this bridge over two of the largest (`busy`). The bytes of a whole body stay
+ * in the budget until the caller gives them back.
  */
 async function wholeBody(
   body: ReadableStream<Uint8Array>,

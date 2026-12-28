@@ -55,11 +55,13 @@ export type ThreadLog = {
   stepTurn: ReadonlyMap<number, string>
   /**
    * The live frames of the steps with no `step.start` yet, in order. A live
-   * frame goes out at once, and an entry only after the store holds it, so the first words of a step can come before its start.
+   * frame goes out at once, and an entry only after the store holds it, so the
+   * first words of a step can come before its start.
    */
   early: readonly EarlyFrame[]
   /**
-   * The state of the thread from its last `session` frame. Null until the first one.
+   * The state of the thread from its last `session` frame. Null until the first
+   * one.
    */
   state: SessionInfo | null
   /** True once the replay is complete. */

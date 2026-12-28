@@ -1,8 +1,8 @@
 // The approvals of the git shell settings of a repository, from the app
 // (runner spec 5.11): `GET` and `POST /v1/repository-commands`, and `DELETE
 // /v1/repository-commands/:id`. An older runner answers 404: the client
-// then gives null, and the screen shows no approve action. Pure over a request function, so
-// `bun test` covers it.
+// then gives null, and the screen shows no approve action. Pure over a request
+// function, so `bun test` covers it.
 import { diffWordsWithSpace } from "diff"
 
 import {

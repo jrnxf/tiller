@@ -12,7 +12,8 @@ import type { GitCommand } from "../protocol"
 const shown = (parts: CommandPart[]) =>
   parts.map((part) => (part.hidden ? `[${part.text}]` : part.text)).join("")
 
-// The risk: an older runner answers 404, and the page shows an approve action that cannot work.
+// The risk: an older runner answers 404, and the page shows an approve action
+// that cannot work.
 test("a source with no approval path gives no list", async () => {
   const answer = (status: number) => () =>
     Promise.resolve(new Response(null, { status }))

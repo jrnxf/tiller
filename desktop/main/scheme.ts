@@ -16,8 +16,9 @@ const APP_HOST = "app"
 // Electron check proves it. The window reads each machine through the app
 // origin, so no other origin joins `connect-src` or `img-src`.
 //
-// `style-src` allows inline styles, as the door of a runner does, for the style attributes that Base UI and the
-// positioning code set at run time. Scripts stay locked to 'self'.
+// `style-src` allows inline styles, as the door of a runner does, for the style
+// attributes that Base UI and the positioning code set at run time. Scripts
+// stay locked to 'self'.
 //
 // `frame-src 'none'` holds part of the page frame boundary (notes spec 5.5):
 // the sandbox lets an agent page navigate its own frame, and this policy
