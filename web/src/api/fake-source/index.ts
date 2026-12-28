@@ -13,6 +13,7 @@ import { readRequestVersion } from "@jrnxf/tiller/chat/protocol"
 import { acpAgentsModule } from "./acp-agents"
 import { attachmentsModule, seedFile } from "./attachments"
 import { automationDraftModule } from "./automation-draft"
+import { automationsModule } from "./automations"
 import { filesModule, threadHomeModule } from "./files"
 import { asleep } from "./fixtures/asleep"
 import { automationRuns } from "./fixtures/automation-runs"
@@ -84,6 +85,8 @@ const modules: FakeModule[] = [
   gitCommandsModule,
   // A sentence into a draft of an automation (automations issue 12).
   automationDraftModule,
+  // The list and the settings of the automations (no server issue 13).
+  automationsModule,
   // The phone access of Settings (no server issue 05).
   phoneModule,
 ]

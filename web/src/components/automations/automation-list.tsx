@@ -211,8 +211,8 @@ function Row({
           </span>
           {named && home !== undefined && (
             <>
-              {/* A narrow row is one text that wraps, so it needs the space. */}{" "}
               <Dot />
+              {/* A narrow row is one text: it wraps after the dot. */}{" "}
               <span data-part="machine" className="shrink-0">
                 {home.machine.name}
               </span>
