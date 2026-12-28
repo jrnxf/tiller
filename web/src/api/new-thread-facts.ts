@@ -293,7 +293,8 @@ function openingMachine(
 
 /**
  * The facts of the machines of a page from a door or of the shell: the home,
- * and each other machine that the owner added. `opensOn`: the runner that the page opens on.
+ * and each other machine that the owner added. `opensOn`: the runner that the
+ * page opens on.
  */
 export function useDoorFacts({
   client,

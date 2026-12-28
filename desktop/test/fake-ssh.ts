@@ -59,8 +59,8 @@ export type FakeSsh = {
   runnerPid(): number | null
   /** The ssh processes that run now. */
   running(): number[]
-  /** Stops the runner by its pid. */
-  stopRunner(): void
+  /** The host goes off: its runner ends, and no connection to it works. */
+  turnOff(): void
   /** Stops the runner by its pid, and removes every file of the fake. */
   stop(): void
 }
@@ -306,6 +306,14 @@ exec ${quote(shell)} "$@"
     }
   }
 
+  const turnOff = () => {
+    writeFileSync(
+      shell,
+      "#!/bin/sh\necho 'ssh: connect to host build-box port 22: Connection timed out' >&2\nexit 255\n",
+    )
+    stopRunner()
+  }
+
   const stopRunner = () => {
     const pid = runnerPid()
     if (pid === null) return
@@ -329,7 +337,7 @@ exec ${quote(shell)} "$@"
       return real === null ? lines : lines.length > 0 ? [host] : []
     },
     runnerPid,
-    stopRunner,
+    turnOff,
     running: () =>
       readFileSync(join(root, "pids"), "utf8")
         .trim()

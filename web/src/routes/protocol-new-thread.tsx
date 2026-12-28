@@ -634,9 +634,11 @@ function reasonOf(error: unknown): string {
  */
 const waitsFor = (name: string) => `The message waits for ${name}.`
 
-/** The app keeps no message for a machine that the owner added over SSH. */
-const doesNotAnswer = (name: string) =>
-  `${name} does not answer. Send works when it does.`
+/**
+ * The app keeps no message for a machine that the owner added over SSH, so Send
+ * is off. The chip beside the line has the name.
+ */
+const NO_ANSWER = "It does not answer."
 
 const NO_PROVIDERS: never[] = []
 
@@ -772,7 +774,8 @@ function NewThreadPage({
   /**
    * The thread starts on a Mac that this page is not on: one of the hub, or
    * the runner whose door serves the page, or one that the owner added. Only
-   * the machine itself trusts a folder and approves a script (runner rule 9), so no dialog opens here.
+   * the machine itself trusts a folder and approves a script (runner rule 9),
+   * so no dialog opens here.
    */
   remote?: boolean
 }) {
@@ -956,7 +959,7 @@ function NewThreadPage({
     away && facts.runner !== null
       ? {
           slot: "new-thread-mac-off",
-          text: (keepsNone ? doesNotAnswer : waitsFor)(facts.runner.name),
+          text: keepsNone ? NO_ANSWER : waitsFor(facts.runner.name),
           Icon: WifiOffIcon,
         }
       : null

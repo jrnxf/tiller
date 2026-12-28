@@ -29,6 +29,7 @@ async function follow(): Promise<void> {
   const app = shell
   /** The count of the lists. Only the newest one sets the machines. */
   let count = 0
+  let latest: Promise<void> | null = null
   const take = async (links: RemoteLink[]) => {
     const mine = ++count
     const cards = await app.remoteMachines().catch(() => [])
@@ -44,12 +45,15 @@ async function follow(): Promise<void> {
       }),
     )
   }
-  app.onRemoteLinks((links) => void take(links))
+  app.onRemoteLinks((links) => {
+    latest = take(links)
+  })
   try {
     const links = await app.remoteLinks()
     // An event that came first is newer.
-    if (count === 0) await take(links)
+    latest ??= take(links)
   } catch {
     // The next event gives the list.
   }
+  await latest
 }

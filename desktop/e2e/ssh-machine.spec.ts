@@ -256,7 +256,10 @@ test("a thread starts on the added machine, and only that machine gets its messa
   expect(macWrites()).toEqual([])
 
   // The machine goes away. This Mac still opens and takes a message.
-  fake.stopRunner()
+  fake.turnOff()
+  await expect(
+    page.getByText("build-box does not answer.").first(),
+  ).toBeVisible({ timeout: 20_000 })
   await page
     .getByRole("link", { name: /Fix the login form/ })
     .first()
