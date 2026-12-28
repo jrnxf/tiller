@@ -40,7 +40,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import { useOtherMachines } from "@/api/other-machines"
+import { HOME, useOtherMachines } from "@/api/other-machines"
 import { useOwnMachine } from "@/api/own-machine"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
 import { AutomationMark } from "@/components/automation-mark"
@@ -536,7 +536,7 @@ export function PhoneHomeSkeleton() {
 /** The home list with no row: no threads, or a machine that is away. */
 function EmptyHome({ view }: { view: RunnerView }) {
   const machine = useOwnMachine()
-  if (isAway(view)) {
+  if (isAway(view, HOME)) {
     return (
       <div
         data-slot="phone-home-away"
@@ -586,7 +586,7 @@ export function PhoneHome() {
       className="relative flex h-full min-h-0 flex-col"
     >
       <HomeHeader scrolled={scrolled} />
-      {!(alone && empty && isAway(runner)) && <RunnerBanner />}
+      {!(alone && empty && isAway(runner, HOME)) && <RunnerBanner />}
       <div
         ref={scroller}
         onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}

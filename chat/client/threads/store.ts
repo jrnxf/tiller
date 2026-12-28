@@ -367,6 +367,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         kind: state.config.kind,
         summaries: lists.get(state.config.key)?.values() ?? [],
         loaded: state.loaded,
+        runner: state.info?.id ?? null,
       })),
       ownRunner,
     )
@@ -379,6 +380,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
           kind: config.kind,
           summaries: archivedLists.get(config.key)?.values() ?? [],
           loaded: archivedSettled.has(config.key),
+          runner: states.get(config.key)?.info?.id ?? null,
         })),
         ownRunner,
       ),

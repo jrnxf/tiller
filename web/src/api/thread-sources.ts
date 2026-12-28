@@ -2,8 +2,9 @@
 // issue item 9, hub copy issue 06), and the one thread list of the window:
 // - in the desktop shell, the runner of this Mac through the bridge
 //   (`app://app/runner`), in a dev build too, because the thread view of the
-//   shell reads the bridge and a fake row would open nothing. A paired hub
-//   joins it through the main process (`app://app/hub`);
+//   shell reads the bridge and a fake row would open nothing. Each machine
+//   that the owner added over SSH joins it (`app://app/remote/<runner id>`),
+//   and a paired hub, through the main process (`app://app/hub`);
 // - in a dev build in the browser, the hub of the service that the Vite
 //   proxy reaches, plus the fake source in the page as the runner;
 // - in a page from the door of a runner, that runner, at the page origin, and
@@ -35,6 +36,7 @@ import { doorFetch } from "./door-fetch"
 import { HOME, otherMachines } from "./other-machines"
 import { makeProtocolClient } from "./protocol-client"
 import { savedListAt, savedThreads } from "./saved-threads"
+import { shellMachines } from "./shell-machines"
 import { tabFetch } from "./tab-streams"
 
 import type { FakeSource } from "./fake-source"
@@ -122,10 +124,17 @@ export function threadSources(
   },
 ): SourceConfig[] {
   if (build.inShell) {
-    return shellSources(
+    const [own, ...hub] = shellSources(
       APP_ORIGIN,
       build.hub ? `${APP_ORIGIN}${HUB_BRIDGE_PATH}` : undefined,
     )
+    const others = (build.others ?? []).map(({ key, origin: baseUrl }) => ({
+      key,
+      kind: "runner" as const,
+      baseUrl,
+      seenPath: true,
+    }))
+    return [...(own === undefined ? [] : [own]), ...others, ...hub]
   }
   const cap = build.http2 ? {} : { tailCap: HTTP1_SHARED_TAIL_CAP }
   if (build.atDoor === true) {
@@ -193,6 +202,8 @@ export const windowStorage: StoragePort = {
 }
 
 let list: ThreadList | null = null
+/** The shell holds a pairing with a hub, by the newest answer of `getHub`. */
+let hubPaired = false
 /** The count of `syncHubSource` calls. */
 let hubAsks = 0
 /** The `syncHubSource` calls that wait on `getHub`. */
@@ -217,24 +228,29 @@ function pageOverHttp2(): boolean {
   }
 }
 
+let http2: boolean | null = null
+
+/** The sources of the window now. */
+function sourcesNow(): SourceConfig[] {
+  http2 ??= pageOverHttp2()
+  return threadSources(window.location.origin, {
+    dev: import.meta.env.DEV,
+    inShell: shell !== undefined,
+    hub: hubPaired,
+    http2,
+    atDoor,
+    others: otherMachines.open(),
+  })
+}
+
 /**
  * The thread list of the window. It starts at the first call and follows
  * for good: a hidden window keeps its alerts and its Dock badge.
  */
 export function appThreadList(): ThreadList {
   if (list !== null) return list
-  const http2 = pageOverHttp2()
-  const sources = () =>
-    threadSources(window.location.origin, {
-      dev: import.meta.env.DEV,
-      inShell: shell !== undefined,
-      hub: false,
-      http2,
-      atDoor,
-      others: otherMachines.open(),
-    })
   const threads = createThreadList({
-    sources: sources(),
+    sources: sourcesNow(),
     storage: windowStorage,
     fetch: windowFetch,
     seed: ({ key }) => savedListAt(key),
@@ -248,8 +264,10 @@ export function appThreadList(): ThreadList {
       source: HOME,
       stream: (thread) => client.thread(thread),
     })
-    followOtherMachines(threads, sources)
   }
+  if (atDoor || shell !== undefined) followOtherMachines(threads)
+  // The window waits for no added machine: each one joins when the app names it.
+  void shellMachines()
   void threads.start(new AbortController().signal)
   // The window does not wait for the hub: `getHub` asks the runner too, and
   // a runner that starts can answer late.
@@ -258,10 +276,7 @@ export function appThreadList(): ThreadList {
 }
 
 /** Keeps the sources and the saved copies in step with the added machines. */
-function followOtherMachines(
-  threads: ThreadList,
-  sources: () => SourceConfig[],
-): void {
+function followOtherMachines(threads: ThreadList): void {
   /** What keeps the copy of each machine, and how it stops. */
   const kept = new Map<OtherMachine, () => void>()
   const follow = () => {
@@ -272,17 +287,22 @@ function followOtherMachines(
       kept.delete(machine)
     }
     const added = open.filter((machine) => !kept.has(machine))
+    const sources = sourcesNow()
     if (
-      kept.size !== threads.snapshot().sources.length - 1 ||
+      sources.length !== threads.snapshot().sources.length ||
       added.length > 0
     ) {
       // A new pairing of the same runner starts its source again.
       threads.setSources(
-        sources().filter(({ key }) => !added.some((one) => one.key === key)),
+        sources.filter(({ key }) => !added.some((one) => one.key === key)),
       )
-      threads.setSources(sources())
+      threads.setSources(sources)
     }
     for (const machine of added) {
+      if (machine.saved === null) {
+        kept.set(machine, () => undefined)
+        continue
+      }
       const client = makeProtocolClient(sendTo(machine.origin, machine.fetch), {
         keepalive: true,
       })
@@ -332,13 +352,8 @@ export async function syncHubSource(): Promise<void> {
   const latest = hubLatest
   if (hubOut > 0 || latest === null || latest.ask <= hubApplied) return
   const hub = latest.hub
-  const paired = hub?.state === "paired"
-  const sources = threadSources(window.location.origin, {
-    dev: import.meta.env.DEV,
-    inShell: true,
-    hub: paired,
-    http2: false,
-  })
+  hubPaired = hub?.state === "paired"
+  const sources = sourcesNow()
   const held = threads
     .snapshot()
     .sources.find((source) => source.config.kind === "hub")

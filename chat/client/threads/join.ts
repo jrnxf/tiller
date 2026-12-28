@@ -1,8 +1,8 @@
 // The joined list (desktop shell spec 5.4 and 5.22, protocol 5.8): the
-// summaries of each source, joined by thread id. For a thread of the runner
-// of this Mac, the runner wins over the copy of the hub, also when the
-// runner has dropped it: once the runner list is loaded, a hub copy of a
-// thread of this Mac that the runner does not list stays out (the copy is
+// summaries of each source, joined by thread id. For a thread of a runner
+// that the app reads, the runner wins over the copy of the hub, also when the
+// runner has dropped it: once the list of that runner is loaded, a hub copy of
+// a thread of it that the runner does not list stays out (the copy is
 // never ahead of the log, hub copy spec rule 1). An archived thread
 // and a thread in the state `ended` leave the visible list. The default
 // list of a source leaves out archived threads (protocol 5.21), and the
@@ -33,6 +33,8 @@ export type SourceList = {
   summaries: Iterable<ThreadRow>
   /** The source gave its whole list once. */
   loaded: boolean
+  /** The id of the runner of a `runner` source, or null before its info. */
+  runner?: string | null
 }
 
 function placeOf(
@@ -44,17 +46,15 @@ function placeOf(
 }
 
 /**
- * Which of two summaries of one thread the list shows. The runner of this
- * Mac wins for its own thread. Else the one with the newer last entry wins,
- * so a copy that is behind never hides a newer one.
+ * Which of two summaries of one thread the list shows. A runner wins over a
+ * copy of a hub, so a message goes to the machine itself. Of two hubs, the one
+ * with the newer last entry wins.
  */
 function wins(next: ListThread, held: ListThread): boolean {
-  const own = (thread: ListThread) =>
-    thread.sourceKind === "runner" && thread.place === "mac"
-  if (own(next) !== own(held)) return own(next)
+  if (next.sourceKind !== held.sourceKind) return next.sourceKind === "runner"
   // A thread lives on one runner. A second runner that names the same id gets
   // no message for the first one, so the first source keeps it.
-  if (next.sourceKind === "runner" && held.sourceKind === "runner") return false
+  if (next.sourceKind === "runner") return false
   return next.summary.seq > held.summary.seq
 }
 
@@ -66,37 +66,36 @@ function byNewest(a: ListThread, b: ListThread): number {
   )
 }
 
-/**
- * The ids of the threads that the runner of this Mac lists, or null while
- * no runner list is loaded.
- */
-function ownIds(lists: readonly (SourceList & { rows: ThreadRow[] })[]) {
-  const loaded = lists.filter((list) => list.kind === "runner" && list.loaded)
-  if (loaded.length === 0) return null
-  return new Set(loaded.flatMap((list) => list.rows.map((row) => row.id)))
+/** The ids of the threads that each loaded runner lists, by its id. */
+function listedIds(lists: readonly (SourceList & { rows: ThreadRow[] })[]) {
+  return new Map(
+    lists.flatMap(({ kind, loaded, runner, rows }) =>
+      kind === "runner" && loaded && runner !== null && runner !== undefined
+        ? [[runner, new Set(rows.map((row) => row.id))] as const]
+        : [],
+    ),
+  )
 }
 
 /**
  * Each thread of the lists once, newest first, archived and ended ones too.
  * `ownRunner` is the id of the runner of this Mac (its `GET /v1/info`), or
- * null when the app has no runner. A hub row of a thread of this Mac stays
- * out when the loaded runner list does not hold the thread: the owner
- * deleted it on this Mac, and the copy has not caught up.
+ * null when the app has no runner. A hub row of a thread of a runner that the
+ * app reads stays out when the loaded list of that runner does not hold the
+ * thread: the owner deleted it there, and the copy has not caught up.
  */
 export function joinLists(
   lists: readonly SourceList[],
   ownRunner: string | null,
 ): ListThread[] {
   const read = lists.map((list) => ({ ...list, rows: [...list.summaries] }))
-  const own = ownRunner === null ? null : ownIds(read)
+  const listed = listedIds(read)
   const byId = new Map<string, ListThread>()
   for (const list of read) {
     for (const summary of list.rows) {
       if (
         list.kind === "hub" &&
-        own !== null &&
-        summary.runner === ownRunner &&
-        !own.has(summary.id)
+        listed.get(summary.runner)?.has(summary.id) === false
       ) {
         continue
       }

@@ -318,7 +318,13 @@ test("a thread that the runner and the hub both list shows once, from the runner
   const joined = joinLists(
     [
       { source: "hub", kind: "hub", summaries: [hubCopy, other], loaded: true },
-      { source: "runner", kind: "runner", summaries: [shared], loaded: true },
+      {
+        source: "runner",
+        kind: "runner",
+        runner: RUNNER_ID,
+        summaries: [shared],
+        loaded: true,
+      },
     ],
     RUNNER_ID,
   )
@@ -341,6 +347,7 @@ test("a hub copy of a thread of this Mac that the runner dropped stays out", () 
         {
           source: "runner",
           kind: "runner",
+          runner: RUNNER_ID,
           summaries: [],
           loaded: runnerLoaded,
         },
@@ -359,6 +366,45 @@ test("a hub copy of a thread of this Mac that the runner dropped stays out", () 
     "Deleted on this Mac",
     "On the other Mac",
   ])
+})
+
+// Bug: a thread of a machine that the owner added and also paired with the hub
+// opens from the copy, so its message goes to the hub; or it comes back after a
+// delete there.
+test("a machine that the app reads wins over its hub copy", () => {
+  const shared = summary({ runner: HUB_RUNNER_ID, title: "Shared", seq: 12 })
+  const deleted = summary({ runner: HUB_RUNNER_ID, title: "Deleted there" })
+  const rows = (loaded: boolean) =>
+    joinLists(
+      [
+        {
+          source: "runner",
+          kind: "runner",
+          runner: RUNNER_ID,
+          summaries: [],
+          loaded: true,
+        },
+        {
+          source: "added",
+          kind: "runner",
+          runner: HUB_RUNNER_ID,
+          summaries: loaded ? [shared] : [],
+          loaded,
+        },
+        {
+          source: "hub",
+          kind: "hub",
+          summaries: [{ ...shared, seq: 30 }, deleted],
+          loaded: true,
+        },
+      ],
+      RUNNER_ID,
+    )
+      .map((thread) => `${thread.summary.title} ${thread.source}`)
+      .toSorted()
+  expect(rows(true)).toEqual(["Shared added"])
+  // A machine that never answered hides nothing.
+  expect(rows(false)).toEqual(["Deleted there hub", "Shared hub"])
 })
 
 // Bug: a hub that the owner pairs while the app runs shows no thread until

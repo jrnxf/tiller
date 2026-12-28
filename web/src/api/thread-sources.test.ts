@@ -37,6 +37,28 @@ test("the browser reads its hub, and the shell reads the hub only once paired", 
   expect(caps(true)).toEqual([undefined])
 })
 
+// Bug: a paired hub or an added machine that answers later moves the runner of
+// this Mac from the first place, or two machines share one path.
+test("the shell reads each added machine at the path of its runner", () => {
+  const others = ["runner-1", "runner-2"].map((runner) => ({
+    key: `runner:${runner}`,
+    origin: `app://app/remote/${runner}`,
+  }))
+  const sources = threadSources(origin, {
+    dev: false,
+    inShell: true,
+    hub: true,
+    http2: true,
+    others,
+  })
+  expect(sources.map(({ key, baseUrl }) => [key, baseUrl])).toEqual([
+    ["runner", "app://app/runner"],
+    ["runner:runner-1", "app://app/remote/runner-1"],
+    ["runner:runner-2", "app://app/remote/runner-2"],
+    ["hub", "app://app/hub"],
+  ])
+})
+
 // Bug: a dev build lists fake rows in the shell, whose thread view reads
 // only the bridge, so the row opens nothing; or it drops the hub in the
 // browser.
@@ -79,7 +101,12 @@ test("a failed newer hub check keeps the older answer, and an older answer canno
     })
   const realShell = { ...shellModule }
   const realFetch = globalThis.fetch
-  const shellApi = { getHub }
+  const shellApi = {
+    getHub,
+    remoteLinks: () => Promise.resolve([]),
+    remoteMachines: () => Promise.resolve([]),
+    onRemoteLinks: () => () => undefined,
+  }
   Object.assign(globalThis, {
     window: { location: { origin: "https://tiller.example.com" } },
     fetch: fetchStub,

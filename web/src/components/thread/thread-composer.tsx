@@ -444,7 +444,7 @@ export function ThreadComposer({
   // 5.5): of this page, of the page before a reload, and of another tab.
   const outbox = outboxAt(machineKey)
   const kept = useOutbox(machineKey)
-  const away = isAway(useRunnerView())
+  const away = isAway(useRunnerView(), machineKey)
   const machine = useOwnMachine().inline
   const withKept =
     outbox === null

@@ -16,22 +16,49 @@ import { Link } from "@tanstack/react-router"
 import * as React from "react"
 
 import { useReadPlanLimitsWhenRunnerReturns } from "@/api/limits"
-import { HOME, useOtherMachines } from "@/api/other-machines"
+import {
+  HOME,
+  isOther,
+  otherMachines,
+  useOtherMachines,
+} from "@/api/other-machines"
 import { useOwnMachine } from "@/api/own-machine"
 import { useMachineKey } from "@/app/machine"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { Button } from "@/components/ui/button"
 import { atDoor, shell } from "@/lib/shell"
 
+import type { MachineFacts } from "@/api/other-machines"
+
 /** The page reads a runner that can go away. */
 const readsRunner = shell !== undefined || atDoor
 
-/** The view of a machine that does not answer a page from its door. */
+/** The view of a machine that does not answer a page on another device. */
 const AWAY: RunnerView = { state: "restarting", reconnecting: true }
 
-/** The machine of this page is away: more than a short break. */
-export function isAway(view: RunnerView): boolean {
-  return atDoor && view.state === "restarting" && view.reconnecting
+/**
+ * A machine that this page is not on is away: more than a short break.
+ * `machine`: the key of its source.
+ */
+export function isAway(view: RunnerView, machine: string): boolean {
+  return (
+    (atDoor || isOther(machine)) &&
+    view.state === "restarting" &&
+    view.reconnecting
+  )
+}
+
+/**
+ * The view of a machine that the owner added over SSH. The app starts the
+ * runner there by itself, so no state of it asks for a button. The connection
+ * says if the machine is away, or if the app still connects.
+ */
+function overSshView(key: string, view: RunnerView): RunnerView {
+  if (view.state === "ok" || view.state === "version") return view
+  const link = otherMachines.all().find((one) => one.key === key)?.link
+  return link === "connecting" || link === "up"
+    ? { state: "restarting", reconnecting: false }
+    : AWAY
 }
 
 /**
@@ -49,6 +76,8 @@ export function useRunnerView(machine?: string): RunnerView {
  */
 export function useRunnerViews(): ReadonlyMap<string, RunnerView> {
   const snapshot = useThreadListSnapshot()
+  // The view reads the connection of each added machine.
+  useOtherMachines()
   // The time of the last timer, or of the snapshot when it is newer.
   const [tick, setNow] = React.useState(() => Date.now())
   const now = Math.max(tick, snapshot.now)
@@ -63,13 +92,15 @@ export function useRunnerViews(): ReadonlyMap<string, RunnerView> {
   }, [due])
   if (!readsRunner) return new Map()
   return new Map(
-    snapshot.sources.flatMap((source) => {
+    snapshot.sources.flatMap((source): [string, RunnerView][] => {
       if (source.config.kind !== "runner") return []
       const view = runnerViewOf(source, now)
+      const { key } = source.config
+      if (!atDoor && isOther(key)) return [[key, overSshView(key, view)]]
       // A device at the door cannot see a runner start. A runner that never
       // answered it is away, as one that answered before.
       const shown = atDoor && view.state === "starting" ? AWAY : view
-      return [[source.config.key, shown] as const]
+      return [[key, shown]]
     }),
   )
 }
@@ -79,10 +110,11 @@ type Words =
   | { kind: "line"; text: string }
   | { kind: "banner"; text: string; button: string | null }
 
-/** `machine`: the name of the machine, for a page from its door. */
-function wordsOf(view: RunnerView, machine: string): Words | null {
+/** `machine`: the name of the machine, for a page that is not on it. */
+function wordsOf(view: RunnerView, key: string, machine: string): Words | null {
   // The machine can be off for hours, so the words say what the owner sees.
-  if (isAway(view)) return { kind: "line", text: `${machine} does not answer.` }
+  if (isAway(view, key))
+    return { kind: "line", text: `${machine} does not answer.` }
   switch (view.state) {
     case "ok":
       return null
@@ -111,8 +143,8 @@ function wordsOf(view: RunnerView, machine: string): Words | null {
         kind: "banner",
         text:
           view.update === "app"
-            ? "Update the app to read this runner."
-            : "Update the runner.",
+            ? `Update the app to read ${isOther(key) ? `the runner of ${machine}` : "this runner"}.`
+            : `Update the runner${isOther(key) ? ` of ${machine}` : ""}.`,
         button: null,
       }
   }
@@ -131,29 +163,45 @@ export function RunnerBanner() {
   return (
     <>
       <MachineBanner machine={HOME} />
-      {others.map(({ key, name, signedOut, replaced }) =>
-        signedOut || replaced ? (
-          <LostMachine key={key} name={name} replaced={replaced} />
+      {others.map((machine) =>
+        lostState(machine) === null ? (
+          <MachineBanner key={machine.key} machine={machine.key} />
         ) : (
-          <MachineBanner key={key} machine={key} />
+          <LostMachine key={machine.key} machine={machine} />
         ),
       )}
     </>
   )
 }
 
-/** A machine that gives this device nothing, until the owner acts. */
-function LostMachine({ name, replaced }: { name: string; replaced: boolean }) {
+/** Why a machine gives this device nothing until the owner acts, or null. */
+const lostState = ({ signedOut, replaced, link }: MachineFacts) =>
+  signedOut
+    ? "signed-out"
+    : replaced
+      ? "replaced"
+      : link === "stopped"
+        ? "stopped"
+        : null
+
+const LOST = {
+  "signed-out": (name: string) => `${name} does not know this device.`,
+  replaced: (name: string) =>
+    `Another machine answers at the address of ${name}.`,
+  stopped: (name: string) => `The app cannot connect to ${name}.`,
+}
+
+function LostMachine({ machine }: { machine: MachineFacts }) {
+  const state = lostState(machine)
+  if (state === null) return null
   return (
     <p
       data-slot="machine-lost"
-      data-state={replaced ? "replaced" : "signed-out"}
+      data-state={state}
       role="status"
       className="mt-2 shrink-0 px-4 text-xs text-muted-foreground"
     >
-      {replaced
-        ? `Another machine answers at the address of ${name}.`
-        : `${name} does not know this device.`}{" "}
+      {LOST[state](machine.name)}{" "}
       <Link
         to="."
         search={(search) => ({ ...search, settings: "machines" })}
@@ -168,7 +216,7 @@ function LostMachine({ name, replaced }: { name: string; replaced: boolean }) {
 function MachineBanner({ machine: key }: { machine: string }) {
   const view = useRunnerView(key)
   const machine = useOwnMachine(key)
-  const words = wordsOf(view, machine.label)
+  const words = wordsOf(view, key, machine.label)
   if (words === null) return null
   if (words.kind === "line") {
     return (
@@ -225,7 +273,7 @@ export function RunnerDownNotice({
   machine: string
 }) {
   const machine = useOwnMachine(key)
-  const words = wordsOf(view, machine.label)
+  const words = wordsOf(view, key, machine.label)
   if (words === null) return null
   return (
     <div
@@ -237,7 +285,8 @@ export function RunnerDownNotice({
       <p className="text-sm text-foreground">{words.text}</p>
       {view.state !== "version" && (
         <p className="max-w-80 text-xs text-muted-foreground">
-          The thread shows again when {atDoor ? "it" : "the runner"} answers.
+          The thread shows again when{" "}
+          {atDoor || isOther(key) ? "it" : "the runner"} answers.
         </p>
       )}
       {words.kind === "banner" && words.button !== null && (

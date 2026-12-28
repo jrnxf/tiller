@@ -57,7 +57,7 @@ import {
 } from "./thread-phone"
 import { ThreadTurnView } from "./thread-turn"
 import { ownerOfState, waitsForItsMac } from "@/api/hub-owner"
-import { HOME } from "@/api/other-machines"
+import { HOME, isOther } from "@/api/other-machines"
 import { ownMachine } from "@/api/own-machine"
 import {
   hubArchivedThreadsQuery,
@@ -67,6 +67,7 @@ import {
   protocolThreadsQuery,
 } from "@/api/protocol-source"
 import { useKeptThread } from "@/api/saved-threads"
+import { useMachineKey } from "@/app/machine"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import {
   Conversation,
@@ -613,17 +614,19 @@ function setupOf(
 
 /**
  * "This Mac" for a thread of the own runner (its name in a page from its
- * door), else "Mac" (spec 5.2). A copy
+ * door, and for a machine that the owner added), else "Mac" (spec 5.2). `key`:
+ * the key of the source of the info. A copy
  * of the hub names its Mac, such as "Studio Mac" (hub copy spec 5.12). Null
  * until the info of the source loads, so the pill does not change its word.
  */
 function placeOf(
   runner: string | undefined,
   info: SourceInfo | null,
+  key: string,
   ownerName?: string,
 ): string | null {
   if (info === null) return null
-  if (runner === info.id) return ownMachine(info.name).label
+  if (runner === info.id) return ownMachine(info.name, key).label
   return ownerName ?? "Mac"
 }
 
@@ -675,7 +678,7 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
     title: summary.title ?? "New thread",
     repository: summary.place.repository,
     label: repositoryLabel(summary.place),
-    place: placeOf(summary.runner, info, summary.owner?.name),
+    place: placeOf(summary.runner, info, key, summary.owner?.name),
     setup: setupOf(summary.worktree),
     status:
       summaryStatus(
@@ -1630,6 +1633,7 @@ export function ThreadView({
   React.useEffect(() => {
     if (threadId !== undefined) dropPrimedLog(threadId)
   }, [threadId])
+  const machine = useMachineKey()
   const { log, connection, earlier, inStepAt, sureAt } = useThreadLog(
     source,
     history,
@@ -1740,6 +1744,7 @@ export function ThreadView({
   const place = placeOf(
     runner,
     info,
+    machine,
     summary?.owner?.name ?? ownerOfState(log.state)?.name,
   )
   // "Open in" needs the shell and a folder of a thread of this Mac. The main
@@ -1747,14 +1752,18 @@ export function ThreadView({
   const thread = threadId ?? summary?.id
   const openIn =
     shell !== undefined &&
+    machine === HOME &&
     place === "This Mac" &&
     thread !== undefined &&
     threadPlace?.folder !== undefined
       ? thread
       : null
-  // The terminal needs the shell and a thread of this Mac (issue 17).
+  // The terminal needs the shell and a thread of this Mac (issue 17), or of a
+  // machine that the owner added.
   const terminalOn =
-    shell !== undefined && place === "This Mac" && thread !== undefined
+    shell !== undefined &&
+    thread !== undefined &&
+    (place === "This Mac" || isOther(machine))
   const { openLast } = useOpenInEditor(openIn ?? "")
   const openPath = React.useMemo(
     () =>
