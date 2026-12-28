@@ -72,15 +72,15 @@ export function pageFiles(): Plugin {
         files[`/${name}`] = `sha256-${hashOf(body, "base64")}`
       }
 
-      const id = hashOf(JSON.stringify([html, files]), "hex").slice(0, 16)
+      // The worker is a part of the build: two builds that differ only in it
+      // must not share a cache.
+      const worker = join(outDir, "sw.js")
+      const code = await readFile(worker, "utf8")
+      const id = hashOf(JSON.stringify([html, files, code]), "hex").slice(0, 16)
       const tag = `<meta name="${BUILD_META}" content="${id}" />`
       await writeFile(page, replaceOnce(html, "<head>", `<head>\n    ${tag}`))
-      const worker = join(outDir, "sw.js")
       const list = JSON.stringify({ id, tag, files })
-      await writeFile(
-        worker,
-        `self.tillerBuild = ${list}\n${await readFile(worker, "utf8")}`,
-      )
+      await writeFile(worker, `self.tillerBuild = ${list}\n${code}`)
     },
   }
 }

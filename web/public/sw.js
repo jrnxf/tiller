@@ -120,7 +120,7 @@ self.addEventListener("notificationclick", (event) => {
 // fails, and the worker and the files of the old build stay. The switch to the
 // new build is the one step that the browser makes after the install.
 //
-// Only `install` writes to the cache, and only files of that list. So no
+// Only `saveBuild` writes to the cache, and only files of that list. So no
 // answer of `/v1/`, no pairing and no credential can enter it.
 //
 // A dev server has no list, and then this part does nothing.
@@ -162,14 +162,16 @@ async function fetchFile(path, integrity) {
 }
 
 async function saveBuild() {
+  // The page first: a machine with another build has no use for the rest.
+  const page = await fetchPage()
   // Each file is here before the first one is saved.
-  const files = await Promise.all([
-    fetchPage().then((page) => ["/", page]),
-    ...Object.entries(build.files).map(async ([path, integrity]) => [
+  const files = await Promise.all(
+    Object.entries(build.files).map(async ([path, integrity]) => [
       path,
       await fetchFile(path, integrity),
     ]),
-  ])
+  )
+  files.push(["/", page])
   try {
     const cache = await self.caches.open(cacheName)
     await Promise.all(files.map(([path, answer]) => cache.put(path, answer)))
@@ -180,13 +182,60 @@ async function saveBuild() {
   }
 }
 
+async function install() {
+  try {
+    await saveBuild()
+  } catch (error) {
+    // The worker of the old build stays, with its files. With no such worker,
+    // this one starts without files, because a push needs a worker.
+    if (self.registration.active) throw error
+  }
+}
+
+let savedAgain = false
+
+/**
+ * Saves the build again after the browser lost it or could not read it. One
+ * try in the life of this worker, because a disk can stay full. The browser
+ * starts a worker anew when the app opens after a pause.
+ */
+async function saveAgain() {
+  if (savedAgain) return
+  savedAgain = true
+  // With no copy, the machine still serves the page.
+  await saveBuild().catch(() => undefined)
+}
+
 async function removeOldBuilds() {
   // The names come in the order in which the caches were made.
-  const old = (await self.caches.keys()).filter(
-    (name) => name.startsWith(cachePrefix) && name !== cacheName,
-  )
+  const old = await otherBuilds()
   await Promise.all(
     old.slice(0, -oldBuilds).map((name) => self.caches.delete(name)),
+  )
+}
+
+/**
+ * A saved file, or undefined when there is none or the browser cannot read it.
+ * It reads the whole body here: an answer that breaks on its way to the page
+ * leaves the page blank.
+ */
+async function readSaved(path, name) {
+  try {
+    const saved = await self.caches.match(path, {
+      cacheName: name,
+      ignoreVary: true,
+    })
+    return saved && new Response(await saved.arrayBuffer(), saved)
+  } catch {
+    return undefined
+  }
+}
+
+/** The names of the caches of the other builds. */
+async function otherBuilds() {
+  const names = await self.caches.keys().catch(() => [])
+  return names.filter(
+    (name) => name.startsWith(cachePrefix) && name !== cacheName,
   )
 }
 
@@ -206,8 +255,7 @@ async function machineFirst(request, path) {
   } catch {
     // No connection.
   }
-  const cache = await self.caches.open(cacheName)
-  const saved = await cache.match(path, { ignoreVary: true })
+  const saved = await readSaved(path, cacheName)
   if (!saved) return answer
   // Chromium holds the next request of a URL while an older one waits. So a
   // reload after the machine wakes would show the saved page again.
@@ -215,15 +263,38 @@ async function machineFirst(request, path) {
   return saved
 }
 
+/** The page. An open that the machine answers also checks the saved page. */
+function openPage(event) {
+  const answer = machineFirst(event.request, "/")
+  event.respondWith(answer)
+  event.waitUntil(
+    answer.then(
+      async ({ ok }) => {
+        if (ok && !(await readSaved("/", cacheName))) await saveAgain()
+      },
+      () => undefined,
+    ),
+  )
+}
+
 /** A file with a hash in its name is the same in each build that has it. */
-async function savedFirst(request) {
-  const saved = await self.caches.match(request.url, { ignoreVary: true })
-  return saved || self.fetch(request)
+async function savedFirst(event, path) {
+  const saved = await readSaved(path, cacheName)
+  if (saved) return saved
+  for (const name of await otherBuilds()) {
+    const older = await readSaved(path, name)
+    if (older) return older
+  }
+  const answer = await self.fetch(event.request)
+  if (answer.ok && Object.hasOwn(build.files, path)) {
+    event.waitUntil(saveAgain())
+  }
+  return answer
 }
 
 if (build) {
   self.addEventListener("install", (event) => {
-    event.waitUntil(saveBuild())
+    event.waitUntil(install())
   })
 
   self.addEventListener("activate", (event) => {
@@ -236,12 +307,12 @@ if (build) {
     if (request.method !== "GET" || origin !== self.location.origin) return
     if (/^\/(?:v1|api|hooks)(?:\/|$)/.test(pathname)) return
     if (pathname.startsWith("/assets/")) {
-      event.respondWith(savedFirst(request))
+      event.respondWith(savedFirst(event, pathname))
     } else if (Object.hasOwn(build.files, pathname)) {
       event.respondWith(machineFirst(request, pathname))
     } else if (request.mode === "navigate" && !/\.[^/.]+$/.test(pathname)) {
       // Each path of the app is the one page, as the server has it.
-      event.respondWith(machineFirst(request, "/"))
+      openPage(event)
     }
   })
 }
