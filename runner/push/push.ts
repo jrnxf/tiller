@@ -28,9 +28,13 @@ import {
   type VapidDetails,
 } from "../../shared/notify/web-push"
 import { makePushAgent } from "./address"
-import { openPushKeys } from "./keys"
+import { openPushKeys, type PushKeyFile } from "./keys"
 
-import type { PushState, PushSubscribe } from "@jrnxf/tiller/chat/protocol"
+import type {
+  PushKeys,
+  PushState,
+  PushSubscribe,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationNews, Taken } from "../clock/clock"
 import type { Runner } from "../core/core"
@@ -75,6 +79,7 @@ export type PushOptions = {
     Runner,
     | "access"
     | "clock"
+    | "id"
     | "push"
     | "ready"
     | "thread"
@@ -84,6 +89,8 @@ export type PushOptions = {
   >
   /** True while the door is on. No push goes out for a door that is off. */
   isOn: () => boolean
+  /** The public origin of the door of this machine, or null with none. */
+  origin: () => string | null
   now?: () => number
   /** In place of the send over HTTPS. */
   send?: SendPush
@@ -104,6 +111,10 @@ export type Push = {
   report(device: string, id: string): boolean
   /** When each device last said that a push came, by the id of the device. */
   lastReports(): ReadonlyMap<string, number | null>
+  /** The key pair, for another machine of the owner. Never for the door. */
+  keys(): PushKeys
+  /** Signs with the pair of the home, when it can (runner/push/keys.ts). */
+  takeKeys(keys: PushKeys): ReturnType<PushKeyFile["take"]>
   stop(): Promise<void>
 }
 
@@ -152,19 +163,35 @@ export function startPush(options: PushOptions): Push {
     timers.add(timer)
   }
 
-  /** The subscriptions that get a push now. */
-  function targets(): PushSubscriptionRow[] {
-    if (stopped || !isOn()) return []
+  /** The subscriptions of the devices whose credential still works. */
+  function live(): PushSubscriptionRow[] {
     const rows = core.push.list()
     if (rows.length === 0) return rows
     // A credential that ended takes no push: a lost phone goes quiet too.
-    const live = new Set(
+    const devices = new Set(
       core.access
         .devices()
         .filter(({ expired }) => !expired)
         .map(({ id }) => id),
     )
-    return rows.filter(({ device }) => live.has(device))
+    return rows.filter(({ device }) => devices.has(device))
+  }
+
+  /** The subscriptions that get a push now. */
+  function targets(): PushSubscriptionRow[] {
+    return stopped || !isOn() ? [] : live()
+  }
+
+  /**
+   * The notice for the page that subscribed. A phone whose page comes from
+   * another machine opens the thread there, so its link names this machine.
+   */
+  function noticeFor(notice: PushNotice, origin: string): PushNotice {
+    if (origin === options.origin()) return notice
+    const url = new URL(notice.url, origin)
+    if (url.origin !== origin) return notice
+    url.searchParams.set("machine", core.id)
+    return { ...notice, url: url.href }
   }
 
   /** One send to one device, with what follows its outcome. */
@@ -174,7 +201,7 @@ export function startPush(options: PushOptions): Push {
   ): Promise<PushOutcome> {
     const { auth, device, endpoint, origin, p256dh } = row
     const id = randomUUID()
-    const payload = buildPayload(notice, origin, id)
+    const payload = buildPayload(noticeFor(notice, origin), origin, id)
     sent.set(id, { device, at: now() })
     for (const old of sent.keys()) {
       if (sent.size <= KEPT_SENDS) break
@@ -183,7 +210,7 @@ export function startPush(options: PushOptions): Push {
     let outcome = await send(
       { endpoint, keys: { p256dh, auth } },
       payload,
-      keys(),
+      keys.read(),
     )
     if (outcome.state === "gone" && now() - row.madeAt < NEW_SUBSCRIPTION_MS) {
       const message = `status ${outcome.status} for a new subscription`
@@ -498,7 +525,7 @@ export function startPush(options: PushOptions): Push {
     state(device) {
       const row = core.push.of(device)
       return {
-        publicKey: keys().publicKey,
+        publicKey: keys.read().publicKey,
         subscription:
           row === null
             ? null
@@ -532,6 +559,11 @@ export function startPush(options: PushOptions): Push {
     },
     lastReports: () =>
       new Map(core.push.list().map((row) => [row.device, row.reportedAt])),
+    keys() {
+      const { publicKey, privateKey } = keys.read()
+      return { publicKey, privateKey }
+    },
+    takeKeys: (pair) => keys.take(pair, () => live().length > 0),
     async stop() {
       if (stopped) return
       offThreads()

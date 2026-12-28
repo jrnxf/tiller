@@ -23,6 +23,7 @@ const machine = (change: Partial<RemoteMachine>): RemoteMachine => ({
   logoutScope: null,
   atReboot: null,
   lostEnv: [],
+  pushKey: "shared",
   fault: null,
   checkedAt: 0,
   ...change,
@@ -66,4 +67,16 @@ test("a host with automations says what a reboot does to them", () => {
   expect(serviceNote(service)).toBe(
     "tiller runs there as a service. It starts again after dev@build-box reboots.",
   )
+})
+
+// Bug: a job on my server finished, my phone said nothing, and Settings showed
+// the server as fine.
+test("a host that sends no push to the phone says so, and what to do", () => {
+  const own = machineNotices(machine({ pushKey: "own" }), "0.1.0-pre.9")
+  expect(own).toHaveLength(1)
+  expect(own[0]).toContain("Turn them off on that device")
+  const service = machine({ pushKey: null, atReboot: "starts" })
+  expect(machineNotices(service, "0.1.0-pre.9")).toHaveLength(1)
+  // A Reconnect does not change an older runner: only the version notice shows.
+  expect(machineNotices(service, "0.1.0-pre.10")).toHaveLength(1)
 })

@@ -3,11 +3,12 @@
 // home holds fake runner binaries in `~/.tiller/runner/versions/`, as an
 // install leaves them.
 
-import { afterAll, expect, test } from "bun:test"
+import { afterAll, expect, spyOn, test } from "bun:test"
 import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -46,7 +47,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 shift
-exec env -i HOME='${home}' PATH=/usr/bin:/bin "$@"
+exec env -i HOME='${home}' PATH=/usr/bin:/bin /bin/sh -c "$*"
 `,
   )
   chmodSync(ssh, 0o755)
@@ -92,6 +93,7 @@ async function known(
     logoutScope: null,
     atReboot: null,
     lostEnv: [],
+    pushKey: null,
     fault: null,
     checkedAt: 0,
     ...extra,
@@ -100,8 +102,14 @@ async function known(
   return machine
 }
 
-const deps = (folder: string, ssh: string, version: string) => ({
+const deps = (
+  folder: string,
+  ssh: string,
+  version: string,
+  socket = join(folder, "runner.sock"),
+) => ({
   folder,
+  socket,
   ssh,
   version,
   emit: () => undefined,
@@ -206,4 +214,78 @@ test("Remove from this Mac keeps the machine when the runner on the host does no
   )
   expect(result).toMatchObject({ ok: false, fault: { kind: "stop" } })
   expect(readMachines(folder)).toHaveLength(1)
+})
+
+// "The machine that I added finished, and my phone stayed quiet", and "each
+// user of the host read my push key in the list of processes".
+test("Reconnect gives the push key of this Mac to the host on stdin only, and the page of this Mac may read the host", async () => {
+  const { home, folder, ssh } = host()
+  const door = "https://build.example.com"
+  const mac = "https://mac.example.com"
+  const keys = { publicKey: "public-1", privateKey: "private-1" }
+  const puts: unknown[] = []
+  const socket = join(folder, "runner.sock")
+  const local = Bun.serve({
+    unix: socket,
+    async fetch(request) {
+      const { pathname } = new URL(request.url)
+      if (pathname === "/v1/push/keys") return Response.json(keys)
+      if (pathname === "/v1/home") {
+        return Response.json({ home: null, door: mac, push: null })
+      }
+      puts.push([request.method, pathname, await request.json()])
+      return Response.json({ machines: [] })
+    },
+  })
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined)
+  try {
+    const call = deps(folder, ssh, "0.1.0-pre.9", socket)
+    const saved = () => readMachines(folder)[0]?.pushKey
+    /** A runner that notes what it gets, and gives `answer` to `home`. */
+    const hostRunner = (answer: object, takesHome = true) => {
+      runner(home, "0.1.0-pre.9", {})
+      writeFileSync(
+        join(home, REMOTE_FOLDER, "versions/0.1.0-pre.9/tiller-runner"),
+        `#!/bin/sh
+if [ "$1" = home ]; then
+  echo "$@" > "$HOME/args"; env > "$HOME/env"; cat > "$HOME/stdin"
+  printf 'Welcome to {the host}\\n%s\\n' '${JSON.stringify(answer)}'
+else
+  printf '%s\\n' '${JSON.stringify({ ...UP, takesHome })}'
+fi
+`,
+      )
+    }
+    await known(folder, "0.1.0-pre.9")
+
+    // An older runner takes an unknown command as a start of the runner.
+    hostRunner({}, false)
+    await reconnectMachine(call, "m1")
+    expect(await Bun.file(join(home, "args")).exists()).toBe(false)
+    expect(saved()).toBeNull()
+
+    hostRunner({ ok: true, home: mac, door, push: "shared" })
+    await reconnectMachine(call, "m1")
+    const read = (name: string) => readFileSync(join(home, name), "utf8")
+    expect(JSON.parse(read("stdin"))).toEqual({ push: keys, home: mac })
+    expect(read("args").trim()).toBe("home --json")
+    expect(read("env")).not.toContain(keys.privateKey)
+    expect(saved()).toBe("shared")
+    expect(puts).toEqual([
+      ["PUT", "/v1/door/machines", { key: "ssh:m1", origin: door }],
+    ])
+
+    // A try that fails does not say that the phone lost the machine.
+    hostRunner({ ok: false, error: "No runner answers." })
+    expect(await reconnectMachine(call, "m1")).toMatchObject({ ok: true })
+    expect(saved()).toBe("shared")
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(keys.privateKey)
+
+    hostRunner({ ok: true, home: mac, door: null, push: "own" })
+    await reconnectMachine(call, "m1")
+    expect(saved()).toBe("own")
+  } finally {
+    warn.mockRestore()
+    await local.stop(true)
+  }
 })

@@ -1,10 +1,13 @@
+import { pushKeysSchema, type PushKeys } from "@jrnxf/tiller/chat/protocol"
 // The VAPID key pair of this runner (no server spec 5.6). A push service
 // takes a push for a subscription only from the key that made it, so a lost
 // key ends each subscription.
 //
-// The file is made on the first use. The private key leaves it only as the
-// signature of a push: no answer of the door and no line of the log holds it.
-import { randomUUID } from "node:crypto"
+// The file is made on the first use. The private key leaves it as the signature
+// of a push, and over the socket to a program of the owner, which gives it to
+// another machine of the owner (no server spec 5.7). No answer of the door and
+// no line of the log holds it.
+import { createECDH, randomUUID } from "node:crypto"
 import {
   closeSync,
   fsyncSync,
@@ -16,7 +19,6 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 import { generateVAPIDKeys } from "web-push"
-import { z } from "zod"
 
 import type { VapidDetails } from "../../shared/notify/web-push"
 
@@ -29,13 +31,7 @@ export const PUSH_KEYS_FILE = "push-keys.json"
  */
 const SUBJECT = "https://github.com/jrnxf/tiller"
 
-const keysSchema = z.object({
-  publicKey: z.string().min(1),
-  privateKey: z.string().min(1),
-})
-type Keys = z.infer<typeof keysSchema>
-
-function readKeys(file: string): Keys | null {
+function readKeys(file: string): PushKeys | null {
   let text: string
   try {
     text = readFileSync(file, "utf8")
@@ -44,7 +40,7 @@ function readKeys(file: string): Keys | null {
     throw error
   }
   try {
-    return keysSchema.parse(JSON.parse(text))
+    return pushKeysSchema.parse(JSON.parse(text))
   } catch {
     // A new pair in its place would end each subscription with no word.
     throw new Error(
@@ -54,7 +50,7 @@ function readKeys(file: string): Keys | null {
 }
 
 /** Writes the pair whole or not at all, with mode 0600. */
-function writeKeys(file: string, keys: Keys): void {
+function writeKeys(file: string, keys: PushKeys): void {
   const temp = `${file}.${randomUUID()}.tmp`
   try {
     const handle = openSync(temp, "wx", 0o600)
@@ -71,18 +67,52 @@ function writeKeys(file: string, keys: Keys): void {
   }
 }
 
-/** The key pair of the data folder. The first call reads or makes it. */
-export function openPushKeys(folder: string): () => VapidDetails {
+/** Whether the private key makes the public one. A push service says no to
+ * each push of a pair that does not fit. */
+function fits({ publicKey, privateKey }: PushKeys): boolean {
+  try {
+    const curve = createECDH("prime256v1")
+    curve.setPrivateKey(Buffer.from(privateKey, "base64url"))
+    return curve.getPublicKey().toString("base64url") === publicKey
+  } catch {
+    return false
+  }
+}
+
+export type PushKeyFile = {
+  /** The key pair. The first call reads or makes it. */
+  read(): VapidDetails
+  /**
+   * Signs with this pair from now on. `own`: this machine keeps its own pair,
+   * because `used` says that a device has a subscription made with it, and a
+   * push service takes no push of another pair for it. Null: no pair of keys.
+   */
+  take(next: PushKeys, used: () => boolean): "shared" | "own" | null
+}
+
+export function openPushKeys(folder: string): PushKeyFile {
   const file = join(folder, PUSH_KEYS_FILE)
-  let keys: Keys | null = null
-  return () => {
-    if (keys === null) {
-      keys = readKeys(file)
+  let keys: PushKeys | null = null
+  return {
+    read() {
       if (keys === null) {
-        keys = generateVAPIDKeys()
-        writeKeys(file, keys)
+        keys = readKeys(file)
+        if (keys === null) {
+          keys = generateVAPIDKeys()
+          writeKeys(file, keys)
+        }
       }
-    }
-    return { ...keys, subject: SUBJECT }
+      return { ...keys, subject: SUBJECT }
+    },
+    take({ publicKey, privateKey }, used) {
+      const next = { publicKey, privateKey }
+      if (!fits(next)) return null
+      keys ??= readKeys(file)
+      if (keys?.publicKey === publicKey) return "shared"
+      if (keys !== null && used()) return "own"
+      writeKeys(file, next)
+      keys = next
+      return "shared"
+    },
   }
 }

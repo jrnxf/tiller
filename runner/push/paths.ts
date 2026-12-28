@@ -22,7 +22,7 @@ export type PushRequest = {
   method: string
   pathname: string
   device: string
-  /** The public origin of the door, where the page of the device lives. */
+  /** The public origin where the page of the device lives: the door, or the home. */
   origin: string
   /** The JSON of the body, or null for none. */
   body: unknown

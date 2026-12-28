@@ -2,7 +2,7 @@
 // spec 5.3). The door answers 404 to each path that no line of `DOOR_PATHS`
 // names, so a new path of the socket stays closed until a task adds its line
 // here. The terminals, the pairings, the removal of a device, the settings of
-// the runner, the door itself, the hub and the repositories have no line on
+// the runner, the door itself, the home, the push key, the hub and the repositories have no line on
 // purpose.
 import { DOOR_CHECK_PATH } from "./door-check"
 
@@ -25,7 +25,7 @@ export type DoorPath = {
    * - command: as absent, for a command of `DOOR_COMMANDS`.
    * - automation-settings: as absent, for a patch that names no `modes`.
    * - upload: the handler reads the raw bytes, under the upload bounds.
-   * - redeem, check, device, push: the door answers itself.
+   * - redeem, check, device, machines, push: the door answers itself.
    */
   serve?:
     | "stream"
@@ -35,6 +35,7 @@ export type DoorPath = {
     | "redeem"
     | "check"
     | "device"
+    | "machines"
     | "push"
   /** The most bytes of a JSON body. With none, the path takes no body. */
   maxBody?: number
@@ -79,6 +80,8 @@ export const DOOR_PATHS: readonly DoorPath[] = [
     public: true,
   },
   { method: "GET", path: "/v1/devices", serve: "device" },
+  // The origins that the page may read. Only the socket changes them.
+  { method: "GET", path: "/v1/door/machines", serve: "machines" },
   // The push of the device that asks, and of no other.
   { method: "GET", path: "/v1/push", serve: "push" },
   { method: "PUT", path: "/v1/push", serve: "push", maxBody: 4 * KIB },

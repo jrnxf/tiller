@@ -154,6 +154,16 @@ function binaryOf(version: string): string {
 }
 
 /**
+ * The command that tells a runner about this Mac (`home.ts`). Its input holds
+ * the private push key, so it is no script: `sh -s` would take the key as text
+ * of the script, and some shells keep a here-document in a file. The login
+ * shell of the host reads the words.
+ */
+export function homeCommand(version: string): string[] {
+  return [binaryOf(version), "home", "--json"]
+}
+
+/**
  * A sh function that runs `"$1" start --json` and sets LINE and RC (runner
  * issue 39). The line goes through the file `$2`, not a pipe: the detached
  * runner holds no end of it open. On Linux with systemd-run and linger on, it runs it in a user
@@ -494,6 +504,8 @@ export const startLineSchema = z.discriminatedUnion("status", [
     // What a reboot does to the automations. An older runner does not say.
     atReboot: z.enum(["starts", "stops"]).nullable().default(null),
     lostEnv: z.array(z.string()).default([]),
+    // Whether the command of the runner knows `home --json`.
+    takesHome: z.boolean().default(false),
   }),
   z.object({
     ok: z.literal(true),

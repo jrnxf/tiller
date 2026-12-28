@@ -214,6 +214,13 @@ export type RemoteMachine = {
    * have. With one, the runner makes no service, and `atReboot` is `stops`.
    */
   lostEnv: string[]
+  /**
+   * Whether the runner signs its pushes with the key of this Mac, so one
+   * subscription of a phone takes them. `own`: it keeps its own key, because a
+   * device of that host has notifications with it. Null: the key did not
+   * reach it yet.
+   */
+  pushKey: "shared" | "own" | null
   fault: RemoteFault | null
   /** When the app last connected, in ms since the epoch. */
   checkedAt: number

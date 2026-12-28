@@ -36,24 +36,28 @@ const DATA_PATH = /^\/(?:v1|api|hooks)(?:\/|$)/
 
 const HAS_EXTENSION = /\.[^/.]+$/
 
-/** The headers of the service for its page (`platform/http/server.ts`). */
-const PAGE_HEADERS = {
-  "content-security-policy": [
+/**
+ * The policy of the service for its page (`platform/http/server.ts`), and the
+ * page may read each machine that the owner added. `machineOriginSchema` keeps
+ * each of them one plain origin.
+ */
+const policy = (machines: readonly string[]) =>
+  [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    "connect-src 'self'",
+    ["connect-src 'self'", ...machines].join(" "),
     "worker-src 'self'",
     "manifest-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
-  ].join("; "),
-  "permissions-policy": "camera=(), microphone=(), geolocation=()",
-} as const
+  ].join("; ")
+
+const PERMISSIONS = "camera=(), microphone=(), geolocation=()"
 
 type PageFile = {
   type: string
@@ -124,9 +128,11 @@ function takesBrotli(header: string | null): boolean {
 
 /**
  * The page and its files, or null for a request of another kind. It reads the
- * build once, at the first request.
+ * build once, at the first request. `machines`: the origins of the other
+ * machines of the owner, which only the page itself gets.
  */
 export function openDoorPage(
+  machines: () => readonly string[],
   folder = WEB_DIST,
 ): (request: Request, url: URL) => Promise<Response | null> {
   let page: Promise<PageFiles | null> | null = null
@@ -151,7 +157,8 @@ export function openDoorPage(
     const file = files.get(name)
     if (file === undefined) return null
     const headers = new Headers({
-      ...PAGE_HEADERS,
+      "content-security-policy": policy(name === INDEX ? machines() : []),
+      "permissions-policy": PERMISSIONS,
       "content-type": file.type,
       // Vite puts a hash of the content in each name under `assets/`.
       "cache-control": name.startsWith("assets/")

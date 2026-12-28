@@ -23,7 +23,9 @@ import {
   type RemoteStepName,
   type RemoteTrustResult,
 } from "../contract"
+import { runnerSocket } from "./bridge"
 import { type Feature, type ShellContext } from "./feature"
+import { forgetHome, shareHome } from "./remote/home"
 import {
   assetOf,
   installScript,
@@ -142,6 +144,8 @@ export type RemoteDeps = {
   folder: string
   ssh: string
   version: string
+  /** The socket of the runner of this Mac. */
+  socket: string
   emit: (step: RemoteStep) => void
   now?: () => number
 }
@@ -254,6 +258,7 @@ function machineOf(
     logoutScope: RemoteMachine["logoutScope"]
     atReboot: RemoteMachine["atReboot"]
     lostEnv: string[]
+    pushKey: RemoteMachine["pushKey"]
   },
   result: SshResult,
   failed: RemoteFault | null,
@@ -294,6 +299,25 @@ function machineOf(
       (down === null ? null : fault("start", "start", down.error, down.reason)),
     checkedAt: (deps.now ?? Date.now)(),
   }
+}
+
+/**
+ * The machine after it learned of this Mac, when its runner is up. A try that
+ * fails keeps what an earlier one reached.
+ */
+async function withHome(
+  deps: RemoteDeps,
+  installed: string,
+  machine: RemoteMachine,
+  result: SshResult,
+): Promise<RemoteMachine> {
+  const start = parseScript(result.stdout).start
+  if (machine.state !== "up" || start?.status !== "up" || !start.takesHome) {
+    return machine
+  }
+  const { ssh, socket } = deps
+  const shared = await shareHome({ socket, ssh, machine, version: installed })
+  return { ...machine, pushKey: shared ?? machine.pushKey }
 }
 
 export async function addMachine(
@@ -342,12 +366,12 @@ export async function addMachine(
   if (failed === null && start?.status === "down") {
     failed = fault("start", "start", start.error, start.reason)
   }
-  step(current, failed === null ? "done" : "failed")
   // A failed first add keeps no card. A failed reinstall keeps the card with the fault.
   if (failed !== null && known === null) {
+    step(current, "failed")
     return { ok: false, fault: failed, machine: null, key: null }
   }
-  const machine = machineOf(
+  const started = machineOf(
     deps,
     deps.version,
     {
@@ -360,10 +384,13 @@ export async function addMachine(
       logoutScope: known?.logoutScope ?? null,
       atReboot: known?.atReboot ?? null,
       lostEnv: known?.lostEnv ?? [],
+      pushKey: known?.pushKey ?? null,
     },
     result,
     failed,
   )
+  const machine = await withHome(deps, deps.version, started, result)
+  step(current, failed === null ? "done" : "failed")
   await update(deps.folder, (machines) => withMachine(machines, machine))
   return failed === null
     ? { ok: true, machine }
@@ -395,7 +422,8 @@ export async function reconnectMachine(
     result.fault !== null
       ? sshFault(result.fault, "connect")
       : scriptFault(result, "start")
-  const machine = machineOf(deps, known.version, known, result, failed)
+  const started = machineOf(deps, known.version, known, result, failed)
+  const machine = await withHome(deps, known.version, started, result)
   deps.emit({
     host: known.host,
     step: "start",
@@ -432,6 +460,7 @@ export async function removeMachine(
     await update(deps.folder, (machines) =>
       machines.filter((item) => item.id !== id),
     )
+    await forgetHome(deps.socket, id)
     return { ok: true }
   }
   const result = await runSsh({
@@ -460,10 +489,12 @@ export async function removeMachine(
     managed: null,
     atReboot: null,
     lostEnv: [],
+    pushKey: null,
     fault: null,
     checkedAt: (deps.now ?? Date.now)(),
   }
   await update(deps.folder, (machines) => withMachine(machines, machine))
+  await forgetHome(deps.socket, id)
   return { ok: true }
 }
 
@@ -472,6 +503,7 @@ function depsOf(context: ShellContext): RemoteDeps {
     folder: context.dataDir,
     ssh: sshOf(context),
     version: TILLER_VERSION,
+    socket: runnerSocket(),
     emit: (step) => {
       context.window()?.webContents.send(channelOf("onRemoteAddStep"), step)
     },

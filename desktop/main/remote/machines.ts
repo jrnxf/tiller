@@ -48,6 +48,8 @@ const machineSchema = z.object({
   // A file from before no-server issue 16 has no such field.
   atReboot: z.enum(["starts", "stops"]).nullable().default(null),
   lostEnv: z.array(z.string()).default([]),
+  // A file from before no-server issue 17 has no such field.
+  pushKey: z.enum(["shared", "own"]).nullable().default(null),
   fault: faultSchema.nullable(),
   checkedAt: z.number(),
 })
