@@ -26,19 +26,21 @@ afterEach(() => {
 function setup() {
   const folder = mkdtempSync(join(tmpdir(), "runner-access-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
-  const clock = { now: 1_000_000 }
+  // `now` is the wall clock, which can step. `elapsed` only goes on.
+  const clock = { now: 1_000_000, elapsed: 5_000 }
   const now = () => clock.now
+  const elapsed = () => clock.elapsed
   let store = openStore({ folder, now })
   cleanups.push(() => store.close())
   return {
     folder,
     clock,
-    access: openAccess({ rows: store.access, now }),
+    access: openAccess({ rows: store.access, now, elapsed }),
     /** The access of a runner that starts again on the same folder. */
     restart() {
       store.close()
       store = openStore({ folder, now })
-      return openAccess({ rows: store.access, now })
+      return openAccess({ rows: store.access, now, elapsed })
     },
   }
 }
@@ -61,8 +63,14 @@ test("a pairing link that I used on my phone lets a second person in", () => {
   // A new pairing must not open the used one again.
   const next = access.makePairing()
   expect(access.redeem({ ...phone, code })).toEqual(invalid)
-  clock.now += PAIRING_LIFETIME_MS
+  clock.elapsed += PAIRING_LIFETIME_MS
+  // The clock of the machine stepped back meanwhile.
+  clock.now -= DAY
   expect(access.redeem({ ...phone, code: next.code })).toEqual(invalid)
+  // A machine that slept: the wall clock alone went on.
+  const slept = access.makePairing()
+  clock.now += PAIRING_LIFETIME_MS
+  expect(access.redeem({ ...phone, code: slept.code })).toEqual(invalid)
   expect(access.devices()).toHaveLength(1)
 })
 
@@ -104,7 +112,9 @@ test("a person who guesses codes gets more than 10 tries in a minute", () => {
     ok: false,
     error: "pairing_limit",
   })
-  clock.now += MINUTE
+  // A step back of the wall clock must not lock the owner out for longer.
+  clock.elapsed += MINUTE
+  clock.now -= MINUTE
   expect(access.redeem({ ...phone, code }).ok).toBe(true)
 })
 

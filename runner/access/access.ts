@@ -41,7 +41,10 @@ export type RedeemResult =
   | { ok: false; error: "pairing_invalid" | "pairing_limit" }
 
 export type Access = {
-  /** Makes a pairing. Its code works one time, until `expiresAt`. */
+  /**
+   * Makes a pairing. Its code works one time, until `expiresAt` or the end
+   * of this process.
+   */
   makePairing(): { code: string; expiresAt: number }
   /**
    * Redeems a typed code for the credential of a new device. The caller
@@ -79,10 +82,22 @@ export type Access = {
 export function openAccess(options: {
   rows: AccessRows
   now?: () => number
+  /**
+   * Ms on a clock that no person and no time server sets. It measures the
+   * window of the failed redeems and the life of a code.
+   */
+  elapsed?: () => number
 }): Access {
   const { rows } = options
   const now = options.now ?? Date.now
+  const elapsed = options.elapsed ?? (() => performance.now())
   const limiter = createRedeemLimiter()
+  // The end of each open code by its digest, on the clock of `elapsed`. The
+  // store checks the end on the wall clock too, and a code works only while
+  // both say so: a wall clock that steps back cannot give a code more time,
+  // and the time that the machine sleeps, which `elapsed` can miss, counts.
+  // A code of an earlier process has no end here, so a restart ends it.
+  const ends = new Map<string, number>()
   const open = new Map<string, Set<() => void>>()
 
   return {
@@ -90,26 +105,36 @@ export function openAccess(options: {
       const at = now()
       const code = makePairingCode()
       const expiresAt = at + PAIRING_LIFETIME_MS
-      rows.addPairing({ digest: secretDigest(code), expiresAt }, at)
+      const digest = secretDigest(code)
+      rows.addPairing({ digest, expiresAt }, at)
+      const start = elapsed()
+      for (const [old, end] of ends) if (end <= start) ends.delete(old)
+      ends.set(digest, start + PAIRING_LIFETIME_MS)
       return { code, expiresAt }
     },
 
     redeem({ code: typed, name, client }) {
-      const at = now()
-      const release = limiter.take(at)
+      const time = elapsed()
+      const release = limiter.take(time)
       if (release === null) return { ok: false, error: "pairing_limit" }
       const code = readPairingCode(typed)
       if (code === null) return { ok: false, error: "pairing_invalid" }
+      const digest = secretDigest(code)
+      const end = ends.get(digest)
+      if (end === undefined || end <= time) {
+        return { ok: false, error: "pairing_invalid" }
+      }
       const device = crypto.randomUUID()
       const credential = makeCredential("device")
-      const made = rows.usePairing(secretDigest(code), {
+      const made = rows.usePairing(digest, {
         id: device,
         name,
         client,
         digest: secretDigest(credential),
-        madeAt: at,
+        madeAt: now(),
       })
       if (!made) return { ok: false, error: "pairing_invalid" }
+      ends.delete(digest)
       release()
       return { ok: true, device, credential }
     },
