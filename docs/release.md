@@ -25,7 +25,7 @@ A release is a version tag on `main` and a GitHub release that carries the packe
 `bun pm pack` names the file after the package: `@jrnxf/tiller` at `0.1.0-pre.36` gives `jrnxf-tiller-0.1.0-pre.36.tgz`. The releases up to `0.1.0-pre.35` carry `jrnxf-agents-<version>.tgz`, from the old package name.
 
 1. Bump `version` in `package.json` in its own pull request. In the same pull request, change the release URL of `@jrnxf/tiller` to the new version in the three items of `registry.json` that list it. Before 0.1.0, the version is `0.1.0-pre.<n>`, one more than the last release. The new URL answers 404 until the tag of step 3 makes the release. The pack check does not read it.
-2. Merge it. The tag waits for the owner. Wait for the Check workflow on the merge commit. It must pass.
+2. Merge it. The tag waits for the owner. Wait for the ci workflow on the merge commit. It must pass.
 3. Tag the merge commit and push the tag:
 
    ```sh
