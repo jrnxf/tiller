@@ -217,22 +217,44 @@ function CheckRow({
   )
 }
 
-const TAILSCALE_LINES: Record<DoorTailscale["state"], string> = {
-  missing:
-    "Not installed. Install it on this Mac and on your phone, or type the address of another HTTPS server that sends its requests to the local port.",
-  failed: "Tailscale is installed, and its command gave no usable answer.",
-  signed_out: "Open Tailscale on this Mac and sign in.",
-  stopped: "Open Tailscale on this Mac and connect it.",
-  no_certificates:
-    "Turn on HTTPS certificates in the DNS page of the Tailscale admin console.",
-  ready:
-    "Run this command in a terminal. It gives your phone the address, also after a restart.",
-  serving: "It sends the requests of your phone to this Mac.",
+/** The title and the line of each state. A known address is the title. */
+const TAILSCALE_WORDS: Record<
+  DoorTailscale["state"],
+  { title: string; line: string }
+> = {
+  missing: {
+    title: "Not installed",
+    line: "Install it on this Mac and on your phone, or type the address of another HTTPS server that sends its requests to the local port.",
+  },
+  failed: {
+    title: "No answer",
+    line: "Tailscale is installed, and its command gave no usable answer.",
+  },
+  signed_out: {
+    title: "Signed out",
+    line: "Open Tailscale on this Mac and sign in.",
+  },
+  stopped: {
+    title: "Not connected",
+    line: "Open Tailscale on this Mac and connect it.",
+  },
+  no_certificates: {
+    title: "No HTTPS certificates",
+    line: "Turn on HTTPS certificates in the DNS page of the Tailscale admin console.",
+  },
+  ready: {
+    title: "Ready",
+    line: "Run this command in a terminal. It gives your phone the address, also after a restart.",
+  },
+  serving: {
+    title: "On",
+    line: "It sends the requests of your phone to this Mac.",
+  },
 }
 
 /** The place of the command, in its height. */
 function CommandSkeleton() {
-  return <Skeleton aria-hidden className="mb-3 h-10 w-full" />
+  return <Skeleton aria-hidden className="mb-3 h-10.5 w-full" />
 }
 
 function TailscaleRows({
@@ -259,8 +281,10 @@ function TailscaleRows({
       <SettingRow
         data-slot="phone-tailscale"
         data-state={state}
-        title={origin === null ? "Tailscale" : new URL(origin).host}
-        description={TAILSCALE_LINES[state]}
+        title={
+          origin === null ? TAILSCALE_WORDS[state].title : new URL(origin).host
+        }
+        description={TAILSCALE_WORDS[state].line}
       >
         {state === "missing" ? (
           <Button
@@ -408,7 +432,7 @@ function PhoneRows({ phones }: { phones: UseQueryResult<RunnerDeviceRow[]> }) {
     return (
       <p
         data-slot="phones-empty"
-        className="flex min-h-13 items-center text-xs text-muted-foreground"
+        className="flex min-h-14 items-center text-xs text-muted-foreground"
       >
         No phone is paired.
       </p>
