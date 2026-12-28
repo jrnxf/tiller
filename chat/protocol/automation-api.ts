@@ -1,7 +1,7 @@
 // The API of automations (automations spec 5.14). The page, the form and the
-// tools of a thread send these bodies, and the service checks them with the
+// tools of a thread send these bodies, and the runner checks them with the
 // same schemas. Each time is in ms. An answer is loose, so an older app reads
-// the answer of a newer service. A body is strict: a field that the service
+// the answer of a newer runner. A body is strict: a field that the runner
 // does not know must not vanish with no word.
 import { z } from "zod"
 
@@ -29,7 +29,7 @@ export function isAutomationsVersionFrom(version: string, other: string) {
   return start === otherStart && count >= otherCount
 }
 
-/** A text that Postgres can hold: it has no NUL. */
+/** A text with no NUL, which can cut a text short in SQLite. */
 function text(what: string, max: number) {
   return z
     .string()
@@ -216,23 +216,20 @@ export const automationSchema = z.looseObject({
    * Only for an event trigger. A text, so an older app can read a value that
    * it does not know. When two hold, the first of this list:
    *
-   * - `runner_too_old`: the tiller of its runner cannot read events.
    * - `github_signed_out`, `github_missing`: `gh` has no sign-in there, or is
    *   not installed.
    * - `repository_no_access`: the sign-in cannot read the repository.
-   * - `runner_offline`: the line of the runner is closed.
    * - `github_limited`: the limit of the sign-in is near, so GitHub is read
    *   every 5m. Events still start it.
    * - `repository_partial`: only the 50 open pull requests that changed last
    *   are read. Events still start it.
    *
-   * Absent from an older service.
+   * Absent from an older runner.
    */
   eventTrouble: z.string().nullable().optional(),
   /**
-   * When its runner last read its repository on GitHub, in ms, as the last
-   * report said. Null before the first read, and with no event trigger. A
-   * report comes at least every 5m, and no frame tells of a new time. So a
+   * When its runner last read its repository on GitHub, in ms. Null before
+   * the first read, and with no event trigger. No frame tells of a new time. So a
    * screen that shows the time reads the automation again by itself.
    */
   eventReadAt: z.number().nullable().optional(),

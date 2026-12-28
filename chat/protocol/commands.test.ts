@@ -6,7 +6,6 @@ import {
   commandSchema,
   decide,
   type KeptCommand,
-  prCommandSchema,
   refuseUnknownCommand,
   type ThreadView,
 } from "./commands"
@@ -140,8 +139,6 @@ test("a runner refuses a pull request command it cannot handle", () => {
     { ...pr, type: "pr.fix", on: true },
   ]
   for (const command of commands) {
-    const parsed: unknown = prCommandSchema.parse(command)
-    expect(parsed).toEqual(command)
     expect(refuseUnknownCommand(command)).toBeNull()
     expect(commandSchema.parse(command)).toMatchObject(command)
   }

@@ -1,15 +1,13 @@
 // The chat protocol: the events of a run, the rules of the stream (spec
-// 5.4), the commands that change a thread with their receipts, the mailbox
-// of the hub, the log of a thread with its entries, and the frames of the
-// line of a runner with the rules of the copy, and where an app finds the
-// runner of a Mac. Plain types, a few
-// pure functions, and the run-time schemas. The only import from outside
-// `chat/` is `zod`, a peer dependency, for the schemas.
+// 5.4), the commands that change a thread with their receipts, the
+// log of a thread with its entries, the rules of the saved copy of a device,
+// and where an app finds the runner of a machine. Plain types, a few pure
+// functions, and the run-time schemas. The only import from outside `chat/`
+// is `zod`, a peer dependency, for the schemas.
 export * from "./commands"
 export * from "./copy"
 export * from "./events"
 export * from "./failed-turn"
-export * from "./line"
 export * from "./mailbox"
 export * from "./plan-mode"
 export * from "./question"
@@ -56,7 +54,7 @@ export * from "./needs-you"
 // Thread protocol issue 14: the search of log text.
 export * from "./search"
 
-// Hub copy issue 10: the files of a thread.
+// The files of a thread.
 export * from "./files"
 
 // Chips follow-up: the rule of the hidden characters.

@@ -1,6 +1,5 @@
 // The own folder of a thread with no folder (no-folder threads spec 4.3):
-// `GET /v1/threads/:thread/home`, on a runner and on a hub. The hub asks the
-// runner of the thread down its line.
+// `GET /v1/threads/:thread/home`.
 import { z } from "zod"
 
 /** The most files that the runner counts: a folder can hold `node_modules`. */
@@ -21,8 +20,7 @@ export type ThreadHome = z.infer<typeof threadHomeSchema>
 
 /**
  * `home` is null for a thread with a folder, for one whose agent has no
- * folder of its own (Codex), and on a hub whose runner is away or too old to
- * say.
+ * folder of its own (Codex).
  */
 export const threadHomeAnswerSchema = z.looseObject({
   home: threadHomeSchema.nullable(),

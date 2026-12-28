@@ -18,7 +18,7 @@ export type AutomationPassReason =
    * are missed with the reason of that run.
    */
   | "runner_away"
-  /** Missed: the service did not run, or its fire failed on each try. */
+  /** Missed: the runner did not run, or its fire failed on each try. */
   | "hub_away"
 
 /** Who started a run: the trigger, or the owner with "Run now". */

@@ -1,41 +1,29 @@
 // The states of the GitHub reads (event triggers spec 5.11): which one an
 // automation shows, and the push for the ones that only the owner can end.
 
-import {
-  type EventTrigger,
-  type GitHubReadState,
-  type GitHubRepositoryState,
-  RUNNER_FEATURES,
-} from "@jrnxf/tiller/chat/protocol"
-
 import { type AutomationPush, automationUrl } from "./push"
+
+import type {
+  EventTrigger,
+  GitHubReadState,
+  GitHubRepositoryState,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationRecord } from "./record"
 
 /** The values of `eventTrouble` in the API, the first of the order first. */
 export type EventTrouble =
-  | "runner_too_old"
   | "github_signed_out"
   | "github_missing"
   | "repository_no_access"
-  | "runner_offline"
   | "github_limited"
   | "repository_partial"
 
-/** What the reports of a runner say of its reads. */
+/** How the reads of GitHub of the runner went. */
 export type RunnerGitHub = {
   state: GitHubReadState
   /** By the name in lowercase. */
   repositories: Map<string, { state: GitHubRepositoryState; readAt: Date }>
-}
-
-/** What the service knows of the runner of an automation. */
-export type RunnerFacts = {
-  /** From its last `hello`. Undefined for a runner that never sent one. */
-  features: readonly string[] | undefined
-  open: boolean
-  /** From its reports. Undefined before the first one. */
-  github: RunnerGitHub | undefined
 }
 
 /** Whether the runner reads the list of the open pull requests for it. */
@@ -45,27 +33,22 @@ const readsPullRequests = (trigger: EventTrigger): boolean =>
     : trigger.event !== "issue.opened"
 
 /**
- * The state that an automation shows, or null for none. With two, the first
+ * The state that an automation shows, or null for none. `github` is
+ * undefined before the first read. With two, the first
  * of this order counts: what the owner must act on, then what stops the reads
  * for now, then what makes them slow or not whole.
  */
 export function eventTroubleOf(
   { trigger, state, deletedAt }: AutomationRecord,
-  { features, open, github }: RunnerFacts,
+  github: RunnerGitHub | undefined,
 ): EventTrouble | null {
   if (trigger.kind !== "event") return null
-  // A runner that never opened a line has told nothing yet.
-  if (features === undefined) return null
-  if (!features.includes(RUNNER_FEATURES.triggersGithub)) {
-    return "runner_too_old"
-  }
   // The runner reads nothing for it, so what is stored can be old.
   if (state !== "active" || deletedAt !== null) return null
   if (github?.state === "signed_out") return "github_signed_out"
   if (github?.state === "missing") return "github_missing"
   const repository = github?.repositories.get(trigger.filter.repository)
   if (repository?.state === "no_access") return "repository_no_access"
-  if (!open) return "runner_offline"
   if (github?.state === "limited") return "github_limited"
   return repository?.state === "partial" && readsPullRequests(trigger)
     ? "repository_partial"

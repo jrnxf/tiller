@@ -3,7 +3,6 @@
 // its reads go, and the news that they stopped.
 import {
   gitHubTriggerList,
-  RUNNER_FEATURES,
   type EventTrigger,
   type GitHubReadState,
   type GitHubRepositoryState,
@@ -59,18 +58,15 @@ export function gitHubOf(
   const signIn = eventReads.signIn()
   const read = eventReads.get(repository)
   return {
-    eventTrouble: eventTroubleOf(record, {
-      // This runner reads GitHub itself, and it answers now.
-      features: [RUNNER_FEATURES.triggersGithub],
-      open: true,
-      github:
-        signIn === null
-          ? undefined
-          : {
-              state: signIn.state,
-              repositories: new Map(read === null ? [] : [[repository, read]]),
-            },
-    }),
+    eventTrouble: eventTroubleOf(
+      record,
+      signIn === null
+        ? undefined
+        : {
+            state: signIn.state,
+            repositories: new Map(read === null ? [] : [[repository, read]]),
+          },
+    ),
     eventReadAt: read?.readAt.getTime() ?? null,
   }
 }

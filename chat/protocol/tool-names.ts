@@ -18,7 +18,7 @@ function invalid(name: string, reason: string): Error {
   return new Error(`Invalid tool name "${name}": ${reason}`)
 }
 
-export function assertToolName(name: string): asserts name is ToolName {
+function assertToolName(name: string): asserts name is ToolName {
   const parts = name.split(".")
   if (parts.length !== 2) {
     throw invalid(name, 'it must have the form "server.tool" with one dot')
@@ -39,12 +39,6 @@ export function assertToolName(name: string): asserts name is ToolName {
       `the SDK name is ${length} characters and the limit is ${sdkNameLimit}`,
     )
   }
-}
-
-export function toSdkName(name: string): string {
-  assertToolName(name)
-  const [server, tool] = name.split(".")
-  return `${sdkPrefix}${server}${separator}${tool}`
 }
 
 export function fromSdkName(sdkName: string): ToolName {

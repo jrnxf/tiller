@@ -174,8 +174,7 @@ export function eventsOf(
 
   const byKey = new Map<string, GitHubEvent>()
   for (const event of found) {
-    // The service refuses a whole report for one event that is not valid, so
-    // such an event stops here. The schema also cleans the texts.
+    // An event that is not valid stops here, before the clock takes it. The schema also cleans the texts.
     const checked = gitHubEventSchema.safeParse({
       ...event,
       key: gitHubEventKey(event),

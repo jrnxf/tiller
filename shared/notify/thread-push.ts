@@ -1,5 +1,5 @@
-// When a thread needs the owner, and what the push says. The runner and the
-// hub send by this one rule. It reads the summary of a thread and its newest
+// When a thread needs the owner, and what the push says. The runner
+// sends by this one rule. It reads the summary of a thread and its newest
 // cards and results, and gives the push with the key of its fact. The sender
 // claims the key, so one fact sends once.
 

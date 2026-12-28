@@ -58,6 +58,6 @@ export function missedReason(
   if (toldAfter(event) >= CATCH_UP_MS || state === "held") return "runner_away"
   if (state === "waits") return "waits_on_you"
   if (state === "works") return "still_working"
-  // With no run and a hub that was up, a deleted automation held the event.
+  // With no run and a runner that was up, a deleted automation held the event.
   return upSince !== undefined && upSince > event.at ? "hub_away" : "changed"
 }
