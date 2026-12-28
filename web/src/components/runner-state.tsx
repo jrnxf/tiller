@@ -15,12 +15,21 @@ import {
 import * as React from "react"
 
 import { useReadPlanLimitsWhenRunnerReturns } from "@/api/limits"
+import { useOwnMachine } from "@/api/own-machine"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { Button } from "@/components/ui/button"
 import { atDoor, shell } from "@/lib/shell"
 
 /** The page reads a runner that can go away. */
 const readsRunner = shell !== undefined || atDoor
+
+/** The view of a machine that does not answer a page from its door. */
+const AWAY: RunnerView = { state: "restarting", reconnecting: true }
+
+/** The machine of this page is away: more than a short break. */
+export function isAway(view: RunnerView): boolean {
+  return atDoor && view.state === "restarting" && view.reconnecting
+}
 
 /**
  * The view of the runner, or `ok` in a browser on a hub. It draws again when
@@ -41,7 +50,10 @@ export function useRunnerView(): RunnerView {
     return () => clearTimeout(timer)
   }, [due])
   if (!readsRunner) return RUNNER_OK
-  return runnerViewIn(snapshot, now)
+  const view = runnerViewIn(snapshot, now)
+  // A device at the door cannot see a runner start. A runner that never
+  // answered it is away, as one that answered before.
+  return atDoor && view.state === "starting" ? AWAY : view
 }
 
 /** The words of a view: a line (no button) or a banner (one button). */
@@ -49,7 +61,10 @@ type Words =
   | { kind: "line"; text: string }
   | { kind: "banner"; text: string; button: string | null }
 
-function wordsOf(view: RunnerView): Words | null {
+/** `machine`: the name of the machine, for a page from its door. */
+function wordsOf(view: RunnerView, machine: string): Words | null {
+  // The machine can be off for hours, so the words say what the owner sees.
+  if (isAway(view)) return { kind: "line", text: `${machine} does not answer.` }
   switch (view.state) {
     case "ok":
       return null
@@ -92,7 +107,8 @@ function startRunner() {
 /** The line or the banner of the runner, over the thread list. */
 export function RunnerBanner() {
   const view = useRunnerView()
-  const words = wordsOf(view)
+  const machine = useOwnMachine()
+  const words = wordsOf(view, machine.label)
   if (words === null) return null
   if (words.kind === "line") {
     return (
@@ -106,7 +122,7 @@ export function RunnerBanner() {
           aria-hidden
           className="size-2.5 shrink-0 animate-spin-slow status-ring motion-reduce:animate-none"
         />
-        {words.text}
+        <span className="min-w-0 truncate">{words.text}</span>
       </p>
     )
   }
@@ -142,7 +158,8 @@ export function blocksThread(view: RunnerView): boolean {
 
 /** The state of the runner, in place of a thread that cannot load. */
 export function RunnerDownNotice({ view }: { view: RunnerView }) {
-  const words = wordsOf(view)
+  const machine = useOwnMachine()
+  const words = wordsOf(view, machine.label)
   if (words === null) return null
   return (
     <div
@@ -154,7 +171,7 @@ export function RunnerDownNotice({ view }: { view: RunnerView }) {
       <p className="text-sm text-foreground">{words.text}</p>
       {view.state !== "version" && (
         <p className="max-w-80 text-xs text-muted-foreground">
-          The thread shows again when the runner answers.
+          The thread shows again when {atDoor ? "it" : "the runner"} answers.
         </p>
       )}
       {words.kind === "banner" && words.button !== null && (

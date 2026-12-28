@@ -129,6 +129,12 @@
   },
   "overrides": [
     {
+      "files": ["chat/client/saved/**"],
+      "rules": {
+        "tiller/drizzle-run": "off"
+      }
+    },
+    {
       "files": ["**/*.test.ts", "**/*.test.tsx"],
       "rules": {
         "typescript/no-non-null-assertion": "off",

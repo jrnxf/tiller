@@ -19,6 +19,7 @@
 // that the Mac app adds over SSH (`remote/start.ts`, runner spec 5.19).
 // `runner pair` prints a code that pairs a device, and `runner phone
 // on|off|status` turns the door for the devices on or off (`access/cli.ts`).
+// `runner home` and `runner machine` name the other machines of the owner.
 import {
   approvalEventSchema,
   deltaEventSchema,
@@ -64,7 +65,6 @@ import {
 import { makeFakeDriver, type FakeTurn } from "./drivers/fake"
 import { startEventLoop } from "./events/loop"
 import { makeGithubClient } from "./github/client"
-import { openRunnerHubLine } from "./hub/line"
 import { runnerName } from "./identity"
 import { openRunnerLog, type RunnerLog } from "./launchd/log"
 import {
@@ -74,10 +74,9 @@ import {
 } from "./launchd/paths"
 import { readShellEnv, readShellPath } from "./launchd/shell-path"
 import { admitStart } from "./launchd/starts"
-import { readLimits } from "./limits/read"
 import { makeTokenRegistry } from "./mcp/registry"
 import { startToolServer, type ToolServer } from "./mcp/server"
-import { claudeProvider, providers } from "./providers"
+import { claudeProvider } from "./providers"
 import {
   codexModels,
   codexPath,
@@ -689,19 +688,10 @@ async function main() {
       : {}),
   })
   tools.bind(core)
-  // The line to the hub (hub copy issue 04). The socket serves its pairing.
-  const hub = openRunnerHubLine({
-    folder,
-    core,
-    name,
-    providers: () => providers(core.acpAgents, sandbox?.reason() ?? null),
-    // The read can start a Codex process: not for a fake runner of a test.
-    ...(script === null ? { limits: readLimits } : {}),
-  })
   const terminals = openTerminals({ core })
   let server: RunnerServer
   try {
-    server = startServer({ folder, core, name, hub, sandbox, terminals })
+    server = startServer({ folder, core, name, sandbox, terminals })
   } catch (error) {
     await tools.stop()
     await core.stop()
@@ -715,12 +705,10 @@ async function main() {
     checkSignIn: () => core.checkGithub(),
     store: core.events,
   })
-  hub.start()
   const served = server
   const stop = async () => {
     // First, as the loop writes to the store of the core.
     events.stop()
-    await hub.stop()
     await served.stop()
   }
   const end = stopOn({ path: server.path, stop }, tools, core, log, folder)
@@ -771,9 +759,20 @@ if (process.argv[2] === "mcp-bridge") {
         }),
     }),
   )
-} else if (process.argv[2] === "pair" || process.argv[2] === "phone") {
-  const { runPair, runPhone } = await import("./access/cli")
-  const command = process.argv[2] === "pair" ? runPair : runPhone
+} else if (
+  process.argv[2] === "pair" ||
+  process.argv[2] === "phone" ||
+  process.argv[2] === "home" ||
+  process.argv[2] === "machine"
+) {
+  const { runHome, runMachine, runPair, runPhone } =
+    await import("./access/cli")
+  const command = {
+    pair: runPair,
+    phone: runPhone,
+    home: runHome,
+    machine: runMachine,
+  }[process.argv[2]]
   process.exit(
     await command(process.argv.slice(3), {
       socket: join(dataFolder(), SOCKET_FILE),

@@ -389,8 +389,8 @@ export const chatShow = defineTool({
   name: "show",
   description: `Show a file of the folder of this thread to the owner in the chat. An image (PNG, JPEG, GIF or WebP, from its bytes) shows inline with the caption, and any other file as a download: an .html file shows as a page. Only the owner sees it: you get one line back, not the file. An image can be at most ${attachmentLimits.imageBytes / MIB} MiB, another file at most ${attachmentLimits.fileBytes / MIB} MiB, and the files that a thread shows at most ${attachmentLimits.chatFileBytes / MIB} MiB in all.`,
   input,
-  // The file goes to the owner: into the store of this Mac, and to the hub
-  // with the copy of the thread (runner spec 5.9 and 5.10).
+  // The file goes to the owner: into the store of this runner (runner spec
+  // 5.9 and 5.10).
   changes: false,
   async handler({ path, caption }, { caller, runner, toolUseId }) {
     const folders = await runner.shows.folders(caller.thread)

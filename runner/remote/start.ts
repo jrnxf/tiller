@@ -116,6 +116,11 @@ export type StartLine =
        * would not have. With one, the runner makes no service.
        */
       lostEnv: string[]
+      /**
+       * This command knows `home --json`. An older one takes an unknown word as
+       * a start of the runner, so the Mac app reads this first.
+       */
+      takesHome: true
     }
   | {
       ok: true
@@ -475,6 +480,7 @@ function upLine(
     order: versionOrder(run?.version, own),
     atReboot: run?.atReboot ?? null,
     lostEnv: run?.lostEnv ?? [],
+    takesHome: true,
   }
 }
 

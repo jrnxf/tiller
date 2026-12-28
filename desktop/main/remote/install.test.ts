@@ -26,8 +26,8 @@ import {
   parseScript,
   REMOTE_FOLDER,
   startScript,
-  REMOVE_SCRIPT,
-  STOP_SCRIPT,
+  removeScript,
+  stopScript,
 } from "./install"
 
 const VERSION = "0.1.0-pre.99"
@@ -387,7 +387,7 @@ test("remove stops the runner and deletes the binaries, and the store of the hos
   const store = join(home, ".local", "share", "tiller", "runner", "store.db")
   mkdirSync(join(store, ".."), { recursive: true })
   writeFileSync(store, "threads")
-  const result = run(REMOVE_SCRIPT)
+  const result = run(removeScript(null))
   expect(result.status).toBe(0)
   expect(result.stdout).toContain("stopped")
   expect(existsSync(join(home, REMOTE_FOLDER))).toBe(false)
@@ -434,7 +434,7 @@ test("a remove from a newer app stops the runner of an older version, and a runn
     status: "down",
     stopped: true,
   })
-  const removed = run(REMOVE_SCRIPT)
+  const removed = run(removeScript(null))
   expect(removed.status).toBe(0)
   expect(removed.stdout).toBe("stopped\nremoved\n")
   expect(existsSync(join(home, REMOTE_FOLDER))).toBe(false)
@@ -444,7 +444,7 @@ test("a remove from a newer app stops the runner of an older version, and a runn
 
   versionRunner(home, "0.1.0-pre.10", OTHER_BINARY)
   versionRunner(home, "0.1.0-pre.9", OTHER_BINARY)
-  for (const script of [REMOVE_SCRIPT, STOP_SCRIPT]) {
+  for (const script of [removeScript(null), stopScript(null)]) {
     const failed = run(script)
     expect(failed.status).toBe(3)
     expect(failed.stdout).toStartWith("fail stop ")
@@ -468,7 +468,7 @@ test("a remove takes the service away before it stops the runner, and a service 
     os: "linux",
     error: "systemctl --user disable --now failed with status 1.",
   })
-  for (const script of [REMOVE_SCRIPT, STOP_SCRIPT]) {
+  for (const script of [removeScript(null), stopScript(null)]) {
     const failed = run(script)
     expect(failed.status).toBe(3)
     expect(failed.stdout).toStartWith("fail stop ")
@@ -481,7 +481,7 @@ test("a remove takes the service away before it stops the runner, and a service 
     os: "linux",
   })
   rmSync(join(home, "ran"))
-  expect(run(REMOVE_SCRIPT).stdout).toBe("stopped\nremoved\n")
+  expect(run(removeScript(null)).stdout).toBe("stopped\nremoved\n")
   expect(readFileSync(join(home, "ran"), "utf8")).toBe(
     "0.1.0-pre.38 service remove --added --json\n0.1.0-pre.40 service remove --added --json\n0.1.0-pre.38 stop --json\n",
   )
@@ -498,7 +498,7 @@ test("a runner that no version started stops the remove, and its binaries stay",
     managed: "other",
     error: "A runner that `start` did not start serves this data folder.",
   })
-  for (const script of [REMOVE_SCRIPT, STOP_SCRIPT]) {
+  for (const script of [removeScript(null), stopScript(null)]) {
     const failed = run(script)
     expect(failed.status).toBe(3)
     expect(failed.stdout).toStartWith(

@@ -2,8 +2,7 @@
 // `resume`, `delete` and `list` (automations spec 5.12). With them, the owner
 // makes a reminder or an automation with a plain sentence in a thread, and
 // changes it with a later one. The clock of this runner keeps them
-// (`runner/clock/`), so each tool calls it in the same process, with or
-// without a hub.
+// (`runner/clock/`), so each tool calls it in the same process.
 //
 // The rules of a call from a thread are here:
 // - The time zone is that of the device that sent the message of the owner.

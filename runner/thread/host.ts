@@ -1,5 +1,5 @@
 // The thread host (runner issue 06, runner spec 5.4): it holds one thread,
-// with no socket. The line to the app and the line to the hub call it.
+// with no socket. The server of the runner calls it.
 //
 // One lane for each thread (rule 3). Each command and each call of the
 // driver sink is one job of the lane, in the order in which they came. A
@@ -348,14 +348,14 @@ export type ThreadHost = {
   show(turn: string, event: ChatShowEvent): Promise<boolean>
   /**
    * Writes the `automation.link` entry of a tool call in its turn
-   * (automations spec 5.12). The hub took the change already, so the entry
-   * comes also when that turn ended before the answer of the hub.
+   * (automations spec 5.12). The clock took the change already, so the
+   * entry comes also when that turn ended before.
    */
   automation(turn: string, event: AutomationLinkEvent): Promise<boolean>
   /**
    * Writes the `automation.note` entry of a tool call in its turn
    * (automations spec 5.8). False when that turn no longer runs, or when it
-   * is no part of the run (`runTurn`): the hub reads the note at the end of
+   * is no part of the run (`runTurn`): the clock reads the note at the end of
    * the run, so a later one would be lost.
    */
   note(turn: string, event: AutomationNoteEvent): Promise<boolean>
@@ -570,8 +570,8 @@ function seenAfter(facts: Facts, staged: readonly Entry[]): number {
 }
 
 /**
- * The clean choices of an option (`cleanChoices`: the state goes to the hub,
- * which closes a frame over 4 MB), with the value of the thread first when
+ * The clean choices of an option (`cleanChoices`: the state goes whole
+ * to each view), with the value of the thread first when
  * the driver does not list it (a model that the owner named, or a mode of an
  * older driver), so the choices always hold the value. Its name is the
  * value, as nothing else names it. A value over the cap stays out.
@@ -694,7 +694,7 @@ type Facts = {
   /** The automation that sent the last message, or null. */
   startedBy: AutomationFrom | null
   /**
-   * The turn of the run of an automation that the hub still follows, or null.
+   * The turn of the run of an automation that the clock still follows, or null.
    * A resume goes on with it. A retry of the owner and a turn that a
    * background task starts are no part of the run.
    */
@@ -2514,7 +2514,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   /**
    * Stores the failed mark of a host that the restart check stops, before
    * the halt: the next start that fails again keeps the time of this stop.
-   * When the `restart.failed` entry is lost, the hub's "Failed" push keys
+   * When the `restart.failed` entry is lost, the "Failed" push keys
    * on that time, so a new time at each start would push "Failed" again.
    */
   function markCheckFailed() {
@@ -3636,7 +3636,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
 
   async function create(command: ThreadCreate): Promise<Receipt> {
     // The trust check comes first, before any write (runner spec 5.11). It
-    // holds for a command from the app, the hub and a tool alike. A place
+    // holds for a command from the app, a phone and a tool alike. A place
     // with no folder runs in the home folder with the user settings only,
     // and needs no mark. The place keeps the real path that the check
     // read, so the check and the run use the same folder.
@@ -3648,7 +3648,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         return refused(command, trustRefusal(trust))
       }
       place = { ...place, folder: trust.folder }
-      // The hub and the app find the icon of a thread by this name, and an
+      // The app finds the icon of a thread by this name, and an
       // app knows none for a folder of the dialog.
       if (!place.repository) {
         const repository = await options.repositories.nameOf(trust.folder)

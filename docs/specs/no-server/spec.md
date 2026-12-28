@@ -115,6 +115,21 @@ Measured on 2026-12-27 on Linux, with the spike of section 4.1. It is on the bra
 - The web build is 3.7 MB, or 0.9 MB in its Brotli files. The Linux binary of the runner is about 200 MB (decision 0020). So the build is small next to the binary.
 - The runner with the page inside is 0.99 MB larger than without it, or 0.4% (Linux x64, 2026-12-28: 258,947,248 bytes against 257,956,016). It holds the Brotli copy of each file, in one archive.
 
+### 2.6 One subscription, two senders
+
+Measured on 2026-12-28 on Linux, in the Chromium of Playwright 1.65.1 with the real push service of Google (FCM). Each sender was a process of its own.
+
+- **One subscription takes pushes from two senders that sign with one VAPID key pair.** Two runners, each with its own data folder and door, sent one push each to one subscription. The service worker showed both, and the one of the second runner linked to the page of the first.
+- 6 new subscriptions got 12 sends each over 50s, by turns from two senders. Each push that the service took (201) arrived.
+- A sender with another key gets 403: "the VAPID credentials in the authorization header do not correspond to the credentials used to create the subscriptions".
+- FCM can answer 410 for a subscription that is some seconds old, and take the next push for it. 5 of 11 new subscriptions got one, and the last 410 came about 4s after the start. So the runner does not remove a subscription for a 410 in its first 60s. It tries again.
+
+Not proven, because no iPhone took part:
+
+- Apple's push service takes two senders with one key. The standard ties a subscription to a key and not to a sender (RFC 8292, section 4), so nothing known speaks against it.
+- Safari shows a declarative push of the second machine, and a tap opens its link in the Home Screen app.
+- Mozilla's push service does the same. It was not tested with two senders.
+
 ## 3. Rules
 
 1. Only the machine that runs a thread writes its log. This rule of decision 0007 stays.
@@ -219,7 +234,14 @@ A device credential can already send a message to an agent, and the agent runs c
   - The page comes from the machine first. After 2 s with no answer, or at an answer of 500 or more, the saved page opens. So a new version shows at the first reload.
   - Each script has the hash of its content in its name, so a page never runs a script of another build. The files of two older builds stay, for a tab that is still open on one.
 - A thread from the copy shows when it was last in step.
+  - This time is the last byte of the stream, keepalives too, because the page can see a lost connection long after the machine went away.
+  - A stream of the door with no byte for 45 s is lost: the page shows the line and opens the stream again from its cursor.
+  - The copy holds at most 50 MiB. The thread that the owner used the longest time ago goes first.
+  - A 401 clears the copy and the outbox in each open tab: a removed device keeps no text, and sends none later. A machine that does not answer keeps both.
 - A message sent with no connection waits in an outbox on the device. The page shows it as waiting, and the owner can take it back. Each command keeps its receipt key, so a repeat sends it once.
+  - A new thread and a change of an automation wait too. An approval, an answer, Stop and "Run now" do not: hours later they can do harm.
+  - The commands leave in order. A refused one shows its reason and does not hold the later ones. A failure that can pass holds them. One with no known result keeps its key when the owner tries again.
+  - The owner can take a command back until its send starts.
 - The outbox sends when the page is open and the machine answers. This replaces the mailbox of the hub.
 - The copy and the outbox live in one module with a small interface: read a thread, follow it, queue a command, take it back.
 
@@ -228,7 +250,7 @@ A device credential can already send a message to an agent, and the agent runs c
 - The runner makes a VAPID key pair on the first use and keeps it in its data folder with mode 0600.
 - The subscriptions move to the SQLite store. The rules of `platform/notify/` that decide when a thread needs the owner move to a shared folder.
 - The runner sends with `web-push`. It needs HTTPS out to the push services.
-- A push that fails with "gone" removes its subscription, as today.
+- A push that fails with "gone" removes its subscription, as today. In the first 60s of a subscription it counts as a failure that a later try can mend (section 2.6).
 
 ### 5.7 Several machines on one phone
 
@@ -237,7 +259,8 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 - The phone installs the app from one machine, its home.
 - Each other machine is a source that the page reads across origins, with a bearer from its own pairing. The door of that machine allows the home origin by name.
 - The page joins the lists, as the desktop app joins sources today.
-- For push, the owner's machines share one VAPID key pair, which the pairing of a second machine copies. Whether one subscription can serve several senders this way is a guess. The task proves it before it builds on it.
+- For push, the owner's machines share one VAPID key pair (section 2.6). The Mac app copies it from socket to socket when it adds a machine, and never the pairing: the private key does not go through the door or the phone.
+- The page of the home may connect only to the machines that the owner added. The home keeps that list, and only its socket changes it. A removed machine forgets the home, its push key and its subscriptions, when it answers. Only a new key pair ends the access of a host that somebody else controls. [Issue 17](issues/17-other-machines-on-the-phone.md) has the contract.
 
 ### 5.8 The automation clock in the runner
 
@@ -248,7 +271,7 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 - The limits and their defaults stay. The owner changes them in Settings of that machine.
 - A rule keeps its IANA time zone. The zone of the machine plays no part.
 - A reminder sends a push and adds a line with no model, as today. It fires only while its machine is awake.
-- Each automation lives on the machine that runs it. The Automations page joins the machines. A change needs that machine, or waits in the outbox.
+- Each automation lives on the machine that runs it. The Automations page joins the machines. A change needs that machine, or waits in the outbox. A pause that waits does not stop a run that starts before the pause arrives, and the page says so.
 - A machine added over SSH that holds an active automation gets a runner service (runner spec 5.20), so the clock survives a reboot. A Mac, or a Linux host where linger cannot be turned on, keeps the plain process, and the app says that its automations stop at a reboot. This is the case that decision 0020 names as its own reversal.
 
 ### 5.9 GitHub triggers
@@ -274,6 +297,23 @@ The runner keeps how the last read of each repository went, and when the owner h
 | Keep it as an optional part | A message waits on a server while the Mac sleeps. A browser with no saved copy reads a thread of a sleeping Mac | Two routes for each feature: two stores for automations, two senders of push, two sign-ins. The owner does not use it, so nobody finds its bugs |
 
 The reason is rule 5: no data shows a user of the second route, and the saved copy with the outbox covers its two cases for a person at the phone. The removal has no waiting period, because the owner is the only user. It starts when the test with no server passes: with no hub in reach, a browser at the door opens a thread, sends a message and gets a push, and an automation fires.
+
+**Result: passed on 2026-12-28.** The run is `bun run no-server` (`e2e/no-server.ts`), on the commit `d42928be1a987c262accc338f0b93c82c50566ef`: `main` at `2328bb0ecf3c4bcb7e991c9659aaccef967d8094` plus the files of the run. One runner with a scripted agent, its door, and a Chromium that is paired with it. Each of the 39 checks passed.
+
+| Step | Result | Evidence |
+|---|---|---|
+| No hub in reach | Pass | No process of the runner is a hub or a database. The script first clears the hub settings of its own environment, and the runner got none. The runner and its children reached the DNS server and addresses that a DNS answer gave for the push service, and nothing else, also on the machine itself. The page asked only the door, and no path of the hub |
+| The door and the pairing | Pass | The pairing link worked, and the page turned the push on |
+| A thread at the door | Pass | The store holds one message, one turn and one result |
+| A push | Pass | It went through the push service of Google. Chromium recorded the push event, the notification and a real click, and the click opened the thread |
+| An automation at its time | Pass | It started once, 14ms after its time. Its push opened its thread |
+| The runner stops | Pass | With no connection at all, a reload opened the page, the thread was readable and a message waited. The same was true behind a front with no runner. The message arrived once after the start |
+| Times that passed with no runner | Pass | 1m late: one run. Three times of an hourly rule: one run and one missed row of two. 13h late: no run, and a "Missed" push. A late reminder came. Each of the four sent its own push once. A crash of the runner (SIGKILL) and a start began nothing again |
+| The store after the last stop | Pass | It holds the five threads of the run and no other one. Each message and each run made exactly one turn |
+
+**The same run with no hub code in the runner: passed on 2026-12-28.** On the commit `ebb44bb4b6663c2b493ef5cfeec46cbbdd297efd` of PR 1176, each of the 39 checks passed again. The runner of that commit has no file of the hub, and `/v1/hub` is no path of it. The check "the runner has no hub" is now "no hub code can start".
+
+Two of the late times went back by a write in the throwaway store, because the run cannot wait for hours. Not tested: a real phone, Safari, the push services of Apple and Mozilla, a public certificate, a real agent, a real sleep of the machine, the compiled runner (it ran from source), the automation form (the script makes the automations with a request of the page), GitHub events, a second machine on the phone, the Mac app with no hub. What the hub does with no replacement is in [the issue](issues/18-the-test-with-no-server.md#not-replaced).
 
 ## 7. The path away from the hub
 

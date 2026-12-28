@@ -210,13 +210,13 @@ export const attachments = sqliteTable("attachments", {
 })
 
 /**
- * Who holds a file: a thread that sent it, or `hub` while the line to the
- * hub owes the hub the file. The sweep keeps each file that a row names.
+ * Which thread holds a file: it sent the file or shows it. The sweep keeps
+ * each file that a row names.
  */
 export const attachmentRefs = sqliteTable(
   "attachment_refs",
   {
-    /** The thread, or `hub`. */
+    /** The id of the thread. */
     owner: text("owner").notNull(),
     hash: text("hash").notNull(),
   },
@@ -618,6 +618,19 @@ export const automationSettings = sqliteTable("automation_settings", {
   modes: text("modes", { mode: "json" })
     .$type<Record<string, string>>()
     .notNull(),
+})
+
+/**
+ * The writes of a device that a repeat must not do again, by their key.
+ * Nothing prunes them: a person makes each change, so the table grows by one
+ * small row at a time, and a change can wait on a device for any time. With
+ * its key pruned, a late repeat would have a second effect.
+ */
+export const automationReceipts = sqliteTable("automation_receipts", {
+  key: text("key").primaryKey(),
+  /** The automation that the write made or changed. */
+  automation: text("automation").notNull(),
+  at: time("at").notNull(),
 })
 
 /** The last tick of the clock of the automations. One row. */

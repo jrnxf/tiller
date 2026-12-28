@@ -12,7 +12,7 @@ import { nameBreaksLine, nameHasSeparator } from "@jrnxf/tiller/chat/server"
 export const MIB = 1024 * 1024
 
 export const attachmentLimits = {
-  /** One image. The hub copy keeps the same limits (`fileLimits`). */
+  /** One image. */
   imageBytes: fileLimits.imageBytes,
   /** One other file. */
   fileBytes: fileLimits.fileBytes,

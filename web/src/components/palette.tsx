@@ -209,7 +209,7 @@ function PaletteBody({
   /** Closes the palette, then does the item. */
   onPick: (item: PaletteItem) => void
   /** The sentence made an automation. `done`: the palette can close. */
-  onCreated: (automation: Automation, done: boolean) => void
+  onCreated: (automation: Automation | null, done: boolean) => void
   onFailed: (message: string) => void
   /** Closes the palette, then opens the form with what was read. */
   openForm: (start: AutomationFormStart) => void

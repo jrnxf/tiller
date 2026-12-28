@@ -15,6 +15,7 @@ import {
   type ApiRunDelta,
   type ApiToolOutput,
   type Cursor,
+  type Entry,
   type HistoryPage,
   type SessionEvent,
   type SessionFrame,
@@ -76,6 +77,11 @@ export type ThreadLog = {
   before: Cursor | null
   /** The count of turns before the first entry, from the gap or a page. */
   earlier: number
+  /**
+   * The log started from the saved copy of the device (`savedLog`). The view
+   * then draws its turns before the stream is live. A reset ends it.
+   */
+  copied: boolean
 }
 
 /** A live frame of a step whose `step.start` has not come. */
@@ -100,6 +106,50 @@ export function initialThreadLog(): ThreadLog {
     clockOffsetMs: 0,
     before: null,
     earlier: 0,
+    copied: false,
+  }
+}
+
+/** A log of the saved copy: what a page needs to draw it and to go on. */
+export type SavedLog = {
+  /** The log as the page held it. It is not live. */
+  log: ThreadLog
+  /** When the copy was last in step with its source, in ms of this device. */
+  inStepAt: number
+}
+
+/**
+ * The log of a page from entries that the device kept: a tail after the
+ * entry `before`, or the whole log with `before` null.
+ */
+export function savedLog(kept: {
+  cursor: Cursor
+  before: Cursor | null
+  earlier: number
+  entries: readonly Entry[]
+  state: SessionInfo | null
+}): ThreadLog {
+  const page = { entries: [...kept.entries], before: kept.before }
+  const log = onPage({ ...initialThreadLog(), copied: true }, null, {
+    ...page,
+    turns: kept.earlier,
+  })
+  return { ...log, cursor: kept.cursor, state: kept.state }
+}
+
+/** The entry of the log of the runner that an entry frame came from. */
+export function entryOf(entry: ThreadEntry): Entry {
+  const {
+    seq: _seq,
+    loggedAt: _at,
+    turnId: _turn,
+    ...event
+  } = entry.event as SessionEvent & Record<string, unknown>
+  return {
+    seq: entry.seq,
+    at: entry.at ?? 0,
+    ...(entry.turn === null ? {} : { turn: entry.turn }),
+    event: event as Entry["event"],
   }
 }
 
@@ -317,7 +367,11 @@ function deltaFrame(
  * order: a stopped turn can write its `result` after the start of the next
  * turn, so the stream can hold the end of a turn whose start the page holds.
  */
-function onPage(log: ThreadLog, from: Cursor, page: HistoryPage): ThreadLog {
+function onPage(
+  log: ThreadLog,
+  from: Cursor | null,
+  page: HistoryPage,
+): ThreadLog {
   if (log.before !== from) return log
   const first = log.entries[0]?.seq ?? Number.POSITIVE_INFINITY
   const added: ThreadEntry[] = page.entries
@@ -442,17 +496,25 @@ const replayBatchMs = 100
 export async function primeThreadLog(
   source: SessionSource,
   timeoutMs: number,
+  /** The log that the device holds: the read goes on from its cursor. */
+  from: ThreadLog = initialThreadLog(),
 ): Promise<ThreadLog | null> {
   const controller = new AbortController()
-  let log = initialThreadLog()
+  let log = from
   const live = new Promise<void>((resolve) => {
-    void follow(source, controller.signal, {
-      frame: (frame) => {
-        log = reduceThreadLog(log, { type: "frame", frame, at: Date.now() })
-        if (log.live) resolve()
+    void follow(
+      source,
+      controller.signal,
+      {
+        frame: (frame) => {
+          log = reduceThreadLog(log, { type: "frame", frame, at: Date.now() })
+          if (log.live) resolve()
+        },
+        connection: () => {},
       },
-      connection: () => {},
-    }).finally(resolve)
+      undefined,
+      from.cursor,
+    ).finally(resolve)
     setTimeout(resolve, timeoutMs)
   })
   await live
@@ -494,18 +556,44 @@ export function useThreadLog(
    * start, and the reducer drops each entry that the log holds.
    */
   primed: ThreadLog | null = null,
+  /**
+   * The copy of the thread on this device. The view draws it in its first
+   * frame, and the stream goes on from its cursor.
+   */
+  saved: SavedLog | null = null,
 ): {
   log: ThreadLog
   connection: Connection
   earlier: EarlierTurns | null
+  /**
+   * When the log was last in step with its source, in ms of this device.
+   * Null while it is in step, and before it ever was.
+   */
+  inStepAt: number | null
+  /** The same time, also while the log is in step: the last sign of it. */
+  sureAt: () => number | null
 } {
   const [log, dispatch] = React.useReducer(
     reduceThreadLog,
-    primed,
+    primed ?? saved?.log ?? null,
     (first) => first ?? initialThreadLog(),
   )
+  // A log that the view can draw says "Reconnecting" only after a try that
+  // failed.
   const [connection, setConnection] = React.useState<Connection>(
-    primed === null ? "connecting" : "open",
+    primed === null && saved === null ? "connecting" : "open",
+  )
+  // The stream reached `live` and did not end since. `log.live` stays true
+  // while a new stream still catches up.
+  const [inStep, setInStep] = React.useState(false)
+  const [lastInStep, setLastInStep] = React.useState(() =>
+    primed === null ? (saved?.inStepAt ?? null) : Date.now(),
+  )
+  const sure = React.useRef(lastInStep)
+  const sureAt = React.useCallback(() => sure.current, [])
+  // The cursor of the copy, for the first try of each stream.
+  const [start] = React.useState(() =>
+    primed === null ? (saved?.log.cursor ?? null) : null,
   )
   React.useEffect(() => {
     const controller = new AbortController()
@@ -531,26 +619,59 @@ export function useThreadLog(
     const channel = new MessageChannel()
     channel.port1.addEventListener("message", flush)
     channel.port1.start()
-    void follow(source, controller.signal, {
-      frame: (frame) => {
-        pending.push({ frame, at: Date.now() })
-        if (frame.type === "live") live = true
-        else if (frame.type === "reset") live = false
-        if (live) {
-          if (!posted) channel.port2.postMessage(null)
-          posted = true
-        } else {
-          timer ??= setTimeout(flush, replayBatchMs)
-        }
-      },
-      connection: setConnection,
-    })
+    // This stream reached `live`.
+    let current = false
+    // The source tells of each part of its stream. The page can see the end
+    // of a stream long after the machine went away (a phone that slept, a
+    // machine with no power), so only the last part gives a sure time.
+    let hears = false
+    const heard = () => {
+      hears = true
+      if (current) sure.current = Date.now()
+    }
+    const behind = () => {
+      if (!current) return
+      current = false
+      if (!hears) sure.current = Date.now()
+      setLastInStep(sure.current)
+      setInStep(false)
+    }
+    const onFrame = (frame: SessionFrame) => {
+      pending.push({ frame, at: Date.now() })
+      if (frame.type === "live") {
+        live = true
+        current = true
+        sure.current = Date.now()
+        setInStep(true)
+      } else if (frame.type === "reset") {
+        live = false
+        behind()
+      }
+      if (live) {
+        if (!posted) channel.port2.postMessage(null)
+        posted = true
+      } else {
+        timer ??= setTimeout(flush, replayBatchMs)
+      }
+    }
+    const onConnection = (next: Connection) => {
+      if (next !== "open") behind()
+      setConnection(next)
+    }
+    void follow(
+      source,
+      controller.signal,
+      { frame: onFrame, connection: onConnection, start: behind, heard },
+      undefined,
+      start,
+    )
     return () => {
       controller.abort()
+      behind()
       if (timer !== null) clearTimeout(timer)
       channel.port1.close()
     }
-  }, [source])
+  }, [source, start])
   // The cursor of the page that loads, and of the page whose load failed.
   // A page that lands moves `before`, so the load of that cursor ends.
   const [asked, setAsked] = React.useState<Cursor | null>(null)
@@ -586,5 +707,6 @@ export function useThreadLog(
           },
     [history, before, log.earlier, asked, failed, load],
   )
-  return { log, connection, earlier }
+  const inStepAt = log.live && inStep ? null : lastInStep
+  return { log, connection, earlier, inStepAt, sureAt }
 }

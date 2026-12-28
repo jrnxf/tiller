@@ -567,7 +567,7 @@ test("a slow sign-in check keeps the watch on the sign-in it knew", async () => 
 })
 
 // Bug: one check that says "signed out" at a wake stopped all reads for 10m,
-// and the hub sent the push "Sign in to GitHub".
+// and the owner got the push "Sign in to GitHub".
 test("a wake with no network signs the Mac out", async () => {
   const states: (string | undefined)[] = []
   const answers: GithubSignInCheck[] = ["signed_in", "signed_out", "signed_in"]

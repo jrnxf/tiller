@@ -10,7 +10,12 @@ import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
 
 import { APP_ORIGIN, HUB_BRIDGE_PATH } from "../../../desktop/contract"
 import { atDoor, shell } from "../lib/shell"
-import { makeProtocolClient, type ProtocolClient } from "./protocol-client"
+import { outbox, sendLater } from "./outbox"
+import {
+  makeProtocolClient,
+  ProtocolError,
+  type ProtocolClient,
+} from "./protocol-client"
 import {
   appThreadList,
   fakeSource,
@@ -20,9 +25,41 @@ import {
 } from "./thread-sources"
 
 import type { SourceKind } from "@jrnxf/tiller/chat/client"
-import type { ThreadSummary } from "@jrnxf/tiller/chat/protocol"
+import type {
+  Command,
+  CommandAnswer,
+  ThreadSummary,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { RunnerFolder } from "./workspace-view"
+
+/** The most time that a command which cannot wait takes. */
+const NOW_MS = 15_000
+/** The same, for a machine that the thread list lost. */
+const AWAY_MS = 3000
+
+/**
+ * Sends a command that is true only now: a Stop, an answer to a card, a pick,
+ * a git step. Hours late, it would act on something else. So it never waits,
+ * and the owner hears at once that the machine does not answer.
+ */
+async function sendNow(command: Command): Promise<CommandAnswer> {
+  const [source] = appThreadList().snapshot().sources
+  const ms = source?.connection === "retrying" ? AWAY_MS : NOW_MS
+  // The end of the time ends the request too, so it does not land later.
+  const signal = AbortSignal.timeout(ms)
+  try {
+    return await makeProtocolClient((request) =>
+      toDoor(new Request(request, { signal })),
+    ).command(command)
+  } catch (error) {
+    if (error instanceof ProtocolError) throw error
+    const name = source?.info?.name ?? "The machine"
+    throw new Error(`${name} did not answer. Try again when it is back.`, {
+      cause: error,
+    })
+  }
+}
 
 /**
  * The client of a page from the door. The door gives the folders and the
@@ -30,9 +67,14 @@ import type { RunnerFolder } from "./workspace-view"
  * step of a setup script), and has no path of the Mac app for them.
  */
 function doorClient(): ProtocolClient {
-  const client = makeProtocolClient(toDoor)
+  const client = makeProtocolClient(toDoor, { keepalive: true })
   return {
     ...client,
+    command: (command) =>
+      outbox !== null &&
+      (command.type === "message.send" || command.type === "thread.create")
+        ? sendLater(outbox, command)
+        : sendNow(command),
     providers: async () => (await client.newThreadFacts(null))?.providers ?? [],
     repositories: async () =>
       (await client.newThreadFacts(null))?.repositories ?? null,

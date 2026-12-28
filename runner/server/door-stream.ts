@@ -1,12 +1,14 @@
-// The bounds of an event stream at the door (no server spec 5.1), as the hub
-// has them: a keepalive each 15s, and an end for each reader that is gone but
-// whose connection stays open. The socket has none of these, as only the
+// The bounds of an event stream at the door (no server spec 5.1): a
+// keepalive each 15s, and an end for each reader that is gone but whose
+// connection stays open. The socket has none of these, as only the
 // processes of the owner reach it.
+
+import { DOOR_KEEPALIVE_MS } from "../../shared/page/stream"
 
 export const DOOR_STREAM = {
   /** The open streams of one device. */
   max: 32,
-  keepaliveMs: 15_000,
+  keepaliveMs: DOOR_KEEPALIVE_MS,
   /**
    * A reader that takes no frame for this long loses its stream: its frames
    * wait in the memory of the runner.

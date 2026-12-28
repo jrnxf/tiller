@@ -59,12 +59,15 @@ test.beforeEach(async () => {
 
 /**
  * The requests of the check that reached the fake runner, as `METHOD path`.
- * The thread list of the window follows the runner too: its requests are
- * left out.
+ * The thread list of the window and the devices of the Machines page follow
+ * the runner too, at a time of their own: their requests are left out.
  */
 function reached(): string[] {
   return runner.requests
-    .filter((request) => !fromThreadList(request))
+    .filter(
+      (request) =>
+        !fromThreadList(request) && request.path !== "/v1/devices/events",
+    )
     .map(({ method, path }) => `${method} ${path}`)
 }
 

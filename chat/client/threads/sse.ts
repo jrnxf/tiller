@@ -28,9 +28,13 @@ function messageOf(block: string): SseMessage | null {
   return data.length === 0 ? null : { event, id, data: data.join("\n") }
 }
 
-/** Each message of an SSE body, in its order. A cut last message is dropped. */
+/**
+ * Each message of an SSE body, in its order. A cut last message is dropped.
+ * `heard` runs for each part of the body, so for a keepalive too.
+ */
 export async function* sseMessages(
   body: NonNullable<Response["body"]>,
+  heard?: () => void,
 ): AsyncGenerator<SseMessage> {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ""
@@ -41,6 +45,7 @@ export async function* sseMessages(
     for (;;) {
       const chunk = await reader.read()
       if (chunk.done) return
+      heard?.()
       let text = chunk.value
       if (text === "") continue
       // CRLF, a lone CR and LF each end a line (the SSE standard), as a

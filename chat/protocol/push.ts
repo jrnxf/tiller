@@ -11,10 +11,17 @@ const bytes = (length: number) =>
     .regex(/^[\w-]+$/)
 
 /**
- * The body of `PUT /v1/push`: what `PushSubscription.toJSON()` gives. The
- * runner sends to `endpoint`, so it takes only a public https host.
+ * The body of `PUT /v1/push`: what `PushSubscription.toJSON()` gives, and the
+ * key that made it. The runner sends to `endpoint`, so it takes only a public
+ * https host.
  */
 export const pushSubscribeSchema = z.looseObject({
+  /**
+   * The key of `subscribe()`. The runner can take the key of its home between
+   * the read of the page and this write, and a push service then refuses each
+   * push for the subscription.
+   */
+  publicKey: z.string().min(1).max(200),
   endpoint: z.url({ protocol: /^https$/ }).max(2048),
   keys: z.looseObject({
     /** A point of the P-256 curve. */
@@ -46,8 +53,12 @@ export const pushPatchSchema = z.looseObject({ threadEnds: z.boolean() })
 export type PushPatch = z.infer<typeof pushPatchSchema>
 
 /**
- * The body of `POST /v1/push/report`: the `id` of the payload. The service
- * worker sends it when a push came.
+ * The body of `POST /v1/push/report`: the `data` of the notification. The
+ * service worker sends it when a push came. It knows only the runner that
+ * serves the page, so `runner` says which one sent the push.
  */
-export const pushReportSchema = z.looseObject({ id: z.uuid() })
+export const pushReportSchema = z.looseObject({
+  id: z.uuid(),
+  runner: z.string().min(1).max(200),
+})
 export type PushReport = z.infer<typeof pushReportSchema>

@@ -25,7 +25,6 @@ import {
   gitCommandApproveSchema,
   repositoryAddSchema,
   repositoryPatchSchema,
-  runnerHubPairSchema,
   runnerSettingsPatchSchema,
   seenBodySchema,
   type SourceInfo,
@@ -44,18 +43,12 @@ import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
 import { threadHomeAnswer } from "../drivers/claude/thread-home"
 import { openFileLists } from "../files/file-list"
-import { newThreadAnswer } from "../hub/new-thread"
-import {
-  HUB_FILE,
-  HubPairingError,
-  openHubPairing,
-  type HubPairing,
-} from "../hub/pairing"
 import { SOCKET_FILE } from "../launchd/paths"
 import { readLimits } from "../limits/read"
 import { providers } from "../providers"
 import { pushPath } from "../push/paths"
 import { startPush, type PushOptions } from "../push/push"
+import { ICON_FRESH_MS, openRepositoryIcons } from "../repositories/icons"
 import {
   CommandBlocked,
   CommandChanged,
@@ -67,6 +60,8 @@ import { openTerminals, type Terminals } from "../terminal/terminals"
 import { accessPaths } from "./access-paths"
 import { automationPaths } from "./automation-paths"
 import { doorSettingsPath, openDoor } from "./door"
+import { homePath } from "./home"
+import { newThreadAnswer } from "./new-thread"
 import { runnerCommand } from "./runner-commands"
 import { terminalPaths } from "./terminal-paths"
 
@@ -91,11 +86,6 @@ export type ServerOptions = {
   core: Runner
   /** The name of the runner: the computer name of the Mac. */
   name: string
-  /**
-   * The hub pairing of the `/v1/hub` paths. By default `hub.json` in the
-   * data folder, with the id and the name of this runner.
-   */
-  hub?: HubPairing
   /**
    * The terminals of the threads (runner spec 5.17). By default a set on
    * the core of this server. A test gives its own.
@@ -369,9 +359,8 @@ async function jsonOf(request: Request): Promise<unknown> {
 /** The seen path of a thread (protocol 5.16). */
 const SEEN_PATH = /^\/v1\/threads\/([^/]+)\/seen$/
 
-// Runner issue 09: the two attachment paths (runner spec 5.9). Only the
-// socket serves them, with no token: the file mode of the socket is the
-// check of the owner. They never reach the line to the hub.
+// Runner issue 09: the two attachment paths (runner spec 5.9). On the socket
+// they need no token: the file mode of the socket is the check of the owner.
 const ATTACHMENT_PATH = /^\/v1\/attachments\/([^/]+)$/
 
 // The bytes come from the owner, or from an agent. These headers keep an
@@ -383,10 +372,22 @@ const ATTACHMENT_READ_HEADERS = {
   "Cache-Control": "private, max-age=31536000, immutable",
 } as const
 
+// The icon is an SVG of a repository that no one checked. It never runs as a
+// page: a browser that opens the path saves a file, and the policy stops each
+// script and request of it. Inline styles stay, as an SVG can set its colors
+// in one.
+const ICON_HEADERS = {
+  "Content-Type": "image/svg+xml",
+  "Content-Disposition": disposition("attachment", "icon.svg"),
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy":
+    "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  "Cache-Control": `private, max-age=${ICON_FRESH_MS / 1000}`,
+} as const
+
 const REFUSED_STATUS: Record<RefusedCode, number> = {
   name_invalid: 400,
   body_invalid: 400,
-  hash_mismatch: 400,
   file_too_large: 413,
   image_too_large: 413,
 }
@@ -466,44 +467,6 @@ function attachmentPath(
   return null
 }
 
-// Sign-in issue 09: the hub pairing of the runner (sign-in spec 5.8). Only
-// this socket serves these paths, never the hub: they live in the `handle`
-// of the Unix server, and the runner binds no other listener for them. The
-// line to the hub (hub copy spec) must never pass a request to them.
-async function hubPath(
-  hub: HubPairing,
-  request: Request,
-  url: URL,
-): Promise<Response | null> {
-  if (url.pathname !== "/v1/hub") return null
-  try {
-    if (request.method === "GET") return Response.json(await hub.state())
-    if (request.method === "DELETE") return Response.json(await hub.leave())
-    if (request.method !== "PUT") return null
-    const body = runnerHubPairSchema.safeParse(
-      await request.json().catch(() => null),
-    )
-    if (!body.success) {
-      return problem(
-        400,
-        "body_invalid",
-        "The body must be { url, code }, with an https URL, or http on 127.0.0.0/8 or [::1], and no user name or password.",
-      )
-    }
-    return Response.json(await hub.pair(body.data))
-  } catch (error) {
-    if (error instanceof HubPairingError) {
-      return problem(error.status, error.code, error.message)
-    }
-    // A data folder that the runner cannot read or write.
-    return problem(
-      500,
-      "runner_failed",
-      error instanceof Error ? error.message : String(error),
-    )
-  }
-}
-
 export function startServer(options: ServerOptions): RunnerServer {
   const { folder, core } = options
   const path = join(folder, SOCKET_FILE)
@@ -514,12 +477,6 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
   guardFolder(folder)
   clearPath(path)
-  const hub =
-    options.hub ??
-    openHubPairing({
-      file: join(folder, HUB_FILE),
-      runner: { id: core.id, name: options.name },
-    })
   // It starts no shell and follows no list until the first create.
   const terminals = options.terminals ?? openTerminals({ core })
 
@@ -631,6 +588,23 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
 
   const fileLists = openFileLists({ data: folder, core })
+  const icons = openRepositoryIcons({
+    threads: () => core.threads(),
+    repositories: () => core.repositories.list(),
+  })
+
+  /** `GET /v1/repository-icon?repository=owner/name`: the bytes of the SVG. */
+  async function repositoryIcon(url: URL): Promise<Response> {
+    const repository = url.searchParams.get("repository")
+    if (repository === null || repository === "") {
+      return problem(400, "query_invalid", "repository must not be empty.")
+    }
+    const icon = await icons.find(repository)
+    if (icon === null) {
+      return problem(404, "icon_missing", "This runner has no such icon.")
+    }
+    return new Response(Buffer.from(icon.bytes), { headers: ICON_HEADERS })
+  }
 
   /** The file list of a thread for the @ list (thread protocol 5.25). */
   async function files(url: URL, thread: string): Promise<Response> {
@@ -722,8 +696,7 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
 
   // The repository list and the trust marks (runner spec 5.11), on the
-  // socket only. Only these paths set a mark (rule 9): no command and no
-  // hub frame does.
+  // socket only. Only these paths set a mark (rule 9): no command does.
   async function repositoryPaths(
     request: Request,
     url: URL,
@@ -808,8 +781,8 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
 
   // The approvals of the git shell settings (runner spec 5.11), on the
-  // socket only, as the marks are: no command and no hub frame approves one
-  // (rule 9). The answer holds the command texts, so only the app reads them.
+  // socket only, as the marks are: no command approves one (rule 9). The
+  // answer holds the command texts, so only the app reads them.
   async function commandPaths(
     request: Request,
     url: URL,
@@ -926,8 +899,8 @@ export function startServer(options: ServerOptions): RunnerServer {
         ),
       })
     }
-    // The same facts as a phone gets through the hub: no command of an ACP
-    // agent and no step of a setup script.
+    // The facts for a phone: no command of an ACP agent and no step of a
+    // setup script.
     if (url.pathname === "/v1/new-thread" && method === "GET") {
       return Response.json(
         newThreadAnswer(
@@ -1016,6 +989,9 @@ export function startServer(options: ServerOptions): RunnerServer {
       }
       return Response.json(core.search(query))
     }
+    if (url.pathname === "/v1/repository-icon" && method === "GET") {
+      return repositoryIcon(url)
+    }
     const repositories = await repositoryPaths(request, url)
     if (repositories !== null) return repositories
     const commands = await commandPaths(request, url)
@@ -1024,8 +1000,6 @@ export function startServer(options: ServerOptions): RunnerServer {
     if (folderAnswer !== null) return folderAnswer
     const attachment = attachmentPath(core, request, url)
     if (attachment !== null) return attachment
-    const paired = await hubPath(hub, request, url)
-    if (paired !== null) return paired
     // The paired devices (no server spec 5.2), on the socket only.
     const access = await accessPaths(
       core.access,
@@ -1038,8 +1012,10 @@ export function startServer(options: ServerOptions): RunnerServer {
     // The settings of the door (no server spec 5.1), on the socket only.
     const doorAnswer = await doorSettingsPath(door, request, url)
     if (doorAnswer !== null) return doorAnswer
-    // The terminals of a thread (runner spec 5.17), on the socket only: no
-    // hub frame names them.
+    // The home and the push key (no server spec 5.7), on the socket only.
+    const homeAnswer = await homePath(door, push, request, url)
+    if (homeAnswer !== null) return homeAnswer
+    // The terminals of a thread (runner spec 5.17), on the socket only.
     const terminal = await terminalPaths(terminals, request, url)
     if (terminal !== null) return terminal
     const match = THREAD_PATH.exec(url.pathname)
@@ -1111,6 +1087,7 @@ export function startServer(options: ServerOptions): RunnerServer {
     folder,
     core,
     isOn: () => door.state().on,
+    origin: () => door.state().origin,
     ...options.push,
   })
 

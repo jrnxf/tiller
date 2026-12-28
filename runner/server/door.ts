@@ -9,11 +9,18 @@
 //    name of its own that points at 127.0.0.1.
 // 2. A line of `DOOR_PATHS` names the path. Else the page and its files
 //    answer (`door-page.ts`), with no credential and no data, or a 404.
-// 3. The credential, in the cookie of a browser or as a bearer. Only a redeem
-//    and the check of the origin (`door-check.ts`) need none.
-// 4. The `Origin` of a write. It is compared with the stored origin only:
-//    behind two proxies `X-Forwarded-Proto` said http (measured by the gate
-//    of the spec), and any client can write such a header.
+// 3. The `Origin`, when the request names one. It is compared with the stored
+//    origins only: behind two proxies `X-Forwarded-Proto` said http (measured
+//    by the gate of the spec), and any client can write such a header.
+// 4. The credential, in the cookie of a browser or as a bearer. Only a redeem
+//    and the check of the origin (`door-check.ts`) need none. A write with a
+//    cookie must name its origin.
+//
+// One other origin may read the door: the home, whose page shows each machine
+// of the owner (no server spec 5.7). The owner names it over the socket. Its
+// requests carry a bearer, and the door reads no cookie of them: two machines
+// of one network can be one site, so the browser could send the cookie of this
+// door with a request of the other page.
 //
 // A body can take seconds, and the owner can remove the device or change the
 // door meanwhile. So a request that waited for its body passes `standing`
@@ -27,16 +34,23 @@ import {
   COMMANDS_HEADER,
   DOOR_PORT,
   deviceRedeemSchema,
+  doorMachinePutSchema,
+  doorMachineSchema,
   doorPatchSchema,
   fileBodyDeadlineMs,
   fileLimits,
+  AUTOMATIONS_VERSION_HEADER,
+  machineOriginSchema,
   PROTOCOL_VERSION_HEADER,
   type DeviceList,
   type Door,
   type DoorCheck,
+  type DoorMachinePut,
+  type DoorMachines,
   type DoorPatch,
   type DoorState,
   type DoorTailscale,
+  type MachineOrigins,
 } from "@jrnxf/tiller/chat/protocol"
 import { randomUUID } from "node:crypto"
 import {
@@ -59,6 +73,7 @@ import {
   sessionOf,
 } from "../../shared/access/session"
 import { deviceRow } from "./access-paths"
+import { WRITE_KEY_HEADER } from "./automation-paths"
 import { DOOR_CHECK_PATH, doorChecks } from "./door-check"
 import { openDoorPage } from "./door-page"
 import { DOOR_COMMANDS, doorPath, type DoorPath } from "./door-paths"
@@ -94,7 +109,7 @@ const BODY_MS = 10_000
  */
 export const DOOR_REDEEMS = 256
 
-/** The free disk that an upload keeps, as the hub does. */
+/** The free disk that an upload keeps. */
 const MIN_FREE_BYTES = 4 * 1024 ** 3
 
 /** The wait before the next try of a port that is taken. */
@@ -109,6 +124,10 @@ const doorFileSchema = z.object({
    * can still point at one of them (`tailscale.ts`).
    */
   oldPorts: z.array(z.number()).default([]),
+  /** The origin whose page may read this machine with a bearer. */
+  home: machineOriginSchema.nullable().default(null),
+  /** The other machines of the owner, which the page of this door may read. */
+  machines: z.array(doorMachineSchema).default([]),
 })
 type DoorSettings = z.infer<typeof doorFileSchema>
 
@@ -117,10 +136,15 @@ const OFF: DoorSettings = {
   port: DOOR_PORT,
   origin: null,
   oldPorts: [],
+  home: null,
+  machines: [],
 }
 
 /** More changes of the port than an owner makes before the front follows. */
 const OLD_PORTS = 8
+
+/** More machines than an owner has. The page gets each one in a header. */
+const MACHINES = 64
 
 /** What the door adds to each answer, unless the handler set it. */
 const HEADERS = {
@@ -138,7 +162,21 @@ const PASSED_HEADERS = [
   COMMANDS_HEADER,
   "last-event-id",
   "content-type",
+  WRITE_KEY_HEADER,
 ] as const
+
+/** How long a browser keeps the answer of a preflight. Chromium cuts at 2h. */
+const PREFLIGHT_S = 600
+
+/** The request headers that the page of the home may send. */
+const HOME_HEADERS = ["authorization", ...PASSED_HEADERS].join(", ")
+
+/**
+ * The answer headers that the web app reads, beside the ones that a browser
+ * always shows: the version of the automations, and when a refused stream may
+ * come back.
+ */
+const SHOWN_HEADERS = [AUTOMATIONS_VERSION_HEADER, "retry-after"].join(", ")
 
 export type RunnerDoor = {
   /** The settings and the live state, for `GET /v1/door`. */
@@ -148,6 +186,13 @@ export type RunnerDoor = {
    * with no origin throws a `DoorRefused`, and changes nothing.
    */
   change(patch: DoorPatch): Promise<Door>
+  /** The origin of the home, or null. */
+  home(): string | null
+  /** A new home, or none, ends each connection of the door. */
+  setHome(origin: string | null): Promise<void>
+  machines(): DoorMachines
+  /** Writes, replaces or removes one machine. Throws a `DoorRefused` when full. */
+  setMachine(machine: DoorMachinePut): Promise<DoorMachines>
   /** Asks the public origin for this runner, for `POST /v1/door/check`. */
   check(): Promise<DoorCheck>
   /** What Tailscale does for the door, for `GET /v1/door/tailscale`. */
@@ -359,7 +404,10 @@ export function openDoor(options: DoorOptions): RunnerDoor {
   const file = join(folder, DOOR_FILE)
   const bounds = { ...DOOR_STREAM, retryMs: RETRY_MS, ...options.bounds }
   const checks = doorChecks({ ca: options.ca })
-  const page = openDoorPage(options.web)
+  const page = openDoorPage(
+    () => [...new Set(settings.machines.map(({ origin }) => origin))],
+    options.web,
+  )
   let settings = readSettings(file)
   let state: DoorState = "off"
   let server: Bun.Server<undefined> | null = null
@@ -472,7 +520,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     return new Response(bound.body, { headers: response.headers })
   }
 
-  /** An upload, by the rules of the hub (`platform/hub/files.ts`). */
+  /** An upload, with bounds on its size, its time and the free disk. */
   async function upload(
     request: Request,
     url: URL,
@@ -545,6 +593,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     request: Request,
     line: DoorPath,
     from: Bun.Server<undefined>,
+    ofHome: boolean,
   ): Promise<Response> {
     // Over the cap, the oldest one ends and not the new one: a stranger who
     // holds each place with a slow body would keep the owner's phone out.
@@ -587,9 +636,14 @@ export function openDoor(options: DoorOptions): RunnerDoor {
         "A browser redeems a code with the client browser.",
       )
     }
-    // A browser that pairs again gets a new cookie. No device can use the
-    // credential of its old one, so it goes from the list.
-    const session = browser ? sessionOf(request) : null
+    // A browser that pairs again gets a new credential. No device can use the
+    // old one, so it goes from the list. The page of the home holds its own
+    // as a bearer.
+    const session = ofHome
+      ? bearerOf(request.headers.get("authorization"))
+      : browser
+        ? sessionOf(request)
+        : null
     const replaces = session === null ? null : access.check(session)
     const made = access.redeem({ code, client, name, replaces })
     if (!made.ok) {
@@ -608,7 +662,9 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     }
     console.log("A new device paired through the door.")
     const answer = { id: made.device, kind: "device" }
-    if (!browser) {
+    // The page of the home gets it in the body: no cookie of this door counts
+    // in a request of another origin.
+    if (!browser || ofHome) {
       return Response.json({ ...answer, credential: made.credential })
     }
     return Response.json(answer, {
@@ -620,12 +676,30 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     request: Request,
     from: Bun.Server<undefined>,
   ): Promise<Response> {
-    const { origin } = settings
+    const { origin, home } = settings
     const host = request.headers.get("host")?.toLowerCase()
     if (origin === null || host !== new URL(origin).host) {
       return problem(403, "host_refused", "This Host is not allowed.")
     }
     const url = new URL(request.url)
+    // A browser names the origin of the page in each write and in each request
+    // to another origin, and no page can change it.
+    const named = request.headers.get("origin")
+    const foreign = named !== null && named !== origin
+    const ofHome = foreign && named === home
+    if (request.method === "OPTIONS" && ofHome) {
+      const method = request.headers.get("access-control-request-method") ?? ""
+      if (doorPath(method, url.pathname) !== null) {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "access-control-allow-methods": method,
+            "access-control-allow-headers": HOME_HEADERS,
+            "access-control-max-age": String(PREFLIGHT_S),
+          },
+        })
+      }
+    }
     const line = doorPath(request.method, url.pathname)
     if (line === null) {
       return (
@@ -634,26 +708,29 @@ export function openDoor(options: DoorOptions): RunnerDoor {
       )
     }
 
+    if (foreign && !ofHome) {
+      return problem(403, "origin_refused", "This Origin is not allowed.")
+    }
     const bearer = bearerOf(request.headers.get("authorization"))
-    const credential = bearer ?? sessionOf(request)
+    const credential = bearer ?? (foreign ? null : sessionOf(request))
     let device: string | null = null
     if (line.public !== true) {
       device = credential === null ? null : access.check(credential)
       if (device === null) return signinRequired()
     }
 
-    if (request.method !== "GET") {
-      // A browser names the origin of the page in each write, and no page can
-      // change it. A client that is no browser sends its credential as a
-      // bearer and names no origin. A cookie always comes from a browser.
-      const named = request.headers.get("origin")
-      const needed = line.public !== true && bearer === null
-      if (named === null ? needed : named !== origin) {
-        return problem(403, "origin_refused", "This Origin is not allowed.")
-      }
+    // A client that is no browser sends its credential as a bearer and names no
+    // origin. A cookie always comes from a browser, so its write names one.
+    const nameless =
+      named === null &&
+      request.method !== "GET" &&
+      line.public !== true &&
+      bearer === null
+    if (nameless) {
+      return problem(403, "origin_refused", "This Origin is not allowed.")
     }
 
-    if (line.serve === "redeem") return redeem(request, line, from)
+    if (line.serve === "redeem") return redeem(request, line, from, ofHome)
     if (line.serve === "check") {
       const proof = checks.proof(url.pathname.slice(DOOR_CHECK_PATH.length + 1))
       return proof === null
@@ -678,6 +755,12 @@ export function openDoor(options: DoorOptions): RunnerDoor {
         }
         return Response.json(list)
       }
+      case "machines": {
+        const list: MachineOrigins = {
+          machines: settings.machines.map((machine) => machine.origin),
+        }
+        return Response.json(list)
+      }
       case "push": {
         let body: unknown = null
         if (line.maxBody !== undefined) {
@@ -691,7 +774,8 @@ export function openDoor(options: DoorOptions): RunnerDoor {
           method: request.method,
           pathname: url.pathname,
           device,
-          origin,
+          // A tap opens the page that subscribed.
+          origin: ofHome ? named : origin,
           body,
         })
       }
@@ -737,6 +821,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     request: Request,
     from: Bun.Server<undefined>,
   ): Promise<Response> {
+    const { home } = settings
     let response: Response
     try {
       response = await answer(request, from)
@@ -747,6 +832,18 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     // On the answer itself: a new one would lose the length of a file.
     for (const [name, value] of Object.entries(HEADERS)) {
       if (!response.headers.has(name)) response.headers.set(name, value)
+    }
+    // Null for a host that is no host, such as `a b`: the door refused it.
+    if (URL.parse(request.url)?.pathname.startsWith("/v1/")) {
+      // On each answer, or a browser could give a kept file without the
+      // headers of the home to the page of the home.
+      response.headers.append("vary", "Origin")
+      if (home !== null && request.headers.get("origin") === home) {
+        // The stored value, and never a word about credentials: the browser
+        // then hides the answer of a request that carries a cookie.
+        response.headers.set("access-control-allow-origin", home)
+        response.headers.set("access-control-expose-headers", SHOWN_HEADERS)
+      }
     }
     return response
   }
@@ -797,7 +894,8 @@ export function openDoor(options: DoorOptions): RunnerDoor {
 
   async function change(patch: DoorPatch): Promise<Door> {
     const port = patch.port ?? settings.port
-    const next: DoorSettings = {
+    await use({
+      ...settings,
       on: patch.on ?? settings.on,
       port,
       oldPorts:
@@ -807,24 +905,62 @@ export function openDoor(options: DoorOptions): RunnerDoor {
               .filter((old, at, all) => old !== port && all.indexOf(old) === at)
               .slice(0, OLD_PORTS),
       origin: patch.origin === undefined ? settings.origin : patch.origin,
-    }
+    })
+    return view()
+  }
+
+  /** Writes the settings, and starts a new listener when they need one. */
+  async function use(next: DoorSettings): Promise<void> {
     if (next.on && next.origin === null) {
       throw new DoorRefused("The door needs its public origin to be on.")
     }
     writeSettings(file, next)
-    // Another origin starts a new listener too, so no request that passed
-    // the checks of the old one still acts.
+    // Another origin or home starts a new listener too, so no request that
+    // passed the checks of the old one still acts, and its streams end.
     const stays =
       server !== null &&
       next.on &&
       next.port === settings.port &&
-      next.origin === settings.origin
+      next.origin === settings.origin &&
+      next.home === settings.home
     settings = next
     if (!stays) {
       await close()
       start()
     }
-    return view()
+  }
+
+  async function setHome(home: string | null): Promise<void> {
+    if (home === settings.home) return
+    await use({ ...settings, home })
+    console.log(
+      home === null
+        ? "No page of another machine reads this one now."
+        : `The page of ${home} may read this machine now.`,
+    )
+  }
+
+  const machines = (): DoorMachines => ({ machines: [...settings.machines] })
+
+  async function setMachine(put: DoorMachinePut): Promise<DoorMachines> {
+    const { key, origin } = put
+    const old = settings.machines.find((machine) => machine.key === key)
+    if ((old?.origin ?? null) === origin) return machines()
+    const rest = settings.machines.filter((machine) => machine.key !== key)
+    if (origin !== null && rest.length >= MACHINES) {
+      throw new DoorRefused(`The page can read at most ${MACHINES} machines.`)
+    }
+    await use({
+      ...settings,
+      machines: origin === null ? rest : [...rest, { key, origin }],
+    })
+    // The trace of who may be read: the page sends data only to these.
+    console.log(
+      origin === null
+        ? `The page cannot read ${old?.origin} now (${key}).`
+        : `The page may read ${origin} now (${key}).`,
+    )
+    return machines()
   }
 
   async function check(): Promise<DoorCheck> {
@@ -855,6 +991,10 @@ export function openDoor(options: DoorOptions): RunnerDoor {
   return {
     state: view,
     change: (patch) => serial(() => change(patch)),
+    home: () => settings.home,
+    setHome: (origin) => serial(() => setHome(origin)),
+    machines,
+    setMachine: (machine) => serial(() => setMachine(machine)),
     check,
     tailscale: () => readTailscale(settings),
     stop: () => {
@@ -879,6 +1019,27 @@ export async function doorSettingsPath(
   }
   if (url.pathname === "/v1/door/tailscale" && request.method === "GET") {
     return Response.json(await door.tailscale())
+  }
+  if (url.pathname === "/v1/door/machines") {
+    if (request.method === "GET") return Response.json(door.machines())
+    if (request.method !== "PUT") return null
+    const put = doorMachinePutSchema.safeParse(
+      await request.json().catch(() => null),
+    )
+    if (!put.success) {
+      return problem(
+        400,
+        "body_invalid",
+        "The body must be { key, origin }, with an https origin of a plain host name, or null.",
+      )
+    }
+    try {
+      return Response.json(await door.setMachine(put.data))
+    } catch (error) {
+      return error instanceof DoorRefused
+        ? problem(409, "machines_full", error.message)
+        : problem(500, "runner_failed", textOf(error))
+    }
   }
   if (url.pathname !== "/v1/door") return null
   if (request.method === "GET") return Response.json(door.state())

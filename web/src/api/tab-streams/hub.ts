@@ -65,6 +65,9 @@ export function encodeMessage(message: SseMessage): Uint8Array {
   return encoder.encode(`${text}\n`)
 }
 
+/** A part of the request came. It keeps the same sign as the door sends. */
+const HEARD = encoder.encode(": keepalive\n\n")
+
 const streamHeaders = {
   "content-type": "text/event-stream",
   "cache-control": "no-store",
@@ -209,7 +212,12 @@ export function createStreamHub(options: {
     }
     try {
       if (response.body !== null) {
-        for await (const message of sseMessages(response.body)) {
+        // A keepalive is no message, and each asker must still see it.
+        const heard = () => {
+          if (!current()) return
+          for (const asker of entry.askers) asker.body?.enqueue(HEARD)
+        }
+        for await (const message of sseMessages(response.body, heard)) {
           if (!current()) return
           entry.cache.take(message)
           const bytes = encodeMessage(message)

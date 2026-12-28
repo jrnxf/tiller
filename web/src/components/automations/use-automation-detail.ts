@@ -19,6 +19,7 @@ import {
   automationQuery,
   automationRunsQuery,
   automationSettingsQuery,
+  inStepAt,
   type AutomationAct,
 } from "@/api/automations"
 import { ApiRequestError } from "@/api/client"
@@ -48,8 +49,12 @@ export type DetailHistoryState = {
 
 export type AutomationDetail = {
   automation: Automation
-  /** Its machine did not answer the last read, so the acts do not work. */
+  /** Its machine did not answer the last read. */
   away: boolean
+  /** A change waits on this device while the machine is away. */
+  keeps: boolean
+  /** When the view was last in step with the machine. */
+  inStepAt: number
   runner: string
   threadTitle: string | null
   settings: AutomationSettings | null | undefined
@@ -99,7 +104,7 @@ export function useAutomationDetail(id: string): AutomationDetailState {
     setLastError(query.error)
   }
   const failed = errorUpdatedAt > dataUpdatedAt
-  const { key, name } = useHome(automation)
+  const { key, name, keeps, lost } = useHome(automation)
   const { data: settings, isError: noSettings } = useQuery({
     ...automationSettingsQuery(key ?? ""),
     // A reminder has no limits.
@@ -126,7 +131,9 @@ export function useAutomationDetail(id: string): AutomationDetailState {
     state: "ready",
     detail: {
       automation,
-      away: failed,
+      away: failed || (keeps && lost),
+      keeps,
+      inStepAt: key === null ? dataUpdatedAt : inStepAt(key, dataUpdatedAt),
       runner: name,
       threadTitle,
       settings: settings ?? (noSettings ? null : undefined),
@@ -139,12 +146,19 @@ export function useAutomationDetail(id: string): AutomationDetailState {
 function useHome(automation: Automation | undefined): {
   key: string | null
   name: string
+  keeps: boolean
+  lost: boolean
 } {
   const machines = useAutomationMachines()
   const key =
     automation === undefined ? null : automationMachines.homeOf(automation.id)
   const home = machines.find((one) => one.key === key)
-  return { key, name: home?.name ?? "another machine" }
+  return {
+    key,
+    name: home?.name ?? "another machine",
+    keeps: home?.keeps === true,
+    lost: home?.lost === true,
+  }
 }
 
 type Start = {
@@ -210,8 +224,8 @@ function useDetailActs(
       setStart({ before: ownRuns(newest), late: false })
     }
     try {
-      await write(id, what)
-      return true
+      // False: it waits, and the view says so.
+      return await write(id, what)
     } catch (error) {
       if (what === "run") setStart(null)
       setProblem(error instanceof Error ? error.message : String(error))

@@ -2,10 +2,9 @@
 // spec 5.14): `/v1/automations` and its parts. The clock checks each rule and
 // writes. This file only turns a request into a call of it.
 //
-// The Automations page reads these paths as it read those of the hub, so the
-// bodies, the status codes and the shape of an error,
-// `{ error: { code, message } }`, are the same. Each other path of the runner
-// answers `{ code, message }`.
+// The Automations page reads an error of these paths as
+// `{ error: { code, message } }`. Each other path of the runner answers
+// `{ code, message }`.
 //
 // The draft of a sentence, `POST /v1/automations/draft`, is in ./server.ts.
 import type {
@@ -22,6 +21,12 @@ const PATH = /^\/v1\/automations(?:\/([^/]+)(?:\/([^/]+))?)?$/
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 const RUNS_PAGE_MAX = 200
+
+/**
+ * The id that a device gives a write, a UUID. The device sends the write again
+ * with the same one when no answer came, and it has one effect.
+ */
+export const WRITE_KEY_HEADER = "idempotency-key"
 
 function problem(status: number, code: string, message: string): Response {
   return Response.json({ error: { code, message } }, { status })
@@ -63,6 +68,14 @@ function pageOf(query: URLSearchParams): { before?: string; limit?: number } {
   }
 }
 
+/** The key of a write, or undefined for a caller that sends it one time. */
+function keyOf(request: Request): string | undefined {
+  const key = request.headers.get(WRITE_KEY_HEADER)
+  if (key === null) return undefined
+  if (UUID.test(key)) return key.toLowerCase()
+  throw new BadRequest(`The header "${WRITE_KEY_HEADER}" must be a UUID.`)
+}
+
 /** What the clock said, as HTTP. */
 function respond<T>(
   answer: ClockAnswer<T>,
@@ -95,6 +108,7 @@ export async function automationPaths(
       ? id
       : `:id${part === undefined ? "" : `/${part}`}`
   try {
+    const key = keyOf(request)
     // The clock checks the shape of each body.
     switch (`${request.method} ${shape}`) {
       case "GET ":
@@ -103,7 +117,7 @@ export async function automationPaths(
         }))
       case "POST ": {
         const body = (await bodyOf(request)) as AutomationCreate
-        return respond(await api.create(body), undefined, 201)
+        return respond(await api.create(body, key), undefined, 201)
       }
       case "GET settings":
         return respond(await api.settings())
@@ -116,22 +130,22 @@ export async function automationPaths(
         return respond(await api.read(id, { deleted: true }))
       case "PATCH :id": {
         const body = (await bodyOf(request)) as AutomationPatch
-        return respond(await api.change(id, body))
+        return respond(await api.change(id, body, key))
       }
       case "DELETE :id":
-        return respond(await api.remove(id))
+        return respond(await api.remove(id, key))
       case "GET :id/runs":
         return respond(await api.history(id, pageOf(url.searchParams)))
       case "POST :id/run":
         return respond(await api.runNow(id))
       case "POST :id/pause":
-        return respond(await api.act(id, "pause"))
+        return respond(await api.act(id, "pause", key))
       case "POST :id/resume":
-        return respond(await api.act(id, "resume"))
+        return respond(await api.act(id, "resume", key))
       case "POST :id/restore":
-        return respond(await api.restore(id))
+        return respond(await api.restore(id, key))
       case "DELETE :id/note":
-        return respond(await api.clearNote(id))
+        return respond(await api.clearNote(id, key))
       default:
         return null
     }
