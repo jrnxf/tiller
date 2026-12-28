@@ -12,16 +12,17 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { randomUUID } from "node:crypto"
 
+import { firstMessageOf } from "../../shared/automations/first-message"
+import { AutomationError } from "../../shared/automations/limits"
+import { checkAutomationMode } from "../../shared/automations/modes"
 import { readRunnerIn, unarchiveIdOf } from "../db/automation-runs"
 import { readAutomationSettings } from "../db/automation-settings"
-import { setAutomationThreadIn, type AutomationRecord } from "../db/automations"
+import { setAutomationThreadIn } from "../db/automations"
 import { readCopyRow } from "../db/copy-reads"
 import { moveMailboxIn } from "../db/mailbox"
 import { storeFromServiceIn } from "../hub/mailbox"
-import { firstMessageOf } from "./first-message"
-import { AutomationError } from "./limits"
-import { checkAutomationMode } from "./modes"
 
+import type { AutomationRecord } from "../../shared/automations/record"
 import type { Orm } from "../db/pool"
 import type { AutomationAct, AutomationFire } from "../triggers/automation"
 

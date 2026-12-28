@@ -60,6 +60,7 @@ import {
   SetupChanged,
 } from "../repositories/list"
 import { openTerminals, type Terminals } from "../terminal/terminals"
+import { accessPaths } from "./access-paths"
 import { runnerCommand } from "./runner-commands"
 import { terminalPaths } from "./terminal-paths"
 
@@ -977,6 +978,9 @@ export function startServer(options: ServerOptions): RunnerServer {
     if (attachment !== null) return attachment
     const paired = await hubPath(hub, request, url)
     if (paired !== null) return paired
+    // The paired devices (no server spec 5.2), on the socket only.
+    const access = await accessPaths(core.access, request, url)
+    if (access !== null) return access
     // The terminals of a thread (runner spec 5.17), on the socket only: no
     // hub frame names them.
     const terminal = await terminalPaths(terminals, request, url)

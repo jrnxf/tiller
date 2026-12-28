@@ -7,7 +7,8 @@
     "allowArbitraryExtensions": true,
     "paths": {
       "@/*": ["./src/*"],
-      "@platform/*": ["../platform/*"]
+      "@platform/*": ["../platform/*"],
+      "@shared/*": ["../shared/*"]
     }
   },
   "files": [],

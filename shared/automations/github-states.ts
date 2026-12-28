@@ -1,13 +1,16 @@
 // The states of the GitHub reads (event triggers spec 5.11): which one an
 // automation shows, and the push for the ones that only the owner can end.
 
-import { type EventTrigger, RUNNER_FEATURES } from "@jrnxf/tiller/chat/protocol"
+import {
+  type EventTrigger,
+  type GitHubReadState,
+  type GitHubRepositoryState,
+  RUNNER_FEATURES,
+} from "@jrnxf/tiller/chat/protocol"
 
-import { automationUrl } from "../notify/urls"
+import { type AutomationPush, automationUrl } from "./push"
 
-import type { GitHubPushClaim, RunnerGitHub } from "../db/automation-events"
-import type { AutomationRecord } from "../db/automations"
-import type { Notification } from "../notify/channel"
+import type { AutomationRecord } from "./record"
 
 /** The values of `eventTrouble` in the API, the first of the order first. */
 export type EventTrouble =
@@ -18,6 +21,13 @@ export type EventTrouble =
   | "runner_offline"
   | "github_limited"
   | "repository_partial"
+
+/** What the reports of a runner say of its reads. */
+export type RunnerGitHub = {
+  state: GitHubReadState
+  /** By the name in lowercase. */
+  repositories: Map<string, { state: GitHubRepositoryState; readAt: Date }>
+}
 
 /** What the service knows of the runner of an automation. */
 export type RunnerFacts = {
@@ -70,11 +80,21 @@ function namesOf(names: readonly string[]): string {
   return shown.length === 0 ? last : `${shown.join(", ")} and ${last}`
 }
 
+/** A push that the caller must send now. No other report gets the same one. */
+export type GitHubPushClaim = {
+  /** The runner has no GitHub sign-in. `repositories` is then empty. */
+  signIn: boolean
+  /** The repositories that the sign-in cannot read. */
+  repositories: string[]
+  /** The ids of the active automations that it is about. */
+  automations: string[]
+}
+
 /** The one push of a state that began (spec 5.11). */
 export function gitHubPush(
   { signIn, repositories, automations }: GitHubPushClaim,
   runnerName: string,
-): Notification {
+): AutomationPush {
   const [only] = automations
   const url =
     only !== undefined && automations.length === 1

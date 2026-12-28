@@ -3,7 +3,7 @@
 
 import type { ACCESS_REFUSAL } from "@jrnxf/tiller/chat/protocol"
 
-import type { AutomationErrorCode } from "../automations/limits"
+import type { AutomationErrorCode } from "../../shared/automations/limits"
 
 // The one shape of every error body (spec 5.14).
 export type ApiErrorCode =

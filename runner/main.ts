@@ -15,6 +15,7 @@
 // service (`service/cli.ts`, runner spec 5.18). `runner start --json` and
 // `runner stop --json` start and stop it as a plain process, for a machine
 // that the Mac app adds over SSH (`remote/start.ts`, runner spec 5.19).
+// `runner pair` prints a code that pairs a device (`access/cli.ts`).
 import {
   approvalEventSchema,
   deltaEventSchema,
@@ -66,7 +67,11 @@ import { openRunnerHubLine, type HubLine } from "./hub/line"
 import { HUB_FILE, hubIsPaired } from "./hub/pairing"
 import { runnerName } from "./identity"
 import { openRunnerLog, type RunnerLog } from "./launchd/log"
-import { defaultDataFolder, defaultLogFolder } from "./launchd/paths"
+import {
+  defaultDataFolder,
+  defaultLogFolder,
+  SOCKET_FILE,
+} from "./launchd/paths"
 import { readShellPath } from "./launchd/shell-path"
 import { admitStart } from "./launchd/starts"
 import { readLimits } from "./limits/read"
@@ -604,6 +609,13 @@ if (process.argv[2] === "mcp-bridge") {
   // Only a compiled runner installs itself: from source, execPath is Bun.
   const bundled = typeof RUNNER_BUILD === "string" ? process.execPath : null
   process.exit(await runService(process.argv.slice(3), { bundled }))
+} else if (process.argv[2] === "pair") {
+  const { runPair } = await import("./access/cli")
+  process.exit(
+    await runPair(process.argv.slice(3), {
+      socket: join(dataFolder(), SOCKET_FILE),
+    }),
+  )
 } else if (process.argv[2] === "start" || process.argv[2] === "stop") {
   const { runRemote } = await import("./remote/start")
   // The command of this runner with no argument, as `bridgeCommand` builds it.

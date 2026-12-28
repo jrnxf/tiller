@@ -34,7 +34,7 @@ import { Button } from "@/components/ui/button"
 import { scrollMotion } from "@/hooks/use-media-query"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
-import type { AutomationLimits } from "@platform/automations/limits"
+import type { AutomationLimits } from "@shared/automations/limits"
 
 import type { AutomationFormStart } from "@/api/automation-form-start"
 

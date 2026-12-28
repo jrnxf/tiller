@@ -2,7 +2,7 @@
 // few hours in a window, each day, each weekday, some days of the week, or a
 // cron rule.
 import { Toggle } from "@base-ui/react/toggle"
-import { ruleWords } from "@platform/automations/trigger"
+import { ruleWords } from "@shared/automations/trigger"
 import { CalendarClockIcon, ClockIcon } from "lucide-react"
 import * as React from "react"
 

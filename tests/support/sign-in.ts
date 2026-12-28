@@ -4,12 +4,9 @@
 //
 // resetDb empties the access tables too: sign in again after each reset.
 
-import {
-  createPairing,
-  createRedeemLimiter,
-  redeemPairing,
-} from "@/platform/access/pairing"
+import { createPairing, redeemPairing } from "@/platform/access/pairing"
 import { SESSION_COOKIE } from "@/platform/http/guards"
+import { createRedeemLimiter } from "@/shared/access/pairing"
 
 import type { Db } from "@/platform/db/pool"
 

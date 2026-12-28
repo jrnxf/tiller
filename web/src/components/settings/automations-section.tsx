@@ -14,7 +14,7 @@ import {
   type Automation,
   type AutomationSettings,
 } from "@jrnxf/tiller/chat/protocol"
-import { ownerModeOf } from "@platform/automations/modes"
+import { ownerModeOf } from "@shared/automations/modes"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { TriangleAlertIcon } from "lucide-react"

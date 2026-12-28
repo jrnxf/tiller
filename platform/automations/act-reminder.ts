@@ -7,14 +7,14 @@
 
 import { REMINDER_TEXT_MAX } from "@jrnxf/tiller/chat/protocol"
 
+import { LATE_AFTER_MS, lateWords } from "../../shared/automations/late"
+import { automationUrl } from "../../shared/automations/push"
 import { readCopyRow } from "../db/copy-reads"
 import { inSavepoint } from "../db/transaction"
 import { storeFromServiceIn } from "../hub/mailbox"
-import { automationUrl, threadUrl } from "../notify/urls"
-import { lateWords } from "./late"
-import { LATE_AFTER_MS } from "./track"
+import { threadUrl } from "../notify/urls"
 
-import type { AutomationRecord } from "../db/automations"
+import type { AutomationRecord } from "../../shared/automations/record"
 import type { Orm } from "../db/pool"
 import type { AutomationAct, AutomationFire } from "../triggers/automation"
 
