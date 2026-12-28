@@ -795,7 +795,7 @@ async function run(runner: DoorRunner, browser: string) {
     }).filter((file) => /(^|\/)hub(\/|[.-])/.test(file))
     check(
       "no hub code can start",
-      line.length === 0 && /not_found|404/.test(hub),
+      line.length === 0 && /path_unknown/.test(hub),
       { hub, line },
     )
     const source = await page.evaluate(
