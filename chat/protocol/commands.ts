@@ -222,14 +222,15 @@ export const threadDeleteSchema = z.looseObject({
 export const REMINDER_TEXT_MAX = 200
 
 /**
- * The line of a reminder (automations spec 5.6). Only the hub sends it. The
- * runner writes one `reminder` entry with no turn, and starts nothing.
+ * The line of a reminder (automations spec 5.6). The hub and the clock of the
+ * runner send it, never an app. The runner writes one `reminder` entry with no
+ * turn, and starts nothing.
  */
 export const reminderPostSchema = z.looseObject({
   ...base,
   type: z.literal("reminder.post"),
   text: z.string().min(1).max(REMINDER_TEXT_MAX),
-  /** The due time, in ms on the clock of the hub. */
+  /** The due time, in ms on the clock of the sender. */
   dueAt: z.number().int().nonnegative(),
   /** The automation that fired, and its name then. */
   automation: z.looseObject({ id: z.uuid(), name: z.string() }),

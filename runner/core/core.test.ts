@@ -4348,6 +4348,7 @@ describe("the summary facts", () => {
     side.exec("ALTER TABLE settings DROP COLUMN paused")
     side.exec("ALTER TABLE threads DROP COLUMN state_name")
     side.exec("ALTER TABLE threads DROP COLUMN state_since")
+    side.exec("DROP TABLE automation_runs")
     side.exec("PRAGMA user_version = 7")
     side.close()
 

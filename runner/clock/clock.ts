@@ -9,21 +9,23 @@
 // A step of the clock is one transaction. It writes the row of a run with the
 // command that starts it, and the send comes after the commit. The row keeps
 // the command until the core took it, and the core does a command once. So a
-// stop at any point starts each run once.
+// stop at any point starts each run once. The push of a reminder stays in its
+// row in the same way, until a listener took it (./remind.ts).
 import { act } from "./act"
 import { makeClockApi, type ClockApi } from "./api"
 import { settleEvents, takeEvents } from "./events"
 import { failDue, fireDue, stepBack } from "./fire"
-import { failRun, isTooLate, takeSend, trackRun } from "./track"
+import { reminderNews, takeReminder, type Taken } from "./remind"
+import { giveUp, isTooLate, takeSend, trackRun } from "./track"
 
 import type { Command, GitHubEvent, Receipt } from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationRecord } from "../../shared/automations/record"
 import type { AutomationRunRow } from "../store/automation-runs"
-import type { RunCommand } from "../store/schema"
 import type { AutomationNews, ClockStore, Work } from "./work"
 
 export type { ClockAnswer, ClockApi } from "./api"
+export type { Taken } from "./remind"
 export type { AutomationNews } from "./work"
 
 export type Clock = {
@@ -42,14 +44,24 @@ export type Clock = {
    */
   onChange(listener: (automation: string | null) => void): () => void
   /**
-   * Calls the listener with what the owner should hear. It comes once, after
-   * the commit: a crash right then loses it, and the history still says it.
+   * Calls the listener with what the owner should hear, after the commit.
+   *
+   * News comes once: a crash right then loses it, and the history still says
+   * it. Only a `reminder` stays in the store until the listener took it, so
+   * return a promise that settles when the push is out. A throw or a rejection
+   * gives the same reminder again at the next tick, and a stop before the
+   * promise settles gives it again at the next start. So claim its `run`
+   * before you send, and send nothing for a `run` that has a claim.
+   *
+   * With no listener, a reminder waits for the first one.
    */
-  onNews(listener: (news: AutomationNews) => void): () => void
+  onNews(listener: NewsListener): () => void
   /** Does what is due now. The timer calls it each minute. */
   tick(): void
   stop(): void
 }
+
+export type NewsListener = (news: AutomationNews) => Taken | Promise<Taken>
 
 /** The part of the runner that the clock works through. */
 export type ClockCore = {
@@ -59,6 +71,8 @@ export type ClockCore = {
   /** Settles when the core takes commands. */
   ready: Promise<unknown>
 }
+
+type SentCommand = NonNullable<AutomationRunRow["sends"]>
 
 const TICK_MS = 60_000
 
@@ -91,7 +105,9 @@ export function startClock({
   now: () => number
 }): Clock {
   const changes = new Set<(automation: string | null) => void>()
-  const listeners = new Set<(news: AutomationNews) => void>()
+  const listeners = new Set<NewsListener>()
+  /** The reminders whose push a listener has now. */
+  const telling = new Set<string>()
   /** The runs whose command the core works on. */
   const sending = new Set<string>()
   /** How many sends of a run got no answer. */
@@ -115,10 +131,12 @@ export function startClock({
       isSending: (run) => sending.has(run),
       changed: [],
       news: [],
+      reminders: [],
     }
     const value = store.transact(() => does(work))
     for (const id of new Set(work.changed)) emit(changes, id)
-    for (const news of work.news) emit(listeners, news)
+    for (const news of work.news) void tell(news)
+    for (const id of work.reminders) remind(store.automationRuns.get(id))
     pump(false)
     return value
   }
@@ -130,6 +148,48 @@ export function startClock({
     } catch (error) {
       console.error(`${what} failed.`, error)
     }
+  }
+
+  /** Gives news to each listener. False when one of them did not take it. */
+  async function tell(news: AutomationNews): Promise<Taken | false> {
+    const answers = await Promise.allSettled(
+      // Async, so a throw of one does not stop the others.
+      [...listeners].map(async (listener) => listener(news)),
+    )
+    let taken: Taken | false = undefined
+    for (const answer of answers) {
+      if (answer.status === "rejected") {
+        console.error("A listener of the automations failed.", answer.reason)
+        taken = false
+      } else if (answer.value === "nobody" && taken !== false) {
+        taken = "nobody"
+      }
+    }
+    return taken
+  }
+
+  /** Gives the push of a reminder to the listeners, unless one has it now. */
+  function remind(row: AutomationRunRow | null): void {
+    if (row === null || stopped || listeners.size === 0) return
+    const { id, automationId } = row
+    if (telling.has(id)) return
+    const automation = store.automations.get(automationId)
+    const news = reminderNews(store, row, new Date(time()))
+    if (news === null) return
+    const take = (taken: Taken) =>
+      attempt(`The end of the push of the reminder ${id}`, (work) =>
+        takeReminder(work, id, taken),
+      )
+    // The owner deleted it since.
+    if (automation === null || automation.deletedAt !== null) {
+      take(undefined)
+      return
+    }
+    telling.add(id)
+    void tell(news).then((taken) => {
+      telling.delete(id)
+      if (!stopped && taken !== false) take(taken)
+    })
   }
 
   function settle(automation: string): void {
@@ -150,7 +210,7 @@ export function startClock({
   /** Sends each command that the core does not have. */
   function pump(again: boolean): void {
     if (!started || stopped) return
-    for (const row of store.automationRuns.allOpen()) {
+    for (const row of store.automationRuns.unsent()) {
       const { id, sends } = row
       if (sends === null || sending.has(id)) continue
       // The next check of the run ends it as missed.
@@ -162,7 +222,7 @@ export function startClock({
     }
   }
 
-  async function send(row: AutomationRunRow, command: RunCommand) {
+  async function send(row: AutomationRunRow, command: SentCommand) {
     const { id } = row
     let receipt: Receipt | undefined
     let failure: unknown
@@ -200,10 +260,7 @@ export function startClock({
     console.error(`The run ${id} got no answer to its start.`, failure)
     if (count >= SEND_TRIES && store.receipt(command.thread, id) === null) {
       attempt(`The end of the run ${id}`, (work) => {
-        failRun(work, row, {
-          code: "fire_failed",
-          message: "The runner could not start the run.",
-        })
+        giveUp(work, row)
       })
       tries.delete(id)
       settle(row.automationId)
@@ -276,6 +333,7 @@ export function startClock({
     for (const automation of store.automationEvents.waiters()) {
       settle(automation)
     }
+    for (const row of store.automationRuns.untold()) remind(row)
     pump(true)
   }
 
@@ -299,7 +357,7 @@ export function startClock({
   // Before the core takes a command: a delete of a thread takes its receipts
   // too, and a run that started must not start again after it.
   step((work) => {
-    for (const row of store.automationRuns.allOpen()) {
+    for (const row of store.automationRuns.unsent()) {
       if (row.sends === null) continue
       const receipt = store.receipt(row.sends.thread, row.id)
       if (receipt?.state === "accepted") takeSend(work, row)
@@ -345,7 +403,14 @@ export function startClock({
       })
     },
     onChange: (listener) => listen(changes, listener),
-    onNews: (listener) => listen(listeners, listener),
+    onNews(listener) {
+      const stop = listen(listeners, listener)
+      // The ones that no listener was there for.
+      if (started) {
+        for (const row of store.automationRuns.untold()) remind(row)
+      }
+      return stop
+    },
     tick,
     stop() {
       stopped = true
