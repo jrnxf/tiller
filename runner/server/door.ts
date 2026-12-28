@@ -9,7 +9,7 @@
 //    name of its own that points at 127.0.0.1.
 // 2. A line of `DOOR_PATHS` names the path. Else it gets 404.
 // 3. The credential, in the cookie of a browser or as a bearer. Only a redeem
-//    needs none.
+//    and the check of the origin (`door-check.ts`) need none.
 // 4. The `Origin` of a write. It is compared with the stored origin only:
 //    behind two proxies `X-Forwarded-Proto` said http (measured by the gate
 //    of the spec), and any client can write such a header.
@@ -32,8 +32,10 @@ import {
   PROTOCOL_VERSION_HEADER,
   type DeviceList,
   type Door,
+  type DoorCheck,
   type DoorPatch,
   type DoorState,
+  type DoorTailscale,
 } from "@jrnxf/tiller/chat/protocol"
 import { randomUUID } from "node:crypto"
 import {
@@ -56,8 +58,10 @@ import {
   sessionOf,
 } from "../../shared/access/session"
 import { deviceRow } from "./access-paths"
+import { DOOR_CHECK_PATH, doorChecks } from "./door-check"
 import { DOOR_COMMANDS, doorPath, type DoorPath } from "./door-paths"
 import { boundStream, DOOR_STREAM, type DoorStreamBounds } from "./door-stream"
+import { readTailscale } from "./tailscale"
 
 import type { Access } from "../access/access"
 import type { PushRequest } from "../push/paths"
@@ -98,10 +102,23 @@ const doorFileSchema = z.object({
   on: z.boolean(),
   port: doorPatchSchema.shape.port.unwrap(),
   origin: doorPatchSchema.shape.origin.unwrap(),
+  /**
+   * The ports that the door had before, the newest first. A rule of the front
+   * can still point at one of them (`tailscale.ts`).
+   */
+  oldPorts: z.array(z.number()).default([]),
 })
 type DoorSettings = z.infer<typeof doorFileSchema>
 
-const OFF: DoorSettings = { on: false, port: DOOR_PORT, origin: null }
+const OFF: DoorSettings = {
+  on: false,
+  port: DOOR_PORT,
+  origin: null,
+  oldPorts: [],
+}
+
+/** More changes of the port than an owner makes before the front follows. */
+const OLD_PORTS = 8
 
 /** What the door adds to each answer, unless the handler set it. */
 const HEADERS = {
@@ -129,6 +146,10 @@ export type RunnerDoor = {
    * with no origin throws a `DoorRefused`, and changes nothing.
    */
   change(patch: DoorPatch): Promise<Door>
+  /** Asks the public origin for this runner, for `POST /v1/door/check`. */
+  check(): Promise<DoorCheck>
+  /** What Tailscale does for the door, for `GET /v1/door/tailscale`. */
+  tailscale(): Promise<DoorTailscale>
   /** Stops the listener and each open stream. The settings stay. */
   stop(): Promise<void>
 }
@@ -151,6 +172,8 @@ export type DoorOptions = {
   push: (request: PushRequest) => Response
   /** Shorter bounds, for a test. */
   bounds?: Partial<DoorStreamBounds & { retryMs: number }>
+  /** More roots that the check of the origin trusts, for a test. */
+  ca?: readonly string[]
 }
 
 function textOf(error: unknown): string {
@@ -331,6 +354,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
   const { folder, access, handle, push } = options
   const file = join(folder, DOOR_FILE)
   const bounds = { ...DOOR_STREAM, retryMs: RETRY_MS, ...options.bounds }
+  const checks = doorChecks({ ca: options.ca })
   let settings = readSettings(file)
   let state: DoorState = "off"
   let server: Bun.Server<undefined> | null = null
@@ -621,7 +645,13 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     }
 
     if (line.serve === "redeem") return redeem(request, line, from)
-    // Only a redeem is public.
+    if (line.serve === "check") {
+      const proof = checks.proof(url.pathname.slice(DOOR_CHECK_PATH.length + 1))
+      return proof === null
+        ? problem(404, "path_unknown", "No such path.")
+        : Response.json({ proof })
+    }
+    // No other line is public.
     if (device === null) return signinRequired()
     switch (line.serve) {
       case "stream":
@@ -751,12 +781,22 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     console.log("The door is closed.")
   }
 
-  const view = (): Door => ({ ...settings, state })
+  const view = (): Door => {
+    const { on, port, origin } = settings
+    return { on, port, origin, state }
+  }
 
   async function change(patch: DoorPatch): Promise<Door> {
+    const port = patch.port ?? settings.port
     const next: DoorSettings = {
       on: patch.on ?? settings.on,
-      port: patch.port ?? settings.port,
+      port,
+      oldPorts:
+        port === settings.port
+          ? settings.oldPorts
+          : [settings.port, ...settings.oldPorts]
+              .filter((old, at, all) => old !== port && all.indexOf(old) === at)
+              .slice(0, OLD_PORTS),
       origin: patch.origin === undefined ? settings.origin : patch.origin,
     }
     if (next.on && next.origin === null) {
@@ -778,6 +818,20 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     return view()
   }
 
+  async function check(): Promise<DoorCheck> {
+    const { origin, port } = settings
+    if (state === "port_taken") {
+      return {
+        result: "off",
+        message: `Another program uses port ${port} of this machine.`,
+      }
+    }
+    if (state !== "on" || origin === null) {
+      return { result: "off", message: "The phone access is off." }
+    }
+    return checks.run(origin, port)
+  }
+
   // One change at a time: a stop waits for its connections.
   let queue: Promise<unknown> = Promise.resolve()
   function serial<T>(work: () => Promise<T>): Promise<T> {
@@ -792,6 +846,8 @@ export function openDoor(options: DoorOptions): RunnerDoor {
   return {
     state: view,
     change: (patch) => serial(() => change(patch)),
+    check,
+    tailscale: () => readTailscale(settings),
     stop: () => {
       stopped = true
       return serial(close)
@@ -800,14 +856,21 @@ export function openDoor(options: DoorOptions): RunnerDoor {
 }
 
 /**
- * The answer of `/v1/door`, or null for another path. Only the socket serves
- * it: a device that could change the door could give itself another origin.
+ * The answer of `/v1/door` and of the paths under it, or null for another
+ * path. Only the socket serves them: a device that could change the door could
+ * give itself another origin.
  */
 export async function doorSettingsPath(
   door: RunnerDoor,
   request: Request,
   url: URL,
 ): Promise<Response | null> {
+  if (url.pathname === "/v1/door/check" && request.method === "POST") {
+    return Response.json(await door.check())
+  }
+  if (url.pathname === "/v1/door/tailscale" && request.method === "GET") {
+    return Response.json(await door.tailscale())
+  }
   if (url.pathname !== "/v1/door") return null
   if (request.method === "GET") return Response.json(door.state())
   if (request.method !== "PATCH") return null
