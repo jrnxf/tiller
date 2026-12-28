@@ -94,7 +94,7 @@ import {
 import { makeSecretValues } from "./secrets/values"
 import { guardFolder, startServer, type RunnerServer } from "./server/server"
 import { handOverTo, startAddedService, type AtReboot } from "./service/added"
-import { addShellEnv, lostNames } from "./service/env"
+import { addShellEnv, lostNames, ownerEnv } from "./service/env"
 import { ADDED_ENV, makeAddedUnit } from "./systemd/added"
 import { openTerminals } from "./terminal/terminals"
 import { threadTools, toolInstructions } from "./tools"
@@ -564,7 +564,7 @@ async function serveAdded(options: {
           Bun.spawn([process.execPath], {
             detached: true,
             stdio: ["ignore", "ignore", "ignore"],
-            env: { ...process.env, [PLAIN_ENV]: "1" },
+            env: { ...ownerEnv(), [PLAIN_ENV]: "1" },
           }).unref()
         })
       }),
@@ -594,7 +594,7 @@ async function main() {
   delete process.env[PLAIN_ENV]
   const inService = process.env[ADDED_ENV] === "1"
   delete process.env[ADDED_ENV]
-  const names = Object.keys(process.env)
+  const names = Object.keys(ownerEnv())
   // Before any driver starts an agent: each driver passes `process.env` on.
   // The plain runner has the exports of the owner's rc files from its SSH
   // shell. The one of the service has none, so it reads them (`service/env.ts`).

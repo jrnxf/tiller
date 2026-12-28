@@ -36,6 +36,7 @@ import { z } from "zod"
 import { parseStart, psEnv, sameStart } from "../drivers/claude/process"
 import { defaultDataFolder, SOCKET_FILE } from "../launchd/paths"
 import { readSmallFile } from "../launchd/starts"
+import { ownerEnv } from "../service/env"
 import { systemTool } from "../system/tools"
 import { makeAddedUnit, type AddedUnit } from "../systemd/added"
 import { STOP_WAIT_MS } from "./limits"
@@ -58,6 +59,9 @@ const INFO_TIMEOUT_MS = 5_000
 const LAST_READ_MS = 1_000
 
 const POLL_MS = 100
+
+/** The runner writes its run file at most 5s after it serves (`main.ts`). */
+const RUN_FILE_WAIT_MS = 6_000
 
 /** How often the start wait asks systemd for the state of our unit. */
 const STATE_MS = 500
@@ -495,7 +499,7 @@ export async function startRunner(options: Options): Promise<StartLine> {
   const { folder } = options
   // Before the look for a runner: with linger off, the SSH login itself can
   // start our unit, and the logout then ends it.
-  await settleService(options.service ?? null)
+  const ours = await settleService(options.service ?? null)
   // One wait for the whole command, the reads of a runner that does not
   // answer included.
   const until = performance.now() + (options.startWaitMs ?? START_WAIT_MS)
@@ -503,16 +507,20 @@ export async function startRunner(options: Options): Promise<StartLine> {
   const socket = socketOf(folder, run)
   const state = run === null ? "gone" : await runState(run, options.execPath)
   const stale = state === "other-binary"
+  // Our service serves a moment before it writes its run file, such as when
+  // this SSH login started it. Without the file it looks like another runner.
+  const unnamed = async (id: string) => {
+    const end = Math.min(until, performance.now() + RUN_FILE_WAIT_MS)
+    const up = ours ? await waitUp(folder, end, () => false) : null
+    return up === null
+      ? upLine(socket, id, null, false, false, options.version)
+      : upLine(up.socket, up.id, up.run, false, false, options.version)
+  }
   const info = await readInfo(socket, until)
   if (info !== null)
-    return upLine(
-      socket,
-      info.id,
-      state === "gone" ? null : run,
-      false,
-      stale,
-      options.version,
-    )
+    return state === "gone"
+      ? unnamed(info.id)
+      : upLine(socket, info.id, run, false, stale, options.version)
   if (run !== null && state !== "gone") {
     // A runner of the run file that does not answer yet: it starts. A runner
     // of another version too, so the store never gets a second runner.
@@ -542,8 +550,7 @@ export async function startRunner(options: Options): Promise<StartLine> {
     }
     await pause(POLL_MS)
     const later = await readInfo(socket, until)
-    if (later !== null)
-      return upLine(socket, later.id, null, false, false, options.version)
+    if (later !== null) return unnamed(later.id)
   }
   // A newer runner may have migrated the store. An older runner would fail
   // at each start on it and use up the start limit (runner issue 27).
@@ -601,7 +608,7 @@ export async function startRunner(options: Options): Promise<StartLine> {
       // `setsid()` in the child: the end of the SSH session does not end it.
       detached: true,
       stdio: ["ignore", "ignore", "ignore"],
-      env: { ...process.env, [PLAIN_ENV]: "1" },
+      env: { ...ownerEnv(), [PLAIN_ENV]: "1" },
     })
   } catch (error) {
     return { ok: false, action: "start", error: message(error) }
@@ -646,11 +653,12 @@ function startLimit(): StartLine {
   }
 }
 
-async function settleService(service: Options["service"]) {
+async function settleService(service: Options["service"]): Promise<boolean> {
   try {
-    await service?.settle()
+    return (await service?.settle()) ?? false
   } catch {
     // The start then finds what runs, as with no service.
+    return false
   }
 }
 

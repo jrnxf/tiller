@@ -9,8 +9,28 @@
 // A variable can reach the plain runner in another way, such as `SendEnv` of
 // ssh, or a `.bashrc` that the login shell does not read. The service would
 // lose it, so the plain runner looks first (`lostNames`).
+import { readFileSync } from "node:fs"
 
 type Env = Readonly<Record<string, string | undefined>>
+
+/**
+ * The environment of this process without what its own modules added. Each
+ * runner has that part, and it is not of the owner: the Agent SDK sets
+ * `NoDefaultCurrentDirectoryInExePath` when it loads. Only Linux tells the
+ * environment that a process started with.
+ */
+export function ownerEnv(): Record<string, string | undefined> {
+  let start: string
+  try {
+    start = readFileSync("/proc/self/environ", "utf8")
+  } catch {
+    return { ...process.env }
+  }
+  const names = new Set(start.split("\0").map((row) => row.split("=", 1)[0]))
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => names.has(name)),
+  )
+}
 
 /** Names that say something about one session, and nothing in the next one. */
 const SESSION = new Set([

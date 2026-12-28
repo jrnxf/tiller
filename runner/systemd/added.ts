@@ -77,9 +77,10 @@ export type AddedUnit = {
   /**
    * Turns on linger again when our unit is there and linger is off. When
    * linger stays off, it stops and removes our unit: the user manager would
-   * end the runner at the logout of the SSH session that started it.
+   * end the runner at the logout of the SSH session that started it. Gives
+   * whether our unit is there after that.
    */
-  settle(): Promise<void>
+  settle(): Promise<boolean>
   /**
    * Makes our unit run this binary, then starts it. A unit that runs stays as
    * it is. False when there is no unit of ours, linger is off, or systemd does
@@ -250,7 +251,10 @@ export function makeAddedUnit(options: AddedUnitOptions): AddedUnit {
   }
 
   async function settle() {
-    if ((await whose()) === "ours" && !(await turnOnLinger())) await drop()
+    if ((await whose()) !== "ours") return false
+    if (await turnOnLinger()) return true
+    await drop()
+    return false
   }
 
   async function install(): Promise<boolean> {
@@ -311,8 +315,7 @@ export function makeAddedUnit(options: AddedUnitOptions): AddedUnit {
         : "runs"
     },
     async start() {
-      await settle()
-      if ((await whose()) !== "ours") return false
+      if (!(await settle())) return false
       await write()
       return (await ok(["daemon-reload"])) && (await ok(["start", UNIT_NAME]))
     },

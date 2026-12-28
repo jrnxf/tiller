@@ -358,7 +358,7 @@ test("start with the service of the runner on the host starts that service, and 
     execPath: process.execPath,
   }
   const service = {
-    settle: async () => {},
+    settle: async () => true,
     state: async () => "runs" as const,
     start: async () => {
       const server = Bun.serve({

@@ -6,6 +6,8 @@ Status: built in PR 1166. Changed from the plan:
 - The service needs linger, and the runner turns it on when the host lets it do so with no password. With no linger, the last logout ends a service, so such a host keeps the plain process.
 - A Mac keeps the plain process, with the same sentence in the app. Its launch agent starts only at a login on its screen.
 - The runner changes from the plain process to the service only when no turn, background task or terminal is open. The unit is enabled at once, so a reboot before that counts too.
+- The service takes over only when it has each variable of the plain process. It reads the exports of the login shell. When one would be lost, the plain process stays, and the app names the variable.
+- With linger off again, a connect turns it on, or removes the service and starts a plain process.
 - The app learns the state at an add and at Reconnect, from the line of `start`. An automation made later shows on the card at the next one.
 - The service stays when the last automation goes. Only a remove takes it away.
 
