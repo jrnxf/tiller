@@ -1,6 +1,6 @@
 # The Automations screens on the runner source
 
-Status: items 1 and 4 built in PR <n>. Items 2 and 3 wait for the saved copy (issue 08) and the outbox (issue 09). Changed from the plan:
+Status: items 1 and 4 built in PR 1168. Items 2 and 3 wait for the saved copy (issue 08) and the outbox (issue 09). Changed from the plan:
 
 - A machine is each source of the thread list that is a runner. The app follows one runner today, so the list joins two or more only after issue 17 adds the sources. The screens need no change for that.
 - Until item 2 is built, a machine that does not answer gets one line with its name. The rows that it gave before stay, with their buttons off.
