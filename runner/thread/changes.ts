@@ -131,7 +131,7 @@ export function newChangesMemo(): ChangesMemo {
     keepRefs: false,
     epoch: 0,
     refs: null,
-    counts: new Map(),
+    counts: { rows: new Map() },
   }
 }
 

@@ -126,6 +126,29 @@ async function waitFor(
 }
 
 describe("readChanges", () => {
+  test("a full rewrite still counts lines that cannot match", async () => {
+    const folder = repository()
+    const path = join(folder, "a.txt")
+    writeFileSync(path, "old\n".repeat(3000) + "same\n")
+    git(folder, "commit", "-qam", "many lines")
+    writeFileSync(path, "new\n".repeat(3000) + "same\n")
+    expect((await readChanges(folder))?.uncommitted.files).toEqual([
+      { path: "a.txt", added: 3000, removed: 3000 },
+    ])
+  })
+
+  test("an unborn submodule does not hide a change beside it", async () => {
+    const folder = repository()
+    const id = git(folder, "rev-parse", "HEAD")
+    git(folder, "update-index", "--add", "--cacheinfo", `160000,${id},sub`)
+    git(folder, "commit", "-qm", "add submodule")
+    git(folder, "init", "-q", "-b", "main", "sub")
+    writeFileSync(join(folder, "a.txt"), "one\n")
+    expect((await readChanges(folder))?.uncommitted.files).toEqual([
+      { path: "a.txt", added: 0, removed: 1 },
+    ])
+  })
+
   test("lists an edit, a new file and a delete against HEAD", async () => {
     const folder = repository()
     writeFileSync(join(folder, "a.txt"), "one\nTWO\nthree\n")

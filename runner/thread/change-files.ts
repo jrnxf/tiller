@@ -3,9 +3,9 @@
 import { PLACE_FILES_CAP, type PlaceFile } from "@jrnxf/tiller/chat/protocol"
 // Bun 1.4 loads an undefined default from the package's ESM shim.
 import sequences = require("@jest/diff-sequences")
-import { constants, lstatSync, type Stats } from "node:fs"
+import { constants, type Stats } from "node:fs"
 import { lstat, open, readlink, stat } from "node:fs/promises"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { scheduler } from "node:timers/promises"
 
 type Git = (args: string[], input?: string | Buffer) => Promise<string>
@@ -22,7 +22,20 @@ type Candidate = {
 }
 type Count = { added: number; removed: number; binary?: true; uncounted?: true }
 type Result = { head?: PlaceFile; branch?: PlaceFile }
-export type FileMemo = Map<string, { key: string; result: Result }>
+type IndexEntry = {
+  path: string
+  full: Buffer
+  index: Entry
+  conflict: boolean
+  mtime: number
+  ctime: number
+  ino: number
+  size: number
+}
+export type FileMemo = {
+  rows: Map<string, { key: string; result: Result }>
+  index?: { key: string; entries: IndexEntry[] }
+}
 
 const LIMIT = 8 * 1024 * 1024
 const BUDGET = 32 * 1024 * 1024
@@ -65,8 +78,17 @@ function validPath(path: string) {
   }
 }
 
-function fileMode(info: Stats, indexed: Blob | undefined, filemode: boolean) {
-  if (info.isSymbolicLink()) return LINK
+function fileMode(
+  info: Stats,
+  indexed: Blob | undefined,
+  filemode: boolean,
+  symlinks: boolean,
+) {
+  if (
+    info.isSymbolicLink() ||
+    (!symlinks && indexed?.mode === LINK && info.isFile())
+  )
+    return LINK
   if (info.isDirectory() && indexed?.mode === GITLINK) return GITLINK
   if (!filemode) return indexed?.mode === "100755" ? "100755" : "100644"
   return (info.mode & 0o100) !== 0 ? "100755" : "100644"
@@ -81,36 +103,36 @@ function flag(value: string | undefined, fallback: boolean) {
   return value === undefined ? fallback : !/^(?:false|off|no|0|)$/i.test(value)
 }
 
-async function candidates(
+async function readIndex(
   top: string,
-  indexTime: number,
-  listed: string,
-  staged: ReturnType<typeof oldSides>,
-  committed: ReturnType<typeof oldSides>,
-  others: string,
-  settings: Map<string, string>,
+  gitDir: string,
+  git: Git,
+  memo: FileMemo,
   signal: AbortSignal,
 ) {
-  const other = new Set(
-    others.split("\0").filter((path) => path && !path.endsWith("/")),
-  )
-  const paths = new Map<string, Candidate>()
-  const filemode = flag(settings.get("core.filemode"), true)
-  const trust = flag(settings.get("core.trustctime"), true)
-  function add(path: string, index?: Entry) {
-    const head = staged.has(path) ? staged.get(path) : index
-    paths.set(path, {
-      path,
-      index,
-      head,
-      base: committed.has(path) ? committed.get(path) : head,
-      staged: staged.has(path),
-      committed: committed.has(path),
-      other: other.has(path),
-    })
-  }
-  // Yield between chunks. Queueing a promise and a pool job per clean
-  // file costs more than the stat itself on large work trees.
+  // A concurrent replacement must never give an old listing a newer
+  // cutoff. Only reuse a snapshot outside the timestamp grain of a write.
+  const path = resolve(top, process.env.GIT_INDEX_FILE ?? join(gitDir, "index"))
+  const info = await stat(path, { bigint: true }).catch(() => null)
+  const indexTime = info
+    ? Number(info.mtimeNs / 1_000_000n) +
+      Number(info.mtimeNs % 1_000_000n) / 1e6
+    : 0
+  const key =
+    info && Number(info.ctimeMs) < Date.now() - 1000
+      ? JSON.stringify([
+          top,
+          path,
+          String(info.dev),
+          String(info.ino),
+          String(info.size),
+          String(info.mtimeNs),
+          String(info.ctimeNs),
+        ])
+      : null
+  if (memo.index?.key === key) return { indexTime, entries: memo.index.entries }
+  const listed = await git(["ls-files", "--stage", "--debug", "-v", "-z"])
+  const entries: IndexEntry[] = []
   const entry = new RegExp(INDEX_ENTRY)
   let n = 0
   while (entry.lastIndex < listed.length) {
@@ -137,14 +159,65 @@ async function candidates(
     validPath(path)
     const skip = tag.toUpperCase() === "S" || tag === tag.toLowerCase()
     const index = { mode, id, useIndex: skip }
+    entries.push({
+      path,
+      full: fullPath(top, path),
+      index,
+      conflict: stage !== "0",
+      mtime: Number(ms) * 1000 + Number(mn) / 1e6,
+      ctime: Number(cs) * 1000 + Number(cn) / 1e6,
+      ino: Number(ino),
+      size: Number(size),
+    })
+  }
+  memo.index = key ? { key, entries } : undefined
+  return { indexTime, entries }
+}
+
+async function candidates(
+  indexTime: number,
+  entries: IndexEntry[],
+  staged: ReturnType<typeof oldSides>,
+  committed: ReturnType<typeof oldSides>,
+  others: string,
+  settings: Map<string, string>,
+  signal: AbortSignal,
+) {
+  const other = new Set(
+    others.split("\0").filter((path) => path && !path.endsWith("/")),
+  )
+  const paths = new Map<string, Candidate>()
+  const filemode = flag(settings.get("core.filemode"), true)
+  const symlinks = flag(settings.get("core.symlinks"), true)
+  const trust = flag(settings.get("core.trustctime"), true)
+  function add(path: string, index?: Entry) {
+    const head = staged.has(path) ? staged.get(path) : index
+    paths.set(path, {
+      path,
+      index,
+      head,
+      base: committed.has(path) ? committed.get(path) : head,
+      staged: staged.has(path),
+      committed: committed.has(path),
+      other: other.has(path),
+    })
+  }
+  async function check({
+    path,
+    full,
+    index,
+    conflict,
+    mtime,
+    ctime,
+    ino,
+    size,
+  }: IndexEntry) {
     const changed = staged.has(path) || committed.has(path)
-    if (stage !== "0" || mode === GITLINK || (skip && changed)) {
+    if (conflict || index.mode === GITLINK || (index.useIndex && changed)) {
       add(path, index)
-      continue
+      return
     }
-    if (skip) continue
-    const mtime = Number(ms) * 1000 + Number(mn) / 1e6
-    const ctime = Number(cs) * 1000 + Number(cn) / 1e6
+    if (index.useIndex) return
     // Compare at the precision Git recorded. With no ctime check, also
     // recheck edits in the second of the index write.
     if (
@@ -152,23 +225,28 @@ async function candidates(
       (trust || Math.floor(mtime / 1000) < Math.floor(indexTime / 1000))
     ) {
       try {
-        const info = lstatSync(fullPath(top, path))
+        const info = await lstat(full)
         if (
           (info.isFile() || info.isSymbolicLink()) &&
-          info.size === Number(size) &&
-          info.ino >>> 0 === Number(ino) &&
+          info.size === size &&
+          info.ino >>> 0 === ino &&
           info.mtimeMs === mtime &&
           (!trust || info.ctimeMs === ctime) &&
-          fileMode(info, index, filemode) === mode
+          fileMode(info, index, filemode, symlinks) === index.mode
         ) {
           if (changed) add(path, { ...index, useIndex: true })
-          continue
+          return
         }
       } catch {
         // Missing and inaccessible files are resolved below.
       }
     }
     add(path, index)
+  }
+  // Bound the file-system queue and let other runner work proceed.
+  for (let i = 0; i < entries.length; i += 512) {
+    signal.throwIfAborted()
+    await Promise.all(entries.slice(i, i + 512).map(check))
   }
   for (const path of [...staged.keys(), ...committed.keys(), ...other]) {
     if (paths.has(path)) continue
@@ -178,6 +256,13 @@ async function candidates(
   return [...paths.values()].toSorted((a, b) =>
     a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
   )
+}
+
+// Git falls back to the legacy crlf attribute when text is unspecified.
+function textAction(value: string | undefined) {
+  if (value === "input") return "set"
+  if (value === "set" || value === "unset" || value === "auto") return value
+  return undefined
 }
 
 type Attributes = { text: string; eol: string; diff: string; filter: string }
@@ -190,13 +275,16 @@ async function attributes(git: Git, files: Candidate[]) {
   )
   const fields = (
     await git(
-      ["check-attr", "-z", "--stdin", "text", "eol", "diff", "filter"],
+      ["check-attr", "-z", "--stdin", "text", "eol", "diff", "filter", "crlf"],
       input,
     )
   ).split("\0")
-  for (let i = 0; i + 11 < fields.length; i += 12) {
+  for (let i = 0; i + 14 < fields.length; i += 15) {
     attrs.set(fields[i] ?? "", {
-      text: fields[i + 2] ?? "",
+      text:
+        textAction(fields[i + 2]) ??
+        textAction(fields[i + 14]) ??
+        "unspecified",
       eol: fields[i + 5] ?? "",
       diff: fields[i + 8] ?? "",
       filter: fields[i + 11] ?? "",
@@ -260,7 +348,12 @@ function stamp(info: Stats) {
 // Never read through a link in a parent folder. On Darwin O_NOFOLLOW_ANY
 // rejects every link component. Linux names the open file by descriptor.
 // Check identity and timestamps again after the bounded read.
-async function contents(path: Buffer, info: Stats) {
+async function contents(
+  path: Buffer,
+  info: Stats,
+  signal: AbortSignal,
+  hash?: Bun.CryptoHasher,
+) {
   if (info.isSymbolicLink()) {
     const target = await readlink(path, { encoding: "buffer" })
     if (stamp(await lstat(path)) !== stamp(info)) return
@@ -281,18 +374,28 @@ async function contents(path: Buffer, info: Stats) {
       })
       if (!actual.equals(path)) return
     }
-    const bytes = Buffer.allocUnsafe(info.size)
+    const bytes = Buffer.allocUnsafe(
+      hash ? Math.min(info.size, 128 * 1024) : info.size,
+    )
     let at = 0
-    while (at < bytes.length) {
-      const { bytesRead } = await handle.read(bytes, at, bytes.length - at, at)
+    while (at < info.size) {
+      signal.throwIfAborted()
+      const offset = hash ? 0 : at
+      const { bytesRead } = await handle.read(
+        bytes,
+        offset,
+        Math.min(bytes.length, info.size - at),
+        at,
+      )
       if (!bytesRead) return
+      hash?.update(bytes.subarray(0, bytesRead))
       at += bytesRead
     }
     if (
       stamp(await handle.stat()) === stamp(info) &&
       stamp(await lstat(path)) === stamp(info)
     )
-      return bytes
+      return hash ? hash.digest() : bytes
     return undefined
   } finally {
     await handle.close()
@@ -312,6 +415,23 @@ function automatic(attr: Attributes, settings: Map<string, string>) {
   )
 }
 
+// Git's convert.c has a stricter binary check for automatic CRLF
+// conversion than the NUL check used to mark a diff as binary.
+function autoBinary(bytes: Buffer) {
+  let printable = 0
+  let controls = 0
+  for (let i = 0; i < bytes.length; i++) {
+    const c = bytes[i] ?? 0
+    if (c === 0 || (c === 13 && bytes[i + 1] !== 10)) return true
+    if (c === 13 || c === 10) continue
+    if (c === 127 || (c < 32 && c !== 8 && c !== 9 && c !== 12 && c !== 27))
+      controls++
+    else printable++
+  }
+  if (bytes.at(-1) === 26) controls--
+  return controls > printable >>> 7
+}
+
 function normalize(
   bytes: Buffer,
   attr: Attributes,
@@ -320,12 +440,7 @@ function normalize(
 ) {
   if (attr.text === "unset" || !bytes.includes("\r\n")) return bytes
   if (automatic(attr, settings)) {
-    if (
-      index?.includes("\r\n") ||
-      bytes.includes(0) ||
-      /\r(?!\n)/.test(bytes.toString("latin1"))
-    )
-      return bytes
+    if (index?.includes("\r\n") || autoBinary(bytes)) return bytes
   } else if (attr.text !== "set" && !["lf", "crlf"].includes(attr.eol))
     return bytes
   return Buffer.from(
@@ -364,8 +479,24 @@ function count(
   // A file of just newlines can otherwise allocate millions of tokens.
   // Keep the newline on its line, including the distinction at EOF.
   if (lines(before) + lines(after) > 400_000) return UNCOUNTED
-  const a = tokens(before)
-  const b = tokens(after)
+  // A line present on just one side cannot be part of a common
+  // subsequence. Drop it before the quadratic search, but count it.
+  const ids = new Map<string, number>()
+  const old = tokens(before).map((line) => {
+    const id = ids.get(line) ?? ids.size
+    if (id === ids.size) ids.set(line, id)
+    return id
+  })
+  const seen = new Uint8Array(ids.size)
+  const next = tokens(after)
+  const b: number[] = []
+  for (const line of next) {
+    const id = ids.get(line)
+    if (id === undefined) continue
+    seen[id] = 1
+    b.push(id)
+  }
+  const a = old.filter((id) => seen[id])
   let common = 0
   let left = 2_000_000
   const limit = new Error("Too many line comparisons.")
@@ -385,10 +516,15 @@ function count(
     if (error === limit) return UNCOUNTED
     throw error
   }
-  return { added: b.length - common, removed: a.length - common }
+  return { added: next.length - common, removed: old.length - common }
 }
 
-type Work = { mode: string; bytes?: Buffer; id?: string } | null
+type Work = {
+  mode: string
+  bytes?: Buffer
+  id?: string
+  retry?: boolean
+} | null
 
 function compare(
   file: Candidate,
@@ -489,7 +625,12 @@ async function inspect(top: string, file: Candidate) {
   }
 }
 
-async function submodule(top: string, file: Candidate, git: Git) {
+async function submodule(
+  top: string,
+  file: Candidate,
+  git: Git,
+  signal: AbortSignal,
+) {
   const name = Buffer.from(file.path, "latin1").toString("utf8")
   const dir = join(top, name, ".git")
   // An uninitialized submodule has only its index entry. Do not descend
@@ -499,9 +640,16 @@ async function submodule(top: string, file: Candidate, git: Git) {
     !(await lstat(dir).catch(() => null))
   )
     return file.index?.id
-  return (
-    await git(["--git-dir=" + dir, "rev-parse", "--verify", "HEAD^{commit}"])
-  ).trim()
+  try {
+    return (
+      await git(["--git-dir=" + dir, "rev-parse", "--verify", "HEAD^{commit}"])
+    ).trim()
+  } catch {
+    // An unborn or incomplete checkout has no usable HEAD. Keep the
+    // staged gitlink and never forward a diagnostic with the git dir.
+    signal.throwIfAborted()
+    return file.index?.id
+  }
 }
 
 async function workFile(
@@ -510,41 +658,52 @@ async function workFile(
   attr: Attributes,
   info: Stats | null,
   read: boolean,
+  sizes: Map<string, number>,
   data: Map<string, Buffer>,
   settings: Map<string, string>,
   git: Git,
+  signal: AbortSignal,
 ): Promise<Work> {
   const { path, index } = file
 
   if (index?.useIndex) return { ...index, bytes: data.get(index.id) }
   if (!info) return null
-  const mode = fileMode(info, index, flag(settings.get("core.filemode"), true))
-  if (mode === GITLINK) return { mode, id: await submodule(top, file, git) }
+  const mode = fileMode(
+    info,
+    index,
+    flag(settings.get("core.filemode"), true),
+    flag(settings.get("core.symlinks"), true),
+  )
+  if (mode === GITLINK)
+    return { mode, id: await submodule(top, file, git, signal) }
 
-  let bytes: Buffer | undefined = read
-    ? await contents(fullPath(top, path), info).catch(() => undefined)
-    : undefined
+  // Equality is independent of the line-count budget. Hash a possible
+  // match in chunks, without allocating an oversized work-tree file.
+  if (!read && !info.isSymbolicLink()) {
+    const old = [file.head, file.base].find(
+      (blob) => blob && sizes.get(blob.id) === info.size,
+    )
+    if (!old || !info.isFile()) return { mode }
+    const hash = new Bun.CryptoHasher(old.id.length === 64 ? "sha256" : "sha1")
+    hash.update("blob " + info.size + "\0")
+    const digest = await contents(
+      fullPath(top, path),
+      info,
+      signal,
+      hash,
+    ).catch(() => undefined)
+    return { mode, id: digest?.toString("hex"), retry: !digest }
+  }
+  let bytes = await contents(fullPath(top, path), info, signal).catch(
+    () => undefined,
+  )
   if (bytes && mode !== LINK) {
     const cached = index ? data.get(index.id) : undefined
     if (index && !cached && automatic(attr, settings) && bytes.includes("\r\n"))
       bytes = undefined
     else bytes = normalize(bytes, attr, cached, settings)
   }
-  // Over the line-count limit, still recognise a stat-only change
-  // by the Git object ID. Never ask Git to hash a work-tree path.
-  if (bytes && bytes.length > LIMIT) {
-    const hash = new Bun.CryptoHasher(
-      file.head?.id.length === 64 || file.base?.id.length === 64
-        ? "sha256"
-        : "sha1",
-    )
-    const id = hash
-      .update("blob " + bytes.length + "\0")
-      .update(bytes)
-      .digest("hex")
-    return { mode, id }
-  }
-  return { mode, bytes }
+  return { mode, bytes, retry: !bytes }
 }
 
 async function readFiles(
@@ -556,7 +715,6 @@ async function readFiles(
   git: Git,
   signal: AbortSignal,
 ) {
-  const kept: FileMemo = new Map()
   const rows = new Map<string, Result>()
   const ids = new Set<string>()
   const queue: {
@@ -565,11 +723,15 @@ async function readFiles(
     info: Stats | null
     key: string
     old: string[]
-    read: boolean
+    plan: "count" | "large" | "later"
   }[] = []
   let budget = BUDGET
-  const config = [settings.get("core.autocrlf"), settings.get("core.filemode")]
-  for (const file of files) {
+  const config = [
+    settings.get("core.autocrlf"),
+    settings.get("core.filemode"),
+    settings.get("core.symlinks"),
+  ]
+  async function prepare(file: Candidate) {
     signal.throwIfAborted()
     const { index, path } = file
     const attr = attrs.get(path)
@@ -577,7 +739,7 @@ async function readFiles(
     const info = index?.useIndex ? null : await inspect(top, file)
     if (info === "closed") {
       rows.set(path, closed(file))
-      continue
+      return
     }
     const key = JSON.stringify([
       file,
@@ -586,11 +748,10 @@ async function readFiles(
       settings.get("diff." + attr.diff + ".binary"),
       info && stamp(info),
     ])
-    const known = memo.get(path)
+    const known = memo.rows.get(path)
     if (known?.key === key && index?.mode !== GITLINK) {
       rows.set(path, known.result)
-      kept.set(path, known)
-      continue
+      return
     }
     const old = new Set<string>()
     for (const blob of [
@@ -603,15 +764,28 @@ async function readFiles(
         old.add(blob.id)
       }
     }
-    queue.push({ file, attr, info, key, old: [...old], read: false })
+    queue.push({
+      file,
+      attr,
+      info,
+      key,
+      old: [...old],
+      plan: "large",
+    })
+  }
+
+  for (let i = 0; i < files.length; i += 128) {
+    await Promise.all(files.slice(i, i + 128).map(prepare))
   }
 
   // Reserve both sides together. Reserving all work-tree files first
   // could leave no room for even the first old blob, on every retry.
   const sizes = await blobSizes(git, ids)
   const wanted = new Set<string>()
+  queue.sort((a, b) => (a.info?.size ?? 0) - (b.info?.size ?? 0))
   for (const task of queue) {
     const size = task.info?.size ?? 0
+    if (size > LIMIT) continue
     const needed = task.old.filter(
       (id) => !wanted.has(id) && (sizes.get(id) ?? Infinity) <= LIMIT,
     )
@@ -619,15 +793,18 @@ async function readFiles(
       (total, id) => total + (sizes.get(id) ?? 0),
       size,
     )
-    if (cost > budget || (size > LIMIT && task.old.length === 0)) continue
+    if (cost > budget) {
+      task.plan = "later"
+      continue
+    }
     budget -= cost
-    task.read = true
+    task.plan = "count"
     for (const id of needed) wanted.add(id)
   }
   const data = await blobs(git, wanted)
   const pending = queue.values()
   async function worker() {
-    for (const { file, attr, info, key, read } of pending) {
+    for (const { file, attr, info, key, plan } of pending) {
       signal.throwIfAborted()
       const { path } = file
       const work = await workFile(
@@ -635,20 +812,27 @@ async function readFiles(
         file,
         attr,
         info,
-        read,
+        plan === "count",
+        sizes,
         data,
         settings,
         git,
+        signal,
       )
+      signal.throwIfAborted()
       const result = results(file, work, data, attr, settings)
       rows.set(path, result)
-      if (!result.head?.uncounted && !result.branch?.uncounted)
-        kept.set(path, { key, result })
+      // Save each completed comparison before the next deadline. Retry
+      // deferred counts and files that changed or failed during the read.
+      const uncounted = result.head?.uncounted || result.branch?.uncounted
+      if (work?.retry || (uncounted && plan === "later")) continue
+      memo.rows.set(path, { key, result })
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker))
-  memo.clear()
-  for (const [path, value] of kept) memo.set(path, value)
+  for (const path of memo.rows.keys()) {
+    if (!rows.has(path)) memo.rows.delete(path)
+  }
   return rows
 }
 
@@ -730,27 +914,25 @@ export async function changedFiles(
   memo: FileMemo,
   signal: AbortSignal,
 ) {
-  const index = process.env.GIT_INDEX_FILE ?? join(gitDir, "index")
-  const [listed, staged, committed, other, config, info] = await Promise.all([
-    git(["ls-files", "--stage", "--debug", "-v", "-z"]),
-    git(["diff-index", "--cached", ...RAW, from, "--"]),
-    base && base !== from
-      ? git(["diff-tree", "-r", "--no-commit-id", ...RAW, base, from, "--"])
-      : "",
-    git(["ls-files", "--others", "--exclude-standard", "-z"]),
-    git([
-      "config",
-      "--null",
-      "--get-regexp",
-      String.raw`^(core\.(filemode|autocrlf|trustctime)|diff\..*\.binary)$`,
-    ]),
-    stat(index).catch(() => null),
-  ])
+  const [{ indexTime, entries }, staged, committed, other, config] =
+    await Promise.all([
+      readIndex(top, gitDir, git, memo, signal),
+      git(["diff-index", "--cached", ...RAW, from, "--"]),
+      base && base !== from
+        ? git(["diff-tree", "-r", "--no-commit-id", ...RAW, base, from, "--"])
+        : "",
+      git(["ls-files", "--others", "--exclude-standard", "-z"]),
+      git([
+        "config",
+        "--null",
+        "--get-regexp",
+        String.raw`^(core\.(filemode|autocrlf|trustctime|symlinks)|diff\..*\.binary)$`,
+      ]),
+    ])
   const settings = parseConfig(config)
   const files = await candidates(
-    top,
-    info?.mtimeMs ?? 0,
-    listed,
+    indexTime,
+    entries,
     oldSides(staged),
     oldSides(committed),
     other,
