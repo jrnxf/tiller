@@ -35,6 +35,7 @@ import {
   waitingRun,
   type HistoryRow,
 } from "@/api/automation-view"
+import { copyWords } from "@/api/automations"
 import {
   ageWords,
   dateOf,
@@ -68,6 +69,10 @@ import {
   useAutomationDetail,
   type AutomationDetail,
 } from "@/components/automations/use-automation-detail"
+import {
+  useHeldAutomations,
+  WaitingChanges,
+} from "@/components/automations/waiting-changes"
 import { PageHeader } from "@/components/page"
 import {
   PhoneHeader,
@@ -211,7 +216,8 @@ function Detail({
   detail: AutomationDetail
   phone: boolean
 }) {
-  const { automation, away, history, starting, busy, act } = detail
+  const { automation, away, keeps, history, starting, busy, act } = detail
+  const held = useHeldAutomations().has(automation.id)
   const now = useClockValue((clock) => Math.floor(clock / STEP_MS)) * STEP_MS
   const [openedAt] = React.useState(() => Date.now())
   const [focus, setFocus] = React.useState<Pressed | null>(null)
@@ -224,11 +230,18 @@ function Detail({
     openRun(automation) !== null ||
     history.runs?.some(({ outcome }) => outcome === null) === true
   const noAnswer = `${atStart(detail.runner)} does not answer`
+  /** Why an act cannot go, and cannot wait. */
+  const noAct = (run: boolean) =>
+    away && (run || !keeps)
+      ? noAnswer
+      : held && !run
+        ? "Another change waits for the machine"
+        : false
   const button = (what: Pressed): DetailButton => ({
     command: COMMANDS[what],
-    off: away
-      ? noAnswer
-      : what !== "run"
+    off:
+      noAct(what === "run") ||
+      (what !== "run"
         ? false
         : starting
           ? "It starts now"
@@ -238,7 +251,7 @@ function Detail({
               ? "No new run starts while one waits on you"
               : works
                 ? "A run works now"
-                : false,
+                : false),
     busy: busy === what,
     takesFocus: focus === what,
     onFocused,
@@ -282,7 +295,7 @@ function Detail({
     note: {
       automation,
       now,
-      off: away ? noAnswer : false,
+      off: noAct(false),
       onClear: async () => {
         await act("clear-note")
       },
@@ -316,7 +329,9 @@ function Detail({
         ? { text: detail.problem, failed: true }
         : away
           ? {
-              text: `${noAnswer}, so these buttons do not work. This page shows the last state that it gave.`,
+              text: keeps
+                ? `${noAnswer}. ${copyWords(detail.inStepAt, now)} A change waits for it.`
+                : `${noAnswer}, so these buttons do not work. This page shows the last state that it gave.`,
               failed: false,
             }
           : detail.late
@@ -383,6 +398,22 @@ function StateLine({ facts, short }: { facts: DetailFacts; short?: boolean }) {
       {(short === true ? more.slice(0, 1) : more).map((part) => (
         <React.Fragment key={part}> · {part}</React.Fragment>
       ))}
+    </>
+  )
+}
+
+/** What the owner must read, and the changes that wait for the machine. */
+function Lines({ layout: { line, detail } }: { layout: LayoutProps }) {
+  return (
+    <>
+      <Line line={line} />
+      {detail.keeps && (
+        <WaitingChanges
+          automation={detail.automation.id}
+          machine={detail.runner}
+          away={detail.away}
+        />
+      )}
     </>
   )
 }
@@ -624,7 +655,7 @@ const COLUMNS =
   "grid grid-cols-1 items-start gap-5 @2xl/detail:grid-cols-[288px_minmax(0,1fr)] @4xl/detail:grid-cols-[352px_minmax(0,1fr)]"
 
 function WideLayout(layout: LayoutProps) {
-  const { facts, note, history, line } = layout
+  const { facts, note, history } = layout
   const { automation } = facts
   const deleted = automation.deletedAt !== null
   return (
@@ -664,7 +695,7 @@ function WideLayout(layout: LayoutProps) {
       </PageHeader>
       <div className={cn("@container/detail", SCROLLER)}>
         <div className="flex max-w-7xl flex-col gap-4 px-6 pt-4 pb-6">
-          <Line line={line} />
+          <Lines layout={layout} />
           <Ask layout={layout} />
           {deleted ? (
             <>
@@ -705,7 +736,7 @@ function WideLayout(layout: LayoutProps) {
 // --- The phone ----------------------------------------------------------------
 
 function PhoneLayout(layout: LayoutProps) {
-  const { facts, note, history, line } = layout
+  const { facts, note, history } = layout
   const { automation } = facts
   const [open, setOpen] = React.useState(false)
   const opener = React.useRef<HTMLButtonElement>(null)
@@ -724,7 +755,7 @@ function PhoneLayout(layout: LayoutProps) {
       />
       <div className={SCROLLER}>
         <div className="flex flex-col gap-3 px-4 pt-1.5 pb-3">
-          <Line line={line} />
+          <Lines layout={layout} />
           {deleted ? (
             <Deleted layout={layout} phone />
           ) : (

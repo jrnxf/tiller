@@ -67,6 +67,7 @@ import {
   type RunnerFacts,
 } from "@/api/new-thread-facts"
 import { HOST_SPEAKS, type ChooseFolder } from "@/api/new-thread-ports"
+import { outbox } from "@/api/outbox"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { Leaf } from "@/components/brand"
 import {
@@ -80,6 +81,7 @@ import {
 import { depart } from "@/components/new-thread/send-motion"
 import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
+import { isAway, useRunnerView } from "@/components/runner-state"
 import { PHONE_BOX, PHONE_COMPOSER } from "@/components/thread/composer-frame"
 import {
   DraftFileRow,
@@ -597,9 +599,11 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : "The thread did not start."
 }
 
-/** The first message waits at the hub for a Mac that is off (hub copy 5.8). */
-const waitsFor = (name: string) =>
-  `${name} is off. The message waits until it is back.`
+/**
+ * The first message waits for a machine that does not answer (hub copy 5.8,
+ * no server spec 5.5). The keys of the field stand beside it, so it is short.
+ */
+const waitsFor = (name: string) => `The message waits for ${name}.`
 
 const NO_PROVIDERS: never[] = []
 
@@ -683,7 +687,8 @@ export function ProtocolNewThreadPage({
 }
 
 function OnRunner({ down, ...page }: PageProps) {
-  const facts = useRunnerFacts(page.client, down)
+  const away = isAway(useRunnerView())
+  const facts = useRunnerFacts(page.client, down, away)
   return <NewThreadPage {...page} remote={atDoor} facts={facts} />
 }
 
@@ -1050,6 +1055,18 @@ function NewThreadPage({
       kept.current = command
       setError(reasonOf(failure))
       setSending(false)
+      return
+    }
+    if (waits && outbox !== null) {
+      // The machine did not make the thread, so no stream is there. The
+      // message waits on this device, and the page of the thread shows it.
+      setSending(false)
+      setText("")
+      draftFiles.clear()
+      void navigate({
+        to: "/threads/$threadId",
+        params: { threadId: command.thread },
+      })
       return
     }
     // The page reads the stream of the new thread up to `live` before it

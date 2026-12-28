@@ -8,7 +8,7 @@ import {
 import { useQuery } from "@tanstack/react-query"
 import * as React from "react"
 
-import { useAutomationActs } from "@/api/automation-acts"
+import { useAutomationActs, WAITS } from "@/api/automation-acts"
 import { useAutomationMachines } from "@/api/automation-machines"
 import { automationsQuery, type AutomationAct } from "@/api/automations"
 import { appThreadList } from "@/api/thread-sources"
@@ -150,10 +150,10 @@ export function ThreadAutomationsProvider({
     [data, dataUpdatedAt, heldSeq, newest, problem],
   )
 
-  const { act: write, change } = useAutomationActs()
+  const { act: write, change: writeChange } = useAutomationActs()
   const act = React.useCallback(
     async (id: string, what: AutomationAct) => {
-      await write(id, what)
+      if (!(await write(id, what))) throw new Error(WAITS)
       // After a restore, another one can delete it.
       if (what === "delete" || what === "restore") {
         setDeleted((held) => {
@@ -165,6 +165,14 @@ export function ThreadAutomationsProvider({
       }
     },
     [write],
+  )
+  const change = React.useCallback(
+    async (id: string, patch: AutomationPatch) => {
+      const changed = await writeChange(id, patch)
+      if (changed === null) throw new Error(WAITS)
+      return changed
+    },
+    [writeChange],
   )
   const register = React.useCallback((id: string, card: HTMLElement) => {
     cards.current.set(id, card)

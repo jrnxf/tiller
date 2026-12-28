@@ -21,7 +21,11 @@ import {
   lineOpenOf,
   mailboxOf,
   noticeFromOf,
+  CannotWait,
+  NoAnswer,
   othersWaiting,
+  outboxDelivery,
+  outboxRowOf,
   TAKEN_BACK,
   MESSAGE_FILE,
   modelPick,
@@ -39,9 +43,11 @@ import {
   sendHowOf,
   sendPlace,
   uniqueNotes,
+  withOutbox,
   type Delivery,
   type WaitingMessage,
   type Outgoing,
+  type OutboxRow,
   type PickView,
   type ThreadLog,
 } from "@jrnxf/tiller/chat/client"
@@ -87,6 +93,8 @@ import { useThreadView } from "./thread-view"
 import { ownerOfState } from "@/api/hub-owner"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
+import { outbox, useOutbox } from "@/api/outbox"
+import { useOwnMachine } from "@/api/own-machine"
 import { ProtocolError, type ProtocolClient } from "@/api/protocol-client"
 import { appDrafts } from "@/api/thread-drafts"
 import {
@@ -104,6 +112,7 @@ import {
 } from "@/components/git-command-approval"
 import { newThreadTo } from "@/components/nav"
 import { NoteTray, useDraftNotes } from "@/components/notes/note-tray"
+import { isAway, useRunnerView } from "@/components/runner-state"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -163,6 +172,21 @@ const PLACEHOLDER = "Message, or select text in an answer to add a note"
 /** The text of a refusal or a failed request. */
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : "The command did not go."
+}
+
+/** Sends a refused message of the outbox again. */
+async function sendAgain(
+  row: OutboxRow,
+): Promise<{ reason: string; code: string | null } | null | "held"> {
+  try {
+    const answer = await outbox?.retry(row.id)
+    if (answer?.state !== "refused") {
+      return answer?.state === "accepted" ? null : "held"
+    }
+    return { reason: answer.reason.message, code: answer.reason.code }
+  } catch (failure) {
+    return { reason: reasonOf(failure), code: null }
+  }
 }
 
 export function ThreadComposer({
@@ -412,9 +436,24 @@ export function ThreadComposer({
       forgetSent(threadId, command)
     }
   }, [threadId, forget])
+  // The messages that wait on this device for the machine (no server spec
+  // 5.5): of this page, of the page before a reload, and of another tab.
+  const kept = useOutbox()
+  const away = isAway(useRunnerView())
+  const machine = useOwnMachine().inline
+  const withKept =
+    outbox === null
+      ? outgoing
+      : withOutbox(outgoing, kept, {
+          thread: threadId,
+          entries: log.entries,
+          state,
+          away,
+        })
+  if (withKept !== outgoing) setOutgoing(withKept)
   const shown = [
     ...restored,
-    ...outgoing.filter((o) => !landed.includes(o)),
+    ...withKept.filter((o) => !landed.includes(o)),
   ].filter((o) => !outgoingLanded(o, log.entries, state))
   // A message shows in its final place from the send: as the next turn, or
   // in the queue. One that failed, or that the hub holds for a Mac that is
@@ -565,7 +604,11 @@ export function ThreadComposer({
         ? { reason: answer.reason.message, code: answer.reason.code }
         : null
     } catch (failure) {
-      return { reason: reasonOf(failure), code: null }
+      const code =
+        failure instanceof CannotWait || failure instanceof NoAnswer
+          ? failure.code
+          : null
+      return { reason: reasonOf(failure), code }
     }
   }
 
@@ -575,19 +618,37 @@ export function ThreadComposer({
     return answer === "held" || answer === null ? null : answer.reason
   }
 
-  async function dispatch(sentMessage: Outgoing) {
+  /** `again`: the outbox has the message, and sends it once more. */
+  async function dispatch(sentMessage: Outgoing, again?: OutboxRow) {
     const message = {
       ...sentMessage,
-      place: sendPlace(viewState, sentMessage.command.how),
+      // A message for a machine that is away waits over the composer.
+      place: away ? undefined : sendPlace(viewState, sentMessage.command.how),
     }
     const draft = message.command.draft.id
     setOutgoing((all) => [
       ...all.filter((o) => o.command.draft.id !== draft),
       message,
     ])
-    const reason = await run(message.command)
+    const reason = await (again === undefined
+      ? run(message.command)
+      : sendAgain(again))
+    // The machine is away and this device cannot keep the message, so it did
+    // not go. The words go back to the field.
+    if (
+      reason !== null &&
+      reason !== "held" &&
+      reason.code === "cannot_wait" &&
+      message.command.draft.attachments === undefined &&
+      appDrafts.read(threadId).text.trim() === ""
+    ) {
+      putBack(message)
+      setError(reason.reason)
+      return
+    }
     // Only this device knows the id, so it keeps it for the delivery line.
-    if (reason === "held") {
+    // The outbox keeps its own.
+    if (reason === "held" && outbox === null) {
       keepSent(threadId, {
         command: message.command.id,
         draft,
@@ -788,6 +849,8 @@ export function ThreadComposer({
     // the tray, so none is lost.
     const now = appDrafts.read(threadId)
     if (now.text.trim() === "") setText(draft.text)
+    // A message that waited has its words nowhere else.
+    else if (outbox !== null) setText(`${draft.text}\n\n${now.text}`)
     if (draft.notes !== undefined && draft.notes.length > 0) {
       appDrafts.write(threadId, {
         notes: uniqueNotes([...draft.notes, ...now.notes]),
@@ -854,6 +917,32 @@ export function ThreadComposer({
       }
     } finally {
       dropTakeBack(command)
+    }
+  }
+
+  /** "Take back" of a message that waits on this device. */
+  async function takeBackKept(message: Outgoing) {
+    const command = message.command.id
+    holdTakeBack(command)
+    setError(null)
+    try {
+      // False: it left in the meantime, and its line says so.
+      if (await outbox?.takeBack(command)) putBack(message)
+    } catch (failure) {
+      setError(reasonOf(failure))
+    } finally {
+      dropTakeBack(command)
+    }
+  }
+
+  /** "Remove" of a refused message. */
+  async function removeRefused(message: Outgoing) {
+    const row = outboxRowOf(kept.rows, message)
+    try {
+      if (row !== undefined) await outbox?.remove(row.id)
+      putBack(message)
+    } catch (failure) {
+      setError(reasonOf(failure))
     }
   }
 
@@ -995,10 +1084,15 @@ export function ThreadComposer({
         ))}
         {pendingMessages.map((message) => {
           const own = sentCommands.find((s) => s.command === message.command.id)
+          const row = outboxRowOf(kept.rows, message)
           const delivery =
-            message.state === "held" && own !== undefined
-              ? deliveryOf(own, deliveryInput)
-              : null
+            message.state !== "held"
+              ? null
+              : row !== undefined
+                ? outboxDelivery(row, machine)
+                : own !== undefined
+                  ? deliveryOf(own, deliveryInput)
+                  : null
           return (
             <PendingMessage
               key={message.command.draft.id}
@@ -1010,16 +1104,25 @@ export function ThreadComposer({
                       label:
                         delivery.kind === "waiting" ? "Take back" : "Remove",
                       pending: takingBack.has(message.command.id),
-                      run: () => void takeBack(message),
+                      run: () =>
+                        void (row === undefined
+                          ? takeBack(message)
+                          : takeBackKept(message)),
                     }
                   : undefined
               }
               onRetry={() => {
                 // A retry is a send again, so it shows at the end too.
                 toEnd()
-                void dispatch(retryOutgoing(message))
+                void dispatch(
+                  // It can have reached the machine, so its id stays.
+                  message.code === "no_answer"
+                    ? { ...message, state: "sending", reason: null, code: null }
+                    : retryOutgoing(message),
+                  row,
+                )
               }}
-              onRemove={() => putBack(message)}
+              onRemove={() => void removeRefused(message)}
             />
           )
         })}
@@ -1344,7 +1447,7 @@ function OtherWaitingMessage({
  * A message on its way: faded until the stream returns it. A refused one
  * shows its reason under it, with a retry and a remove.
  */
-function PendingMessage({
+export function PendingMessage({
   message,
   delivery,
   takeBack,

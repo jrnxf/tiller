@@ -13,6 +13,7 @@ import * as React from "react"
 
 import { automationReads, type AutomationReads } from "./automation-versions"
 import { ApiRequestError, createClient, type ApiClient } from "./client"
+import { outbox } from "./outbox"
 import { useOwnMachine } from "./own-machine"
 import { makeProtocolClient, type ProtocolClient } from "./protocol-client"
 import { protocolClient } from "./protocol-source"
@@ -210,6 +211,8 @@ export type AutomationMachine = {
   open: boolean
   /** It answered, or it was asked, and it does not answer now. */
   lost: boolean
+  /** A change for it waits on this device while it does not answer. */
+  keeps: boolean
 }
 
 /** The machines, with the one of the page first. The value is stable. */
@@ -224,6 +227,7 @@ export function useAutomationMachines(): readonly AutomationMachine[] {
         own: index === 0,
         open: connection === "open",
         lost: connection === "retrying" || connection === "refused",
+        keeps: index === 0 && outbox !== null,
       })),
     ),
   )

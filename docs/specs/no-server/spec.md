@@ -237,8 +237,11 @@ A device credential can already send a message to an agent, and the agent runs c
   - This time is the last byte of the stream, keepalives too, because the page can see a lost connection long after the machine went away.
   - A stream of the door with no byte for 45 s is lost: the page shows the line and opens the stream again from its cursor.
   - The copy holds at most 50 MiB. The thread that the owner used the longest time ago goes first.
-  - A 401 clears the copy in each open tab. A machine that does not answer keeps it.
+  - A 401 clears the copy and the outbox in each open tab: a removed device keeps no text, and sends none later. A machine that does not answer keeps both.
 - A message sent with no connection waits in an outbox on the device. The page shows it as waiting, and the owner can take it back. Each command keeps its receipt key, so a repeat sends it once.
+  - A new thread and a change of an automation wait too. An approval, an answer, Stop and "Run now" do not: hours later they can do harm.
+  - The commands leave in order. A refused one shows its reason and does not hold the later ones. A failure that can pass holds them.
+  - The owner can take a command back until its send starts.
 - The outbox sends when the page is open and the machine answers. This replaces the mailbox of the hub.
 - The copy and the outbox live in one module with a small interface: read a thread, follow it, queue a command, take it back.
 
@@ -268,7 +271,7 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 - The limits and their defaults stay. The owner changes them in Settings of that machine.
 - A rule keeps its IANA time zone. The zone of the machine plays no part.
 - A reminder sends a push and adds a line with no model, as today. It fires only while its machine is awake.
-- Each automation lives on the machine that runs it. The Automations page joins the machines. A change needs that machine, or waits in the outbox.
+- Each automation lives on the machine that runs it. The Automations page joins the machines. A change needs that machine, or waits in the outbox. A pause that waits does not stop a run that starts before the pause arrives, and the page says so.
 - A machine added over SSH that holds an active automation gets a runner service (runner spec 5.20), so the clock survives a reboot. A Mac, or a Linux host where linger cannot be turned on, keeps the plain process, and the app says that its automations stop at a reboot. This is the case that decision 0020 names as its own reversal.
 
 ### 5.9 GitHub triggers

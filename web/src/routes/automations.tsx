@@ -79,6 +79,7 @@ export function AutomationsScreen() {
     )
   }
   if (parts.every((part) => part.automations === undefined)) {
+    // No copy, so no line names a time.
     return (
       <AutomationsFrame>
         <div
@@ -86,7 +87,7 @@ export function AutomationsScreen() {
           className="px-6 py-5 text-ui leading-5 text-pretty text-destructive max-md:px-4"
         >
           {parts.map((part) => (
-            <p key={part.machine.key}>{awayWords(part)}</p>
+            <p key={part.machine.key}>{awayWords(part, 0)}</p>
           ))}
         </div>
       </AutomationsFrame>
@@ -186,7 +187,10 @@ function Body({
             }
             onHolds={setHolds}
             onText={() => setCreated(null)}
-            onCreated={({ id }, next) => {
+            onCreated={(automation, next) => {
+              // The list shows one that waits.
+              if (automation === null) return
+              const { id } = automation
               setCreated(next ? null : id)
               setFresh((held) => new Set(held).add(id))
             }}
