@@ -1,6 +1,6 @@
 # Other machines as sources on the phone
 
-Status: items 1, 2, 3 and 5 are built in PR 1173. Items 4 and 6 (the phone side) are built in PR @@PR@@. Changed from the plan:
+Status: items 1, 2, 3 and 5 are built in PR 1173. Items 4 and 6 (the phone side) are built in PR 1177. Changed from the plan:
 
 - The home and the list of machines are settings of the door that only the socket changes. The Mac app sets them over SSH together with the key, and `tiller-runner home` and `tiller-runner machine` set them on a host with no Mac app.
 - A runner keeps a subscription that gets "gone" in its first 60s, because the push service of Google sends a false one (spec section 2.6).
