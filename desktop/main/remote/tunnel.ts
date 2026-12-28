@@ -537,8 +537,11 @@ export type MachineLinks = {
 
 export function machineLinks(hooks: Hooks): MachineLinks {
   const links = new Map<string, Link>()
+  let over = false
   return {
     open(machine) {
+      // An add or a removal that the quit cut short ends after it.
+      if (over) return
       links.get(machine.id)?.end()
       const { id, host, version, runnerId } = machine
       links.set(id, openLink(hooks, { id, host, version, runnerId }))
@@ -561,6 +564,7 @@ export function machineLinks(hooks: Hooks): MachineLinks {
       for (const link of links.values()) link.wake()
     },
     end() {
+      over = true
       for (const link of links.values()) link.end()
       links.clear()
     },
