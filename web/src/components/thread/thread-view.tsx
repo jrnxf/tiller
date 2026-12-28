@@ -57,6 +57,7 @@ import {
 } from "./thread-phone"
 import { ThreadTurnView } from "./thread-turn"
 import { ownerOfState, waitsForItsMac } from "@/api/hub-owner"
+import { HOME } from "@/api/other-machines"
 import { ownMachine } from "@/api/own-machine"
 import {
   hubArchivedThreadsQuery,
@@ -665,13 +666,11 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
   // The same info as the view of its source, so the pill keeps its word.
   const hub =
     row === undefined ? fromRunner === undefined : row.sourceKind === "hub"
-  const info = hub
-    ? (snapshot.sources.find((source) => source.config.kind === "hub")?.info ??
-      null)
-    : (snapshot.sources.find((source) => source.config.kind === "runner")
-        ?.info ??
-      loadedInfo ??
-      null)
+  const key = row?.source ?? (hub ? "hub" : HOME)
+  const info =
+    snapshot.sources.find((source) => source.config.key === key)?.info ??
+    (key === HOME ? loadedInfo : null) ??
+    null
   return {
     title: summary.title ?? "New thread",
     repository: summary.place.repository,

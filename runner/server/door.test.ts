@@ -431,6 +431,18 @@ test("any site reads my second machine", async () => {
     }
   }
 
+  // Before a pairing, only the versions. No name and no id of the machine.
+  const versions = await h.call("/v1/pair/versions", {
+    headers: { origin: HOME },
+  })
+  expect(shown(versions)).toEqual([200, HOME])
+  expect(await versions.json()).toEqual({
+    versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
+  })
+  expect(
+    shown(await h.call("/v1/pair/versions", { headers: { origin: evil } })),
+  ).toEqual([403, null])
+
   // With no home, the stream that it holds ends too.
   expect((await h.socket("PUT", "/v1/home", { home: null })).status).toBe(200)
   await ended(stream)
@@ -439,6 +451,32 @@ test("any site reads my second machine", async () => {
       await h.call("/v1/info", { headers: { authorization, origin: HOME } }),
     ),
   ).toEqual([403, null])
+})
+
+// "I removed the machine on my phone, and its credential still worked there."
+test("a device that leaves keeps its access, or takes another one with it", async () => {
+  const h = setup()
+  await h.on()
+  const leaves = await h.phone()
+  const stays = await h.phone()
+  const leave = (headers: Record<string, string>, path = "current") =>
+    h.call(`/v1/devices/${path}`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json", ...headers },
+    })
+  const read = async (cookie: string) =>
+    (await h.call("/v1/info", { headers: { cookie } })).status
+  // No page of another site signs it out, and it cannot remove another one.
+  expect((await leave({ cookie: leaves.cookie })).status).toBe(403)
+  const own = { cookie: leaves.cookie, origin: ORIGIN }
+  expect((await leave(own, stays.id)).status).toBe(404)
+  const stream = await h.call("/v1/threads/events", {
+    headers: { cookie: leaves.cookie },
+  })
+  expect((await leave(own)).status).toBe(204)
+  await ended(stream)
+  expect(await read(leaves.cookie)).toBe(401)
+  expect(await read(stays.cookie)).toBe(200)
 })
 
 // "A stolen phone signs pushes in my name, and opens my page to its own site."

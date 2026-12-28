@@ -662,7 +662,7 @@ export function useRowCommands(
       try {
         // The source of the row takes its command: the runner of this
         // Mac, or the mailbox of the hub for a thread of the copy.
-        const client = await sourceClient(thread.sourceKind)
+        const client = await sourceClient(thread)
         if (client === null) {
           setSent(null)
           onOpen()

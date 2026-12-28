@@ -4,7 +4,7 @@
 import * as React from "react"
 
 import { useAutomations } from "@/api/automations"
-import { outbox, useOutbox } from "@/api/outbox"
+import { outboxAt, useAllWaiting } from "@/api/outbox"
 import { useThreadListValue } from "@/app/thread-list"
 import {
   refusedChangeWords,
@@ -14,32 +14,49 @@ import { CopyAction } from "@/components/chat/copy-action"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-type Lost = { id: string; title: string; why: string; text: string | null }
+type Lost = {
+  id: string
+  /** The key of the machine that refused it. */
+  machine: string
+  title: string
+  why: string
+  text: string | null
+}
 
-/** The refused messages for a thread that the machine does not list. */
+/** The refused messages for a thread that their machine does not list. */
 function useLostMessages(): Lost[] {
-  const messages = useOutbox().rows.flatMap((row) =>
+  const messages = useAllWaiting().flatMap(({ machine, row }) =>
     row.state === "refused" &&
     row.body.kind === "command" &&
     row.body.command.type === "message.send"
-      ? [{ row, command: row.body.command }]
+      ? [{ machine, row, command: row.body.command }]
       : [],
   )
-  // Only the list of now says that a thread is gone. A key, because the
-  // reader takes no array.
-  const lost = useThreadListValue(({ loaded, sources, all }) => {
-    if (messages.length === 0 || !loaded) return ""
-    if (!sources.every(({ connection }) => connection === "open")) return ""
-    const known = new Set(all.map(({ summary }) => summary.id))
+  // Only the list of now of the machine says that a thread is gone there. A
+  // key, because the reader takes no array.
+  const lost = useThreadListValue(({ sources, all }) => {
+    if (messages.length === 0) return ""
+    const sure = new Set(
+      sources.flatMap(({ config, loaded, connection }) =>
+        loaded && connection === "open" ? [config.key] : [],
+      ),
+    )
+    const known = new Set(
+      all.map(({ source, summary }) => `${source} ${summary.id}`),
+    )
     return messages
-      .filter(({ command }) => !known.has(command.thread))
+      .filter(
+        ({ machine, command }) =>
+          sure.has(machine) && !known.has(`${machine} ${command.thread}`),
+      )
       .map(({ row }) => row.id)
       .join(" ")
   }).split(" ")
   return messages
     .filter(({ row }) => lost.includes(row.id))
-    .map(({ row, command: { draft } }) => ({
+    .map(({ machine, row, command: { draft } }) => ({
       id: row.id,
+      machine,
       title: draft.text.trim() || "A message with no text",
       why: row.reason?.message ?? "The machine refused it.",
       text: draft.text,
@@ -64,24 +81,24 @@ export function LostCommands({ phone = false }: Partial<Place>) {
 
 function WithChanges({ phone, messages }: Place & { messages: Lost[] }) {
   const { parts } = useAutomations()
-  const keeper = parts.find(({ machine }) => machine.keeps)
-  const known =
-    keeper === undefined || keeper.away ? undefined : keeper.automations
-  const changes = useWaitingChanges().flatMap(({ row, change }): Lost[] =>
-    known === undefined ||
-    row.state !== "refused" ||
-    change.automation === null ||
-    known.some(({ id }) => id === change.automation)
-      ? []
-      : [
-          {
-            id: row.id,
-            title: "An automation that is gone",
-            why: refusedChangeWords({ row, change }),
-            text: null,
-          },
-        ],
-  )
+  const changes = useWaitingChanges().flatMap((one): Lost[] => {
+    const { machine, row, change } = one
+    if (row.state !== "refused" || change.automation === null) return []
+    const keeper = parts.find((part) => part.machine.key === machine)
+    if (keeper === undefined || keeper.away) return []
+    // Undefined: the list of that machine did not come yet.
+    const known = keeper.automations
+    if (known?.some(({ id }) => id === change.automation) !== false) return []
+    return [
+      {
+        id: row.id,
+        machine,
+        title: "An automation that is gone",
+        why: refusedChangeWords(one),
+        text: null,
+      },
+    ]
+  })
   return <List phone={phone} lost={[...messages, ...changes]} />
 }
 
@@ -117,7 +134,7 @@ function Row({ one, phone }: Place & { one: Lost }) {
     setBusy(true)
     setError(null)
     try {
-      await outbox?.remove(one.id)
+      await outboxAt(one.machine)?.remove(one.id)
     } catch {
       setError("It did not work. Try again.")
     } finally {

@@ -23,6 +23,7 @@ import {
   blocksThread,
   RunnerBanner,
   useRunnerView,
+  useRunnerViews,
 } from "@/components/runner-state"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CornerSpace } from "@/components/window-bar"
@@ -117,6 +118,7 @@ export function ArchivedView({
   // empty, as over the list: no skeleton that never ends, and no "No
   // archived threads." after a read that failed.
   const runner = useRunnerView()
+  const views = useRunnerViews()
   const back = React.useRef<HTMLButtonElement>(null)
   // The view takes the focus, so Esc and the keys of the list reach it.
   React.useEffect(() => {
@@ -161,7 +163,7 @@ export function ArchivedView({
         {!snapshot.archivedLoaded
           ? !blocksThread(runner) && <SkeletonRows />
           : archived.length === 0
-            ? runner.state === "ok" && (
+            ? [...views.values()].every(({ state }) => state === "ok") && (
                 <p
                   data-slot="archived-empty"
                   className="px-2 py-1 text-xs text-muted-foreground"

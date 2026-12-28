@@ -423,6 +423,32 @@ test("a hub paired while the list runs joins it, and a hub left leaves it", asyn
   )
 })
 
+// Bug: the list stays a skeleton while a second machine takes a request and
+// gives no answer, as one that lost its power does.
+test("a machine that is silent does not hold back the threads of another one", async () => {
+  const runner = fakeRunner([summary({ title: "At home" })])
+  const silent = "http://other.test"
+  const list = createThreadList({
+    sources: [
+      { key: "runner", kind: "runner", baseUrl: RUNNER_BASE },
+      { key: "runner:other", kind: "runner", baseUrl: silent },
+    ],
+    storage: memoryStorage(),
+    fetch: (input, init) =>
+      input.startsWith(`${silent}/`)
+        ? new Promise(() => undefined)
+        : runner.fetch(input, init),
+    now: () => NOW,
+  })
+  const abort = new AbortController()
+  stops.push(() => abort.abort())
+  void list.start(abort.signal)
+  const shown = await until(list, ({ loaded }) => loaded)
+  expect(shown.threads.map((thread) => thread.summary.title)).toEqual([
+    "At home",
+  ])
+})
+
 // Bug: an ended thread stays in the sidebar (desktop shell issue 05).
 test("a thread that ends or is archived leaves the rows and the groups", async () => {
   const ending = summary({ title: "Ends", state: "running" })

@@ -5,6 +5,8 @@ import { shortAge } from "@jrnxf/tiller/chat/client"
 import { WifiOffIcon } from "lucide-react"
 import * as React from "react"
 
+import { useOwnMachine } from "@/api/own-machine"
+import { useMachineKey } from "@/app/machine"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { useThreadView } from "@/components/thread/thread-view"
 import { useClockValue } from "@/lib/clock"
@@ -21,9 +23,11 @@ export function SavedLine() {
 }
 
 function BehindLine({ inStepAt }: { inStepAt: number }) {
+  const key = useMachineKey()
   const machine = useThreadListSnapshot().sources.find(
-    (source) => source.config.kind === "runner",
+    (source) => source.config.key === key,
   )
+  const { label } = useOwnMachine(key)
   const [opened] = React.useState(() => Date.now())
   // A machine that is off for a while shows the line in the first frame.
   const since = Math.min(opened, machine?.downSince ?? opened)
@@ -46,7 +50,7 @@ function BehindLine({ inStepAt }: { inStepAt: number }) {
         <WifiOffIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
         <span>
           <span className="font-medium text-foreground">
-            {machine?.info?.name ?? "The machine"} does not answer.
+            {label} does not answer.
           </span>{" "}
           This is the copy on this device, last in step {age} ago.
         </span>

@@ -9,11 +9,14 @@ import {
 import {
   queryOptions,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query"
 
-import { api, ApiRequestError } from "@/api/client"
+import { api, ApiRequestError, createClient } from "@/api/client"
+import { otherMachines, useOtherMachines } from "@/api/other-machines"
+import { useThreadListValue } from "@/app/thread-list"
 import {
   activeRegistration,
   pushSupported,
@@ -23,6 +26,9 @@ import {
 import { atDoor } from "@/lib/shell"
 
 const PATH = "/v1/push"
+
+/** A machine that is on answers in this time. */
+const MACHINE_MS = 10_000
 
 export type DevicePush = PushState & {
   /**
@@ -118,6 +124,103 @@ export const devicePushQuery = queryOptions({
  */
 export function useDevicePush(options: { refetchInterval?: number } = {}) {
   return useQuery({ ...devicePushQuery, ...options, enabled: atDoor })
+}
+
+/**
+ * Whether the pushes of another machine reach this device. `other_key`: that
+ * machine signs with a key of its own, and the one subscription of this browser
+ * takes only the key of the home. `off`: this device takes no push at all.
+ */
+export type MachinePush = "on" | "off" | "other_key"
+
+/**
+ * Gives another machine the subscription that this device has at the home, or
+ * takes it back. It never makes a new one: that would end the pushes of each
+ * other machine.
+ */
+async function matchMachine(
+  key: string,
+  home: PushState,
+  again = true,
+): Promise<MachinePush> {
+  const machine = otherMachines.at(key)
+  if (machine === null) return "off"
+  const { origin, fetch } = machine
+  const client = createClient(
+    // The lock of `inTurn` holds the switch of the owner until this ends.
+    (path, init) =>
+      fetch(`${origin}${path}`, {
+        ...init,
+        signal: AbortSignal.timeout(MACHINE_MS),
+      }),
+    // The machine ends its own pairing. The home stays.
+    () => undefined,
+  )
+  const there = pushStateSchema.parse(await client.get(PATH))
+  const registration = await activeRegistration()
+  const held = await registration?.pushManager.getSubscription()
+  const wanted = home.subscription
+  const shares = there.publicKey === home.publicKey
+  if (wanted === null || !shares || held?.endpoint !== wanted.endpoint) {
+    // A subscription that stays would also make the machine keep its own key.
+    if (there.subscription !== null) await client.delete(PATH)
+    return wanted !== null && !shares ? "other_key" : "off"
+  }
+  let taken = there.subscription
+  if (taken?.endpoint !== held.endpoint) {
+    try {
+      const body = { ...held.toJSON(), publicKey: home.publicKey }
+      taken = pushStateSchema.parse(await client.put(PATH, body)).subscription
+    } catch (error) {
+      const changed = error instanceof ApiRequestError && error.status === 409
+      if (!again || !changed) throw error
+      return await matchMachine(key, home, false)
+    }
+  }
+  if (taken !== null && taken.threadEnds !== wanted.threadEnds) {
+    await client.patch(PATH, { threadEnds: wanted.threadEnds })
+  }
+  return "on"
+}
+
+/**
+ * The push of each other machine, by its key. The shell calls it too: it
+ * follows each change at the home, and each machine that answers again.
+ */
+export function useMachinePushes(): ReadonlyMap<string, MachinePush> {
+  const machines = useOtherMachines()
+  const { data: home } = useDevicePush()
+  const open = useThreadListValue(({ sources }) =>
+    sources
+      .flatMap(({ config, connection }) =>
+        connection === "open" ? [config.key] : [],
+      )
+      .join(" "),
+  ).split(" ")
+  return useQueries({
+    queries: machines.map(({ key }) => ({
+      queryKey: [
+        "push",
+        key,
+        home?.publicKey,
+        home?.subscription?.endpoint,
+        home?.subscription?.threadEnds,
+      ],
+      queryFn: async () => {
+        if (home === undefined) throw new Error("The home did not answer.")
+        return await inTurn(() => matchMachine(key, home))
+      },
+      enabled: home?.browser === "ready" && open.includes(key),
+      staleTime: 60_000,
+    })),
+    combine: (results) =>
+      new Map(
+        results.flatMap(({ data }, index) => {
+          const key = machines[index]?.key
+          return key === undefined || data === undefined ? [] : [[key, data]]
+        }),
+      ),
+  })
 }
 
 /** Null: the owner did not allow it. */

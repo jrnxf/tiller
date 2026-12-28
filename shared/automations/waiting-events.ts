@@ -44,7 +44,7 @@ export const isCatchUp = (events: readonly WaitingEvent[]): boolean =>
 
 /** Why events waited for more than 12h, in a sentence for the owner. */
 export const MISSED_WORDS = {
-  runner_away: "The Mac was away.",
+  runner_away: "The machine was away.",
   waits_on_you: "The last run waits on you.",
   still_working: "The last run still works.",
   hub_away: "The machine was away.",

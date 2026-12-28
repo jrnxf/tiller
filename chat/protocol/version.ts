@@ -43,6 +43,13 @@ export const sourceInfoSchema = z.looseObject({
 export type SourceInfo = z.infer<typeof sourceInfoSchema>
 
 /**
+ * The answer of `GET /v1/pair/versions` at the door of a runner. It needs no
+ * credential, so it says nothing else of the machine.
+ */
+export const pairVersionsSchema = sourceInfoSchema.pick({ versions: true })
+export type PairVersions = z.infer<typeof pairVersionsSchema>
+
+/**
  * The values of `github` of `GET /v1/info` that this reader knows.
  * `missing`: the runner finds no `gh` in the `PATH` of the owner's shell.
  */
