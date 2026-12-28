@@ -643,11 +643,14 @@ async function withClosed<T>(
  * The runner of this Mac answers. While it was off, a machine could take its
  * id, so such a machine connects again and is refused.
  */
-async function recheckHere(context: ShellContext): Promise<void> {
-  const here = await runnerIdHere(runnerSocket())
-  if (here === null || !links?.at(here)) return
-  for (const card of readMachines(context.dataDir))
-    if (card.runnerId === here && card.state !== "removed") links.open(card)
+export async function recheckHere(
+  { folder, socket }: { folder: string; socket: string },
+  its: Pick<MachineLinks, "at" | "open">,
+): Promise<void> {
+  const here = await runnerIdHere(socket)
+  if (here === null || its.at(here) === null) return
+  for (const card of readMachines(folder))
+    if (card.runnerId === here && card.state !== "removed") its.open(card)
 }
 
 export const remoteFeature: Feature = {
@@ -656,7 +659,11 @@ export const remoteFeature: Feature = {
     openLinks(context)
     shellRunnerWatch.onUp(() => {
       void tidyPage(runnerSocket(), context.dataDir)
-      void recheckHere(context)
+      if (links !== null)
+        void recheckHere(
+          { folder: context.dataDir, socket: runnerSocket() },
+          links,
+        )
     })
   },
   handlers: {

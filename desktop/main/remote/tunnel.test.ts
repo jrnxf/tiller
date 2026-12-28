@@ -25,7 +25,7 @@ import { machineLinks, type MachineLinks } from "./tunnel"
 
 // remote.ts imports `electron` for its trust dialog: the fake comes first.
 installElectron()
-const { claimRunner } = await import("../remote")
+const { claimRunner, recheckHere } = await import("../remote")
 
 const VERSION = "0.1.0"
 
@@ -258,6 +258,45 @@ test("a card whose host has the runner of an earlier card connects to nothing, a
     links.open(first)
     await until(() => Boolean(links.at("runner-A")?.socket()))
   } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+// "The runner of this Mac was off. An added machine with a copy of its data
+// took the messages for this Mac, and it kept them when the runner came up."
+test("a machine that has the runner id of this Mac is refused when the runner of this Mac comes up", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "tl-test-"))
+  const socket = join(folder, "here.sock")
+  const mac = createServer((_request, response) => {
+    response.setHeader("Content-Type", "application/json")
+    response.end(
+      JSON.stringify({
+        kind: "runner",
+        id: "runner-A",
+        name: "mac",
+        versions: { min: 1, max: 1 },
+      }),
+    )
+  })
+  try {
+    const { links } = await host("runner-A", {
+      claim: (id, runner) => claimRunner({ folder, socket }, id, runner),
+    })
+    const added = card("m1", "dev@a-box", "runner-A")
+    await writeMachines(folder, [added])
+    links.open(added)
+    await until(() => Boolean(links.at("runner-A")?.socket()))
+
+    await new Promise<void>((resolve) => mac.listen(socket, resolve))
+    await recheckHere({ folder, socket }, links)
+    await until(() => links.list()[0]?.state === "stopped")
+    expect(links.list()).toMatchObject([
+      { runnerId: null, fault: { kind: "duplicate" } },
+    ])
+    expect(links.at("runner-A")).toBeNull()
+  } finally {
+    mac.close()
+    mac.closeAllConnections()
     rmSync(folder, { recursive: true, force: true })
   }
 })

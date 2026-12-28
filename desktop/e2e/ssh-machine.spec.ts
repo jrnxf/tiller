@@ -23,15 +23,26 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import {
+  FAKE_THREAD,
+  fakeSummary,
+  startFakeRunner,
+  type FakeRunner,
+} from "../test/fake-runner"
 import { startFakeSsh, type FakeSsh } from "../test/fake-ssh"
 import { startHiddenApp, type HiddenApp } from "./app"
 
 let fake: FakeSsh
 let data: string
 let hidden: HiddenApp | null = null
+/** The runner of this Mac. */
+let mac: FakeRunner
+
+test.describe.configure({ mode: "serial" })
 
 test.beforeAll(async () => {
   fake = await startFakeSsh()
+  mac = await startFakeRunner({ threads: [fakeSummary()] })
   // One data folder for both runs of the app, so the list survives a restart.
   data = mkdtempSync(join(tmpdir(), "tiller-desktop-ssh-"))
 })
@@ -39,6 +50,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await hidden?.close()
   fake?.stop()
+  await mac?.stop()
   if (data !== undefined) rmSync(data, { recursive: true, force: true })
 })
 
@@ -182,4 +194,76 @@ test("a new host is trusted, gets a runner, and keeps its card after a restart",
       .locator('[data-slot="machine-state"]'),
   ).toHaveText("Runner up")
   await expect.poll(() => nameOverLink(page)).toBe("runner")
+})
+
+/** What the runner of this Mac was asked to do. */
+const macWrites = () =>
+  mac.requests.filter(({ method }) => method !== "GET").map(({ path }) => path)
+
+// Value score: 85. The bugs: a message or a key of the terminal for the added
+// machine that this Mac gets; two machines in one list with one name; and an
+// added machine that is off and holds back this Mac. The runner of the added
+// machine is real, so the shell of its terminal is too.
+test("a thread starts on the added machine, and only that machine gets its message and its keys", async () => {
+  test.setTimeout(120_000)
+  await hidden?.close()
+  hidden = await startHiddenApp({
+    env: {
+      TILLER_DESKTOP_SSH: fake.ssh,
+      TILLER_DESKTOP_DATA: data,
+      TILLER_DESKTOP_RUNNER_SOCKET: mac.path,
+    },
+  })
+  const { page } = hidden
+  const place = page.locator('[data-slot="new-thread-place"]')
+  // The page opens on this Mac, also with another machine to pick.
+  await expect(place).toHaveText("This Mac")
+  await place.click()
+  await page.getByRole("menuitemradio", { name: "build-box" }).click()
+  await expect(place).toHaveText("build-box")
+  // No thread ran there yet, so the machine names no folder.
+  await page.getByRole("combobox", { name: "Change the repository" }).click()
+  await page.getByRole("option", { name: "No project" }).click()
+  await page.getByRole("textbox", { name: "Task" }).fill("Count the files")
+  await page.keyboard.press("Enter")
+  await page.waitForURL(/\/threads\/[^?]+\?machine=/)
+
+  const row = page.getByRole("link", { name: /Count the files/ }).first()
+  await expect(row.locator('[data-slot="row-place"]')).toHaveText("build-box")
+  await expect(
+    page
+      .getByRole("link", { name: /Fix the login form/ })
+      .first()
+      .locator('[data-slot="row-place"]'),
+  ).toHaveText("Mac")
+  const topBar = page.locator('[data-slot="thread-top-bar"]')
+  await expect(topBar).toContainText("build-box")
+
+  await page.getByRole("textbox", { name: "Message" }).fill("Now the folders")
+  await page.keyboard.press("Enter")
+  await expect(page.getByText("Now the folders").first()).toBeVisible()
+
+  await page.keyboard.press("Control+Backquote")
+  const screen = page.locator('[data-slot="terminal-drawer"] .xterm-rows')
+  await expect(screen).toContainText("$")
+  await page.keyboard.type("echo $((40 + 2))")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => screen.innerText()).toMatch(/^\s*42\s*$/m)
+  // Also after a load: the link names the machine.
+  await page.reload()
+  await expect(topBar).toContainText("build-box")
+  await expect(page.getByText("Now the folders").first()).toBeVisible()
+  expect(macWrites()).toEqual([])
+
+  // The machine goes away. This Mac still opens and takes a message.
+  fake.stopRunner()
+  await page
+    .getByRole("link", { name: /Fix the login form/ })
+    .first()
+    .click()
+  await page.waitForURL(`app://app/threads/${FAKE_THREAD}`)
+  await expect(topBar).toContainText("This Mac")
+  await page.getByRole("textbox", { name: "Message" }).fill("Here")
+  await page.keyboard.press("Enter")
+  await expect.poll(macWrites).toContain(`/v1/threads/${FAKE_THREAD}/commands`)
 })

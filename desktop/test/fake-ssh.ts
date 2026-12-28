@@ -59,6 +59,8 @@ export type FakeSsh = {
   runnerPid(): number | null
   /** The ssh processes that run now. */
   running(): number[]
+  /** Stops the runner by its pid. */
+  stopRunner(): void
   /** Stops the runner by its pid, and removes every file of the fake. */
   stop(): void
 }
@@ -304,6 +306,16 @@ exec ${quote(shell)} "$@"
     }
   }
 
+  const stopRunner = () => {
+    const pid = runnerPid()
+    if (pid === null) return
+    try {
+      process.kill(pid, "SIGKILL")
+    } catch {
+      // Gone already.
+    }
+  }
+
   const host = real?.host ?? "dev@build-box"
   return {
     ssh: real?.ssh ?? ssh,
@@ -317,6 +329,7 @@ exec ${quote(shell)} "$@"
       return real === null ? lines : lines.length > 0 ? [host] : []
     },
     runnerPid,
+    stopRunner,
     running: () =>
       readFileSync(join(root, "pids"), "utf8")
         .trim()
@@ -331,14 +344,7 @@ exec ${quote(shell)} "$@"
         }),
     stop() {
       real?.stop()
-      const pid = runnerPid()
-      if (pid !== null) {
-        try {
-          process.kill(pid, "SIGKILL")
-        } catch {
-          // Gone already.
-        }
-      }
+      stopRunner()
       rmSync(root, { recursive: true, force: true })
     },
   }

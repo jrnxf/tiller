@@ -5,7 +5,12 @@
 import { useQuery } from "@tanstack/react-query"
 
 import { atDoor } from "../lib/shell"
-import { HOME, isOther, useOtherMachines } from "./other-machines"
+import {
+  HOME,
+  isOther,
+  otherMachines,
+  useOtherMachines,
+} from "./other-machines"
 import { protocolInfoQuery } from "./protocol-source"
 import { savedMachineName } from "./saved-threads"
 import { useMachineKey } from "@/app/machine"
@@ -28,9 +33,11 @@ export function ownMachine(
   key: string = HOME,
 ): OwnMachine {
   if (!atDoor && !isOther(key)) return THIS_MAC
-  return name === null || name === undefined
+  const known =
+    otherMachines.all().find((other) => other.key === key)?.name ?? name
+  return known === null || known === undefined
     ? { label: "The machine", inline: "the machine" }
-    : { label: name, inline: name }
+    : { label: known, inline: known }
 }
 
 /**

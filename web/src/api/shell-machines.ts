@@ -1,11 +1,17 @@
 // The machines that the owner added over SSH, as sources of the desktop shell
 // (no-server issue 22). The app holds the connection to each one and says
 // which runner answers there. This file puts them in `./other-machines`, so
-// each screen reads them as it reads the other machines of a paired device.
+// each screen reads them as it reads the other machines of a paired device. The
+// name of each one is the name in Machines: the host that the owner typed.
 import { shell } from "../lib/shell"
 import { setShellMachines } from "./other-machines"
 
 import type { RemoteLink } from "../../../desktop/contract"
+
+/** "build-box" for "dev@build-box". */
+export function hostName(host: string): string {
+  return host.replace(/^.*@/, "")
+}
 
 let started: Promise<void> | null = null
 
@@ -32,7 +38,8 @@ async function follow(): Promise<void> {
         // The app does not know the runner there, so there is no path to it.
         if (runnerId === null) return []
         const card = cards.find((one) => one.id === id)
-        const name = card?.name ?? card?.host ?? "Another machine"
+        const name =
+          card === undefined ? "Another machine" : hostName(card.host)
         return [{ runner: runnerId, name, link: state }]
       }),
     )

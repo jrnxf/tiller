@@ -54,6 +54,7 @@ import {
   useReinstallMachine,
   useRemoveMachine,
 } from "@/api/remote-machines"
+import { hostName } from "@/api/shell-machines"
 import { useHasHub, useThreadListSnapshot } from "@/app/thread-list"
 import {
   machineNotices,
@@ -381,11 +382,6 @@ export function ThisMacCard() {
 }
 
 // --- Machines over SSH ------------------------------------------------------
-
-/** "build-box" for "dev@build-box". */
-function hostName(host: string): string {
-  return host.replace(/^.*@/, "")
-}
 
 /**
  * "dev@build-box · Linux · x86_64 · runner 0.1.0-pre.35". A runner that the

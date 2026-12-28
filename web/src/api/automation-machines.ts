@@ -13,7 +13,7 @@ import * as React from "react"
 
 import { automationReads, type AutomationReads } from "./automation-versions"
 import { ApiRequestError, createClient, type ApiClient } from "./client"
-import { HOME } from "./other-machines"
+import { HOME, useOtherMachines } from "./other-machines"
 import { outboxAt } from "./outbox"
 import { useOwnMachine } from "./own-machine"
 import { machineClient } from "./protocol-source"
@@ -221,6 +221,7 @@ export type AutomationMachine = {
 /** The machines, with the one of the page first. The value is stable. */
 export function useAutomationMachines(): readonly AutomationMachine[] {
   const { label } = useOwnMachine(HOME)
+  const others = useOtherMachines()
   const facts = useThreadListValue(({ sources }) =>
     JSON.stringify(
       runnersOf(sources).map(({ config, info, connection }, index) => ({
@@ -242,8 +243,12 @@ export function useAutomationMachines(): readonly AutomationMachine[] {
         })[]
       ).map((machine) => ({
         ...machine,
-        name: machine.own ? label : (machine.name ?? "Another machine"),
+        name: machine.own
+          ? label
+          : (others.find(({ key }) => key === machine.key)?.name ??
+            machine.name ??
+            "Another machine"),
       })),
-    [facts, label],
+    [facts, label, others],
   )
 }
