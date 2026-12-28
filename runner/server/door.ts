@@ -15,6 +15,10 @@
 //    behind two proxies `X-Forwarded-Proto` said http (measured by the gate
 //    of the spec), and any client can write such a header.
 //
+// A body can take seconds, and the owner can remove the device or change the
+// door meanwhile. So a request that waited for its body passes `standing`
+// again, with no wait between that check and the act.
+//
 // The handler of the socket trusts its caller. So the door gives it a new
 // request with a few named headers, never the one of the device, and its
 // credential stays here. No line of the log holds a code or a credential.
@@ -77,6 +81,12 @@ const STREAM_IDLE_S = 60
 
 /** How long a JSON body may take. */
 const BODY_MS = 10_000
+
+/**
+ * The redeem bodies that the door reads at one time. A redeem needs no
+ * credential, so without a cap a stranger could hold any number of them open.
+ */
+export const DOOR_REDEEMS = 8
 
 /** The free disk that an upload keeps, as the hub does. */
 const MIN_FREE_BYTES = 4 * 1024 ** 3
@@ -207,27 +217,42 @@ function writeSettings(file: string, settings: DoorSettings): void {
   }
 }
 
-/** The bytes of a body, or the refusal of one that is too large or slow. */
+/**
+ * The bytes of a body, or the refusal of one that is too large or slow. A
+ * `stop` that aborts ends the read with 429.
+ */
 async function readBody(
   request: Request,
   max: number,
+  stop?: AbortSignal,
 ): Promise<Uint8Array | Response> {
   if (Number(request.headers.get("content-length") ?? 0) > max) {
     return tooLarge(max)
   }
   const reader = request.body?.getReader()
   if (reader === undefined) return new Uint8Array(0)
-  let late = false
-  const timer = setTimeout(() => {
-    late = true
+  let refusal: Response | null = null
+  const end = (answer: Response) => {
+    refusal ??= answer
     reader.cancel().catch(() => undefined)
-  }, BODY_MS)
+  }
+  const timer = setTimeout(
+    () => end(problem(408, "timeout", "The body took too long.")),
+    BODY_MS,
+  )
+  const stopped = () =>
+    end(
+      problem(429, "redeem_limit", "Too many devices pair now. Try again.", {
+        "retry-after": "1",
+      }),
+    )
+  stop?.addEventListener("abort", stopped, { once: true })
   const chunks: Uint8Array[] = []
   let size = 0
   try {
     for (;;) {
       const { done, value } = await reader.read()
-      if (late) return problem(408, "timeout", "The body took too long.")
+      if (refusal !== null) return refusal
       if (done) return Buffer.concat(chunks)
       size += value.byteLength
       if (size > max) {
@@ -240,6 +265,7 @@ async function readBody(
     return problem(400, "body_invalid", "The body ended early.")
   } finally {
     clearTimeout(timer)
+    stop?.removeEventListener("abort", stopped)
   }
 }
 
@@ -247,6 +273,7 @@ async function readBody(
 async function readJson(
   request: Request,
   line: DoorPath,
+  stop?: AbortSignal,
 ): Promise<{ value: unknown } | Response> {
   // A form of another site cannot send this type.
   if (!isJson(request.headers.get("content-type"))) {
@@ -256,7 +283,7 @@ async function readJson(
       "The body must be application/json.",
     )
   }
-  const bytes = await readBody(request, line.maxBody ?? 0)
+  const bytes = await readBody(request, line.maxBody ?? 0, stop)
   if (bytes instanceof Response) return bytes
   try {
     return { value: JSON.parse(new TextDecoder().decode(bytes)) as unknown }
@@ -311,8 +338,31 @@ export function openDoor(options: DoorOptions): RunnerDoor {
   let stopped = false
   /** The open streams of each device. */
   const streams = new Map<string, Set<() => void>>()
+  /** Ends each upload in flight, for a door that closes. */
+  const uploads = new Set<() => void>()
+  /** The redeems whose body the door reads, the oldest first. */
+  const redeems = new Set<AbortController>()
   /** The bytes of the uploads in flight, which the disk does not show yet. */
   let reserved = 0
+
+  /**
+   * Null while a request may still act, else its refusal: the owner closed
+   * the door, moved it to another port or origin, or removed the device.
+   */
+  function standing(
+    from: Bun.Server<undefined>,
+    device: string | null,
+    credential: string | null,
+  ): Response | null {
+    // Each of those changes starts a new listener, or none.
+    if (from !== server) {
+      return problem(503, "door_closed", "The door closed or moved.")
+    }
+    if (device === null) return null
+    return credential !== null && access.check(credential) === device
+      ? null
+      : signinRequired()
+  }
 
   /** The request that the handler of the socket gets. */
   function forward(
@@ -431,6 +481,9 @@ export function openDoor(options: DoorOptions): RunnerDoor {
       fileBodyDeadlineMs(length),
     )
     const leave = access.onRemoved(device, () => stop(signinRequired()))
+    const closed = () =>
+      stop(problem(503, "door_closed", "The door closed or moved."))
+    uploads.add(closed)
     try {
       const disk = await statfs(folder).catch(() => null)
       if (
@@ -453,14 +506,37 @@ export function openDoor(options: DoorOptions): RunnerDoor {
       return refusal ?? response
     } finally {
       reserved -= length
+      uploads.delete(closed)
       clearTimeout(timer)
       leave()
     }
   }
 
-  async function redeem(request: Request, line: DoorPath): Promise<Response> {
-    const json = await readJson(request, line)
+  async function redeem(
+    request: Request,
+    line: DoorPath,
+    from: Bun.Server<undefined>,
+  ): Promise<Response> {
+    // Over the cap, the oldest one ends and not the new one: a stranger who
+    // holds each place with a slow body would keep the owner's phone out.
+    const place = new AbortController()
+    redeems.add(place)
+    if (redeems.size > DOOR_REDEEMS) {
+      const [oldest] = redeems
+      if (oldest !== undefined) {
+        redeems.delete(oldest)
+        oldest.abort()
+      }
+    }
+    let json: { value: unknown } | Response
+    try {
+      json = await readJson(request, line, place.signal)
+    } finally {
+      redeems.delete(place)
+    }
     if (json instanceof Response) return json
+    const refusal = standing(from, null, null)
+    if (refusal !== null) return refusal
     const body = deviceRedeemSchema.safeParse(json.value)
     if (!body.success) {
       return problem(
@@ -549,7 +625,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
       }
     }
 
-    if (line.serve === "redeem") return redeem(request, line)
+    if (line.serve === "redeem") return redeem(request, line, from)
     // Only a redeem is public.
     if (device === null) return signinRequired()
     switch (line.serve) {
@@ -582,6 +658,8 @@ export function openDoor(options: DoorOptions): RunnerDoor {
             )
           }
         }
+        const refusal = standing(from, device, credential)
+        if (refusal !== null) return refusal
         // Written again from what the door read, so the handler cannot read
         // another command from the same bytes.
         return forward(request, url, { value: JSON.stringify(json.value) })
@@ -640,6 +718,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     server = null
     state = "off"
     for (const open of streams.values()) for (const end of open) end()
+    for (const end of uploads) end()
     if (old === null) return
     await old.stop(true)
     console.log("The door is closed.")
@@ -657,7 +736,13 @@ export function openDoor(options: DoorOptions): RunnerDoor {
       throw new DoorRefused("The door needs its public origin to be on.")
     }
     writeSettings(file, next)
-    const stays = server !== null && next.on && next.port === settings.port
+    // Another origin starts a new listener too, so no request that passed
+    // the checks of the old one still acts.
+    const stays =
+      server !== null &&
+      next.on &&
+      next.port === settings.port &&
+      next.origin === settings.origin
     settings = next
     if (!stays) {
       await close()

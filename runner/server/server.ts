@@ -565,6 +565,20 @@ export function startServer(options: ServerOptions): RunnerServer {
     if (ofService !== null) {
       return problem(403, ofService.code, ofService.message)
     }
+    // The runner writes `place.worktree` itself, for a worktree that it
+    // made. The agent takes its hooks, its permissions and its MCP servers
+    // from the `main` of it, and the trust check reads `place.folder` only.
+    // A child thread of the tool server carries it, in process.
+    if (
+      parsed.data.type === "thread.create" &&
+      parsed.data.place.worktree !== undefined
+    ) {
+      return problem(
+        403,
+        "place_refused",
+        "A command from an app cannot name the main checkout of its place. Ask for a worktree with `worktree`.",
+      )
+    }
     try {
       return Response.json(await core.command(parsed.data))
     } catch (error) {

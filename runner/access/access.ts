@@ -50,7 +50,8 @@ export type Access = {
    * Redeems a typed code for the credential of a new device. The caller
    * checks the name and the client with `deviceRedeemSchema`. A wrong, a used
    * and an ended code all give `pairing_invalid`. After 10 failures in a
-   * minute, from all callers together, each redeem gives `pairing_limit`.
+   * minute, from all callers together, they give `pairing_limit`. An open
+   * code always works.
    */
   redeem(input: {
     code: string
@@ -115,15 +116,20 @@ export function openAccess(options: {
 
     redeem({ code: typed, name, client }) {
       const time = elapsed()
-      const release = limiter.take(time)
-      if (release === null) return { ok: false, error: "pairing_limit" }
+      const wrong = () =>
+        ({
+          ok: false,
+          error:
+            limiter.take(time) === null ? "pairing_limit" : "pairing_invalid",
+        }) as const
       const code = readPairingCode(typed)
-      if (code === null) return { ok: false, error: "pairing_invalid" }
+      if (code === null) return wrong()
       const digest = secretDigest(code)
       const end = ends.get(digest)
-      if (end === undefined || end <= time) {
-        return { ok: false, error: "pairing_invalid" }
-      }
+      // An open code passes at the limit too, or a stranger who sends wrong
+      // codes would keep the owner's phone out. Its 60 bits, its 10 minutes
+      // and its one use stop a guess, not the limit.
+      if (end === undefined || end <= time) return wrong()
       const device = crypto.randomUUID()
       const credential = makeCredential("device")
       const made = rows.usePairing(digest, {
@@ -133,9 +139,8 @@ export function openAccess(options: {
         digest: secretDigest(credential),
         madeAt: now(),
       })
-      if (!made) return { ok: false, error: "pairing_invalid" }
+      if (!made) return wrong()
       ends.delete(digest)
-      release()
       return { ok: true, device, credential }
     },
 
