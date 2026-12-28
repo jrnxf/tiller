@@ -84,6 +84,8 @@ Each path of the door as at the home (`DOOR_PATHS` in `runner/server/door-paths.
 |---|---|
 | A `TypeError` of `fetch` | The machine is off, or does not name this home, or is not in the list of the home. The browser hides which one, so the text for the owner must name the first two. The page checks the third with `GET /v1/door/machines` |
 | 401 `signin_required` | The bearer ended, or the owner removed the device there. Pair again |
+| Any other 401 | It is not from the machine: a proxy at that address gave it. The machine is away. The bearer, the saved copy and the waiting messages stay |
+| No answer on an open connection | The new thread page waits 1s, then goes on with the kept list, and the message waits. It stays on that machine. With no kept list, it says so, and the owner picks another machine |
 | 400 `pairing_invalid`, 429 `pairing_limit` or `redeem_limit` | As at the home |
 | 400 `version_app` | The machine speaks only newer versions. Update the page: the home serves it, so update the home, then load the page again. A request with no `Protocol-Version` counts as version 1 and gets this answer too |
 | 400 `version_server` | The machine speaks only older versions. Update the runner of that machine |
@@ -98,6 +100,10 @@ Each path of the door as at the home (`DOOR_PATHS` in `runner/server/door-paths.
 - A 409 `key_changed` means that the key of that machine changed after the page read it. At the home, the page reads the key again and subscribes with it (`web/src/api/device-push.ts` does this). At a second machine, it compares the two keys again and does not subscribe anew: a new subscription would end the pushes of the other machines.
 - A tap opens `<home>/threads/<thread>?machine=<runner id>`. The runner id is the `id` of `GET /v1/info` of that machine. A link with no `machine` is a thread of the home.
 - The `data` of a notification is `{ id, runner }`, and the service worker sends it to `POST /v1/push/report` of the home. The home writes the time only for a push of its own, and answers 204 for one of another machine. So the "last push" of the second machine does not move.
+
+### A machine at a new address
+
+The owner pairs the machine again with a link of its new address. When the runner id is the same and the old address does not answer as that machine, the record takes the new address, and the messages that wait move with it in one write. The record names the old address until the write is done, so a page that ends in the middle goes on at the next load. The saved copy does not move: the page reads it again. When the runner id differs, what waited at that address goes.
 
 ### The page and its policy
 

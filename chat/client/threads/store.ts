@@ -111,6 +111,15 @@ export type ThreadListOptions = {
   seed?: (config: SourceConfig) => Promise<ListSeed | null>
 }
 
+/**
+ * A new try will not change this refusal. A proxy before a runner can answer a
+ * plain 401 while the runner is off, so that one is no refusal of the runner.
+ */
+const isFinal = ({ kind }: SourceConfig, error: SourceError): boolean =>
+  error.isVersion ||
+  (isGoneStatus(error.status) &&
+    (kind === "hub" || error.status !== 401 || error.isSigninRequired))
+
 /** The info and the rows of a source that the device kept. */
 export type ListSeed = { info: SourceInfo; rows: readonly ThreadRow[] }
 
@@ -928,10 +937,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         down(null)
       } catch (error) {
         if (signal.aborted) return
-        if (
-          error instanceof SourceError &&
-          (error.isVersion || isGoneStatus(error.status))
-        ) {
+        if (error instanceof SourceError && isFinal(config, error)) {
           setState(key, {
             connection: "refused",
             problem: error.message,
@@ -998,10 +1004,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         if (catchUp) changed()
         // It stays unsettled: the view shows the line of the runner, not
         // "No archived threads.". The follow of the list shows a refusal.
-        if (
-          error instanceof SourceError &&
-          (error.isVersion || isGoneStatus(error.status))
-        ) {
+        if (error instanceof SourceError && isFinal(config, error)) {
           return
         }
       }

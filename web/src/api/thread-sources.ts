@@ -32,7 +32,7 @@ import {
 import { atDoor, shell } from "../lib/shell"
 import { requireSignin } from "./client"
 import { doorFetch } from "./door-fetch"
-import { HOME, otherMachines } from "./other-machines"
+import { HOME, otherMachines, saysSignedOut } from "./other-machines"
 import { makeProtocolClient } from "./protocol-client"
 import { savedListAt, savedThreads } from "./saved-threads"
 import { tabFetch } from "./tab-streams"
@@ -86,11 +86,12 @@ export function sendTo(
 }
 
 /**
- * An answer of the door. A 401 means that this device holds no session, or
- * that the owner removed it: the page then shows the pairing screen.
+ * An answer of the door. `signin_required` means that this device holds no
+ * session, or that the owner removed it: the page then shows the pairing
+ * screen, and the device keeps nothing. A plain 401 is not from the door.
  */
-function fromDoor(response: Response): Response {
-  if (response.status === 401) requireSignin()
+async function fromDoor(response: Response): Promise<Response> {
+  if (await saysSignedOut(response)) requireSignin()
   return response
 }
 

@@ -21,6 +21,7 @@ import {
   dropMachine,
   keepMachine,
   otherMachines,
+  saysSignedOut,
   withBearer,
   type MachineFacts,
 } from "./other-machines"
@@ -234,7 +235,9 @@ export async function addMachine(
     return refuse(`This is another address of ${home}, which has this page.`)
   }
   const same = otherMachines.all().find((one) => one.runner === info.id)
-  if (same !== undefined && works(same)) {
+  // One that moved to a new address does not answer at its old one, and its
+  // waiting messages go with it.
+  if (same !== undefined && works(same) && (await answers(same))) {
     return refuse(
       `${same.name} is here already, at ${new URL(same.origin).host}. Remove it first.`,
     )
@@ -250,6 +253,20 @@ export async function addMachine(
     return refuse("This browser keeps no data for tiller, so it cannot stay.")
   }
   return info.name
+}
+
+/** Whether a machine of this device answers at the address of its record. */
+async function answers({ key, origin }: MachineFacts): Promise<boolean> {
+  try {
+    const info = await otherMachines.at(key)?.fetch(`${origin}/v1/info`, {
+      headers: { [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION) },
+      cache: "no-store",
+      signal: AbortSignal.timeout(ANSWER_MS),
+    })
+    return info?.ok === true
+  } catch {
+    return false
+  }
 }
 
 async function readInfo(origin: string, credential: string) {
@@ -282,7 +299,7 @@ export async function removeMachine({
   let ended = signedOut
   if (machine !== null) {
     try {
-      const { status } = await machine.fetch(
+      const answer = await machine.fetch(
         `${machine.origin}/v1/devices/current`,
         {
           method: "DELETE",
@@ -290,7 +307,7 @@ export async function removeMachine({
           signal: AbortSignal.timeout(REMOVE_MS),
         },
       )
-      ended = status === 204 || status === 401
+      ended = answer.status === 204 || (await saysSignedOut(answer))
     } catch {
       // It is off.
     }

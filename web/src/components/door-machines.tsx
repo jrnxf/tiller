@@ -44,7 +44,7 @@ function troubleOf(
     return "It does not know this device any more. Add it again with a new pairing link."
   }
   if (machine.replaced) {
-    return "Another machine answers at this address. Remove this one, then add the new one."
+    return "Another machine answers at this address. Add this one again at its new address, or remove it."
   }
   if (listed === false) {
     return `${home} does not list it any more. Run there: tiller-runner machine add ${machine.origin}`
