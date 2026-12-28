@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { build } from "vite"
 
 import { openDoorPage } from "../runner/server/door-page"
+import { makeCertificate } from "./support/door"
 
 const root = join(import.meta.dirname, "..")
 const oldBuild = join(root, "web/dist")
@@ -33,6 +34,12 @@ test.beforeAll(async () => {
   })
 })
 
+// As in door.spec.ts: the worker needs the second option.
+test.use({
+  ignoreHTTPSErrors: true,
+  launchOptions: { args: ["--ignore-certificate-errors"] },
+})
+
 test.afterAll(async () => {
   if (folder !== "") await rm(folder, { recursive: true, force: true })
 })
@@ -40,9 +47,11 @@ test.afterAll(async () => {
 /**
  * The page of a runner at one address. `serve` gives it a build, as an update
  * does. With `closed`, the front answers 502 for a door that is not there. With
- * `asleep`, no answer comes, as from a machine that sleeps.
+ * `asleep`, no answer comes, as from a machine that sleeps. It speaks HTTP/2, as
+ * a real front must: over HTTP/1.1 the requests that wait take each of the six
+ * connections of the browser.
  */
-function startDoor() {
+async function startDoor() {
   let page: ReturnType<typeof openDoorPage> | null = null
   let away: "closed" | "asleep" = "closed"
   /** Ends each request that a sleeping machine still holds. */
@@ -50,6 +59,8 @@ function startDoor() {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    tls: await makeCertificate(folder),
+    http2: true,
     idleTimeout: 0,
     async fetch(request) {
       if (page === null) {
@@ -73,7 +84,7 @@ function startDoor() {
     },
   })
   return {
-    url: `http://localhost:${server.port}`,
+    url: `https://localhost:${server.port}`,
     serve(build: string) {
       page = openDoorPage(build)
     },
@@ -100,12 +111,16 @@ async function saved(page: Page, dist: string) {
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { active } = await navigator.serviceWorker.ready
+        const { active, installing, waiting } =
+          await navigator.serviceWorker.ready
         const names = await caches.keys()
-        return [active?.state, names.at(-1)]
+        // The files are here before the new worker takes over. Until then the
+        // active worker is the old one.
+        const next = installing ?? waiting
+        return [next?.state, active?.state, names.at(-1)]
       }),
     )
-    .toEqual(["activated", `tiller-page-${id}`])
+    .toEqual([undefined, "activated", `tiller-page-${id}`])
 }
 
 /** Loads the page again. Gives its build and the scripts and styles it ran. */
@@ -134,7 +149,7 @@ test("the installed page opens while the machine is away, and an update shows wh
   context,
   page,
 }) => {
-  const door = startDoor()
+  const door = await startDoor()
   try {
     door.serve(oldBuild)
     await page.goto(door.url)
