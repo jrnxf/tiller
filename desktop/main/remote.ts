@@ -2,11 +2,11 @@
 // Machines screen. The app probes the host, lets ssh store its host key
 // after the owner compares it, installs the runner of its own version,
 // starts it with `start --json` and keeps the machine with the last result.
-// The tunnel to its socket and the pairing with the hub come later, so the
-// card shows the result of the last connect.
+// It keeps one connection to the runner of each machine (remote/tunnel.ts),
+// from the start of the app or an add to a removal or the quit.
 
 import { STOP_WAIT_MS } from "@jrnxf/tiller/runner/launchd"
-import { dialog, type MessageBoxOptions } from "electron"
+import { app, dialog, powerMonitor, type MessageBoxOptions } from "electron"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 
@@ -14,7 +14,6 @@ import {
   channelOf,
   type RemoteAddResult,
   type RemoteFault,
-  type RemoteFaultKind,
   type RemoteMachine,
   type RemoteProbe,
   type RemoteHostKey,
@@ -23,8 +22,9 @@ import {
   type RemoteStepName,
   type RemoteTrustResult,
 } from "../contract"
-import { runnerSocket } from "./bridge"
+import { remoteBridge, runnerSocket } from "./bridge"
 import { type Feature, type ShellContext } from "./feature"
+import { fault, lastLine, scriptFault, sshFault } from "./remote/faults"
 import { shareHome, tidyPage } from "./remote/home"
 import {
   assetOf,
@@ -47,14 +47,9 @@ import {
   withMachine,
   writeMachines,
 } from "./remote/machines"
-import {
-  refuseHost,
-  runSsh,
-  SSH,
-  type SshFault,
-  type SshResult,
-} from "./remote/ssh"
+import { endSsh, refuseHost, runSsh, SSH, type SshResult } from "./remote/ssh"
 import { fingerprintShaped, readHostKey, trustHostKey } from "./remote/trust"
+import { machineLinks, type MachineLinks } from "./remote/tunnel"
 import { shellRunnerWatch } from "./runner"
 
 // The build (desktop/build.ts) sets it from the package.json of the repository.
@@ -81,70 +76,6 @@ const INSTALL_TIMEOUT_MS = 15 * 60_000
 function sshOf(context: ShellContext): string {
   const fake = process.env.TILLER_DESKTOP_SSH
   return context.hidden && fake !== undefined ? fake : SSH
-}
-
-const SSH_MESSAGES: Record<SshFault["kind"], string> = {
-  "unknown-key": "This Mac does not know the host key.",
-  "changed-key": "The host key differs from the one this Mac knows.",
-  "no-sign-in": "No key of yours opens this host.",
-  unreachable: "The host does not answer.",
-}
-
-function sshFault(fault: SshFault, step: RemoteStepName): RemoteFault {
-  return {
-    kind: fault.kind,
-    step,
-    message: SSH_MESSAGES[fault.kind],
-    line: fault.line,
-  }
-}
-
-function fault(
-  kind: RemoteFaultKind,
-  step: RemoteStepName,
-  message: string,
-  line: string | null = null,
-): RemoteFault {
-  return { kind, step, message, line }
-}
-
-function lastLine(text: string): string | null {
-  const lines = text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-  return lines.at(-1) ?? null
-}
-
-/** The fault of a script that ran over SSH, or null when it went well. */
-function scriptFault(
-  result: SshResult,
-  step: RemoteStepName,
-): RemoteFault | null {
-  if (result.fault !== null) return sshFault(result.fault, step)
-  const output = parseScript(result.stdout)
-  if (output.fail !== null) {
-    const kinds: RemoteFaultKind[] = [
-      "no-release",
-      "download",
-      "checksum",
-      "missing",
-      "stop",
-    ]
-    const kind = kinds.find((item) => item === output.fail?.kind) ?? "other"
-    return fault(kind, step, output.fail.text, null)
-  }
-  if (output.startError !== null)
-    return fault("start", "start", output.startError)
-  if (result.status !== 0) {
-    return fault(
-      "other",
-      step,
-      `The script on the host exited with status ${result.status ?? "none"}.`,
-      lastLine(result.stderr),
-    )
-  }
-  return null
 }
 
 export type RemoteDeps = {
@@ -271,6 +202,8 @@ function machineOf(
     lostEnv: string[]
     pushKey: RemoteMachine["pushKey"]
     homeVersion: RemoteMachine["homeVersion"]
+    runnerId: RemoteMachine["runnerId"]
+    name: RemoteMachine["name"]
   },
   result: SshResult,
   failed: RemoteFault | null,
@@ -293,7 +226,8 @@ function machineOf(
   return {
     ...base,
     version: staleVersion ?? version,
-    runnerId: up ? start.id : null,
+    // A machine that is off keeps its threads in the list.
+    runnerId: up ? start.id : base.runnerId,
     // Only a start that started the runner says where it runs. A runner that
     // ran already stays where an earlier start put it.
     logoutScope:
@@ -422,6 +356,8 @@ export async function addMachine(
       lostEnv: known?.lostEnv ?? [],
       pushKey: known?.pushKey ?? null,
       homeVersion: known?.homeVersion ?? null,
+      runnerId: known?.runnerId ?? null,
+      name: known?.name ?? null,
     },
     result,
     failed,
@@ -557,13 +493,77 @@ function text(value: unknown): string | null {
 const badArgument = (step: RemoteStepName): RemoteFault =>
   fault("other", step, "The call has a wrong argument.")
 
+/** The connections of the app. None before its start. */
+let links: MachineLinks | null = null
+
+/** The bridge to the added machines, for the scheme (shell.ts). */
+export const shellRemoteBridge = remoteBridge(
+  (runnerId) => links?.at(runnerId) ?? null,
+)
+
+function openLinks(context: ShellContext): void {
+  const opened = machineLinks({
+    ssh: sshOf(context),
+    changed: () =>
+      context
+        .window()
+        ?.webContents.send(channelOf("onRemoteLinks"), opened.list()),
+    connected: (id, runner) =>
+      patchMachine(context.dataDir, id, {
+        ...runner,
+        state: "up",
+        fault: null,
+        checkedAt: Date.now(),
+      }).catch((error: unknown) => {
+        console.warn(`[remote] the card did not save: ${String(error)}`)
+      }),
+  })
+  links = opened
+  for (const machine of readMachines(context.dataDir))
+    if (machine.state !== "removed") opened.open(machine)
+  // A key agent can be locked until the owner unlocks this Mac.
+  powerMonitor.on("resume", () => opened.wake())
+  powerMonitor.on("unlock-screen", () => opened.wake())
+  // The last event of each quit, `app.exit` too.
+  app.on("quit", () => {
+    opened.end()
+    endSsh()
+  })
+}
+
+/** Opens the connection again after an add, a Reinstall or a Reconnect. */
+async function withLink(call: Promise<RemoteAddResult>) {
+  const result = await call
+  // A failed one too: its card stays, and its machine can come back.
+  if (result.machine !== null) links?.open(result.machine)
+  return result
+}
+
+async function dropMachine(
+  context: ShellContext,
+  id: string,
+  what: "mac" | "runner",
+) {
+  // First, so no new try starts the runner that the removal stops.
+  links?.close(id)
+  try {
+    return await removeMachine(depsOf(context), id, what)
+  } finally {
+    // A removal that failed keeps the card, and then its connection.
+    const kept = readMachines(context.dataDir).find((item) => item.id === id)
+    if (kept !== undefined && kept.state !== "removed") links?.open(kept)
+  }
+}
+
 export const remoteFeature: Feature = {
   name: "remote",
   start(context) {
+    openLinks(context)
     shellRunnerWatch.onUp(() => void tidyPage(runnerSocket(), context.dataDir))
   },
   handlers: {
     remoteMachines: (context) => readMachines(context.dataDir),
+    remoteLinks: () => links?.list() ?? [],
     trustRemoteHost: async (
       context,
       host,
@@ -634,7 +634,7 @@ export const remoteFeature: Feature = {
           key: null,
         })
       }
-      return addMachine(depsOf(context), value)
+      return withLink(addMachine(depsOf(context), value))
     },
     reconnectRemoteMachine: (context, id) => {
       const value = text(id)
@@ -646,14 +646,14 @@ export const remoteFeature: Feature = {
           key: null,
         })
       }
-      return reconnectMachine(depsOf(context), value)
+      return withLink(reconnectMachine(depsOf(context), value))
     },
     removeRemoteMachine: (context, id, what) => {
       const value = text(id)
       if (value === null || (what !== "mac" && what !== "runner")) {
         return Promise.resolve({ ok: false, fault: badArgument("start") })
       }
-      return removeMachine(depsOf(context), value, what)
+      return dropMachine(context, value, what)
     },
   },
 }

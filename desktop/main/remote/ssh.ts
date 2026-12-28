@@ -8,7 +8,7 @@
 // X display of the Mac on the remote, a forward or a RemoteCommand from the
 // config, and a terminal. No Electron import, so a plain test runs it.
 
-import { spawn } from "node:child_process"
+import { spawn, type ChildProcess } from "node:child_process"
 
 /** The ssh of macOS. A test points the hidden app at a fake one. */
 export const SSH = "/usr/bin/ssh"
@@ -150,6 +150,13 @@ export type SshCall = {
   onLine?: (line: string) => void
 }
 
+const running = new Set<ChildProcess>()
+
+/** Ends each call that runs, for the quit of the app. */
+export function endSsh(): void {
+  for (const child of running) child.kill("SIGKILL")
+}
+
 /** Runs one ssh call. It never throws: a failure is in the result. */
 export function runSsh(call: SshCall): Promise<SshResult> {
   const refused = refuseHost(call.host)
@@ -173,6 +180,7 @@ export function runSsh(call: SshCall): Promise<SshResult> {
         stdio: ["pipe", "pipe", "pipe"],
       },
     )
+    running.add(child)
     let kill: ReturnType<typeof setTimeout> | null = null
     const timer = setTimeout(() => {
       stderr += `\nssh did not finish in ${Math.round((call.timeoutMs ?? SSH_TIMEOUT_MS) / 1000)}s.`
@@ -201,6 +209,7 @@ export function runSsh(call: SshCall): Promise<SshResult> {
     const finish = (status: number | null) => {
       if (done) return
       done = true
+      running.delete(child)
       clearTimeout(timer)
       if (kill !== null) clearTimeout(kill)
       if (pending.length > 0) call.onLine?.(pending)

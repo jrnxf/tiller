@@ -13,15 +13,15 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { FAKE_FINGERPRINT, startFakeSsh, type FakeSsh } from "../test/fake-ssh"
+import { startFakeSsh, type FakeSsh } from "../test/fake-ssh"
 import { startHiddenApp, type HiddenApp } from "./app"
 
 let fake: FakeSsh
 let data: string
 let hidden: HiddenApp | null = null
 
-test.beforeAll(() => {
-  fake = startFakeSsh()
+test.beforeAll(async () => {
+  fake = await startFakeSsh()
   // One data folder for both runs of the app, so the list survives a restart.
   data = mkdtempSync(join(tmpdir(), "tiller-desktop-ssh-"))
 })
@@ -92,13 +92,13 @@ test("a new host is trusted, gets a runner, and keeps its card after a restart",
   await page.locator('[data-slot="add-ssh-machine"]').click()
   // The add opens as a step in the pane of the settings dialog.
   const step = page.locator('[data-slot="ssh-machine-step"]')
-  await step.getByRole("textbox", { name: "Host" }).fill("dev@build-box")
+  await step.getByRole("textbox", { name: "Host" }).fill(fake.host)
   await step.getByRole("button", { name: "Connect" }).click()
 
   // ssh does not know the host: the step shows the fingerprint and waits.
   const trust = step.locator('[data-slot="ssh-trust"]')
   await expect(trust.locator('[data-slot="ssh-fingerprint"]')).toHaveText(
-    FAKE_FINGERPRINT,
+    fake.fingerprint,
   )
   expect(fake.knownHosts()).toEqual([])
   await trust.getByRole("button", { name: "Trust and connect" }).click()
@@ -110,7 +110,7 @@ test("a new host is trusted, gets a runner, and keeps its card after a restart",
   expect(fake.knownHosts()).toEqual([])
   await refused.getByRole("button", { name: "Try again" }).click()
   await expect(trust.locator('[data-slot="ssh-fingerprint"]')).toHaveText(
-    FAKE_FINGERPRINT,
+    fake.fingerprint,
   )
   await trust.getByRole("button", { name: "Trust and connect" }).click()
 
@@ -123,26 +123,24 @@ test("a new host is trusted, gets a runner, and keeps its card after a restart",
   await expect(step.locator('li[data-step="check"]')).toContainText(
     /(macOS|Linux) \S+ · /,
   )
-  expect(fake.knownHosts()).toEqual(["dev@build-box"])
+  expect(fake.knownHosts()).toEqual([fake.host])
   const asked = await trustDialogs(hidden.app)
   expect(asked).toHaveLength(2)
   for (const dialog of asked) {
     expect(dialog).toMatchObject({
-      message: "Trust the host key of dev@build-box?",
+      message: `Trust the host key of ${fake.host}?`,
       buttons: ["Cancel", "Trust and connect"],
       defaultId: 0,
       cancelId: 0,
     })
-    expect(dialog.detail).toContain(FAKE_FINGERPRINT)
+    expect(dialog.detail).toContain(fake.fingerprint)
   }
   expect(fake.runnerPid()).not.toBeNull()
   await step.getByRole("button", { name: "Done" }).click()
   // Done returns to Machines.
   await page.waitForURL("app://app/?settings=machines")
 
-  const card = page.locator(
-    '[data-machine="remote"][data-host="dev@build-box"]',
-  )
+  const card = page.locator(`[data-machine="remote"][data-host="${fake.host}"]`)
   await expect(card.locator('[data-slot="machine-state"]')).toHaveText(
     "Runner up",
   )
@@ -153,7 +151,7 @@ test("a new host is trusted, gets a runner, and keeps its card after a restart",
   await page.goto("app://app/?settings=machines")
   await expect(
     page
-      .locator('[data-machine="remote"][data-host="dev@build-box"]')
+      .locator(`[data-machine="remote"][data-host="${fake.host}"]`)
       .locator('[data-slot="machine-state"]'),
   ).toHaveText("Runner up")
 })

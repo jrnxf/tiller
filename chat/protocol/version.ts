@@ -33,6 +33,11 @@ export const sourceInfoSchema = z.looseObject({
    * `githubSignInOf`. A hub, and a runner with no watch, leave it out.
    */
   github: z.string().optional(),
+  /**
+   * The runner refuses a request whose `RUNNER_ID_HEADER` names another
+   * runner. An older one leaves it out, and reads such a request as its own.
+   */
+  checksRunnerId: z.boolean().optional(),
 })
 
 export type SourceInfo = z.infer<typeof sourceInfoSchema>
@@ -59,6 +64,14 @@ export function githubSignInOf(info: SourceInfo): GithubSignIn | "unknown" {
  * (spec 5.10). A request with no header counts as version 1.
  */
 export const PROTOCOL_VERSION_HEADER = "Protocol-Version"
+
+/**
+ * The header that names the runner that a request is for, by the `id` of
+ * `GET /v1/info`. Another runner answers 410 `machine_replaced` and does
+ * nothing else, so a request for a machine never acts on the one that took
+ * its place (no server spec 5.7). A request with no header is for any runner.
+ */
+export const RUNNER_ID_HEADER = "Runner-Id"
 
 /** The versions that a source speaks, from `min` to `max`. */
 export type VersionRange = { min: number; max: number }

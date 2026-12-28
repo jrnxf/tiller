@@ -10,6 +10,7 @@ import { shellHubBridge } from "./hub"
 import { registerHandlers } from "./ipc"
 import { lockNavigation } from "./links"
 import { lockPermissions } from "./permissions"
+import { shellRemoteBridge } from "./remote"
 import { shellRunnerWatch } from "./runner"
 import { lockRunnerLoads } from "./runner-loads"
 import { APP_SCHEME, appScheme } from "./scheme"
@@ -58,6 +59,7 @@ export async function start(options: ShellOptions): Promise<BrowserWindow> {
       options.webRoot,
       runnerBridge(runnerSocket(), { watch: shellRunnerWatch }),
       shellHubBridge,
+      shellRemoteBridge,
     ),
   )
   lockPermissions(session.defaultSession)

@@ -18,6 +18,7 @@ import {
   readArchived,
   readPageTurns,
   readRequestVersion,
+  RUNNER_ID_HEADER,
   readSearchQuery,
   readTail,
   refuseServiceCommand,
@@ -529,6 +530,7 @@ export function startServer(options: ServerOptions): RunnerServer {
     id: core.id,
     name: options.name,
     versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
+    checksRunnerId: true,
   }
 
   async function command(request: Request, thread: string) {
@@ -901,6 +903,14 @@ export function startServer(options: ServerOptions): RunnerServer {
   async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const method = request.method
+    const wanted = request.headers.get(RUNNER_ID_HEADER)
+    if (wanted !== null && wanted !== core.id) {
+      return problem(
+        410,
+        "machine_replaced",
+        "Another runner answers at this address now.",
+      )
+    }
     // The app reads the versions here, so this path takes any version.
     if (url.pathname === "/v1/info" && method === "GET") {
       // The GitHub sign-in of the watch (tools for threads spec 5.9). The

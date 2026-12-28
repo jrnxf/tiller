@@ -25,6 +25,8 @@ const faultSchema = z.object({
     "missing",
     "start",
     "stop",
+    "replaced",
+    "version",
     "other",
   ]),
   step: z.enum(["connect", "check", "download", "start"]),
@@ -39,6 +41,8 @@ const machineSchema = z.object({
   cpu: z.string(),
   version: z.string(),
   runnerId: z.string().nullable(),
+  // A file from before no-server issue 22 has no such field.
+  name: z.string().nullable().default(null),
   state: z.enum(["up", "down", "removed"]),
   managed: z.enum(["plain", "other"]).nullable(),
   agents: z.array(z.string()),

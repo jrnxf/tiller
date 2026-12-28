@@ -137,6 +137,7 @@ test("the renderer can reach Node", async () => {
       "pairHub",
       "readHub",
       "reconnectRemoteMachine",
+      "remoteLinks",
       "remoteMachines",
       "removeRemoteMachine",
       "removeRunner",

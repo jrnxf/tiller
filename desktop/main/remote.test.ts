@@ -86,6 +86,7 @@ async function known(
     os: "Linux",
     cpu: "x86_64",
     version,
+    name: null,
     runnerId: null,
     state: "up",
     managed: "plain",
