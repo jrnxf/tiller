@@ -33,7 +33,7 @@ import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
 import { Shell } from "@/components/shell"
 import { isPhoneNow, useIsPhone } from "@/hooks/use-media-query"
 import { removedPath } from "@/lib/removed-path"
-import { shell, readsHost } from "@/lib/shell"
+import { shell } from "@/lib/shell"
 import { AutomationScreen } from "@/routes/automation"
 import { AutomationFormScreen } from "@/routes/automation-form"
 import { BoardScreen } from "@/routes/board"
@@ -47,15 +47,15 @@ import { PAIR_PATH, SignInPage } from "@/routes/sign-in"
 
 import type { AutomationFormStart } from "@/api/automation-form-start"
 
-// A page of the hub with no valid cookie shows the sign-in page in place of
-// its screen, at its own URL (sign-in spec 5.5). The shell reads no host, so
-// it never shows it.
+// A page of the hub or of a runner with no valid cookie shows the sign-in page in place of
+// its screen, at its own URL (sign-in spec 5.5). The shell pairs
+// in Settings, so it never shows it.
 function Root() {
   const signinRequired = React.useSyncExternalStore(
     signinGate.subscribe,
     signinGate.get,
   )
-  return signinRequired && readsHost ? <SignInPage /> : <Outlet />
+  return signinRequired && !shell ? <SignInPage /> : <Outlet />
 }
 
 const rootRoute = createRootRoute({ component: Root })
@@ -80,8 +80,8 @@ const shellRoute = createRoute({
 })
 
 // The new thread: its data and its page, for `/` and for `/threads/new`.
-// A window with a thread source (the shell, or the fake source of a dev
-// build) opens the new thread of that source (thread screens issue 06).
+// A window with a thread source (the shell, the door of a runner, or the fake
+// source of a dev build) opens the new thread of that source (thread screens issue 06).
 // Another browser starts a thread on a Mac of the hub. A runner or a hub that
 // does not answer still shows the page, with an error line. An old link can
 // hold `?agent=`, the agent in code that the form opened on: it changes

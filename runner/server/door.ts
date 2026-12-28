@@ -7,7 +7,8 @@
 //
 // 1. The `Host` is the public origin, so no page reaches the door under a
 //    name of its own that points at 127.0.0.1.
-// 2. A line of `DOOR_PATHS` names the path. Else it gets 404.
+// 2. A line of `DOOR_PATHS` names the path. Else the page and its files
+//    answer (`door-page.ts`), with no credential and no data, or a 404.
 // 3. The credential, in the cookie of a browser or as a bearer. Only a redeem
 //    and the check of the origin (`door-check.ts`) need none.
 // 4. The `Origin` of a write. It is compared with the stored origin only:
@@ -59,6 +60,7 @@ import {
 } from "../../shared/access/session"
 import { deviceRow } from "./access-paths"
 import { DOOR_CHECK_PATH, doorChecks } from "./door-check"
+import { openDoorPage } from "./door-page"
 import { DOOR_COMMANDS, doorPath, type DoorPath } from "./door-paths"
 import { boundStream, DOOR_STREAM, type DoorStreamBounds } from "./door-stream"
 import { readTailscale } from "./tailscale"
@@ -170,6 +172,8 @@ export type DoorOptions = {
   handle: (request: Request) => Promise<Response>
   /** The answer of a push path, for the device that asks (runner/push). */
   push: (request: PushRequest) => Response
+  /** The folder of the web build, for a test. */
+  web?: string
   /** Shorter bounds, for a test. */
   bounds?: Partial<DoorStreamBounds & { retryMs: number }>
   /** More roots that the check of the origin trusts, for a test. */
@@ -355,6 +359,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
   const file = join(folder, DOOR_FILE)
   const bounds = { ...DOOR_STREAM, retryMs: RETRY_MS, ...options.bounds }
   const checks = doorChecks({ ca: options.ca })
+  const page = openDoorPage(options.web)
   let settings = readSettings(file)
   let state: DoorState = "off"
   let server: Bun.Server<undefined> | null = null
@@ -623,7 +628,12 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     }
     const url = new URL(request.url)
     const line = doorPath(request.method, url.pathname)
-    if (line === null) return problem(404, "path_unknown", "No such path.")
+    if (line === null) {
+      return (
+        (await page(request, url)) ??
+        problem(404, "path_unknown", "No such path.")
+      )
+    }
 
     const bearer = bearerOf(request.headers.get("authorization"))
     const credential = bearer ?? sessionOf(request)

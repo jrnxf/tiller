@@ -23,6 +23,7 @@ import * as React from "react"
 import { flushSync } from "react-dom"
 
 import { LINK_SCHEME } from "../../../desktop/contract"
+import { useOwnMachine } from "@/api/own-machine"
 import { sourceClient } from "@/api/protocol-source"
 import { useThreadList, useThreadListValue } from "@/app/thread-list"
 import {
@@ -284,6 +285,7 @@ function ArmedRowMenu({
     isSnoozed(thread, snapshot.marks, snapshot.now),
   )
   const archived = summary.archived
+  const machine = useOwnMachine()
   const { home, settled, refresh } = useThreadHome({
     thread: summary.id,
     place: summary.place,
@@ -428,8 +430,8 @@ function ArmedRowMenu({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this thread?</AlertDialogTitle>
             <AlertDialogDescription>
-              “{titleOf(summary)}” and its log leave this Mac. You cannot undo
-              this.
+              “{titleOf(summary)}” and its log leave {machine.inline}. You
+              cannot undo this.
               {/* The runner deletes the folder with the thread. */}
               {home !== null && home.files > 0 ? (
                 <span data-slot="delete-files" className="mt-2 block">

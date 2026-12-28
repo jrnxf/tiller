@@ -43,6 +43,7 @@ import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
 import { threadHomeAnswer } from "../drivers/claude/thread-home"
 import { openFileLists } from "../files/file-list"
+import { newThreadAnswer } from "../hub/new-thread"
 import {
   HUB_FILE,
   HubPairingError,
@@ -101,6 +102,8 @@ export type ServerOptions = {
   terminals?: Terminals
   /** The send, the clock and the waits of the push, for a test. */
   push?: Partial<Pick<PushOptions, "send" | "now" | "lookMs">>
+  /** The folder of the web build, for a test of the door. */
+  web?: string
 }
 
 export type RunnerServer = {
@@ -919,6 +922,16 @@ export function startServer(options: ServerOptions): RunnerServer {
         ),
       })
     }
+    // The same facts as a phone gets through the hub: no command of an ACP
+    // agent and no step of a setup script.
+    if (url.pathname === "/v1/new-thread" && method === "GET") {
+      return Response.json(
+        newThreadAnswer(
+          await providers(core.acpAgents, options.sandbox?.reason() ?? null),
+          core.repositories.list(),
+        ),
+      )
+    }
     if (url.pathname === "/v1/commands" && method === "POST") {
       return runnerCommand(core.acpAgents, request)
     }
@@ -1080,6 +1093,7 @@ export function startServer(options: ServerOptions): RunnerServer {
     access: core.access,
     handle,
     push: (asked) => pushPath(push, asked),
+    web: options.web,
   })
   // Before the core has its threads and the clock its first news, so none of
   // them is missed.

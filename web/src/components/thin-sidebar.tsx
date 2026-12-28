@@ -108,6 +108,7 @@ import { GROUP_FLASH_MS, useGroupFlasher } from "@/components/workspace/parts"
 import { reducedMotion } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
 import { keyAria, keyLabel, keyRow, type KeyId } from "@/lib/keys"
+import { atDoor } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 export type SidebarSlots = {
@@ -1673,27 +1674,29 @@ export function ThinSidebar({
               </span>
             )}
           </button>
-          <Link
-            to={screens.automations.to}
-            data-slot="automations-row"
-            data-command={screens.automations.id}
-            aria-keyshortcuts={keyAria(keyRow("automations").chord)}
-            title={`Open Automations (${keyLabel(keyRow("automations").chord)})`}
-            onClick={onRowNavigate}
-            // One pixel under Needs you, as one block of two rows.
-            className={cn(
-              navRow,
-              "-mt-1.75 shrink-0 data-[status=active]:bg-sidebar-accent",
-            )}
-          >
-            <screens.automations.icon
-              aria-hidden
-              className="@max-[9rem]/sidebar:hidden"
-            />
-            <span className="min-w-0 truncate">
-              {screens.automations.label}
-            </span>
-          </Link>
+          {!atDoor && (
+            <Link
+              to={screens.automations.to}
+              data-slot="automations-row"
+              data-command={screens.automations.id}
+              aria-keyshortcuts={keyAria(keyRow("automations").chord)}
+              title={`Open Automations (${keyLabel(keyRow("automations").chord)})`}
+              onClick={onRowNavigate}
+              // One pixel under Needs you, as one block of two rows.
+              className={cn(
+                navRow,
+                "-mt-1.75 shrink-0 data-[status=active]:bg-sidebar-accent",
+              )}
+            >
+              <screens.automations.icon
+                aria-hidden
+                className="@max-[9rem]/sidebar:hidden"
+              />
+              <span className="min-w-0 truncate">
+                {screens.automations.label}
+              </span>
+            </Link>
+          )}
           {!snapshot.loaded ? (
             <SkeletonRows />
           ) : groups.length === 0 ? (
