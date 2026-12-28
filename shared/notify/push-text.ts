@@ -4,7 +4,7 @@ export const PUSH_TEXT = {
   question: "Asks a question",
   failed: "Failed",
   done: "Done",
-  refused: "The Mac refused your message",
+  refused: "Your message was refused",
 } as const
 
 // The shape of a tool name that may show on the lock screen: Bash, pr.open,
@@ -18,6 +18,6 @@ const TOOL_NAME = /^[A-Za-z0-9_.:-]{1,64}$/
  */
 export function approvalText(toolName: unknown): string {
   return typeof toolName === "string" && TOOL_NAME.test(toolName)
-    ? `Wants to ${toolName}`
+    ? `Wants to run ${toolName}`
     : PUSH_TEXT.approval
 }
