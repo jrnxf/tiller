@@ -1,6 +1,6 @@
 # The saved copy on the device
 
-Status: built in PR PRNUM. Changed from the plan:
+Status: built in PR 1171. Changed from the plan:
 
 - Only a page from the door of a runner has a copy. The Mac app sits on the machine itself, and the hub is a copy already.
 - The copy of a thread is a tail of its log, plus the earlier turns that the owner loaded. `chat/protocol/copy.ts` now follows a tail too.
