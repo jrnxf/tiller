@@ -21,6 +21,7 @@ import {
 import { useOwnMachine } from "@/api/own-machine"
 import { newThreadTo } from "@/components/nav"
 import { PageHeader } from "@/components/page"
+import { PhoneHeader } from "@/components/thread/thread-phone"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
@@ -187,7 +188,11 @@ export function WaitingThreadPage({ threadId }: { threadId: string }) {
       data-state={row.state}
       className="flex h-full min-h-0 flex-col"
     >
-      <PageHeader title={titleOf(shown)} />
+      {phone ? (
+        <PhoneHeader title={titleOf(shown)} />
+      ) : (
+        <PageHeader title={titleOf(shown)} />
+      )}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4.5">
         {/* At the foot, where the thread shows the message once it starts. */}
         <div className="mx-auto mt-auto flex w-full max-w-(--chat-width) flex-col gap-4">

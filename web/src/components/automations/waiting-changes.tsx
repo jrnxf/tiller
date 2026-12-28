@@ -72,7 +72,7 @@ const WHAT: Record<string, string> = {
 
 /** A run can start before the machine gets one of these. */
 const UNTIL_THEN: Record<string, string> = {
-  pause: " A run that is due first still starts.",
+  pause: " Until then, it goes on.",
   delete: " Until then, it goes on.",
   change: " Until then, it goes on without the edit.",
 }
@@ -84,12 +84,12 @@ function lineOf({ row, change }: WaitingChange, machine: string): string {
     return what === undefined ? why : `${what} did not work. ${why}`
   }
   if (row.starts > 0) {
-    const sent = `sent to ${machine}, no answer yet`
+    const sent = `sent to ${machine}, no answer yet.`
     return what === undefined
       ? `${sent[0]?.toUpperCase() ?? ""}${sent.slice(1)}`
       : `${what} ${sent}`
   }
-  if (what === undefined) return `Waiting for ${machine}`
+  if (what === undefined) return `Waiting for ${machine}.`
   return `${what} waits for ${machine}.${UNTIL_THEN[change.does] ?? ""}`
 }
 

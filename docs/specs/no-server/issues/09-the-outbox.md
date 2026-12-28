@@ -1,6 +1,13 @@
 # The outbox on the device
 
-Status: not started.
+Status: built in PR NNNN. Changed from the plan:
+
+- The outbox has an IndexedDB database of its own, `tiller-outbox`. A new version of the copy drops the stores of the copy, and what waits exists only on the device.
+- Each message and each new thread at a door goes through the outbox, also with a connection. So a lost answer leads to the same command with the same key, never to a second one.
+- The outbox asks the machine for its name before each send. So a message for a machine that is off never counts as sent, and "Take back" stays true. Once a send started, the button goes away until the runner answers.
+- A refused command does not hold the later ones. A failure that can pass holds the order.
+- What may wait: a message, a new thread and a change of an automation. An approval, an answer, Stop, a retry, a git command and "Run now" do not wait, because they can do harm hours later. They say that the machine does not answer.
+- A browser that cannot keep a message says so, and the text goes back to the composer.
 
 Wave 2. Spec: [tiller with no server](../spec.md), section 5.5.
 

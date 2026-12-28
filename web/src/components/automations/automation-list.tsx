@@ -19,6 +19,7 @@ import { LABEL, LIST, ROW } from "./page-layout"
 import { triggerIcon } from "./trigger-icon"
 import {
   useHeldAutomations,
+  useWaitingChanges,
   WaitingAutomations,
   WaitingChanges,
 } from "./waiting-changes"
@@ -91,6 +92,9 @@ export function AutomationList({
   const away = parts.filter(isSilent)
   const keeper = parts.find(({ machine }) => machine.keeps)
   const held = useHeldAutomations()
+  const newWaits = useWaitingChanges().some(
+    ({ change }) => change.automation === null,
+  )
   const rows = React.useMemo(
     () => automationRows(automations, now),
     [automations, now],
@@ -125,12 +129,14 @@ export function AutomationList({
         />
       )}
       {rows.length === 0 ? (
-        <p className="mt-1.5 rounded-xl border border-dashed border-border-strong px-4 py-3.5 text-ui leading-5 text-pretty text-muted-foreground">
-          Nothing yet. You can also say it in any thread:{" "}
-          <code className="rounded-sm bg-muted box-decoration-clone px-1 py-0.5 font-mono text-xs text-foreground">
-            remind me to check the deploy every weekday at 9
-          </code>
-        </p>
+        newWaits ? null : (
+          <p className="mt-1.5 rounded-xl border border-dashed border-border-strong px-4 py-3.5 text-ui leading-5 text-pretty text-muted-foreground">
+            Nothing yet. You can also say it in any thread:{" "}
+            <code className="rounded-sm bg-muted box-decoration-clone px-1 py-0.5 font-mono text-xs text-foreground">
+              remind me to check the deploy every weekday at 9
+            </code>
+          </p>
+        )
       ) : (
         <ul className={LIST}>
           {rows.map((row) => (

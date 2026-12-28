@@ -399,7 +399,8 @@ export function openOutbox(options: OutboxOptions): Outbox {
         headers: {
           [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION),
           ...(body.kind === "change" && { [CHANGE_KEY_HEADER]: id }),
-          ...(json !== undefined && { "content-type": "application/json" }),
+          // The door refuses a write without it, also one with no body.
+          "content-type": "application/json",
         },
         ...(json !== undefined && { body: JSON.stringify(json) }),
         signal: AbortSignal.timeout(SEND_MS),

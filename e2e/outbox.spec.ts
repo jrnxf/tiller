@@ -37,6 +37,9 @@ const arrived = async (thread: string) =>
 // The bugs: a message that I sent with no connection is gone after a reload.
 // It arrives two times, or after the message that I sent later. A thread that
 // I started with no connection never starts, or the page of it stays empty.
+//
+// A pause that I sent with no connection never reaches the machine, so the
+// automation runs in the morning.
 test("what I send while the machine is away arrives once and in order", async ({
   page,
 }) => {
@@ -45,6 +48,16 @@ test("what I send while the machine is away arrives once and in order", async ({
   await page.goto(await runner.pair())
   await expect(page).toHaveURL(`${runner.url}/`)
   const thread = await runner.start("Zero")
+  await runner.request("POST", "/v1/automations", {
+    kind: "reminder",
+    name: "Morning check",
+    prompt: "Check it.",
+    madeBy: { kind: "page" },
+    trigger: {
+      kind: "time",
+      rule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+    },
+  })
   await page.goto(`${runner.url}/threads/${thread}`)
   const state = page.locator('[data-slot="thread-state"]')
   await expect(state).toHaveText("Done")
@@ -72,9 +85,20 @@ test("what I send while the machine is away arrives once and in order", async ({
   await page.reload()
   await expect(waiting).toBeVisible({ timeout: 20_000 })
 
+  await page.goto(`${runner.url}/automations`)
+  await page.getByRole("button", { name: "Morning check" }).click()
+  await page.locator('[data-command="pause-automation"]').click()
+  const change = page.locator('[data-slot="waiting-change"]')
+  await expect(change).toHaveAttribute("data-does", "pause")
+  await page.goto(`${runner.url}/threads/${made}`)
+  await expect(waiting).toBeVisible({ timeout: 20_000 })
+
   await runner.request("PATCH", "/v1/door", { on: true })
   await expect(state).toHaveText("Done", { timeout: 60_000 })
   await expect(page.locator('[data-slot="waiting-row"]')).toHaveCount(0)
   expect(await arrived(thread)).toEqual(["Zero", "One", "Two"])
   expect(await arrived(made)).toEqual(["A new thread"])
+  await expect
+    .poll(() => runner.request("GET", "/v1/automations"))
+    .toMatchObject({ automations: [{ state: "paused" }] })
 })
