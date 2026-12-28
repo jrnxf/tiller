@@ -5,6 +5,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Link,
   lazyRouteComponent,
   redirect,
   useRouter,
@@ -23,9 +24,12 @@ import {
 import { ApiRequestError, signinGate } from "@/api/client"
 import { loadHubFacts } from "@/api/new-thread-facts"
 import { appChooseFolder, appSettings } from "@/api/new-thread-ports"
-import { doorAway, outbox, waitingThread } from "@/api/outbox"
+import { HOME, otherMachines } from "@/api/other-machines"
+import { awayAt, outboxesReady, waitingThread } from "@/api/outbox"
 import {
   hubClient,
+  machineClient,
+  machineSource,
   threadSourceOf,
   protocolClient,
   protocolInfoQuery,
@@ -33,12 +37,13 @@ import {
 } from "@/api/protocol-source"
 import { queryClient } from "@/api/queries"
 import { loadSavedAutomations, savedAutomations } from "@/api/saved-automations"
-import { savedList, savedThreads } from "@/api/saved-threads"
+import { savedList, savedThreads, savedThreadsAt } from "@/api/saved-threads"
 import { AutomationsSkeleton } from "@/components/automations/page-frame"
 import { PageHeader, ScreenError } from "@/components/page"
 import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
 import { Shell } from "@/components/shell"
 import { WaitingThreadPage } from "@/components/thread/waiting-threads"
+import { Button } from "@/components/ui/button"
 import { isPhoneNow, useIsPhone } from "@/hooks/use-media-query"
 import { removedPath } from "@/lib/removed-path"
 import { shell } from "@/lib/shell"
@@ -54,6 +59,7 @@ import { RemovedScreen } from "@/routes/removed"
 import { PAIR_PATH, SignInPage } from "@/routes/sign-in"
 
 import type { AutomationFormStart } from "@/api/automation-form-start"
+import type { MachineFacts } from "@/api/other-machines"
 
 // A page of the hub or of a runner with no valid cookie shows the sign-in page in place of
 // its screen, at its own URL (sign-in spec 5.5). The shell pairs
@@ -98,7 +104,7 @@ const newThreadLoader = async () => {
   const client = await protocolClient()
   // A machine that is off can take a minute to fail. The kept list of this
   // device says enough for a first message that waits.
-  if (client !== null && (await savedList()) !== null && doorAway()) {
+  if (client !== null && (await savedList()) !== null && awayAt(HOME)) {
     return { kind: "runner", client, down: true } as const
   }
   if (client !== null) {
@@ -181,39 +187,128 @@ const newThreadRoute = createRoute({
   },
 })
 
+/**
+ * The machine that a link names, by the key of its source (no server spec
+ * 5.7). `unknown`: this device does not follow it, so no other machine is asked
+ * for the thread. Null: the link names none, or the page cannot tell yet.
+ */
+async function linkedMachine(
+  runner: string | undefined,
+): Promise<{ key: string } | { unknown: MachineFacts | null } | null> {
+  if (runner === undefined || savedThreads === null) return null
+  const other = otherMachines.all().find((one) => one.runner === runner)
+  if (other !== undefined) {
+    return other.signedOut ? { unknown: other } : { key: other.key }
+  }
+  const home =
+    (await savedList())?.info.id ??
+    (await queryClient.ensureQueryData(protocolInfoQuery).catch(() => null))?.id
+  if (home === undefined) return null
+  return home === runner ? { key: HOME } : { unknown: null }
+}
+
+/** The copy of a thread on this device, from the machine that keeps it. */
+async function savedThread(threadId: string, machines: readonly string[]) {
+  const copies = await Promise.all(
+    machines.map(async (machine) => ({
+      machine,
+      saved: (await savedThreadsAt(machine)?.read(threadId)) ?? null,
+    })),
+  )
+  return copies.find(({ saved }) => saved !== null) ?? null
+}
+
+/** A link into a machine that this device does not follow. */
+function NoMachine({ name }: { name: string | null }) {
+  return (
+    <div data-slot="no-machine" className="flex h-full min-h-0 flex-col">
+      <PageHeader title="Thread" />
+      <div className="flex flex-col items-start gap-3 px-6 py-5 text-ui">
+        <p className="text-pretty text-muted-foreground">
+          {name === null
+            ? "This thread is on a machine that this device does not follow. It was removed here, or never added."
+            : `This thread is on ${name}, which removed this device. Pair again to open it.`}
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          nativeButton={false}
+          render={
+            <Link
+              to="."
+              search={(search) => ({ ...search, settings: "machines" })}
+            />
+          }
+        >
+          Open Machines
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 const threadRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/threads/$threadId",
   // The loader data holds the saved copy of the thread. A visit later reads
   // the copy of then, not the one of this visit.
   ...(savedThreads === null ? {} : { gcTime: 0 }),
-  loader: async ({ params: { threadId } }) => {
+  // A push names the runner of its thread, so the page asks no other one.
+  validateSearch: (search: Record<string, unknown>): { machine?: string } =>
+    typeof search.machine === "string" ? { machine: search.machine } : {},
+  loaderDeps: ({ search: { machine } }) => ({ machine }),
+  loader: async ({ params: { threadId }, deps }) => {
+    const linked = await linkedMachine(deps.machine)
+    if (linked !== null && "unknown" in linked) {
+      return {
+        kind: "no-machine" as const,
+        name: linked.unknown?.name ?? null,
+      }
+    }
     // The copy of this device draws at once, with no wait for the machine.
-    const [client, saved] = await Promise.all([
-      savedThreads === null ? null : protocolClient(),
-      savedThreads?.read(threadId) ?? null,
+    const [copy] = await Promise.all([
+      savedThread(
+        threadId,
+        linked === null
+          ? [HOME, ...otherMachines.open().map(({ key }) => key)]
+          : [linked.key],
+      ),
       savedThreads === null ? null : savedList(),
     ])
-    if (client !== null && saved !== null) {
-      return { kind: "runner" as const, client, summary: undefined, saved }
+    const client = copy === null ? null : await machineClient(copy.machine)
+    if (copy !== null && client !== null) {
+      return {
+        kind: "runner" as const,
+        client,
+        machine: copy.machine,
+        summary: undefined,
+        saved: copy.saved,
+      }
     }
     // A new thread that waits on this device: the machine did not make it.
-    await outbox?.ready
-    if (waitingThread(threadId) !== null) {
-      return { kind: "waiting" as const }
+    await outboxesReady()
+    const waiting = waitingThread(threadId)
+    if (waiting !== null) {
+      return { kind: "waiting" as const, machine: waiting.machine }
     }
     // The thread sources decide: a thread that the runner or the copy of
     // the hub holds gets the thread view, and any other id is gone (hub copy
     // issue 15). A runner that is down does not fail the route (desktop
     // shell 5.5): the page then reads the info of the source from the thread
     // list.
-    const source = await threadSourceOf(queryClient, threadId)
+    const source =
+      linked === null
+        ? await threadSourceOf(queryClient, threadId)
+        : await machineSource(linked.key)
     if (source === null) {
       throw new ApiRequestError("not_found", "No such thread.", 404)
     }
     // The info names the place in the first frame ("This Mac"). A runner
-    // that does not answer leaves it to the thread list.
-    await queryClient.ensureQueryData(protocolInfoQuery).catch(() => null)
+    // that does not answer leaves it to the thread list, and the home says
+    // nothing about a thread of another machine.
+    if (source.kind === "hub" || source.machine === HOME) {
+      await queryClient.ensureQueryData(protocolInfoQuery).catch(() => null)
+    }
     return { summary: undefined, ...source, saved: null }
   },
   pendingComponent: function ThreadRoutePending() {
@@ -239,13 +334,21 @@ const threadRoute = createRoute({
   component: function ThreadRoute() {
     const { threadId } = threadRoute.useParams()
     const data = threadRoute.useLoaderData()
+    if (data.kind === "no-machine") return <NoMachine name={data.name} />
     if (data.kind === "waiting") {
-      return <WaitingThreadPage key={threadId} threadId={threadId} />
+      return (
+        <WaitingThreadPage
+          key={threadId}
+          threadId={threadId}
+          machine={data.machine}
+        />
+      )
     }
-    const { client, kind, summary, saved } = data
+    const { client, kind, machine, summary, saved } = data
     return (
       <ProtocolThreadPage
-        key={threadId}
+        key={`${machine} ${threadId}`}
+        machine={machine}
         client={client}
         kind={kind}
         found={summary}
@@ -357,10 +460,12 @@ const automationsRoute = createRoute({
     await loadSavedAutomations()
     // The copy of the device shows at once. A machine that is off can leave
     // each read below with no answer.
-    if (savedAutomations() !== null && doorAway()) return
+    const showsCopy = (key: string) =>
+      savedAutomations(key) !== null && awayAt(key)
     const machines = Promise.all(
       automationMachines
         .keys()
+        .filter((key) => !showsCopy(key))
         .flatMap((key) => [
           queryClient.prefetchQuery(automationsQuery(key)),
           queryClient.prefetchQuery(automationSettingsQuery(key)),
@@ -372,7 +477,7 @@ const automationsRoute = createRoute({
         machines,
         new Promise((resolve) => setTimeout(resolve, MACHINE_WAIT_MS)),
       ]),
-      loadNewAutomationDefaults(queryClient),
+      showsCopy(HOME) ? null : loadNewAutomationDefaults(queryClient),
     ])
   },
   pendingComponent: AutomationsSkeleton,

@@ -17,17 +17,24 @@ import {
   type RunnerOption,
 } from "./automation-options"
 import { hubRunnersQuery, RUNNERS_POLL_MS } from "./hub-runners"
+import { HOME, otherMachines, useOtherMachines } from "./other-machines"
 import { ownMachine } from "./own-machine"
 import {
   hubClient,
   hubThreadsQuery,
+  otherClient,
   protocolInfoQuery,
   protocolProvidersQuery,
   protocolRepositoriesQuery,
   protocolThreadsQuery,
 } from "./protocol-source"
-import { useThreadList, useThreadListValue } from "@/app/thread-list"
+import {
+  useThreadList,
+  useThreadListSnapshot,
+  useThreadListValue,
+} from "@/app/thread-list"
 
+import type { ThreadListSnapshot } from "@jrnxf/tiller/chat/client"
 import type {
   HubRunner,
   ProviderInfo,
@@ -151,7 +158,13 @@ export function useRunnerFacts(
   const summaries = React.useMemo(
     () =>
       gone
-        ? atHome(list.snapshot().all.map(({ summary }) => summary))
+        ? atHome(
+            list
+              .snapshot()
+              .all.flatMap(({ source, summary }) =>
+                source === HOME ? [summary] : [],
+              ),
+          )
         : (threads.data ?? NO_SUMMARIES),
     [gone, list, threads.data],
   )
@@ -189,6 +202,137 @@ export function useRunnerFacts(
     problem: failed && missing ? RUNNER_DOWN : null,
     readAgain: (queries) => {
       void queries.invalidateQueries(protocolRepositoriesQuery)
+    },
+  }
+}
+
+/** What another machine of this device says of a new thread. */
+export const machineFactsQuery = (key: string) =>
+  queryOptions({
+    queryKey: ["machine", key, "new-thread"],
+    queryFn: async ({ signal }) =>
+      (await otherClient(key)?.newThreadFacts(null, signal)) ?? null,
+    staleTime: 5000,
+    retry: false,
+  })
+
+/** The machine of a new thread, and what the page knows of it. */
+export type DoorFacts = {
+  /** The key of its source. */
+  machine: string
+  client: ProtocolClient
+  facts: RunnerFacts
+}
+
+/** The machine of the newest thread, if it answers. Else the home. */
+function openingMachine(
+  { all }: Pick<ThreadListSnapshot, "all">,
+  isAway: (key: string) => boolean,
+): string {
+  const [newest] = all.toSorted(
+    (a, b) => (b.summary.lastAt ?? 0) - (a.summary.lastAt ?? 0),
+  )
+  return newest !== undefined &&
+    otherMachines.at(newest.source) !== null &&
+    !isAway(newest.source)
+    ? newest.source
+    : HOME
+}
+
+/**
+ * The facts of the machines of a page from a door: the home, and each other
+ * machine that the owner added. `opensOn`: the runner that the page opens on.
+ */
+export function useDoorFacts({
+  client,
+  down,
+  isAway,
+  opensOn,
+}: {
+  /** The client of the home. */
+  client: ProtocolClient
+  down: boolean
+  isAway: (key: string) => boolean
+  opensOn: string | undefined
+}): DoorFacts {
+  const home = useRunnerFacts(client, down, isAway(HOME))
+  const { all, sources } = useThreadListSnapshot()
+  const added = useOtherMachines()
+  const others = React.useMemo(
+    () => added.filter(({ signedOut, replaced }) => !signedOut && !replaced),
+    [added],
+  )
+  // A newer thread, or a machine that wakes, moves no draft to another one.
+  const [picked, setPicked] = React.useState(
+    () =>
+      others.find(({ runner }) => runner === opensOn)?.key ??
+      (opensOn === undefined ? openingMachine({ all }, isAway) : HOME),
+  )
+  // The owner can remove the machine while the page shows.
+  const other = others.find(({ key }) => key === picked)
+  const otherClientNow = other === undefined ? null : otherClient(other.key)
+  const away = other !== undefined && isAway(other.key)
+  const said = useQuery({
+    ...machineFactsQuery(picked),
+    enabled: otherClientNow !== null && !away,
+    // The owner trusts a folder at the machine while this page shows.
+    refetchInterval: (query) =>
+      whileChecking(query.state.data?.providers) || RUNNERS_POLL_MS,
+  })
+  const threadsOf = React.useMemo(() => {
+    const byRunner = new Map<string, ThreadSummary[]>()
+    const runners = new Map(others.map(({ key, runner }) => [key, runner]))
+    for (const { source, summary } of all) {
+      const runner = runners.get(source)
+      if (runner === undefined) continue
+      byRunner.set(runner, [...(byRunner.get(runner) ?? []), summary])
+    }
+    return new Map(
+      [...byRunner].map(([runner, threads]) => [runner, atHome(threads)]),
+    )
+  }, [all, others])
+  const summariesOf = (runner: string | null) =>
+    threadsOf.get(runner ?? "") ?? home.summariesOf(runner)
+  const runners: RunnerOption[] = [
+    ...home.runners,
+    ...others.map(({ key, runner, name }): RunnerOption => ({
+      id: runner,
+      name,
+      own: false,
+      state: isAway(key) ? "offline" : "online",
+      takes: true,
+    })),
+  ]
+  const pickRunner = (id: string) =>
+    setPicked(others.find(({ runner }) => runner === id)?.key ?? HOME)
+  if (other === undefined || otherClientNow === null) {
+    return {
+      machine: HOME,
+      client,
+      facts: { ...home, runners, pickRunner, summariesOf },
+    }
+  }
+  const listed = sources.find(({ config }) => config.key === other.key)
+  const summaries = summariesOf(other.runner)
+  const asking = !away && said.isPending
+  return {
+    machine: other.key,
+    client: otherClientNow,
+    facts: {
+      runner: { id: other.runner, name: other.name, away },
+      runners,
+      pickRunner,
+      summariesOf,
+      providers:
+        said.data?.providers ??
+        (asking ? undefined : providerOptions(summaries, null)),
+      providersFailed: false,
+      rows: said.data?.repositories ?? (asking ? undefined : null),
+      missing: !away && (asking || listed?.loaded !== true),
+      problem: said.isError && !away ? RUNNER_DOWN : null,
+      readAgain: (queries) => {
+        void queries.invalidateQueries(machineFactsQuery(other.key))
+      },
     },
   }
 }

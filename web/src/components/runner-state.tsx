@@ -1,6 +1,6 @@
 // The state of the runner of this Mac (desktop shell spec 5.5): the line or
 // the banner over the thread list, and the notice of a thread that cannot
-// load while the runner is down. Both read `runnerViewIn` of the shared
+// load while the runner is down. Both read `runnerViewOf` of the shared
 // core, so they never disagree. A page from the door of a runner shows them
 // too. A browser on a hub shows none of them (spec 5.4): it has no runner of
 // its own.
@@ -8,14 +8,17 @@ import {
   mutesRunnerRows,
   nextRunnerChange,
   RUNNER_OK,
-  runnerViewIn,
+  runnerViewOf,
   type ListThread,
   type RunnerView,
 } from "@jrnxf/tiller/chat/client"
+import { Link } from "@tanstack/react-router"
 import * as React from "react"
 
 import { useReadPlanLimitsWhenRunnerReturns } from "@/api/limits"
+import { HOME, useOtherMachines } from "@/api/other-machines"
 import { useOwnMachine } from "@/api/own-machine"
+import { useMachineKey } from "@/app/machine"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { Button } from "@/components/ui/button"
 import { atDoor, shell } from "@/lib/shell"
@@ -32,10 +35,19 @@ export function isAway(view: RunnerView): boolean {
 }
 
 /**
- * The view of the runner, or `ok` in a browser on a hub. It draws again when
- * "Reconnecting…" is due, with no new event.
+ * The view of the runner of a machine, or `ok` in a browser on a hub: the
+ * machine of this part of the page, or the one that the caller names.
  */
-export function useRunnerView(): RunnerView {
+export function useRunnerView(machine?: string): RunnerView {
+  const here = useMachineKey()
+  return useRunnerViews().get(machine ?? here) ?? RUNNER_OK
+}
+
+/**
+ * The view of each runner that the page follows, by the key of its source. It
+ * draws again when "Reconnecting…" is due, with no new event.
+ */
+export function useRunnerViews(): ReadonlyMap<string, RunnerView> {
   const snapshot = useThreadListSnapshot()
   // The time of the last timer, or of the snapshot when it is newer.
   const [tick, setNow] = React.useState(() => Date.now())
@@ -49,11 +61,17 @@ export function useRunnerView(): RunnerView {
     )
     return () => clearTimeout(timer)
   }, [due])
-  if (!readsRunner) return RUNNER_OK
-  const view = runnerViewIn(snapshot, now)
-  // A device at the door cannot see a runner start. A runner that never
-  // answered it is away, as one that answered before.
-  return atDoor && view.state === "starting" ? AWAY : view
+  if (!readsRunner) return new Map()
+  return new Map(
+    snapshot.sources.flatMap((source) => {
+      if (source.config.kind !== "runner") return []
+      const view = runnerViewOf(source, now)
+      // A device at the door cannot see a runner start. A runner that never
+      // answered it is away, as one that answered before.
+      const shown = atDoor && view.state === "starting" ? AWAY : view
+      return [[source.config.key, shown] as const]
+    }),
+  )
 }
 
 /** The words of a view: a line (no button) or a banner (one button). */
@@ -104,10 +122,52 @@ function startRunner() {
   void shell?.startRunner()
 }
 
-/** The line or the banner of the runner, over the thread list. */
+/**
+ * The line or the banner of each runner, over the thread list. A machine has
+ * its own line, so one that is off says nothing about the others.
+ */
 export function RunnerBanner() {
-  const view = useRunnerView()
-  const machine = useOwnMachine()
+  const others = useOtherMachines()
+  return (
+    <>
+      <MachineBanner machine={HOME} />
+      {others.map(({ key, name, signedOut, replaced }) =>
+        signedOut || replaced ? (
+          <LostMachine key={key} name={name} replaced={replaced} />
+        ) : (
+          <MachineBanner key={key} machine={key} />
+        ),
+      )}
+    </>
+  )
+}
+
+/** A machine that gives this device nothing, until the owner acts. */
+function LostMachine({ name, replaced }: { name: string; replaced: boolean }) {
+  return (
+    <p
+      data-slot="machine-lost"
+      data-state={replaced ? "replaced" : "signed-out"}
+      role="status"
+      className="mt-2 shrink-0 px-4 text-xs text-muted-foreground"
+    >
+      {replaced
+        ? `Another machine answers at the address of ${name}.`
+        : `${name} removed this device.`}{" "}
+      <Link
+        to="."
+        search={(search) => ({ ...search, settings: "machines" })}
+        className="font-medium whitespace-nowrap text-foreground underline-offset-2 hover:underline"
+      >
+        Open Machines
+      </Link>
+    </p>
+  )
+}
+
+function MachineBanner({ machine: key }: { machine: string }) {
+  const view = useRunnerView(key)
+  const machine = useOwnMachine(key)
   const words = wordsOf(view, machine.label)
   if (words === null) return null
   if (words.kind === "line") {
@@ -157,8 +217,14 @@ export function blocksThread(view: RunnerView): boolean {
 }
 
 /** The state of the runner, in place of a thread that cannot load. */
-export function RunnerDownNotice({ view }: { view: RunnerView }) {
-  const machine = useOwnMachine()
+export function RunnerDownNotice({
+  view,
+  machine: key,
+}: {
+  view: RunnerView
+  machine: string
+}) {
+  const machine = useOwnMachine(key)
   const words = wordsOf(view, machine.label)
   if (words === null) return null
   return (
@@ -194,12 +260,18 @@ export function useRunnerSlots(): {
   muted: (thread: ListThread) => boolean
   quiet: boolean
 } {
-  const view = useRunnerView()
-  useReadPlanLimitsWhenRunnerReturns(view.state)
-  const mutes = mutesRunnerRows(view)
+  const views = useRunnerViews()
+  useReadPlanLimitsWhenRunnerReturns((views.get(HOME) ?? RUNNER_OK).state)
+  const mutes = [...views]
+    .flatMap(([key, view]) => (mutesRunnerRows(view) ? [key] : []))
+    .join(" ")
   const muted = React.useCallback(
-    (thread: ListThread) => mutes && thread.sourceKind === "runner",
+    (thread: ListThread) => mutes.split(" ").includes(thread.source),
     [mutes],
   )
-  return { banner: <RunnerBanner />, muted, quiet: view.state !== "ok" }
+  return {
+    banner: <RunnerBanner />,
+    muted,
+    quiet: [...views.values()].some(({ state }) => state !== "ok"),
+  }
 }

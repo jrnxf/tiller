@@ -20,8 +20,14 @@ import {
   planLimitsReadOf,
   type PlanLimitsRead,
 } from "./limits-view"
-import { protocolClient, protocolProvidersQuery } from "./protocol-source"
+import { HOME } from "./other-machines"
+import {
+  otherClient,
+  protocolClient,
+  protocolProvidersQuery,
+} from "./protocol-source"
 import { readsMacRunner } from "./runner-settings"
+import { useMachineKey } from "@/app/machine"
 
 import type { RunnerView } from "@jrnxf/tiller/chat/client"
 import type {
@@ -51,6 +57,17 @@ export const planLimitsQuery = queryOptions({
   // retry, and the shell reads again when the runner comes back.
   retry: false,
 })
+
+/** The limits of a machine, by the key of its source. */
+const planLimitsAt = (key: string) =>
+  key === HOME
+    ? planLimitsQuery
+    : queryOptions({
+        ...planLimitsQuery,
+        queryKey: ["protocol", "limits", key],
+        queryFn: async (): Promise<readonly PlanLimits[]> =>
+          (await otherClient(key)?.limits()) ?? NO_LIMITS,
+      })
 
 /**
  * Starts the read of the limits and of the provider list, for the loader of
@@ -108,12 +125,16 @@ export function useReadPlanLimitsWhenRunnerReturns(
 }
 
 /**
- * The plan limits of this Mac, and whether the first read failed. A later
+ * The plan limits of the machine of this part of the page (this Mac in the
+ * shell), and whether the first read failed. A later
  * failed read keeps the limits of the last read that answered, as the query
  * does. With no runner, or a runner with no such path, the list is empty.
  */
 export function usePlanLimitsRead(): PlanLimitsRead {
-  const query = useQuery({ ...planLimitsQuery, enabled: readsRunner })
+  const query = useQuery({
+    ...planLimitsAt(useMachineKey()),
+    enabled: readsRunner,
+  })
   if (!readsRunner) return { limits: NO_LIMITS, failed: false }
   return planLimitsReadOf(query)
 }

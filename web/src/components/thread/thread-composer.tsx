@@ -47,6 +47,7 @@ import {
   type Delivery,
   type WaitingMessage,
   type Outgoing,
+  type Outbox,
   type OutboxRow,
   type PickView,
   type ThreadLog,
@@ -93,10 +94,11 @@ import { useThreadView } from "./thread-view"
 import { ownerOfState } from "@/api/hub-owner"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
-import { outbox, useOutbox } from "@/api/outbox"
+import { outboxAt, useOutbox } from "@/api/outbox"
 import { useOwnMachine } from "@/api/own-machine"
 import { ProtocolError, type ProtocolClient } from "@/api/protocol-client"
 import { appDrafts } from "@/api/thread-drafts"
+import { useMachineKey } from "@/app/machine"
 import {
   ComposerShell,
   type ComposerShellProps,
@@ -176,6 +178,7 @@ function reasonOf(error: unknown): string {
 
 /** Sends a refused message of the outbox again. */
 async function sendAgain(
+  outbox: Outbox | null,
   row: OutboxRow,
 ): Promise<{ reason: string; code: string | null } | null | "held"> {
   try {
@@ -199,6 +202,7 @@ export function ThreadComposer({
   /** The options of the summary that wait for a new process. */
   pending?: readonly string[]
 }) {
+  const machineKey = useMachineKey()
   const { log, turns, toEnd, provider, viewState, showEarly } = useThreadView()
   const state = log.state
   const controls = composerControls(viewState)
@@ -438,7 +442,8 @@ export function ThreadComposer({
   }, [threadId, forget])
   // The messages that wait on this device for the machine (no server spec
   // 5.5): of this page, of the page before a reload, and of another tab.
-  const kept = useOutbox()
+  const outbox = outboxAt(machineKey)
+  const kept = useOutbox(machineKey)
   const away = isAway(useRunnerView())
   const machine = useOwnMachine().inline
   const withKept =
@@ -632,7 +637,7 @@ export function ThreadComposer({
     ])
     const reason = await (again === undefined
       ? run(message.command)
-      : sendAgain(again))
+      : sendAgain(outbox, again))
     // The machine is away and this device cannot keep the message, so it did
     // not go. The words go back to the field.
     if (

@@ -22,6 +22,7 @@ import {
   newThreadProviderPick,
   repositoryItems,
   repositoryMode,
+  RUNNER_OK,
   createOrRetry,
   heldMessageOf,
   needsTrust,
@@ -62,12 +63,15 @@ import * as React from "react"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import {
+  useDoorFacts,
   useHubFacts,
   useRunnerFacts,
   type RunnerFacts,
 } from "@/api/new-thread-facts"
 import { HOST_SPEAKS, type ChooseFolder } from "@/api/new-thread-ports"
-import { outbox } from "@/api/outbox"
+import { HOME } from "@/api/other-machines"
+import { keepsCommands } from "@/api/outbox"
+import { MachineProvider, useMachineKey } from "@/app/machine"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { Leaf } from "@/components/brand"
 import {
@@ -81,7 +85,7 @@ import {
 import { depart } from "@/components/new-thread/send-motion"
 import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
-import { isAway, useRunnerView } from "@/components/runner-state"
+import { isAway, useRunnerViews } from "@/components/runner-state"
 import { PHONE_BOX, PHONE_COMPOSER } from "@/components/thread/composer-frame"
 import {
   DraftFileRow,
@@ -683,13 +687,30 @@ export function ProtocolNewThreadPage({
   kind,
   ...page
 }: PageProps & { kind: "runner" | "hub" }) {
-  return kind === "hub" ? <OnHub {...page} /> : <OnRunner {...page} />
+  if (kind === "hub") return <OnHub {...page} />
+  return atDoor ? <OnDoor {...page} /> : <OnRunner {...page} />
 }
 
 function OnRunner({ down, ...page }: PageProps) {
-  const away = isAway(useRunnerView())
-  const facts = useRunnerFacts(page.client, down, away)
-  return <NewThreadPage {...page} remote={atDoor} facts={facts} />
+  const facts = useRunnerFacts(page.client, down, false)
+  return <NewThreadPage {...page} facts={facts} />
+}
+
+/** At a door, the thread can start on each machine of this device. */
+function OnDoor({ down, client: home, ...page }: PageProps) {
+  const startsIn = useRouterState({ select: (s) => s.location.state.startsIn })
+  const views = useRunnerViews()
+  const { machine, client, facts } = useDoorFacts({
+    client: home,
+    down,
+    isAway: (key) => isAway(views.get(key) ?? RUNNER_OK),
+    opensOn: startsIn?.runner,
+  })
+  return (
+    <MachineProvider value={machine}>
+      <NewThreadPage {...page} client={client} remote facts={facts} />
+    </MachineProvider>
+  )
 }
 
 function OnHub({ down, ...page }: PageProps) {
@@ -714,6 +735,7 @@ function NewThreadPage({
   remote?: boolean
 }) {
   const { missing, providersFailed, rows } = facts
+  const machine = useMachineKey()
   const queries = useQueryClient()
   const providers = facts.providers ?? NO_PROVIDERS
   // The loader does not wait for the providers, so the page can show first.
@@ -1025,6 +1047,8 @@ function NewThreadPage({
     setSending(true)
     setError(null)
     setUnapproved(null)
+    // No list names the new thread yet, so the link names its machine.
+    const at = machine === HOME ? {} : { machine: runner }
     let waits = false
     try {
       const receipt = await client.command(command)
@@ -1057,7 +1081,7 @@ function NewThreadPage({
       setSending(false)
       return
     }
-    if (waits && outbox !== null) {
+    if (waits && keepsCommands) {
       // The machine did not make the thread, so no stream is there. The
       // message waits on this device, and the page of the thread shows it.
       setSending(false)
@@ -1066,6 +1090,7 @@ function NewThreadPage({
       void navigate({
         to: "/threads/$threadId",
         params: { threadId: command.thread },
+        search: at,
       })
       return
     }
@@ -1106,6 +1131,7 @@ function NewThreadPage({
     void navigate({
       to: "/threads/$threadId",
       params: { threadId: command.thread },
+      search: at,
     })
   }
 
@@ -1212,6 +1238,8 @@ function NewThreadPage({
         ? undefined
         : there.find((one) => one.repository === item.repository)
     facts.pickRunner(id)
+    // The file of the words is at the other machine.
+    setWords(null)
     setWentBack(false)
     setPicked(item?.none === true ? item : (same ?? there[0] ?? null))
     setProviderId(null)

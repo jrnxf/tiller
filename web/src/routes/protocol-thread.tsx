@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useRouterState } from "@tanstack/react-router"
 import * as React from "react"
 
+import { HOME } from "@/api/other-machines"
 import {
   hubArchivedThreadsQuery,
   hubThreadsQuery,
@@ -12,7 +13,8 @@ import {
   protocolInfoQuery,
   protocolThreadsQuery,
 } from "@/api/protocol-source"
-import { savedThreads } from "@/api/saved-threads"
+import { savedThreadsAt } from "@/api/saved-threads"
+import { MachineProvider } from "@/app/machine"
 import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
 import { SendArrival } from "@/components/new-thread/send-motion"
 import {
@@ -43,6 +45,7 @@ import type { ProtocolClient } from "@/api/protocol-client"
 export function ProtocolThreadPage({
   client,
   kind,
+  machine,
   found,
   saved = null,
   threadId,
@@ -55,6 +58,8 @@ export function ProtocolThreadPage({
    * issue 15).
    */
   kind: "runner" | "hub"
+  /** The key of the source of the thread, as in the thread list. */
+  machine: string
   /** The summary that the route found, for a thread that no list names. */
   found?: ThreadRow | undefined
   /** The copy of the thread on this device, as the loader read it. */
@@ -66,10 +71,8 @@ export function ProtocolThreadPage({
   // is down, and a pull request that changes shows at once. The summaries
   // give the panel the pull requests (a gap field) and the child threads.
   const snapshot = useThreadListSnapshot()
-  const runner = snapshot.sources.find(
-    (state) => state.config.kind === "runner",
-  )
-  const own = snapshot.sources.find((state) => state.config.kind === kind)
+  const own = snapshot.sources.find((state) => state.config.key === machine)
+  const atHome = machine === HOME
   // The route loader read the info and the list of the source. Until the
   // thread list loads its own, the page reads those, so the panel draws its
   // pull requests, child threads and place in the first frame, and nothing
@@ -86,8 +89,7 @@ export function ProtocolThreadPage({
   // place ("This Mac"). A thread of the hub is never one of this Mac (the
   // route opens those from the runner), so the info of the hub gives its
   // capabilities, and the owner of its copy names its Mac.
-  const info =
-    kind === "hub" ? (own?.info ?? null) : (runner?.info ?? infoAtLoad ?? null)
+  const info = own?.info ?? (atHome ? infoAtLoad : null) ?? null
   // The default list leaves archived threads out (protocol 5.21). An
   // archived thread that the list does not hold follows the archived list
   // while it is open, so its panel has its own summary.
@@ -100,28 +102,34 @@ export function ProtocolThreadPage({
   })
   const inList = snapshot.all.some((thread) => thread.summary.id === threadId)
   const followsArchived =
-    !inList && Boolean(archivedAtLoad?.some((one) => one.id === threadId))
+    !inList &&
+    (found?.archived === true ||
+      Boolean(archivedAtLoad?.some((one) => one.id === threadId)))
   React.useEffect(
     () => (followsArchived ? list.followArchived() : undefined),
     [list, followsArchived],
   )
   const listLoaded = own?.loaded === true
   const summaries = React.useMemo(() => {
-    const atLoad: readonly ThreadRow[] = listLoaded
-      ? []
-      : [...(archivedAtLoad ?? []), ...(threadsAtLoad ?? [])]
+    // The reads of the loader are about the home or the hub.
+    const atLoad: readonly ThreadRow[] =
+      listLoaded || (kind === "runner" && !atHome)
+        ? []
+        : [...(archivedAtLoad ?? []), ...(threadsAtLoad ?? [])]
     const byId = new Map(
       [
         ...(found === undefined ? [] : [found]),
         ...atLoad,
         ...[...snapshot.archived, ...snapshot.all]
-          .filter((thread) => thread.sourceKind === kind)
+          .filter((thread) => thread.source === machine)
           .map((thread) => thread.summary),
       ].map((summary) => [summary.id, summary]),
     )
     return [...byId.values()]
   }, [
     kind,
+    machine,
+    atHome,
     found,
     listLoaded,
     archivedAtLoad,
@@ -129,7 +137,7 @@ export function ProtocolThreadPage({
     snapshot.all,
     snapshot.archived,
   ])
-  const runnerView = useRunnerView()
+  const runnerView = useRunnerView(machine)
   // At the door, the machine can be off for hours. A thread with no copy on
   // this device then says so, not a skeleton that never ends.
   const blocks =
@@ -139,7 +147,7 @@ export function ProtocolThreadPage({
   const down = !blocks ? undefined : kind === "hub" ? (
     <HubDownNotice />
   ) : (
-    <RunnerDownNotice view={runnerView} />
+    <RunnerDownNotice view={runnerView} machine={machine} />
   )
   const source = React.useMemo(
     () => client.thread(threadId),
@@ -195,28 +203,30 @@ export function ProtocolThreadPage({
   // A hit of the log search opens the thread at its entry.
   const openAt = useRouterState({ select: (s) => s.location.state.openAt })
   return (
-    <ThreadActionsProvider
-      client={client}
-      threadId={threadId}
-      folder={summary?.place.folder}
-      title={summary?.title}
-    >
-      {/* The send of the new thread page plays its last part here. */}
-      <div className="relative h-full min-h-0">
-        <ThreadView
-          source={source}
-          history={history}
-          summary={summary}
-          info={info}
-          threadId={threadId}
-          slots={withDown}
-          openAt={openAt}
-          saved={saved}
-          keepIn={kind === "runner" ? savedThreads : null}
-        />
-        <SendArrival threadId={threadId} />
-      </div>
-    </ThreadActionsProvider>
+    <MachineProvider value={kind === "hub" ? HOME : machine}>
+      <ThreadActionsProvider
+        client={client}
+        threadId={threadId}
+        folder={summary?.place.folder}
+        title={summary?.title}
+      >
+        {/* The send of the new thread page plays its last part here. */}
+        <div className="relative h-full min-h-0">
+          <ThreadView
+            source={source}
+            history={history}
+            summary={summary}
+            info={info}
+            threadId={threadId}
+            slots={withDown}
+            openAt={openAt}
+            saved={saved}
+            keepIn={kind === "runner" ? savedThreadsAt(machine) : null}
+          />
+          <SendArrival threadId={threadId} />
+        </div>
+      </ThreadActionsProvider>
+    </MachineProvider>
   )
 }
 
