@@ -31,6 +31,7 @@ import { ThreadComposer } from "@/components/thread/thread-composer"
 import { ThreadPanel } from "@/components/thread/thread-panel"
 import { ThreadPlanLine } from "@/components/thread/thread-plan-line"
 import { ThreadView, ThreadViewSkeleton } from "@/components/thread/thread-view"
+import { atDoor } from "@/lib/shell"
 
 import type { ThreadRow } from "@jrnxf/tiller/chat/client"
 
@@ -171,8 +172,9 @@ export function ProtocolThreadPage({
           summaries={summaries}
         />
       ),
-      // Only the runner of this Mac serves terminals: a hub answers 404.
-      ...(kind === "runner"
+      // Only the runner of this Mac serves terminals: a hub and the door of a
+      // runner answer 404.
+      ...(kind === "runner" && !atDoor
         ? { terminal: <TerminalDrawer client={client} threadId={threadId} /> }
         : {}),
     }),

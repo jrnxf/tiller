@@ -6,12 +6,14 @@
 // skeleton has, and then nothing on the screen moves.
 import { useMacProviders, usePlanUsageRead } from "@/api/limits"
 import { codexSignInLine, limitMeters, skeletonMeters } from "@/api/limits-view"
+import { useOwnMachine, type OwnMachine } from "@/api/own-machine"
 import { readsMacRunner } from "@/api/runner-settings"
 import { Meter } from "@/components/chat/meter"
 import { PageHeader, SectionLabel } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
 import { WorkspaceColumn } from "@/components/workspace/parts"
 import { useMinute } from "@/hooks/use-minute"
+import { atDoor } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 /** The parts of a meter card. The skeleton uses them too. */
@@ -34,18 +36,19 @@ const inset = "px-3.75"
 
 const line = cn(inset, "mt-1 text-ui leading-5 text-muted-foreground")
 
-/** The words that differ between the runner of this Mac and the hub. */
-const words = readsMacRunner
-  ? {
-      label: "This Mac",
-      failed: "The runner did not give its limits. The app asks again soon.",
-      none: "No plan limits yet. Claude gives its limits after its first turn on this Mac.",
-    }
-  : {
-      label: "Plan limits",
-      failed: "The hub did not give the limits. The app asks again soon.",
-      none: "No current plan limits. A paired Mac sends them after its next turn.",
-    }
+/** The words that differ between the runner of the page and the hub. */
+const wordsOf = (machine: OwnMachine) =>
+  readsMacRunner || atDoor
+    ? {
+        label: machine.label,
+        failed: "The runner did not give its limits. The app asks again soon.",
+        none: `No plan limits yet. Claude gives its limits after its first turn on ${machine.inline}.`,
+      }
+    : {
+        label: "Plan limits",
+        failed: "The hub did not give the limits. The app asks again soon.",
+        none: "No current plan limits. A paired Mac sends them after its next turn.",
+      }
 
 /**
  * The meters while the first read runs: two cards for each ready provider
@@ -83,6 +86,7 @@ function MetersSkeleton() {
 function PlanLimitsSection() {
   const { limits, failed } = usePlanUsageRead()
   const providers = useMacProviders()
+  const words = wordsOf(useOwnMachine())
   const now = useMinute()
   const meters = limits === undefined ? null : limitMeters(limits, now)
   const signIn =

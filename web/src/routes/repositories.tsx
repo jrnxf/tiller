@@ -20,6 +20,7 @@ import {
   useAppSettings,
   type ChooseFolder,
 } from "@/api/new-thread-ports"
+import { useOwnMachine } from "@/api/own-machine"
 import {
   protocolClient,
   protocolRepositoriesQuery,
@@ -115,6 +116,7 @@ function Row({
   mode: string
 }) {
   const open = React.useContext(OpenGroupContext)
+  const machine = useOwnMachine()
   return (
     <li
       data-slot="repository-row"
@@ -127,7 +129,7 @@ function Row({
       <RepoMark label={row.label} repository={row.repository ?? undefined} />
       <RowName row={row} />
       <span className="truncate text-xs text-muted-foreground">
-        {RUNS_ON_LABELS[runsOn]}
+        {runsOn === "mac" ? machine.label : RUNS_ON_LABELS[runsOn]}
       </span>
       <span data-slot="repository-mode" className={wideCell}>
         {mode}

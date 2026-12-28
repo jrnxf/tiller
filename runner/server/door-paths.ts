@@ -29,7 +29,8 @@ const KIB = 1024
 
 export const DOOR_PATHS: readonly DoorPath[] = [
   { method: "GET", path: "/v1/info" },
-  { method: "GET", path: "/v1/providers" },
+  // The providers too. `/v1/providers` names the arguments of an ACP agent,
+  // and those can hold a key.
   { method: "GET", path: "/v1/new-thread" },
   { method: "GET", path: "/v1/limits" },
   { method: "GET", path: "/v1/search" },

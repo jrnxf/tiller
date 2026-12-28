@@ -1,26 +1,49 @@
 // The thread sources of the page that speak the thread protocol. The desktop
 // shell reads its runner through the bridge. A dev or test build serves the
 // fake source in the page as the runner (`./thread-sources.ts` picks, for
-// the list too). A production build in the browser has no runner. The hub
+// the list too). A page from the door of a runner reads that runner at its
+// own origin. Another production build in the browser has no runner. The hub
 // source reads the copy of the hub (hub copy spec 5.12): the browser at its
 // own origin with the cookie, the shell through `app://app/hub` once it is
 // paired.
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
 
 import { APP_ORIGIN, HUB_BRIDGE_PATH } from "../../../desktop/contract"
-import { shell } from "../lib/shell"
+import { atDoor, shell } from "../lib/shell"
 import { makeProtocolClient, type ProtocolClient } from "./protocol-client"
-import { appThreadList, fakeSource, sendTo, toBridge } from "./thread-sources"
+import {
+  appThreadList,
+  fakeSource,
+  sendTo,
+  toBridge,
+  toDoor,
+} from "./thread-sources"
 
 import type { SourceKind } from "@jrnxf/tiller/chat/client"
 import type { ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 
 import type { RunnerFolder } from "./workspace-view"
 
+/**
+ * The client of a page from the door. The door gives the folders and the
+ * providers in one answer with no secret in it (no argument of an agent, no
+ * step of a setup script), and has no path of the Mac app for them.
+ */
+function doorClient(): ProtocolClient {
+  const client = makeProtocolClient(toDoor)
+  return {
+    ...client,
+    providers: async () => (await client.newThreadFacts(null))?.providers ?? [],
+    repositories: async () =>
+      (await client.newThreadFacts(null))?.repositories ?? null,
+  }
+}
+
 let loading: Promise<ProtocolClient | null> | null = null
 
 async function load(): Promise<ProtocolClient | null> {
   if (shell) return makeProtocolClient(toBridge)
+  if (atDoor) return doorClient()
   // Vite makes this false in a production build, so the import and the fake
   // source leave the bundle (the package check proves it).
   if (import.meta.env.DEV) {
@@ -31,12 +54,12 @@ async function load(): Promise<ProtocolClient | null> {
 }
 
 /**
- * True when the page has a protocol source: the shell, or a dev build. It
- * answers at once, so a pending page can take the shape of the page that
+ * True when the page has a protocol source: the shell, the door of a runner,
+ * or a dev build. It answers at once, so a pending page can take the shape of the page that
  * will open.
  */
 export function hasProtocolSource(): boolean {
-  return Boolean(shell) || import.meta.env.DEV
+  return Boolean(shell) || atDoor || import.meta.env.DEV
 }
 
 /** The protocol source of the page, or null. It loads once. */
@@ -163,18 +186,20 @@ async function runnerHolds(
       ? "held"
       : "missing"
   } catch {
-    // In the shell, a runner that is down shows its state in the thread
+    // In the shell and at the door, a runner that is down shows its state in the thread
     // view, which reads the thread again when it answers, not "No such
     // thread" (desktop shell spec 5.5).
-    return shell ? "down" : "missing"
+    return shell || atDoor ? "down" : "missing"
   }
 }
 
 /**
- * The base URL of the hub source, or null in a shell with no pairing. The
+ * The base URL of the hub source, or null in a shell with no pairing and in
+ * a page from the door of a runner. The
  * same base as the hub source of the thread list (`./thread-sources.ts`).
  */
 export async function hubBase(): Promise<string | null> {
+  if (atDoor) return null
   if (shell === undefined) return window.location.origin
   const hub = await shell.getHub().catch(() => undefined)
   return hub?.state === "paired" ? `${APP_ORIGIN}${HUB_BRIDGE_PATH}` : null
