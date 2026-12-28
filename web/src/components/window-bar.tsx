@@ -34,8 +34,8 @@ export const barButton = cn(
 )
 
 /** The lockup of the window bar: 14px tall, the leaf in line with the rows. */
-export function BarLockup() {
-  return <Lockup className="-ml-0.5 h-3.5" />
+export function BarLockup({ className }: { className?: string }) {
+  return <Lockup className={cn("-ml-0.5 h-3.5", className)} />
 }
 
 // The key under which the router keeps the index of an entry in its state.
@@ -135,7 +135,7 @@ export function WindowCorner({
       data-slot="window-corner"
       className="pointer-events-none fixed top-0 left-0 z-30 hidden h-13 items-center pl-4 md:flex"
     >
-      <BarLockup />
+      <BarLockup className={hidden ? undefined : "text-sidebar-title-open"} />
       <button
         type="button"
         data-slot={hidden ? "sidebar-show" : "sidebar-hide"}
@@ -143,7 +143,11 @@ export function WindowCorner({
         aria-label={label}
         aria-keyshortcuts={keyAria(chord)}
         title={`${label} (${keyLabel(chord)})`}
-        className={cn(barButton, "pointer-events-auto ml-1.5")}
+        className={cn(
+          barButton,
+          "pointer-events-auto ml-1.5",
+          !hidden && "text-sidebar-icon",
+        )}
       >
         {hidden ? (
           <PanelLeftOpenIcon aria-hidden />
@@ -182,7 +186,7 @@ export function SidebarTop({ children }: { children?: React.ReactNode }) {
     >
       <CornerSpace />
       {children}
-      <HistoryButtons className="ml-auto pl-2" />
+      <HistoryButtons className="ml-auto pl-2 *:text-sidebar-icon *:hover:text-foreground" />
     </div>
   )
 }
@@ -241,14 +245,21 @@ export function SearchRow({
         aria-keyshortcuts={keyAria(palette)}
         onClick={onSearch}
         className={cn(
-          "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-foreground/5 pr-1.5 pl-2.25 text-left text-ui text-muted-foreground outline-none hover:bg-fg7 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+          "group/search flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md pr-1.5 pl-2 text-left text-ui text-muted-foreground outline-none hover:bg-fg7 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
           "transition duration-120 ease-out-strong active:scale-99 motion-reduce:transition-colors motion-reduce:active:scale-100",
         )}
       >
-        <SearchIcon aria-hidden className="size-3.5 shrink-0" />
+        <SearchIcon
+          aria-hidden
+          className="size-3.5 shrink-0 text-sidebar-icon"
+        />
         Search
-        {/* A touch screen has no keyboard to press the chord on. */}
-        <Kbd size="sm" className="ml-auto pointer-coarse:hidden">
+        {/* The key shows on hover and on focus. A touch screen has no keyboard
+            to press the chord on. */}
+        <Kbd
+          size="sm"
+          className="ml-auto opacity-0 group-hover/search:opacity-100 group-focus-visible/search:opacity-100 pointer-coarse:hidden"
+        >
           {keyLabel(palette)}
         </Kbd>
       </button>
@@ -261,7 +272,7 @@ export function SearchRow({
         aria-keyshortcuts={keyAria(newThread)}
         title={`${newThreadPage.label} (${keyLabel(newThread)})`}
         className={cn(
-          "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4",
+          "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-sidebar-icon outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4",
           press,
         )}
       >

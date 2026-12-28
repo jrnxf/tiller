@@ -88,6 +88,19 @@ export function isQuiet(summary: ThreadRow): boolean {
 }
 
 /**
+ * The row of a thread has news for the owner: it waits for an answer, or its
+ * last turn ended past the seen mark. A running thread has none yet. A turn
+ * that the owner stopped and a quiet run are no news.
+ */
+export function hasNews(summary: ThreadRow, seenSeq: number): boolean {
+  const { state, lastResult } = summary
+  if (state === "waiting") return true
+  if (state !== "idle" && state !== "failed") return false
+  if (isQuiet(summary) || lastResult?.cancelled === true) return false
+  return (summary.workSeq ?? summary.seq) > seenSeq
+}
+
+/**
  * When the work of a thread at rest ended. A quiet run moves no thread, so
  * its own end goes before `lastAt`.
  */

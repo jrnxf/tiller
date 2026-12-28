@@ -29,7 +29,7 @@ import { restrictToVerticalAxis } from "@dnd-kit/modifiers"
 import { getEventCoordinates } from "@dnd-kit/utilities"
 import {
   foldedAncestor,
-  isQuiet,
+  hasNews,
   modelLabel,
   capOrder,
   moveGroup,
@@ -420,6 +420,7 @@ const ThinRow = React.memo(function ThinRow({
   // The filter of a thin list: the row shows part 3 under its two lines.
   const owner = !banded && filtered ? (rowBand?.owner ?? null) : null
   const actions = rowActions?.(thread)
+  const news = hasNews(summary, seenSeq)
   return (
     <div
       data-slot="thread-row"
@@ -456,7 +457,7 @@ const ThinRow = React.memo(function ThinRow({
         aria-current={selected ? "page" : undefined}
         title={muted ? "The last state the runner gave" : undefined}
         className={cn(
-          "col-start-1 row-start-1 flex min-w-0 flex-col gap-1 rounded-md px-2 py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-muted:opacity-55",
+          "col-start-1 row-start-1 flex min-w-0 flex-col gap-1 rounded-md px-2 py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-muted:opacity-70",
           owner === null
             ? "group-hover/row:not-data-holds:not-data-selected:bg-sidebar-accent/60 data-holds:bg-sidebar-accent/40 data-selected:bg-sidebar-accent"
             : "pb-1",
@@ -475,8 +476,11 @@ const ThinRow = React.memo(function ThinRow({
             data-slot="row-title"
             className={cn(
               "truncate text-sm",
-              isQuiet(summary) ? "text-muted-foreground" : "text-foreground",
-              selected && "font-medium",
+              selected
+                ? "font-medium text-sidebar-title-open"
+                : news
+                  ? "font-medium text-sidebar-title-new"
+                  : "text-sidebar-title",
             )}
           >
             {titleOf(summary)}
@@ -487,7 +491,11 @@ const ThinRow = React.memo(function ThinRow({
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
             <TaskMark tasks={summary.tasks} />
             <RowStatus thread={thread} openCard={openCard} />
-            <AgentMark provider={summary.provider} title={engineOf(thread)} />
+            <AgentMark
+              provider={summary.provider}
+              title={engineOf(thread)}
+              className="opacity-60 group-hover/row:opacity-100"
+            />
           </span>
         </span>
         {owner !== null && <OwnerLine owner={owner} />}
@@ -504,7 +512,7 @@ const ThinRow = React.memo(function ThinRow({
           onClick={() => onToggleFold?.(summary.id)}
           className={cn(
             kidsChip,
-            "absolute top-2.5 left-2 outline-none group-has-data-muted/row:opacity-55 before:absolute before:-inset-1 hover:bg-fg10 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+            "absolute top-2.5 left-2 outline-none group-has-data-muted/row:opacity-70 before:absolute before:-inset-1 hover:bg-fg10 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
           )}
         >
           <KidsCount kids={kids} />
@@ -669,7 +677,11 @@ function GroupFace({
   const label = placeLabel(group.place)
   return (
     <>
-      <PlaceMark place={group.place} machine={group.threads[0]?.source} />
+      <PlaceMark
+        place={group.place}
+        machine={group.threads[0]?.source}
+        className="opacity-65 group-hover/header:opacity-100"
+      />
       <span className="truncate">{label}</span>
       <span
         data-slot="group-meta"
@@ -681,7 +693,7 @@ function GroupFace({
         <ChevronDownIcon
           aria-hidden
           className={cn(
-            "size-3 shrink-0 transition-transform duration-120 ease-out motion-reduce:transition-none",
+            "size-3 shrink-0 text-sidebar-icon transition-transform duration-120 ease-out motion-reduce:transition-none",
             folded && "-rotate-90",
           )}
         />
@@ -691,7 +703,7 @@ function GroupFace({
 }
 
 const headerClass =
-  "flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-sm font-medium text-foreground/90 outline-none"
+  "flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-ui font-medium text-muted-foreground outline-none"
 
 /** The header under the pointer while the owner drags it (app shape 06). */
 function LiftedHeader({
@@ -915,7 +927,7 @@ function estimateOf(item: ListItem | undefined): number {
  * tooltip. `render` is the button or the link it draws as.
  */
 const footIcon =
-  "relative flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[status=active]:bg-sidebar-accent data-[status=active]:text-foreground [&>svg]:size-4"
+  "relative flex size-8 shrink-0 items-center justify-center rounded-md text-sidebar-icon outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[status=active]:bg-sidebar-accent data-[status=active]:text-foreground [&>svg]:size-4"
 
 function FootButton({
   label,
@@ -949,6 +961,10 @@ function FootButton({
 
 export const navRow =
   "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-foreground outline-none hover:bg-sidebar-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-sidebar-accent data-active:bg-sidebar-accent [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
+
+/** The quiet text of the two rows over the list. */
+const quietNavRow =
+  "text-sidebar-title hover:text-foreground aria-pressed:text-sidebar-title-open data-[status=active]:text-sidebar-title-open [&>svg]:text-sidebar-icon"
 
 export function ThinSidebar({
   selectedThread,
@@ -1633,7 +1649,7 @@ export function ThinSidebar({
             aria-keyshortcuts={keyAria(keyRow("needs-you").chord)}
             title={`Show only the threads that need you (${keyLabel(keyRow("needs-you").chord)})`}
             onClick={() => onNeedsOnly(!needsOnly)}
-            className={cn(navRow, "shrink-0")}
+            className={cn(navRow, quietNavRow, "shrink-0")}
           >
             {/* The narrow sheet (139px at a 195px window) has no room for
                 the mark, the words and the count on one line. */}
@@ -1658,6 +1674,7 @@ export function ThinSidebar({
             // One pixel under Needs you, as one block of two rows.
             className={cn(
               navRow,
+              quietNavRow,
               "-mt-1.75 shrink-0 data-[status=active]:bg-sidebar-accent",
             )}
           >
@@ -1797,7 +1814,7 @@ export function ThinSidebar({
       <MoveStatus sayToRef={sayToRef} />
       <div
         data-slot="sidebar-foot"
-        className="flex shrink-0 flex-col gap-0.5 border-t p-2"
+        className="flex shrink-0 flex-col gap-0.5 p-2"
       >
         {slots.foot}
         <div className="flex items-center gap-0.5">

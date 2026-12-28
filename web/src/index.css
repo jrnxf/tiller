@@ -72,6 +72,11 @@
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
+  /* The quiet text of the sidebar (the tokens are at :root). */
+  --color-sidebar-title: var(--sidebar-title);
+  --color-sidebar-title-open: var(--sidebar-title-open);
+  --color-sidebar-title-new: var(--sidebar-title-new);
+  --color-sidebar-icon: var(--sidebar-icon);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -232,7 +237,19 @@
   --border-strong: oklch(0.86 0 0);
   --sidebar: oklch(0.985 0 0);
   /* The selected thin row of the sidebar. */
-  --sidebar-accent: oklch(0.948 0 0);
+  --sidebar-accent: oklch(0.935 0 0);
+  /* The text of the sidebar steps back, so a row with news stands out: a
+     title at rest, of the open row, and with news. Then the small text, on
+     the sidebar and on the open row, and the icons. Each text keeps a
+     contrast of 4.5 on its own background. */
+  --sidebar-title: oklch(0.46 0 0);
+  --sidebar-title-open: oklch(0.28 0 0);
+  --sidebar-title-new: oklch(0.2 0 0);
+  --sidebar-small: oklch(0.53 0 0);
+  --sidebar-small-open: oklch(0.49 0 0);
+  --sidebar-icon: oklch(0.6 0 0);
+  --sidebar-live: oklch(0.5 0.13 255);
+  --sidebar-attn: oklch(0.52 0.11 80);
   /* The segmented control: the pressed segment. */
   --seg-on: oklch(1 0 0);
   /* The states: working, needs you, passed, failed. */
@@ -320,7 +337,15 @@
   --border: oklch(1 0 0 / 10%);
   --border-strong: oklch(1 0 0 / 16%);
   --sidebar: oklch(0.17 0 0);
-  --sidebar-accent: oklch(0.25 0 0);
+  --sidebar-accent: oklch(0.265 0 0);
+  --sidebar-title: oklch(0.67 0 0);
+  --sidebar-title-open: oklch(0.82 0 0);
+  --sidebar-title-new: oklch(0.9 0 0);
+  --sidebar-small: oklch(0.6 0 0);
+  --sidebar-small-open: oklch(0.68 0 0);
+  --sidebar-icon: oklch(0.55 0 0);
+  --sidebar-live: oklch(0.7 0.12 252);
+  --sidebar-attn: oklch(0.8 0.12 90);
   --seg-on: oklch(0.36 0 0);
   --live: oklch(0.8 0.11 250);
   --live-dot: oklch(0.72 0.15 250);
@@ -374,7 +399,7 @@
   --muted: #262626;
   --subtle: #171717;
   --sidebar: #171717;
-  --sidebar-accent: #262626;
+  --sidebar-accent: #2a2a2a;
   --popover: #1f1f1f;
   --secondary: #262626;
   --accent: #262626;
@@ -391,6 +416,10 @@
   --subtle: #202020;
   --sidebar: #202020;
   --sidebar-accent: #303030;
+  /* A lighter sidebar needs lighter small text for the same contrast. */
+  --sidebar-title: oklch(0.69 0 0);
+  --sidebar-small: oklch(0.63 0 0);
+  --sidebar-icon: oklch(0.58 0 0);
   --popover: #262626;
   --secondary: #2c2c2c;
   --accent: #2c2c2c;
@@ -536,6 +565,17 @@
 }
 
 @layer components {
+  /* The parts that the sidebar shares with other screens (the place, the
+     state, the quota) take its quiet text here, so they need no variant. */
+  [data-slot="sidebar"] {
+    --muted-foreground: var(--sidebar-small);
+    --live: var(--sidebar-live);
+    --attn: var(--sidebar-attn);
+  }
+  [data-slot="sidebar"] [data-slot="thin-row"][data-selected] {
+    --muted-foreground: var(--sidebar-small-open);
+  }
+
   /* ------------------------------------------------------------------
    The review page around the mocks. Plain CSS, quiet sans.
 ------------------------------------------------------------------ */
