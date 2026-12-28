@@ -1,6 +1,6 @@
-// The credential of a paired device (sign-in spec 5.2): an opaque
-// random secret, stored as its SHA-256 digest. Pure code: the module that
-// keeps the rows is with the store. Nothing here logs or stores a secret.
+// The credential of a paired device (sign-in spec 5.2): an opaque random
+// secret, stored as its SHA-256 digest. Pure code: the module that keeps the
+// rows is with the store. Nothing here logs or stores a secret.
 import { createHash, randomBytes } from "node:crypto"
 
 /** A credential with no use for this long stops working. */

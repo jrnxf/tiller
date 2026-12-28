@@ -228,8 +228,8 @@ export const automationSchema = z.looseObject({
    */
   eventTrouble: z.string().nullable().optional(),
   /**
-   * When its runner last read its repository on GitHub, in ms. Null before
-   * the first read, and with no event trigger. No frame tells of a new time. So a
+   * When its runner last read its repository on GitHub, in ms. Null before the
+   * first read, and with no event trigger. No frame tells of a new time. So a
    * screen that shows the time reads the automation again by itself.
    */
   eventReadAt: z.number().nullable().optional(),

@@ -88,7 +88,7 @@ export type VersionRange = { min: number; max: number }
  * - `app`: the app is older than the source speaks. The words say "update
  *   the app".
  * - `server`: the app is newer than the source speaks. The words say
- *   "update the server".
+ *   "update the runner".
  * - `header`: the header is not a whole number above 0.
  */
 export type RequestVersion =
@@ -130,7 +130,7 @@ function within(version: number, range: VersionRange): RequestVersion {
     return {
       ok: false,
       update: "server",
-      message: `${speaks}, and the app speaks ${version}: update the server.`,
+      message: `${speaks}, and the app speaks ${version}: update the runner.`,
     }
   }
   return { ok: true, version }

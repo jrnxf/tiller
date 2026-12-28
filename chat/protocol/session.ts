@@ -415,12 +415,12 @@ export type QueuedDraft = {
  * `command` is the id of the command that sent the message (thread protocol
  * spec 5.2). A host run has none.
  *
- * `from` says who sent a message that is not the owner's words: another
- * thread or the watch of a pull request (tools for threads spec 5.8), or an
- * automation (automations spec 5.4). A message with `from` shows as a notice, never as a message of the owner.
- * One kind is the owner's words: `device`, a message that the owner sent
- * through the door from one of their devices. A screen
- * shows it as the owner's message, with the device ("From your phone").
+ * `from` says who sent a message that is not the owner's words: another thread
+ * or the watch of a pull request (tools for threads spec 5.8), or an automation
+ * (automations spec 5.4). A message with `from` shows as a notice, never as a
+ * message of the owner. One kind is the owner's words: `device`, a message that
+ * the owner sent through the door from one of their devices. A screen shows it
+ * as the owner's message, with the device ("From your phone").
  *
  * `session` and `options` are those of the command, so a retry and a restart
  * start the turn the same way.
@@ -689,9 +689,9 @@ export type GitDraft = {
 export type SessionInfo = {
   state: SessionState
   /**
-   * Why the session failed or ended, or why a control is off now. A thread
-   * with a queued message, no turn and "Pause new runs" on gets
-   * `PAUSED_REASON` of the runner ("New runs are paused on the machine that runs the agents.").
+   * Why the session failed or ended, or why a control is off now. A thread with
+   * a queued message, no turn and "Pause new runs" on gets `PAUSED_REASON` of
+   * the runner ("New runs are paused on the machine that runs the agents.").
    */
   reason?: string
   can: Capabilities
@@ -716,8 +716,9 @@ export type SessionInfo = {
    */
   commands?: SlashCommand[]
   /**
-   * Set, with no `commands`, for a reader that asked for the list only when
-   * it changes (`COMMANDS_HEADER`): the list is the one of the last frame, so the reader keeps it.
+   * Set, with no `commands`, for a reader that asked for the list only when it
+   * changes (`COMMANDS_HEADER`): the list is the one of the last frame, so the
+   * reader keeps it.
    */
   commandsKept?: true
   /**

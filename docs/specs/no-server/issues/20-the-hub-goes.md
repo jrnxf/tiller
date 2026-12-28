@@ -192,3 +192,4 @@ A search with the TypeScript checker found each export with no reader outside it
 ### Left for later
 
 - `dependencies` of `package.json` holds the packages of the app too, not only those of the chat doors. An app that installs the `.tgz` file gets them all. A move to `devDependencies` is possible, but CI and the release workflow read the version of the Agent SDK there.
+- Some run events of `chat/protocol/events.ts` come from the agents in code, which ran on the server: `model.spend`, the states of the sandbox and the run profile. Nothing writes them now, but `chat/client/` still folds them. A removal changes the fold of the thread, so it is a task of its own.

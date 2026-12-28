@@ -566,7 +566,7 @@ test("a message from the owner's phone reaches the driver as a message not from 
 })
 
 test("a message of an automation reads as a message of the owner", async () => {
-  // The service writes this `from` on the command of a run (automations
+  // The clock writes this `from` on the command of a run (automations
   // spec 5.4).
   const from = {
     kind: "automation" as const,

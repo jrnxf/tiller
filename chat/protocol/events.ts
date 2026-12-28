@@ -1,9 +1,9 @@
-// The run events of the chat protocol: what the runner tells the rest of the
-// service and each chat client about a run (spec 5.4). The mapper in
-// The mapper of chat/server makes them from SDK messages. They are plain JSON, so the
-// event log, the SSE stream, the fake runner and the browser can share them.
-// This file imports nothing from the platform (the chat-wall lint rule), so
-// no app that imports the protocol door needs the SDK or tiller code.
+// The run events of the chat protocol: what the runner tells each chat client
+// about a run (spec 5.4). The mapper of chat/server makes them from SDK
+// messages. They are plain JSON, so the log, the stream, the fake runner and
+// the browser can share them. This file imports nothing from outside chat/
+// (the chat-wall lint rule), so no app that imports the protocol door needs
+// the SDK or tiller code.
 //
 // Left out on purpose:
 // - Tool input deltas (input_json_delta), except the command of a Bash
@@ -623,7 +623,7 @@ export type SandboxState = "starting" | "running" | "stopped"
 
 /**
  * What a process in the sandbox reaches through the egress proxy (M4 6.8).
- * The type lives here, as the protocol imports nothing from the platform.
+ * The type lives here, as the protocol imports nothing from outside chat/.
  */
 export type NetworkLevel = "none" | "limited" | "full"
 

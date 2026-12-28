@@ -34,9 +34,9 @@ const readsPullRequests = (trigger: EventTrigger): boolean =>
 
 /**
  * The state that an automation shows, or null for none. `github` is
- * undefined before the first read. With two, the first
- * of this order counts: what the owner must act on, then what stops the reads
- * for now, then what makes them slow or not whole.
+ * undefined before the first read. With two, the first of this order counts:
+ * what the owner must act on, then what stops the reads for now, then what
+ * makes them slow or not whole.
  */
 export function eventTroubleOf(
   { trigger, state, deletedAt }: AutomationRecord,

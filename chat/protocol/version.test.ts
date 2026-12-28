@@ -25,7 +25,7 @@ test("a source takes a request of a version that it does not speak", () => {
   expect(of("4")).toMatchObject({ ok: false, update: "server" })
   expect(of("4")).toHaveProperty(
     "message",
-    expect.stringContaining("update the server"),
+    expect.stringContaining("update the runner"),
   )
   for (const garbage of ["", "two", "2.0", "02", "-2", "0"]) {
     expect(of(garbage)).toMatchObject({ ok: false, update: "header" })
