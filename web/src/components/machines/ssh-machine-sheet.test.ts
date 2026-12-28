@@ -5,7 +5,7 @@
 
 import { expect, test } from "bun:test"
 
-import { machineNotices } from "./ssh-machine-sheet"
+import { machineNotices, serviceNote } from "./ssh-machine-sheet"
 
 import type { RemoteMachine } from "../../../../desktop/contract"
 
@@ -60,9 +60,9 @@ test("a host with automations says what a reboot does to them", () => {
     "The automations on dev@build-box stop at a reboot, until this app connects again.",
   ])
   // A service outlives a logout, so the logout notice would be false.
-  expect(
-    machineNotices(machine({ atReboot: "starts", stopsAtLogout: true })),
-  ).toEqual([
+  const service = machine({ atReboot: "starts", stopsAtLogout: true })
+  expect(machineNotices(service)).toEqual([])
+  expect(serviceNote(service)).toBe(
     "dev@build-box has automations, so tiller runs there as a service now. It starts again after a reboot.",
-  ])
+  )
 })

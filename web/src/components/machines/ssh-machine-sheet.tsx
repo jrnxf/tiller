@@ -373,8 +373,8 @@ function loginUser(host: string): string {
 
 /**
  * The notices of a machine: a runner that the app did not start, a runner of
- * another version than the app, a host that ends it at logout, and what a
- * reboot of the host does to its automations.
+ * another version than the app, a host that ends it at logout, and
+ * automations that stop at a reboot.
  */
 export function machineNotices(
   machine: RemoteMachine,
@@ -390,13 +390,8 @@ export function machineNotices(
       `${machine.host} runs runner ${machine.version}, and this app is ${appVersion}. To run ${appVersion}, remove the runner from the host, then add the machine again.`,
     )
   }
-  if (machine.atReboot === "starts") {
-    // A service runs outside each session, so a logout does not end it.
-    notices.push(
-      `${machine.host} has automations, so tiller runs there as a service now. It starts again after a reboot.`,
-    )
-    return notices
-  }
+  // A service runs outside each session, so a logout does not end it.
+  if (machine.atReboot === "starts") return notices
   if (machine.atReboot === "stops") {
     notices.push(
       `The automations on ${machine.host} stop at a reboot, until this app connects again.`,
@@ -412,6 +407,13 @@ export function machineNotices(
     )
   }
   return notices
+}
+
+/** What the app says when the runner made itself a service there, or null. */
+export function serviceNote(machine: RemoteMachine): string | null {
+  return machine.atReboot === "starts"
+    ? `${machine.host} has automations, so tiller runs there as a service now. It starts again after a reboot.`
+    : null
 }
 
 function AddBody({
@@ -609,7 +611,7 @@ function AddBody({
               {phase.machine.host.replace(/^.*@/, "")} is ready
             </div>
             <div className="text-xs leading-4 text-muted-foreground">
-              Runner up in the background.
+              {serviceNote(phase.machine) ?? "Runner up in the background."}
             </div>
             {machineNotices(phase.machine, version).map((notice) => (
               <p

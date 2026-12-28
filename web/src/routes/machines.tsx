@@ -54,7 +54,10 @@ import {
   useRemoveMachine,
 } from "@/api/remote-machines"
 import { useHasHub, useThreadListSnapshot } from "@/app/thread-list"
-import { machineNotices } from "@/components/machines/ssh-machine-sheet"
+import {
+  machineNotices,
+  serviceNote,
+} from "@/components/machines/ssh-machine-sheet"
 import { PageHeader } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
 import { useRunnerView } from "@/components/runner-state"
@@ -502,6 +505,7 @@ export function RemoteMachineCard({ machine }: { machine: RemoteMachine }) {
       ? { label: "Installing…", tone: "off" as const }
       : remoteState(machine)
   const fault = machine.state === "removed" ? null : machine.fault
+  const service = serviceNote(machine)
   return (
     <section
       data-machine="remote"
@@ -619,6 +623,9 @@ export function RemoteMachineCard({ machine }: { machine: RemoteMachine }) {
             {notice}
           </NoticeRow>
         ))}
+      {machine.state !== "removed" && service !== null && (
+        <NoticeRow tone="plain">{service}</NoticeRow>
+      )}
       <AlertDialog
         open={confirm !== null}
         onOpenChange={(open) => {
