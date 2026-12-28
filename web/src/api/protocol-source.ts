@@ -67,7 +67,7 @@ async function sendNow(command: Command): Promise<CommandAnswer> {
  * step of a setup script), and has no path of the Mac app for them.
  */
 function doorClient(): ProtocolClient {
-  const client = makeProtocolClient(toDoor)
+  const client = makeProtocolClient(toDoor, { keepalive: true })
   return {
     ...client,
     command: (command) =>

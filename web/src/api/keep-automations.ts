@@ -1,8 +1,6 @@
 // Keeps the saved copy of the automations in step with the machine of the
 // page while the page is open (no server spec 5.8), also when the owner never
 // opens the Automations page.
-import { sleptMs } from "@jrnxf/tiller/chat/client"
-
 import { automationMachines } from "./automation-machines"
 import { automationSettingsQuery, automationsQuery } from "./automations"
 import { doorRunner } from "./outbox"
@@ -24,8 +22,17 @@ let changes = 0
 let inStep = false
 let timer: ReturnType<typeof setInterval> | null = null
 
-const isOpen = () =>
-  appThreadList().snapshot().sources[0]?.connection === "open"
+/**
+ * When the machine last gave a sign of life, or null while it is away. A page
+ * that slept, or a machine that lost its power, can look open for a while,
+ * and the time of now would then be too new.
+ */
+function heardAt(): number | null {
+  const [own] = appThreadList().snapshot().sources
+  return own?.connection === "open"
+    ? appThreadList().heardAt(own.config.key)
+    : null
+}
 
 /**
  * The machine told of a change, or it answers again. `holds`: the reads of
@@ -60,7 +67,8 @@ async function keep(client: QueryClient, key: string, holds: boolean) {
       inStep = change === changes
     } else {
       setTimeout(() => {
-        if (change === changes && isOpen()) void keep(client, key, holds)
+        if (change === changes && heardAt() !== null)
+          void keep(client, key, holds)
       }, AGAIN_MS)
     }
   } catch {
@@ -71,21 +79,17 @@ async function keep(client: QueryClient, key: string, holds: boolean) {
 function touch() {
   const kept = savedAutomations()
   const runner = doorRunner()
-  if (!inStep || !isOpen() || kept === null || runner === null) return
-  void saveAutomations(runner, { ...kept, at: Date.now() })
+  const at = heardAt()
+  if (!inStep || at === null || kept === null || runner === null) return
+  void saveAutomations(runner, { ...kept, at })
 }
 
 function startTouch(client: QueryClient, key: string) {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") touch()
   })
-  let last = Date.now()
   return setInterval(() => {
-    const now = Date.now()
-    // After a sleep, the list still says "open" until its stream fails.
-    const slept = now - last > TOUCH_MS + sleptMs
-    last = now
-    if (slept || !isOpen()) return
+    if (heardAt() === null) return
     if (inStep) touch()
     else void keep(client, key, false)
   }, TOUCH_MS)

@@ -486,10 +486,6 @@ export function reduceThreadLog(
  * loads and not once for each network read.
  */
 const replayBatchMs = 100
-/** How often a page looks if it still runs. */
-const tickMs = 10_000
-/** A page with no tick for this long slept. A hidden tab ticks each minute. */
-export const sleptMs = 90_000
 
 /**
  * Reads the stream of a thread until it is live, and gives its log, or null
@@ -574,6 +570,8 @@ export function useThreadLog(
    * Null while it is in step, and before it ever was.
    */
   inStepAt: number | null
+  /** The same time, also while the log is in step: the last sign of it. */
+  sureAt: () => number | null
 } {
   const [log, dispatch] = React.useReducer(
     reduceThreadLog,
@@ -585,7 +583,14 @@ export function useThreadLog(
   const [connection, setConnection] = React.useState<Connection>(
     primed === null && saved === null ? "connecting" : "open",
   )
-  const [lastInStep, setLastInStep] = React.useState(saved?.inStepAt ?? null)
+  // The stream reached `live` and did not end since. `log.live` stays true
+  // while a new stream still catches up.
+  const [inStep, setInStep] = React.useState(false)
+  const [lastInStep, setLastInStep] = React.useState(() =>
+    primed === null ? (saved?.inStepAt ?? null) : Date.now(),
+  )
+  const sure = React.useRef(lastInStep)
+  const sureAt = React.useCallback(() => sure.current, [])
   // The cursor of the copy, for the first try of each stream.
   const [start] = React.useState(() =>
     primed === null ? (saved?.log.cursor ?? null) : null,
@@ -614,29 +619,34 @@ export function useThreadLog(
     const channel = new MessageChannel()
     channel.port1.addEventListener("message", flush)
     channel.port1.start()
-    // The stream reached `live` and did not end since.
-    let inStep = false
-    // The last time that the log was in step for sure. A phone that sleeps
-    // stops the page, and the page sees the end of the stream only after it
-    // wakes. So after a stop of the page, only a new frame moves this time.
-    let sureAt = 0
-    let tickAt = Date.now()
-    let slept = false
-    const ticks = setInterval(() => {
-      const now = Date.now()
-      if (now - tickAt > sleptMs) slept = true
-      tickAt = now
-      if (inStep && !slept) sureAt = now
-    }, tickMs)
+    // This stream reached `live`.
+    let current = false
+    // The source tells of each part of its stream. The page can see the end
+    // of a stream long after the machine went away (a phone that slept, a
+    // machine with no power), so only the last part gives a sure time.
+    let hears = false
+    const heard = () => {
+      hears = true
+      if (current) sure.current = Date.now()
+    }
+    const behind = () => {
+      if (!current) return
+      current = false
+      if (!hears) sure.current = Date.now()
+      setLastInStep(sure.current)
+      setInStep(false)
+    }
     const onFrame = (frame: SessionFrame) => {
       pending.push({ frame, at: Date.now() })
       if (frame.type === "live") {
         live = true
-        inStep = true
-      } else if (frame.type === "reset") live = false
-      slept = false
-      tickAt = Date.now()
-      sureAt = tickAt
+        current = true
+        sure.current = Date.now()
+        setInStep(true)
+      } else if (frame.type === "reset") {
+        live = false
+        behind()
+      }
       if (live) {
         if (!posted) channel.port2.postMessage(null)
         posted = true
@@ -645,23 +655,19 @@ export function useThreadLog(
       }
     }
     const onConnection = (next: Connection) => {
-      if (next !== "open" && inStep) {
-        inStep = false
-        const now = Date.now()
-        setLastInStep(slept || now - tickAt > sleptMs ? sureAt : now)
-      }
+      if (next !== "open") behind()
       setConnection(next)
     }
     void follow(
       source,
       controller.signal,
-      { frame: onFrame, connection: onConnection },
+      { frame: onFrame, connection: onConnection, start: behind, heard },
       undefined,
       start,
     )
     return () => {
       controller.abort()
-      clearInterval(ticks)
+      behind()
       if (timer !== null) clearTimeout(timer)
       channel.port1.close()
     }
@@ -701,6 +707,6 @@ export function useThreadLog(
           },
     [history, before, log.earlier, asked, failed, load],
   )
-  const inStepAt = log.live && connection === "open" ? null : lastInStep
-  return { log, connection, earlier, inStepAt }
+  const inStepAt = log.live && inStep ? null : lastInStep
+  return { log, connection, earlier, inStepAt, sureAt }
 }

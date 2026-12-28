@@ -666,6 +666,10 @@ export async function follow<E extends { type: string }>(
   on: {
     frame: (frame: SessionFrame) => void
     connection: (connection: Connection) => void
+    /** A new try starts: what the page holds can be behind until `live`. */
+    start?: () => void
+    /** A part of the stream came (`SessionSource.subscribe`). */
+    heard?: () => void
   },
   clock: FollowClock = realClock,
   /** The cursor of the first try: the end of the log that the page holds. */
@@ -687,7 +691,8 @@ export async function follow<E extends { type: string }>(
     const from: Cursor | null = cursor
     try {
       let first = true
-      for await (const frame of source.subscribe(from, signal)) {
+      on.start?.()
+      for await (const frame of source.subscribe(from, signal, on.heard)) {
         if (signal.aborted) return
         if (first) {
           first = false
