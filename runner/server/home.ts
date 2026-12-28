@@ -40,8 +40,17 @@ export async function homePath(
     return problem(
       400,
       "body_invalid",
-      "The body must be { home?, push? }, with an https origin of a plain host name or null, and a key pair.",
+      "The body must be { home?, push?, leave? }, with an https origin of a plain host name or null, and a key pair.",
     )
+  }
+  if (patch.data.leave) {
+    // The page of the home first, or it could subscribe again after.
+    await door.setHome(null)
+    push.leaveHome()
+    console.log(
+      "This machine left its home, and has the push key of it no more.",
+    )
+    return Response.json(home(null))
   }
   let shared: Home["push"] = null
   if (patch.data.push !== undefined) {

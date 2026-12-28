@@ -253,7 +253,7 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 - Each other machine is a source that the page reads across origins, with a bearer from its own pairing. The door of that machine allows the home origin by name.
 - The page joins the lists, as the desktop app joins sources today.
 - For push, the owner's machines share one VAPID key pair (section 2.6). The Mac app copies it from socket to socket when it adds a machine, and never the pairing: the private key does not go through the door or the phone.
-- The page of the home may connect only to the machines that the owner added. The home keeps that list, and only its socket changes it. [Issue 17](issues/17-other-machines-on-the-phone.md) has the contract.
+- The page of the home may connect only to the machines that the owner added. The home keeps that list, and only its socket changes it. A removed machine forgets the home, its push key and its subscriptions, when it answers. Only a new key pair ends the access of a host that somebody else controls. [Issue 17](issues/17-other-machines-on-the-phone.md) has the contract.
 
 ### 5.8 The automation clock in the runner
 

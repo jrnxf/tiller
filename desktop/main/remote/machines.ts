@@ -50,6 +50,7 @@ const machineSchema = z.object({
   lostEnv: z.array(z.string()).default([]),
   // A file from before no-server issue 17 has no such field.
   pushKey: z.enum(["shared", "own"]).nullable().default(null),
+  homeVersion: z.string().nullable().default(null),
   fault: faultSchema.nullable(),
   checkedAt: z.number(),
 })
@@ -61,21 +62,23 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
 const same: Same<z.infer<typeof machineSchema>, RemoteMachine> = true
 void same
 
-/** The saved machines. A missing or broken file gives none. */
-export function readMachines(folder: string): RemoteMachine[] {
-  let text: string
+/**
+ * The saved machines, or null for a file that this app cannot read. A write
+ * in its place would lose each machine in it, so only a missing file is an
+ * empty list.
+ */
+export function savedMachines(folder: string): RemoteMachine[] | null {
   try {
-    text = readFileSync(join(folder, MACHINES_FILE), "utf8")
-  } catch {
-    return []
-  }
-  try {
-    const parsed = fileSchema.safeParse(JSON.parse(text))
-    return parsed.success ? parsed.data.machines : []
-  } catch {
-    return []
+    const text = readFileSync(join(folder, MACHINES_FILE), "utf8")
+    return fileSchema.parse(JSON.parse(text)).machines
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : null
   }
 }
+
+/** The saved machines, for the screen. A broken file gives none. */
+export const readMachines = (folder: string): RemoteMachine[] =>
+  savedMachines(folder) ?? []
 
 export async function writeMachines(
   folder: string,

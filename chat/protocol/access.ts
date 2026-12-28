@@ -544,6 +544,11 @@ export const homePatchSchema = z.object({
   home: machineOriginSchema.nullable().optional(),
   /** The key pair of the home. */
   push: pushKeysSchema.optional(),
+  /**
+   * The owner removes this machine from the home. It forgets the home, the key
+   * pair of the home and the subscriptions of its page. No other field counts.
+   */
+  leave: z.literal(true).optional(),
 })
 export type HomePatch = z.infer<typeof homePatchSchema>
 

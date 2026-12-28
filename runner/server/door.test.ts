@@ -204,6 +204,28 @@ test("the door answers before I turned it on", async () => {
   await expect(h.call("/v1/info")).rejects.toThrow()
 })
 
+// "The log of my runner shows the path and the query of a stranger."
+test("a request with a broken host writes its URL in the log", async () => {
+  const h = setup()
+  await h.on()
+  const error = spyOn(console, "error").mockImplementation(() => undefined)
+  cleanups.push(() => error.mockRestore())
+  const answer = await new Promise<string>((resolve, reject) => {
+    const socket = connect(h.port, "127.0.0.1", () => {
+      socket.write(
+        "GET /v1/info?q=secret HTTP/1.1\r\nHost: a b\r\nConnection: close\r\n\r\n",
+      )
+    })
+    let text = ""
+    socket.on("data", (part) => (text += String(part)))
+    socket.on("end", () => resolve(text))
+    socket.on("error", reject)
+  })
+  expect(answer).toMatch(/^HTTP\/1\.1 4\d\d /)
+  expect(answer).toContain('"code"')
+  expect(error.mock.calls).toEqual([])
+})
+
 test("a phone opens a terminal on my Mac", async () => {
   const h = setup()
   await h.on()

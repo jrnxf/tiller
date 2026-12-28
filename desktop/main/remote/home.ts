@@ -9,6 +9,7 @@
 // environment, no file, no log and no answer to the window.
 
 import {
+  doorMachinesSchema,
   homeSchema,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
@@ -20,14 +21,17 @@ import { request } from "node:http"
 import { z } from "zod"
 
 import { type RemoteMachine } from "../../contract"
+import { RUNNER_SOCKET } from "../bridge"
 import { homeCommand } from "./install"
+import { savedMachines } from "./machines"
 import { runSsh } from "./ssh"
 
 const RUNNER_MS = 10_000
 const HOST_MS = 30_000
 
 /** The row of a machine in the list of the runner. The address can change. */
-const keyOf = (id: string) => `ssh:${id}`
+const SSH_KEY = "ssh:"
+const keyOf = (id: string) => `${SSH_KEY}${id}`
 
 /** The JSON answer of the runner on this Mac. It rejects on any other answer. */
 function askRunner(
@@ -139,13 +143,43 @@ async function setMachine(socket: string, put: DoorMachinePut): Promise<void> {
   await askRunner(socket, "PUT", "/v1/door/machines", put)
 }
 
-/** The page of this Mac no longer reads a machine that the owner removed. */
-export async function forgetHome(socket: string, id: string): Promise<void> {
+/**
+ * Takes each machine off the page of this Mac that has no card with a runner
+ * now. A removal can meet a runner here that is down, so this runs again at
+ * each change of the cards and each time the runner answers. A row that the
+ * owner added with the command of the runner stays. False when it did not
+ * work, and the log says why.
+ */
+export async function tidyPage(
+  socket: string,
+  folder: string,
+): Promise<boolean> {
+  // A run on a data folder of its own knows no card of the installed app, so
+  // it would take each machine of the owner off their page.
+  const { TILLER_DESKTOP_DATA: data } = process.env
+  if (data !== undefined && socket === RUNNER_SOCKET) return true
   try {
-    await setMachine(socket, { key: keyOf(id), origin: null })
+    const { machines: rows } = doorMachinesSchema.parse(
+      await askRunner(socket, "GET", "/v1/door/machines"),
+    )
+    // After the rows: a card is saved before its row, so a row that is here
+    // has its card by now.
+    const cards = savedMachines(folder)
+    if (cards === null) throw new Error("The file of the machines is broken.")
+    const kept = new Set(
+      cards
+        .filter(({ state }) => state !== "removed")
+        .map(({ id }) => keyOf(id)),
+    )
+    for (const { key } of rows) {
+      if (!key.startsWith(SSH_KEY) || kept.has(key)) continue
+      await setMachine(socket, { key, origin: null })
+    }
+    return true
   } catch (error) {
     console.warn(
       `The page of this Mac may still read a removed machine: ${error instanceof Error ? error.message : String(error)}`,
     )
+    return false
   }
 }

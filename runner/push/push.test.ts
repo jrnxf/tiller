@@ -237,7 +237,10 @@ async function setup() {
           : { authorization: `Bearer ${credential}` }
       const push = (method: string, path = "", body?: unknown) =>
         call(method, `/v1/push${path}`, body, mine)
+      const read = async () =>
+        pushStateSchema.parse(await (await push("GET")).json())
       const subscription = {
+        publicKey: (await read()).publicKey,
         endpoint: `https://push.example.com/${name}`,
         keys: browserKeys(),
       }
@@ -246,8 +249,7 @@ async function setup() {
         id,
         push,
         subscription,
-        state: async () =>
-          pushStateSchema.parse(await (await push("GET")).json()),
+        state: read,
       }
     },
   }
@@ -438,11 +440,55 @@ test("my second machine finished and my phone stayed quiet", async () => {
   // With no subscription left, the machine can change its key.
   await phone.push("DELETE")
   expect(await share(other)).toMatchObject({ push: "shared" })
+  // The page read the old key before, and its write comes after. No push would
+  // reach this subscription, and it would hold the key of the machine for ever.
+  const late = await phone.push("PUT", "", phone.subscription)
+  expect([late.status, await late.json()]).toEqual([
+    409,
+    expect.objectContaining({ code: "key_changed" }),
+  ])
+  expect((await phone.state()).subscription).toBeNull()
   // A pair that is no pair would end each push with no word.
   const broken = { ...keys, privateKey: other.privateKey }
   const answer = await h.socket("PUT", "/v1/home", { push: broken })
   expect(answer.status).toBe(400)
   expect((await phone.state()).publicKey).toBe(other.publicKey)
+})
+
+// "I removed a machine, and it still sends notifications to my phone."
+test("a machine that I removed keeps the key and the phone of its home", async () => {
+  const home = "https://home.example.com"
+  const h = await setup()
+  const put = async (body: object) => {
+    const answer = await h.socket("PUT", "/v1/home", body)
+    return (await answer.json()) as object
+  }
+  const key = async () =>
+    ((await (await h.socket("GET", "/v1/push/keys")).json()) as VapidDetails)
+      .publicKey
+
+  // It never took the key, because a device of its own uses another.
+  const own = await h.phone("own")
+  await put({ home })
+  await h.phone("phone", home)
+  const before = await key()
+  const keys = generateVAPIDKeys()
+  expect(await put({ home, push: keys })).toMatchObject({ push: "own" })
+  expect(await put({ leave: true })).toMatchObject({ home: null })
+  expect(await key()).toBe(before)
+  h.sent.length = 0
+  await h.thread("Bash")
+  await waitFor(() => h.sent.length > 0, "the push of its own device")
+  expect(h.sent).toEqual(["own: Wants to run Bash"])
+
+  await own.push("DELETE")
+  expect(await put({ home, push: keys })).toMatchObject({ push: "shared" })
+  await h.phone("phone", home)
+  await h.restart()
+  await put({ leave: true })
+  await h.restart()
+  expect([keys.publicKey, before]).not.toContain(await key())
+  expect(h.core().push.list()).toEqual([])
 })
 
 // "One device reads or removes the subscription of another", and "a phone that
@@ -462,7 +508,8 @@ test("a device reaches only its own subscription, and its removal ends it", asyn
   )
   expect((await other.push("DELETE")).status).toBe(200)
   await other.push("PATCH", "", { threadEnds: true })
-  await other.push("POST", "/report", { id: crypto.randomUUID() })
+  const report = (runner: string) => ({ id: crypto.randomUUID(), runner })
+  await other.push("POST", "/report", report(h.core().id))
   expect(await mine.state()).toMatchObject({
     subscription: {
       endpoint: mine.subscription.endpoint,
@@ -470,7 +517,10 @@ test("a device reaches only its own subscription, and its removal ends it", asyn
     },
     lastPushAt: null,
   })
-  await mine.push("POST", "/report", { id: crypto.randomUUID() })
+  // Settings would say that the pushes of this machine come, while they fail.
+  await mine.push("POST", "/report", report("another-machine"))
+  expect((await mine.state()).lastPushAt).toBeNull()
+  await mine.push("POST", "/report", report(h.core().id))
   expect((await mine.state()).lastPushAt).toBeNumber()
 
   await other.push("PUT", "", other.subscription)

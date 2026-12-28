@@ -221,6 +221,11 @@ export type RemoteMachine = {
    * reach it yet.
    */
   pushKey: "shared" | "own" | null
+  /**
+   * The runner version on the host that was told of this Mac, so that host can
+   * hold the push key of this Mac. Null: it was told nothing, or it forgot.
+   */
+  homeVersion: string | null
   fault: RemoteFault | null
   /** When the app last connected, in ms since the epoch. */
   checkedAt: number
@@ -255,8 +260,8 @@ export type RemoteStep = {
 }
 
 export type RemoteRemoveResult =
-  | { ok: true }
-  | { ok: false; fault: RemoteFault }
+  /** `left`: what the removal could not end, each a sentence for the owner. */
+  { ok: true; left: string[] } | { ok: false; fault: RemoteFault }
 
 /** Ends a subscription of an `on…` call. */
 export type Unsubscribe = () => void

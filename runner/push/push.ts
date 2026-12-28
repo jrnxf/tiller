@@ -32,6 +32,7 @@ import { openPushKeys, type PushKeyFile } from "./keys"
 
 import type {
   PushKeys,
+  PushReport,
   PushState,
   PushSubscribe,
 } from "@jrnxf/tiller/chat/protocol"
@@ -102,19 +103,34 @@ export type PushOptions = {
 export type Push = {
   /** What a device sees of its own push. */
   state(device: string): PushState
-  /** Writes the subscription of a device. False when the device is gone. */
-  subscribe(device: string, origin: string, body: PushSubscribe): boolean
+  /**
+   * Writes the subscription of a device. `gone`: the device is. `key_changed`:
+   * it was made with a key that this runner does not sign with now.
+   */
+  subscribe(
+    device: string,
+    origin: string,
+    body: PushSubscribe,
+  ): "ok" | "gone" | "key_changed"
   unsubscribe(device: string): void
   /** False when the device has no subscription. */
   setThreadEnds(device: string, on: boolean): boolean
-  /** A device got the push `id`. False when it has no subscription. */
-  report(device: string, id: string): boolean
+  /**
+   * A device got a push. False when it has no subscription. One of another
+   * runner says nothing about the pushes of this one.
+   */
+  report(device: string, push: PushReport): boolean
   /** When each device last said that a push came, by the id of the device. */
   lastReports(): ReadonlyMap<string, number | null>
   /** The key pair, for another machine of the owner. Never for the door. */
   keys(): PushKeys
   /** Signs with the pair of the home, when it can (runner/push/keys.ts). */
   takeKeys(keys: PushKeys): ReturnType<PushKeyFile["take"]>
+  /**
+   * This machine leaves its home: it forgets the pair of the home, and each
+   * subscription that needs that pair or that a page of another machine made.
+   */
+  leaveHome(): void
   stop(): Promise<void>
 }
 
@@ -201,7 +217,10 @@ export function startPush(options: PushOptions): Push {
   ): Promise<PushOutcome> {
     const { auth, device, endpoint, origin, p256dh } = row
     const id = randomUUID()
-    const payload = buildPayload(noticeFor(notice, origin), origin, id)
+    const payload = buildPayload(noticeFor(notice, origin), origin, {
+      id,
+      runner: core.id,
+    })
     sent.set(id, { device, at: now() })
     for (const old of sent.keys()) {
       if (sent.size <= KEPT_SENDS) break
@@ -536,8 +555,11 @@ export function startPush(options: PushOptions): Push {
         lastPushAt: row?.reportedAt ?? null,
       }
     },
-    subscribe: (device, origin, { endpoint, keys: { auth, p256dh } }) =>
-      core.push.put({ device, endpoint, p256dh, auth, origin, madeAt: now() }),
+    subscribe(device, origin, { endpoint, publicKey, keys: { auth, p256dh } }) {
+      if (publicKey !== keys.read().publicKey) return "key_changed"
+      const row = { device, endpoint, p256dh, auth, origin, madeAt: now() }
+      return core.push.put(row) ? "ok" : "gone"
+    },
     unsubscribe: (device) => core.push.remove(device),
     setThreadEnds(device, on) {
       const row = core.push.of(device)
@@ -546,7 +568,8 @@ export function startPush(options: PushOptions): Push {
       if ((row.threadEndsSince !== null) === on) return true
       return core.push.setThreadEnds(device, on ? now() : null)
     },
-    report(device, id) {
+    report(device, { id, runner }) {
+      if (runner !== core.id) return core.push.of(device) !== null
       const at = now()
       if (!core.push.setReported(device, at)) return false
       const push = sent.get(id)
@@ -564,6 +587,13 @@ export function startPush(options: PushOptions): Push {
       return { publicKey, privateKey }
     },
     takeKeys: (pair) => keys.take(pair, () => live().length > 0),
+    leaveHome() {
+      const changed = keys.leave()
+      const own = options.origin()
+      for (const { device, origin } of core.push.list()) {
+        if (changed || origin !== own) core.push.remove(device)
+      }
+    },
     async stop() {
       if (stopped) return
       offThreads()

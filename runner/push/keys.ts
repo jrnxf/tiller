@@ -19,11 +19,18 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 import { generateVAPIDKeys } from "web-push"
+import { z } from "zod"
 
 import type { VapidDetails } from "../../shared/notify/web-push"
 
 /** The file of the key pair in the data folder. */
 export const PUSH_KEYS_FILE = "push-keys.json"
+
+/** The pair in the file. `fromHome`: another machine of the owner gave it. */
+const heldSchema = pushKeysSchema.extend({
+  fromHome: z.boolean().default(false),
+})
+type HeldKeys = z.infer<typeof heldSchema>
 
 /**
  * Whom a push service can ask about these pushes. It goes to the vendor of
@@ -31,7 +38,7 @@ export const PUSH_KEYS_FILE = "push-keys.json"
  */
 const SUBJECT = "https://github.com/jrnxf/tiller"
 
-function readKeys(file: string): PushKeys | null {
+function readKeys(file: string): HeldKeys | null {
   let text: string
   try {
     text = readFileSync(file, "utf8")
@@ -40,7 +47,7 @@ function readKeys(file: string): PushKeys | null {
     throw error
   }
   try {
-    return pushKeysSchema.parse(JSON.parse(text))
+    return heldSchema.parse(JSON.parse(text))
   } catch {
     // A new pair in its place would end each subscription with no word.
     throw new Error(
@@ -50,7 +57,7 @@ function readKeys(file: string): PushKeys | null {
 }
 
 /** Writes the pair whole or not at all, with mode 0600. */
-function writeKeys(file: string, keys: PushKeys): void {
+function writeKeys(file: string, keys: HeldKeys): void {
   const temp = `${file}.${randomUUID()}.tmp`
   try {
     const handle = openSync(temp, "wx", 0o600)
@@ -88,24 +95,26 @@ export type PushKeyFile = {
    * push service takes no push of another pair for it. Null: no pair of keys.
    */
   take(next: PushKeys, used: () => boolean): "shared" | "own" | null
+  /** Puts a new pair in place of one of another machine. False: it had none. */
+  leave(): boolean
 }
 
 export function openPushKeys(folder: string): PushKeyFile {
   const file = join(folder, PUSH_KEYS_FILE)
-  let keys: PushKeys | null = null
+  let keys: HeldKeys | null = null
+  const make = (): HeldKeys => {
+    const made = { ...generateVAPIDKeys(), fromHome: false }
+    writeKeys(file, made)
+    return made
+  }
   return {
     read() {
-      if (keys === null) {
-        keys = readKeys(file)
-        if (keys === null) {
-          keys = generateVAPIDKeys()
-          writeKeys(file, keys)
-        }
-      }
-      return { ...keys, subject: SUBJECT }
+      keys ??= readKeys(file) ?? make()
+      const { publicKey, privateKey } = keys
+      return { publicKey, privateKey, subject: SUBJECT }
     },
     take({ publicKey, privateKey }, used) {
-      const next = { publicKey, privateKey }
+      const next = { publicKey, privateKey, fromHome: true }
       if (!fits(next)) return null
       keys ??= readKeys(file)
       if (keys?.publicKey === publicKey) return "shared"
@@ -113,6 +122,12 @@ export function openPushKeys(folder: string): PushKeyFile {
       writeKeys(file, next)
       keys = next
       return "shared"
+    },
+    leave() {
+      keys ??= readKeys(file)
+      if (!keys?.fromHome) return false
+      keys = make()
+      return true
     },
   }
 }

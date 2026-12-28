@@ -244,7 +244,7 @@ async function homeJson(
     return failed("The input is not JSON.")
   }
   const body = homePatchSchema.safeParse(given)
-  if (!body.success) return failed("The input is not { home?, push? }.")
+  if (!body.success) return failed("The input is not { home?, push?, leave? }.")
   const answer = await ask(deps.socket, "PUT", "/v1/home", body.data)
   if (typeof answer === "string") return failed(answer)
   const home = homeSchema.safeParse(answer.value)

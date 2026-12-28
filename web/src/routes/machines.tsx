@@ -659,6 +659,16 @@ export function RemoteMachineCard({ machine }: { machine: RemoteMachine }) {
                 remove.mutate(
                   { id: machine.id, what },
                   {
+                    // It stays until the owner closes it: a host that they do
+                    // not trust can need a step of theirs.
+                    onSuccess: ({ left }) => {
+                      if (left.length === 0) return
+                      toast.add({
+                        title: `The removal of ${name} left something`,
+                        description: left.join(" "),
+                        timeout: 0,
+                      })
+                    },
                     onError: showError(
                       what === "runner"
                         ? "Could not remove the runner"

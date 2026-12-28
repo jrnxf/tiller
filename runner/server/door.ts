@@ -831,7 +831,8 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     for (const [name, value] of Object.entries(HEADERS)) {
       if (!response.headers.has(name)) response.headers.set(name, value)
     }
-    if (new URL(request.url).pathname.startsWith("/v1/")) {
+    // Null for a host that is no host, such as `a b`: the door refused it.
+    if (URL.parse(request.url)?.pathname.startsWith("/v1/")) {
       // On each answer, or a browser could give a kept file without the
       // headers of the home to the page of the home.
       response.headers.append("vary", "Origin")

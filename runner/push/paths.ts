@@ -33,9 +33,9 @@ export function pushPath(push: Push, request: PushRequest): Response {
   if (pathname === "/v1/push/report") {
     const report = pushReportSchema.safeParse(body)
     if (!report.success) {
-      return problem(400, "body_invalid", "The body must be { id }.")
+      return problem(400, "body_invalid", "The body must be { id, runner }.")
     }
-    return push.report(device, report.data.id)
+    return push.report(device, report.data)
       ? new Response(null, { status: 204 })
       : off()
   }
@@ -46,7 +46,7 @@ export function pushPath(push: Push, request: PushRequest): Response {
         return problem(
           400,
           "body_invalid",
-          "The body must be the subscription of a browser: { endpoint, keys: { p256dh, auth } }.",
+          "The body must be the subscription of a browser and its key: { publicKey, endpoint, keys: { p256dh, auth } }.",
         )
       }
       if (!isPushEndpoint(asked.data.endpoint)) {
@@ -56,8 +56,15 @@ export function pushPath(push: Push, request: PushRequest): Response {
           "The endpoint must be a public https host.",
         )
       }
-      if (!push.subscribe(device, origin, asked.data)) {
-        return problem(401, "signin_required", "This device was removed.")
+      switch (push.subscribe(device, origin, asked.data)) {
+        case "gone":
+          return problem(401, "signin_required", "This device was removed.")
+        case "key_changed":
+          return problem(
+            409,
+            "key_changed",
+            "The runner has another push key now. Read it again, and subscribe with it.",
+          )
       }
       break
     }

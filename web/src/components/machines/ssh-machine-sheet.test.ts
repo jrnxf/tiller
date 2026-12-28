@@ -24,6 +24,7 @@ const machine = (change: Partial<RemoteMachine>): RemoteMachine => ({
   atReboot: null,
   lostEnv: [],
   pushKey: "shared",
+  homeVersion: null,
   fault: null,
   checkedAt: 0,
   ...change,
