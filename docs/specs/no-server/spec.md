@@ -298,7 +298,7 @@ The runner keeps how the last read of each repository went, and when the owner h
 
 The reason is rule 5: no data shows a user of the second route, and the saved copy with the outbox covers its two cases for a person at the phone. The removal has no waiting period, because the owner is the only user. It starts when the test with no server passes: with no hub in reach, a browser at the door opens a thread, sends a message and gets a push, and an automation fires.
 
-**Result: passed on 2026-12-28.** The run is `bun run no-server` (`e2e/no-server.ts`), on `main` at `2328bb0ecf3c4bcb7e991c9659aaccef967d8094` plus the files of the run. One runner with a scripted agent, its door, and a Chromium that is paired with it. Each of the 36 checks passed.
+**Result: passed on 2026-12-28.** The run is `bun run no-server` (`e2e/no-server.ts`), on the commit `d42928be1a987c262accc338f0b93c82c50566ef`: `main` at `2328bb0ecf3c4bcb7e991c9659aaccef967d8094` plus the files of the run. One runner with a scripted agent, its door, and a Chromium that is paired with it. Each of the 39 checks passed.
 
 | Step | Result | Evidence |
 |---|---|---|
@@ -306,7 +306,7 @@ The reason is rule 5: no data shows a user of the second route, and the saved co
 | The door and the pairing | Pass | The pairing link worked, and the page turned the push on |
 | A thread at the door | Pass | The store holds one message, one turn and one result |
 | A push | Pass | It went through the push service of Google. Chromium recorded the push event, the notification and a real click, and the click opened the thread |
-| An automation at its time | Pass | It started once, 22ms after its time. Its push opened its thread |
+| An automation at its time | Pass | It started once, 14ms after its time. Its push opened its thread |
 | The runner stops | Pass | With no connection at all, a reload opened the page, the thread was readable and a message waited. The same was true behind a front with no runner. The message arrived once after the start |
 | Times that passed with no runner | Pass | 1m late: one run. Three times of an hourly rule: one run and one missed row of two. 13h late: no run, and a "Missed" push. A late reminder came. Each of the four sent its own push once. A crash of the runner (SIGKILL) and a start began nothing again |
 | The store after the last stop | Pass | It holds the five threads of the run and no other one. Each message and each run made exactly one turn |

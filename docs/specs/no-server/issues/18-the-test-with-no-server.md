@@ -1,6 +1,6 @@
 # The test with no server
 
-Status: item 1 built in PR 1172. Items 2 and 3 built in PR 1175: the run passed on `main` at `2328bb0ecf3c4bcb7e991c9659aaccef967d8094`, and [the result](../spec.md#62-decided-the-hub-code-goes) is in the spec. Changed from the plan: the tests that only the hub has run apart (`bun run test:e2e:hub`), and only that run starts PostgreSQL. Issue 20 deletes that run. `e2e/shape.ts` starts no hub now.
+Status: item 1 built in PR 1172. Items 2 and 3 built in PR 1175: the run passed on the commit `d42928be1a987c262accc338f0b93c82c50566ef`, which is `main` plus the files of the run, with `main` at `2328bb0ecf3c4bcb7e991c9659aaccef967d8094`, and [the result](../spec.md#62-decided-the-hub-code-goes) is in the spec. Changed from the plan: the tests that only the hub has run apart (`bun run test:e2e:hub`), and only that run starts PostgreSQL. Issue 20 deletes that run. `e2e/shape.ts` starts no hub now.
 
 Wave 5. Spec: [tiller with no server](../spec.md), section 6.2.
 
