@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto"
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
+import { deleteDB, openDB } from "idb"
 
 import {
   entryFrame,
@@ -166,4 +167,51 @@ test("a phone that I removed still shows my threads", async () => {
   // Not even a new pairing brings the old text back.
   await next.saveList(mac.info, [mac.row])
   expect(await next.read(id)).toBeNull()
+})
+
+test("a removed phone keeps my threads when its storage fails one time", async () => {
+  const mac = machineOf("refused")
+  mac.turn("one", "answer one")
+  for (const failures of [1, 2]) {
+    const page = openSavedThreads(mac)
+    await page.saveList(mac.info, [mac.row])
+    await keep(page, mac.row.id, await read(mac.source()))
+    expect(await page.read(mac.row.id)).not.toBeNull()
+
+    const refuse = spyOn(IDBDatabase.prototype, "transaction")
+    for (let left = failures; left > 0; left -= 1) {
+      refuse.mockImplementationOnce(() => {
+        throw new DOMException("The connection is lost.", "InvalidStateError")
+      })
+    }
+    await page.clear()
+    refuse.mockRestore()
+
+    const next = openSavedThreads(mac)
+    expect(await next.readList()).toBeNull()
+    await next.saveList(mac.info, [mac.row])
+    expect(await next.read(mac.row.id)).toBeNull()
+  }
+})
+
+test("an old tab deletes the messages that wait in a newer one", async () => {
+  const mac = machineOf("versions")
+  const old = openSavedThreads(mac)
+  await old.saveList(mac.info, [mac.row])
+  const newer = await openDB("tiller-saved", 2, {
+    upgrade: (db) => void db.createObjectStore("commands"),
+  })
+  await newer.put("commands", "hello", "one")
+  newer.close()
+
+  // The first call finds a closed connection, and the next one the version.
+  for (let call = 0; call < 3; call += 1) {
+    await old.saveList(mac.info, [mac.row])
+    expect(await old.readList()).toBeNull()
+  }
+
+  const again = await openDB("tiller-saved", 2)
+  expect(await again.get("commands", "one")).toBe("hello")
+  again.close()
+  await deleteDB("tiller-saved")
 })

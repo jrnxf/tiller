@@ -37,9 +37,9 @@ import type { ThreadRow } from "../threads"
 const NAME = "tiller-saved"
 
 /**
- * The version of the stores. A change of their shape adds one: the copy then
- * goes, and the page reads it again from the machine. Records that exist only
- * on this device (the commands that wait) must not go in that step.
+ * The version of the stores. A change of their shape adds one: the stores of
+ * the copy (`COPY_STORES`) then go, and the page reads them again from the
+ * machine. Each other store stays, because it exists only on this device.
  */
 const VERSION = 1
 
@@ -57,6 +57,8 @@ const SAVED_ROWS = 1000
 const SAVE_MS = 1000
 /** A browser can leave a read of IndexedDB with no answer. Go on without. */
 const READ_MS = 1000
+/** The most time of one try to clear the copy. */
+const CLEAR_MS = 5000
 
 type MachineRecord = {
   base: string
@@ -89,14 +91,15 @@ type SavedSchema = DBSchema & {
   /** The count of clears of each base URL. */
   clears: { key: string; value: number }
 }
-const STORES = [
+/** The stores that the machine can give again. */
+const COPY_STORES = [
   "machines",
   "lists",
   "threads",
   "states",
   "entries",
-  "clears",
 ] as const
+const STORES = [...COPY_STORES, "clears"] as const
 type Write = IDBPTransaction<SavedSchema, typeof STORES, "readwrite">
 type Read = IDBPTransaction<SavedSchema, typeof STORES, "readonly">
 
@@ -112,6 +115,19 @@ function entriesOf(machine: string, id: string) {
 /** The keys of all records of a machine. */
 function ofMachine(machine: string) {
   return IDBKeyRange.bound([machine], [machine, []])
+}
+
+/** The answer of `work`, or an error when it takes longer than `ms`. */
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("IndexedDB is late.")), ms)
+  })
+  try {
+    return await Promise.race([work, late])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function dropThread(tx: Write, machine: string, id: string) {
@@ -156,7 +172,8 @@ export type SavedThreads = {
   forget(thread: string): Promise<void>
   /**
    * Drops all of the machine: this device may not read it any more. Each open
-   * page then stops its writes for good. A new page starts again.
+   * page then stops its writes for good. A new page starts again. When the
+   * device refuses, this page still stops, and the next call tries again.
    */
   clear(): Promise<void>
 }
@@ -184,15 +201,19 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
   let opening: Promise<IDBPDatabase<SavedSchema>> | null = null
   /** The count of clears when this page opened the copy. */
   let clears: number | null = null
+  /** This page neither reads nor writes the copy any more. */
   let closed = false
+  /** The copy of the machine is gone from the device. */
+  let cleared = false
   let grown = TRIM_STEP_BYTES
   const follows = new Map<string, Set<SavedFollow>>()
 
   const channel =
     typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(NAME)
   channel?.addEventListener("message", (message: MessageEvent<unknown>) => {
-    if (message.data !== base || closed) return
+    if (message.data !== base || cleared) return
     closed = true
+    cleared = true
     options.onCleared?.()
   })
   // A test process must not wait for the channel. A browser has no `unref`.
@@ -201,16 +222,23 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
   async function open(): Promise<IDBPDatabase<SavedSchema>> {
     const db = await openDB<SavedSchema>(NAME, VERSION, {
       upgrade(old) {
-        for (const store of old.objectStoreNames) old.deleteObjectStore(store)
-        for (const store of STORES) old.createObjectStore(store)
+        const has = (store: string) =>
+          [...old.objectStoreNames].some((name) => name === store)
+        for (const store of COPY_STORES) {
+          if (has(store)) old.deleteObjectStore(store)
+        }
+        for (const store of STORES) {
+          if (!has(store)) old.createObjectStore(store)
+        }
       },
       // A newer page needs another version: let it go on.
       blocking: (_from, _to, event) => (event.target as IDBDatabase).close(),
       terminated: () => (opening = null),
-    }).catch(async (error: unknown) => {
-      // An older page after a newer one: the copy starts again.
+    }).catch((error: unknown) => {
+      // The database is of a newer page. This page goes on with no copy, and
+      // leaves it whole: it can hold commands that wait.
       if (error instanceof DOMException && error.name === "VersionError") {
-        await deleteDB(NAME)
+        closed = true
       }
       throw error
     })
@@ -244,7 +272,9 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
 
   async function write(work: (tx: Write) => Promise<void>): Promise<void> {
     opening ??= open()
-    const tx = (await opening).transaction(STORES, "readwrite")
+    const db = await opening
+    if (closed) return
+    const tx = db.transaction(STORES, "readwrite")
     // A failure of `work` ends the transaction. The caller has its error.
     tx.done.catch(() => undefined)
     try {
@@ -293,6 +323,32 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
       if (bytes <= most) break
       await dropThread(tx, thread.machine, thread.id)
       bytes -= thread.bytes
+    }
+  }
+
+  /** Drops all of the machine in one transaction. */
+  async function empty() {
+    opening ??= open()
+    const tx = (await opening).transaction(STORES, "readwrite")
+    const done = tx.done
+    done.catch(() => undefined)
+    const machine = await tx.objectStore("machines").get(base)
+    if (machine !== undefined) await dropMachine(tx, machine.id)
+    await tx.objectStore("machines").delete(base)
+    // A late write of another page finds a new count, and stops.
+    const count = (await tx.objectStore("clears").get(base)) ?? 0
+    await tx.objectStore("clears").put(Math.max(count, clears ?? 0) + 1, base)
+    await done
+  }
+
+  /** Whether one try to clear the copy ended well. */
+  async function tryClear(work: () => Promise<void>): Promise<boolean> {
+    try {
+      await within(CLEAR_MS, work())
+      return true
+    } catch {
+      drop()
+      return false
     }
   }
 
@@ -487,15 +543,21 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
         if (machine !== undefined) await dropThread(tx, machine.id, thread)
       }),
     async clear() {
-      if (closed) return
-      await change(async (tx) => {
-        const machine = await tx.objectStore("machines").get(base)
-        if (machine !== undefined) await dropMachine(tx, machine.id)
-        await tx.objectStore("machines").delete(base)
-        // A late write of another page finds a new count, and stops.
-        await tx.objectStore("clears").put((clears ?? 0) + 1, base)
-      })
+      if (cleared) return
+      // No write of this page can follow, also when each try below fails.
       closed = true
+      const gone =
+        (await tryClear(empty)) ||
+        (await tryClear(empty)) ||
+        // This device may not keep the threads, so all of it goes. The new
+        // database has only the count, for a late write of another page.
+        (await tryClear(async () => {
+          await deleteDB(NAME)
+          await empty().catch(drop)
+        }))
+      // The next call, or the next page that the machine refuses, tries again.
+      if (!gone || cleared) return
+      cleared = true
       channel?.postMessage(base)
     },
   }
