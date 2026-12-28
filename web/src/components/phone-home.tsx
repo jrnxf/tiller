@@ -19,6 +19,7 @@ import {
   type ListThread,
   type OwnerLabel,
   type PhoneCardKind,
+  type RunnerView,
   type ThreadListSnapshot,
   type WorkLine,
 } from "@jrnxf/tiller/chat/client"
@@ -39,6 +40,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { useOwnMachine } from "@/api/own-machine"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
 import { AutomationMark } from "@/components/automation-mark"
 import { OwnerButtons, useRowCommands } from "@/components/full-list"
@@ -46,6 +48,7 @@ import { screens } from "@/components/nav"
 import { SidebarSheetContext } from "@/components/page"
 import { PlaceLabel } from "@/components/place-chip"
 import { RepoMark } from "@/components/repo-mark"
+import { isAway, RunnerBanner, useRunnerView } from "@/components/runner-state"
 import { useSettings } from "@/components/settings/use-settings"
 import { TaskMark } from "@/components/task-mark"
 import { RowStatus } from "@/components/thin-sidebar"
@@ -522,10 +525,39 @@ export function PhoneHomeSkeleton() {
   )
 }
 
+/** The home list with no row: no threads, or a machine that is away. */
+function EmptyHome({ view }: { view: RunnerView }) {
+  const machine = useOwnMachine()
+  if (isAway(view)) {
+    return (
+      <div
+        data-slot="phone-home-away"
+        role="status"
+        className="flex flex-col gap-1 py-6 text-center"
+      >
+        <p className="text-sm text-foreground">
+          {machine.label} does not answer.
+        </p>
+        <p className="text-xs text-muted-foreground">
+          The threads show again when it answers.
+        </p>
+      </div>
+    )
+  }
+  // Each other state has its words in the banner above.
+  if (view.state !== "ok" && view.state !== "restarting") return null
+  return (
+    <p className="py-6 text-center text-sm text-muted-foreground">
+      No threads yet.
+    </p>
+  )
+}
+
 /** The phone home list. */
 export function PhoneHome() {
   const snapshot = useThreadListSnapshot()
   const now = useClock()
+  const runner = useRunnerView()
   const groups = phoneGroupsOf(snapshot.threads, snapshot.needsYou)
   const scroller = React.useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = React.useState(false)
@@ -541,6 +573,8 @@ export function PhoneHome() {
       className="relative flex h-full min-h-0 flex-col"
     >
       <HomeHeader scrolled={scrolled} />
+      {/* An empty list says it in the place of the rows. */}
+      {!(empty && isAway(runner)) && <RunnerBanner />}
       <div
         ref={scroller}
         onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
@@ -552,9 +586,7 @@ export function PhoneHome() {
         {!snapshot.loaded ? (
           <ListSkeleton />
         ) : empty ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            No threads yet.
-          </p>
+          <EmptyHome view={runner} />
         ) : (
           <>
             {groups.needsYou.length > 0 && (

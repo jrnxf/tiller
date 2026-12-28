@@ -247,6 +247,7 @@ function listFrameOf(
  * (sent as `Last-Event-ID`) or from the start, with the archived filter
  * (protocol 5.21). After a cursor, the source sends each change, archived
  * or not. The frames end with the body. A refusal throws a `SourceError`.
+ * `heard` runs for each part of the body, so for a keepalive too.
  */
 export async function* listFrames(
   fetch: Fetch,
@@ -254,6 +255,7 @@ export async function* listFrames(
   cursor: string | null,
   archived: ArchivedFilter,
   signal: AbortSignal,
+  heard?: () => void,
 ): AsyncGenerator<ListFrame> {
   const url = listUrl(base, "/v1/threads/events", archived)
   const response = await fetch(url, {
@@ -266,7 +268,7 @@ export async function* listFrames(
   })
   if (!response.ok) throw await refusal(response)
   if (response.body === null) return
-  for await (const message of sseMessages(response.body)) {
+  for await (const message of sseMessages(response.body, heard)) {
     let data: unknown
     try {
       data = JSON.parse(message.data)

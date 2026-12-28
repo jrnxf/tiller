@@ -50,6 +50,11 @@ export type SourceState = {
   connection: SourceConnection
   /** The source gave its whole list once: the rows can leave their skeleton. */
   loaded: boolean
+  /**
+   * The rows and the info are of the saved copy of the device: the source
+   * has not given its list since the page opened.
+   */
+  saved: boolean
   /** The words of the last failure, or null. */
   problem: string | null
   /**
@@ -91,6 +96,7 @@ export function initialSourceState(config: SourceConfig): SourceState {
     info: null,
     connection: "connecting",
     loaded: false,
+    saved: false,
     problem: null,
     reason: null,
     answered: false,
