@@ -6,6 +6,8 @@
 //   folder that the runner does not work in.
 // - A read is some git calls, so its result serves for an hour. Two requests
 //   for one repository join one read.
+// - A failed read serves for a minute, so the requests for a folder that is
+//   gone do not each start git. A folder that comes back waits that long.
 import { repositoryKey } from "@jrnxf/tiller/chat/protocol"
 
 import { readIcon, type RepositoryIcon } from "./icon"
@@ -14,6 +16,9 @@ import type { Repository, ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 
 /** How long a read serves. No data supports the number. */
 export const ICON_FRESH_MS = 60 * 60_000
+
+/** How long a failed read serves. No data supports the number. */
+export const ICON_FAILED_MS = 60_000
 
 export type RepositoryIcons = {
   /**
@@ -44,8 +49,11 @@ export function openRepositoryIcons(options: {
   read?: (folder: string) => Promise<RepositoryIcon | null>
 }): RepositoryIcons {
   const { threads, repositories, now = Date.now, read = readIcon } = options
-  /** The last read of each repository that could be read. */
-  const known = new Map<string, { icon: RepositoryIcon | null; at: number }>()
+  /** The icon of each repository, and the time of its next read. */
+  const known = new Map<
+    string,
+    { icon: RepositoryIcon | null; until: number }
+  >()
   const reading = new Map<string, Promise<RepositoryIcon | null>>()
 
   /** The folders of a repository: those of the newest threads come first. */
@@ -70,14 +78,17 @@ export function openRepositoryIcons(options: {
     for (const folder of folders) {
       try {
         const icon = await read(folder)
-        known.set(key, { icon, at: now() })
+        known.set(key, { icon, until: now() + ICON_FRESH_MS })
         return icon
       } catch {
         // The folder is gone, or is no checkout: the next one may do.
       }
     }
     // No folder could be read, so nobody knows whether the icon changed.
-    return known.get(key)?.icon ?? null
+    // The icon from before stays.
+    const icon = known.get(key)?.icon ?? null
+    known.set(key, { icon, until: now() + ICON_FAILED_MS })
+    return icon
   }
 
   return {
@@ -91,9 +102,7 @@ export function openRepositoryIcons(options: {
         return null
       }
       const last = known.get(key)
-      if (last !== undefined && now() - last.at < ICON_FRESH_MS) {
-        return last.icon
-      }
+      if (last !== undefined && now() < last.until) return last.icon
       const running =
         reading.get(key) ??
         readNow(key, folders).finally(() => reading.delete(key))
