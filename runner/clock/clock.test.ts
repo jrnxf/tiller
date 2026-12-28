@@ -276,6 +276,42 @@ test("the due times of a sleep fold into one run", async () => {
   expect(h.turns).toHaveLength(1)
 })
 
+// "I paused an automation while my Mac was off and it ran in the morning."
+// The phone keeps the write and sends it again when no answer came.
+test("a write of a phone that comes again has one effect, also after a restart", async () => {
+  const h = setUp("2026-12-01T08:00:00Z")
+  await h.start()
+  const id = await h.make(cron("0 9 * * *"))
+  const pause = crypto.randomUUID()
+  valueOf(await h.clock().api.act(id, "pause", pause))
+  await h.stop()
+  await h.start()
+  h.tick("2026-12-02T09:00:30Z")
+  expect(h.turns).toEqual([])
+
+  // The owner turns it on at the machine, and then the pause comes again.
+  valueOf(await h.clock().api.act(id, "resume"))
+  const again = valueOf(await h.clock().api.act(id, "pause", pause))
+  expect(again).toMatchObject({ id, state: "active" })
+
+  const made = {
+    kind: "run",
+    name: "From the phone",
+    prompt: "Report.",
+    madeBy: { kind: "page" },
+    runner: h.runner().id,
+    provider: "claude",
+    model: "claude-haiku-5-5",
+    trigger: cron("0 9 * * *"),
+  } as const
+  const create = crypto.randomUUID()
+  const first = valueOf(await h.clock().api.create(made, create))
+  valueOf(await h.clock().api.remove(first.id))
+  const second = valueOf(await h.clock().api.create(made, create))
+  expect(second.id).toBe(first.id)
+  expect(valueOf(await h.clock().api.list())).toHaveLength(1)
+})
+
 // "A run from yesterday started this evening."
 test("a due time more than 12h late starts nothing, and tells the owner once", async () => {
   const h = setUp("2026-12-01T08:00:00Z")

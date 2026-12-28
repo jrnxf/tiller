@@ -279,13 +279,15 @@ function RunnerControl() {
       label={placeTitle(values)}
       row
       value={values.runner}
-      options={runners.map(({ id, name, own, state }) => ({
+      options={runners.map(({ id, name, own, state, takes }) => ({
         value: id,
         title: name,
-        line: RUNNER_LINES[state],
+        line:
+          state === "offline" && takes
+            ? "Offline, so the save waits"
+            : RUNNER_LINES[state],
         icon: own ? <LaptopIcon /> : <ServerIcon />,
-        // The save goes to that machine, so it has to answer.
-        disabled: state !== "online",
+        disabled: !takes,
       }))}
       onChange={pickRunner}
     />

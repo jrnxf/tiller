@@ -23,6 +23,7 @@ import {
 import { ApiRequestError, signinGate } from "@/api/client"
 import { loadHubFacts } from "@/api/new-thread-facts"
 import { appChooseFolder, appSettings } from "@/api/new-thread-ports"
+import { doorAway, outbox, waitingThread } from "@/api/outbox"
 import {
   hubClient,
   threadSourceOf,
@@ -31,11 +32,13 @@ import {
   protocolThreadsQuery,
 } from "@/api/protocol-source"
 import { queryClient } from "@/api/queries"
+import { loadSavedAutomations, savedAutomations } from "@/api/saved-automations"
 import { savedList, savedThreads } from "@/api/saved-threads"
 import { AutomationsSkeleton } from "@/components/automations/page-frame"
 import { PageHeader, ScreenError } from "@/components/page"
 import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
 import { Shell } from "@/components/shell"
+import { WaitingThreadPage } from "@/components/thread/waiting-threads"
 import { isPhoneNow, useIsPhone } from "@/hooks/use-media-query"
 import { removedPath } from "@/lib/removed-path"
 import { shell } from "@/lib/shell"
@@ -93,6 +96,11 @@ const shellRoute = createRoute({
 // nothing.
 const newThreadLoader = async () => {
   const client = await protocolClient()
+  // A machine that is off can take a minute to fail. The kept list of this
+  // device says enough for a first message that waits.
+  if (client !== null && (await savedList()) !== null && doorAway()) {
+    return { kind: "runner", client, down: true } as const
+  }
   if (client !== null) {
     const down = await Promise.all([
       queryClient.ensureQueryData(protocolInfoQuery),
@@ -189,6 +197,11 @@ const threadRoute = createRoute({
     if (client !== null && saved !== null) {
       return { kind: "runner" as const, client, summary: undefined, saved }
     }
+    // A new thread that waits on this device: the machine did not make it.
+    await outbox?.ready
+    if (waitingThread(threadId) !== null) {
+      return { kind: "waiting" as const }
+    }
     // The thread sources decide: a thread that the runner or the copy of
     // the hub holds gets the thread view, and any other id is gone (hub copy
     // issue 15). A runner that is down does not fail the route (desktop
@@ -225,7 +238,11 @@ const threadRoute = createRoute({
   ),
   component: function ThreadRoute() {
     const { threadId } = threadRoute.useParams()
-    const { client, kind, summary, saved } = threadRoute.useLoaderData()
+    const data = threadRoute.useLoaderData()
+    if (data.kind === "waiting") {
+      return <WaitingThreadPage key={threadId} threadId={threadId} />
+    }
+    const { client, kind, summary, saved } = data
     return (
       <ProtocolThreadPage
         key={threadId}
@@ -337,6 +354,10 @@ const automationsRoute = createRoute({
   path: "/automations",
   // The page says a failed read by itself, so the loader never throws.
   loader: async () => {
+    await loadSavedAutomations()
+    // The copy of the device shows at once. A machine that is off can leave
+    // each read below with no answer.
+    if (savedAutomations() !== null && doorAway()) return
     const machines = Promise.all(
       automationMachines
         .keys()
@@ -365,6 +386,7 @@ const automationsRoute = createRoute({
 const automationRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/automations/$id",
+  loader: loadSavedAutomations,
   component: function AutomationRoute() {
     const { id } = automationRoute.useParams()
     return <AutomationScreen key={id} id={id} />
@@ -381,6 +403,7 @@ const useFormStart = () =>
 const newAutomationRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/automations/new",
+  loader: loadSavedAutomations,
   component: function NewAutomationRoute() {
     return <AutomationFormScreen id={null} start={useFormStart()} />
   },
@@ -389,6 +412,7 @@ const newAutomationRoute = createRoute({
 const editAutomationRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/automations/$id/edit",
+  loader: loadSavedAutomations,
   component: function EditAutomationRoute() {
     const { id } = editAutomationRoute.useParams()
     return <AutomationFormScreen key={id} id={id} start={useFormStart()} />

@@ -43,14 +43,15 @@ export type SentenceOptions = {
   read: (text: string, signal: AbortSignal) => Promise<AutomationDraftAnswer>
   /** The body of the save for a draft, or null when a field is missing. */
   bodyOf: (draft: AutomationDraft) => AutomationCreate | null
-  create: (body: AutomationCreate) => Promise<Automation>
+  /** Null: it waits on this device for the machine. */
+  create: (body: AutomationCreate) => Promise<Automation | null>
   /** Opens the form, with what was read. */
   openForm: (text: string, draft: AutomationDraft | null) => void
   /**
    * The save worked. `clear`: the field still holds the saved text, so the
    * screen empties it. False when the owner typed the next sentence already.
    */
-  created: (automation: Automation, clear: boolean) => void
+  created: (automation: Automation | null, clear: boolean) => void
   /**
    * The save did not work, and the owner typed on, so no preview shows the
    * error. The screen must say it.

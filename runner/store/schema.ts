@@ -620,6 +620,19 @@ export const automationSettings = sqliteTable("automation_settings", {
     .notNull(),
 })
 
+/**
+ * The writes of a device that a repeat must not do again, by their key.
+ * Nothing prunes them: a person makes each change, so the table grows by one
+ * small row at a time, and a change can wait on a device for any time. With
+ * its key pruned, a late repeat would have a second effect.
+ */
+export const automationReceipts = sqliteTable("automation_receipts", {
+  key: text("key").primaryKey(),
+  /** The automation that the write made or changed. */
+  automation: text("automation").notNull(),
+  at: time("at").notNull(),
+})
+
 /** The last tick of the clock of the automations. One row. */
 export const automationClock = sqliteTable("automation_clock", {
   id: integer("id").primaryKey(),

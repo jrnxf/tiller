@@ -9,7 +9,7 @@ Each one starts at a time or on a GitHub event.
 
 Each automation lives on one machine: the one that runs it. That machine keeps its clock, and starts a run when it is awake. You need no server. An automation never moves to another machine.
 
-The Automations page shows the automations of each machine that the app reads, also the ones that an agent made in a thread. With two machines or more, each row names its machine. When a machine does not answer, the page says which one. You cannot change its automations until it answers.
+The Automations page shows the automations of each machine that the app reads, also the ones that an agent made in a thread. With two machines or more, each row names its machine. When a machine does not answer, the page says which one. The page then shows the copy that this device keeps, and says when the copy was last in step. A pause, an edit, a delete or a new automation waits on the device, and you can take it back until it goes. It goes when the machine answers and a page of the app is open. Until then the automation goes on as before, so a run that is due first still starts. A reminder that an agent makes puts one line in its thread at its time. It also sends a push to each paired phone or browser that has push notifications on.
 
 ## Make one
 

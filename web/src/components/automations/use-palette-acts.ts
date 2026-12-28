@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import * as React from "react"
 
-import { useAutomationActs } from "@/api/automation-acts"
+import { useAutomationActs, WAITS } from "@/api/automation-acts"
 import { automationMachines } from "@/api/automation-machines"
 import { NO_ANSWER, readAutomations } from "@/api/automations"
 import { keys } from "@/api/keys"
@@ -25,7 +25,8 @@ const LIST_WAIT_MS = 5000
 export type PaletteActs = {
   run: (automation: Automation) => Promise<void>
   pauseAll: () => Promise<void>
-  created: (automation: Automation) => void
+  /** Null: it waits on this device for the machine. */
+  created: (automation: Automation | null) => void
   /** A save failed after the owner typed the next text. */
   failed: (message: string) => void
 }
@@ -38,6 +39,10 @@ export function usePaletteActs(): PaletteActs {
   const starting = React.useRef(new Set<string>())
   const pausing = React.useRef(false)
   return React.useMemo(() => {
+    // "Paused" must be true, so a pause that waits does not count.
+    const reach = async (id: string, what: "pause" | "resume") => {
+      if (!(await act(id, what))) throw new Error(WAITS)
+    }
     const showAct = (id: string) => {
       const shown: { id?: string } = {}
       return {
@@ -53,6 +58,14 @@ export function usePaletteActs(): PaletteActs {
     }
     return {
       created: (automation) => {
+        if (automation === null) {
+          toast.add({
+            title: "The machine did not answer yet",
+            description: "The new automation waits on this device.",
+            timeout: FAILED_MS,
+          })
+          return
+        }
         const { shown, actionProps } = showAct(automation.id)
         shown.id = toast.add({
           title: `Created “${automation.name}”`,
@@ -128,11 +141,13 @@ export function usePaletteActs(): PaletteActs {
             })
             return
           }
-          const paused = await actOnEach(active, (id) => act(id, "pause"))
+          const paused = await actOnEach(active, (id) => reach(id, "pause"))
           const undo = async () => {
             // Only what this pause reached: one that the owner paused before
             // stays paused.
-            const back = await actOnEach(paused.done, (id) => act(id, "resume"))
+            const back = await actOnEach(paused.done, (id) =>
+              reach(id, "resume"),
+            )
             if (back.failed.length === 0) return
             toast.add({
               title: "Not each automation is active again",

@@ -164,7 +164,10 @@ export function AutomationFormScreen({
     }).defaults
   // The runner of this Mac can be down: the form shows with what is known.
   const ownWaits =
-    here && !late && [info, providers, rows].some(({ isPending }) => isPending)
+    here &&
+    !late &&
+    machines.find(({ own }) => own)?.lost !== true &&
+    [info, providers, rows].some(({ isPending }) => isPending)
   let shown = frozen
   if (shown === null && !ownWaits && limits && (threads.loaded || late)) {
     const picked = defaultsNow()
@@ -305,6 +308,8 @@ function Loaded({
             const at = machines.findIndex((one) => one.runner === runner)
             return settings[at] === undefined
           },
+          keeps: (runner) =>
+            machines.find((one) => one.runner === runner)?.keeps === true,
         }),
         names: {
           runner: nameOf,

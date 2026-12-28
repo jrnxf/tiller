@@ -44,6 +44,7 @@ import { useOwnMachine } from "@/api/own-machine"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
 import { AutomationMark } from "@/components/automation-mark"
 import { OwnerButtons, useRowCommands } from "@/components/full-list"
+import { LostCommands } from "@/components/lost-commands"
 import { screens } from "@/components/nav"
 import { SidebarSheetContext } from "@/components/page"
 import { PlaceLabel } from "@/components/place-chip"
@@ -52,6 +53,7 @@ import { isAway, RunnerBanner, useRunnerView } from "@/components/runner-state"
 import { useSettings } from "@/components/settings/use-settings"
 import { TaskMark } from "@/components/task-mark"
 import { RowStatus } from "@/components/thin-sidebar"
+import { WaitingThreads } from "@/components/thread/waiting-threads"
 import { Skeleton } from "@/components/ui/skeleton"
 import { QuotaMeta, useQuota } from "@/components/workspace/parts"
 import { useClock } from "@/lib/clock"
@@ -583,6 +585,8 @@ export function PhoneHome() {
       >
         <AutomationsRow />
         <UsageLine />
+        <WaitingThreads phone />
+        <LostCommands phone />
         {!snapshot.loaded ? (
           <ListSkeleton />
         ) : empty ? (

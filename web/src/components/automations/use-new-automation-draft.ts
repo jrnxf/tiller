@@ -43,7 +43,7 @@ export function useNewAutomationDraft({
   madeBy: AutomationMaker
   openForm: (start: AutomationFormStart) => void
   /** See `SentenceOptions`. */
-  created: (automation: Automation, clear: boolean) => void
+  created: (automation: Automation | null, clear: boolean) => void
   failed: (message: string) => void
 }): NewAutomationDraft {
   const { create } = useAutomationActs()
