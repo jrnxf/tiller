@@ -40,12 +40,13 @@ afterEach(() => {
     rmSync(folder, { recursive: true, force: true })
 })
 
-/** A fake runner: it notes each run, and prints the line of `start` or `stop`. */
+/** A fake runner: it notes each run, and prints the line of its command. */
 const RUNNER = `#!/bin/sh
 printf '%s\\n' "$*" >> "$HOME/ran"
 case "$1" in
   start) printf '%s\\n' '{"ok":true,"action":"start","status":"up","managed":"plain","started":true,"socket":"/s","id":"r1","build":"b"}' ;;
   stop) printf '%s\\n' '{"ok":true,"action":"stop","status":"down","stopped":true}' ;;
+  service) printf '%s\\n' '{"ok":true,"action":"remove","os":"linux"}' ;;
   serve) while :; do sleep 1; done ;;
 esac
 `
@@ -393,13 +394,24 @@ test("remove stops the runner and deletes the binaries, and the store of the hos
   expect(existsSync(store)).toBe(true)
 })
 
+/** What a version from before the service prints for `service remove --added`. */
+const NO_SUCH_COMMAND = {
+  ok: false,
+  error: "Usage: tiller-runner service install|remove|status [--json]",
+}
+
 /** A fake runner of `version` whose stop prints `stop`. */
-function versionRunner(home: string, version: string, stop: object) {
+function versionRunner(
+  home: string,
+  version: string,
+  stop: object,
+  service: object = NO_SUCH_COMMAND,
+) {
   const folder = join(home, REMOTE_FOLDER, "versions", version)
   mkdirSync(folder, { recursive: true })
   writeFileSync(
     join(folder, "tiller-runner"),
-    `#!/bin/sh\nprintf '%s %s\\n' ${version} "$*" >> "$HOME/ran"\nprintf '%s\\n' '${JSON.stringify(stop)}'\n`,
+    `#!/bin/sh\nprintf '%s %s\\n' ${version} "$*" >> "$HOME/ran"\nif [ "$1" = service ]; then printf '%s\\n' '${JSON.stringify(service)}'; else printf '%s\\n' '${JSON.stringify(stop)}'; fi\n`,
     { mode: 0o755 },
   )
 }
@@ -427,7 +439,7 @@ test("a remove from a newer app stops the runner of an older version, and a runn
   expect(removed.stdout).toBe("stopped\nremoved\n")
   expect(existsSync(join(home, REMOTE_FOLDER))).toBe(false)
   expect(readFileSync(join(home, "ran"), "utf8")).toBe(
-    "0.1.0-pre.10 stop --json\n0.1.0-pre.9 stop --json\n",
+    "0.1.0-pre.10 service remove --added --json\n0.1.0-pre.9 service remove --added --json\n0.1.0-pre.10 stop --json\n0.1.0-pre.9 stop --json\n",
   )
 
   versionRunner(home, "0.1.0-pre.10", OTHER_BINARY)
@@ -440,6 +452,38 @@ test("a remove from a newer app stops the runner of an older version, and a runn
   }
   expect(existsSync(join(home, REMOTE_FOLDER, "versions", "0.1.0-pre.9"))).toBe(
     true,
+  )
+})
+
+// Bug: I removed the machine, and after a reboot of the host tiller ran there
+// again, with a binary that was gone or with automations that I no longer see.
+test("a remove takes the service away before it stops the runner, and a service that stays keeps the machine and its binaries", () => {
+  const stopped = { ok: true, action: "stop", status: "down", stopped: true }
+  const { home, run } = setup({ sum: "none" })
+  // An older version that does not know the command hands on to the next.
+  versionRunner(home, "0.1.0-pre.38", stopped)
+  versionRunner(home, "0.1.0-pre.40", stopped, {
+    ok: false,
+    action: "remove",
+    os: "linux",
+    error: "systemctl --user disable --now failed with status 1.",
+  })
+  for (const script of [REMOVE_SCRIPT, STOP_SCRIPT]) {
+    const failed = run(script)
+    expect(failed.status).toBe(3)
+    expect(failed.stdout).toStartWith("fail stop ")
+  }
+  expect(readFileSync(join(home, "ran"), "utf8")).not.toContain("stop --json")
+
+  versionRunner(home, "0.1.0-pre.40", stopped, {
+    ok: true,
+    action: "remove",
+    os: "linux",
+  })
+  rmSync(join(home, "ran"))
+  expect(run(REMOVE_SCRIPT).stdout).toBe("stopped\nremoved\n")
+  expect(readFileSync(join(home, "ran"), "utf8")).toBe(
+    "0.1.0-pre.38 service remove --added --json\n0.1.0-pre.40 service remove --added --json\n0.1.0-pre.38 stop --json\n",
   )
 })
 

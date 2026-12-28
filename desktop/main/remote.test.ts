@@ -90,6 +90,8 @@ async function known(
     agents: [],
     stopsAtLogout: false,
     logoutScope: null,
+    atReboot: null,
+    lostEnv: [],
     fault: null,
     checkedAt: 0,
     ...extra,
