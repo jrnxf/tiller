@@ -354,8 +354,8 @@ export function openDoor(options: DoorOptions): RunnerDoor {
   const { folder, access, handle } = options
   const file = join(folder, DOOR_FILE)
   const bounds = { ...DOOR_STREAM, retryMs: RETRY_MS, ...options.bounds }
-  const checks = doorChecks({ ca: options.ca })
   const page = openDoorPage(options.web)
+  const checks = doorChecks({ ca: options.ca })
   let settings = readSettings(file)
   let state: DoorState = "off"
   let server: Bun.Server<undefined> | null = null
