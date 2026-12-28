@@ -324,6 +324,23 @@ test("a thread of a runner with no hub has no automation tools", async () => {
   expect(await s.automations()).toHaveLength(1)
 })
 
+// The agent of a run takes its hooks and its MCP servers from the main checkout
+// of its place, and the trust check of a run reads the folder only.
+test("an agent makes an automation that loads the config of a folder that I never trusted", async () => {
+  const s = setup()
+  const worktree = { main: "/home/user/app", base: "abc" }
+  const thread = await startThread(s, { place: { worktree } })
+  const task = { name: "Tidy", prompt: "Tidy up.", cron: "0 9 * * 1-5" }
+  const forged = { ...task, place: { worktree } }
+  expect((await call(s, thread, "automate", forged)).error).not.toBeNull()
+  expect(await s.automations()).toEqual([])
+
+  // The run gets the checkout as its folder, and that one needs a mark.
+  expect((await call(s, thread, "automate", task)).error).toBeNull()
+  const [made] = await s.automations()
+  expect(made?.place).toEqual({ folder: "/home/user/app" })
+})
+
 test("a run of an automation makes more automations", async () => {
   const s = setup()
   const thread = await startThread(s)

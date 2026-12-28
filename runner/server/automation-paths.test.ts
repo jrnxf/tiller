@@ -168,6 +168,24 @@ test("a refusal has no reason that the page can read", async () => {
   }
 })
 
+// The bug: Claude Code takes the hooks, the permissions and `.mcp.json` of a
+// worktree from its main checkout, and the trust check reads the folder only.
+test("an automation makes the agent load the config of a folder that I never trusted", async () => {
+  const s = setUp()
+  await s.core.ready
+  const place = { worktree: { main: "/etc", base: "abc" } }
+  const { id } = await s.make()
+  for (const [method, path, body] of [
+    ["POST", "", s.daily({ name: "Other", place })],
+    ["PATCH", `/${id}`, { place }],
+  ] as const) {
+    const response = await s.send(method, `/automations${path}`, body)
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: { code: "invalid" } })
+  }
+  expect((await s.act("GET", `/${id}`)).place).toBeNull()
+})
+
 // The bug: a page that is open shows the automation as it was.
 test("an open list hears nothing of an automation that changed", async () => {
   const s = setUp()

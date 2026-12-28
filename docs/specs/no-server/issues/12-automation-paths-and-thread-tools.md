@@ -2,7 +2,9 @@
 
 Status: built in PR 1161. Changed from the plan:
 
-- The paths answer on the socket. The door lists none of them until PR 1160 is merged. It needs one line for each path, and it must take a request with no body for pause, resume, run, restore and the deletes.
+- The paths answer on the socket and at the door. An act and a delete take no body, so the door now serves a path with no body.
+- An automation that names `place.worktree` is refused, on make and on change, for the socket, the door and the tools. The agent takes its hooks and its MCP servers from that folder, and the trust check does not read it.
+- A device can read the settings of automations and change their limits. It cannot change the default permission mode (403 `modes_refused`): that is the widest mode of a run with nobody present, and it stays after the device is removed.
 - A change of an automation is its own frame of the list stream, `automations`, with no automation in it. The app reads the automations again.
 - The tools have no pairing check, so each agent of the owner gets them. The client of the hub for the tools is gone. Only the report of the GitHub events still goes to the hub.
 
