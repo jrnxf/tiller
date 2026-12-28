@@ -66,7 +66,7 @@
     "build": "vite build --config web/vite.config.ts",
     "db:migrate": "bun platform/cli.ts migrate",
     "db:reset": "bun platform/cli.ts reset",
-    "typecheck": "bun node_modules/typescript-native/bin/tsc --noEmit -p platform/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p chat/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p runner/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p web/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p e2e/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p desktop/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p evals/tsconfig.json",
+    "typecheck": "bun node_modules/typescript-native/bin/tsc --noEmit -p platform/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p shared/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p chat/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p runner/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p web/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p e2e/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p desktop/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p evals/tsconfig.json",
     "types:build": "rm -rf dist/types && tsc -p tsconfig.types.json",
     "prepack": "bun run types:build && bun run build",
     "pack:check": "bun scripts/pack-check.ts",

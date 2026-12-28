@@ -10,11 +10,14 @@ import {
   type Refusal,
 } from "@jrnxf/tiller/chat/protocol"
 
+import {
+  AutomationError,
+  type AutomationErrorCode,
+} from "../../shared/automations/limits"
+import { checkAutomationMode } from "../../shared/automations/modes"
 import { unarchiveIdOf } from "../db/automation-runs"
 import { readAutomationSettings } from "../db/automation-settings"
 import { readCopyRow } from "../db/copy-reads"
-import { AutomationError, type AutomationErrorCode } from "./limits"
-import { checkAutomationMode } from "./modes"
 
 import type { Db } from "../db/pool"
 

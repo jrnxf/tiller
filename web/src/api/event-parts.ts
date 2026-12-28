@@ -8,7 +8,7 @@ import {
   type EventTrigger,
   type GitHubEventName,
 } from "@jrnxf/tiller/chat/protocol"
-import { ruleWords } from "@platform/automations/trigger"
+import { ruleWords } from "@shared/automations/trigger"
 import { z } from "zod"
 
 export const EVENTS = [

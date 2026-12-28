@@ -1,6 +1,6 @@
 # The gate
 
-Status: not started.
+Status: built in PR 1158. The results are in [section 2.5 of the spec](../spec.md#25-results-of-the-gate). The spike is on the branch `spike/no-server-gate`, not merged. Changed from the plan: WebKit did not run, because its system libraries need a password to install. Two local reverse proxies with the certificate of a test authority were the HTTPS front, because the test machine cannot reach a front with a public certificate.
 
 Wave 0. Spec: [tiller with no server](../spec.md), section 4.
 

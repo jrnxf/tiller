@@ -18,6 +18,7 @@ import {
 } from "drizzle-orm"
 import { randomUUID } from "node:crypto"
 
+import { detailOf } from "../../shared/automations/text"
 import {
   readRunEventsIn,
   setEventsRunIn,
@@ -33,7 +34,6 @@ import {
   AUTOMATION_TASK,
   syncJob,
   toRecord,
-  type AutomationRecord,
   type AutomationWriteOptions,
 } from "./automations"
 import { moveMailboxIn } from "./mailbox"
@@ -46,28 +46,13 @@ import {
 } from "./schema"
 import { inTransaction, ormOf } from "./transaction"
 
-/** Why a due time started no run. The words of each one are in the UI. */
-export type AutomationPassReason =
-  /** Skipped: the last run of this automation still works. */
-  | "still_working"
-  /** Skipped: the last run waits on an approval or an answer. */
-  | "waits_on_you"
-  /** Skipped: a "Run now" while a command waits for the runner already. */
-  | "waits_for_runner"
-  /** Skipped: the runs of the day reached the limit. */
-  | "daily_cap"
-  /** Skipped: the owner paused or changed it while the events waited. */
-  | "changed"
-  /**
-   * Missed: the runner was offline. Events that waited too long for a run
-   * are missed with the reason of that run.
-   */
-  | "runner_away"
-  /** Missed: the service did not run, or its fire failed on each try. */
-  | "hub_away"
-
-/** Who started a run: the trigger, or the owner with "Run now". */
-export type AutomationRunBy = "trigger" | "owner"
+import type { RunAsk } from "../../shared/automations/asks"
+import type { AutomationRecord } from "../../shared/automations/record"
+import type {
+  AutomationPassReason,
+  AutomationRunBy,
+} from "../../shared/automations/run"
+import type { RunEnd } from "../../shared/automations/run-end"
 
 export type AutomationRunRow = typeof automationRuns.$inferSelect
 
@@ -81,24 +66,6 @@ export type RunNowJob = {
   run: string
   /** When the owner asked, in ms. */
   at: number
-}
-
-const DETAIL_MAX = 200
-
-/**
- * A text of an agent as a text column gives it back: the column refuses
- * U+0000, and changes half of an emoji.
- */
-export function columnText(text: string): string {
-  return text.replaceAll("\u0000", "").replace(/\p{Surrogate}/gu, "\uFFFD")
-}
-
-/** The one line of the history. The cut is by code point. */
-export function detailOf(text: string | undefined): string | null {
-  const line = columnText(text ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-  return line ? Array.from(line).slice(0, DETAIL_MAX).join("") : null
 }
 
 /** The end of a row: its last due time. */
@@ -459,9 +426,6 @@ export async function startRunIn(
   )
 }
 
-/** The ask that a run waits on: when it came, and its words. */
-export type RunAsk = { since: Date; words: string }
-
 /**
  * Sets a run to wait on the owner, or back to work with null. `waitedMs` is
  * the time of its waits that are over.
@@ -483,17 +447,6 @@ export async function setRunAskIn(
       })
       .where(eq(automationRuns.id, id)),
   )
-}
-
-/** How a run ended. `waitedMs` is the time that it waited on the owner. */
-export type RunEnd = {
-  /** The cause of a failure, or null for a run that did its work. */
-  failed: string | null
-  /** It had nothing to report (automations spec 5.7). */
-  quiet?: boolean
-  /** The start of its answer or its error, or why it was quiet. */
-  detail: string | undefined
-  waitedMs: number | null
 }
 
 /** Ends a run with the end of its turn. */

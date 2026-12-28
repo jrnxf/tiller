@@ -10,7 +10,10 @@ import {
   type AutomationSettingsPatch,
 } from "@jrnxf/tiller/chat/protocol"
 
-import { defaultLimits, type AutomationLimits } from "../automations/limits"
+import {
+  defaultLimits,
+  type AutomationLimits,
+} from "../../shared/automations/limits"
 import { run, type Db } from "./pool"
 import { automationSettings } from "./schema"
 import { inTransaction, ormOf } from "./transaction"

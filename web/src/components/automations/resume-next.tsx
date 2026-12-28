@@ -1,7 +1,7 @@
 // What a resume gives: the next time of a paused automation. The service
 // sends none while it is paused. This file brings the due times (croner), so
 // a paused card loads it by itself.
-import { nextDueTimes } from "@platform/automations/trigger"
+import { nextDueTimes } from "@shared/automations/trigger"
 
 import { nextTimes, triggerOf, zoneOf } from "@/api/receipt-view"
 

@@ -24,7 +24,7 @@ import {
 } from "./sentence-draft"
 import { useClockValue } from "@/lib/clock"
 
-import type { AutomationLimits } from "@platform/automations/limits"
+import type { AutomationLimits } from "@shared/automations/limits"
 
 const MINUTE = 60_000
 const AWAY_STATUS = new Set([404, 502, 503, 504])
