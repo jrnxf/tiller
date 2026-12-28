@@ -62,9 +62,8 @@ import { makeFakeDriver, type FakeTurn } from "./drivers/fake"
 import { startEventLoop } from "./events/loop"
 import { makeTriggerList } from "./events/triggers"
 import { makeGithubClient } from "./github/client"
-import { makeAutomationApi } from "./hub/automations"
-import { openRunnerHubLine, type HubLine } from "./hub/line"
-import { HUB_FILE, hubIsPaired } from "./hub/pairing"
+import { makeGitHubReportApi } from "./hub/automations"
+import { openRunnerHubLine } from "./hub/line"
 import { runnerName } from "./identity"
 import { openRunnerLog, type RunnerLog } from "./launchd/log"
 import {
@@ -585,7 +584,6 @@ async function main() {
     secrets,
     tools: threadTools,
     instructions: toolInstructions,
-    paired: () => hubIsPaired(join(folder, HUB_FILE)),
   })
   const scriptFile = process.env.TILLER_RUNNER_FAKE_SCRIPT
   const script = scriptFile ? readFakeScript(scriptFile) : null
@@ -606,11 +604,7 @@ async function main() {
     sandbox,
   )
   const name = await runnerName()
-  let line: HubLine | null = null
   const github = makeGithubClient()
-  // The line opens after the core. A tool call needs a turn, so it comes
-  // later still.
-  const automations = makeAutomationApi({ hub: () => line?.target() ?? null })
   const core: Runner = startRunner({
     folder,
     secrets,
@@ -623,7 +617,6 @@ async function main() {
     onDeleted: (thread) => registry.revoke(thread),
     // The watch runs `gh` with the PATH of the login shell, read above.
     github,
-    automations,
     // The owner's drafts run Claude Code with the owner's sign-in, as a
     // thread does. A fake runner of a test drafts nothing.
     ...(script === null
@@ -651,7 +644,6 @@ async function main() {
     // The read can start a Codex process: not for a fake runner of a test.
     ...(script === null ? { limits: readLimits } : {}),
   })
-  line = hub
   const terminals = openTerminals({ core })
   let server: RunnerServer
   try {
@@ -668,7 +660,7 @@ async function main() {
     signIn: () => core.github(),
     checkSignIn: () => core.checkGithub(),
     store: core.events,
-    report: automations.report,
+    report: makeGitHubReportApi({ hub: () => hub.target() }).report,
   })
   hub.start()
   const served = server

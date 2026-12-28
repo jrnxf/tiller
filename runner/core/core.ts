@@ -79,7 +79,6 @@ import type {
 
 import type { Ask } from "../drivers/ask"
 import type { GithubClient } from "../github/client"
-import type { AutomationApi } from "../hub/automations"
 import type {
   ApprovalAsk,
   ApprovalReply,
@@ -155,8 +154,6 @@ export type RunnerOptions = {
    * `pullRequests`.
    */
   github?: GithubClient
-  /** The automations of the hub (automations spec 5.12). */
-  automations?: AutomationApi
   /**
    * The model call of the owner's drafts (owner git spec 5.4). With none,
    * `git.draft` is refused with `command_unknown`.
@@ -343,8 +340,8 @@ export type Runner = {
   readonly pulls: PullRequestAccess | null
   /** The files that a thread shows with `chat.show` (runner spec 5.10). */
   readonly shows: ShowAccess
-  /** The automations for their tools, or null with no hub client. */
-  readonly automations: AutomationAccess | null
+  /** The automations of this runner, for their tools. */
+  readonly automations: AutomationAccess
   /** Writes the note of a run for the next one (automations spec 5.8). */
   readonly note: ToolRunner["note"]
   /** The secret cards for `chat.request_secret` (secret prompt spec 5.3). */
@@ -1352,26 +1349,6 @@ export function startRunner(options: RunnerOptions): Runner {
     }
   }
 
-  // The tools of the automations write the receipt of each change in the
-  // log of the thread (automations spec 5.12).
-  const automations: AutomationAccess | null =
-    options.automations === undefined
-      ? null
-      : {
-          api: options.automations,
-          async record(thread, turn, event) {
-            const host = hosts.get(thread)
-            if (host === undefined || host.closed || host.deleting) return false
-            return host.automation(turn, event).catch((error: unknown) => {
-              console.error(
-                "The receipt of an automation was not written:",
-                error,
-              )
-              return false
-            })
-          },
-        }
-
   // chat.show (runner spec 5.10). A thread shows a file from the folder of
   // its place and from the folder of its copies. When the place names none,
   // a Codex or ACP driver starts in the home folder (runner/main.ts), and
@@ -1415,6 +1392,24 @@ export function startRunner(options: RunnerOptions): Runner {
     core: { command, watch: watchThreads, ready },
     now: clock,
   })
+
+  // Each open list hears of a change, whoever made it: the owner, the agent of
+  // a thread, or the clock itself.
+  automationClock.onChange(() => list.automations())
+
+  // The tools of the automations write the receipt of each change in the
+  // log of the thread (automations spec 5.12).
+  const automations: AutomationAccess = {
+    api: automationClock.api,
+    async record(thread, turn, event) {
+      const host = hosts.get(thread)
+      if (host === undefined || host.closed || host.deleting) return false
+      return host.automation(turn, event).catch((error: unknown) => {
+        console.error("The receipt of an automation was not written:", error)
+        return false
+      })
+    },
+  }
 
   return {
     id,
