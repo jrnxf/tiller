@@ -28,14 +28,10 @@ function startOutbox(): Outbox {
     fetch: windowFetch,
     onSignedOut: requireSignin,
   })
-  // A removed device keeps no message and sends none later: the next owner of
-  // the device must not find them, and a new pairing is a new start.
+  // A device that hears of its removal keeps no message and sends none later:
+  // the next owner of the device must not find them. One that pairs again
+  // before it hears of it keeps them, as it keeps the saved copy.
   signinGate.subscribe(() => void box.clear())
-  const wake = () => box.wake()
-  window.addEventListener("online", wake)
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") wake()
-  })
   return box
 }
 
@@ -63,9 +59,9 @@ function boxes(): Box[] {
 }
 
 /**
- * Sends what waits when a machine answers again. One call for the app, at
- * its root: the sign-in page must ask the machine for nothing before the
- * pairing, because a 401 there takes the place of the page.
+ * Sends what waits, now and each time that a machine can answer again. One
+ * call for the app, in its shell: the pairing page has no shell. It must ask
+ * the machine for nothing, because a 401 there takes the place of the page.
  */
 export function useOutboxWake(): void {
   const open = useThreadListValue(({ sources }) =>
@@ -83,6 +79,24 @@ export function useOutboxWake(): void {
     }
     before.current = now
   }, [open])
+  React.useEffect(() => {
+    const wake = () => {
+      for (const { box } of boxes()) box.wake()
+    }
+    wake()
+    const show = () => {
+      if (document.visibilityState === "visible") wake()
+    }
+    // A machine that the owner adds or pairs again has a new outbox.
+    const off = otherMachines.subscribe(wake)
+    window.addEventListener("online", wake)
+    document.addEventListener("visibilitychange", show)
+    return () => {
+      off()
+      window.removeEventListener("online", wake)
+      document.removeEventListener("visibilitychange", show)
+    }
+  }, [])
 }
 
 const sourceAt = (key: string) =>

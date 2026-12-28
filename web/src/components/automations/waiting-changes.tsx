@@ -84,12 +84,17 @@ const UNTIL_THEN: Record<string, string> = {
   change: " Until then, it goes on without the edit.",
 }
 
-function lineOf({ row, change }: WaitingChange, name: string): string {
+/** "Edit did not work.", with the reason. */
+export function refusedChangeWords({ row, change }: WaitingChange): string {
   const what = WHAT[change.does]
-  if (row.state === "refused") {
-    const why = row.reason?.message ?? "The machine refused it."
-    return what === undefined ? why : `${what} did not work. ${why}`
-  }
+  const why = row.reason?.message ?? "The machine refused it."
+  return what === undefined ? why : `${what} did not work. ${why}`
+}
+
+function lineOf(one: WaitingChange, name: string): string {
+  const { row, change } = one
+  if (row.state === "refused") return refusedChangeWords(one)
+  const what = WHAT[change.does]
   if (row.starts > 0) {
     const sent = `sent to ${name}, no answer yet.`
     return what === undefined

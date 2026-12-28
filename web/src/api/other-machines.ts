@@ -186,6 +186,8 @@ const signedOut = () =>
     "That machine does not know this device any more. Pair again.",
   )
 
+const wrong = () => refusal(410, "machine_replaced", REPLACED)
+
 /** One request with a bearer. Nothing else in the app sends one. */
 export function withBearer(
   origin: string,
@@ -239,7 +241,6 @@ export function machineFetch({
   let sureAt = Number.NEGATIVE_INFINITY
   /** Aborts what runs when another runner answers. */
   const other = new AbortController()
-  const wrong = () => refusal(410, "machine_replaced", REPLACED)
 
   async function send(input: string, init: RequestInit): Promise<Response> {
     const response = await withBearer(origin, credential, input, {
@@ -374,13 +375,6 @@ if (atDoor) {
     records = readRecords()
     sync()
   })
-  const wake = () => {
-    for (const { outbox } of reachable) outbox.wake()
-  }
-  window.addEventListener("online", wake)
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") wake()
-  })
 }
 
 export const otherMachines = {
@@ -410,11 +404,12 @@ export const useOtherMachines = (): readonly MachineFacts[] =>
 export const bearerAt = (origin: string): string | null =>
   readRecords().find((one) => one.origin === origin)?.credential ?? null
 
+const noFetch: Fetch = () => Promise.reject(new TypeError("No machine."))
+
 /** Drops what an older machine at this address left on the device. */
 async function wipe(origin: string) {
-  const fetch: Fetch = () => Promise.reject(new TypeError("No machine."))
   await clearCopies({
-    outbox: openOutbox({ base: origin, fetch }),
+    outbox: openOutbox({ base: origin, fetch: noFetch }),
     saved: openSavedThreads({ base: origin }),
   })
 }

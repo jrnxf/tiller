@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { expect, test } from "bun:test"
 
-import { type Command, type Draft } from "../../protocol"
+import { type Command, type Draft, type SendHow } from "../../protocol"
 import { openOutbox, type OutboxBody, type OutboxRow } from "./outbox"
 
 const until = async (what: () => boolean) => {
@@ -13,47 +13,77 @@ const until = async (what: () => boolean) => {
  * does. `turns` holds the text of each message that had an effect.
  */
 function machineOf(name: string) {
-  const answers = new Map<string, unknown>()
+  const answers = new Map<string, { body: string; receipt: unknown }>()
   const machine = {
     base: `https://${name}.example.com`,
+    /** The machine that answers at the address. */
+    id: name,
     turns: [] as string[],
+    /** The `how` of each of them. */
+    hows: [] as SendHow[],
     on: true,
     /** The next answers that get lost on the way back. */
     lost: 0,
+    /** The next commands that get lost on the way there. */
+    cut: 0,
+    /** The next commands that the machine fails on. */
+    broken: 0,
     /** Holds each command at the door until it resolves. */
     door: Promise.resolve(),
     async fetch(input: string, init?: RequestInit): Promise<Response> {
       if (!machine.on) throw new TypeError("Failed to fetch")
       if (input.endsWith("/v1/info")) {
         const versions = { min: 1, max: 1 }
-        return Response.json({ kind: "runner", id: name, name, versions })
+        return Response.json({ kind: "runner", id: machine.id, name, versions })
       }
       const command = JSON.parse(String(init?.body)) as Command & {
         draft: Draft
+        how: SendHow
       }
       await machine.door
-      if (!answers.has(command.id)) {
+      if (machine.cut > 0) {
+        machine.cut -= 1
+        throw new TypeError("Failed to fetch")
+      }
+      if (machine.broken > 0) {
+        machine.broken -= 1
+        const error = { code: "internal", message: "It failed." }
+        return Response.json({ error }, { status: 500 })
+      }
+      const body = String(init?.body)
+      const first = answers.get(command.id)
+      if (first !== undefined && first.body !== body) {
+        const reason = { code: "id_reused", message: "Another body." }
+        return Response.json({ command: command.id, state: "refused", reason })
+      }
+      if (first === undefined) {
         machine.turns.push(command.draft.text)
-        answers.set(command.id, { command: command.id, state: "accepted" })
+        machine.hows.push(command.how)
+        const receipt = { command: command.id, state: "accepted" }
+        answers.set(command.id, { body, receipt })
       }
       if (machine.lost > 0) {
         machine.lost -= 1
         throw new TypeError("Failed to fetch")
       }
-      return Response.json(answers.get(command.id))
+      return Response.json(answers.get(command.id)?.receipt)
     },
   }
   return machine
 }
 
-const message = (text: string, thread: string): OutboxBody => ({
+const message = (
+  text: string,
+  thread: string,
+  how: SendHow = "auto",
+): OutboxBody => ({
   kind: "command",
   command: {
     type: "message.send",
     id: crypto.randomUUID(),
     thread,
     draft: { id: crypto.randomUUID(), text },
-    how: "auto",
+    how,
   },
 })
 
@@ -100,6 +130,7 @@ test("my second message arrived before the first", async () => {
   const next = openOutbox(mac)
   await next.ready
   expect(next.snapshot().rows).toHaveLength(3)
+  next.wake()
   await until(() => mac.turns.length > 0)
   await next.send(message("fourth", "one"), "order")
   next.wake()
@@ -127,5 +158,88 @@ test("a message that I took back still started a turn", async () => {
   open()
   await until(() => page.snapshot().rows.length === 0)
   expect(mac.turns).toEqual(["wait for me"])
+  page.close()
+})
+
+test("a Send now of the evening stopped the turn of the morning", async () => {
+  // The first one never arrives. The answer to the second one gets lost.
+  for (const arrives of [false, true]) {
+    const mac = machineOf(`late-${arrives}`)
+    let time = Date.now()
+    const page = openOutbox({ ...mac, fetch: mac.fetch, now: () => time })
+    mac[arrives ? "lost" : "cut"] = 1
+    const sent = await page.send(message("stop it", "one", "interrupt"), null)
+    expect(sent.state).toBe("waiting")
+
+    time += 5 * 60 * 60 * 1000
+    page.wake()
+    await until(() => page.snapshot().rows[0]?.state === "refused")
+    expect(mac.turns).toHaveLength(arrives ? 1 : 0)
+    expect(page.snapshot().rows[0]?.reason?.code).toBe("outbox_failed")
+
+    // The owner sends it again: one effect, and no cut of the turn of now.
+    const [row] = page.snapshot().rows
+    expect((await page.retry(row?.id ?? "")).state).toBe("accepted")
+    expect(mac.turns).toEqual(["stop it"])
+    expect(mac.hows).toEqual([arrives ? "interrupt" : "auto"])
+    page.close()
+  }
+})
+
+test("a retry ran my message a second time after another machine answered", async () => {
+  const mac = machineOf("first")
+  const page = openOutbox(mac)
+  mac.lost = 1
+  await page.send(message("ship it", "one"), "first")
+  mac.id = "second"
+  page.wake()
+  await until(() => page.snapshot().rows[0]?.state === "refused")
+  const [row] = page.snapshot().rows
+  expect(row?.reason?.message).toContain("may have got this")
+
+  mac.id = "first"
+  expect((await page.retry(row?.id ?? "")).state).toBe("accepted")
+  expect(mac.turns).toEqual(["ship it"])
+  page.close()
+})
+
+test("one failed read of the device hid my messages until a new page", async () => {
+  const mac = machineOf("unread")
+  mac.on = false
+  const old = openOutbox(mac)
+  await old.send(message("still here", "one"), "unread")
+  old.close()
+
+  const { open } = indexedDB
+  indexedDB.open = () => {
+    indexedDB.open = open
+    throw new DOMException("It failed.", "UnknownError")
+  }
+  const page = openOutbox(mac)
+  await page.ready
+  expect(page.snapshot().rows).toHaveLength(0)
+  mac.on = true
+  page.wake()
+  await until(() => mac.turns.length > 0)
+  expect(mac.turns).toEqual(["still here"])
+  page.close()
+})
+
+test("four dropped connections and one error gave up my message", async () => {
+  const mac = machineOf("drops")
+  const page = openOutbox(mac)
+  mac.cut = 4
+  await page.send(message("keep on", "one"), "drops")
+  while (mac.cut > 0) {
+    const { cut } = mac
+    page.wake()
+    await until(() => mac.cut < cut)
+  }
+  mac.broken = 1
+  page.wake()
+  await until(() => mac.broken === 0)
+  page.wake()
+  await until(() => mac.turns.length > 0)
+  expect(mac.turns).toEqual(["keep on"])
   page.close()
 })

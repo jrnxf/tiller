@@ -240,7 +240,7 @@ A device credential can already send a message to an agent, and the agent runs c
   - A 401 clears the copy and the outbox in each open tab: a removed device keeps no text, and sends none later. A machine that does not answer keeps both.
 - A message sent with no connection waits in an outbox on the device. The page shows it as waiting, and the owner can take it back. Each command keeps its receipt key, so a repeat sends it once.
   - A new thread and a change of an automation wait too. An approval, an answer, Stop and "Run now" do not: hours later they can do harm.
-  - The commands leave in order. A refused one shows its reason and does not hold the later ones. A failure that can pass holds them.
+  - The commands leave in order. A refused one shows its reason and does not hold the later ones. A failure that can pass holds them. One with no known result keeps its key when the owner tries again.
   - The owner can take a command back until its send starts.
 - The outbox sends when the page is open and the machine answers. This replaces the mailbox of the hub.
 - The copy and the outbox live in one module with a small interface: read a thread, follow it, queue a command, take it back.
