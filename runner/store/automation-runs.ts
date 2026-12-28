@@ -5,6 +5,9 @@
 // of the runner took it. So a crash between the row and the start leaves the
 // command here, and the next start sends the same one again: its id is the id
 // of the run, and the core does a command once.
+//
+// The row of a reminder has its end from the start. It holds the line of the
+// thread in `sends`, and the push in `tells`, each until someone took it.
 import { gitHubEventsWords } from "@jrnxf/tiller/chat/protocol"
 import {
   and,
@@ -59,6 +62,10 @@ export type AutomationRunRows = {
   open(automation: string): AutomationRunRow | null
   /** Each run with no end. */
   allOpen(): AutomationRunRow[]
+  /** Each row whose command the core did not take yet. */
+  unsent(): AutomationRunRow[]
+  /** Each reminder whose push nobody took yet. */
+  untold(): AutomationRunRow[]
   /** The due times of `slots` that no row holds. */
   unfired(automation: string, slots: readonly DueSlot[]): DueSlot[]
   /**
@@ -136,6 +143,19 @@ export function automationRunRows(
     )
   }
 
+  /** The rows that still hold something to give away, the oldest first. */
+  const waiting = (
+    column: typeof automationRuns.sends | typeof automationRuns.tells,
+  ): AutomationRunRow[] =>
+    run(() =>
+      orm
+        .select()
+        .from(automationRuns)
+        .where(isNotNull(column))
+        .orderBy(asc(automationRuns.dueAt), asc(automationRuns.id))
+        .all(),
+    )
+
   /** The rows just before and just after a time. */
   function beside(automation: string, at: Date): AutomationRunRow[] {
     const { dueAt } = automationRuns
@@ -190,6 +210,9 @@ export function automationRunRows(
           .orderBy(asc(automationRuns.dueAt), asc(automationRuns.id))
           .all(),
       ),
+
+    unsent: () => waiting(automationRuns.sends),
+    untold: () => waiting(automationRuns.tells),
 
     unfired(automation, slots) {
       const [first] = slots
