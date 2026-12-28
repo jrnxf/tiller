@@ -2,6 +2,8 @@
 
 Status: the owner made these picks on 2026-12-25 and 2026-12-26, in three review pages with sketches and mocks. The build is planned in [the automations spec](../specs/automations/spec.md). Nothing is built.
 
+Amended on 2026-12-28. The runner decides when and does the work, so item 1 and the last consequence do not hold (decision [0024](0024-tiller-needs-no-server.md)).
+
 This record amends two earlier ones:
 
 - Decision [0013](0013-product-scope.md), item 2, left "a second scheduler in the app" out of the first build. That part comes back, as 0013 allows ("a part of decision 2 comes back when the owner's own use asks for it"). It is not a second scheduler: the one job queue of the service keeps the clock.

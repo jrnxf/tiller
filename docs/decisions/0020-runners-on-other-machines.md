@@ -4,6 +4,8 @@ Status: the owner picked each option on 2026-12-24. The first pull request of th
 Option 2 changed on 2026-12-24 after a measurement: linger does not keep the runner (runner spec 5.19).
 Option 2 changed again on 2026-12-28: a Linux host with an active automation gets a systemd user service (runner spec 5.20). A host with no automation keeps the plain process.
 
+Amended on 2026-12-28. No hub exists, so an added machine pairs with none. The Mac app reads it over SSH (decision [0024](0024-tiller-needs-no-server.md)).
+
 ## Question
 
 The Mac app adds a Linux box, a home server or another Mac over SSH, and runs threads there. These choices last:

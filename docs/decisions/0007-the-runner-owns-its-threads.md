@@ -2,6 +2,8 @@
 
 Status: the owner picked the option on 2026-12-19, in a review of four options. The owner approved the record for the repository on 2026-12-20. The types and rules of the thread protocol are built. The runner and the hub copy are not.
 
+Amended on 2026-12-28. The hub, its copy and its mailbox go, and the phone talks to the runner. One writer for each thread stays (decision [0024](0024-tiller-needs-no-server.md)).
+
 ## Question
 
 The owner wants threads that a person drives, on a Mac, a phone and a desktop app, next to the agents that run alone on the host. Three kinds of parts exist in each option:

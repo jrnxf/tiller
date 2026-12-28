@@ -2,6 +2,8 @@
 
 Status: the owner made the picks on 2026-12-26 and 2026-12-27, the last six in a review page with mocks. The design is in [the event triggers spec](../specs/event-triggers/spec.md). The status line of each issue file there says what is built.
 
+Amended on 2026-12-28. The events go to the clock of the same runner, and to no service (decision [0024](0024-tiller-needs-no-server.md)).
+
 This record amends decision [0021](0021-automations.md):
 
 - Item 14 left event triggers for later. They come now.
