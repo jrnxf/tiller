@@ -1,6 +1,6 @@
 # Spec: thread sections
 
-Status: a plan. Not approved yet. The owner's open decisions are in section 8.
+Status: approved. Section 5 has the state of each task.
 Date: 2026-12-27.
 
 Each task has its own file in [issues/](issues/). The layout is in [the issue tracker note](../../agents/issue-tracker.md). The facts behind this plan are in [research.md](research.md).
@@ -195,8 +195,9 @@ The section rule never reads local storage. The last task removes the mover and 
 
 ### 4.10 The screens
 
-**The sidebar.** Sections are the default. From the top: the Active rows with no header, then Working, Snoozed and Settled, each with a header of 13px that shows the name and the count. A section with no thread shows no header.
+**The sidebar.** Sections are the default. From the top: the Active rows with no header, then Working, Snoozed and Settled, each with a header of 12px that shows the name and the count. A section with no thread shows no header.
 
+- **The place of the sections.** With free space in the list, Working, Snoozed and Settled sit at its bottom, over the foot bar, as in T3. With no free space they follow the active rows and scroll with them.
 - **Folds.** A click on a header folds the section. The device keeps the folds under a new key. Working starts open. Snoozed and Settled start folded, so the list opens on what matters now.
 - **The tree.** Children stay under their parent, with the fold of today.
 - **The virtual list.** A section is a header item, as a repository group is today. Settled shows its first 10 rows and one "Show more" item.
@@ -204,7 +205,7 @@ The section rule never reads local storage. The last task removes the mover and 
 - **Stable ids.** The commands `settle`, `unsettle` and `wake` in `web/src/lib/keys.ts`. The sections `section-working`, `section-snoozed` and `section-settled`.
 - **Group order by drag.** Sections have a fixed order. No drag.
 
-**The view by repository.** It stays as a choice of each device, in the menu of the sidebar: "Sections" (default) or "Repositories". In the repository view, the groups hold the Active and Working threads, with the drag order of today. Snoozed and Settled show as sections under the groups. Section 8 has the reason.
+**The view by repository.** It stays as a choice of each device, in the menu of the filter button: "Sections" (default) or "Repository". In the repository view, the groups hold the Active and Working threads, with the drag order of today. Snoozed and Settled show as sections under the groups. Section 8 has the reason.
 
 **The row menu.** "Settle" replaces "Dismiss". A settled row offers "Un-settle". "Snooze until tomorrow" and "Wake now" stay. "Archive" stays. "Settle" is off while a turn runs, because the next entry would bring the thread back.
 
@@ -224,11 +225,13 @@ The section rule never reads local storage. The last task removes the mover and 
 
 **The search row.** It has the look of T3: a 16px search icon and "Search" at 14px, with no fill and no key hint. The key is in the tooltip. A click opens the palette, as today. At the right are two 28px buttons: the filter and "New thread".
 
-**The filter button.** It opens a menu with a project search, "All projects", each project with its icon, and "No project". A choice filters each section and its count, and the button then shows the icon of the project. The badge of "Needs you" still counts every project. The menu also holds the choice "Show the list by": Sections or Repository. Both choices are kept on the device.
+**The top row.** The button that hides the sidebar comes first, then the logo.
+
+**The filter button.** It opens a menu with a project search, "All projects", each project with its icon, and "No project". A choice filters each section and its count, and the button then shows the icon of the project. The badge of "Needs you" still counts every project, and its list shows every project. The menu also holds the choice "Show the list by": Sections or Repository. Both choices are kept on the device.
 
 ### 4.11 The row
 
-Each row has three lines, as in T3:
+A row in the active list and in Working has three lines, as in T3:
 
 1. The mark and the short name of the repository (`placeLabel`), with the age or the status at the end.
 2. The title, at the full width.
@@ -236,13 +239,13 @@ Each row has three lines, as in T3:
 
 A thread with no project shows the dashed square (`PlaceMark`) and "No project". The spacing is the one of T3: 8px of padding above and below, 10px at the sides, lines of 20px, 20px and 16px with 4px and 2px between them, and 5px between rows and around a section name. A row is 78px.
 
-The mark is the icon file of the repository (`RepoMark`). Two letters show only for a repository with no icon file. The runner reads SVG files only today (`runner/repositories/icon.ts`). Task 1 adds PNG and ICO, as T3 has.
+A row in Snoozed and Settled is one line of 36px, as in T3: the mark, the title and the time, with 1px between rows. Its children have the same form.
 
-The look is mock B of the research: a title at rest steps back, the open row and a row with news stay bright. `main` has none of it. The working tree of this branch holds a first build that is not committed. The first task takes that work in, and checks the lines that the research marks "Not checked".
+The mark is the icon file of the repository (`RepoMark`). Two letters show only for a repository with no icon file. The runner reads SVG, PNG and ICO files (`runner/repositories/icon.ts`), as T3 does.
+
+The look is mock B of the research: a title at rest steps back, the open row and a row with news stay bright.
 
 A row in Working, Snoozed or Settled uses the title color of a row at rest. A snoozed row shows its wake time in place of the age (`9h`, `2d`).
-
-The owner confirms the row with the repository on one mock before the build. This is the rule for each design.
 
 ## 5. Waves
 

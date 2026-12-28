@@ -175,6 +175,8 @@ test("Archive, then Unarchive in the Archived view, sends two thread.update", as
 
 test("Dismiss sends one thread.update with archived", async () => {
   const before = commands().length
+  // The snooze of the test before put the thread in a folded section.
+  await page.getByRole("button", { name: /^Snoozed/ }).click()
   await pick("Thread waits", "Dismiss")
   await expect
     .poll(async () => commands().slice(before))

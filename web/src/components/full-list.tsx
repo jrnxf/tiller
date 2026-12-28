@@ -282,7 +282,7 @@ export function KeyHint() {
     <span
       data-slot="full-list-keys"
       aria-hidden
-      className="ml-auto flex shrink-0 items-center gap-1 pr-2 text-xs whitespace-nowrap text-muted-foreground"
+      className="ml-auto flex shrink-0 items-center gap-1 pr-2 pl-3 text-xs whitespace-nowrap text-muted-foreground"
     >
       <Kbd size="sm">↑</Kbd>
       <Kbd size="sm">↓</Kbd>

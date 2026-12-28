@@ -9,26 +9,18 @@
 import { PreviewCard } from "@base-ui/react/preview-card"
 import {
   modelLabelOf,
-  pullRequestStatus,
   repositoryLabel,
   titleOf,
   type ListThread,
   type PullRequestView,
 } from "@jrnxf/tiller/chat/client"
-import {
-  CircleXIcon,
-  FolderGit2Icon,
-  GitBranchIcon,
-  GitMergeIcon,
-  GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon,
-  GitPullRequestIcon,
-} from "lucide-react"
+import { FolderGit2Icon, GitBranchIcon } from "lucide-react"
 import * as React from "react"
 
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { AgentMark } from "@/components/agent-mark"
 import { PlaceLabel } from "@/components/place-chip"
+import { PullRequestIcon } from "@/components/pull-request-icon"
 import { PlaceMark } from "@/components/repo-mark"
 import { cn } from "@/lib/utils"
 
@@ -40,27 +32,6 @@ const CLOSE_MS = 150
 const PULL_REQUESTS_MAX = 5
 
 const line = "flex h-5.5 min-w-0 items-center gap-2 [&>svg]:size-3.5"
-
-function PullRequestIcon({ pr }: { pr: PullRequestView }) {
-  if (pr.state === "merged") return <GitMergeIcon className="text-merged" />
-  if (pr.state === "closed") {
-    return <GitPullRequestClosedIcon className="text-muted-foreground" />
-  }
-  const status = pullRequestStatus(pr)
-  if (status === "failed") return <CircleXIcon className="text-fail" />
-  // A draft is not ready, and an unknown state is no good news: no green.
-  if (pr.draft === true) {
-    return <GitPullRequestDraftIcon className="text-muted-foreground" />
-  }
-  if (pr.state === "unknown") {
-    return <GitPullRequestIcon className="text-muted-foreground" />
-  }
-  return (
-    <GitPullRequestIcon
-      className={status === "running" ? "text-live" : "text-pass"}
-    />
-  )
-}
 
 /** The last part of a path: the folder name of a worktree. */
 function folderName(path: string): string {

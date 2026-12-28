@@ -1002,7 +1002,8 @@
 /* The desktop shell (desktop/) hides the title bar (desktop shell spec 5.4).
    The top row of the sidebar is 52px tall, as each screen header, and holds
    the traffic lights (desktop/main/window.ts puts them 16px from the left,
-   on its center line), so its lockup starts at 88px, 20px after them. That
+   on its center line), so its sidebar button starts at 86px, 18px after
+   them. That
    row and the top bar of each screen are the drag area. A control in them
    still takes clicks: each element opts out, as a wrapper of
    `display: contents` has no box. A picture (role="img", as the lockup) is
@@ -1157,16 +1158,30 @@
   :is([data-slot="band-lead"], [data-slot="band-side"]) {
   grid-template-rows: 1fr;
 }
-/* A closed part 1 cancels the 2px gap of the row lines above it, so the
-   rows do not move when the bands mount or unmount. */
+/* A closed part 1 has no gap over it, so the rows do not move when the bands
+   mount or unmount. */
 [data-slot="sidebar"] [data-slot="band-lead"] {
-  margin-top: calc(var(--spacing) * -0.5);
+  margin-top: 0;
   transition:
     grid-template-rows 300ms cubic-bezier(0.32, 0.72, 0, 1),
     margin-top 300ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 [data-slot="sidebar"][data-full] [data-slot="band-lead"] {
-  margin-top: 0;
+  margin-top: 4px;
+}
+/* The fold button of the children sits over its room in line 3 of the row, so
+   it moves with the padding of the row. */
+[data-slot="sidebar"][data-banded] [data-slot="row-kids"] {
+  transition:
+    left 300ms cubic-bezier(0.32, 0.72, 0, 1),
+    top 300ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+[data-slot="sidebar"][data-full] [data-slot="row-kids"] {
+  top: 58px;
+  left: 14px;
+}
+[data-slot="sidebar"][data-full] [data-slim] [data-slot="row-kids"] {
+  top: 14px;
 }
 /* Parts 2 and 3: 55% of the card, inside its padding. */
 [data-slot="sidebar"] [data-slot="band-side"] {
@@ -1183,6 +1198,7 @@
       [data-slot="row-status"],
       [data-slot="thread-row"],
       [data-slot="thin-row"],
+      [data-slot="row-kids"],
       [data-slot="band-lead"],
       [data-slot="band-side"]
     ) {

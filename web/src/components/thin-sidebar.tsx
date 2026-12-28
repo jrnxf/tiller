@@ -1,13 +1,13 @@
-// The thin sidebar (desktop shell spec 5.7): the top row, the search row,
-// the "Needs you" row, the threads grouped by repository, and the foot
-// with Settings and the quota. It reads the shared thread list (`@/app/thread-list`).
+// The thin sidebar (desktop shell spec 5.7): the top row, the search row, the
+// threads by section or by repository (thread sections spec 4.10), and the
+// foot with "Needs you", the other screens and the quota. It reads the shared thread list (`@/app/thread-list`).
 //
 // The slots: later tasks fill them and change nothing else here.
 // - `banner`: a line or a banner under the search row, over the list (the
 //   runner states, spec 5.5).
 // - `rowActions`: the actions at the right of a row (the row menu, 5.17).
-// - `foot`: rows over the Settings row (the update row, 5.21).
-// - `quota`: the quota at the right of the Settings row, which opens Usage
+// - `foot`: rows over the foot bar (the update row, 5.21).
+// - `quota`: the quota at the right of the foot bar, which opens Usage
 //   (settings dialog spec 5.2).
 // - `muted`: a row keeps its last state with a muted mark (the runner
 //   states, 5.5).
@@ -30,6 +30,7 @@ import { getEventCoordinates } from "@dnd-kit/utilities"
 import {
   foldedAncestor,
   hasNews,
+  isSnoozed,
   modelLabel,
   capOrder,
   moveGroup,
@@ -38,9 +39,13 @@ import {
   needsYouGroups,
   type OpenCard,
   type OwnerLabel,
-  seenSeqOf,
+  placeKey,
   placeLabel,
+  sectionsOf,
+  seenSeqOf,
+  shortAge,
   thinStatusOf,
+  threadsOfTree,
   threadTree,
   titleOf,
   treeRowIds,
@@ -82,10 +87,12 @@ import {
 import { LostCommands } from "@/components/lost-commands"
 import { screens } from "@/components/nav"
 import { PlaceLabel } from "@/components/place-chip"
+import { PullRequestBadge } from "@/components/pull-request-icon"
 import { PlaceMark } from "@/components/repo-mark"
 import { useRowActions } from "@/components/row-menu"
 import { useSettings } from "@/components/settings/use-settings"
 import { ShownText } from "@/components/shown-text"
+import { SidebarFilter, type SidebarView } from "@/components/sidebar-filter"
 import { TaskMark } from "@/components/task-mark"
 import {
   ThreadPopover,
@@ -144,27 +151,72 @@ const ORDER_MAX = 200
  */
 const CHILD_FOLDS_KEY = "tiller:sidebar-child-folds"
 
+/** The key of the folded sections of this device. */
+const SECTION_FOLDS_KEY = "tiller:sidebar-section-folds"
+
+/** The key of the form of the list of this device. */
+const VIEW_KEY = "tiller:sidebar-list"
+
+/** The key of the project that the list of this device shows. */
+const PROJECT_KEY = "tiller:sidebar-project"
+
+/** The sections with a name, in their order, each with its stable id. */
+const namedSections = [
+  { id: "section-working", section: "working", label: "Working", slim: false },
+  { id: "section-snoozed", section: "snoozed", label: "Snoozed", slim: true },
+] as const
+
+type NamedSection = (typeof namedSections)[number]
+
+/** The sections that start folded: the list opens on what matters now. */
+const FOLDED_SECTIONS: readonly string[] = ["section-snoozed"]
+
 /** The most folded parents the device keeps: the oldest fold goes first. */
 const CHILD_FOLDS_MAX = 200
 
 /** The keys kept on this device under `key`, each once, in their order. */
-function readKeys(key: string): readonly string[] {
+function readKeys(
+  key: string,
+  initial: readonly string[] = [],
+): readonly string[] {
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(key) ?? "[]")
+    const text = localStorage.getItem(key)
+    if (text === null) return initial
+    const kept: unknown = JSON.parse(text)
     return Array.isArray(kept)
       ? [
           ...new Set(
             kept.filter((key): key is string => typeof key === "string"),
           ),
         ]
-      : []
+      : initial
   } catch {
-    return []
+    return initial
   }
 }
 
-function readFolds(key: string): ReadonlySet<string> {
-  return new Set(readKeys(key))
+/** A choice kept on this device under `key`, or null for the default. */
+function useKept(key: string) {
+  const [value, setValue] = React.useState(() => {
+    try {
+      return localStorage.getItem(key)
+    } catch {
+      return null
+    }
+  })
+  const keep = React.useCallback(
+    (next: string | null) => {
+      setValue(next)
+      try {
+        if (next === null) localStorage.removeItem(key)
+        else localStorage.setItem(key, next)
+      } catch {
+        // No storage: the choice lasts until a reload.
+      }
+    },
+    [key],
+  )
+  return [value, keep] as const
 }
 
 /**
@@ -206,10 +258,19 @@ function useGroupOrder() {
 
 /**
  * The folds kept on this device under `storageKey`: the folded groups (spec
- * 5.7, issue 05 item 6) or the folded parents (thread tools issue 09).
+ * 5.7, issue 05 item 6), the folded parents (thread tools issue 09) or the
+ * folded sections. `initial` holds the folds of a device that kept none.
  */
-function useFolds(storageKey: string, max = Number.POSITIVE_INFINITY) {
-  const [folds, setFolds] = React.useState(() => readFolds(storageKey))
+function useFolds(
+  storageKey: string,
+  {
+    max = Number.POSITIVE_INFINITY,
+    initial,
+  }: { max?: number; initial?: readonly string[] } = {},
+) {
+  const [folds, setFolds] = React.useState<ReadonlySet<string>>(
+    () => new Set(readKeys(storageKey, initial)),
+  )
   const toggle = React.useCallback(
     (key: string) => {
       setFolds((before) => {
@@ -296,6 +357,20 @@ export function RowStatus({
   )
 }
 
+/** The time until a snoozed row wakes, in place of its age. */
+function WakeTime({ until }: { until: number }) {
+  const left = useClockValue((now) => shortAge(until - now))
+  return (
+    <span
+      data-slot="row-wake"
+      title={`Wakes in ${left}`}
+      className="ml-auto shrink-0 text-xs text-muted-foreground num"
+    >
+      {left}
+    </span>
+  )
+}
+
 /** The text of part 3 in a thin row of the filter: what the owner does. */
 function OwnerLine({ owner }: { owner: OwnerLabel }) {
   return (
@@ -304,7 +379,7 @@ function OwnerLine({ owner }: { owner: OwnerLabel }) {
       data-who={owner.who}
       data-case={owner.case}
       title={owner.text}
-      className="truncate text-xs leading-4 text-soft-foreground"
+      className="mt-1 truncate text-xs leading-4 text-soft-foreground"
     >
       <ShownText
         text={owner.text}
@@ -330,9 +405,9 @@ function ThinOwnerActions({
   return (
     <div
       data-slot="thin-owner"
-      className="col-start-1 row-start-2 flex min-w-0 flex-col items-start gap-1 px-2 pb-1.5"
+      className="col-start-1 row-start-2 flex min-w-0 flex-col items-start gap-1 px-2.5 pb-1.5"
     >
-      <OwnerButtons commands={commands} />
+      <OwnerButtons commands={commands} wrap />
     </div>
   )
 }
@@ -342,7 +417,7 @@ function kidsLabel(kids: number): string {
   return `${kids} child ${kids === 1 ? "thread" : "threads"}`
 }
 
-/** The child count of a row: a chip at the start of its title line. */
+/** The child count of a row: a chip at the start of its last line. */
 const kidsChip =
   "inline-flex h-4 shrink-0 items-center gap-0.75 rounded-xs bg-fg7 px-1 meta-size font-medium text-muted-foreground num"
 
@@ -375,6 +450,9 @@ const ThinRow = React.memo(function ThinRow({
   onToggleFold,
   rowActions,
   muted,
+  quiet,
+  slim,
+  wakesAt,
   onNavigate,
   onOpen,
   popover,
@@ -408,6 +486,12 @@ const ThinRow = React.memo(function ThinRow({
   /** The actions at the right of the row (`SidebarSlots.rowActions`). */
   rowActions?: (thread: ListThread) => React.ReactNode
   muted: boolean
+  /** The row is in a section that waits on nothing of the owner. */
+  quiet: boolean
+  /** The row is one line: its mark, its title and its time. */
+  slim: boolean
+  /** When the snooze of the thread ends, or null: it has none. */
+  wakesAt: number | null
   onNavigate?: () => void
   /** Opens a thread from the full list: the list shrinks first. */
   onOpen: (id: string) => void
@@ -417,13 +501,63 @@ const ThinRow = React.memo(function ThinRow({
   const { summary } = thread
   const rowBand = useRowBand(thread, seenSeq, openCard, banded || filtered)
   const band = banded ? rowBand : null
-  // The filter of a thin list: the row shows part 3 under its two lines.
+  // The filter of a thin list: the row shows part 3 under its lines.
   const owner = !banded && filtered ? (rowBand?.owner ?? null) : null
   const actions = rowActions?.(thread)
   const news = hasNews(summary, seenSeq)
+  const place = (
+    <PlaceMark
+      place={summary.place}
+      machine={thread.source}
+      className={quiet && !selected ? "opacity-65" : undefined}
+    />
+  )
+  const title = (
+    <>
+      <AutomationMark thread={thread} />
+      <span
+        data-slot="row-title"
+        className={cn(
+          "truncate text-sm",
+          selected
+            ? "font-medium text-sidebar-title-open"
+            : news && !quiet
+              ? "font-medium text-sidebar-title-new"
+              : "text-sidebar-title",
+        )}
+      >
+        {titleOf(summary)}
+      </span>
+    </>
+  )
+  // The row actions take the place of the status.
+  const status = (
+    <span
+      className={cn(
+        "ml-auto flex shrink-0 items-center",
+        actions !== null &&
+          actions !== undefined &&
+          "group-hover/row:opacity-0 group-has-focus-visible/row:opacity-0 group-has-[[data-slot=row-actions]_[aria-expanded=true]]/row:opacity-0",
+      )}
+    >
+      {wakesAt === null ? (
+        <RowStatus thread={thread} openCard={openCard} />
+      ) : (
+        <WakeTime until={wakesAt} />
+      )}
+    </span>
+  )
+  // The room of the fold button, which sits over it: a button cannot live
+  // inside a link.
+  const kidsRoom = kids > 0 && (
+    <span aria-hidden className={cn(kidsChip, "invisible")}>
+      <KidsCount kids={kids} />
+    </span>
+  )
   return (
     <div
       data-slot="thread-row"
+      data-slim={slim || undefined}
       onPointerMove={(event) => popover.current?.over(event, summary.id)}
       onPointerLeave={() => popover.current?.leave()}
       data-owned={owner !== null || undefined}
@@ -457,47 +591,46 @@ const ThinRow = React.memo(function ThinRow({
         aria-current={selected ? "page" : undefined}
         title={muted ? "The last state the runner gave" : undefined}
         className={cn(
-          "col-start-1 row-start-1 flex min-w-0 flex-col gap-1 rounded-md px-2 py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-muted:opacity-70",
+          "col-start-1 row-start-1 flex min-w-0 flex-col rounded-md px-2.5 py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-muted:opacity-70",
           owner === null
             ? "group-hover/row:not-data-holds:not-data-selected:bg-sidebar-accent/60 data-holds:bg-sidebar-accent/40 data-selected:bg-sidebar-accent"
             : "pb-1",
         )}
       >
-        <span className="flex h-5 min-w-0 items-center gap-1.5">
-          {kids > 0 && (
-            // The room of the fold button, which sits over it: a button
-            // cannot live inside a link.
-            <span aria-hidden className={cn(kidsChip, "invisible")}>
-              <KidsCount kids={kids} />
+        {slim ? (
+          <span className="flex h-5 min-w-0 items-center gap-2.5">
+            {kidsRoom}
+            {place}
+            {title}
+            {status}
+          </span>
+        ) : (
+          <>
+            <span className="flex h-5 min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              {place}
+              <span data-slot="row-project" className="min-w-0 truncate">
+                {placeLabel(summary.place)}
+              </span>
+              {status}
             </span>
-          )}
-          <AutomationMark thread={thread} />
-          <span
-            data-slot="row-title"
-            className={cn(
-              "truncate text-sm",
-              selected
-                ? "font-medium text-sidebar-title-open"
-                : news
-                  ? "font-medium text-sidebar-title-new"
-                  : "text-sidebar-title",
-            )}
-          >
-            {titleOf(summary)}
-          </span>
-        </span>
-        <span className="flex h-4 min-w-0 items-center gap-2">
-          <PlaceLabel thread={thread} />
-          <span className="ml-auto flex shrink-0 items-center gap-1.5">
-            <TaskMark tasks={summary.tasks} />
-            <RowStatus thread={thread} openCard={openCard} />
-            <AgentMark
-              provider={summary.provider}
-              title={engineOf(thread)}
-              className="opacity-60 group-hover/row:opacity-100"
-            />
-          </span>
-        </span>
+            <span className="mt-1 flex h-5 min-w-0 items-center gap-1.5">
+              {title}
+            </span>
+            <span className="mt-0.5 flex h-4 min-w-0 items-center gap-1.5">
+              {kidsRoom}
+              <PlaceLabel thread={thread} />
+              <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                <TaskMark tasks={summary.tasks} />
+                <PullRequestBadge pullRequests={summary.pullRequests} />
+                <AgentMark
+                  provider={summary.provider}
+                  title={engineOf(thread)}
+                  className="opacity-60 group-hover/row:opacity-100"
+                />
+              </span>
+            </span>
+          </>
+        )}
         {owner !== null && <OwnerLine owner={owner} />}
         {band !== null && <BandLead openCard={openCard} band={band} />}
       </Link>
@@ -512,7 +645,8 @@ const ThinRow = React.memo(function ThinRow({
           onClick={() => onToggleFold?.(summary.id)}
           className={cn(
             kidsChip,
-            "absolute top-2.5 left-2 outline-none group-has-data-muted/row:opacity-70 before:absolute before:-inset-1 hover:bg-fg10 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+            slim ? "top-2.5" : "top-13.5",
+            "absolute left-2.5 outline-none group-has-data-muted/row:opacity-70 before:absolute before:-inset-1 hover:bg-fg10 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
           )}
         >
           <KidsCount kids={kids} />
@@ -535,7 +669,7 @@ const ThinRow = React.memo(function ThinRow({
       {actions !== null && actions !== undefined && (
         <div
           data-slot="row-actions"
-          className="absolute top-1 right-1 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 has-aria-expanded:opacity-100"
+          className="absolute top-1.5 right-1.5 opacity-0 group-hover/row:opacity-100 group-has-focus-visible/row:opacity-100 has-aria-expanded:opacity-100"
         >
           {actions}
         </div>
@@ -561,9 +695,12 @@ type RowFold = React.ComponentProps<typeof ThinRow>["fold"]
 function TreeRows({
   node,
   folds,
+  slim,
   renderRow,
 }: {
   node: TreeNode
+  /** The rows are one line, with 1px between them. */
+  slim: boolean
   folds: { folds: ReadonlySet<string>; toggle: (key: string) => void } | null
   renderRow: (
     thread: ListThread,
@@ -589,7 +726,7 @@ function TreeRows({
           role="group"
           aria-label={`Child threads of ${titleOf(node.thread.summary)}`}
           data-slot="thread-children"
-          className="flex flex-col gap-0.5"
+          className={cn("flex flex-col", slim ? "gap-px" : "gap-1.25")}
         >
           {node.children.map((child, index) => {
             const last = index === node.children.length - 1
@@ -597,24 +734,33 @@ function TreeRows({
               <div
                 key={`${child.thread.source}:${child.thread.summary.id}`}
                 data-slot="tree-child"
-                className="relative flex flex-col gap-0.5 pl-7"
+                className={cn(
+                  "relative flex flex-col pl-7",
+                  slim ? "gap-px" : "gap-1.25",
+                )}
               >
-                {/* The center of the fork icon: 8px of row, 4px of chip, half of 11px. */}
+                {/* The center of the fork icon: 10px of row, 4px of chip, half of 11px. */}
                 <span
                   aria-hidden
                   data-slot="tree-line"
                   className={cn(
-                    "absolute -top-0.5 left-[17px] w-px bg-border-strong",
-                    last ? "h-[21px]" : "bottom-0",
+                    "absolute left-[19px] w-px bg-border-strong",
+                    slim ? "-top-px" : "-top-1.25",
+                    last ? (slim ? "h-5" : "h-6") : "bottom-0",
                   )}
                 />
-                {/* The center of the title line of the child: 8px of row, half of 20px. */}
+                {/* The center of line 1 of the child: 8px of row, half of 20px. */}
                 <span
                   aria-hidden
                   data-slot="tree-elbow"
-                  className="absolute top-[18px] left-[17px] h-px w-[11px] bg-border-strong"
+                  className="absolute top-[18px] left-[19px] h-px w-[9px] bg-border-strong"
                 />
-                <TreeRows node={child} folds={folds} renderRow={renderRow} />
+                <TreeRows
+                  node={child}
+                  folds={folds}
+                  slim={slim}
+                  renderRow={renderRow}
+                />
               </div>
             )
           })}
@@ -624,7 +770,6 @@ function TreeRows({
   )
 }
 
-/** The commands of the menu of a group header, with their stable ids. */
 /**
  * dnd-kit says nothing: its words name the raw key of a group. The sidebar
  * speaks the moves itself, with the name that the header shows.
@@ -636,6 +781,7 @@ const quietAnnouncements = {
   onDragCancel: () => undefined,
 }
 
+/** The commands of the menu of a group header, with their stable ids. */
 const groupMoves = [
   { id: "group-move-up", label: "Move up", by: -1 },
   { id: "group-move-down", label: "Move down", by: 1 },
@@ -703,7 +849,46 @@ function GroupFace({
 }
 
 const headerClass =
-  "flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-ui font-medium text-muted-foreground outline-none"
+  "flex h-8 w-full items-center gap-1.5 rounded-md px-2.5 text-left text-ui font-medium text-muted-foreground outline-none"
+
+/** The header of a section: its name, its count and its fold. */
+function SectionHeader({
+  section,
+  folded,
+  count,
+  onToggle,
+}: {
+  section: NamedSection
+  folded: boolean
+  count: number
+  onToggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      data-slot="section-header"
+      data-section={section.id}
+      aria-expanded={!folded}
+      onClick={onToggle}
+      className={cn(
+        headerClass,
+        "text-xs hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+      )}
+    >
+      <span className="truncate">{section.label}</span>
+      <span className="ml-auto flex items-center gap-2 font-normal num">
+        {count}
+        <ChevronDownIcon
+          aria-hidden
+          className={cn(
+            "size-3 shrink-0 text-sidebar-icon transition-transform duration-120 ease-out motion-reduce:transition-none",
+            folded && "-rotate-90",
+          )}
+        />
+      </span>
+    </button>
+  )
+}
 
 /** The header under the pointer while the owner drags it (app shape 06). */
 function LiftedHeader({
@@ -864,21 +1049,21 @@ function SkeletonRows() {
     <div
       data-slot="sidebar-skeleton"
       aria-hidden
-      className="flex flex-col gap-0.5"
+      className="flex flex-col gap-1.25 pt-0.5"
     >
-      <div className="flex h-7 items-center gap-1.5 px-2">
-        <Skeleton shape="mark" className="size-4" />
-        <Skeleton className="h-3 w-24" />
-      </div>
       {[0, 1, 2, 3].map((n) => (
-        <div key={n} className="flex flex-col gap-1 px-2 py-2">
-          <div className="flex h-5 items-center">
+        <div key={n} className="flex flex-col px-2.5 py-2">
+          <div className="flex h-5 items-center gap-1.5">
+            <Skeleton shape="mark" className="size-4" />
+            <Skeleton className="h-3 w-14" />
+            <Skeleton className="ml-auto h-3 w-6" />
+          </div>
+          <div className="mt-1 flex h-5 items-center">
             <Skeleton className={cn("h-3.5", n % 2 === 0 ? "w-40" : "w-32")} />
           </div>
-          <div className="flex h-4 items-center gap-1.5">
+          <div className="mt-0.5 flex h-4 items-center gap-1.5">
             <Skeleton className="size-3.5" />
-            <Skeleton className="h-3 w-8" />
-            <Skeleton className="ml-auto h-3 w-6" />
+            <Skeleton className="mr-auto h-3 w-8" />
             <Skeleton shape="mark" className="size-3" />
           </div>
         </div>
@@ -888,8 +1073,34 @@ function SkeletonRows() {
 }
 
 /**
- * An item of the virtual list: a group header, or a top-level row with its
- * open children under it (one item, so the tree lines stay in one box).
+ * A part of the list: the rows with no header, the group of a repository, or
+ * a section with a name.
+ */
+type Block = { nodes: readonly TreeNode[]; folded: boolean } & (
+  | { kind: "rows" }
+  | { kind: "group"; group: ThreadGroup }
+  | { kind: "section"; section: NamedSection }
+)
+
+/** Each thread as a row of its own, with no fold that can hide it. */
+function flat(threads: readonly ListThread[]): TreeNode[] {
+  return threads.map((thread) => ({ thread, children: [] }))
+}
+
+/** The group with only the threads that `keep` takes. */
+function groupWith(
+  group: ThreadGroup,
+  keep: (thread: ListThread) => boolean,
+): ThreadGroup {
+  const threads = group.threads.filter(keep)
+  return { ...group, threads, count: threads.length }
+}
+
+/**
+ * An item of the virtual list: a header, or a top-level row with its open
+ * children under it (one item, so the tree lines stay in one box). A `low`
+ * item is of a section with a name: with free space in the list, the sections
+ * sit at its end.
  */
 type ListItem =
   | {
@@ -901,33 +1112,44 @@ type ListItem =
       last: number
     }
   | {
+      kind: "section"
+      key: string
+      section: NamedSection
+      folded: boolean
+      count: number
+      low: true
+    }
+  | {
       kind: "node"
       key: string
+      low: boolean
+      slim: boolean
       node: TreeNode
       /** The ids of the rows of the item in view: the row and its open children. */
       rows: readonly string[]
     }
 
 /**
- * The height of an item before the list measures it. Each group header has
- * the gap over it, the first one too (the list moves up by the gap), so a
- * header that moves to the top keeps the height that the list measured.
+ * The height of an item before the list measures it. Each item has the gap
+ * over it, the first one too, so an item that moves to the top keeps the
+ * height that the list measured.
  */
 function estimateOf(item: ListItem | undefined): number {
-  if (item === undefined) return 58
+  if (item === undefined) return 83
   // A node draws its row and each child row under an open fold: an estimate
   // of one row puts the end of the list short until the user scrolls by it.
-  if (item.kind === "node") return 58 * Math.max(1, item.rows.length)
-  return 36
+  if (item.kind === "node") {
+    return (item.slim ? 37 : 83) * Math.max(1, item.rows.length)
+  }
+  return 33
 }
 
-/** A row of the nav: "Needs you", "Settings", and the rows of the foot slot. */
 /**
  * An icon of the foot bar: a square button with its name and key in a
  * tooltip. `render` is the button or the link it draws as.
  */
 const footIcon =
-  "relative flex size-8 shrink-0 items-center justify-center rounded-md text-sidebar-icon outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[status=active]:bg-sidebar-accent data-[status=active]:text-foreground [&>svg]:size-4"
+  "relative flex size-8 shrink-0 items-center justify-center rounded-md text-sidebar-icon outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[status=active]:bg-sidebar-accent data-[status=active]:text-foreground aria-pressed:bg-sidebar-accent aria-pressed:text-foreground [&>svg]:size-4"
 
 function FootButton({
   label,
@@ -959,12 +1181,9 @@ function FootButton({
   )
 }
 
+/** A row of the foot slot, over the foot bar. */
 export const navRow =
   "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-foreground outline-none hover:bg-sidebar-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-sidebar-accent data-active:bg-sidebar-accent [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
-
-/** The quiet text of the two rows over the list. */
-const quietNavRow =
-  "text-sidebar-title hover:text-foreground aria-pressed:text-sidebar-title-open data-[status=active]:text-sidebar-title-open [&>svg]:text-sidebar-icon"
 
 export function ThinSidebar({
   selectedThread,
@@ -995,20 +1214,60 @@ export function ThinSidebar({
   const snapshot = useThreadListSnapshot()
   const settings = useSettings()
   const { folds, toggle } = useFolds(FOLDS_KEY)
-  const childFolds = useFolds(CHILD_FOLDS_KEY, CHILD_FOLDS_MAX)
+  const childFolds = useFolds(CHILD_FOLDS_KEY, { max: CHILD_FOLDS_MAX })
+  const sectionFolds = useFolds(SECTION_FOLDS_KEY, { initial: FOLDED_SECTIONS })
   const groupOrder = useGroupOrder()
-  // The filter shows the threads of the one count (spec 5.10). The groups
-  // keep the order of this device (app shape issue 06).
-  const groups = React.useMemo(
-    () =>
-      orderGroups(
-        needsOnly
-          ? needsYouGroups(snapshot.groups, snapshot.needsYou)
-          : snapshot.groups,
+  const [keptView, keepView] = useKept(VIEW_KEY)
+  const view: SidebarView =
+    keptView === "repository" ? "repository" : "sections"
+  // A project with no thread left filters nothing: its button could not say
+  // why the list is empty.
+  const [keptProject, keepProject] = useKept(PROJECT_KEY)
+  const project =
+    snapshot.groups.find((group) => group.key === keptProject) ?? null
+  const projectKey = project?.key ?? null
+  const { needsYou, marks, now } = snapshot
+  const sections = React.useMemo(() => {
+    const inProject = (thread: ListThread) =>
+      projectKey === null || placeKey(thread.summary.place) === projectKey
+    // The filter shows the threads of the one count (spec 5.10), so the
+    // project never hides one of them.
+    return sectionsOf(
+      needsOnly ? snapshot.threads : snapshot.threads.filter(inProject),
+      { needsYou, marks, now },
+    )
+  }, [needsOnly, projectKey, snapshot.threads, needsYou, marks, now])
+  // The groups of the view by repository, in the order of this device (app
+  // shape issue 06), with the threads that are in no section under them.
+  const groups = React.useMemo(() => {
+    if (view === "sections") return []
+    if (needsOnly) {
+      return orderGroups(
+        needsYouGroups(snapshot.groups, needsYou),
         groupOrder.order,
-      ),
-    [needsOnly, snapshot.groups, snapshot.needsYou, groupOrder.order],
-  )
+      )
+    }
+    const under = new Set(
+      sections.snoozed.flatMap(threadsOfTree).map((row) => row.summary.id),
+    )
+    return orderGroups(
+      snapshot.groups
+        .filter((group) => projectKey === null || group.key === projectKey)
+        .map((group) =>
+          groupWith(group, (thread) => !under.has(thread.summary.id)),
+        )
+        .filter((group) => group.count > 0),
+      groupOrder.order,
+    )
+  }, [
+    view,
+    needsOnly,
+    projectKey,
+    sections,
+    snapshot.groups,
+    needsYou,
+    groupOrder.order,
+  ])
   const shownKeys = React.useMemo(
     () => groups.map((group) => group.key),
     [groups],
@@ -1087,46 +1346,80 @@ export function ThinSidebar({
       nav.removeEventListener("transitionend", onEnd)
     }
   }, [full, mark])
-  // Each group as a tree of parents and children (thread tools spec 5.7).
-  // The filter is a flat list: each thread that needs the owner is its own
-  // row, and no fold can hide one.
-  const trees = React.useMemo(
-    () =>
-      new Map(
-        groups.map((group) => [
-          group.key,
-          needsOnly
-            ? group.threads.map((thread) => ({ thread, children: [] }))
-            : threadTree(group.threads),
-        ]),
-      ),
-    [groups, needsOnly],
-  )
+  // The parts of the list, each as trees of parents and children (thread
+  // tools spec 5.7). The filter is a flat list: each thread that needs the
+  // owner is its own row, and no fold can hide one.
+  const blocks = React.useMemo(() => {
+    const blocks: Block[] = []
+    if (view === "repository") {
+      for (const group of groups) {
+        blocks.push({
+          kind: "group",
+          group,
+          nodes: needsOnly ? flat(group.threads) : threadTree(group.threads),
+          folded: folds.has(group.key),
+        })
+      }
+    } else {
+      const nodes = needsOnly
+        ? flat(
+            sections.active
+              .flatMap(threadsOfTree)
+              .filter((thread) => needsYou.has(thread.summary.id)),
+          )
+        : sections.active
+      blocks.push({ kind: "rows", nodes, folded: false })
+    }
+    if (needsOnly) return blocks
+    for (const section of namedSections) {
+      // A group holds the threads that work.
+      if (view === "repository" && section.section === "working") continue
+      const nodes = sections[section.section]
+      if (nodes.length === 0) continue
+      blocks.push({
+        kind: "section",
+        section,
+        nodes,
+        folded: sectionFolds.folds.has(section.id),
+      })
+    }
+    return blocks
+  }, [view, needsOnly, groups, sections, needsYou, folds, sectionFolds.folds])
   // The list as flat items, for the virtual list: only the items in view
   // are in the page.
   const { items, indexOfKey, itemOfRow, rowIds } = React.useMemo(() => {
     const items: ListItem[] = []
-    for (const group of groups) {
-      const folded = folds.has(group.key)
-      const header: ListItem = {
-        kind: "group",
-        key: `group:${group.key}`,
-        group,
-        folded,
-        last: items.length,
-      }
-      items.push(header)
-      if (!folded) {
-        for (const node of trees.get(group.key) ?? []) {
-          items.push({
+    for (const block of blocks) {
+      const { folded } = block
+      const nodes = folded
+        ? []
+        : block.nodes.map((node): ListItem => ({
             kind: "node",
             key: `${node.thread.source}:${node.thread.summary.id}`,
+            low: block.kind === "section",
+            slim: block.kind === "section" && block.section.slim,
             node,
             rows: treeRowIds([node], childFolds.folds),
-          })
-        }
+          }))
+      if (block.kind === "group") {
+        items.push({
+          kind: "group",
+          key: `group:${block.group.key}`,
+          group: block.group,
+          folded,
+          last: items.length + nodes.length,
+        })
+      } else if (block.kind === "section") {
+        items.push({
+          kind: "section",
+          key: block.section.id,
+          section: block.section,
+          folded,
+          count: block.nodes.length,
+          low: true,
+        })
       }
-      header.last = items.length - 1
+      items.push(...nodes)
     }
     const indexOfKey = new Map<string, number>()
     const itemOfRow = new Map<string, number>()
@@ -1140,37 +1433,27 @@ export function ThinSidebar({
       }
     }
     return { items, indexOfKey, itemOfRow, rowIds }
-  }, [groups, folds, trees, childFolds.folds])
+  }, [blocks, childFolds.folds])
+  // The open parts of the list, for the rows that only a parent hides.
+  const openNodes = React.useMemo(
+    () => blocks.flatMap((block) => (block.folded ? [] : block.nodes)),
+    [blocks],
+  )
   // A fold that hides the marked row moves the mark to the folded parent, so
   // the keys never act on a row that is not in view.
   const markHidden = React.useMemo(() => {
     if (mark === null || rowIds.includes(mark)) return null
-    for (const group of groups) {
-      if (folds.has(group.key)) continue
-      const parent = foldedAncestor(
-        trees.get(group.key) ?? [],
-        childFolds.folds,
-        mark,
-      )
-      if (parent !== null) return parent
-    }
-    return null
-  }, [mark, rowIds, groups, folds, trees, childFolds.folds])
+    return foldedAncestor(openNodes, childFolds.folds, mark)
+  }, [mark, rowIds, openNodes, childFolds.folds])
   if (markHidden !== null) setMark(markHidden)
   // The folded parent that holds the open thread gets a quiet mark.
-  const holdsSelected = React.useMemo(() => {
-    if (selectedThread === undefined) return null
-    for (const group of groups) {
-      if (folds.has(group.key)) continue
-      const parent = foldedAncestor(
-        trees.get(group.key) ?? [],
-        childFolds.folds,
-        selectedThread,
-      )
-      if (parent !== null) return parent
-    }
-    return null
-  }, [selectedThread, groups, folds, trees, childFolds.folds])
+  const holdsSelected = React.useMemo(
+    () =>
+      selectedThread === undefined
+        ? null
+        : foldedAncestor(openNodes, childFolds.folds, selectedThread),
+    [selectedThread, openNodes, childFolds.folds],
+  )
   // A link of the sidebar shrinks the list, and its page opens under it.
   const onRowNavigate = React.useCallback(() => {
     shrink?.()
@@ -1239,7 +1522,7 @@ export function ThinSidebar({
     },
     [indexOfKey],
   )
-  // The top of the list in the nav, under the "Needs you" row.
+  // The top of the list in the nav.
   const [listTop, setListTop] = React.useState(0)
   const listNode = React.useRef<HTMLDivElement | null>(null)
   const listRef = React.useCallback((node: HTMLDivElement | null) => {
@@ -1450,11 +1733,22 @@ export function ThinSidebar({
   const lineTop = (() => {
     if (dropSlot === null) return null
     const key = shownKeys[dropSlot]
-    if (key === undefined) return virtualizer.getTotalSize() + 2
+    if (key === undefined) {
+      // Under the last group: a section can follow it.
+      const last = items.findLast((item) => item.kind === "group")
+      const end =
+        last?.kind === "group"
+          ? virtualizer.measurementsCache[last.last]?.end
+          : undefined
+      return end === undefined ? null : end - listTop - 1.5
+    }
     const index = indexOfKey.get(`group:${key}`)
     const measured =
       index === undefined ? undefined : virtualizer.measurementsCache[index]
-    return measured === undefined ? null : measured.start - listTop + 3
+    return measured === undefined
+      ? null
+      : // The first group has no room over it.
+        Math.max(1, measured.start - listTop - 1.5)
   })()
   // The place under the pointer, for a screen reader.
   const dragPlace = drag === null || dragFrom < 0 ? null : placeOf(drag.slot)
@@ -1550,7 +1844,13 @@ export function ThinSidebar({
       if (nav === null || !nav.checkVisibility()) return false
       const index = indexOfKey.get(`group:${key}`)
       const header = index === undefined ? undefined : items[index]
-      if (index === undefined || header?.kind !== "group") return false
+      if (index === undefined || header?.kind !== "group") {
+        // The sections have no group, and the filter can hide it: the list
+        // then shows only this project.
+        if (needsOnly || !allKeys.includes(key)) return false
+        keepProject(key)
+        return true
+      }
       const top = virtualizer.measurementsCache[index]?.start ?? 0
       const bottom = virtualizer.measurementsCache[header.last]?.end ?? top
       const offset = virtualizer.scrollOffset ?? nav.scrollTop
@@ -1560,7 +1860,7 @@ export function ThinSidebar({
       setFlash((before) => ({ key, n: (before?.n ?? 0) + 1 }))
       return true
     },
-    [indexOfKey, items, virtualizer],
+    [indexOfKey, items, virtualizer, needsOnly, allKeys, keepProject],
   )
   useGroupFlasher(flashHere)
   React.useEffect(() => {
@@ -1568,6 +1868,15 @@ export function ThinSidebar({
     const timer = setTimeout(() => setFlash(null), GROUP_FLASH_MS)
     return () => clearTimeout(timer)
   }, [flash])
+  // Another list starts at its top: the scroll of the last one is no place in
+  // it.
+  const listKey = `${needsOnly}:${view}:${projectKey}`
+  const shownList = React.useRef(listKey)
+  React.useLayoutEffect(() => {
+    if (shownList.current === listKey) return
+    shownList.current = listKey
+    navRef.current?.scrollTo({ top: 0 })
+  }, [listKey])
   const flashIndex =
     flash === null ? undefined : indexOfKey.get(`group:${flash.key}`)
   const flashItem = flashIndex === undefined ? undefined : items[flashIndex]
@@ -1579,11 +1888,17 @@ export function ThinSidebar({
           const last = virtualizer.measurementsCache[flashItem.last]
           if (first === undefined || last === undefined) return null
           // The gap over a group header is not part of the group.
-          const top = first.start + 8
+          const top = first.start + 1
           return { top: top - listTop, height: last.end - top }
         })()
 
-  const renderRow = (thread: ListThread, fold: RowFold, kids: number) => (
+  const renderRow = (
+    thread: ListThread,
+    fold: RowFold,
+    kids: number,
+    quiet: boolean,
+    slim: boolean,
+  ) => (
     <ThinRow
       thread={thread}
       openCard={snapshot.openCards.get(thread.summary.id) ?? null}
@@ -1600,6 +1915,13 @@ export function ThinSidebar({
       onToggleFold={childFolds.toggle}
       rowActions={slots.rowActions}
       muted={slots.muted?.(thread) ?? false}
+      quiet={quiet}
+      slim={slim}
+      wakesAt={
+        isSnoozed(thread, marks, now)
+          ? (marks.snoozes[thread.summary.id]?.until ?? null)
+          : null
+      }
       onNavigate={onRowNavigate}
       popover={popoverRef}
     />
@@ -1625,7 +1947,19 @@ export function ThinSidebar({
       )}
     >
       <SidebarTop>{banded && <CountLine snapshot={snapshot} />}</SidebarTop>
-      <SearchRow onSearch={onSearch} onNavigate={onNavigate}>
+      <SearchRow
+        onSearch={onSearch}
+        onNavigate={onNavigate}
+        filter={
+          <SidebarFilter
+            groups={snapshot.groups}
+            project={project}
+            onProject={keepProject}
+            view={view}
+            onView={keepView}
+          />
+        }
+      >
         {banded && <KeyHint />}
       </SearchRow>
       {slots.banner}
@@ -1640,52 +1974,8 @@ export function ThinSidebar({
           ref={navRef}
           tabIndex={-1}
           aria-label="Threads"
-          className="relative mt-3 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-3 outline-none"
+          className="relative mt-1.75 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2 outline-none"
         >
-          <button
-            type="button"
-            data-slot="needs-you-row"
-            aria-pressed={needsOnly}
-            aria-keyshortcuts={keyAria(keyRow("needs-you").chord)}
-            title={`Show only the threads that need you (${keyLabel(keyRow("needs-you").chord)})`}
-            onClick={() => onNeedsOnly(!needsOnly)}
-            className={cn(navRow, quietNavRow, "shrink-0")}
-          >
-            {/* The narrow sheet (139px at a 195px window) has no room for
-                the mark, the words and the count on one line. */}
-            <InboxIcon aria-hidden className="@max-[9rem]/sidebar:hidden" />
-            <span className="min-w-0 truncate">Needs you</span>
-            {needsCount > 0 && (
-              <span
-                data-slot="needs-you-count"
-                className="ml-auto inline-flex h-5 shrink-0 items-center rounded-full bg-attn-soft px-1.75 meta-size font-semibold text-attn num"
-              >
-                {needsCount}
-              </span>
-            )}
-          </button>
-          <Link
-            to={screens.automations.to}
-            data-slot="automations-row"
-            data-command={screens.automations.id}
-            aria-keyshortcuts={keyAria(keyRow("automations").chord)}
-            title={`Open Automations (${keyLabel(keyRow("automations").chord)})`}
-            onClick={onRowNavigate}
-            // One pixel under Needs you, as one block of two rows.
-            className={cn(
-              navRow,
-              quietNavRow,
-              "-mt-1.75 shrink-0 data-[status=active]:bg-sidebar-accent",
-            )}
-          >
-            <screens.automations.icon
-              aria-hidden
-              className="@max-[9rem]/sidebar:hidden"
-            />
-            <span className="min-w-0 truncate">
-              {screens.automations.label}
-            </span>
-          </Link>
           {!needsOnly && (
             <WaitingThreads
               selected={selectedThread}
@@ -1695,20 +1985,22 @@ export function ThinSidebar({
           {!needsOnly && <LostCommands />}
           {!snapshot.loaded ? (
             <SkeletonRows />
-          ) : groups.length === 0 ? (
+          ) : items.length === 0 ? (
             slots.quiet !== true && (
               <p
                 data-slot="sidebar-empty"
-                className="px-2 py-1 text-xs text-muted-foreground"
+                className="px-2.5 py-1 text-xs text-muted-foreground"
               >
                 {needsOnly ? "Nothing needs you." : "No threads yet."}
               </p>
             )
           ) : (
+            // No margin over the list: with a start over the top of the nav,
+            // the first measure of the first row moves the scroll.
             <div
               ref={listRef}
               data-slot="thread-list"
-              className="relative -mt-2 h-(--list-height) shrink-0"
+              className="relative min-h-(--list-height) flex-1"
               style={
                 {
                   "--list-height": `${virtualizer.getTotalSize()}px`,
@@ -1732,6 +2024,7 @@ export function ThinSidebar({
               {virtualItems.map((virtual) => {
                 const item = items[virtual.index]
                 if (item === undefined) return null
+                const low = item.kind !== "group" && item.low
                 return (
                   <div
                     key={virtual.key}
@@ -1748,12 +2041,19 @@ export function ThinSidebar({
                       if (pinned.current === item.key) pinned.current = null
                     }}
                     className={cn(
-                      "absolute top-0 left-0 flex w-full translate-y-(--item-y) flex-col gap-0.5",
-                      item.kind === "node" ? "pt-0.5" : "pt-2",
+                      "absolute left-0 flex w-full translate-y-(--item-y) flex-col",
+                      // A row of three lines has 5px around it, and a header or
+                      // a row of one line has 1px.
+                      item.kind === "node" && !item.slim
+                        ? "gap-1.25 pt-0.75 pb-0.5"
+                        : "gap-px pt-px",
+                      // Counted from the end of the list, so the sections sit
+                      // at the end of the free space.
+                      low ? "top-full" : "top-0",
                     )}
                     style={
                       {
-                        "--item-y": `${virtual.start - listTop}px`,
+                        "--item-y": `${virtual.start - listTop - (low ? virtualizer.getTotalSize() : 0)}px`,
                       } as React.CSSProperties
                     }
                   >
@@ -1770,11 +2070,21 @@ export function ThinSidebar({
                           moveGroupTo(item.group.key, from + by, false)
                         }}
                       />
+                    ) : item.kind === "section" ? (
+                      <SectionHeader
+                        section={item.section}
+                        folded={item.folded}
+                        count={item.count}
+                        onToggle={() => sectionFolds.toggle(item.section.id)}
+                      />
                     ) : (
                       <TreeRows
                         node={item.node}
                         folds={needsOnly ? null : childFolds}
-                        renderRow={renderRow}
+                        slim={item.slim}
+                        renderRow={(thread, fold, kids) =>
+                          renderRow(thread, fold, kids, item.low, item.slim)
+                        }
                       />
                     )}
                   </div>
@@ -1814,27 +2124,52 @@ export function ThinSidebar({
       <MoveStatus sayToRef={sayToRef} />
       <div
         data-slot="sidebar-foot"
-        className="flex shrink-0 flex-col gap-0.5 p-2"
+        className="flex shrink-0 flex-col gap-0.5 px-1.5 pt-1 pb-2"
       >
         {slots.foot}
-        <div className="flex items-center gap-0.5">
+        <div className="flex flex-wrap items-center">
           <FootButton
-            label="Settings"
-            keyId="settings"
+            label="Needs you"
+            keyId="needs-you"
             render={
               <button
                 type="button"
-                data-slot="settings-row"
-                aria-label="Settings"
+                data-slot="needs-you-row"
+                aria-label={
+                  needsCount > 0 ? `Needs you, ${needsCount}` : "Needs you"
+                }
+                aria-pressed={needsOnly}
                 className={footIcon}
-                onClick={() => {
-                  onNavigate?.()
-                  settings.open()
-                }}
+                onClick={() => onNeedsOnly(!needsOnly)}
               />
             }
           >
-            <Settings2Icon aria-hidden />
+            <InboxIcon aria-hidden />
+            {needsCount > 0 && (
+              <span
+                aria-hidden
+                data-slot="needs-you-count"
+                className="absolute top-0.5 left-4.25 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-attn px-0.75 meta-size leading-none font-semibold text-sidebar num ring-2 ring-sidebar"
+              >
+                {needsCount > 99 ? "99+" : needsCount}
+              </span>
+            )}
+          </FootButton>
+          <FootButton
+            label={screens.automations.label}
+            keyId="automations"
+            render={
+              <Link
+                to={screens.automations.to}
+                data-slot="automations-row"
+                data-command={screens.automations.id}
+                aria-label={screens.automations.label}
+                className={footIcon}
+                onClick={onRowNavigate}
+              />
+            }
+          >
+            <screens.automations.icon aria-hidden />
           </FootButton>
           <FootButton
             label="Board"
@@ -1872,6 +2207,24 @@ export function ThinSidebar({
               <ArchiveIcon aria-hidden />
             </FootButton>
           )}
+          <FootButton
+            label="Settings"
+            keyId="settings"
+            render={
+              <button
+                type="button"
+                data-slot="settings-row"
+                aria-label="Settings"
+                className={footIcon}
+                onClick={() => {
+                  onNavigate?.()
+                  settings.open()
+                }}
+              />
+            }
+          >
+            <Settings2Icon aria-hidden />
+          </FootButton>
           <div className="ml-auto flex min-w-0 items-center">{slots.quota}</div>
         </div>
       </div>
