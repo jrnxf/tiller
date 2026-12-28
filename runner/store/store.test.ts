@@ -3,11 +3,12 @@
 import { entrySchema } from "@jrnxf/tiller/chat/protocol"
 import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, test } from "bun:test"
+import { drizzle } from "drizzle-orm/bun-sqlite"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { SCHEMA_VERSION, sqliteFloorProblem } from "./migrate"
+import { migrate, SCHEMA_VERSION, sqliteFloorProblem, STEPS } from "./migrate"
 import { openStore, STORE_FILE, StoreLocked } from "./store"
 
 import type { Command, Receipt } from "@jrnxf/tiller/chat/protocol"
@@ -335,6 +336,29 @@ describe("the store", () => {
     const last = store(at)
     expect(last.runnerId()).toBe(id)
     expect(last.approvedCommands.list()).toEqual([])
+  })
+
+  // A step that the version does not count: the update of the runner skips it,
+  // and each read of its tables throws.
+  test("a store of the version before gets the newest step", () => {
+    const at = folder()
+    const before = new Database(join(at, STORE_FILE))
+    migrate(before, drizzle({ client: before }), Date.now, STEPS.slice(0, -1))
+    before.close()
+    const fresh = folder()
+    const shapes = [at, fresh].map((where) => {
+      store(where)
+      open.pop()?.close()
+      const side = new Database(join(where, STORE_FILE), { readonly: true })
+      const version = side.query("PRAGMA user_version").get()
+      const shape = side
+        .query("SELECT name, sql FROM sqlite_master ORDER BY name")
+        .all()
+      side.close()
+      return { version, shape }
+    })
+    expect(shapes[0]).toEqual(shapes[1])
+    expect(shapes[0]?.version).toEqual({ user_version: STEPS.length })
   })
 
   // An older runner must leave a newer store as it is: the schema version is

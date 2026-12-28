@@ -14,6 +14,8 @@ import type {
   AutomationTrigger,
   Command,
   GitHubEvent,
+  GitHubReadState,
+  GitHubRepositoryState,
   ReminderPost,
   ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
@@ -419,8 +421,8 @@ export const eventWatches = sqliteTable(
 )
 
 /**
- * The key of each GitHub event that needs no report: the service took it, or
- * it was there before the first read (event triggers spec 5.6).
+ * The key of each GitHub event that starts nothing more: the clock took it,
+ * or it was there before the first read (event triggers spec 5.6).
  */
 export const eventSeen = sqliteTable("event_seen", {
   key: text("key").primaryKey(),
@@ -602,4 +604,22 @@ export const automationSettings = sqliteTable("automation_settings", {
 export const automationClock = sqliteTable("automation_clock", {
   id: integer("id").primaryKey(),
   lastTickAt: time("last_tick_at").notNull(),
+})
+
+/** How the last read of each repository went (event triggers spec 5.11). */
+export const eventReads = sqliteTable("event_reads", {
+  /** `owner/name` in lowercase. */
+  repository: text("repository").primaryKey(),
+  state: text("state").$type<GitHubRepositoryState>().notNull(),
+  readAt: time("read_at").notNull(),
+  /** The last news to the owner that the sign-in cannot read it. */
+  toldAt: time("told_at"),
+})
+
+/** The GitHub sign-in, as the reads of the events found it. One row. */
+export const eventSignIn = sqliteTable("event_sign_in", {
+  id: integer("id").primaryKey(),
+  state: text("state").$type<GitHubReadState>().notNull(),
+  /** The last news to the owner that there is none. */
+  toldAt: time("told_at"),
 })
