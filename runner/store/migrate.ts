@@ -11,7 +11,7 @@ import type { Database } from "bun:sqlite"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
 /** The schema version that this code reads and writes. */
-export const SCHEMA_VERSION = 20
+export const SCHEMA_VERSION = 21
 
 /**
  * The oldest SQLite that the steps run on: version 1 makes `STRICT` tables
@@ -534,6 +534,22 @@ CREATE TABLE IF NOT EXISTS automation_clock (
 ) STRICT;
 `
 
+// Version 21: the push of a reminder that nobody took yet, and an index for
+// each thing that a run still sends (no server spec 5.8). To go back to
+// version 20: `DROP INDEX automation_runs_sends; DROP INDEX
+// automation_runs_tells; ALTER TABLE automation_runs DROP COLUMN tells; PRAGMA
+// user_version = 20;`. A step runs by its place in STEPS, so a dev store from
+// an earlier build of this branch, when this step had another number, skipped
+// the step of main that took that number. Delete such a store: it opens, but
+// it is broken.
+const VERSION_21 = `
+ALTER TABLE automation_runs ADD COLUMN tells TEXT;
+CREATE INDEX IF NOT EXISTS automation_runs_sends
+  ON automation_runs (due_at, id) WHERE sends IS NOT NULL;
+CREATE INDEX IF NOT EXISTS automation_runs_tells
+  ON automation_runs (due_at, id) WHERE tells IS NOT NULL;
+`
+
 /**
  * The `repositories` table as version 14 made it. A step writes the columns
  * of its own version: Drizzle names each column of a table in an insert, and
@@ -620,6 +636,7 @@ const STEPS: Step[][] = [
   [VERSION_18],
   [VERSION_19],
   [VERSION_20],
+  [VERSION_21],
 ]
 
 /**
