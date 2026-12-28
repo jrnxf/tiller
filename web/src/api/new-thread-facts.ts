@@ -218,8 +218,10 @@ export function useRunnerFacts(
 export const machineFactsQuery = (key: string) =>
   queryOptions({
     queryKey: ["machine", key, "new-thread"],
-    queryFn: async ({ signal }) =>
-      (await otherClient(key)?.newThreadFacts(null, signal)) ?? null,
+    queryFn: async ({ signal }) => {
+      askedAt.set(key, Date.now())
+      return (await otherClient(key)?.newThreadFacts(null, signal)) ?? null
+    },
     staleTime: 5000,
     retry: false,
   })
@@ -273,22 +275,37 @@ export type DoorFacts = {
 }
 
 /**
- * The machine of the newest thread, if it answers. Else the home. The shell
- * sits on its home, so it opens on that one.
+ * The machine of the newest thread, also while it is off: the message then
+ * waits. A thread on another machine than the owner expects is worse. The
+ * shell sits on its home, so it opens on that one.
  */
-function openingMachine(
-  { all }: Pick<ThreadListSnapshot, "all">,
-  isAway: (key: string) => boolean,
-): string {
+function openingMachine({ all }: Pick<ThreadListSnapshot, "all">): string {
   if (!atDoor) return HOME
   const [newest] = all.toSorted(
     (a, b) => (b.summary.lastAt ?? 0) - (a.summary.lastAt ?? 0),
   )
-  return newest !== undefined &&
-    otherMachines.at(newest.source) !== null &&
-    !isAway(newest.source)
+  return newest !== undefined && otherMachines.at(newest.source) !== null
     ? newest.source
     : HOME
+}
+
+/** When the read of each machine that runs now began. */
+const askedAt = new Map<string, number>()
+
+/** True while `waiting`, from `MAC_WAIT_MS` after the machine got the question. */
+function useQuiet(key: string, waiting: boolean): boolean {
+  const [quiet, setQuiet] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    if (!waiting) return
+    // The loader of the page asked first, and waited too.
+    const asked = askedAt.get(key) ?? Date.now()
+    const timer = setTimeout(
+      () => setQuiet(key),
+      Math.max(0, asked + MAC_WAIT_MS - Date.now()),
+    )
+    return () => clearTimeout(timer)
+  }, [key, waiting])
+  return waiting && quiet === key
 }
 
 /**
@@ -319,7 +336,7 @@ export function useDoorFacts({
   const [picked, setPicked] = React.useState(
     () =>
       others.find(({ runner }) => runner === opensOn)?.key ??
-      (opensOn === undefined ? openingMachine({ all }, isAway) : HOME),
+      (opensOn === undefined ? openingMachine({ all }) : HOME),
   )
   // The owner can remove the machine while the page shows.
   const other = others.find(({ key }) => key === picked)
@@ -332,6 +349,15 @@ export function useDoorFacts({
     refetchInterval: (query) =>
       whileChecking(query.state.data?.providers) || RUNNERS_POLL_MS,
   })
+  const listed = sources.find(({ config }) => config.key === other?.key)
+  const loaded = listed?.loaded === true
+  const waiting = other !== undefined && !away && (said.isPending || !loaded)
+  const late = useQuiet(picked, waiting)
+  // A machine can take a connection and never answer. The page then goes on
+  // with the kept list, and the message waits on this device.
+  const quiet = away || late || said.isError
+  const silent =
+    away || (quiet && said.data === undefined && listed?.connection !== "open")
   const threadsOf = React.useMemo(() => {
     const byRunner = new Map<string, ThreadSummary[]>()
     const runners = new Map(others.map(({ key, runner }) => [key, runner]))
@@ -361,7 +387,7 @@ export function useDoorFacts({
       id: runner,
       name,
       own: false,
-      state: isAway(key) ? "offline" : "online",
+      state: isAway(key) || (silent && key === picked) ? "offline" : "online",
       takes: true,
     })),
   ]
@@ -374,24 +400,27 @@ export function useDoorFacts({
       facts: { ...home, runners, pickRunner, summariesOf },
     }
   }
-  const listed = sources.find(({ config }) => config.key === other.key)
   const summaries = summariesOf(other.runner)
-  const asking = !away && said.isPending
+  /** This device knows enough of the machine for a first message. */
+  const known = loaded || said.data !== undefined
   return {
     machine: other.key,
     client: otherClientNow,
     facts: {
-      runner: { id: other.runner, name: other.name, away },
+      runner: { id: other.runner, name: other.name, away: silent && known },
       runners,
       pickRunner,
       summariesOf,
       providers:
         said.data?.providers ??
-        (asking ? undefined : providerOptions(summaries, null)),
-      providersFailed: false,
-      rows: said.data?.repositories ?? (asking ? undefined : null),
-      missing: !away && (asking || listed?.loaded !== true),
-      problem: said.isError && !away ? RUNNER_DOWN : null,
+        (quiet && known ? providerOptions(summaries, null) : undefined),
+      providersFailed: quiet && !known,
+      rows: said.data?.repositories ?? (quiet ? null : undefined),
+      missing: !known || (waiting && !quiet),
+      problem:
+        quiet && !known
+          ? `${other.name} does not answer, and this device keeps no list of it yet. Pick another machine, or wait for it.`
+          : null,
       readAgain: (queries) => {
         void queries.invalidateQueries(machineFactsQuery(other.key))
       },

@@ -15,7 +15,8 @@
 // - A write goes only to the runner that the owner paired. Another runner at
 //   the same address gets nothing, also when it takes the bearer.
 // - A 401 `signin_required` ends this machine only: its bearer, its saved copy
-//   and its outbox go. The home and each other machine stay.
+//   and its outbox go. The home and each other machine stay. Any other 401 is
+//   from a proxy at that address: the machine is away, and nothing goes.
 //
 // In the desktop shell, the other machines are the ones that the owner added
 // over SSH (`./shell-machines`). The app holds the connection to each one, so
@@ -60,13 +61,15 @@ const recordSchema = z.object({
   device: z.string(),
   /** Null: that machine does not know this device any more. */
   credential: z.string().nullable(),
+  /** Its old addresses, while messages that wait there move to this one. */
+  from: z.array(z.string()).optional(),
 })
 
 /** What the device keeps of a machine. */
 export type MachineRecord = z.infer<typeof recordSchema>
 
 /** A machine as a screen sees it. The bearer stays in this file. */
-export type MachineFacts = Omit<MachineRecord, "credential"> & {
+export type MachineFacts = Omit<MachineRecord, "credential" | "from"> & {
   /** The key of its source in the thread list. */
   key: string
   /** That machine does not know this device: the owner must pair again. */
@@ -107,7 +110,7 @@ export const isOther = (key: string) => key.startsWith(machineKey(""))
 
 /** The words for an address that another runner took. */
 export const REPLACED =
-  "Another machine answers at this address now. Remove this one, then pair again."
+  "Another machine answers at this address now. Pair this one again at its new address, or remove it."
 
 function readRecords(): MachineRecord[] {
   try {
@@ -154,7 +157,7 @@ function sync() {
 
 function tell() {
   reachable = [...held.values()].map(({ machine }) => machine)
-  facts = records.map(({ credential, ...record }) => ({
+  facts = records.map(({ credential, from: _from, ...record }) => ({
     ...record,
     key: machineKey(record.runner),
     signedOut: credential === null,
@@ -237,6 +240,11 @@ async function codeOf(response: Response): Promise<unknown> {
     : null
 }
 
+/** The machine itself says that it does not know this device any more. */
+export const saysSignedOut = async (response: Response): Promise<boolean> =>
+  response.status === 401 &&
+  (await codeOf(response)) === ACCESS_REFUSAL.signinRequired
+
 /** The `fetch` of one machine. `runner`: the only one that gets a request. */
 export function machineFetch({
   origin,
@@ -268,10 +276,7 @@ export function machineFetch({
         ...(init.signal ? [init.signal] : []),
       ]),
     })
-    if (
-      response.status === 401 &&
-      (await codeOf(response)) === ACCESS_REFUSAL.signinRequired
-    ) {
+    if (await saysSignedOut(response)) {
       onSignedOut()
       return response
     }
@@ -367,26 +372,54 @@ const FORGET_MS = 5000
 /** Drops all that this device keeps of a machine. It sends nothing more. */
 async function forget(one: Held): Promise<void> {
   one.forgotten = true
-  await clearCopies(one.machine)
+  const { runner } = one.machine
+  const from = readRecords().find((each) => each.runner === runner)?.from ?? []
+  await Promise.all([clearCopies(one.machine), ...from.map(wipe)])
 }
+
+/** Waits for a write of the device, but not for one that hangs. */
+const soon = (work: Promise<unknown>) =>
+  Promise.race([work, new Promise((resolve) => setTimeout(resolve, FORGET_MS))])
 
 async function clearCopies({
   outbox,
   saved,
 }: Pick<PairedMachine, "outbox" | "saved">): Promise<void> {
-  const cleared = Promise.all([
-    // The outbox closes after its delete, which it tries until it works.
-    outbox.clear().then(outbox.close),
-    saved.clear(),
-  ])
-  await Promise.race([
-    cleared,
-    new Promise((resolve) => setTimeout(resolve, FORGET_MS)),
-  ])
+  await soon(
+    Promise.all([
+      // The outbox closes after its delete, which it tries until it works.
+      outbox.clear().then(outbox.close),
+      saved.clear(),
+    ]),
+  )
+}
+
+/** The next try to move the messages of a machine to its new address. */
+const MOVE_AGAIN_MS = 2000
+
+/**
+ * Moves the messages that wait for a machine to its new address. The record
+ * names the old address until they are here, so a page that ends in the middle
+ * goes on at the next load, and a removal finds them.
+ */
+async function moveMessages(runner: string): Promise<void> {
+  for (;;) {
+    const from = readRecords().find((one) => one.runner === runner)?.from
+    const one = held.get(machineKey(runner))
+    if (from === undefined || one === undefined) return
+    try {
+      for (const origin of from) await one.machine.outbox.take(origin, runner)
+      change(runner, (record) => ({ ...record, from: undefined }))
+      return
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, MOVE_AGAIN_MS))
+    }
+  }
 }
 
 if (atDoor) {
   sync()
+  for (const { runner } of records) void moveMessages(runner)
   window.addEventListener("storage", (event) => {
     if (event.key !== STORE_KEY && event.key !== null) return
     records = readRecords()
@@ -483,10 +516,27 @@ export async function keepMachine(record: MachineRecord): Promise<boolean> {
   )
   // What another runner at this address left is not for this one.
   if (!same) await wipe(record.origin)
-  return write([
+  // The same runner at a new address: its messages go with it. Its saved copy
+  // does not, because the page reads that again.
+  const before = old.find(({ runner }) => runner === record.runner)
+  const from =
+    before === undefined || before.credential === null
+      ? []
+      : [...(before.from ?? []), before.origin].filter(
+          (origin) => origin !== record.origin,
+        )
+  for (const origin of from) {
+    await soon(openSavedThreads({ base: origin }).clear())
+  }
+  const kept = write([
     ...readRecords().filter((one) => !old.some((o) => o.runner === one.runner)),
-    record,
+    { ...record, ...(from.length > 0 && { from }) },
   ])
+  if (!kept || from.length === 0) return kept
+  // The old device stays in the list of that machine. The runner id is only a
+  // claim, so the old bearer never goes to the new address to end it.
+  await soon(moveMessages(record.runner))
+  return kept
 }
 
 /** Drops a machine and all that this device keeps of it. */
@@ -497,5 +547,7 @@ export async function dropMachine(runner: string): Promise<void> {
   const forgotten = one === undefined ? null : forget(one)
   change(runner, () => null)
   if (forgotten !== null) await forgotten
-  else if (record !== undefined) await wipe(record.origin)
+  else if (record !== undefined) {
+    await Promise.all([record.origin, ...(record.from ?? [])].map(wipe))
+  }
 }

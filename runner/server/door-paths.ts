@@ -2,8 +2,8 @@
 // spec 5.3). The door answers 404 to each path that no line of `DOOR_PATHS`
 // names, so a new path of the socket stays closed until a task adds its line
 // here. The terminals, the pairings, the removal of another device, the settings
-// of the runner, the door itself, the home, the push key and the repository
-// list have no line on purpose.
+// of the runner, the door itself, the home, the push key and the repository list
+// have no line on purpose.
 import { DOOR_CHECK_PATH } from "./door-check"
 
 import type { Command } from "@jrnxf/tiller/chat/protocol"
