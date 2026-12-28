@@ -26,21 +26,17 @@ function startOutbox(): Outbox {
     fetch: windowFetch,
     onSignedOut: requireSignin,
   })
-  // A removed device keeps no message and sends none later: the next owner of
-  // the device must not find them, and a new pairing is a new start.
+  // A device that hears of its removal keeps no message and sends none later:
+  // the next owner of the device must not find them. One that pairs again
+  // before it hears of it keeps them, as it keeps the saved copy.
   signinGate.subscribe(() => void box.clear())
-  const wake = () => box.wake()
-  window.addEventListener("online", wake)
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") wake()
-  })
   return box
 }
 
 /**
- * Sends what waits when the machine answers again. One call for the app, at
- * its root: the sign-in page must ask the machine for nothing before the
- * pairing, because a 401 there takes the place of the page.
+ * Sends what waits, now and each time that the machine can answer again. One
+ * call for the app, in its shell: the pairing page has no shell. It must ask
+ * the machine for nothing, because a 401 there takes the place of the page.
  */
 export function useOutboxWake(): void {
   const open = useThreadListValue(({ sources }) =>
@@ -49,6 +45,19 @@ export function useOutboxWake(): void {
   React.useEffect(() => {
     if (open) outbox?.wake()
   }, [open])
+  React.useEffect(() => {
+    const wake = () => outbox?.wake()
+    wake()
+    const show = () => {
+      if (document.visibilityState === "visible") wake()
+    }
+    window.addEventListener("online", wake)
+    document.addEventListener("visibilitychange", show)
+    return () => {
+      window.removeEventListener("online", wake)
+      document.removeEventListener("visibilitychange", show)
+    }
+  }, [])
 }
 
 /** The id of the runner of this page, or null before its first answer. */
