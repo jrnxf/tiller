@@ -59,6 +59,7 @@ import {
   sessionOf,
 } from "../../shared/access/session"
 import { deviceRow } from "./access-paths"
+import { WRITE_KEY_HEADER } from "./automation-paths"
 import { DOOR_CHECK_PATH, doorChecks } from "./door-check"
 import { openDoorPage } from "./door-page"
 import { DOOR_COMMANDS, doorPath, type DoorPath } from "./door-paths"
@@ -138,6 +139,7 @@ const PASSED_HEADERS = [
   COMMANDS_HEADER,
   "last-event-id",
   "content-type",
+  WRITE_KEY_HEADER,
 ] as const
 
 export type RunnerDoor = {
