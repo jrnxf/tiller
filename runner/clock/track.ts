@@ -167,17 +167,14 @@ function trackTurns(
 
   let { turn } = row
   if (turn === null) {
+    // The queue first: it is short, and the read of a long log is not. One
+    // transaction moves a message from the queue to the log.
+    const queue = store.queue(thread)?.queued ?? []
+    if (queue.some((draft) => draft.id === id)) return "works"
     const message = store.runLog.message(thread, id)
-    if (message === null) {
-      const isQueued = store
-        .queue(thread)
-        ?.queued.some((draft) => draft.id === id)
-      // Such as a message that the owner took out of the queue. It used
-      // nothing, so it has no start.
-      return isQueued === true
-        ? "works"
-        : failRun(work, row, FAILURE.neverStarted)
-    }
+    // Such as a message that the owner took out of the queue. It used
+    // nothing, so it has no start.
+    if (message === null) return failRun(work, row, FAILURE.neverStarted)
     turn = message.turn
     // The clock can have changed between the two times.
     const at = Math.min(Math.max(message.at, dueAt.getTime()), now.getTime())
