@@ -1,6 +1,6 @@
 # Release check
 
-Run these steps in order before each release of the app. A merge to `main` deploys nothing. CI runs the checks of `bun run check` on each pull request and on `main`, split in jobs that run at the same time (`.github/workflows/ci.yml`). A Mac gets a new version when its owner builds the app again (`docs/desktop.md`), and the app then updates the runner of each machine that it added.
+Run these steps in order before each release of the app. A merge to `main` deploys nothing. CI runs the checks of `bun run check` on each pull request and on `main`, split in jobs that run at the same time (`.github/workflows/ci.yml`). A Mac gets a new version when its owner builds the app again (`docs/desktop.md`). A machine that the app added over SSH keeps its runner until you remove the runner there and add the machine again.
 
 ## Contents
 

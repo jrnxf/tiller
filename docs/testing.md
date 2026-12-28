@@ -69,13 +69,12 @@ A bug fix starts with a test that shows the bug as a user sees it. When the bug 
 
 ## Test workers
 
-`bun run test` runs the test files on four workers (`--parallel=4`). Each worker starts its own Postgres cluster. Measured on a 12-core Mac at a load of 6 to 8 (two runs each for 12 and 4 workers, one run each for 6 and 3):
+`bun run test` runs the test files on four workers (`--parallel=4`). Measured on a 12-core Linux machine at a load of 4 to 7, two runs for each count:
 
-| Workers | Time | CPU time | Peak memory of the test processes | Postgres clusters |
-| ------- | ---- | -------- | ---------------------- | ----------------- |
-| 12 (Bun's default, one per core) | 145s, 100s | 265s, 240s | 3.0 GB, 2.8 GB | 10, 9 |
-| 6 | 131s | 227s | 2.4 GB | 6 |
-| 4 | 131s, 128s | 192s, 200s | 2.8 GB, 1.8 GB | 4, 4 |
-| 3 | 177s | 185s | 2.3 GB | 3 |
+| Workers | Time | CPU time | Peak memory of the run |
+| ------- | ---- | -------- | ---------------------- |
+| 12 (Bun's default, one per core) | 34s, 33s | 158s, 161s | 2.0 GB, 1.9 GB |
+| 6 | 52s, 43s | 134s, 132s | 1.1 GB, 1.2 GB |
+| 4 | 62s, 72s | 126s, 125s | 1.0 GB, 1.0 GB |
 
-Four workers take about a fifth less CPU time and start less than half the clusters of twelve, for a run that is about 6% longer on an idle machine, because the longest files set its length. The machines that run the tests also run other agents' checks, so the processors that a run leaves free go to them. A GitHub runner has four processors, so CI runs the same count. Before you change the count, measure it the same way.
+Four workers take about a fifth less CPU time and half the memory of twelve, for a run that takes about twice as long. The machines that run the tests also run other agents' checks, so the processors that a run leaves free go to them. A GitHub runner has four processors, so CI runs the same count. Before you change the count, measure it the same way.
