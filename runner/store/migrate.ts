@@ -11,7 +11,7 @@ import type { Database } from "bun:sqlite"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
 /** The schema version that this code reads and writes. */
-export const SCHEMA_VERSION = 19
+export const SCHEMA_VERSION = 20
 
 /**
  * The oldest SQLite that the steps run on: version 1 makes `STRICT` tables
@@ -433,6 +433,107 @@ CREATE TABLE IF NOT EXISTS devices (
 ) STRICT;
 `
 
+// Version 20: the automations, their history, their GitHub events and
+// settings, and the last tick of the clock (no server spec 5.8). To go back to
+// version 19: `DROP TABLE automations; DROP TABLE automation_runs; DROP TABLE
+// automation_events; DROP TABLE automation_settings; DROP TABLE
+// automation_clock; PRAGMA user_version = 19;`, and the automations are gone. A
+// step runs by its place in STEPS, so a dev store from an earlier build of
+// this branch, when this step had another number, skipped the step of main
+// that took that number. Delete such a store: it opens, but it is broken.
+const VERSION_20 = `
+CREATE TABLE IF NOT EXISTS automations (
+  id TEXT PRIMARY KEY NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('reminder', 'run')),
+  name TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  "trigger" TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'ended')),
+  next_at INTEGER,
+  place TEXT,
+  result TEXT CHECK (result IN ('new_thread', 'continue', 'fresh_session')),
+  thread TEXT,
+  provider TEXT,
+  model TEXT,
+  effort TEXT,
+  permission_mode TEXT,
+  quiet INTEGER,
+  daily_cap INTEGER,
+  note TEXT,
+  note_at INTEGER,
+  note_cleared_at INTEGER,
+  made_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  events_since INTEGER,
+  CHECK (kind <> 'run' OR (provider IS NOT NULL AND model IS NOT NULL
+    AND permission_mode IS NOT NULL AND result IS NOT NULL)),
+  CHECK (next_at IS NULL OR (state = 'active' AND deleted_at IS NULL))
+) STRICT;
+CREATE INDEX IF NOT EXISTS automations_next ON automations (next_at);
+CREATE UNIQUE INDEX IF NOT EXISTS automations_name_of_thread
+  ON automations (json_extract(made_by, '$.thread'), kind, name)
+  WHERE deleted_at IS NULL;
+CREATE TABLE IF NOT EXISTS automation_runs (
+  id TEXT PRIMARY KEY NOT NULL,
+  automation_id TEXT NOT NULL,
+  slot_key TEXT,
+  due_at INTEGER NOT NULL,
+  due_to INTEGER,
+  count INTEGER NOT NULL,
+  outcome TEXT CHECK (outcome IN
+    ('ran', 'quiet', 'failed', 'skipped', 'missed', 'waits')),
+  reason TEXT,
+  detail TEXT,
+  started_at INTEGER,
+  ended_at INTEGER,
+  late_ms INTEGER,
+  waited_ms INTEGER,
+  waits_since INTEGER,
+  told_at INTEGER,
+  thread TEXT,
+  turn TEXT,
+  sends TEXT,
+  "by" TEXT NOT NULL CHECK ("by" IN ('trigger', 'owner')),
+  events INTEGER,
+  event_words TEXT,
+  catch_up INTEGER NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS automation_runs_slot
+  ON automation_runs (automation_id, slot_key);
+CREATE INDEX IF NOT EXISTS automation_runs_due
+  ON automation_runs (automation_id, due_at);
+CREATE INDEX IF NOT EXISTS automation_runs_outcome
+  ON automation_runs (outcome);
+CREATE TABLE IF NOT EXISTS automation_events (
+  automation_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  event TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  reported_at INTEGER NOT NULL,
+  run TEXT,
+  state TEXT NOT NULL CHECK (state IN ('waits', 'sent', 'missed', 'skipped')),
+  PRIMARY KEY (automation_id, key)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS automation_events_run ON automation_events (run);
+CREATE INDEX IF NOT EXISTS automation_events_state
+  ON automation_events (state, automation_id);
+CREATE TABLE IF NOT EXISTS automation_settings (
+  id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+  min_gap_ms INTEGER,
+  runs_per_day INTEGER,
+  active INTEGER,
+  result TEXT CHECK (result IN ('new_thread', 'continue', 'fresh_session')),
+  quiet INTEGER,
+  modes TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS automation_clock (
+  id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+  last_tick_at INTEGER NOT NULL
+) STRICT;
+`
+
 /**
  * The `repositories` table as version 14 made it. A step writes the columns
  * of its own version: Drizzle names each column of a table in an insert, and
@@ -518,6 +619,7 @@ const STEPS: Step[][] = [
   [VERSION_17],
   [VERSION_18],
   [VERSION_19],
+  [VERSION_20],
 ]
 
 /**

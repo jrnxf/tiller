@@ -18,6 +18,7 @@ import {
 } from "drizzle-orm"
 import { randomUUID } from "node:crypto"
 
+import { isSamePass } from "../../shared/automations/run"
 import { detailOf } from "../../shared/automations/text"
 import {
   readRunEventsIn,
@@ -49,6 +50,7 @@ import { inTransaction, ormOf } from "./transaction"
 import type { RunAsk } from "../../shared/automations/asks"
 import type { AutomationRecord } from "../../shared/automations/record"
 import type {
+  AutomationOutcome,
   AutomationPassReason,
   AutomationRunBy,
 } from "../../shared/automations/run"
@@ -56,7 +58,7 @@ import type { RunEnd } from "../../shared/automations/run-end"
 
 export type AutomationRunRow = typeof automationRuns.$inferSelect
 
-type Outcome = "ran" | "quiet" | "failed" | "skipped" | "missed" | "waits"
+type Outcome = AutomationOutcome
 
 /** The payload of the job of a "Run now". */
 export type RunNowJob = {
@@ -544,20 +546,6 @@ export type Passed = {
   detail?: string
 }
 
-/** `events`: the row counts events, not due times. */
-function shares(
-  row: AutomationRunRow,
-  passed: Pick<Passed, "by" | "outcome" | "reason">,
-  events = false,
-): boolean {
-  return (
-    row.by === passed.by &&
-    row.outcome === passed.outcome &&
-    row.reason === passed.reason &&
-    (row.events !== null) === events
-  )
-}
-
 /** The events of a row in words, as its column holds them. */
 export function eventWordsOf(events: readonly TakenEvent[]): string | null {
   return detailOf(gitHubEventsWords(events.map(({ event }) => event)))
@@ -581,7 +569,7 @@ export async function addPassedEventsIn(
   const by: AutomationRunBy = "trigger"
   const beside = await readBesideIn(tx, { automationId, dueAt: last.at })
   const joined = beside.find((row) =>
-    shares(row, { by, outcome, reason }, true),
+    isSamePass(row, { by, outcome, reason }, true),
   )
   const to = { run: joined?.id ?? randomUUID(), state: outcome }
   if (joined === undefined) {
@@ -656,7 +644,7 @@ export async function addPassedIn(
       .orderBy(desc(lastDue))
       .limit(1),
   )
-  if (newest !== undefined && shares(newest, passed)) {
+  if (newest !== undefined && isSamePass(newest, passed)) {
     // A row holds the key of its first due time only, so the unique key does
     // not guard the later ones.
     if ((newest.dueTo ?? newest.dueAt) >= to) return
@@ -729,7 +717,7 @@ export async function takeBackRunIn(
     count: 1,
   }
   const beside = await readBesideIn(tx, row)
-  const joined = beside.find((other) => shares(other, missed))
+  const joined = beside.find((other) => isSamePass(other, missed))
   if (joined === undefined) {
     await run(
       tx

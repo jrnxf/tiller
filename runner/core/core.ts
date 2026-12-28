@@ -25,6 +25,7 @@ import {
   type AutomationReader,
 } from "../automations/draft"
 import { makeKeepAwake, type KeepAwake } from "../awake/keep-awake"
+import { startClock, type Clock } from "../clock/clock"
 import { sweepShellRecords } from "../drivers/claude/process"
 import { removeThreadHome } from "../drivers/claude/thread-home"
 import { draftGit } from "../github/draft"
@@ -285,6 +286,11 @@ export type Runner = {
    * 5.2). It throws after `stop`, as `events` does.
    */
   readonly access: Access
+  /**
+   * The automations of this runner: their due times, their runs and their
+   * settings (no server spec 5.8). After `stop` it takes no more work.
+   */
+  readonly clock: Clock
   /** The settings of the runner (`GET /v1/settings`). */
   settings(): StoredSettings
   /** Changes the settings that the patch names (`PATCH /v1/settings`). */
@@ -1379,6 +1385,20 @@ export function startRunner(options: RunnerOptions): Runner {
     },
   }
 
+  const watchThreads = (listener: (thread: string) => void) => {
+    watchers.add(listener)
+    return () => {
+      watchers.delete(listener)
+    }
+  }
+
+  const automationClock = startClock({
+    store,
+    runner: id,
+    core: { command, watch: watchThreads, ready },
+    now: clock,
+  })
+
   return {
     id,
     ready,
@@ -1481,6 +1501,7 @@ export function startRunner(options: RunnerOptions): Runner {
     checkGithub: () => watch?.checkSignIn(),
     events: store.events,
     access,
+    clock: automationClock,
     settings: () => store.settings(),
     changeSettings(patch) {
       const was = store.settings().paused
@@ -1554,15 +1575,11 @@ export function startRunner(options: RunnerOptions): Runner {
           : null
       }
     })(),
-    watch(listener) {
-      watchers.add(listener)
-      return () => {
-        watchers.delete(listener)
-      }
-    },
+    watch: watchThreads,
     stop() {
       stopping ??= (async () => {
         stopped = true
+        automationClock.stop()
         if (sweepTimer !== null) clearInterval(sweepTimer)
         sweepStop.abort()
         drafts.stop()

@@ -20,13 +20,22 @@ import {
 } from "drizzle-orm"
 
 import {
-  AutomationError,
+  changeOf,
+  checkActive,
+  checkDailyCap,
+  nameTaken,
+  pauseOf,
+  restoreOf,
+  resumeOf,
+  type AutomationChange,
+  type AutomationWrite,
+} from "../../shared/automations/changes"
+import {
   checkRunRule,
   defaultLimits,
   dueAfter,
   type AutomationLimits,
 } from "../../shared/automations/limits"
-import { nextDueTimes } from "../../shared/automations/trigger"
 import {
   AUTOMATION_MAX_ATTEMPTS,
   syncAskJobsIn,
@@ -90,26 +99,6 @@ export type NewAutomation = {
   trigger: AutomationTrigger
   madeBy: AutomationMaker
 } & (NewReminder | NewRun)
-
-/** The fields that a change can set. An absent field stays. */
-export type AutomationChange = Partial<
-  Pick<
-    AutomationRecord,
-    | "name"
-    | "prompt"
-    | "trigger"
-    | "runner"
-    | "place"
-    | "result"
-    | "thread"
-    | "provider"
-    | "model"
-    | "effort"
-    | "permissionMode"
-    | "quiet"
-    | "dailyCap"
-  >
->
 
 export type AutomationWriteOptions = {
   /** The time of the write. A test sets it. */
@@ -180,15 +169,6 @@ export async function syncJob(
   )
 }
 
-function checkDailyCap(dailyCap: number, limits: AutomationLimits): void {
-  if (dailyCap > limits.runsPerDay) {
-    throw new AutomationError(
-      "daily_cap",
-      `${dailyCap} runs a day is over your limit of ${limits.runsPerDay} runs a day for each automation.`,
-    )
-  }
-}
-
 /**
  * Refuses one more active automation over the limit. Two writes at one time
  * must not both pass, so they run one after the other from here to the end
@@ -215,13 +195,7 @@ async function checkActiveCount(
         ),
       ),
   )
-  const active = row?.active ?? 0
-  if (active >= limits.active) {
-    throw new AutomationError(
-      "too_many_active",
-      `You have ${active} active automations. Your limit is ${limits.active}. Pause or delete one first.`,
-    )
-  }
+  checkActive(row?.active ?? 0, limits)
 }
 
 // The unique index keeps one automation of a kind and a name for a thread.
@@ -234,10 +208,7 @@ async function refuseTwin<T>(write: Promise<T>): Promise<T> {
       constraint?: string
     }
     if (code === "23505" && constraint === "automations_name_of_thread") {
-      throw new AutomationError(
-        "name_taken",
-        "This thread made another one with the same name. Change that one, or choose another name.",
-      )
+      throw nameTaken()
     }
     throw error
   }
@@ -306,15 +277,15 @@ export async function makeAutomation(
 }
 
 /**
- * Locks the row of an automation, asks `fieldsOf` what to write, and makes
- * the job agree. `fieldsOf` gives null to write nothing. Returns null for an
+ * Locks the row of an automation, asks `set` what to write, and makes
+ * the job agree. `set` gives null to write nothing. Returns null for an
  * unknown id. A deleted row counts as unknown, except for a restore.
  */
 async function write(
   db: Db,
   id: string,
   { now, reach, check }: AutomationWriteOptions & { now: Date },
-  fieldsOf: (row: Row, tx: Orm) => Fields | null | Promise<Fields | null>,
+  set: (row: Row, tx: Orm) => Fields | null | Promise<Fields | null>,
   found = isNull(automations.deletedAt),
 ): Promise<AutomationRecord | null> {
   return inTransaction(db, async (client) => {
@@ -328,10 +299,12 @@ async function write(
     )
     if (!row) return null
     reach?.(toRecord(row))
-    const fields = await fieldsOf(row, tx)
+    const fields = await set(row, tx)
     // As the update does, it takes an undefined field for an absent one.
-    const set = Object.entries(fields ?? {}).filter(([, v]) => v !== undefined)
-    check?.(toRecord({ ...row, ...Object.fromEntries(set) }))
+    const given = Object.entries(fields ?? {}).filter(
+      ([, v]) => v !== undefined,
+    )
+    check?.(toRecord({ ...row, ...Object.fromEntries(given) }))
     if (fields === null) return toRecord(row)
     const [written] = await refuseTwin(
       run(
@@ -352,6 +325,16 @@ async function write(
   })
 }
 
+/** The fields of a write, after the limit of the active ones. */
+async function fieldsOf(
+  { set, starts }: AutomationWrite,
+  tx: Orm,
+  limits: AutomationLimits,
+): Promise<Fields | null> {
+  if (starts) await checkActiveCount(tx, limits)
+  return set
+}
+
 /**
  * Changes fields of an automation. A new trigger moves its job, and starts
  * an ended one again. A paused one stays paused. Null for an unknown id.
@@ -363,34 +346,9 @@ export async function changeAutomation(
   options: AutomationWriteOptions = {},
 ): Promise<AutomationRecord | null> {
   const { now = new Date(), limits = defaultLimits } = options
-  return write(db, id, { ...options, now }, async (row, tx) => {
-    // A form sends each field, also the ones that stay. A cap from before a
-    // lower limit, or a "once" time that has passed, must not refuse a new
-    // name.
-    const { dailyCap, trigger } = change
-    if (typeof dailyCap === "number" && dailyCap !== row.dailyCap) {
-      checkDailyCap(dailyCap, limits)
-    }
-    if (trigger === undefined || Bun.deepEquals(trigger, row.trigger)) {
-      return change
-    }
-    const nextAt = dueAfter(trigger, now)
-    if (row.kind === "run") checkRunRule(trigger, limits, now)
-    if (row.state === "paused") return { ...change, eventsSince: now }
-    if (row.kind === "run" && row.state === "ended") {
-      await checkActiveCount(tx, limits)
-    }
-    return { ...change, state: "active", nextAt, eventsSince: now }
-  })
-}
-
-function refuseEnded(row: Row): void {
-  if (row.state === "ended") {
-    throw new AutomationError(
-      "ended",
-      "This automation fired and has no more times. Choose a new time.",
-    )
-  }
+  return write(db, id, { ...options, now }, (row, tx) =>
+    fieldsOf(changeOf(toRecord(row), change, { limits, now }), tx, limits),
+  )
 }
 
 /** Pauses an automation and removes its job. Null for an unknown id. */
@@ -400,10 +358,7 @@ export async function pauseAutomation(
   options: AutomationWriteOptions = {},
 ): Promise<AutomationRecord | null> {
   const { now = new Date() } = options
-  return write(db, id, { ...options, now }, (row) => {
-    refuseEnded(row)
-    return row.state === "paused" ? null : { state: "paused", nextAt: null }
-  })
+  return write(db, id, { ...options, now }, (row) => pauseOf(toRecord(row)).set)
 }
 
 /**
@@ -416,13 +371,9 @@ export async function resumeAutomation(
   options: AutomationWriteOptions = {},
 ): Promise<AutomationRecord | null> {
   const { now = new Date(), limits = defaultLimits } = options
-  return write(db, id, { ...options, now }, async (row, tx) => {
-    refuseEnded(row)
-    if (row.state === "active") return null
-    const nextAt = dueAfter(row.trigger as AutomationTrigger, now)
-    if (row.kind === "run") await checkActiveCount(tx, limits)
-    return { state: "active", nextAt, eventsSince: now }
-  })
+  return write(db, id, { ...options, now }, (row, tx) =>
+    fieldsOf(resumeOf(toRecord(row), now), tx, limits),
+  )
 }
 
 /**
@@ -466,13 +417,7 @@ export async function restoreAutomation(
     async (row, tx) => {
       if (row.deletedAt === null) return null
       await syncAskJobsIn(tx, id, { deleted: false, now })
-      if (row.state !== "active") return { deletedAt: null }
-      const trigger = row.trigger as AutomationTrigger
-      const [due] = nextDueTimes(trigger, now, 1)
-      const passed = trigger.kind === "time" && due === undefined
-      if (passed) return { deletedAt: null, state: "paused" }
-      if (row.kind === "run") await checkActiveCount(tx, limits)
-      return { deletedAt: null, nextAt: due ? new Date(due.at) : null }
+      return fieldsOf(restoreOf(toRecord(row), now), tx, limits)
     },
     restorable(now),
   )
