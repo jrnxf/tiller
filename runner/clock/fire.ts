@@ -10,13 +10,14 @@ import { capSince, isCapReached } from "../../shared/automations/limits"
 import { missedPush } from "../../shared/automations/push"
 import { detailOf } from "../../shared/automations/text"
 import { dueTimesUntil, nextDueTimes } from "../../shared/automations/trigger"
-import { missedWords, tellFailed, trackRun, type Tracked } from "./track"
+import { missedWords, tellFailed, trackRun } from "./track"
 import { tell, type Work } from "./work"
 
 import type { AutomationRecord } from "../../shared/automations/record"
 import type {
   AutomationPassReason,
   AutomationRunBy,
+  RunState,
 } from "../../shared/automations/run"
 import type { DueSlot } from "../store/automation-runs"
 import type { Act, Fire } from "./act"
@@ -201,7 +202,7 @@ function stopOf(
 }
 
 /** Where the open run of an automation is now, or null with none. */
-export function openRun(work: Work, automation: string): Tracked | null {
+export function openRun(work: Work, automation: string): RunState | null {
   const open = work.store.automationRuns.open(automation)
   return open === null ? null : trackRun(work, open.id)
 }

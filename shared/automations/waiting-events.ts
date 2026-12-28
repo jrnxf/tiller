@@ -47,7 +47,6 @@ export const MISSED_WORDS = {
   runner_away: "The machine was away.",
   waits_on_you: "The last run waits on you.",
   still_working: "The last run still works.",
-  hub_away: "The machine was away.",
 } satisfies Partial<Record<AutomationPassReason, string>>
 
 export function missedReason(
@@ -55,9 +54,9 @@ export function missedReason(
   state: RunState,
   upSince: Date | undefined,
 ): keyof typeof MISSED_WORDS | "changed" {
-  if (toldAfter(event) >= CATCH_UP_MS || state === "held") return "runner_away"
+  if (toldAfter(event) >= CATCH_UP_MS) return "runner_away"
   if (state === "waits") return "waits_on_you"
   if (state === "works") return "still_working"
   // With no run and a runner that was up, a deleted automation held the event.
-  return upSince !== undefined && upSince > event.at ? "hub_away" : "changed"
+  return upSince !== undefined && upSince > event.at ? "runner_away" : "changed"
 }

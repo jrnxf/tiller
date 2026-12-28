@@ -184,7 +184,7 @@ None of these is a change of one import line, so issue 19 takes them with the sc
 
 - `chat/protocol/`: the whole of `line.ts`, 26 schemas of `schema.ts` that only the service used, the sign-in of a runner at a hub, the reports of GitHub events, `prCommandSchema` and the fields of a summary that only the hub set (`owner`, the mark of the copy and the waiting messages).
 - `chat/server/`: `sse.ts` and `stream.ts`. The runner has its own streams.
-- `shared/`: the credential of a runner (`agr_`), `clearedSessionCookie`, and the two troubles of an event that only a hub could see: `runner_too_old` and `runner_offline`.
+- `shared/`: the credential of a runner (`agr_`), `clearedSessionCookie`, and the two troubles of an event that only a hub could see: `runner_too_old` and `runner_offline`. From the runs of an automation, the state `held` and the reasons `hub_away` and `waits_for_runner` went: the runner never makes one.
 - `tests/fixtures/protocol/`: the frames of the line.
 
 A search with the TypeScript checker found each export with no reader outside its own test. A search by word then checked each one in `desktop/` and `e2e/`, which the first search does not read.
