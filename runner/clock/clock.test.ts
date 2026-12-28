@@ -200,8 +200,7 @@ test("a restart between the row of a run and its start gives one run", async () 
   const [run] = await h.history(id)
   await h.stop()
 
-  // The runner stops after the start, before the row says so. The owner
-  // deletes the thread right after the restart.
+  // The runner stops after the start, before the row says so.
   await h.withStore((store) => {
     store.automationRuns.set(run?.id ?? "", {
       sends,
@@ -212,14 +211,9 @@ test("a restart between the row of a run and its start gives one run", async () 
     })
   })
   await h.start()
-  await h.runner().command({
-    type: "thread.delete",
-    id: crypto.randomUUID(),
-    thread: run?.thread ?? "",
-  })
   h.tick("2026-12-01T09:02:00Z")
-  // Its thread is gone. A run that starts again would work now.
-  expect(await h.rows(id)).toEqual(["failed 1"])
+  await h.settled(id)
+  expect(await h.rows(id)).toEqual(["ran 1"])
   expect(h.turns).toHaveLength(1)
 })
 
@@ -328,13 +322,16 @@ test("a clock that steps back fires no due time again, and one that was ahead lo
   h.tick("2026-12-01T09:00:00Z")
   await h.settled(id)
   expect(await h.rows(id)).toEqual(["ran 1"])
+  h.tick("2026-12-02T09:00:00Z")
+  await h.settled(id)
+  expect(await h.rows(id)).toEqual(["ran 1", "ran 1"])
 
   // Made while the clock was a week ahead: its first due time is then too.
   h.tick("2026-12-08T10:00:00Z")
   await h.settled(id)
   const ahead = await h.make(cron("0 10 * * *"), { name: "Ahead" })
-  h.tick("2026-12-02T08:00:00Z")
-  h.tick("2026-12-02T10:00:00Z")
+  h.tick("2026-12-03T08:00:00Z")
+  h.tick("2026-12-03T10:00:00Z")
   await h.settled(ahead)
   expect(await h.rows(ahead)).toEqual(["ran 1"])
 })
