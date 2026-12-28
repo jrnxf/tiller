@@ -18,9 +18,9 @@ export type DoorPath = {
    * - stream: the handler answers with events, under the stream bounds.
    * - command: as absent, for a command of `DOOR_COMMANDS`.
    * - upload: the handler reads the raw bytes, under the upload bounds.
-   * - redeem, device: the door answers itself.
+   * - redeem, device, push: the door answers itself.
    */
-  serve?: "stream" | "command" | "upload" | "redeem" | "device"
+  serve?: "stream" | "command" | "upload" | "redeem" | "device" | "push"
   /** The most bytes of a JSON body. A path that takes a body needs it. */
   maxBody?: number
 }
@@ -55,6 +55,12 @@ export const DOOR_PATHS: readonly DoorPath[] = [
     maxBody: 4 * KIB,
   },
   { method: "GET", path: "/v1/devices", serve: "device" },
+  // The push of the device that asks, and of no other.
+  { method: "GET", path: "/v1/push", serve: "push" },
+  { method: "PUT", path: "/v1/push", serve: "push", maxBody: 4 * KIB },
+  { method: "PATCH", path: "/v1/push", serve: "push", maxBody: KIB },
+  { method: "DELETE", path: "/v1/push", serve: "push" },
+  { method: "POST", path: "/v1/push/report", serve: "push", maxBody: KIB },
 ]
 
 /**

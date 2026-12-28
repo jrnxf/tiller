@@ -461,6 +461,34 @@ export const devices = sqliteTable("devices", {
   lastUsedAt: integer("last_used_at"),
 })
 
+/**
+ * The push subscription of a device (no server spec 5.6), at most one. The
+ * removal of the device deletes it.
+ */
+export const pushSubscriptions = sqliteTable("push_subscriptions", {
+  device: text("device").primaryKey(),
+  /** The URL that takes a push for the device. It is a secret. */
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  /** The origin of the page that subscribed. A tap opens a page on it. */
+  origin: text("origin").notNull(),
+  madeAt: integer("made_at").notNull(),
+  /** When the device last said that a push came, in ms, or null. */
+  reportedAt: integer("reported_at"),
+  /** Since when a thread that ends sends a push, in ms, or null for never. */
+  threadEndsSince: integer("thread_ends_since"),
+})
+
+/**
+ * The facts that a push told, by their key. A claim comes before the send, so
+ * a second check or a restart sends nothing.
+ */
+export const pushClaims = sqliteTable("push_claims", {
+  key: text("key").primaryKey(),
+  at: integer("at").notNull(),
+})
+
 const time = (name: string) => integer(name, { mode: "timestamp_ms" })
 const flag = (name: string) => integer(name, { mode: "boolean" })
 

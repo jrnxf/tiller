@@ -52,6 +52,8 @@ import {
 import { SOCKET_FILE } from "../launchd/paths"
 import { readLimits } from "../limits/read"
 import { providers } from "../providers"
+import { pushPath } from "../push/paths"
+import { startPush, type PushOptions } from "../push/push"
 import {
   CommandBlocked,
   CommandChanged,
@@ -96,6 +98,8 @@ export type ServerOptions = {
    * the core of this server. A test gives its own.
    */
   terminals?: Terminals
+  /** The send, the clock and the waits of the push, for a test. */
+  push?: Partial<Pick<PushOptions, "send" | "now" | "lookMs">>
 }
 
 export type RunnerServer = {
@@ -1066,13 +1070,27 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
   // The second listener, for the paired devices. It is off until the owner
   // turns it on, and it passes only the paths of its own list to `handle`.
-  const door = openDoor({ folder, access: core.access, handle })
+  const door = openDoor({
+    folder,
+    access: core.access,
+    handle,
+    push: (asked) => pushPath(push, asked),
+  })
+  // Before the core has its threads and the clock its first news, so none of
+  // them is missed.
+  const push = startPush({
+    folder,
+    core,
+    isOn: () => door.state().on,
+    ...options.push,
+  })
 
   return {
     path,
     // Each shell ends first, so no shell outlives the runner (spec 5.17).
     stop: async () => {
       await door.stop()
+      await push.stop()
       await terminals.stopAll()
       await server.stop(true)
     },

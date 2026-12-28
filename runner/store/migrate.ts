@@ -11,7 +11,7 @@ import type { Database } from "bun:sqlite"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
 /** The schema version that this code reads and writes. */
-export const SCHEMA_VERSION = 21
+export const SCHEMA_VERSION = 22
 
 /**
  * The oldest SQLite that the steps run on: version 1 makes `STRICT` tables
@@ -551,6 +551,28 @@ CREATE INDEX IF NOT EXISTS automation_runs_tells
 `
 
 /**
+ * The push of this runner (no server spec 5.6): the subscription of each
+ * device, and the facts that it sent already. An older runner opens no store
+ * of this version.
+ */
+const VERSION_22 = `
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  device TEXT PRIMARY KEY NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  made_at INTEGER NOT NULL,
+  reported_at INTEGER,
+  thread_ends_since INTEGER
+) STRICT;
+CREATE TABLE IF NOT EXISTS push_claims (
+  key TEXT PRIMARY KEY NOT NULL,
+  at INTEGER NOT NULL
+) STRICT;
+`
+
+/**
  * The `repositories` table as version 14 made it. A step writes the columns
  * of its own version: Drizzle names each column of a table in an insert, and
  * a later column is not there yet.
@@ -637,6 +659,7 @@ const STEPS: Step[][] = [
   [VERSION_19],
   [VERSION_20],
   [VERSION_21],
+  [VERSION_22],
 ]
 
 /**

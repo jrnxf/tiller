@@ -60,6 +60,7 @@ import { DOOR_COMMANDS, doorPath, type DoorPath } from "./door-paths"
 import { boundStream, DOOR_STREAM, type DoorStreamBounds } from "./door-stream"
 
 import type { Access } from "../access/access"
+import type { PushRequest } from "../push/paths"
 
 /** The settings of the door, in the data folder of the runner. */
 export const DOOR_FILE = "door.json"
@@ -146,6 +147,8 @@ export type DoorOptions = {
   access: Access
   /** The handler of the socket. */
   handle: (request: Request) => Promise<Response>
+  /** The answer of a push path, for the device that asks (runner/push). */
+  push: (request: PushRequest) => Response
   /** Shorter bounds, for a test. */
   bounds?: Partial<DoorStreamBounds & { retryMs: number }>
 }
@@ -324,7 +327,7 @@ function endableBody(body: ReadableStream<Uint8Array>): {
 }
 
 export function openDoor(options: DoorOptions): RunnerDoor {
-  const { folder, access, handle } = options
+  const { folder, access, handle, push } = options
   const file = join(folder, DOOR_FILE)
   const bounds = { ...DOOR_STREAM, retryMs: RETRY_MS, ...options.bounds }
   let settings = readSettings(file)
@@ -634,6 +637,23 @@ export function openDoor(options: DoorOptions): RunnerDoor {
             .map((row) => deviceRow(row, true)),
         }
         return Response.json(list)
+      }
+      case "push": {
+        let body: unknown = null
+        if (line.maxBody !== undefined) {
+          const json = await readJson(request, line)
+          if (json instanceof Response) return json
+          body = json.value
+        }
+        const refusal = standing(from, device, credential)
+        if (refusal !== null) return refusal
+        return push({
+          method: request.method,
+          pathname: url.pathname,
+          device,
+          origin,
+          body,
+        })
       }
       default: {
         if (request.method === "GET") return forward(request, url)
