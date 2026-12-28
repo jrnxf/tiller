@@ -259,8 +259,18 @@ export function startClock({
     const last = automations.lastTick()
     const gap = last === null ? Infinity : now.getTime() - last.getTime()
     if (gap < 0 || gap > AWAY_MS) upSince = now
-    if (gap < 0) stepBack(work)
+    if (last !== null && gap < 0) stepBack(work, last)
     automations.ticked(now)
+  }
+
+  /**
+   * A read of GitHub can come before the first tick of a clock that went
+   * back. Its events and its news need the right times of the automations.
+   */
+  function checkTime(): void {
+    const last = store.automations.lastTick()
+    if (last === null || last.getTime() <= time()) return
+    attempt("The step back of the clock", readTime)
   }
 
   function fire(id: string): void {
@@ -349,10 +359,13 @@ export function startClock({
     }),
     wanted: () => wantedReads(store),
     read(read) {
-      if (!stopped) step((work) => takeRead(work, read))
+      if (stopped) return
+      checkTime()
+      step((work) => takeRead(work, read))
     },
     take(repository, events) {
       if (stopped || events.length === 0) return { taken: [] }
+      checkTime()
       return step((work) => {
         const { failed, errors } = takeEvents(work, events, act)
         for (const error of errors) {

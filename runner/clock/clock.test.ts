@@ -403,6 +403,45 @@ test("one tick of a clock that is ahead takes no later run away", async () => {
   expect(await h.rows(once)).toEqual(["ran 1"])
 })
 
+// "My clock was an hour ahead when I made it. It started nothing, and I got a
+// push each minute."
+test("an automation from a clock that was ahead takes its events, and tells once", async () => {
+  const h = setUp("2026-12-01T11:00:00Z")
+  await h.start()
+  const id = await h.make(onIssue)
+  h.tick("2026-12-01T11:05:00Z")
+
+  // The clock is right again: it is 5m after the save. A read of GitHub comes
+  // before the next tick.
+  h.set("2026-12-01T10:05:20Z")
+  const { taken } = h
+    .clock()
+    .take("example/app", [
+      opened(1, "2026-11-30T10:00:00Z"),
+      opened(2, "2026-12-01T10:03:00Z"),
+    ])
+  expect(taken).toHaveLength(2)
+  await h.settled(id)
+  expect(await h.rows(id)).toEqual(["ran 1"])
+
+  for (const minute of ["06", "07", "08"]) {
+    h.tick(`2026-12-01T10:${minute}:00Z`)
+    h.clock().read({
+      github: "signed_out",
+      machine: "Work Mac",
+      repository: {
+        name: "example/app",
+        state: "no_access",
+        at: new Date(`2026-12-01T10:${minute}:00Z`),
+      },
+    })
+  }
+  expect(h.news.map(({ push }) => push.title)).toEqual([
+    "No GitHub events on Work Mac",
+    "No GitHub events from example/app",
+  ])
+})
+
 const opened = (number: number, at: string): GitHubEvent => {
   const event = {
     event: "issue.opened" as const,

@@ -81,11 +81,15 @@ function takeSlots(work: Work, automation: AutomationRecord): DueSlot[] {
 /**
  * The clock of the machine went back, so it was ahead before. Due times that
  * it passed then with no run are to come again. One that started a run
- * stays fired.
+ * stays fired. `last` is the time of the last tick, which was ahead.
+ *
+ * A save or a resume from then moves back as far as the clock did. Else its
+ * automation takes no event of GitHub until the clock comes to that time.
  */
-export function stepBack(work: Work): void {
+export function stepBack(work: Work, last: Date): void {
   const { store, now, changed } = work
   const { automations, automationRuns } = store
+  changed.push(...automations.moveBack(now, last.getTime() - now.getTime()))
   for (const row of automationRuns.passedAfter(now)) {
     const { id, automationId, dueAt } = row
     const automation = automations.get(automationId)

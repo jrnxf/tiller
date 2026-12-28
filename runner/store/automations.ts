@@ -29,6 +29,7 @@ import type {
   AutomationSettings,
   AutomationSettingsPatch,
 } from "@jrnxf/tiller/chat/protocol"
+import type { AnyColumn } from "drizzle-orm"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
 import type {
@@ -64,6 +65,11 @@ export type AutomationRows = {
   setNote(id: string, note: RunNote): void
   settings(): AutomationSettings
   changeSettings(patch: AutomationSettingsPatch): AutomationSettings
+  /**
+   * Moves each time of a save or a resume that comes after `now` back by
+   * `ms`, and to `now` at most. Gives the ids of what changed.
+   */
+  moveBack(now: Date, ms: number): string[]
   lastTick(): Date | null
   ticked(now: Date): void
 }
@@ -210,6 +216,22 @@ export function automationRows(
           )
           .run(),
       )
+    },
+
+    moveBack(now, ms) {
+      const back = (column: AnyColumn) =>
+        sql`min(${column} - ${ms}, ${now.getTime()})`
+      const moved = (["createdAt", "eventsSince"] as const).flatMap((field) =>
+        run(() =>
+          orm
+            .update(automations)
+            .set({ [field]: back(automations[field]) })
+            .where(gt(automations[field], now))
+            .returning({ id: automations.id })
+            .all(),
+        ),
+      )
+      return [...new Set(moved.map(({ id }) => id))]
     },
 
     settings: () => settingsOf(changed()),
