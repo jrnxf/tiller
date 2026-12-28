@@ -1,6 +1,7 @@
 // The automations of this runner for its paths and its tools (automations
-// spec 5.12 and 5.14). It is the `AutomationApi` of the tools, with what only
-// the owner does: run now, the history, restore, the settings and the note.
+// spec 5.12 and 5.14). The tools use a part of it (`AutomationAccess`). Only
+// the owner does the rest: run now, the history, restore, the settings and
+// the note.
 //
 // Each write is one step of the clock. The rules of a write are in
 // shared/automations/.
@@ -15,6 +16,7 @@ import {
   type AutomationRunPage,
   type AutomationSettings,
   type AutomationSettingsPatch,
+  type ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
 import { automationAnswer, runAnswer } from "../../shared/automations/answers"
@@ -71,10 +73,7 @@ export type ClockAnswer<T> =
 
 type Answer<T> = Promise<ClockAnswer<T>>
 
-/**
- * Each call answers a refusal of a rule, and rejects only on a fault. It fits
- * the `AutomationApi` of the tools (../hub/automations.ts).
- */
+/** Each call answers a refusal of a rule, and rejects only on a fault. */
 export type ClockApi = {
   list(): Answer<Automation[]>
   /** `deleted`: also one that a restore can take back. */
@@ -127,6 +126,20 @@ const named = (patch: AutomationPatch): AutomationPatch =>
   Object.fromEntries(
     Object.entries(patch).filter(([, value]) => value !== undefined),
   )
+
+/**
+ * Refuses a place that names a main checkout. Only the runner writes
+ * `worktree`, for a worktree that it made: the agent takes its hooks, its
+ * permissions and its MCP servers from the `main` of it, and the trust check
+ * of a run reads `folder` only.
+ */
+function checkPlace(place: ThreadPlace | null | undefined): void {
+  if (place?.worktree === undefined) return
+  throw new AutomationError(
+    "invalid",
+    "An automation cannot name the main checkout of its place. Give the folder of that checkout.",
+  )
+}
 
 export function makeClockApi({
   store,
@@ -279,6 +292,7 @@ export function makeClockApi({
       const { provider } = body
       const mode = body.permissionMode ?? ownerModeOf(settings, provider)
       const dailyCap = body.dailyCap ?? limits.runsPerDay
+      checkPlace(body.place)
       checkAutomationMode({ provider, mode }, settings)
       checkRunRule(trigger, limits, at)
       checkDailyCap(dailyCap, limits)
@@ -323,6 +337,7 @@ export function makeClockApi({
     before: AutomationRecord,
     body: AutomationPatch,
   ): void {
+    checkPlace(body.place)
     const patch = movedPatch(before, body)
     checkTarget({
       runner: patch.runner,

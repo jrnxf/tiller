@@ -22,7 +22,6 @@ import type {
   GitHubEvent,
 } from "@jrnxf/tiller/chat/protocol"
 
-import type { AutomationApi } from "../hub/automations"
 import type { ApprovalAsk } from "../queue/types"
 import type { ClockAnswer } from "./clock"
 
@@ -606,9 +605,7 @@ test("a thread that makes a twin gets the first one back", async () => {
   await h.start()
   const madeBy = { kind: "thread" as const, thread: crypto.randomUUID() }
   const id = await h.make(cron("0 9 * * *"), { madeBy })
-  // The type of the tools takes the api of the clock.
-  const tools: AutomationApi = h.clock().api
-  const second = await tools.create({
+  const second = await h.clock().api.create({
     kind: "run",
     name: "Morning report",
     prompt: "Report again.",

@@ -220,12 +220,6 @@ export type HubLineOptions = {
 export type HubLine = HubPairing & {
   /** Starts the line, and the timer that finds a wake once it has a hub. */
   start(): void
-  /**
-   * Where a request to the hub goes while the line is open, or null. The
-   * `welcome` proved that the hub is the one of the pairing, so the
-   * credential may go there.
-   */
-  target(): HubTarget | null
   /** Closes the line and stops each timer. */
   stop(): Promise<void>
 }
@@ -1700,7 +1694,6 @@ export function openHubLine(options: HubLineOptions): HubLine {
     refuse: (code, credential) => pairing.refuse(code, credential),
     hubIdAt: (url) => pairing.hubIdAt(url),
     hubId: () => pairing.hubId(),
-    target: openHub,
     start() {
       if (running) return
       running = true

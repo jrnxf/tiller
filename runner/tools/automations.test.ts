@@ -1,73 +1,30 @@
-// The automation tools of a thread, end to end (automations spec 5.12, issue
-// 10): the runner core with a fake driver, its tool server, and the API of
-// the hub with Postgres. Each call speaks HTTP to the tool server, as the
-// agent does.
+// The automation tools of a thread, end to end (automations spec 5.12): the
+// runner core with a fake driver, its tool server and its clock. The runner
+// has no hub. Each call speaks HTTP to the tool server, as the agent does.
 import {
   type Automation,
   type AutomationLinkEvent,
-  type AutomationList,
   type Command,
   type Draft,
   isAutomationFrom,
   type MessageFrom,
-  PROTOCOL_VERSION,
   type ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
-import { runMigrations } from "graphile-worker"
+import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { loadConfig } from "@/platform/config"
-import { migrate } from "@/platform/db/migrate"
-import { createDb, type Db } from "@/platform/db/pool"
-import { startServer, type HttpServer } from "@/platform/http/server"
-import {
-  POSTGRES_START_TIMEOUT_MS,
-  startPostgres,
-  type TestPostgres,
-} from "@/platform/testing/postgres"
-import { startRunner, type Runner } from "@/runner/core/core"
-import {
-  makeFakeDriver,
-  stoppedResult,
-  type FakeDriver,
-} from "@/runner/drivers/fake"
-import { makeAutomationApi } from "@/runner/hub/automations"
-import { makeTokenRegistry } from "@/runner/mcp/registry"
-import { startToolServer, type ToolServer } from "@/runner/mcp/server"
-import { threadTools } from "@/runner/tools"
-import { servedTools } from "@/runner/tools/tool"
-import { signIn } from "@/tests/support/sign-in"
+import { startRunner, type Runner } from "../core/core"
+import { makeFakeDriver, stoppedResult, type FakeDriver } from "../drivers/fake"
+import { makeTokenRegistry } from "../mcp/registry"
+import { startToolServer, type ToolServer } from "../mcp/server"
+import { threadTools } from "./index"
+import { servedTools } from "./tool"
+
+import type { ToolServerAccess } from "../queue/types"
 
 const NEW_YORK = "America/New_York"
-
-let postgres: TestPostgres
-let db: Db
-let hub: HttpServer
-
-beforeAll(async () => {
-  postgres = await startPostgres()
-  await migrate(postgres.url)
-  await runMigrations({ connectionString: postgres.url })
-  db = createDb(postgres.url)
-  const config = loadConfig({
-    DATABASE_URL: postgres.url,
-    PUBLIC_ORIGIN: "https://tiller.example.com",
-  })
-  hub = startServer({
-    config,
-    deps: { db },
-    port: 0,
-  })
-}, POSTGRES_START_TIMEOUT_MS)
-
-afterAll(async () => {
-  await hub?.stop()
-  await db?.close()
-  await postgres?.stop()
-})
 
 const cleanups: (() => Promise<void> | void)[] = []
 afterEach(async () => {
@@ -77,46 +34,27 @@ afterEach(async () => {
 type Setup = {
   runner: Runner
   server: ToolServer
-  tokens: Map<string, string>
+  access: Map<string, ToolServerAccess>
   drivers: Map<string, FakeDriver>
-  /** Holds each write, or each read, of the tools until it resolves. */
-  gate: { wait: Promise<void> | null; reads: boolean; reached: () => void }
-  /** The automations of the hub, as the runner may read them. */
   automations(): Promise<Automation[]>
 }
 
-/** A runner that is paired with the hub, and its tool server. */
-async function setup(): Promise<Setup> {
+/** A runner with no hub, and its tool server. */
+function setup(): Setup {
   const folder = mkdtempSync(join(tmpdir(), "automation-tools-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
-  const registry = makeTokenRegistry()
   const server = startToolServer({
-    registry,
+    registry: makeTokenRegistry(),
     tools: threadTools,
-    paired: () => true,
     log() {},
   })
-  const tokens = new Map<string, string>()
+  const access = new Map<string, ToolServerAccess>()
   const drivers = new Map<string, FakeDriver>()
-  const gate: Setup["gate"] = { wait: null, reads: false, reached() {} }
-  const url = `http://127.0.0.1:${hub.port}`
-  let credential = ""
   const runner = startRunner({
     folder,
     keepAwake: { setTurns() {}, stop() {} },
-    automations: makeAutomationApi({
-      hub: () => ({ url, credential }),
-      async fetch(input, init) {
-        const response = await fetch(input, init)
-        if (gate.wait !== null && (init?.method === "GET") === gate.reads) {
-          gate.reached()
-          await gate.wait
-        }
-        return response
-      },
-    }),
     makeDriver({ thread, sink }) {
-      tokens.set(thread, server.access(thread).token)
+      access.set(thread, server.access(thread))
       const fake = makeFakeDriver({
         sink,
         script: () => ({
@@ -133,22 +71,15 @@ async function setup(): Promise<Setup> {
     await server.stop()
     await runner.stop()
   })
-  await db.query(
-    "INSERT INTO hub_runners (id, name, version) VALUES ($1, 'Mac', $2)",
-    [runner.id, PROTOCOL_VERSION],
-  )
-  credential = (await signIn(db, { runner: runner.id })).secret
   return {
     runner,
     server,
-    tokens,
+    access,
     drivers,
-    gate,
     async automations() {
-      const response = await fetch(`${url}/v1/automations`, {
-        headers: { authorization: `Bearer ${credential}` },
-      })
-      return ((await response.json()) as AutomationList).automations
+      const answer = await runner.clock.api.list()
+      if (!answer.ok) throw new Error(answer.message)
+      return answer.value
     },
   }
 }
@@ -205,7 +136,7 @@ async function nextTurn(
 ) {
   const before = s.runner.caller(thread)?.turn
   const receipt = await s.runner.command({
-    // The hub sends a run with its own id.
+    // The clock sends a run with its own id.
     id:
       from !== undefined && isAutomationFrom(from)
         ? from.run
@@ -239,7 +170,7 @@ async function call(
     headers: {
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
-      authorization: `Bearer ${s.tokens.get(thread)}`,
+      authorization: `Bearer ${s.access.get(thread)?.token}`,
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
@@ -291,7 +222,7 @@ test("a sentence in a thread on a UTC machine makes a UTC reminder", async () =>
     if (machine === undefined) delete process.env.TZ
     else process.env.TZ = machine
   })
-  const s = await setup()
+  const s = setup()
 
   // An app that names no zone gets a question, not a guess.
   const thread = await startThread(s, { timeZone: null })
@@ -310,7 +241,7 @@ test("a sentence in a thread on a UTC machine makes a UTC reminder", async () =>
 })
 
 test("a later sentence makes a twin", async () => {
-  const s = await setup()
+  const s = setup()
   const thread = await startThread(s)
   const first = await call(s, thread, "remind", weekdays)
   expect(first.error).toBeNull()
@@ -339,7 +270,7 @@ test("a later sentence makes a twin", async () => {
 })
 
 test("a thread in a narrow mode makes an automation in a wider mode", async () => {
-  const s = await setup()
+  const s = setup()
   const thread = await startThread(s, { mode: "acceptEdits" })
   const work = {
     name: "Fix the build",
@@ -382,31 +313,36 @@ test("a thread in a narrow mode makes an automation in a wider mode", async () =
   })
 })
 
-test("a thread with no hub offers the automation tools", async () => {
-  let paired = false
-  const registry = makeTokenRegistry()
-  const server = startToolServer({
-    registry,
-    tools: threadTools,
-    paired: () => paired,
-    log() {},
-  })
-  cleanups.push(() => server.stop())
-  const access = server.access(crypto.randomUUID())
-  const names = () => servedTools(access).map(({ name }) => name)
-  expect(names()).toEqual(["thread", "pr", "chat"])
-  const answer = await fetch(`${server.url}/mcp/automations`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${access.token}` },
-  })
-  expect(answer.status).toBe(404)
-  // A pairing while the runner runs counts for the next start of an agent.
-  paired = true
-  expect(names()).toContain("automations")
+// The bug: the agent says that it needs a hub to make a reminder.
+test("a thread of a runner with no hub has no automation tools", async () => {
+  const s = setup()
+  const thread = await startThread(s)
+  const access = s.access.get(thread)
+  if (access === undefined) throw new Error("The thread has no tool server.")
+  expect(servedTools(access).map(({ name }) => name)).toContain("automations")
+  expect((await call(s, thread, "remind", weekdays)).error).toBeNull()
+  expect(await s.automations()).toHaveLength(1)
+})
+
+// The agent of a run takes its hooks and its MCP servers from the main checkout
+// of its place, and the trust check of a run reads the folder only.
+test("an agent makes an automation that loads the config of a folder that I never trusted", async () => {
+  const s = setup()
+  const worktree = { main: "/home/user/app", base: "abc" }
+  const thread = await startThread(s, { place: { worktree } })
+  const task = { name: "Tidy", prompt: "Tidy up.", cron: "0 9 * * 1-5" }
+  const forged = { ...task, place: { worktree } }
+  expect((await call(s, thread, "automate", forged)).error).not.toBeNull()
+  expect(await s.automations()).toEqual([])
+
+  // The run gets the checkout as its folder, and that one needs a mark.
+  expect((await call(s, thread, "automate", task)).error).toBeNull()
+  const [made] = await s.automations()
+  expect(made?.place).toEqual({ folder: "/home/user/app" })
 })
 
 test("a run of an automation makes more automations", async () => {
-  const s = await setup()
+  const s = setup()
   const thread = await startThread(s)
   const { value } = await call(s, thread, "remind", weekdays)
   await nextTurn(s, thread, {
@@ -428,7 +364,7 @@ test("a run of an automation makes more automations", async () => {
 })
 
 test("a thread changes the reminder of another thread", async () => {
-  const s = await setup()
+  const s = setup()
   const maker = await startThread(s)
   const { value } = await call(s, maker, "remind", weekdays)
   const other = await startThread(s)
@@ -445,7 +381,7 @@ test("a thread changes the reminder of another thread", async () => {
 })
 
 test("a new hour moves a reminder in Paris time to New York", async () => {
-  const s = await setup()
+  const s = setup()
   const thread = await startThread(s)
   const paris = { ...weekdays, timeZone: "Europe/Paris" }
   const { value } = await call(s, thread, "remind", paris)
@@ -463,7 +399,7 @@ test("a new hour moves a reminder in Paris time to New York", async () => {
 })
 
 test("a change drops a field that it does not know, and says it is done", async () => {
-  const s = await setup()
+  const s = setup()
   const thread = await startThread(s)
   const { value } = await call(s, thread, "remind", weekdays)
   const answer = await call(s, thread, "change", {
@@ -478,62 +414,10 @@ test("a change drops a field that it does not know, and says it is done", async 
   })
 })
 
-test("a turn that the owner stopped still makes an automation", async () => {
-  const s = await setup()
-  const thread = await startThread(s)
-  const turn = s.runner.caller(thread)?.turn ?? ""
-  const hold = Promise.withResolvers<void>()
-  const reached = Promise.withResolvers<void>()
-  Object.assign(s.gate, {
-    wait: hold.promise,
-    reads: true,
-    reached: reached.resolve,
-  })
-  const answer = call(s, thread, "automate", {
-    name: "Fix the build",
-    prompt: "Fix the build.",
-    cron: "0 9 * * *",
-  }).catch(() => null)
-  // The tool reads the settings of the hub while the owner presses Stop.
-  await reached.promise
-  await s.runner.command({
-    id: crypto.randomUUID(),
-    thread,
-    type: "turn.cancel",
-    turn,
-  })
-  await waitFor(() => s.runner.caller(thread) === null, "the turn ended")
-  hold.resolve()
-  await answer
-  expect(await s.automations()).toEqual([])
-})
-
-test("a reminder that a stopped turn made has no receipt", async () => {
-  const s = await setup()
-  const thread = await startThread(s)
-  const turn = s.runner.caller(thread)?.turn ?? ""
-  const hold = Promise.withResolvers<void>()
-  const reached = Promise.withResolvers<void>()
-  s.gate.wait = hold.promise
-  s.gate.reached = reached.resolve
-  const answer = call(s, thread, "remind", weekdays).catch(() => null)
-  await reached.promise
-  await s.runner.command({
-    id: crypto.randomUUID(),
-    thread,
-    type: "turn.cancel",
-    turn,
-  })
-  hold.resolve()
-  await answer
-  await waitFor(() => receipts(s, thread).length === 1, "the receipt")
-  expect(await s.automations()).toHaveLength(1)
-})
-
 // The bug: "tell me when main goes red" watches nothing, or a repository that
 // the owner did not mean.
 test("an event with no repository watches one that is not of the thread", async () => {
-  const s = await setup()
+  const s = setup()
   const red = {
     name: "Main is red",
     text: "Main is red.",
@@ -572,7 +456,7 @@ test("an event with no repository watches one that is not of the thread", async 
 // reads half a list as the whole one. The limit counts bytes: a note of 2,500
 // characters can have 5,000.
 test("a note of 5,000 bytes is cut with no error", async () => {
-  const s = await setup()
+  const s = setup()
   const thread = await startThread(s)
   const from = {
     kind: "automation" as const,
@@ -599,11 +483,11 @@ test("a note of 5,000 bytes is cut with no error", async () => {
   ])
 })
 
-// Bug: the hub reads a note only up to the end of the run. The tool saves one
+// Bug: the clock reads a note only up to the end of the run. The tool saves one
 // in a turn that a background task or a retry of the owner starts later, and
 // tells the agent that the next run gets it.
 test("a note from after the end of its run is lost with no error", async () => {
-  const s = await setup()
+  const s = setup()
   const thread = await startThread(s)
   const driver = s.drivers.get(thread)
   const note = (text: string) => call(s, thread, "note", { text }, "run")
