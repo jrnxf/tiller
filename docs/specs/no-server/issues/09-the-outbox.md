@@ -1,6 +1,6 @@
 # The outbox on the device
 
-Status: built in PR NNNN. Changed from the plan:
+Status: built in PR 1174. Changed from the plan:
 
 - The outbox has an IndexedDB database of its own, `tiller-outbox`. A new version of the copy drops the stores of the copy, and what waits exists only on the device.
 - Each message and each new thread at a door goes through the outbox, also with a connection. So a lost answer leads to the same command with the same key, never to a second one.
