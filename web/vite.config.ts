@@ -7,6 +7,7 @@ import { createRequire } from "node:module"
 import { resolve } from "node:path"
 import { defineConfig, type ProxyOptions } from "vite"
 
+import { pageFiles } from "./page-files"
 import { precompress } from "./precompress"
 import { preloadFonts } from "./preload-fonts"
 
@@ -62,6 +63,7 @@ export default defineConfig({
       resolvePath: (path) => createRequire(import.meta.filename).resolve(path),
     }),
     preloadFonts(),
+    pageFiles(),
     precompress(),
   ],
   resolve: {

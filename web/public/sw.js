@@ -88,3 +88,138 @@ self.addEventListener("notificationclick", (event) => {
     })(),
   )
 })
+
+// --- The page files (no server spec 5.5) ------------------------------------
+// The installed app opens while the machine that serves it does not answer.
+//
+// The build writes the list of its files in front of this script
+// (web/page-files.ts), so a new build is a new script. The browser then runs
+// `install`, which saves the whole build. When one file fails, the install
+// fails, and the worker and the files of the old build stay. The switch to the
+// new build is the one step that the browser makes after the install.
+//
+// Only `install` writes to the cache, and only files of that list. So no
+// answer of `/v1/`, no pairing and no credential can enter it.
+//
+// A dev server has no list, and then this part does nothing.
+
+const build = self.tillerBuild
+const cachePrefix = "tiller-page-"
+const cacheName = build && cachePrefix + build.id
+
+// How long the page waits for a machine that says nothing, such as one that
+// sleeps. After this, the saved page opens.
+const answerWaitMs = 2000
+
+// The older builds that stay. A tab of an old build can still ask for a script
+// that it did not need before, and the machine no longer has that script. Each
+// build is about 4 MB.
+const oldBuilds = 2
+
+/** The page of this build, as the machine serves it. */
+async function fetchPage() {
+  const answer = await self.fetch("/", { cache: "no-store" })
+  const html = await answer.text()
+  // The machine can get a new build in the middle of the install.
+  if (!answer.ok || !html.includes(build.tag)) {
+    throw new Error("The page is of another build.")
+  }
+  const headers = new Headers(answer.headers)
+  // They tell how the bytes came, and which reads to start with them.
+  for (const name of ["content-encoding", "content-length", "link"]) {
+    headers.delete(name)
+  }
+  return new Response(html, { headers })
+}
+
+/** A file of this build. A body with another hash rejects. */
+async function fetchFile(path, integrity) {
+  const answer = await self.fetch(path, { integrity })
+  if (!answer.ok) throw new Error(`${path} answered ${answer.status}.`)
+  return answer
+}
+
+async function saveBuild() {
+  // Each file is here before the first one is saved.
+  const files = await Promise.all([
+    fetchPage().then((page) => ["/", page]),
+    ...Object.entries(build.files).map(async ([path, integrity]) => [
+      path,
+      await fetchFile(path, integrity),
+    ]),
+  ])
+  try {
+    const cache = await self.caches.open(cacheName)
+    await Promise.all(files.map(([path, answer]) => cache.put(path, answer)))
+  } catch (error) {
+    // A full disk. Part of a build is of no use.
+    await self.caches.delete(cacheName)
+    throw error
+  }
+}
+
+async function removeOldBuilds() {
+  // The names come in the order in which the caches were made.
+  const old = (await self.caches.keys()).filter(
+    (name) => name.startsWith(cachePrefix) && name !== cacheName,
+  )
+  await Promise.all(
+    old.slice(0, -oldBuilds).map((name) => self.caches.delete(name)),
+  )
+}
+
+/** The answer of the machine, or the saved file when it gives none. */
+async function machineFirst(request, path) {
+  const stop = new AbortController()
+  const answer = self.fetch(request, { signal: stop.signal })
+  // A late failure has no reader.
+  answer.catch(() => undefined)
+  const wait = new Promise((resolve) => {
+    setTimeout(resolve, answerWaitMs)
+  })
+  try {
+    const first = await Promise.race([answer, wait])
+    // A front answers 502 for a machine that is not there.
+    if (first && first.status < 500) return first
+  } catch {
+    // No connection.
+  }
+  const cache = await self.caches.open(cacheName)
+  const saved = await cache.match(path, { ignoreVary: true })
+  if (!saved) return answer
+  // Chromium holds the next request of a URL while an older one waits. So a
+  // reload after the machine wakes would show the saved page again.
+  stop.abort()
+  return saved
+}
+
+/** A file with a hash in its name is the same in each build that has it. */
+async function savedFirst(request) {
+  const saved = await self.caches.match(request.url, { ignoreVary: true })
+  return saved || self.fetch(request)
+}
+
+if (build) {
+  self.addEventListener("install", (event) => {
+    event.waitUntil(saveBuild())
+  })
+
+  self.addEventListener("activate", (event) => {
+    event.waitUntil(removeOldBuilds())
+  })
+
+  self.addEventListener("fetch", (event) => {
+    const { request } = event
+    const { origin, pathname } = new URL(request.url)
+    if (request.method !== "GET" || origin !== self.location.origin) return
+    if (/^\/(?:v1|api|hooks)(?:\/|$)/.test(pathname)) return
+    if (pathname.startsWith("/assets/")) {
+      event.respondWith(savedFirst(request))
+    } else if (Object.hasOwn(build.files, pathname)) {
+      event.respondWith(machineFirst(request, pathname))
+    } else if (request.mode === "navigate" && !/\.[^/.]+$/.test(pathname)) {
+      // Each path of the app is the one page, as the server has it.
+      event.respondWith(machineFirst(request, "/"))
+    }
+  })
+}
