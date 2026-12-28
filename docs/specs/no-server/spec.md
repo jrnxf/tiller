@@ -214,6 +214,10 @@ A device credential can already send a message to an agent, and the agent runs c
 
 - The page keeps a copy of each thread that the owner opened, and of the thread list, in IndexedDB. It follows a log by the pure copy rules of `chat/protocol/copy.ts`, which the hub uses today.
 - The service worker caches the page files, so the installed app opens with no connection.
+  - The build writes the list of its files, with a hash of each one, into `sw.js` (`web/page-files.ts`). The `install` step saves the whole build or nothing. A first install with no room still starts the worker, because a push needs it.
+  - A saved file that the browser lost or cannot read comes from the machine. The worker then saves the build again, one time in its life.
+  - The page comes from the machine first. After 2 s with no answer, or at an answer of 500 or more, the saved page opens. So a new version shows at the first reload.
+  - Each script has the hash of its content in its name, so a page never runs a script of another build. The files of two older builds stay, for a tab that is still open on one.
 - A thread from the copy shows when it was last in step.
 - A message sent with no connection waits in an outbox on the device. The page shows it as waiting, and the owner can take it back. Each command keeps its receipt key, so a repeat sends it once.
 - The outbox sends when the page is open and the machine answers. This replaces the mailbox of the hub.

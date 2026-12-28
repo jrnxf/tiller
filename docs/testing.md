@@ -33,7 +33,7 @@ A Playwright test is slow, and the browser adds timing. Before you add one, scor
 - 60 to 89: a critical flow that a lower level cannot prove, such as the phone approval or a production build that loads with no console error.
 - Under 60: a rule that a unit test can prove, a detail of one screen, a repeat of a desktop flow at another width, or a scan of every screen (axe, keyboard walk, no blue). These cost CI time and fail on runner timing or font rendering.
 
-The suite holds 17 tests (2026-12-28). Each one scored 60 or more. The tests of the desktop app are apart, in `desktop/e2e/`.
+The suite holds 18 tests (2026-12-28). Each one scored 60 or more. The tests of the desktop app are apart, in `desktop/e2e/`.
 
 There are two runs:
 

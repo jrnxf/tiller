@@ -79,7 +79,7 @@ export function textStep(step: number, text: string): FakeStep[] {
 }
 
 /** A certificate for localhost and its key, in `folder`. */
-async function makeCertificate(folder: string) {
+export async function makeCertificate(folder: string) {
   const cert = join(folder, "front.crt")
   const key = join(folder, "front.key")
   const made = Bun.spawn(
