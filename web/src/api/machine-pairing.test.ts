@@ -5,6 +5,8 @@ import { openDB } from "idb"
 
 import * as realShell from "../lib/shell"
 
+import type { SourceInfo } from "@jrnxf/tiller/chat/protocol"
+
 const HOME_URL = "https://home.example.com"
 const versions = { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION }
 
@@ -81,12 +83,8 @@ const { addMachine, removeMachine } = await import("./machine-pairing")
 const { otherMachines } = await import("./other-machines")
 const { protocolInfoQuery } = await import("./protocol-source")
 const { queryClient } = await import("./queries")
-queryClient.setQueryData(protocolInfoQuery.queryKey, {
-  kind: "runner",
-  id: "home",
-  name: "home",
-  versions,
-})
+const home: SourceInfo = { kind: "runner", id: "home", name: "home", versions }
+queryClient.setQueryData(protocolInfoQuery.queryKey, home)
 
 const add = (host: string) =>
   addMachine(`https://${host}/pair#K7M2-9QXA-P4TB`, "home")
