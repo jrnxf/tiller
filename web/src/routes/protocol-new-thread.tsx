@@ -225,8 +225,7 @@ const STARTER_ICONS: Record<Starter["kind"], React.ReactNode> = {
 
 /**
  * The starters under the row of chips: the threads of the picked repository
- * whose next step is the owner's. They hang under the column, so the box
- * stays where the skeleton drew it when they show.
+ * whose next step is the owner's.
  */
 function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
   const snapshot = useThreadListSnapshot()
@@ -255,7 +254,7 @@ function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
     <nav
       aria-label="Starters"
       data-slot="new-thread-starters"
-      className="absolute inset-x-0 top-full mt-6 grid grid-cols-3 gap-2.5"
+      className="grid grid-cols-3 gap-2.5"
     >
       {starters.map((starter) => (
         <Link
@@ -609,15 +608,21 @@ const machineWords = (key: string) =>
 const noStart = (why: string, machine: string) =>
   `No repository yet, and ${why}. Start the first thread on ${machine}.`
 
-/** The phone has no trust dialog: the Mac trusts a folder first. */
-const trustOn = (machine: string) => `Trust it on ${machine} first`
+/**
+ * This page has no trust dialog for the folder. The app trusts one of an added
+ * machine in its settings. A phone cannot: the machine trusts it first.
+ */
+const trustOn = (key: string) =>
+  shell !== undefined && isOther(key)
+    ? "Trust it in Settings, Repositories first"
+    : `Trust it on ${machineWords(key)} first`
 
 /**
  * The phone has no setup dialog: a thread starts with no setup, and the
  * Mac approves the script (runner issue 30).
  */
-const setupOn = (machine: string) =>
-  `Approve the setup script on ${machine} first`
+const setupOn = (key: string) =>
+  `Approve the setup script on ${machineWords(key)} first`
 
 /** The text of a refusal or a failed request. */
 function reasonOf(error: unknown): string {
@@ -632,7 +637,7 @@ const waitsFor = (name: string) => `The message waits for ${name}.`
 
 /**
  * The app keeps no message for a machine that the owner added over SSH, so Send
- * is off. The chip beside the line has the name.
+ * is off. The chip above the line has the name.
  */
 const NO_ANSWER = "It does not answer."
 
@@ -646,6 +651,7 @@ function macLineOf(
   item: RepositoryItem,
   trusted: readonly string[],
   setup: { setup: RepositorySetup } | null,
+  /** The key of its source. */
   machine: string,
 ): MacLine | null {
   const step = sendStep(item, trusted, setup)
@@ -674,17 +680,19 @@ function MacRow({ line }: { line: MacLine }) {
   )
 }
 
-/** The same line in the row under the box of a wide window. */
-function MacNote({ line }: { line: MacLine | null }) {
-  if (line === null) return null
+/**
+ * The same line under the chips of a wide window. The chips leave too little
+ * room beside them, so it has a row of its own and wraps.
+ */
+function MacNote({ line }: { line: MacLine }) {
   const { Icon } = line
   return (
     <p
       data-slot={line.slot}
-      className="ml-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+      className="flex items-start gap-1.5 px-3 text-xs text-muted-foreground"
     >
-      <Icon aria-hidden className="size-3.5 shrink-0" />
-      <span className="truncate">{line.text}</span>
+      <Icon aria-hidden className="mt-px size-3.5 shrink-0" />
+      <span className="min-w-0">{line.text}</span>
     </p>
   )
 }
@@ -759,9 +767,10 @@ function NewThreadPage({
   facts: RunnerFacts
   /**
    * The thread starts on a Mac that this page is not on: the runner whose
-   * door serves the page, or one that the owner added. Only
-   * the machine itself trusts a folder and approves a script (runner rule 9),
-   * so no dialog opens here.
+   * door serves the page, or one that the owner added. Only the socket of
+   * that machine trusts a folder and approves a script (runner rule 9). The
+   * owner trusts a folder of an added machine in Settings, Repositories, so no
+   * dialog opens here.
    */
   remote?: boolean
 }) {
@@ -856,6 +865,17 @@ function NewThreadPage({
   // "No project" where it cannot start goes back to the folder used last, and
   // the line under the composer says why (no-folder threads spec 4.4).
   const noFolder = noFolderOff(provider)
+  // The owner removed the picked folder from an added machine in Settings. The
+  // home keeps the pick: a folder of its dialog is on no list yet.
+  if (
+    facts.namesFolders &&
+    picked !== null &&
+    picked.none !== true &&
+    !listed.some((one) => one.folder === picked.folder)
+  ) {
+    setPicked(listed[0] ?? null)
+    setPickedMode(null)
+  }
   if (picked?.none === true && noFolder !== null) {
     setPicked(listed[0] ?? null)
     setWentBack(true)
@@ -932,9 +952,7 @@ function NewThreadPage({
   const untrusted =
     item !== null && item.none !== true && needsTrust(item.folder, trusted)
   const macLine =
-    item === null
-      ? null
-      : macLineOf(item, trusted, setup, machineWords(machine))
+    item === null ? null : macLineOf(item, trusted, setup, machine)
   // Nothing keeps a message for the machine.
   const keepsNone = isOther(machine) && outboxAt(machine) === null
   const awayLine: MacLine | null =
@@ -945,12 +963,15 @@ function NewThreadPage({
           Icon: WifiOffIcon,
         }
       : null
-  // Only the machine itself trusts a folder, so "No project" is all it offers.
+  // With no trusted folder, "No project" is all that the machine offers.
   const folderLine: MacLine | null =
     isOther(machine) && !missing && !away && rows && listed.length === 0
       ? {
           slot: "new-thread-no-folder",
-          text: "It has no trusted folder yet.",
+          text:
+            shell === undefined
+              ? "It has no trusted folder yet."
+              : "No trusted folder yet. Add one in Settings, Repositories.",
           Icon: ShieldAlertIcon,
         }
       : null
@@ -1318,12 +1339,8 @@ function NewThreadPage({
   const firstLine =
     first === undefined
       ? (folderLine?.text ?? null)
-      : (macLineOf(
-          first,
-          trusted,
-          setupOf(rows, first.folder),
-          machineWords(machine),
-        )?.text ?? null)
+      : (macLineOf(first, trusted, setupOf(rows, first.folder), machine)
+          ?.text ?? null)
   // A plan limit of the provider that is close or reached.
   const planLimits = usePlanLimits()
   const minute = useMinute()
@@ -1692,10 +1709,17 @@ function NewThreadPage({
                   onPick={() => undefined}
                 />
               )}
-              {remote && <MacNote line={remoteLine} />}
               <KeyHints files={!remote} />
             </div>
-            <NewThreadStarters item={item} />
+            {/* It hangs under the column, so the box stays where the skeleton
+                drew it. One line of the note fits the gap over the starters,
+                so they do not move when it comes. */}
+            <div className="absolute inset-x-0 top-full">
+              <div className="min-h-6">
+                {remote && remoteLine !== null && <MacNote line={remoteLine} />}
+              </div>
+              <NewThreadStarters item={item} />
+            </div>
           </div>
         </div>
       </div>

@@ -16,6 +16,10 @@ import { Button } from "@/components/ui/button"
 // "Add a repository" of the Repositories screen. "Cancel" sends nothing.
 import type { RepositorySetup } from "@jrnxf/tiller/chat/protocol"
 
+/** What the trust of a folder allows. */
+export const TRUST_WARNING =
+  "The agent runs the hooks and the MCP servers of this repository on its first turn. Only trust a folder whose code you know."
+
 export function TrustDialog({
   folder,
   setup = null,
@@ -63,10 +67,7 @@ export function TrustDialog({
           <code className="block rounded-md bg-muted px-2 py-1.5 text-left font-mono text-xs break-all">
             {shown}
           </code>
-          <AlertDialogDescription>
-            The agent runs the hooks and the MCP servers of this repository on
-            its first turn. Only trust a folder whose code you know.
-          </AlertDialogDescription>
+          <AlertDialogDescription>{TRUST_WARNING}</AlertDialogDescription>
           {steps !== null && (
             <>
               <p className="text-sm text-muted-foreground">

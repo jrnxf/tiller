@@ -94,7 +94,7 @@ The Mac app adds a Linux machine or a Mac with Apple silicon that you reach over
 1. In tiller, open Settings, then Machines, and choose "Add over SSH".
 2. Type its `user@host`. The app installs the runner of its own version there, from the [GitHub release](https://github.com/jrnxf/tiller/releases), and starts it.
 
-Its threads then show in the app. Today a new thread on an added machine starts with no project, because no screen can trust a folder there yet. An automation on it starts also while your Mac sleeps, so a machine that is always on is a good place for one.
+Its threads then show in the app. To start one in a folder of that machine, open Settings, then Repositories, and choose "Add…" under "Folders on" its name. Type the full path and trust it. New thread then offers it. An automation on it starts also while your Mac sleeps, so a machine that is always on is a good place for one.
 
 To open that machine on your phone too, give it an HTTPS address of its own. Then run these commands on it. The binary is in `~/.tiller/runner/versions/<version>/`.
 
