@@ -14,7 +14,7 @@ import { atDoor } from "../lib/shell"
 import { whileChecking } from "./acp-agents"
 import {
   atHome,
-  providerOptions,
+  guessedProviders,
   type RunnerOption,
 } from "./automation-options"
 import { planLimitsAt } from "./limits"
@@ -33,7 +33,10 @@ import {
   useThreadListValue,
 } from "@/app/thread-list"
 
-import type { ThreadListSnapshot } from "@jrnxf/tiller/chat/client"
+import type {
+  SettingsPort,
+  ThreadListSnapshot,
+} from "@jrnxf/tiller/chat/client"
 import type {
   ProviderInfo,
   Repository,
@@ -158,11 +161,17 @@ export async function homeAnswers(
  * The facts of the runner of the page. `down`: the loader got no answer.
  * `away`: the machine at the door does not answer now.
  */
-export function useRunnerFacts(
-  client: ProtocolClient,
-  down: boolean,
-  away: boolean,
-): RunnerFacts {
+export function useRunnerFacts({
+  client,
+  settings,
+  down,
+  away,
+}: {
+  client: ProtocolClient
+  settings: SettingsPort
+  down: boolean
+  away: boolean
+}): RunnerFacts {
   // The loader filled both, unless the runner was down. Then the page shows
   // with no folder and the reason, and fills when a refetch answers.
   const info = useQuery({ ...protocolInfoQuery, refetchInterval: retryDown })
@@ -195,8 +204,6 @@ export function useRunnerFacts(
     info.data === null ||
     threads.data === undefined ||
     providers.data === undefined
-  const failed =
-    down || providersFailed || failedSoFar(info) || failedSoFar(threads)
   // At the door, the machine can be off, or take a connection and never
   // answer. The first message then waits on this device, and the page takes
   // what the kept thread list says.
@@ -206,11 +213,22 @@ export function useRunnerFacts(
   )
   const late = useQuiet(HOME, atDoor && !away && missing)
   const kept = away || late ? (list.snapshot().sources[0]?.info ?? null) : null
-  const gone =
-    kept !== null && (late || down || failed || connection === "retrying")
+  // A list that is open says that the machine is there, only slow. A guess of
+  // its models would then start a thread before it names the real ones.
+  const open = atDoor && connection === "open"
+  const gone = kept !== null && !(late && open)
+  // The loader waits a short time at the door, so there `down` can also mean
+  // slow.
+  const failed =
+    (down && !open) ||
+    providersFailed ||
+    failedSoFar(info) ||
+    failedSoFar(threads)
+  const fromList = kept !== null && (gone || threads.data === undefined)
+  const [picks] = React.useState(settings.read)
   const summaries = React.useMemo(
     () =>
-      gone
+      fromList
         ? atHome(
             list
               .snapshot()
@@ -219,27 +237,25 @@ export function useRunnerFacts(
               ),
           )
         : (threads.data ?? NO_SUMMARIES),
-    [gone, list, threads.data],
+    [fromList, list, threads.data],
   )
   const self = info.data ?? kept
   const { inline: name } = ownMachine(self?.name)
   if (gone && self !== null) {
-    // A list that is open says that the machine is there, only slow.
-    const silent = away || connection !== "open"
     return {
-      runner: { id: self.id, name, away: silent },
+      runner: { id: self.id, name, away: true },
       runners: [
         {
           id: self.id,
           name,
           own: true,
-          state: silent ? "offline" : "online",
+          state: "offline",
           takes: true,
         },
       ],
       pickRunner: () => {},
       summariesOf: () => summaries,
-      providers: providers.data ?? providerOptions(summaries, null),
+      providers: providers.data ?? guessedProviders(summaries, picks),
       providersFailed: false,
       rows: repositories.data ?? null,
       namesFolders: false,
@@ -351,17 +367,25 @@ function openingMachine({ all }: Pick<ThreadListSnapshot, "all">): string {
  */
 export function useDoorFacts({
   client,
+  settings,
   down,
   isAway,
   opensOn,
 }: {
   /** The client of the home. */
   client: ProtocolClient
+  settings: SettingsPort
   down: boolean
   isAway: (key: string) => boolean
   opensOn: string | undefined
 }): DoorFacts {
-  const home = useRunnerFacts(client, down, isAway(HOME))
+  const home = useRunnerFacts({
+    client,
+    settings,
+    down,
+    away: isAway(HOME),
+  })
+  const [picks] = React.useState(settings.read)
   const { all, sources } = useThreadListSnapshot()
   const added = useOtherMachines()
   const others = React.useMemo(
@@ -391,9 +415,12 @@ export function useDoorFacts({
   const late = useQuiet(picked, waiting)
   // A machine can take a connection and never answer. The page then goes on
   // with the kept list, and the message waits on this device.
-  const quiet = away || late || said.isError
+  const failed = failedSoFar(said)
+  const quiet = away || late || failed
+  // An open list says that the machine is there: only it names its models.
   const silent =
     away || (quiet && said.data === undefined && listed?.connection !== "open")
+  const refused = failed && !silent && said.data === undefined
   const threadsOf = React.useMemo(() => {
     const byRunner = new Map<string, ThreadSummary[]>()
     const runners = new Map(others.map(({ key, runner }) => [key, runner]))
@@ -449,15 +476,17 @@ export function useDoorFacts({
       summariesOf,
       providers:
         said.data?.providers ??
-        (quiet && known ? providerOptions(summaries, null) : undefined),
-      providersFailed: quiet && !known,
+        (silent && known ? guessedProviders(summaries, picks) : undefined),
+      providersFailed: (quiet && !known) || refused,
       rows: said.data?.repositories ?? (quiet ? null : undefined),
       namesFolders: loaded && !quiet && Boolean(said.data),
       missing: !known || (waiting && !quiet),
       problem:
         quiet && !known
           ? `${other.name} does not answer, and this device keeps no list of it yet. Pick another machine, or wait for it.`
-          : null,
+          : refused
+            ? RUNNER_DOWN
+            : null,
       readAgain: (queries) => {
         void queries.invalidateQueries(machineFactsQuery(other.key))
       },

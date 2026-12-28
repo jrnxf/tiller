@@ -727,7 +727,7 @@ export function ProtocolNewThreadPage(page: PageProps) {
 }
 
 function OnRunner({ down, ...page }: PageProps) {
-  const facts = useRunnerFacts(page.client, down, false)
+  const facts = useRunnerFacts({ ...page, down, away: false })
   return <NewThreadPage {...page} facts={facts} />
 }
 
@@ -737,6 +737,7 @@ function OnMachines({ down, client: home, chooseFolder, ...page }: PageProps) {
   const views = useRunnerViews()
   const { machine, client, facts } = useDoorFacts({
     client: home,
+    settings: page.settings,
     down,
     isAway: (key) => isAway(views.get(key) ?? RUNNER_OK, key),
     opensOn: startsIn?.runner,

@@ -29,6 +29,28 @@ const arrived = async (thread: string) =>
     entry.type === "user.message" ? [entry.text] : [],
   )
 
+/** The model and the effort that the thread started with. */
+const startedWith = async (thread: string) =>
+  (await runner.log(thread)).flatMap((entry) =>
+    entry.type === "thread.start"
+      ? [{ model: entry.model, effort: entry.effort }]
+      : [],
+  )
+
+const PICK = { model: "claude-haiku-5-5", effort: "max" }
+
+/** The last pick of the owner on this device, as the page keeps it. */
+const savePick = (page: Page) =>
+  page.evaluate(({ model, effort }) => {
+    localStorage.setItem(
+      "tiller.settings.v1",
+      JSON.stringify({
+        lastModels: { claude: model },
+        lastEfforts: { claude: effort },
+      }),
+    )
+  }, PICK)
+
 /** Whether this browser holds its saved copy of the automations. */
 const hasSavedAutomations = (page: Page) =>
   page.evaluate(
@@ -135,7 +157,7 @@ test("what I send while the machine is away arrives once and in order", async ({
 //
 // The bugs: the new thread page keeps its skeleton, and Send stays off, for as
 // long as the machine does not answer. The message that I sent then arrives
-// two times.
+// two times, or starts with another model or effort than my last pick.
 test("a machine that takes a connection and never answers holds a new message", async ({
   page,
 }) => {
@@ -145,6 +167,7 @@ test("a machine that takes a connection and never answers holds a new message", 
   const thread = await runner.start("Before the silence")
   await page.goto(`${runner.url}/threads/${thread}`)
   await expect(page.locator('[data-slot="thread-state"]')).toHaveText("Done")
+  await savePick(page)
 
   await runner.silent(async () => {
     await page.goto(`${runner.url}/`)
@@ -161,4 +184,44 @@ test("a machine that takes a connection and never answers holds a new message", 
     timeout: 60_000,
   })
   expect(await arrived(made)).toEqual(["Into the silence"])
+  expect(await startedWith(made)).toEqual([PICK])
+})
+
+// Value 74: the page guesses the models of a machine that is away. The test
+// above holds each request, so it cannot show a guess about a machine that
+// only answers late. The list stream, the delay and the start are real.
+//
+// The bug: the machine needs some seconds to name its models. Send turns on
+// before that, and the thread starts without the effort that I picked.
+test("a slow machine still starts a thread with the effort that I picked", async ({
+  page,
+}) => {
+  await page.goto(await runner.pair())
+  await expect(page).toHaveURL(`${runner.url}/`)
+  const thread = await runner.start("Before the delay")
+  await page.goto(`${runner.url}/threads/${thread}`)
+  await expect(page.locator('[data-slot="thread-state"]')).toHaveText("Done")
+  await savePick(page)
+
+  const asked = Promise.withResolvers<void>()
+  const answers = Promise.withResolvers<void>()
+  await page.route("**/v1/new-thread", async (route) => {
+    asked.resolve()
+    await answers.promise
+    await route.continue()
+  })
+  await page.goto(`${runner.url}/`)
+  await asked.promise
+  await page.getByText("Pick a folder").click()
+  await page.locator('[data-slot="new-thread-no-folder"]').click()
+  await page.getByRole("textbox").fill("To a slow machine")
+  const button = page.getByRole("button", { name: "Send", exact: true })
+  // Longer than the wait for a machine that says nothing (1s).
+  await page.waitForTimeout(2500)
+  await expect(button).toBeDisabled()
+  answers.resolve()
+  await button.click()
+  await expect(page.locator('[data-slot="thread-state"]')).toHaveText("Done")
+  const made = page.url().split("/").at(-1) ?? ""
+  expect(await startedWith(made)).toEqual([PICK])
 })

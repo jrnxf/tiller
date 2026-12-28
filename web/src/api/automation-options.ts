@@ -11,6 +11,7 @@ import {
   repositoryItems,
   repositoryLabel,
   trustedFolders,
+  type AppSettings,
   type RepositoryItem,
 } from "@jrnxf/tiller/chat/client"
 import { defaultModeOf, rankedModesOf } from "@jrnxf/tiller/chat/protocol"
@@ -150,6 +151,34 @@ export function providerOptions(
     })),
     defaultMode: defaultModeOf(id),
   }))
+}
+
+/**
+ * What a machine that does not answer can run: the models of its threads, and
+ * the last pick of the owner on this device. The first message waits, and it
+ * must start with that pick. The machine refuses an effort that it does not
+ * have, and the thread that waits then shows why.
+ */
+export function guessedProviders(
+  threads: readonly ThreadSummary[],
+  { lastModels, lastEfforts }: AppSettings,
+): ProviderInfo[] {
+  return providerOptions(threads, null).map((provider) => {
+    const model = lastModels[provider.id]
+    if (model === undefined) return provider
+    const effort = lastEfforts[provider.id]
+    const picked = {
+      value: model,
+      label: modelLabelOf(model),
+      efforts: effort ? [effort] : [],
+    }
+    return {
+      ...provider,
+      models: provider.models.some(({ value }) => value === model)
+        ? provider.models.map((one) => (one.value === model ? picked : one))
+        : [...provider.models, picked],
+    }
+  })
 }
 
 /**
