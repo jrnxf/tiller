@@ -1,0 +1,393 @@
+// The door of the runner (no server spec 5.1 and 5.3). Each test starts a
+// runner with the fake driver in a folder of its own, turns its door on over
+// the socket, and calls it on 127.0.0.1 as the HTTPS front does.
+import {
+  doorSchema,
+  PROTOCOL_VERSION,
+  runnerPairingSchema,
+  type Command,
+  type Door,
+} from "@jrnxf/tiller/chat/protocol"
+import { afterEach, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { networkInterfaces, tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { SESSION_COOKIE } from "../../shared/access/session"
+import { startRunner } from "../core/core"
+import { makeFakeDriver, stoppedResult } from "../drivers/fake"
+import { DOOR_REDEEMS } from "./door"
+import { DOOR_STREAM } from "./door-stream"
+import { startServer } from "./server"
+
+const ORIGIN = "https://tiller.example.com"
+
+const cleanups: (() => void | Promise<void>)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).toReversed()) await cleanup()
+})
+
+function freePort(): number {
+  const probe = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(),
+  })
+  const { port } = probe
+  void probe.stop(true)
+  if (port === undefined) throw new Error("No free port.")
+  return port
+}
+
+const version = { "Protocol-Version": String(PROTOCOL_VERSION) }
+
+function setup() {
+  const folder = mkdtempSync(join(tmpdir(), "runner-door-"))
+  cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+  const core = startRunner({
+    folder,
+    makeDriver: ({ sink }) =>
+      makeFakeDriver({
+        sink,
+        script: () => ({
+          steps: [],
+          result: { ...stoppedResult, status: "success", subtype: "success" },
+        }),
+      }),
+    keepAwake: { setTurns() {}, stop() {} },
+  })
+  cleanups.push(() => core.stop())
+  const serve = () => startServer({ folder, core, name: "test mac" })
+  let server = serve()
+  cleanups.push(() => server.stop())
+  const port = freePort()
+
+  const socket = (method: string, path: string, body?: unknown) =>
+    fetch(`http://runner${path}`, {
+      method,
+      headers: { ...version, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      unix: server.path,
+    } as RequestInit)
+  const door = async (patch: unknown): Promise<Door> =>
+    doorSchema.parse(await (await socket("PATCH", "/v1/door", patch)).json())
+  const call = (
+    path: string,
+    init: Omit<RequestInit, "headers"> & {
+      headers?: Record<string, string>
+    } = {},
+  ) =>
+    fetch(`http://127.0.0.1:${port}${path}`, {
+      ...init,
+      headers: { ...version, host: "tiller.example.com", ...init.headers },
+    })
+  const post = (
+    path: string,
+    body: unknown,
+    headers: Record<string, string>,
+    method = "POST",
+  ) =>
+    call(path, {
+      method,
+      body: JSON.stringify(body),
+      headers: { "content-type": "application/json", ...headers },
+    })
+
+  return {
+    core,
+    port,
+    socket,
+    door,
+    call,
+    post,
+    on: () => door({ on: true, port, origin: ORIGIN }),
+    async restart() {
+      await server.stop()
+      server = serve()
+    },
+    /** Pairs a browser, and gives its id and its cookie. */
+    async phone() {
+      const made = await socket("POST", "/v1/pairings", {})
+      const { code, link } = runnerPairingSchema.parse(await made.json())
+      expect(link).toBe(`${ORIGIN}/pair#${code}`)
+      const answer = await post(
+        "/v1/pair/redeem",
+        { code, kind: "device", client: "browser", name: "Safari on iPhone" },
+        { origin: ORIGIN, "sec-fetch-site": "same-origin" },
+      )
+      expect(answer.status).toBe(200)
+      const text = await answer.text()
+      expect(text).not.toContain("agd_")
+      const cookie = answer.headers.get("set-cookie")?.split(";")[0] ?? ""
+      expect(cookie).toStartWith(`${SESSION_COOKIE}=agd_`)
+      return { id: (JSON.parse(text) as { id: string }).id, cookie }
+    },
+  }
+}
+
+function create(thread: string): Command {
+  return {
+    id: crypto.randomUUID(),
+    thread,
+    type: "thread.create",
+    runner: "mac-1",
+    place: {},
+    provider: "fake",
+    model: "m",
+    permissionMode: "default",
+    message: { id: crypto.randomUUID(), text: "a" },
+  }
+}
+
+/** A body that stops half way until `finish`. */
+function halfBody(value: unknown) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value))
+  let finish = () => {}
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, 20))
+      finish = () => {
+        try {
+          controller.enqueue(bytes.slice(20))
+          controller.close()
+        } catch {
+          // The door ended the request, so fetch cancelled the body.
+        }
+      }
+    },
+  })
+  return { body, finish: () => finish() }
+}
+
+/** Reads a stream of the door until it ends. A reset ends it too. */
+async function ended(response: Response): Promise<void> {
+  await response.text().catch(() => "")
+}
+
+test("the door answers before I turned it on", async () => {
+  const h = setup()
+  expect(await (await h.socket("GET", "/v1/door")).json()).toMatchObject({
+    on: false,
+    state: "off",
+  })
+  await expect(h.call("/v1/info")).rejects.toThrow()
+  // It cannot be on with no origin: no Host and no Origin would be right.
+  expect(
+    (await h.socket("PATCH", "/v1/door", { on: true, port: h.port })).status,
+  ).toBe(400)
+  await expect(h.call("/v1/info")).rejects.toThrow()
+
+  expect(await h.on()).toMatchObject({ on: true, state: "on" })
+  expect((await h.call("/v1/info")).status).toBe(401)
+  // Under a name that a page of an attacker points at 127.0.0.1.
+  expect(
+    (await h.call("/v1/info", { headers: { host: "evil.example" } })).status,
+  ).toBe(403)
+  // No other address of this machine answers.
+  const other = Object.values(networkInterfaces())
+    .flatMap((all) => all ?? [])
+    .find((one) => !one.internal && one.family === "IPv4")
+  if (other !== undefined) {
+    await expect(fetch(`http://${other.address}:${h.port}/`)).rejects.toThrow()
+  }
+
+  await h.restart()
+  expect((await h.call("/v1/info")).status).toBe(401)
+  expect(await h.door({ on: false })).toMatchObject({ on: false, state: "off" })
+  await expect(h.call("/v1/info")).rejects.toThrow()
+})
+
+test("a phone opens a terminal on my Mac", async () => {
+  const h = setup()
+  await h.on()
+  const phone = await h.phone()
+  const other = await h.phone()
+  const thread = crypto.randomUUID()
+  const headers = { cookie: phone.cookie, origin: ORIGIN }
+  expect(
+    (await h.post(`/v1/threads/${thread}/commands`, create(thread), headers))
+      .status,
+  ).toBe(200)
+
+  const closed: [string, string][] = [
+    ["GET", `/v1/terminals/${thread}`],
+    ["POST", `/v1/terminals/${thread}`],
+    ["POST", `/v1/threads/../terminals/${thread}`],
+    ["POST", `/v1/threads/%2e%2e/terminals/${thread}`],
+    ["POST", `//v1/terminals/${thread}`],
+    ["PATCH", "/v1/settings"],
+    ["PATCH", "/v1/door"],
+    ["GET", "/v1/door"],
+    ["PUT", "/v1/hub"],
+    ["POST", "/v1/pairings"],
+    ["DELETE", `/v1/devices/${other.id}`],
+    ["POST", "/v1/repositories"],
+    ["POST", "/v1/repository-commands"],
+    ["GET", "/v1/folder-files?folder=/"],
+    ["POST", "/v1/commands"],
+    ["GET", "/v1/threads/a%2fb/history"],
+  ]
+  for (const [method, path] of closed) {
+    const answer = await h.call(path, {
+      method,
+      headers: { ...headers, "content-type": "application/json" },
+      ...(method === "GET" ? {} : { body: "{}" }),
+    })
+    expect([path, answer.status]).toEqual([path, 404])
+  }
+  const push = await h.post(
+    `/v1/threads/${thread}/commands`,
+    { id: crypto.randomUUID(), thread, type: "git.push" },
+    headers,
+  )
+  expect(push.status).toBe(403)
+
+  // It reads its own row, and no other.
+  const list = await h.call("/v1/devices", { headers })
+  expect(await list.json()).toEqual({
+    devices: [expect.objectContaining({ id: phone.id, current: true })],
+  })
+})
+
+test("a page on another site sends a message to my agent through my browser", async () => {
+  const h = setup()
+  await h.on()
+  const { cookie } = await h.phone()
+  const thread = crypto.randomUUID()
+  const path = `/v1/threads/${thread}/commands`
+  const evil = "https://evil.example"
+  const refused: Record<string, string>[] = [
+    { cookie, origin: evil },
+    { cookie, origin: "null" },
+    { cookie },
+    // A front or a client says that the origin is right.
+    { cookie, origin: evil, "x-forwarded-host": "tiller.example.com" },
+    { authorization: `Bearer ${cookie.split("=")[1]}`, origin: evil },
+  ]
+  for (const headers of refused) {
+    expect((await h.post(path, create(thread), headers)).status).toBe(403)
+  }
+  // The type that a form can send.
+  const form = await h.call(path, {
+    method: "POST",
+    headers: { cookie, origin: ORIGIN, "content-type": "text/plain" },
+    body: JSON.stringify(create(thread)),
+  })
+  expect(form.status).toBe(415)
+  expect(h.core.thread(thread)).toBeNull()
+
+  // A client that is no browser names no origin.
+  const bearer = { authorization: `Bearer ${cookie.split("=")[1]}` }
+  expect((await h.post(path, create(thread), bearer)).status).toBe(200)
+})
+
+test("a removed phone keeps its open thread stream", async () => {
+  const h = setup()
+  await h.on()
+  const lost = await h.phone()
+  const kept = await h.phone()
+  const thread = crypto.randomUUID()
+  await h.post(`/v1/threads/${thread}/commands`, create(thread), {
+    cookie: lost.cookie,
+    origin: ORIGIN,
+  })
+  const open = (cookie: string) =>
+    h.call(`/v1/threads/${thread}/events`, { headers: { cookie } })
+  // One phone cannot take more than its share of the connections.
+  const streams = await Promise.all(
+    Array.from({ length: DOOR_STREAM.max }, () => open(lost.cookie)),
+  )
+  expect(new Set(streams.map((one) => one.status))).toEqual(new Set([200]))
+  expect((await open(lost.cookie)).status).toBe(429)
+  const other = await open(kept.cookie)
+  let otherEnded = false
+  const otherEnd = ended(other).then(() => (otherEnded = true))
+
+  const ends = streams.map(ended)
+  await h.socket("DELETE", `/v1/devices/${lost.id}`)
+  await Promise.all(ends)
+  expect((await open(lost.cookie)).status).toBe(401)
+  expect(otherEnded).toBe(false)
+
+  // The owner turns the door off.
+  await h.door({ on: false })
+  await otherEnd
+})
+
+test("a phone that I removed starts an agent with a command that it half sent", async () => {
+  const h = setup()
+  await h.on()
+  /** Sends half of a create, acts, then sends the rest. */
+  const cut = async (cookie: string, act: () => Promise<unknown>) => {
+    const thread = crypto.randomUUID()
+    const half = halfBody(create(thread))
+    const answer = h
+      .call(`/v1/threads/${thread}/commands`, {
+        method: "POST",
+        body: half.body,
+        headers: { cookie, origin: ORIGIN, "content-type": "application/json" },
+      })
+      .then(
+        ({ status }) => status,
+        () => "reset",
+      )
+    // The door checks the credential, then waits for the body.
+    await Bun.sleep(200)
+    await act()
+    half.finish()
+    return { status: await answer, thread }
+  }
+
+  const kept = await h.phone()
+  const whole = await cut(kept.cookie, async () => {})
+  expect(whole.status).toBe(200)
+
+  const lost = await h.phone()
+  const removed = await cut(lost.cookie, () =>
+    h.socket("DELETE", `/v1/devices/${lost.id}`),
+  )
+  expect(removed.status).toBe(401)
+  expect(h.core.thread(removed.thread)).toBeNull()
+
+  const moved = await cut(kept.cookie, () =>
+    h.door({ origin: "https://other.example.com" }),
+  )
+  expect(moved.status).not.toBe(200)
+  expect(h.core.thread(moved.thread)).toBeNull()
+})
+
+test("a stranger who holds redeems open keeps my phone from pairing", async () => {
+  const h = setup()
+  await h.on()
+  const statuses: (number | string)[] = []
+  const halves = Array.from({ length: DOOR_REDEEMS + 2 }, () => {
+    const half = halfBody({ code: "ZZZZ-ZZZZ-ZZZZ", kind: "device" })
+    const answer = h
+      .call("/v1/pair/redeem", {
+        method: "POST",
+        body: half.body,
+        headers: { "content-type": "application/json" },
+      })
+      .then(({ status }) => statuses.push(status))
+    return { ...half, answer }
+  })
+  // Those over the cap end now, long before the limit of a slow body.
+  while (statuses.length < 2) await Bun.sleep(10)
+  expect(statuses).toEqual([429, 429])
+  await h.phone()
+  for (const half of halves) half.finish()
+  await Promise.all(halves.map((half) => half.answer))
+})
+
+test("another program holds the port, and the door says that it is on", async () => {
+  const h = setup()
+  const blocker = Bun.serve({
+    hostname: "127.0.0.1",
+    port: h.port,
+    fetch: () => new Response(),
+  })
+  cleanups.push(() => blocker.stop(true))
+  expect(await h.on()).toMatchObject({ on: true, state: "port_taken" })
+  await blocker.stop(true)
+  expect(await h.door({})).toMatchObject({ on: true, state: "on" })
+})
