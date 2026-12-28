@@ -30,6 +30,10 @@ import {
   type SQL,
 } from "drizzle-orm"
 
+import {
+  PUSH_ENTRY_ROWS,
+  PUSH_ENTRY_TYPES,
+} from "../../shared/notify/thread-push"
 import { runnerRemoved } from "./hub-line"
 import { run, type Db, type Orm } from "./pool"
 import { hubRunners, threadCopies, threadEntries, threadSeen } from "./schema"
@@ -572,19 +576,6 @@ export async function readResumedTurn(
 }
 
 // --- The push of runner threads (spec 5.11) ---------------------------------
-
-/** The entry types that the push rule of a runner thread reads. */
-export const PUSH_ENTRY_TYPES = [
-  "approval",
-  "approval.update",
-  "question",
-  "question.update",
-  "restart.failed",
-  "result",
-] as const
-
-/** The most entries that the push rule reads of one thread. */
-export const PUSH_ENTRY_ROWS = 32
 
 /**
  * The newest card and result entries of a copy, at most `PUSH_ENTRY_ROWS`,
