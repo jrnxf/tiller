@@ -20,10 +20,10 @@ Before you add a test, write down the bug it catches. Use one sentence, in the w
 ## A test earns its place when all five hold
 
 1. **It guards a behavior that someone relies on.** A plausible bug in the product makes it fail. The bug is one that no other test catches.
-2. **It asserts an outcome.** Assert rows in the database, an HTTP status or body, the entries of a thread, or what a user sees and can do. Do not assert a class name, a computed style, a pixel size, the text of a message that no caller reads, the call count of an internal helper, or the shape of a private object.
+2. **It asserts an outcome.** Assert rows in the store, an HTTP status or body, the entries of a thread, or what a user sees and can do. Do not assert a class name, a computed style, a pixel size, the text of a message that no caller reads, the call count of an internal helper, or the shape of a private object.
 3. **It sits at the lowest level that can prove it.** Use a pure unit test before an integration test, and an integration test before a browser test. Prove one rule in one place.
 4. **It can fail.** It does not compare a constant with itself, read back the input it passed in, test the type system, test a fake or a test helper, or loop over an empty list.
-5. **It is deterministic.** It waits for a state, not for a time. A test that fails some of the time is a defect (spec section 13).
+5. **It is deterministic.** It waits for a state, not for a time. A test that fails some of the time is a defect.
 
 ## Browser tests have a higher bar
 
@@ -35,9 +35,9 @@ A Playwright test is slow, and the browser adds timing. Before you add one, scor
 
 The suite holds 16 tests (2026-12-28). Each one scored 60 or more. The tests of the desktop app are apart, in `desktop/e2e/`.
 
-`bun run test:e2e` runs them on the page at the door, 15 of them on real runners with a scripted agent. It needs no Postgres. `startDoorRunner` (`e2e/support/door.ts`) starts a runner in a temp folder, and gives the test its pairing link, its log and a restart. A test that only needs a page uses the runner of the global setup (`E2E_BASE_URL`).
+`bun run test:e2e` runs them on the page at the door, 15 of them on real runners with a scripted agent. `startDoorRunner` (`e2e/support/door.ts`) starts a runner in a temp folder, and gives the test its pairing link, its log and a restart. A test that only needs a page uses the runner of the global setup (`E2E_BASE_URL`).
 
-`bun run no-server` is no test of the suite. It is one run of the whole product with no hub, with a push through the real push service, and it takes about 4m. It needs the internet, Linux, `xvfb-run`, `strace` and `xdotool`, so preflight and CI leave it out. Run it by hand after a change that removes a part of the hub, or that changes the push, the clock or the outbox of the page.
+`bun run no-server` is no test of the suite. It is one run of the whole product, with a push through the real push service, and it takes about 4m. It needs the internet, Linux, `xvfb-run`, `strace` and `xdotool`, so preflight and CI leave it out. Run it by hand after a change to the push, the clock, the door or the outbox of the page.
 
 Do not add a browser test for:
 
@@ -59,7 +59,7 @@ Copy is not a contract. Assert copy only when it is a contract: a sentence that 
 
 ## A bug fix
 
-A bug fix starts with a test that shows the bug as a user sees it (spec section 13). When the bug lived in the browser, score that test like any other browser test. Under 60, prove the bug at a lower level.
+A bug fix starts with a test that shows the bug as a user sees it. When the bug lived in the browser, score that test like any other browser test. Under 60, prove the bug at a lower level.
 
 ## A review checks
 
