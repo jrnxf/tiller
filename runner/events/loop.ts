@@ -1,33 +1,30 @@
 // The loop of the GitHub reads (event triggers spec 5.5 to 5.7 and 5.11).
 // One loop in the runner, beside the watch of pull requests:
 //
-// - It runs while the hub wants an event read, and reads one repository
-//   after the other, the one that waits the longest first.
-// - It hands each new event to the hub. The runner remembers a key only
-//   after the hub took it, so the next read finds an event again that got
-//   no answer.
+// - It runs while an active automation of this runner wants an event read,
+//   and reads one repository after the other, the one that waits the longest
+//   first.
+// - It hands each new event to the clock, which writes the key and the run in
+//   one transaction. An event that the clock did not take goes again after
+//   the next read.
 // - It takes the sign-in of `gh` from the watch, and reads nothing with none.
-// - One failure of a read, of a report or of the store ends that step only.
+// - One failure of a read, of the clock or of the store ends that step only.
 //
 // Each tick compares the time of the last read with now, so a machine that
 // wakes reads each repository that is due. No log line holds a title or a
 // login.
-import {
-  GITHUB_REPORT_EVENTS_MAX,
-  type GitHubEvent,
-  type GitHubReadState,
-  type GitHubRepositoryState,
-  type GitHubTriggers,
-  type GithubSignIn,
-} from "@jrnxf/tiller/chat/protocol"
-
 import { GithubError, type GithubClient } from "../github/client"
 import { FIRST_READ_BACK_MS } from "../store/events"
 import { foundOf, readEvents, watchesOf, type RepositoryEvents } from "./events"
 
-import type { GitHubReportApi } from "../hub/automations"
+import type {
+  GitHubReadState,
+  GithubSignIn,
+  GitHubTriggers,
+} from "@jrnxf/tiller/chat/protocol"
+
+import type { Clock, GitHubRead } from "../clock/clock"
 import type { EventRows } from "../store/events"
-import type { TriggerList, TriggerListValue } from "./triggers"
 
 /** The numbers of spec 5.5 and 5.7. Each time is in ms. */
 export const EVENT_PACE = {
@@ -43,21 +40,20 @@ export const EVENT_PACE = {
   low: 1_000,
   /** The reads in a row that prove a low count, or its end. */
   proof: 2,
-  /** The longest time between two reports. */
-  report: 5 * 60_000,
   /** How often the loop looks for a read that is due. */
   tick: 5_000,
 }
 
 export type EventLoopOptions = {
-  triggers: TriggerList
+  clock: Pick<Clock, "onChange" | "read" | "take" | "wanted">
   github: Pick<GithubClient, "repository">
+  /** The name of this machine, for the owner. */
+  machine: string
   /** The sign-in that the watch found, or undefined before its first check. */
   signIn: () => GithubSignIn | undefined
   /** Makes the watch check the sign-in now: a read found it gone. */
   checkSignIn: () => void
   store: EventRows
-  report: GitHubReportApi["report"]
   now?: () => number
   log?: (line: string) => void
 }
@@ -79,19 +75,19 @@ type Watched = {
   readAt: number | null
   /** The reads in a row that gave nothing of it. */
   failures: number
-  /** Its last good read. Null: no read yet. */
+  /** Its last read whose events the clock took. Null: none yet. */
   last: Pick<RepositoryEvents, "pullRequests" | "newest"> | null
   /** The log names its branches that do not exist. */
   missing: boolean
-  /** What the hub took last. Null: the next read sends a report. */
-  told: { state: GitHubRepositoryState; at: number } | null
 }
 
 export function startEventLoop(options: EventLoopOptions): EventLoop {
-  const { triggers, github, store } = options
+  const { clock, github, store } = options
   const now = options.now ?? Date.now
   const log = options.log ?? ((line: string) => console.log(line))
 
+  /** What the automations want read. Null before the first look. */
+  let list: GitHubTriggers[] | null = null
   const watched = new Map<string, Watched>()
   const calls = new AbortController()
   let timer: ReturnType<typeof setInterval> | null = null
@@ -103,11 +99,8 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
   let limited = false
   /** When GitHub said that the limit is used up. No read for a while. */
   let refusedAt: number | null = null
-  /** The state of `gh` that the hub took last, and the last try to tell it. */
+  /** The state of `gh` that the clock got last. */
   let told: { state: GitHubReadState; at: number } | null = null
-  let tried: { state: GitHubReadState; at: number } | null = null
-  /** The last report failed. One log line for each such spell. */
-  let hubFails = false
 
   /** The time since `at`. A clock that was set back counts as long ago. */
   function since(at: number): number {
@@ -115,8 +108,7 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
     return passed < 0 ? Number.POSITIVE_INFINITY : passed
   }
 
-  /** The hub wants something read, and its list holds. */
-  const wanted = () => !stopped && (triggers.current()?.length ?? 0) > 0
+  const isWanted = () => !stopped && watched.size > 0
 
   function paceOf(one: Watched): number {
     const pace = Math.max(EVENT_PACE.read, watched.size * EVENT_PACE.share)
@@ -153,7 +145,7 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
 
   /** The repository that is due and waits the longest, or null. */
   function nextDue(): Watched | null {
-    if (!wanted() || options.signIn() !== "signed_in") return null
+    if (!isWanted() || options.signIn() !== "signed_in") return null
     if (refusedAt !== null && since(refusedAt) < EVENT_PACE.slow) return null
     let next: Watched | null = null
     for (const one of watched.values()) {
@@ -164,49 +156,12 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
     return next
   }
 
-  /** Sends one report. True when the hub answered, also with a refusal. */
-  async function send(
-    state: GitHubReadState,
-    readAt: number,
-    about: { one: Watched; state: GitHubRepositoryState } | null,
-    events: GitHubEvent[],
-  ): Promise<boolean> {
-    tried = { state, at: now() }
-    const repository = about?.one.wanted.repository
-    const result = await options.report(
-      {
-        readAt,
-        github: state,
-        repositories:
-          about === null || repository === undefined
-            ? {}
-            : { [repository]: about.state },
-        events,
-      },
-      calls.signal,
-    )
-    if (stopped) return false
-    if (!result.ok) {
-      if (!hubFails) {
-        log(
-          `The hub took no report of the GitHub events (${result.reason}). Each event goes again after the next read.`,
-        )
-      }
-      hubFails = true
-      return !result.lost
-    }
-    if (hubFails) log("The hub takes the reports of the GitHub events again.")
-    hubFails = false
+  /** Tells the clock how the reads go. */
+  function tell(repository: GitHubRead["repository"]): void {
+    const state = readState()
+    if (state === null) return
     told = { state, at: now() }
-    if (about !== null && repository !== undefined) {
-      about.one.told = { state: about.state, at: readAt }
-      const taken = new Set(result.taken)
-      store.take(
-        repository,
-        events.map(({ key }) => key).filter((key) => taken.has(key)),
-      )
-    }
-    return true
+    clock.read({ github: state, machine: options.machine, repository })
   }
 
   async function read(one: Watched): Promise<void> {
@@ -247,7 +202,7 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
         `${repository} has no branch ${found.missing.join(", ")}, so no failed check on it starts a run.`,
       )
     }
-    let events: GitHubEvent[] = []
+    tell({ name: repository, state: found.state, at: new Date(readAt) })
     if (found.state !== "no_access") {
       const watches = watchesOf(one.wanted, found.defaultBranch)
       const fresh = store.unseen(
@@ -256,36 +211,18 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
         foundOf(watches, found, one.last?.pullRequests ?? null),
         readAt,
       )
-      one.last = { pullRequests: found.pullRequests, newest: found.newest }
-      events = found.events.filter(({ key }) => fresh.has(key))
+      const events = found.events.filter(({ key }) => fresh.has(key))
+      const taken = new Set(clock.take(repository, events).taken)
+      // Else the next read goes back as far as this one, so it finds the
+      // others again.
+      if (events.every(({ key }) => taken.has(key))) {
+        one.last = { pullRequests: found.pullRequests, newest: found.newest }
+      }
       store.prune(
         repository,
         found.events.map(({ key }) => key),
       )
     }
-    const state = readState()
-    if (state === null) return
-    // Now, when the next read would come too late for it.
-    const late =
-      one.told === null ||
-      since(one.told.at) + paceOf(one) + EVENT_PACE.tick >= EVENT_PACE.report
-    if (
-      events.length === 0 &&
-      !late &&
-      one.told?.state === found.state &&
-      told?.state === state
-    ) {
-      return
-    }
-    const about = { one, state: found.state }
-    let at = 0
-    do {
-      const part = events.slice(at, at + GITHUB_REPORT_EVENTS_MAX)
-      // A refused part holds back no other one. With no answer, the next
-      // part would wait for its time limit too.
-      if (!(await send(state, readAt, about, part))) return
-      at += GITHUB_REPORT_EVENTS_MAX
-    } while (at < events.length)
   }
 
   /** One more failed read of a repository, with one log line for a spell. */
@@ -309,16 +246,14 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
     if (kind === "signed_out" || kind === "missing") options.checkSignIn()
   }
 
-  /** Tells the hub the state of `gh`, when no read did it. */
-  async function tellState(): Promise<void> {
-    const state = readState()
-    if (!wanted() || state === null) return
-    const holds =
-      told?.state === state &&
-      since(told.at) + EVENT_PACE.tick < EVENT_PACE.report
-    const waits = tried?.state === state && since(tried.at) < EVENT_PACE.read
-    if (holds || waits) return
-    await send(state, now(), null, [])
+  /**
+   * Tells the clock the state of `gh`, when no read did it. An automation
+   * can be newer than the last time, so it goes again at the usual pace.
+   */
+  function tellState(): void {
+    if (!isWanted()) return
+    if (told?.state === readState() && since(told.at) < EVENT_PACE.read) return
+    tell(null)
   }
 
   async function run(): Promise<void> {
@@ -326,7 +261,7 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
       const next = nextDue()
       try {
         if (next !== null) await read(next)
-        if (!stopped) await tellState()
+        if (!stopped) tellState()
       } catch (error) {
         // The store: the text of its error can hold a key with a label.
         log(
@@ -338,21 +273,20 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
   }
 
   function tick(): Promise<void> {
-    if (!wanted()) return round ?? Promise.resolve()
+    if (!isWanted()) return round ?? Promise.resolve()
     round ??= run().finally(() => {
       round = null
     })
     return round
   }
 
-  function follow(list: TriggerListValue) {
-    if (list === null || list.length === 0) {
-      if (timer !== null) clearInterval(timer)
-      timer = null
-    }
-    // No hub: the list can come back, so nothing is forgotten.
-    if (list === null) return
-    const entries = new Map(list.map((entry) => [entry.repository, entry]))
+  /** Reads what the automations want now, after each change of one. */
+  function follow() {
+    const next = clock.wanted()
+    // Most changes are of a run or a name, and they change no read.
+    if (Bun.deepEquals(list, next)) return
+    list = next
+    const entries = new Map(next.map((entry) => [entry.repository, entry]))
     for (const repository of watched.keys()) {
       if (!entries.has(repository)) watched.delete(repository)
     }
@@ -364,29 +298,29 @@ export function startEventLoop(options: EventLoopOptions): EventLoop {
         failures: 0,
         last: null,
         missing: false,
-        told: null,
       })
-    }
-    if (list.length === 0) {
-      told = null
-      tried = null
     }
     try {
       store.keep(
-        new Map(list.map((one) => [one.repository, watchesOf(one, null)])),
+        new Map(next.map((one) => [one.repository, watchesOf(one, null)])),
       )
     } catch (error) {
       log(
         `The old watches of the GitHub events stay: ${error instanceof Error ? error.name : "unknown"}.`,
       )
     }
-    if (list.length === 0) return
+    if (next.length === 0) {
+      told = null
+      if (timer !== null) clearInterval(timer)
+      timer = null
+      return
+    }
     timer ??= setInterval(() => void tick(), EVENT_PACE.tick)
     void tick()
   }
 
-  const unfollow = triggers.onChange(follow)
-  follow(triggers.current())
+  const unfollow = clock.onChange(follow)
+  follow()
 
   return {
     tick,
