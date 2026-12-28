@@ -1,13 +1,17 @@
 // What a paired device may reach through the door of the runner (no server
 // spec 5.3). The door answers 404 to each path that no line of `DOOR_PATHS`
 // names, so a new path of the socket stays closed until a task adds its line
-// here. The terminals, the pairings, the removal of a device, the settings,
-// the door itself, the hub and the repositories have no line on purpose.
+// here. The terminals, the pairings, the removal of a device, the settings of
+// the runner, the door itself, the hub and the repositories have no line on
+// purpose.
 import type { Command } from "@jrnxf/tiller/chat/protocol"
 
 export type DoorPath = {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
-  /** The exact path. `:id` takes one part of letters, digits, `-` and `_`. */
+  /**
+   * The exact path. `:id` takes one part of letters, digits, `-` and `_`. The
+   * first line that fits serves, so a fixed part stands before an `:id`.
+   */
   path: string
   /** Answers with no credential. Only a redeem has it. */
   public?: true
@@ -17,11 +21,18 @@ export type DoorPath = {
    *   `maxBody` bytes.
    * - stream: the handler answers with events, under the stream bounds.
    * - command: as absent, for a command of `DOOR_COMMANDS`.
+   * - automation-settings: as absent, for a patch that names no `modes`.
    * - upload: the handler reads the raw bytes, under the upload bounds.
    * - redeem, device: the door answers itself.
    */
-  serve?: "stream" | "command" | "upload" | "redeem" | "device"
-  /** The most bytes of a JSON body. A path that takes a body needs it. */
+  serve?:
+    | "stream"
+    | "command"
+    | "automation-settings"
+    | "upload"
+    | "redeem"
+    | "device"
+  /** The most bytes of a JSON body. With none, the path takes no body. */
   maxBody?: number
 }
 
@@ -57,6 +68,25 @@ export const DOOR_PATHS: readonly DoorPath[] = [
     maxBody: 4 * KIB,
   },
   { method: "GET", path: "/v1/devices", serve: "device" },
+  { method: "GET", path: "/v1/automations" },
+  { method: "POST", path: "/v1/automations", maxBody: 64 * KIB },
+  { method: "POST", path: "/v1/automations/draft", maxBody: 64 * KIB },
+  { method: "GET", path: "/v1/automations/settings" },
+  {
+    method: "PATCH",
+    path: "/v1/automations/settings",
+    serve: "automation-settings",
+    maxBody: 4 * KIB,
+  },
+  { method: "GET", path: "/v1/automations/:id" },
+  { method: "PATCH", path: "/v1/automations/:id", maxBody: 64 * KIB },
+  { method: "DELETE", path: "/v1/automations/:id" },
+  { method: "GET", path: "/v1/automations/:id/runs" },
+  { method: "POST", path: "/v1/automations/:id/run" },
+  { method: "POST", path: "/v1/automations/:id/pause" },
+  { method: "POST", path: "/v1/automations/:id/resume" },
+  { method: "POST", path: "/v1/automations/:id/restore" },
+  { method: "DELETE", path: "/v1/automations/:id/note" },
 ]
 
 /**

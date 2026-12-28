@@ -23,14 +23,11 @@ export function toolRule(server: ToolServerName): string {
   return `mcp__${server}__*`
 }
 
-const automationRule = toolRule("automations")
 /**
  * The rules that each query with the tool server has. `run` has none: it
  * comes and goes with the turns, and a hook allows its tools.
  */
-const fixedRules = TOOL_SERVERS.filter((name) => name !== "run")
-  .map(toolRule)
-  .filter((rule) => rule !== automationRule)
+const fixedRules = TOOL_SERVERS.filter((name) => name !== "run").map(toolRule)
 
 const CODE = "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED"
 const START = "canUseTool will not be invoked for: "
@@ -46,11 +43,9 @@ export function isExpectedShadow(warning: unknown, code: unknown): boolean {
   const end = text.indexOf(END)
   if (end === -1) return false
   const names = text.slice(START.length, end).split(", ")
-  // A runner with no hub serves no `automations` (automations spec 5.12).
-  const others = names.filter((name) => name !== automationRule)
   return (
-    others.length === fixedRules.length &&
-    fixedRules.every((name) => others.includes(name))
+    names.length === fixedRules.length &&
+    fixedRules.every((name) => names.includes(name))
   )
 }
 

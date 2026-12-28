@@ -193,7 +193,7 @@ A device credential can already send a message to an agent, and the agent runs c
 |---|---|
 | The thread list, the streams, one thread, history, seen | Yes |
 | Commands: a message, an approval, an answer, a stop, a new thread, the options of a thread, a rename, an archive, a delete, git and the pull request | Yes. Each handler checks its own input |
-| Automations and reminders | Yes |
+| Automations and reminders | Yes. The default permission mode of a run changes on the socket only |
 | Search, the providers, the limits, the info | Yes |
 | The files of a thread and uploads, by the rules of today's hub (`platform/hub/files.ts`, `uploads.ts`) | Yes |
 | The push subscription and the device list of the own credential | Yes |
