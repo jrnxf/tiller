@@ -78,17 +78,36 @@ export function trackRun(
 
 /** A reminder is over from the start. Only its line can still be on its way. */
 function trackLine(
-  { store }: Work,
-  { id, thread }: AutomationRunRow,
+  work: Work,
+  { id, thread, automationId }: AutomationRunRow,
   given: Receipt | null,
 ): "ended" {
-  const receipt = given ?? (thread === null ? null : store.receipt(thread, id))
-  if (receipt !== null) store.automationRuns.set(id, { sends: null })
-  if (receipt?.state === "refused") {
+  const receipt =
+    given ?? (thread === null ? null : work.store.receipt(thread, id))
+  if (receipt === null) return "ended"
+  if (receipt.state === "refused") {
     console.error(
       `The line of the reminder ${id} was refused: ${receipt.reason.code}`,
     )
   }
+  return endLine(work, { id, automationId }, receipt.state !== "refused")
+}
+
+/**
+ * The line of a reminder landed, or never will. A push that no device gets
+ * waits for this, and only then does the history say that it reached nobody.
+ */
+function endLine(
+  work: Work,
+  { id, automationId }: Pick<AutomationRunRow, "id" | "automationId">,
+  landed: boolean,
+): "ended" {
+  work.store.automationRuns.set(id, {
+    sends: null,
+    ...(landed ? {} : { thread: null }),
+  })
+  if (!landed) work.changed.push(automationId)
+  work.reminders.push(id)
   return "ended"
 }
 
@@ -309,7 +328,7 @@ function setAsk(
 export function giveUp(work: Work, row: AutomationRunRow): void {
   // The push of a reminder does not wait for its line.
   if (row.sends?.type === "reminder.post") {
-    work.store.automationRuns.set(row.id, { sends: null })
+    endLine(work, row, false)
     return
   }
   failRun(work, row, {
