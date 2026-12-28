@@ -60,6 +60,11 @@ export type RunnerFacts = {
   providersFailed: boolean
   /** The folders and their trust marks. Null: the runner does not say. */
   rows: readonly Repository[] | null | undefined
+  /**
+   * Another machine named each folder that it has: its threads and its list
+   * are here, and it answers. A folder in neither is gone from it.
+   */
+  namesFolders: boolean
   /** A read that the page needs has no answer yet. */
   missing: boolean
   /** Why nothing can start now, or null. */
@@ -237,6 +242,7 @@ export function useRunnerFacts(
       providers: providers.data ?? providerOptions(summaries, null),
       providersFailed: false,
       rows: repositories.data ?? null,
+      namesFolders: false,
       missing: false,
       problem: null,
       readAgain: () => undefined,
@@ -254,6 +260,7 @@ export function useRunnerFacts(
     providers: providers.data,
     providersFailed,
     rows: repositories.data,
+    namesFolders: false,
     missing,
     problem: failed && missing ? RUNNER_DOWN : null,
     readAgain: (queries) => {
@@ -445,6 +452,7 @@ export function useDoorFacts({
         (quiet && known ? providerOptions(summaries, null) : undefined),
       providersFailed: quiet && !known,
       rows: said.data?.repositories ?? (quiet ? null : undefined),
+      namesFolders: loaded && !quiet && Boolean(said.data),
       missing: !known || (waiting && !quiet),
       problem:
         quiet && !known

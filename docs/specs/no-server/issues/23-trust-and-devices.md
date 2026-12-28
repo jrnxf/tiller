@@ -7,10 +7,10 @@ Wave 5. Spec: [tiller with no server](../spec.md), sections 5.2 and 5.3. Desktop
 ## What
 
 1. In the Mac app, Settings, Repositories shows a group "Folders on <name>" for each machine that the owner added over SSH. Each row has the name, the path and a "Not trusted" or "The folder is gone" note.
-2. "Add…" takes a full path on that machine and the trust in one dialog. A path that the machine refuses stays in the field, with the reason of the runner below it.
+2. "Add…" takes a full path on that machine and the trust in one dialog. A path that the machine refuses stays in the field, with the reason of the runner below it. When the path is a link, or the machine trusted the folder already, the row says which folder it trusts.
 3. "Remove" asks first. It says when the machine no longer trusts the folder.
-4. A machine that is off shows "<name> does not answer." and no button.
-5. New thread reads the same list, so it offers a folder as soon as the owner trusts it.
+4. A machine that is off shows "<name> does not answer." and no button. An open dialog keeps its path and offers no act until the machine answers.
+5. New thread reads the same list, so it offers a folder as soon as the owner trusts it, and drops one that the owner removes.
 6. `tiller-runner device list` prints each paired device: a short id, the name, when it paired and when the runner last saw it. `tiller-runner device remove <id>` ends the access of one device and closes its streams.
 
 ## Why
@@ -33,6 +33,9 @@ The door gets no new right. Only the socket trusts a folder, and a device at the
 - "a phone trusts a folder on my Mac, or takes one away"
 - "I trusted a folder on my second machine, and this Mac trusts it too", and the other way round
 - "a folder that I trusted in Settings does not show in New thread"
+- "I removed a folder in Settings, and New thread still picks it and does not send"
+- "the machine went off while I typed a path, and the path is gone"
+- "I gave a short id that fits two devices, and the wrong one lost its access"
 - "I removed my lost phone in the terminal and it still reads my threads"
 
 ## Dependencies

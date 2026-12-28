@@ -16,7 +16,7 @@ import {
   COMMANDS_ON_CHANGE,
   deviceListSchema,
 } from "@jrnxf/tiller/chat/protocol"
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -1784,6 +1784,26 @@ test("the device command lists my phones and ends the access of the one that I n
   expect((await device("remove", lost.device.slice(0, 3))).code).toBe(2)
   expect((await device("remove", crypto.randomUUID())).code).toBe(1)
   expect(h.core.access.check(lost.credential)).not.toBeNull()
+
+  // Two ids can start with the same characters: the command removes neither.
+  const twins = ["1", "2"].map((end) => {
+    const id = `aaaaaaaa-0000-4000-8000-00000000000${end}` as const
+    const next = spyOn(crypto, "randomUUID")
+    // The first id is the one of the pairing.
+    next.mockReturnValueOnce(`bbbbbbbb-0000-4000-8000-00000000000${end}`)
+    next.mockReturnValueOnce(id)
+    try {
+      const made = phone("Twin")
+      expect(made.device).toBe(id)
+      return made
+    } finally {
+      next.mockRestore()
+    }
+  })
+  expect((await device("remove", "aaaaaaaa")).code).toBe(1)
+  for (const { credential } of twins) {
+    expect(h.core.access.check(credential)).not.toBeNull()
+  }
 
   expect((await device("remove", lost.device.slice(0, 8))).code).toBe(0)
   expect(h.core.access.check(lost.credential)).toBeNull()

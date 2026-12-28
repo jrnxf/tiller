@@ -210,7 +210,9 @@ const macWrites = () =>
 
 // Value score: 85. The bugs: a message, a key of the terminal or a trusted
 // folder for the added machine that this Mac gets; a folder that I trusted in
-// Settings and New thread does not offer (no-server issue 23); two machines in
+// Settings and New thread does not offer, one that I removed and New thread
+// still picks, a hint that is cut, and a path that I typed and lost when the
+// machine went off (no-server issue 23); two machines in
 // one list with one name; and an added machine that is off and holds back
 // this Mac. The runner of the added
 // machine is real, so the shell of its terminal is too.
@@ -233,18 +235,50 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await place.click()
   await page.getByRole("menuitemradio", { name: "build-box" }).click()
   await expect(place).toHaveText("build-box")
-  await expect(page.locator('[data-slot="new-thread-no-folder"]')).toBeVisible()
+  // The whole line shows, or it does not say what to do.
+  const hint = page.locator('p[data-slot="new-thread-no-folder"] span')
+  await expect(hint).toHaveText(
+    "No trusted folder yet. Add one in Settings, Repositories.",
+  )
+  expect(await hint.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
   // The owner trusts a folder there. New thread offers it at once.
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  await page.locator('[data-settings-section="repositories"]').click()
   const folders = page.locator('[data-slot="machine-folders"]')
-  await folders.getByRole("button", { name: "Add…" }).click()
+  const openFolders = async () => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click()
+    await page.locator('[data-settings-section="repositories"]').click()
+  }
   const add = page.getByRole("dialog", { name: "Trust a folder on build-box?" })
-  await add.getByRole("textbox", { name: "Folder" }).fill(folder)
-  await add.getByRole("button", { name: "Trust and add" }).click()
-  await expect(folders.locator(`[data-folder="${folder}"]`)).toBeVisible()
+  const path = add.getByRole("textbox", { name: "Folder" })
+  const trustFolder = async () => {
+    await folders.getByRole("button", { name: "Add…" }).click()
+    await path.fill(folder)
+    await add.getByRole("button", { name: "Trust and add" }).click()
+    await expect(folders.locator(`[data-folder="${folder}"]`)).toBeVisible()
+  }
+  const removeFolder = async () => {
+    await folders.getByRole("button", { name: `Remove ${folder}` }).click()
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Remove" })
+      .click()
+    await expect(folders.locator(`[data-folder="${folder}"]`)).toHaveCount(0)
+  }
+  const repository = page.getByRole("combobox", {
+    name: "Change the repository",
+  })
+  await openFolders()
+  await trustFolder()
   await page.keyboard.press("Escape")
-  await page.getByRole("combobox", { name: "Change the repository" }).click()
+  await expect(repository).toContainText("widgets")
+  // A folder that the owner removes leaves the pick too.
+  await openFolders()
+  await removeFolder()
+  await page.keyboard.press("Escape")
+  await expect(repository).not.toContainText("widgets")
+  await openFolders()
+  await trustFolder()
+  await page.keyboard.press("Escape")
+  await repository.click()
   await page.getByRole("option", { name: "widgets" }).click()
   await page.getByRole("textbox", { name: "Task" }).fill("Count the files")
   await page.keyboard.press("Enter")
@@ -276,14 +310,8 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await expect(topBar).toContainText("build-box")
   await expect(page.getByText("Now the folders").first()).toBeVisible()
   // The folder leaves the list of that machine, and its thread stays.
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  await page.locator('[data-settings-section="repositories"]').click()
-  await folders.getByRole("button", { name: `Remove ${folder}` }).click()
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: "Remove" })
-    .click()
-  await expect(folders.locator(`[data-folder="${folder}"]`)).toHaveCount(0)
+  await openFolders()
+  await removeFolder()
   await page.keyboard.press("Escape")
   await expect(page.getByText("Now the folders").first()).toBeVisible()
   expect(macWrites()).toEqual([])
@@ -293,7 +321,23 @@ test("a thread starts on the added machine, and only that machine gets its messa
   const message = page.getByRole("textbox", { name: "Message" })
   await message.fill("For later")
   const box = await composer.boundingBox()
+  // An open dialog keeps the path, and offers no act that cannot work.
+  await openFolders()
+  await folders.getByRole("button", { name: "Add…" }).click()
+  await path.fill(folder)
   fake.turnOff()
+  await expect(folders).toContainText("build-box does not answer.", {
+    timeout: 20_000,
+  })
+  await expect(folders.getByRole("button")).toHaveCount(0)
+  await expect(path).toHaveValue(folder)
+  await expect(add).toContainText("build-box does not answer.")
+  await expect(
+    add.getByRole("button", { name: "Trust and add" }),
+  ).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("Escape")
+
   await expect(composer.getByText("build-box does not answer.")).toBeVisible({
     timeout: 20_000,
   })
@@ -303,13 +347,6 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await message.press("Enter")
   await expect(message).toHaveText("For later")
   expect(await composer.boundingBox()).toEqual(box)
-
-  // Its folders cannot change now, so Settings offers no button for them.
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  await page.locator('[data-settings-section="repositories"]').click()
-  await expect(folders).toContainText("build-box does not answer.")
-  await expect(folders.getByRole("button")).toHaveCount(0)
-  await page.keyboard.press("Escape")
 
   // This Mac still opens and takes a message.
   await page

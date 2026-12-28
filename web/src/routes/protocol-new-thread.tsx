@@ -225,8 +225,7 @@ const STARTER_ICONS: Record<Starter["kind"], React.ReactNode> = {
 
 /**
  * The starters under the row of chips: the threads of the picked repository
- * whose next step is the owner's. They hang under the column, so the box
- * stays where the skeleton drew it when they show.
+ * whose next step is the owner's.
  */
 function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
   const snapshot = useThreadListSnapshot()
@@ -255,7 +254,7 @@ function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
     <nav
       aria-label="Starters"
       data-slot="new-thread-starters"
-      className="absolute inset-x-0 top-full mt-6 grid grid-cols-3 gap-2.5"
+      className="grid grid-cols-3 gap-2.5"
     >
       {starters.map((starter) => (
         <Link
@@ -638,7 +637,7 @@ const waitsFor = (name: string) => `The message waits for ${name}.`
 
 /**
  * The app keeps no message for a machine that the owner added over SSH, so Send
- * is off. The chip beside the line has the name.
+ * is off. The chip above the line has the name.
  */
 const NO_ANSWER = "It does not answer."
 
@@ -681,17 +680,19 @@ function MacRow({ line }: { line: MacLine }) {
   )
 }
 
-/** The same line in the row under the box of a wide window. */
-function MacNote({ line }: { line: MacLine | null }) {
-  if (line === null) return null
+/**
+ * The same line under the chips of a wide window. The chips leave too little
+ * room beside them, so it has a row of its own and wraps.
+ */
+function MacNote({ line }: { line: MacLine }) {
   const { Icon } = line
   return (
     <p
       data-slot={line.slot}
-      className="ml-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+      className="flex items-start gap-1.5 px-3 text-xs text-muted-foreground"
     >
-      <Icon aria-hidden className="size-3.5 shrink-0" />
-      <span className="truncate">{line.text}</span>
+      <Icon aria-hidden className="mt-px size-3.5 shrink-0" />
+      <span className="min-w-0">{line.text}</span>
     </p>
   )
 }
@@ -863,6 +864,17 @@ function NewThreadPage({
   // "No project" where it cannot start goes back to the folder used last, and
   // the line under the composer says why (no-folder threads spec 4.4).
   const noFolder = noFolderOff(provider)
+  // The owner removed the picked folder from an added machine in Settings. The
+  // home keeps the pick: a folder of its dialog is on no list yet.
+  if (
+    facts.namesFolders &&
+    picked !== null &&
+    picked.none !== true &&
+    !listed.some((one) => one.folder === picked.folder)
+  ) {
+    setPicked(listed[0] ?? null)
+    setPickedMode(null)
+  }
   if (picked?.none === true && noFolder !== null) {
     setPicked(listed[0] ?? null)
     setWentBack(true)
@@ -1696,10 +1708,17 @@ function NewThreadPage({
                   onPick={() => undefined}
                 />
               )}
-              {remote && <MacNote line={remoteLine} />}
               <KeyHints files={!remote} />
             </div>
-            <NewThreadStarters item={item} />
+            {/* It hangs under the column, so the box stays where the skeleton
+                drew it. One line of the note fits the gap over the starters,
+                so they do not move when it comes. */}
+            <div className="absolute inset-x-0 top-full">
+              <div className="min-h-6">
+                {remote && remoteLine !== null && <MacNote line={remoteLine} />}
+              </div>
+              <NewThreadStarters item={item} />
+            </div>
           </div>
         </div>
       </div>

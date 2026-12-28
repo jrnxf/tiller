@@ -43,6 +43,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { shell } from "@/lib/shell"
+import { cn } from "@/lib/utils"
 
 /** The machine of a group: the key of its source, and its name. */
 type Machine = { machine: string; name: string }
@@ -70,6 +71,19 @@ function MachineFolderGroup({
   const on = view.state === "ok"
   const { data, isError, refetch } = useMachineFolders(machine, on)
   const off = viewLine(view, machine, name)
+  // The dialogs stand outside the rows: a machine that goes off takes the rows
+  // away, and an open dialog keeps its text and says why an act failed.
+  const [trusting, setTrusting] = React.useState({ open: false, start: "" })
+  const [removing, setRemoving] = React.useState<{
+    open: boolean
+    folder: MachineFolder | null
+  }>({ open: false, folder: null })
+  // The path that the machine trusts, when no new row shows what was typed.
+  const [note, setNote] = React.useState<string | null>(null)
+  const openTrust = (start: string) => {
+    setNote(null)
+    setTrusting({ open: true, start })
+  }
   return (
     <SettingsGroup
       label={`Folders on ${name}`}
@@ -100,26 +114,76 @@ function MachineFolderGroup({
           {data.map((folder) => (
             <FolderRow
               key={folder.id}
-              machine={machine}
-              name={name}
               folder={folder}
+              onTrust={() => openTrust(folder.folder)}
+              onRemove={() => {
+                setNote(null)
+                setRemoving({ open: true, folder })
+              }}
             />
           ))}
-          <AddFolderRow machine={machine} name={name} />
+          <SettingRow
+            data-slot="machine-folder-add"
+            title="Add a repository"
+            description={
+              <span role="status" className="wrap-anywhere">
+                {note ?? `New threads on ${name} can start in it.`}
+              </span>
+            }
+          >
+            <Button variant="outline" size="sm" onClick={() => openTrust("")}>
+              Add…
+            </Button>
+          </SettingRow>
         </>
       )}
+      <Dialog
+        open={trusting.open}
+        onOpenChange={(open) => setTrusting((last) => ({ ...last, open }))}
+      >
+        <DialogContent data-slot="machine-folder-dialog">
+          <FolderForm
+            machine={machine}
+            name={name}
+            on={on}
+            off={off}
+            folders={data ?? []}
+            start={trusting.start}
+            onNote={setNote}
+            onDone={() => setTrusting((last) => ({ ...last, open: false }))}
+          />
+        </DialogContent>
+      </Dialog>
+      <AlertDialog
+        open={removing.open}
+        onOpenChange={(open) => setRemoving((last) => ({ ...last, open }))}
+      >
+        <AlertDialogContent data-slot="machine-folder-remove-confirm">
+          {removing.folder !== null && (
+            <RemoveForm
+              machine={machine}
+              name={name}
+              on={on}
+              off={off}
+              folder={removing.folder}
+              onDone={() => setRemoving((last) => ({ ...last, open: false }))}
+            />
+          )}
+        </AlertDialogContent>
+      </AlertDialog>
     </SettingsGroup>
   )
 }
 
 function FolderRow({
-  machine,
-  name,
   folder,
-}: Machine & { folder: MachineFolder }) {
-  const remove = useRemoveMachineFolder(machine, name)
-  const [confirming, setConfirming] = React.useState(false)
-  const [trusting, setTrusting] = React.useState(false)
+  onTrust,
+  onRemove,
+}: {
+  folder: MachineFolder
+  onTrust: () => void
+  onRemove: () => void
+}) {
   const state = !folder.exists
     ? "The folder is gone"
     : folder.covered
@@ -138,11 +202,6 @@ function FolderRow({
         <>
           <span className="font-mono wrap-anywhere">{path}</span>
           {state !== null && ` · ${state}`}
-          {remove.isError && (
-            <span role="alert" className="block text-destructive">
-              {remove.error.message}
-            </span>
-          )}
         </>
       }
     >
@@ -152,7 +211,7 @@ function FolderRow({
             variant="outline"
             size="sm"
             aria-label={`Trust ${path}`}
-            onClick={() => setTrusting(true)}
+            onClick={onTrust}
           >
             Trust
           </Button>
@@ -161,86 +220,75 @@ function FolderRow({
           variant="outline"
           size="sm"
           aria-label={`Remove ${path}`}
-          disabled={remove.isPending}
-          onClick={() => setConfirming(true)}
+          onClick={onRemove}
         >
           Remove
         </Button>
       </div>
-      <FolderDialog
-        machine={machine}
-        name={name}
-        start={path}
-        open={trusting}
-        onOpenChange={setTrusting}
-      />
-      <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent data-slot="machine-folder-remove-confirm">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove this folder?</AlertDialogTitle>
-            <code className="block rounded-md bg-muted px-2 py-1.5 text-left font-mono text-xs break-all">
-              {path}
-            </code>
-            <AlertDialogDescription>
-              {folder.losesTrust &&
-                `${name} no longer trusts it, and a turn that runs in it stops. `}
-              Its threads and its files stay.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                setConfirming(false)
-                remove.mutate(folder.id)
-              }}
-            >
-              Remove
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </SettingRow>
   )
 }
 
-function AddFolderRow({ machine, name }: Machine) {
-  const [open, setOpen] = React.useState(false)
+type FormProps = Machine & {
+  /** The machine answers, so an act can work. */
+  on: boolean
+  /** Why it does not answer, or null. */
+  off: string | null
+  onDone: () => void
+}
+
+/** Why the last act failed, else why no act can work now. */
+function FormNote({ error, off }: { error: Error | null; off: string | null }) {
+  const text = error?.message ?? off
+  if (text === null) return null
   return (
-    <SettingRow
-      data-slot="machine-folder-add"
-      title="Add a repository"
-      description={`New threads on ${name} can start in it.`}
+    <p
+      role="alert"
+      className={cn(
+        "text-xs wrap-anywhere",
+        error === null ? "text-muted-foreground" : "text-destructive",
+      )}
     >
-      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-        Add…
-      </Button>
-      <FolderDialog
-        machine={machine}
-        name={name}
-        start=""
-        open={open}
-        onOpenChange={setOpen}
-      />
-    </SettingRow>
+      {text}
+    </p>
   )
 }
 
-type FolderDialogProps = Machine & {
-  /** The path in the field when the dialog opens. */
-  start: string
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}
-
-function FolderDialog({ open, onOpenChange, ...form }: FolderDialogProps) {
+function RemoveForm({
+  machine,
+  name,
+  on,
+  off,
+  folder,
+  onDone,
+}: FormProps & { folder: MachineFolder }) {
+  const remove = useRemoveMachineFolder(machine, name)
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-slot="machine-folder-dialog">
-        <FolderForm {...form} onDone={() => onOpenChange(false)} />
-      </DialogContent>
-    </Dialog>
+    <>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Remove this folder?</AlertDialogTitle>
+        <code className="block rounded-md bg-muted px-2 py-1.5 text-left font-mono text-xs break-all">
+          {folder.folder}
+        </code>
+        <AlertDialogDescription>
+          {folder.losesTrust &&
+            `${name} no longer trusts it, and a turn that runs in it stops. `}
+          Its threads and its files stay.
+        </AlertDialogDescription>
+        <FormNote error={remove.error} off={off} />
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>Cancel</AlertDialogCancel>
+        <AlertDialogAction
+          variant="destructive"
+          disabled={!on || remove.isPending}
+          onClick={() => remove.mutate(folder.id, { onSuccess: onDone })}
+        >
+          {remove.isPending && <Spinner />}
+          Remove
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </>
   )
 }
 
@@ -248,21 +296,41 @@ function FolderDialog({ open, onOpenChange, ...form }: FolderDialogProps) {
 function FolderForm({
   machine,
   name,
+  on,
+  off,
+  folders,
   start,
+  onNote,
   onDone,
-}: Omit<FolderDialogProps, "open" | "onOpenChange"> & { onDone: () => void }) {
+}: FormProps & {
+  /** The list of the machine now. */
+  folders: readonly MachineFolder[]
+  /** The path in the field when the dialog opens. */
+  start: string
+  onNote: (note: string) => void
+}) {
   const trust = useTrustMachineFolder(machine, name)
   const [text, setText] = React.useState(start)
   const path = text.trim()
   // The runner takes only a full path. It does not know the shell's `~`.
   const relative = path !== "" && !path.startsWith("/")
+  const ready = on && path !== "" && !relative && !trust.isPending
   return (
     <form
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault()
-        if (path === "" || relative || trust.isPending) return
-        trust.mutate(path, { onSuccess: onDone })
+        if (!ready) return
+        trust.mutate(path, {
+          onSuccess: ({ folder }) => {
+            onDone()
+            // No new row shows the path that the owner typed: it is a link to
+            // another folder, or the list had the folder.
+            const row = folders.find((one) => one.folder === folder)
+            if (folder === path && (row === undefined || start !== "")) return
+            onNote(`${row?.covered ? "Already trusted" : "Trusted"}: ${folder}`)
+          },
+        })
       }}
     >
       <DialogHeader>
@@ -281,7 +349,7 @@ function FolderForm({
           autoCapitalize="off"
           spellCheck={false}
           placeholder="/home/user/app"
-          disabled={trust.isPending}
+          readOnly={trust.isPending}
           onChange={(event) => {
             trust.reset()
             setText(event.target.value)
@@ -292,19 +360,12 @@ function FolderForm({
           <code className="font-mono">/</code>.
         </Field.Description>
       </Field.Root>
-      {trust.isError && (
-        <p role="alert" className="text-xs wrap-anywhere text-destructive">
-          {trust.error.message}
-        </p>
-      )}
+      <FormNote error={trust.error} off={off} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
         </Button>
-        <Button
-          type="submit"
-          disabled={path === "" || relative || trust.isPending}
-        >
+        <Button type="submit" disabled={!ready}>
           {trust.isPending && <Spinner />}
           {start === "" ? "Trust and add" : "Trust"}
         </Button>

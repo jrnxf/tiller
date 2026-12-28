@@ -50,10 +50,10 @@ export function useMachineFolders(machine: string, on: boolean) {
 }
 
 /** Runs one write on the machine, then reads its list again. */
-function useMachineWrite<Input>(
+function useMachineWrite<Input, Answer>(
   machine: string,
   name: string,
-  write: (client: ProtocolClient, input: Input) => Promise<unknown>,
+  write: (client: ProtocolClient, input: Input) => Promise<Answer>,
 ) {
   const queries = useQueryClient()
   return useMutation({
@@ -62,7 +62,7 @@ function useMachineWrite<Input>(
       const client = otherClient(machine)
       if (client === null) throw new Error(noAnswer)
       try {
-        await write(client, input)
+        return await write(client, input)
       } catch (error) {
         // The runner says why it refuses. The words of the bridge for a
         // machine that is off do not name it.
