@@ -122,11 +122,12 @@ export function openAccess(options: {
   const elapsed = options.elapsed ?? (() => performance.now())
   const limiter = createRedeemLimiter()
   // Each pairing by the digest of its code, with its end on the clock of
-  // `elapsed`. The store checks the end on the wall clock too, and a code works only while
-  // both say so: a wall clock that steps back cannot give a code more time,
-  // and the time that the machine sleeps, which `elapsed` can miss, counts.
-  // A code of an earlier process is not here, so a restart ends it. A used
-  // one stays until its end, so the screen that shows the code reads who used it.
+  // `elapsed`. The store checks the end on the wall clock too, and a code works
+  // only while both say so: a wall clock that steps back cannot give a code
+  // more time, and the time that the machine sleeps, which `elapsed` can miss,
+  // counts. A code of an earlier process is not here, so a restart ends it. A
+  // used one stays until its end, so the screen that shows the code reads who
+  // used it.
   const pairings = new Map<string, Pairing>()
   const listeners = new Set<(device: NewDevice) => void>()
   const open = new Map<string, Set<() => void>>()

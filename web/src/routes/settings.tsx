@@ -1,7 +1,7 @@
 // The settings sections of the settings dialog (settings dialog spec 4):
-// General, Notifications, Approvals, Shortcut, Phone, Providers and Devices. The
-// dialog in components/settings/settings-dialog.tsx picks the pane. The
-// browser app hides Shortcut and Providers, and keeps the new thread
+// General, Notifications, Approvals, Shortcut, Phone, Providers and Devices.
+// The dialog in components/settings/settings-dialog.tsx picks the pane. The
+// browser app hides Shortcut, Phone and Providers, and keeps the new thread
 // defaults and the repository marks of the host.
 import { runsOnChoices } from "@jrnxf/tiller/chat/client"
 import { useQuery, useQueryClient } from "@tanstack/react-query"

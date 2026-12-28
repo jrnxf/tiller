@@ -499,7 +499,15 @@ function PhoneGroups({ door }: { door: Door }) {
   // The owner turned the access on, so the code shows once a phone can use it.
   const [wantsCode, setWantsCode] = React.useState(false)
 
-  if (wantsCode && check.data?.result === "ok" && phones.data !== undefined) {
+  // An answer from before the access was off can still be here, so wait for
+  // the door and for the check that runs now.
+  if (
+    wantsCode &&
+    door.state === "on" &&
+    !check.isFetching &&
+    check.data?.result === "ok" &&
+    phones.data !== undefined
+  ) {
     setWantsCode(false)
     if (phones.data.length === 0) setPairing(true)
   }
