@@ -12,6 +12,7 @@ import {
   desc,
   eq,
   gt,
+  inArray,
   isNotNull,
   isNull,
   lte,
@@ -60,8 +61,17 @@ export type AutomationRunRows = {
   allOpen(): AutomationRunRow[]
   /** The due times of `slots` that no row holds. */
   unfired(automation: string, slots: readonly DueSlot[]): DueSlot[]
-  /** The due times after `since` of the runs that count for the day. */
-  times(automation: string, since: Date): Date[]
+  /**
+   * The rows of due times that started no run and that go past `now`: a clock
+   * that was ahead wrote them.
+   */
+  passedAfter(now: Date): AutomationRunRow[]
+  remove(id: string): void
+  /**
+   * The due times of the runs that count for the day, after `since` and not
+   * after `until`.
+   */
+  times(automation: string, since: Date, until: Date): Date[]
   /**
    * Adds due times that started no run, the oldest first. They join the
    * newest row when that one says the same of them.
@@ -216,7 +226,29 @@ export function automationRunRows(
       )
     },
 
-    times: (automation, since) =>
+    passedAfter: (now) =>
+      run(() =>
+        orm
+          .select()
+          .from(automationRuns)
+          .where(
+            and(
+              eq(automationRuns.by, "trigger"),
+              isNull(automationRuns.events),
+              inArray(automationRuns.outcome, ["skipped", "missed"]),
+              sql`${lastDue} > ${now.getTime()}`,
+            ),
+          )
+          .all(),
+      ),
+
+    remove(id) {
+      run(() =>
+        orm.delete(automationRuns).where(eq(automationRuns.id, id)).run(),
+      )
+    },
+
+    times: (automation, since, until) =>
       run(() =>
         orm
           .select({ dueAt: automationRuns.dueAt })
@@ -225,6 +257,7 @@ export function automationRunRows(
             and(
               ofAutomation(automation),
               gt(automationRuns.dueAt, since),
+              lte(automationRuns.dueAt, until),
               // Only a run has a thread.
               isNotNull(automationRuns.thread),
               // A run that failed before it started used nothing.

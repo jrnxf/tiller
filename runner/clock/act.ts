@@ -1,6 +1,6 @@
 // What a due time of an automation does (automations spec 5.4). The act
 // writes nothing: a run gives the command that starts it, and the row of the
-// run keeps that command until the core took it (./send.ts).
+// run keeps that command until the core took it (./clock.ts).
 import { firstMessageOf } from "../../shared/automations/first-message"
 import { AutomationError } from "../../shared/automations/limits"
 import { checkAutomationMode } from "../../shared/automations/modes"

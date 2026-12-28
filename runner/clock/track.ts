@@ -92,8 +92,8 @@ function trackSend(
   if (receipt?.state === "refused") {
     return failRun(work, row, receipt.reason)
   }
+  if (work.isSending(id) || !isTooLate(row, now)) return "works"
   const waited = now.getTime() - row.dueAt.getTime()
-  if (work.isSending(id) || waited < CATCH_UP_MS) return "works"
 
   // A crash came between the row and the start, and the runner stayed off.
   // The run becomes a missed due time.
@@ -115,6 +115,12 @@ function trackSend(
   }
   return "ended"
 }
+
+/** Whether a run that did not start yet is too old to start (spec 5.5). */
+export const isTooLate = (
+  { dueAt }: Pick<AutomationRunRow, "dueAt">,
+  now: Date,
+): boolean => now.getTime() - dueAt.getTime() >= CATCH_UP_MS
 
 /** Why a due time of `late` ms ago started no run. */
 export const missedWords = (late: number) =>
@@ -161,17 +167,14 @@ function trackTurns(
 
   let { turn } = row
   if (turn === null) {
+    // The queue first: it is short, and the read of a long log is not. One
+    // transaction moves a message from the queue to the log.
+    const queue = store.queue(thread)?.queued ?? []
+    if (queue.some((draft) => draft.id === id)) return "works"
     const message = store.runLog.message(thread, id)
-    if (message === null) {
-      const isQueued = store
-        .queue(thread)
-        ?.queued.some((draft) => draft.id === id)
-      // Such as a message that the owner took out of the queue. It used
-      // nothing, so it has no start.
-      return isQueued === true
-        ? "works"
-        : failRun(work, row, FAILURE.neverStarted)
-    }
+    // Such as a message that the owner took out of the queue. It used
+    // nothing, so it has no start.
+    if (message === null) return failRun(work, row, FAILURE.neverStarted)
     turn = message.turn
     // The clock can have changed between the two times.
     const at = Math.min(Math.max(message.at, dueAt.getTime()), now.getTime())

@@ -79,6 +79,54 @@ function takeSlots(work: Work, automation: AutomationRecord): DueSlot[] {
 }
 
 /**
+ * The clock of the machine went back, so it was ahead before. Due times that
+ * it passed then with no run are to come again. One that started a run
+ * stays fired.
+ */
+export function stepBack(work: Work): void {
+  const { store, now, changed } = work
+  const { automations, automationRuns } = store
+  for (const row of automationRuns.passedAfter(now)) {
+    const { id, automationId, dueAt } = row
+    const automation = automations.get(automationId)
+    changed.push(automationId)
+    if (dueAt > now) {
+      automationRuns.remove(id)
+    } else {
+      // The part of the row up to now did pass.
+      const past =
+        automation === null
+          ? []
+          : dueTimesUntil(automation.trigger, dueAt, now).filter(
+              ({ at }) => at > dueAt.getTime(),
+            )
+      const last = past.at(-1)
+      automationRuns.set(id, {
+        dueTo: last === undefined ? null : new Date(last.at),
+        count: Math.min(row.count, past.length + 1),
+      })
+    }
+    // Its only due time passed then, and is to come now.
+    if (automation?.state === "ended" && automation.deletedAt === null) {
+      const [next] = nextDueTimes(automation.trigger, now, 1)
+      if (next !== undefined) {
+        const nextAt = new Date(next.at)
+        automations.set(automationId, { state: "active", nextAt })
+      }
+    }
+  }
+  // A due time can be nearer than the stored one.
+  for (const { id, nextAt, trigger } of automations.later(now)) {
+    const [first] = nextDueTimes(trigger, now, 1)
+    if (first === undefined || nextAt === null) continue
+    const at = new Date(first.at)
+    if (at >= nextAt) continue
+    automations.set(id, { nextAt: at })
+    changed.push(id)
+  }
+}
+
+/**
  * Starts a run that the owner asked for now. The schedule stays as it is, so
  * a paused or an ended automation runs too.
  */
@@ -156,11 +204,13 @@ export function openRun(work: Work, automation: string): Tracked | null {
 
 /** Whether the runs of the day reached the limit at a due time. */
 export function isCapped(
-  { store }: Work,
+  { store, now }: Work,
   automation: AutomationRecord,
   dueAt: Date,
 ): boolean {
-  const times = store.automationRuns.times(automation.id, capSince(dueAt))
+  // Up to now, not to the due time: a late one counts the runs since. A run
+  // after now is from a clock that was ahead.
+  const times = store.automationRuns.times(automation.id, capSince(dueAt), now)
   const { limits } = store.automations.settings()
   return isCapReached(automation, times, dueAt, limits)
 }
