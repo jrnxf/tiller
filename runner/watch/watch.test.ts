@@ -142,6 +142,8 @@ type CoreOptions = {
   /** Each turn stands still until its driver's `release()`. */
   hold?: boolean
   pace?: typeof PACE
+  /** The time between two sweeps of the automatic settling. */
+  settleMs?: number
 }
 
 function startCore(
@@ -170,6 +172,7 @@ function startCore(
     keepAwake: { setTurns() {}, stop() {} },
     github: makeGithubClient({ gh: gh.path, env: gh.env }),
     watchPace: options.pace ?? PACE,
+    ...(options.settleMs === undefined ? {} : { settleMs: options.settleMs }),
   })
   runners.push(runner)
   return Object.assign(runner, { drivers })
@@ -1191,4 +1194,48 @@ test("a new pull request ignores the default of Settings", async () => {
     "the thread gets its pull request",
   )
   expect(summaryOf(runner, thread)?.pullRequests?.[0]?.autoFix).toBe(true)
+})
+
+test("a thread still ran a background task when its pull request merged, and it was settled", async () => {
+  const folder = gitFolder("feat/x")
+  const key = `${REPOSITORY}#7`
+  const state = {
+    auth: "signed_in" as const,
+    heads: { [`${REPOSITORY}:feat/x`]: [headOf(7)] },
+  }
+  const gh = makeFakeGh(tempFolder(), {
+    ...state,
+    pulls: { [key]: openPull(7, "a1b2c3") },
+  })
+  const runner = startCore(gh, { settleMs: 10 })
+  const thread = crypto.randomUUID()
+  await runner.repositories.add(folder, true)
+  await runner.command(create(thread, { folder, repository: REPOSITORY }))
+  await waitFor(
+    () => summaryOf(runner, thread)?.pullRequests?.[0]?.head === "a1b2c3",
+    "the first read",
+  )
+  const shell = { id: "t1", kind: "shell", description: "dev", startedAt: 5 }
+  runner.drivers[0]?.reportTasks([shell])
+
+  const mergedAt = new Date(Date.now() + 1_000).toISOString()
+  gh.set({
+    ...state,
+    pulls: { [key]: { ...openPull(7, "a1b2c3"), state: "MERGED", mergedAt } },
+  })
+  await waitFor(
+    () => summaryOf(runner, thread)?.pullRequests?.[0]?.state === "merged",
+    "the merge",
+  )
+  // Many sweeps, with the same facts but the task.
+  await Bun.sleep(100)
+  expect(summaryOf(runner, thread)?.settled).toBeUndefined()
+
+  runner.drivers[0]?.reportTasks([])
+  await waitFor(
+    () => summaryOf(runner, thread)?.settled !== undefined,
+    "the settle after the task",
+  )
+  const after = summaryOf(runner, thread)
+  expect(after?.lastAt).toBe(after?.settled?.at ?? null)
 })

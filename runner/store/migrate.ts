@@ -759,6 +759,16 @@ ALTER TABLE threads ADD COLUMN snoozed_until INTEGER;
 ALTER TABLE threads ADD COLUMN snoozed_at INTEGER;
 `
 
+// Version 28: the settings of the automatic settling (thread sections spec
+// 4.6). To go back to version 27: `ALTER TABLE settings DROP COLUMN
+// settle_after_days;`, the same for `settle_on_pull_request_end` and
+// `keep_open_pull_requests`, and `PRAGMA user_version = 27;`.
+const VERSION_28 = `
+ALTER TABLE settings ADD COLUMN settle_after_days INTEGER DEFAULT 7;
+ALTER TABLE settings ADD COLUMN settle_on_pull_request_end INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE settings ADD COLUMN keep_open_pull_requests INTEGER NOT NULL DEFAULT 0;
+`
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -791,6 +801,7 @@ export const STEPS: readonly Step[][] = [
   [dropHubHolds],
   [VERSION_26, settleOldThreads],
   [VERSION_27],
+  [VERSION_28],
 ]
 
 /** The schema version that this code reads and writes: the last step. */
