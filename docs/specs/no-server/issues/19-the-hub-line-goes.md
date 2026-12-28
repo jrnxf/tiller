@@ -25,7 +25,7 @@ Wave 5. Spec: [tiller with no server](../spec.md), section 7.
 - `404` with `icon_missing`: the runner does not know the repository, or the repository has no icon. Show the two letters.
 - `400` with `query_invalid`: no `repository`, or an empty one.
 - The case of the name does not matter. The runner knows the repositories of its threads and of its repository list. It takes no folder from the caller.
-- An icon serves for one hour in the runner, and for one hour in the browser (`Cache-Control: private, max-age=3600`). A new icon can take two hours to show.
+- An icon serves for one hour in the runner, and for one hour in the browser (`Cache-Control: private, max-age=3600`). A new icon can take two hours to show. A folder that the runner cannot read gives the icon from before, or none, and the runner reads it again after a minute.
 - The headers make the bytes a download and never a page: `Content-Disposition: attachment`, `nosniff`, and a `sandbox` policy with no script.
 
 ## Why
@@ -41,6 +41,9 @@ One route.
 - A test of a removed part goes with it.
 - The store step keeps each row of a thread, an automation and a device (`runner/store/store.test.ts`).
 - A phone gets the icon of a known repository as a download, and no icon of another one (`runner/server/door.test.ts`).
+- A phone gets no argument of an agent and no setup step with the facts of a new thread (`runner/server/door.test.ts`).
+- A thread takes the repository of its folder at its start, or at the next start of the runner (`runner/core/core.test.ts`).
+- The icon of a worktree comes from its main checkout, a read serves for an hour, and a failed read for a minute (`runner/repositories/icons.test.ts`).
 
 ## Dependencies
 
