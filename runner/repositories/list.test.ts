@@ -3811,6 +3811,7 @@ describe("the marks of the first start", () => {
         JSON.stringify({ folder: place }),
       )
     }
+    db.exec("DROP TABLE automation_runs")
     db.exec("PRAGMA user_version = 13")
     db.close()
     return folder

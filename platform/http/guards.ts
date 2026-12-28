@@ -1,9 +1,17 @@
 import { ACCESS_REFUSAL } from "@jrnxf/tiller/chat/protocol"
 
+import {
+  bearerOf,
+  isJson,
+  SESSION_COOKIE,
+  sessionOf,
+} from "../../shared/access/session"
 import { changesState, HttpError, type Route } from "./router"
 
 import type { CheckedCredential } from "../access/credential"
 import type { Config } from "../config"
+
+export { SESSION_COOKIE, sessionOf }
 
 export type GuardPolicy = {
   // Lowercase `host[:port]` values that a Host header may carry.
@@ -85,30 +93,6 @@ export function isTrustedPeer(
   if (peer === null) return false
   const address = plainAddress(peer)
   return isLoopback(address) || policy.trustedPeers.has(address)
-}
-
-// The token of an `Authorization: Bearer` header, or null for no header and
-// for another scheme.
-function bearerOf(header: string | null): string | null {
-  const match = header === null ? null : /^bearer(?: +(.*))?$/i.exec(header)
-  return match ? (match[1] ?? "") : null
-}
-
-function isJson(contentType: string | null): boolean {
-  if (contentType === null) return false
-  const type = contentType.split(";")[0]?.trim().toLowerCase()
-  return type === "application/json"
-}
-
-/** The cookie of a browser that holds its device credential (sign-in spec 5.5). */
-export const SESSION_COOKIE = "__Host-tiller_session"
-
-/** The credential in the session cookie of a request, or null for none. */
-export function sessionOf(request: Request): string | null {
-  const header = request.headers.get("cookie")
-  if (header === null) return null
-  const value = new Bun.CookieMap(header).get(SESSION_COOKIE)
-  return value === null || value === "" ? null : value
 }
 
 /**

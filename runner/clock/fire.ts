@@ -5,7 +5,7 @@
 //
 // Due times that pass while the machine sleeps or the runner is off fold: the
 // newest one can start a run, and the others are one missed row.
-import { CATCH_UP_MS } from "../../shared/automations/late"
+import { CATCH_UP_MS, LATE_AFTER_MS } from "../../shared/automations/late"
 import { capSince, isCapReached } from "../../shared/automations/limits"
 import { missedPush } from "../../shared/automations/push"
 import { detailOf } from "../../shared/automations/text"
@@ -252,6 +252,22 @@ export function startRun(
   if (acted.kind === "sends") {
     const { command } = acted
     store.automationRuns.add({ ...row, thread: command.thread, sends: command })
+    return run
+  }
+  if (acted.kind === "reminds") {
+    const { line, tells } = acted
+    const late = now.getTime() - due.dueAt.getTime()
+    store.automationRuns.add({
+      ...row,
+      outcome: "ran",
+      startedAt: now,
+      endedAt: now,
+      lateMs: late > LATE_AFTER_MS ? late : null,
+      thread: line?.thread ?? null,
+      sends: line,
+      tells,
+    })
+    work.reminders.push(run)
     return run
   }
   store.automationRuns.add({
