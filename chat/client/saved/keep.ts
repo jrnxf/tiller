@@ -27,12 +27,13 @@ export type KeepOptions = {
   stream: (thread: string) => SessionSource
 }
 
-/** Starts the writes. They go on for the life of the page. */
-export function keepSavedThreads(options: KeepOptions): void {
+/** Starts the writes. They go on until the stop that it returns runs. */
+export function keepSavedThreads(options: KeepOptions): () => void {
   const { saved, threads, source, stream } = options
   let timer: ReturnType<typeof setTimeout> | null = null
   let wait = 0
   let filling = false
+  let stopped = false
   /** The `seq` and the time of the last read of each thread. */
   const tried = new Map<string, { seq: number; at: number }>()
 
@@ -42,6 +43,7 @@ export function keepSavedThreads(options: KeepOptions): void {
    * in step for a while, and the time of now would then be wrong.
    */
   const inStep = () => {
+    if (stopped) return null
     const state = threads
       .snapshot()
       .sources.find((one) => one.config.key === source)
@@ -97,7 +99,8 @@ export function keepSavedThreads(options: KeepOptions): void {
       await (navigator.locks === undefined
         ? fill()
         : navigator.locks.request(
-            "tiller-saved-fill",
+            // Each machine has its own, so a slow one holds back no other.
+            `tiller-saved-fill ${source}`,
             { ifAvailable: true },
             async (lock) => {
               if (lock !== null) await fill()
@@ -116,7 +119,7 @@ export function keepSavedThreads(options: KeepOptions): void {
     if (now !== null) void saved.touchList(now.at)
   }
   let wasOpen = false
-  threads.subscribe(() => {
+  const unsubscribe = threads.subscribe(() => {
     const open = inStep() !== null
     // The list fell out of step: its last byte is the time to keep.
     const at = threads.heardAt(source)
@@ -125,8 +128,16 @@ export function keepSavedThreads(options: KeepOptions): void {
     soon()
   })
   soon()
-  setInterval(touch, TOUCH_MS)
-  document.addEventListener("visibilitychange", () => {
+  const touching = setInterval(touch, TOUCH_MS)
+  const hide = () => {
     if (document.visibilityState === "hidden") touch()
-  })
+  }
+  document.addEventListener("visibilitychange", hide)
+  return () => {
+    stopped = true
+    unsubscribe()
+    if (timer !== null) clearTimeout(timer)
+    clearInterval(touching)
+    document.removeEventListener("visibilitychange", hide)
+  }
 }
