@@ -65,6 +65,14 @@ export const threads = sqliteTable("threads", {
   stateName: text("state_name"),
   /** The time in ms that the state got `state_name`, by the runner clock. */
   stateSince: integer("state_since"),
+  /** When the owner or the runner settled the thread, in ms, or null. */
+  settledAt: integer("settled_at"),
+  /** The `newsSeq` of the thread when it was settled. */
+  settledSeq: integer("settled_seq"),
+  /** When the owner took the thread back into the active list, or null. */
+  returnedAt: integer("returned_at"),
+  /** The `newsSeq` of the thread at that return. */
+  keptSeq: integer("kept_seq"),
 })
 
 /** Each entry of each log. */

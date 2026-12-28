@@ -187,6 +187,20 @@ export const taskStopSchema = z.looseObject({
   task: z.string(),
 })
 
+/**
+ * Puts a thread out of the active list as done, or takes it back (thread
+ * sections spec 4.2). State of the reader: it writes no entry, so `seq`,
+ * `lastAt` and the seen mark stay. A command to a parent does the same to
+ * each child that is not archived.
+ */
+export const threadSettleSchema = z.looseObject({
+  ...base,
+  type: z.literal("thread.settle"),
+  settled: z.boolean(),
+  /** The time of the settle, in ms. With none, now. */
+  at: z.number().int().nonnegative().optional(),
+})
+
 export const threadDeleteSchema = z.looseObject({
   ...base,
   type: z.literal("thread.delete"),
@@ -324,6 +338,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   questionAnswerSchema,
   optionSetSchema,
   threadUpdateSchema,
+  threadSettleSchema,
   threadDeleteSchema,
   prMergeSchema,
   prReadySchema,

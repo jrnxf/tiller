@@ -51,6 +51,7 @@ import {
   versionUpdate,
   writeSeen,
   type Fetch,
+  type RowCommand,
 } from "./wire"
 
 import type { SearchHit, SourceInfo } from "../../protocol"
@@ -192,10 +193,12 @@ export type ThreadList = {
    */
   searchLog(q: string, signal: AbortSignal): Promise<LogSearch | null>
   /**
-   * Dismisses a thread (spec 5.17): `thread.update` with `archived`, as
-   * Archive does.
+   * Settles a thread with its children (thread sections spec 4.2):
+   * `thread.settle`. The row moves at once, and goes back on a refusal.
    */
-  dismiss(thread: string): Promise<void>
+  settle(thread: string): Promise<void>
+  /** Takes a settled thread back to the top of the active list. */
+  unsettle(thread: string): Promise<void>
 }
 
 /** A hit of the log search, with the key of the source that gave it. */
@@ -718,6 +721,42 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     for (const list of [listOf(key), archivedLists.get(key)]) {
       const row = list?.get(thread)
       if (row !== undefined) list?.set(thread, { ...row, ...patch })
+    }
+  }
+
+  /**
+   * Sends a command that moves a thread and its children to another section
+   * (thread sections spec 4.9). The rows change before the receipt, and a
+   * refusal puts back each row that no frame changed since.
+   */
+  async function sendPlace(
+    thread: string,
+    command: RowCommand,
+    change: (row: ThreadRow) => ThreadRow,
+  ) {
+    const found = find(thread)
+    if (found === null) return
+    const undo: (() => void)[] = []
+    for (const rows of [
+      listOf(found.config.key),
+      archivedLists.get(found.config.key),
+    ]) {
+      for (const [id, row] of rows ?? []) {
+        if (id !== thread && (row.parent !== thread || row.archived)) continue
+        const moved = change(row)
+        rows?.set(id, moved)
+        undo.push(() => {
+          if (rows?.get(id) === moved) rows.set(id, row)
+        })
+      }
+    }
+    changed()
+    try {
+      await sendRowCommand(fetch, found.config.baseUrl, thread, command)
+    } catch (error) {
+      for (const back of undo) back()
+      changed()
+      throw error
     }
   }
 
@@ -1311,16 +1350,22 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       changed()
     },
 
-    async dismiss(thread) {
-      const found = find(thread)
-      if (found === null) return
-      await sendRowCommand(fetch, found.config.baseUrl, thread, {
-        type: "thread.update",
-        archived: true,
-      })
-      patchRow(found.config.key, thread, { archived: true })
-      changed()
-    },
+    settle: (thread) =>
+      sendPlace(
+        thread,
+        { type: "thread.settle", settled: true },
+        ({ settled: _was, returnedAt: _back, ...row }) => ({
+          ...row,
+          settled: { at: now(), seq: row.newsSeq ?? row.seq },
+        }),
+      ),
+
+    unsettle: (thread) =>
+      sendPlace(
+        thread,
+        { type: "thread.settle", settled: false },
+        ({ settled: _was, ...row }) => ({ ...row, returnedAt: now() }),
+      ),
   }
 }
 

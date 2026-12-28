@@ -6,7 +6,7 @@ const thread = (
   summary: Partial<SectionInput["summary"]> = {},
   more: Partial<SectionInput> = {},
 ): SectionInput => ({
-  summary: { state: "idle", lastAt: 100, ...summary },
+  summary: { state: "idle", seq: 9, lastAt: 100, ...summary },
   needs: false,
   snoozed: false,
   ...more,
@@ -44,6 +44,16 @@ test.each<[string, string, [SectionInput, ...SectionInput[]]]>([
     "A snoozed thread comes back because its child runs.",
     "snoozed",
     [thread({}, { snoozed: true }), thread({ state: "running" })],
+  ],
+  [
+    "I settled a thread, the agent answered my next message, and the thread stayed under Settled.",
+    "active",
+    [thread({ settled: { at: 100, seq: 9 }, seq: 14, newsSeq: 12 })],
+  ],
+  [
+    "A quiet automation run pulled a settled thread back into my active list.",
+    "settled",
+    [thread({ settled: { at: 100, seq: 9 }, seq: 14, newsSeq: 9 })],
   ],
 ])("%s", (_bug, section, tree) => {
   expect(sectionOf(tree)).toBe(section as ReturnType<typeof sectionOf>)

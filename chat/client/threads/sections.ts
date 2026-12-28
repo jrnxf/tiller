@@ -17,7 +17,8 @@ export function threadsOfTree(node: TreeNode): [ListThread, ...ListThread[]] {
 
 /**
  * The trees of the threads by section. "Active" and "working" go newest
- * first, and "snoozed" goes by the next one to wake.
+ * first, "snoozed" goes by the next one to wake, and "settled" goes by the
+ * last one settled.
  */
 export function sectionsOf(
   threads: readonly ListThread[],
@@ -33,20 +34,24 @@ export function sectionsOf(
     active: [],
     working: [],
     snoozed: [],
+    settled: [],
   }
   for (const node of threadTree(threads)) {
     const [first, ...rest] = threadsOfTree(node)
     const parent = inputOf(first)
     const children = rest.map(inputOf)
     const section = sectionOf([parent, ...children])
-    const at =
-      section === "snoozed"
-        ? -(marks.snoozes[first.summary.id]?.until ?? 0)
-        : Math.max(
-            sectionTimeOf(parent),
-            ...children.filter((child) => child.needs).map(sectionTimeOf),
-          )
-    sections[section].push({ node, at })
+    const timeOf = () => {
+      if (section === "snoozed") {
+        return -(marks.snoozes[first.summary.id]?.until ?? 0)
+      }
+      if (section === "settled") return first.summary.settled?.at ?? 0
+      return Math.max(
+        sectionTimeOf(parent),
+        ...children.filter((child) => child.needs).map(sectionTimeOf),
+      )
+    }
+    sections[section].push({ node, at: timeOf() })
   }
   const placed = (section: ThreadSection) =>
     sections[section].toSorted((a, b) => b.at - a.at).map(({ node }) => node)
@@ -54,5 +59,6 @@ export function sectionsOf(
     active: placed("active"),
     working: placed("working"),
     snoozed: placed("snoozed"),
+    settled: placed("settled"),
   }
 }

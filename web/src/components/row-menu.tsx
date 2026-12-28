@@ -1,10 +1,20 @@
 // The row menu (desktop shell spec 5.17, issue 11): on ⋯ and on a right-click
 // of a thin row or a band. Open, Rename, Copy link, Show folder (a thread with
-// no folder), Snooze, Dismiss, Archive and Delete. The menu is the same on both kinds of thread: what the host
-// API cannot do shows, off. The Archived view gives Unarchive in place of
-// Archive. The thin sidebar shows it in its `rowActions` slot.
-import { isSnoozed, titleOf, type ListThread } from "@jrnxf/tiller/chat/client"
-import { RENAME_MAX } from "@jrnxf/tiller/chat/protocol"
+// no folder), Settle, Snooze, Archive and Delete. The menu is the same on both
+// kinds of thread: what the host API cannot do shows, off. The Archived view
+// gives Unarchive in place of Archive. The thin sidebar shows it in its
+// `rowActions` slot.
+import {
+  isSnoozed,
+  SourceError,
+  titleOf,
+  type ListThread,
+} from "@jrnxf/tiller/chat/client"
+import {
+  isSettled,
+  RENAME_MAX,
+  type ThreadSummary,
+} from "@jrnxf/tiller/chat/protocol"
 import { useNavigate } from "@tanstack/react-router"
 import {
   AlarmClockIcon,
@@ -18,6 +28,7 @@ import {
   PencilIcon,
   SquareArrowOutUpRightIcon,
   Trash2Icon,
+  Undo2Icon,
 } from "lucide-react"
 import * as React from "react"
 import { flushSync } from "react-dom"
@@ -80,6 +91,15 @@ export function threadLink(thread: string): string {
 }
 
 function failed(what: string, error: unknown) {
+  // A runner of an older version does not know the command.
+  if (error instanceof SourceError && error.code === "command_unknown") {
+    toast.add({
+      title: "Update tiller on this machine",
+      description: `It runs an older version that cannot ${what}.`,
+      timeout: 8_000,
+    })
+    return
+  }
   const message = error instanceof Error ? error.message : String(error)
   toast.add({
     title: `Could not ${what}`,
@@ -88,18 +108,43 @@ function failed(what: string, error: unknown) {
   })
 }
 
-/** The actions of a row, each with its toast. The S key uses `snooze`. */
+/** A toast of 5 seconds with Undo, for an act that takes the row away. */
+function undoToast(title: string, thread: ListThread, undo: () => void) {
+  const id = toast.add({
+    title,
+    description: titleOf(thread.summary),
+    timeout: 5_000,
+    actionProps: {
+      children: "Undo",
+      onClick: () => {
+        toast.close(id)
+        undo()
+      },
+    },
+  })
+}
+
+/**
+ * Whether a turn runs or waits for the owner. A settle would not hold: the
+ * next entry of the turn would bring the thread back.
+ */
+function inTurn({ state }: ThreadSummary): boolean {
+  return state === "running" || state === "waiting"
+}
+
+/**
+ * The actions of a row, each with its toast. The S key uses `snooze`, and
+ * the E key uses `toggleSettled`.
+ */
 export function useRowActions() {
   const list = useThreadList()
-  return React.useMemo(
-    () => ({
+  return React.useMemo(() => {
+    const actions = {
       async snooze(thread: ListThread) {
         try {
           await list.snooze(thread.summary.id, tomorrowAt9(Date.now()))
-          toast.add({
-            title: "Snoozed until tomorrow",
-            description: titleOf(thread.summary),
-            timeout: 4_000,
+          undoToast("Snoozed until tomorrow", thread, () => {
+            void actions.wake(thread)
           })
         } catch (error) {
           failed("snooze the thread", error)
@@ -112,16 +157,40 @@ export function useRowActions() {
           failed("wake the thread", error)
         }
       },
-      async dismiss(thread: ListThread) {
+      async settle(thread: ListThread) {
         try {
-          await list.dismiss(thread.summary.id)
+          await list.settle(thread.summary.id)
+          undoToast("Settled", thread, () => void actions.unsettle(thread))
         } catch (error) {
-          failed("dismiss the thread", error)
+          failed("settle the thread", error)
         }
+      },
+      async unsettle(thread: ListThread) {
+        try {
+          await list.unsettle(thread.summary.id)
+        } catch (error) {
+          failed("un-settle the thread", error)
+        }
+      },
+      async toggleSettled(thread: ListThread) {
+        const { summary } = thread
+        if (isSettled(summary)) return actions.unsettle(thread)
+        if (summary.archived) return
+        if (!inTurn(summary)) return actions.settle(thread)
+        toast.add({
+          title: "The thread cannot settle yet",
+          description: "Its turn did not end.",
+          timeout: 4_000,
+        })
       },
       async archive(thread: ListThread, archived: boolean) {
         try {
           await list.archive(thread.summary.id, archived)
+          if (archived) {
+            undoToast("Archived", thread, () => {
+              void actions.archive(thread, false)
+            })
+          }
         } catch (error) {
           failed(
             archived ? "archive the thread" : "unarchive the thread",
@@ -143,9 +212,9 @@ export function useRowActions() {
           failed("rename the thread", error)
         }
       },
-    }),
-    [list],
-  )
+    }
+    return actions
+  }, [list])
 }
 
 /**
@@ -307,6 +376,7 @@ function ArmedRowMenu({
     return () => clearTimeout(timer)
   }, [open, settled])
 
+  const settleKey = keyLabel(keyRow("settle").chord)
   const snoozeKey = keyLabel(keyRow("snooze").chord)
   return (
     <>
@@ -376,6 +446,22 @@ function ArmedRowMenu({
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
+          {isSettled(summary) ? (
+            <DropdownMenuItem onClick={() => void actions.unsettle(thread)}>
+              <Undo2Icon aria-hidden />
+              Un-settle
+              <DropdownMenuShortcut>{settleKey}</DropdownMenuShortcut>
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem
+              disabled={archived || inTurn(summary)}
+              onClick={() => void actions.settle(thread)}
+            >
+              <CheckCheckIcon aria-hidden />
+              Settle
+              <DropdownMenuShortcut>{settleKey}</DropdownMenuShortcut>
+            </DropdownMenuItem>
+          )}
           {snoozed ? (
             <DropdownMenuItem onClick={() => void actions.wake(thread)}>
               <AlarmClockOffIcon aria-hidden />
@@ -388,13 +474,6 @@ function ArmedRowMenu({
               <DropdownMenuShortcut>{snoozeKey}</DropdownMenuShortcut>
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem
-            disabled={archived}
-            onClick={() => void actions.dismiss(thread)}
-          >
-            <CheckCheckIcon aria-hidden />
-            Dismiss
-          </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => void actions.archive(thread, !archived)}
           >

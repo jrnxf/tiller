@@ -482,6 +482,12 @@ function ShellBody() {
         void rowActions.snooze(openThread)
         return
       }
+      // E settles the open thread, and takes a settled one back.
+      if (isKey(key, "settle") && openThread !== undefined) {
+        event.preventDefault()
+        void rowActions.toggleSettled(openThread)
+        return
+      }
       // The one-key N is for the browser, where ⌘N opens a window. The
       // shell has ⌘N (the key table).
       if (!shell && isKey(key, "new-thread-key")) {

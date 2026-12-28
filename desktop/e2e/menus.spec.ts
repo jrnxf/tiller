@@ -173,14 +173,15 @@ test("Archive, then Unarchive in the Archived view, sends two thread.update", as
   ).toBeVisible()
 })
 
-test("Dismiss sends one thread.update with archived", async () => {
+test("Settle sends one thread.settle, and the row leaves the active list", async () => {
   const before = commands().length
-  // The snooze of the test before put the thread in a folded section.
-  await page.getByRole("button", { name: /^Snoozed/ }).click()
-  await pick("Thread waits", "Dismiss")
+  await pick("Thread idle", "Settle")
   await expect
     .poll(async () => commands().slice(before))
-    .toEqual(["thread.update true"])
+    .toEqual(["thread.settle"])
+  await expect(
+    page.locator('[data-slot="thin-row"]', { hasText: "Thread idle" }),
+  ).toHaveCount(0)
 })
 
 test("Delete asks first, then sends one thread.delete", async () => {

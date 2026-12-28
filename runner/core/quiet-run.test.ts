@@ -114,6 +114,13 @@ function setUp() {
         type: "thread.update",
         archived,
       }),
+    settle: () =>
+      runner.command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "thread.settle",
+        settled: true,
+      }),
     /** The URL of the server of the automation tools, when the turn has it. */
     tools: () => access?.urls.run,
     /** The agent says that it has nothing to report. */
@@ -239,4 +246,23 @@ test("a thread of an automation looks like a thread of the owner", async () => {
   await own.finish()
   await own.start(automation)
   expect((await own.finish()).startedBy).toBeUndefined()
+})
+
+// Bugs: a settle made the thread unread, a quiet run of an automation pulled
+// a settled thread back, and the answer to my next message left it there.
+test("a settle holds until the thread has news", async () => {
+  const s = setUp()
+  await s.start(null)
+  const before = await s.finish()
+  await s.settle()
+  const settled = s.summary()
+  expect(settled?.settled).toMatchObject({ seq: before.newsSeq })
+  expect(settled).toMatchObject({ seq: before.seq, lastAt: before.lastAt })
+
+  await s.start(automation)
+  await s.quiet("Nothing new.")
+  expect((await s.finish()).settled).toEqual(settled?.settled)
+
+  await s.start(null)
+  expect((await s.finish()).settled).toBeUndefined()
 })

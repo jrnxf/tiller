@@ -542,10 +542,10 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
 
 /**
  * The "needs you" rule of spec 5.8: `ownerOf` gives `you`, and the thread is
- * not snoozed. The shared core holds the snooze; `ownerOf` does not read it.
+ * neither snoozed nor settled. `ownerOf` reads none of the two.
  */
-export function countsAsNeedsYou(owner: OwnerLabel, snoozed: boolean): boolean {
-  return owner.who === "you" && !snoozed
+export function countsAsNeedsYou(owner: OwnerLabel, held: boolean): boolean {
+  return owner.who === "you" && !held
 }
 
 // --- The input from the stream ----------------------------------------------

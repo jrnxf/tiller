@@ -1,7 +1,9 @@
 // The set of threads that need you (desktop shell spec 5.10): each thread
-// for which `ownerOf` gives `you`, less a snoozed one. The rule lives in the
+// for which `ownerOf` gives `you`, less a snoozed or a
+// settled one. The rule lives in the
 // owner label (thread screens spec 5.8, `countsAsNeedsYou`); this file only
 // gathers its input from the summary, the open card and the local marks.
+import { isSettled } from "../../protocol"
 import { countsAsNeedsYou, ownerOf, type OwnerInput } from "../owner-label"
 import { snoozeHolds, type LocalMarks } from "./marks"
 
@@ -77,8 +79,9 @@ export function needsYouSet(
         now: context.now,
       }),
     )
-    const snoozed = isSnoozed(thread, context.marks, context.now)
-    if (countsAsNeedsYou(owner, snoozed)) ids.add(summary.id)
+    const held =
+      isSnoozed(thread, context.marks, context.now) || isSettled(summary)
+    if (countsAsNeedsYou(owner, held)) ids.add(summary.id)
   }
   return ids
 }
