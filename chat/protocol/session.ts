@@ -691,7 +691,7 @@ export type SessionInfo = {
   /**
    * Why the session failed or ended, or why a control is off now. A thread
    * with a queued message, no turn and "Pause new runs" on gets
-   * `PAUSED_REASON` of the runner ("New runs are paused on this Mac.").
+   * `PAUSED_REASON` of the runner ("New runs are paused on the machine that runs the agents.").
    */
   reason?: string
   can: Capabilities

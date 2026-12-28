@@ -20,6 +20,10 @@ import { readsMacRunner } from "@/api/runner-settings"
 import { DevicesGroup } from "@/components/access/devices-group"
 import { AcpAgentsSetting } from "@/components/acp-agents-setting"
 import { AppIconSetting } from "@/components/app-icon-setting"
+import {
+  DevicePushSetting,
+  PhonePushSetting,
+} from "@/components/device-push-setting"
 import { NotificationsSetting } from "@/components/notifications-setting"
 import { PhoneSettings } from "@/components/phone-settings"
 import {
@@ -36,7 +40,6 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
-import { PairHubLine } from "@/components/workspace/parts"
 import { setChatWidth, useChatWidth, type ChatWidth } from "@/lib/chat-width"
 import { atDoor, readsHost, shell } from "@/lib/shell"
 import {
@@ -387,10 +390,12 @@ export function NotificationsSection() {
         </SettingsGroup>
       )}
       <SettingsGroup label="Push" data-slot="notifications">
-        {readsHost ? (
+        {atDoor ? (
+          <DevicePushSetting />
+        ) : readsHost ? (
           <NotificationsSetting />
         ) : (
-          <PairHubLine className="py-3 not-first:border-t" />
+          <PhonePushSetting />
         )}
       </SettingsGroup>
     </>
@@ -446,8 +451,8 @@ export function PhoneSection() {
 
 /** Which sections have content in this build (spec, section 4). */
 export const sectionShows = {
+  notifications: () => true,
   // A page from a runner has none of these yet.
-  notifications: () => !atDoor,
   approvals: () => !atDoor,
   machines: () => !atDoor,
   automations: () => true,

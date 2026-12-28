@@ -66,6 +66,7 @@ import { boundStream, DOOR_STREAM, type DoorStreamBounds } from "./door-stream"
 import { readTailscale } from "./tailscale"
 
 import type { Access } from "../access/access"
+import type { PushRequest } from "../push/paths"
 
 /** The settings of the door, in the data folder of the runner. */
 export const DOOR_FILE = "door.json"
@@ -89,8 +90,9 @@ const BODY_MS = 10_000
 /**
  * The redeem bodies that the door reads at one time. A redeem needs no
  * credential, so without a cap a stranger could hold any number of them open.
+ * The bodies hold at most 1 MiB together.
  */
-export const DOOR_REDEEMS = 8
+export const DOOR_REDEEMS = 256
 
 /** The free disk that an upload keeps, as the hub does. */
 const MIN_FREE_BYTES = 4 * 1024 ** 3
@@ -168,6 +170,8 @@ export type DoorOptions = {
   access: Access
   /** The handler of the socket. */
   handle: (request: Request) => Promise<Response>
+  /** The answer of a push path, for the device that asks (runner/push). */
+  push: (request: PushRequest) => Response
   /** The folder of the web build, for a test. */
   web?: string
   /** Shorter bounds, for a test. */
@@ -351,11 +355,11 @@ function endableBody(body: ReadableStream<Uint8Array>): {
 }
 
 export function openDoor(options: DoorOptions): RunnerDoor {
-  const { folder, access, handle } = options
+  const { folder, access, handle, push } = options
   const file = join(folder, DOOR_FILE)
   const bounds = { ...DOOR_STREAM, retryMs: RETRY_MS, ...options.bounds }
-  const page = openDoorPage(options.web)
   const checks = doorChecks({ ca: options.ca })
+  const page = openDoorPage(options.web)
   let settings = readSettings(file)
   let state: DoorState = "off"
   let server: Bun.Server<undefined> | null = null
@@ -583,7 +587,11 @@ export function openDoor(options: DoorOptions): RunnerDoor {
         "A browser redeems a code with the client browser.",
       )
     }
-    const made = access.redeem({ code, client, name })
+    // A browser that pairs again gets a new cookie. No device can use the
+    // credential of its old one, so it goes from the list.
+    const session = browser ? sessionOf(request) : null
+    const replaces = session === null ? null : access.check(session)
+    const made = access.redeem({ code, client, name, replaces })
     if (!made.ok) {
       return made.error === "pairing_limit"
         ? problem(
@@ -603,11 +611,6 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     if (!browser) {
       return Response.json({ ...answer, credential: made.credential })
     }
-    // A browser that pairs again gets a new cookie. No device can use the
-    // credential of its old one, so it goes from the list.
-    const session = sessionOf(request)
-    const old = session === null ? null : access.check(session)
-    if (old !== null) access.remove(old)
     return Response.json(answer, {
       headers: { "set-cookie": sessionCookie(made.credential) },
     })
@@ -675,6 +678,23 @@ export function openDoor(options: DoorOptions): RunnerDoor {
         }
         return Response.json(list)
       }
+      case "push": {
+        let body: unknown = null
+        if (line.maxBody !== undefined) {
+          const json = await readJson(request, line)
+          if (json instanceof Response) return json
+          body = json.value
+        }
+        const refusal = standing(from, device, credential)
+        if (refusal !== null) return refusal
+        return push({
+          method: request.method,
+          pathname: url.pathname,
+          device,
+          origin,
+          body,
+        })
+      }
       default: {
         if (request.method === "GET") return forward(request, url)
         const json = await readJson(request, line)
@@ -690,7 +710,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
           }
         }
         // The default mode is the widest one of a run with nobody present, and
-        // it stays after the device is removed. So only the Mac widens it.
+        // it stays after the device is removed. So only the socket widens it.
         if (
           line.serve === "automation-settings" &&
           typeof json.value === "object" &&
@@ -699,7 +719,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
         ) {
           const code = "modes_refused"
           const message =
-            "A paired device cannot change the default mode of automations. Change it on the Mac."
+            "A paired device cannot change the default mode of automations. Change it on the machine that runs the agents."
           // The shape that the Automations page reads (./automation-paths.ts).
           return Response.json({ error: { code, message } }, { status: 403 })
         }

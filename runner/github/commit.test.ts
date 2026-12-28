@@ -285,6 +285,28 @@ describe("the owner commit", () => {
     expect(git(folder, "status", "--porcelain")).toBe("M c.txt")
   })
 
+  test("an owner commit takes an untracked file that git ignores, such as .env", async () => {
+    const folder = repository()
+    writeFileSync(join(folder, ".gitignore"), ".env\nb.txt\n")
+    writeFileSync(join(folder, ".env"), "KEY=value\n")
+    const before = head(folder)
+
+    expect(await commit(folder, [".gitignore", ".env"])).toEqual({
+      code: "git_failed",
+      message:
+        "Git ignores .env, so the runner does not commit it. To commit it, run git add -f on it in a terminal first.",
+    })
+    expect(head(folder)).toBe(before)
+
+    // A tracked file that matches commits, and so does its removal.
+    writeFileSync(join(folder, "b.txt"), "changed\n")
+    expect(await commit(folder, ["b.txt"])).toBeNull()
+    expect(committed(folder)).toEqual(["b.txt"])
+    git(folder, "rm", "-q", "b.txt")
+    expect(await commit(folder, ["b.txt"])).toBeNull()
+    expect(committed(folder)).toEqual(["b.txt"])
+  })
+
   test("an owner commit with a stale head moves the branch", async () => {
     const folder = repository()
     const seen = git(folder, "rev-parse", "HEAD~1")

@@ -77,7 +77,8 @@ export function untrustedCreate(
     state: "refused",
     reason: {
       code: REFUSAL.folderUntrusted,
-      message: "This folder is not trusted. Trust it on the Mac.",
+      message:
+        "This folder is not trusted. Trust it on the machine that runs the agents.",
     },
   }
 }
@@ -169,7 +170,7 @@ async function add(request: Request, store: FakeStore): Promise<Response> {
     return problem(
       400,
       "folder_missing",
-      `${folder} is not a folder on this Mac.`,
+      `${folder} is not a folder on the machine that runs the agents.`,
     )
   }
   const at = list.findIndex((one) => one.folder === folder)

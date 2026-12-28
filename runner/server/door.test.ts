@@ -10,6 +10,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { connect } from "node:net"
 import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -458,24 +459,35 @@ test("a phone that I removed starts an agent with a command that it half sent", 
 test("a stranger who holds redeems open keeps my phone from pairing", async () => {
   const h = setup()
   await h.on()
-  const statuses: (number | string)[] = []
+  const statuses: string[] = []
+  // Plain sockets, because `fetch` of Bun has at most 256 requests open.
   const halves = Array.from({ length: DOOR_REDEEMS + 2 }, () => {
-    const half = halfBody({ code: "ZZZZ-ZZZZ-ZZZZ", kind: "device" })
-    const answer = h
-      .call("/v1/pair/redeem", {
-        method: "POST",
-        body: half.body,
-        headers: { "content-type": "application/json" },
-      })
-      .then(({ status }) => statuses.push(status))
-    return { ...half, answer }
+    const socket = connect(h.port, "127.0.0.1")
+    cleanups.push(() => {
+      socket.destroy()
+    })
+    socket.on("error", () => undefined)
+    socket.once("data", (bytes) => {
+      statuses.push(String(bytes).split(" ")[1] ?? "")
+    })
+    socket.write(
+      [
+        "POST /v1/pair/redeem HTTP/1.1",
+        "Host: tiller.example.com",
+        `Protocol-Version: ${PROTOCOL_VERSION}`,
+        "Content-Type: application/json",
+        "Content-Length: 40",
+        "",
+        '{ "code": "ZZZZ',
+      ].join("\r\n"),
+    )
+    return socket
   })
   // Those over the cap end now, long before the limit of a slow body.
   while (statuses.length < 2) await Bun.sleep(10)
-  expect(statuses).toEqual([429, 429])
+  expect(statuses).toEqual(["429", "429"])
   await h.phone()
-  for (const half of halves) half.finish()
-  await Promise.all(halves.map((half) => half.answer))
+  for (const socket of halves) socket.destroy()
 })
 
 test("another program holds the port, and the door says that it is on", async () => {

@@ -91,7 +91,10 @@ const FAILURES = new Map<string, Row>([
   ],
   [
     "push_not_set_up",
-    ["No device takes a push.", "Turn on push for a device in Notifications."],
+    [
+      "The reminder reached no device.",
+      "Turn on push notifications on your phone, or give the reminder a thread.",
+    ],
   ],
   [
     "mailbox_full",

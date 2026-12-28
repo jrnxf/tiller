@@ -3,6 +3,7 @@
 // point loses none.
 import { automationUrl } from "../../shared/automations/push"
 import { reminderPush } from "../../shared/automations/reminder"
+import { PUSH_MAX_AGE_MS } from "../../shared/notify/thread-push"
 import { threadUrl, type AutomationNews, type Work } from "./work"
 
 import type { AutomationRunRow } from "../store/automation-runs"
@@ -16,11 +17,20 @@ export type Taken = void | "nobody"
 
 /**
  * The news of a reminder that nobody took yet, or null. The words are those of
- * the due time, and the late mark is that of now.
+ * the due time, and the late mark is that of now. Its 24h start when it fired:
+ * a reminder of a computer that was off for days still comes once.
  */
 export function reminderNews(
   store: ClockStore,
-  { automationId, dueAt, eventWords, id, tells, ...row }: AutomationRunRow,
+  {
+    automationId,
+    dueAt,
+    eventWords,
+    id,
+    startedAt,
+    tells,
+    ...row
+  }: AutomationRunRow,
   now: Date,
 ): AutomationNews | null {
   if (tells === null) return null
@@ -31,6 +41,7 @@ export function reminderNews(
     automation: automationId,
     run: id,
     thread,
+    over: now.getTime() - (startedAt ?? dueAt).getTime() >= PUSH_MAX_AGE_MS,
     push: reminderPush({
       ...tells,
       events: eventWords === null ? undefined : { words: eventWords },
@@ -41,11 +52,16 @@ export function reminderNews(
   }
 }
 
-/** A listener took the push of a reminder, so it comes no more. */
+/**
+ * A listener took the push of a reminder, so it comes no more. When no device
+ * gets it, the end of the reminder waits for its line: the push comes again
+ * once the line landed or was refused.
+ */
 export function takeReminder(work: Work, id: string, taken: Taken): void {
   const { automationRuns } = work.store
   const row = automationRuns.get(id)
   if (row === null) return
+  if (taken === "nobody" && row.sends !== null) return
   automationRuns.set(id, { tells: null })
   if (taken !== "nobody" || row.thread !== null) return
   // It reached nobody, so the history must not say that it was sent.
@@ -53,7 +69,7 @@ export function takeReminder(work: Work, id: string, taken: Taken): void {
     outcome: "failed",
     reason: "push_not_set_up",
     detail:
-      "No device gets a push from this computer, so the reminder could not be sent.",
+      "No device got a push from this computer, so nobody saw the reminder.",
   })
   work.changed.push(row.automationId)
 }
