@@ -66,7 +66,9 @@ export type RedeemLimiter = {
    * Takes a slot for one redeem before its read, so redeems sent at one time
    * cannot pass the limit together. Returns null when the last window holds
    * the limit. Else returns the release of the slot, for a redeem that works:
-   * a slot that is not released counts as a failure.
+   * a slot that is not released counts as a failure. `now` is in ms on one
+   * clock for all calls. Give it `performance.now()`: a wall clock that steps
+   * back keeps the old failures in the window, and locks each redeem out.
    */
   take: (now: number) => (() => void) | null
 }

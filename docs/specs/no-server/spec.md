@@ -171,6 +171,7 @@ Each part is proposed. The gate can change it.
 
 - A second listener on `127.0.0.1` with a port from the settings. It is off until the person turns "Phone" on.
 - The person's HTTPS front reaches it. The documented front is Tailscale Serve. The runner stores the public origin, and refuses a write whose `Origin` header differs.
+- The settings and the live state of the door are at `/v1/door` on the socket. The door never serves that path.
 - The door wraps the handler of the socket with three checks: the credential, the allowed list and the stream bounds of today's hub (32 streams for each credential, a keepalive each 15s).
 - The socket stays as it is, with no token, for the Mac app.
 
@@ -185,7 +186,7 @@ Each part is proposed. The gate can change it.
 
 ### 5.3 What a remote device may reach
 
-A device credential can already send a message to an agent, and the agent runs commands as the owner (decision 0007, consequences). So the list limits the surface. It does not make the device harmless.
+A device credential can already send a message to an agent, and the agent runs commands as the owner (decision 0007, consequences). So the list limits the surface. It does not make the device harmless. The list is `DOOR_PATHS` and `DOOR_COMMANDS` in `runner/server/door-paths.ts`.
 
 | Paths | Remote device |
 |---|---|

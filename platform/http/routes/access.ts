@@ -22,6 +22,11 @@ import {
 
 import { secretDigest } from "../../../shared/access/credential"
 import { createRedeemLimiter } from "../../../shared/access/pairing"
+import {
+  clearedSessionCookie,
+  sessionCookie,
+  sessionOf,
+} from "../../../shared/access/session"
 import { connections } from "../../access/connections"
 import { isIdle } from "../../access/credential"
 import {
@@ -44,31 +49,12 @@ import {
 } from "../../db/access"
 import { RUNNER_REMOVED } from "../../db/hub-line"
 import { pairingPush } from "../../notify/pairing-push"
-import { SESSION_COOKIE, sessionOf } from "../guards"
 import { parseBody, readBody, uuidPattern } from "../request"
 import { HttpError, json, type Route, type RouteContext } from "../router"
 
 import type { Db } from "../../db/pool"
 import type { LineServer } from "../../hub/line"
 import type { NotificationChannel } from "../../notify/channel"
-
-/**
- * 400 days, the cap of Chromium. The hub, not the cookie, decides when the
- * credential ends (spec 5.2).
- */
-export const SESSION_MAX_AGE_S = 34_560_000
-
-// The attributes of spec 5.5, and no others. `__Host-` needs `Secure`,
-// `Path=/` and no `Domain`, so no other host of the domain can set it.
-const cookieAttributes = "Path=/; Secure; HttpOnly; SameSite=Strict"
-
-/** The `Set-Cookie` value that gives a browser its credential. */
-export function sessionCookie(credential: string): string {
-  return `${SESSION_COOKIE}=${credential}; ${cookieAttributes}; Max-Age=${SESSION_MAX_AGE_S}`
-}
-
-/** The `Set-Cookie` value that clears the credential of a browser. */
-export const clearedSessionCookie = `${SESSION_COOKIE}=; ${cookieAttributes}; Max-Age=0`
 
 // The body of a redeem is small: a code, a kind, a client and a name.
 const maxRedeemBytes = 4 * 1024
