@@ -306,7 +306,7 @@ export function PhoneSection() {
 /** Which sections have content in this build (spec, section 4). */
 export const sectionShows = {
   notifications: () => true,
-  machines: () => true,
+  machines: () => shell !== undefined || atDoor,
   automations: () => true,
   shortcut: () => shell !== undefined,
   providers: () => readsMacRunner,

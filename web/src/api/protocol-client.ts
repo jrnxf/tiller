@@ -236,7 +236,7 @@ export type TerminalClient = {
 }
 
 /** What `attachmentFile` found. `blob` is null when no bytes were asked. */
-export type AttachmentFile = { blob: Blob | null }
+type AttachmentFile = { blob: Blob | null }
 
 /** An error answer of the source: `{code, message}`. */
 export class ProtocolError extends Error {

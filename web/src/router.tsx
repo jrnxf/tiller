@@ -22,7 +22,7 @@ import {
   MACHINE_WAIT_MS,
 } from "@/api/automations"
 import { ApiRequestError, signinGate } from "@/api/client"
-import { readPhoneShape } from "@/api/new-thread-facts"
+import { homeAnswers, readPhoneShape } from "@/api/new-thread-facts"
 import { appChooseFolder, appSettings } from "@/api/new-thread-ports"
 import { HOME, otherMachines, useOtherMachines } from "@/api/other-machines"
 import { awayAt, outboxesReady, waitingThread } from "@/api/outbox"
@@ -127,18 +127,17 @@ const newThreadLoader = async () => {
   if (client === null) throw new Error("This window has no source of threads.")
   // A machine that is off can take a minute to fail. The kept list of this
   // device says enough for a first message that waits.
-  if ((await savedList()) !== null && awayAt(HOME)) {
-    return { client, down: true }
-  }
-  const down = await Promise.all([
-    queryClient.ensureQueryData(protocolInfoQuery),
-    queryClient.fetchQuery(protocolThreadsQuery),
-    isPhoneNow() ? readPhoneShape(queryClient, awayAt) : null,
-  ]).then(
-    () => false,
-    () => true,
+  const kept = (await savedList()) !== null
+  if (kept && awayAt(HOME)) return { client, down: true }
+  const answers = await homeAnswers(
+    Promise.all([
+      queryClient.ensureQueryData(protocolInfoQuery),
+      queryClient.fetchQuery(protocolThreadsQuery),
+      isPhoneNow() ? readPhoneShape(queryClient, awayAt) : null,
+    ]),
+    kept,
   )
-  return { client, down }
+  return { client, down: !answers }
 }
 
 type NewThreadData = Awaited<ReturnType<typeof newThreadLoader>>

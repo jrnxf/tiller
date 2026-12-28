@@ -72,7 +72,7 @@ export const ownerGit: FakeFixture = {
   }),
 }
 
-export const OWNER_GIT_ZONE_ID = "a3c85e19-6d2f-4b70-9e41-8f2b7c0d5e63"
+const OWNER_GIT_ZONE_ID = "a3c85e19-6d2f-4b70-9e41-8f2b7c0d5e63"
 
 /** The same changes on another branch. */
 export const ownerGitZone: FakeFixture = {
