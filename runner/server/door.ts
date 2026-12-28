@@ -587,7 +587,11 @@ export function openDoor(options: DoorOptions): RunnerDoor {
         "A browser redeems a code with the client browser.",
       )
     }
-    const made = access.redeem({ code, client, name })
+    // A browser that pairs again gets a new cookie. No device can use the
+    // credential of its old one, so it goes from the list.
+    const session = browser ? sessionOf(request) : null
+    const replaces = session === null ? null : access.check(session)
+    const made = access.redeem({ code, client, name, replaces })
     if (!made.ok) {
       return made.error === "pairing_limit"
         ? problem(
@@ -607,11 +611,6 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     if (!browser) {
       return Response.json({ ...answer, credential: made.credential })
     }
-    // A browser that pairs again gets a new cookie. No device can use the
-    // credential of its old one, so it goes from the list.
-    const session = sessionOf(request)
-    const old = session === null ? null : access.check(session)
-    if (old !== null) access.remove(old)
     return Response.json(answer, {
       headers: { "set-cookie": sessionCookie(made.credential) },
     })
