@@ -28,21 +28,10 @@ import {
   type PlaceChanges,
   type PlaceFile,
 } from "@jrnxf/tiller/chat/protocol"
-import { constants, realpathSync, watch, type FSWatcher } from "node:fs"
-import {
-  access,
-  copyFile,
-  lstat,
-  mkdtemp,
-  open,
-  realpath,
-  rename,
-  rm,
-  stat,
-  utimes,
-} from "node:fs/promises"
-import { homedir, tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { realpathSync, watch, type FSWatcher } from "node:fs"
+import { lstat, realpath } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
 import { scheduler } from "node:timers/promises"
 
 import {
@@ -57,6 +46,7 @@ import {
   safeGit,
 } from "../github/git"
 import { MissingTool, trustedPath } from "../system/tools"
+import { changedFiles, type FileMemo } from "./change-files"
 
 /**
  * The looks again for a `.git` folder that has no `HEAD` yet, one each
@@ -80,21 +70,14 @@ async function gitKey(folder: string) {
 /** The time limit of one read, in ms. */
 export const CHANGES_LIMIT_MS = 2_000
 
-/** Skip line counts if the new file or its old blob exceeds this size. */
-const COUNT_LIMIT_BYTES = 8 * 1024 * 1024
-
-/**
- * The most bytes that one read reads to count the lines of new files. The
- * files past it are `uncounted` in this read. A later read counts them, as
- * the counted ones come from the memo.
- */
-const COUNT_BUDGET_BYTES = 32 * 1024 * 1024
-
-/** The new files that one read counts at the same time. */
-const COUNT_AT_ONCE = 4
-
 /** The tree of no file: what a repository with no commit compares against. */
-const EMPTY_TREE_ARGS = ["hash-object", "-t", "tree", "/dev/null"]
+const EMPTY_TREE_ARGS = [
+  "hash-object",
+  "--no-filters",
+  "-t",
+  "tree",
+  "/dev/null",
+]
 
 /** The refs that can be the base branch, after the target of `origin/HEAD`. */
 const BASE_REFS = [
@@ -123,12 +106,6 @@ export type GitPlace = { top: string; gitDir: string; commonDir: string }
 /** The base branch of a place, as a full ref and as the panel names it. */
 type Base = { ref: string; name: string }
 
-/** The lines of one new file, or why it has none. */
-type Count =
-  | { added: number; removed: number }
-  | { binary: true }
-  | { uncounted: true }
-
 /**
  * What a watch keeps from one read to the next. `refs` holds only while
  * the watchers of the git folders run (`keepRefs`): a change of `HEAD` or
@@ -146,9 +123,7 @@ export type ChangesMemo = {
     current: string | null
     remote: { ref: string; sha: string | null } | null
   } | null
-  counts: Map<string, { size: number; mtimeMs: number; count: Count }>
-  /** The copy of the index that the diffs read (`indexCopy`), or null. */
-  index: IndexCopy | null
+  counts: FileMemo
 }
 
 export function newChangesMemo(): ChangesMemo {
@@ -156,29 +131,8 @@ export function newChangesMemo(): ChangesMemo {
     keepRefs: false,
     epoch: 0,
     refs: null,
-    counts: new Map(),
-    index: null,
+    counts: { rows: new Map() },
   }
-}
-
-/**
- * The runner's own copy of the index of a place, in a temp folder of the
- * watch. `key` names the index that it copies, by its stat, or is null
- * before the first copy. `stale` says that the last read found a file whose
- * only change is its time, or ran out of time: the next read refreshes the
- * copy first.
- */
-type IndexCopy = { dir: string; key: string | null; stale: boolean }
-
-/**
- * Removes the copy of the index of a memo. A read that still runs with the
- * memo can make a new one, so the watch calls it once that read ended.
- */
-export async function dropChangesMemo(memo: ChangesMemo): Promise<void> {
-  const copy = memo.index
-  memo.index = null
-  if (copy === null) return
-  await rm(copy.dir, { recursive: true, force: true }).catch(() => {})
 }
 
 /**
@@ -200,8 +154,7 @@ function gitStart(): string[] {
  * aborts. Each call takes `SAFE_CONFIG`, so no hook of a hooks folder,
  * file system monitor or lazy fetch of the config of the place runs,
  * `hooksOff`, so no hook of the config runs, and `NO_TRACE`, so git writes
- * no trace2 file. A call that reads files of the work tree takes
- * `noFilters` too, as `config`. A call that prints paths takes `bytes`:
+ * no trace2 file. A call that prints paths takes `bytes`:
  * its output is then one char for each byte (latin1), so a name that is not
  * UTF-8 keeps its bytes. The hooks to turn off come from `hookList`, once
  * for each `signal` and repository.
@@ -222,8 +175,7 @@ async function git(
     GIT_CONFIG: undefined,
     // A program that git runs comes from a trusted folder too.
     PATH: trustedPath(),
-    // Git takes no optional lock of the index. `diff.autoRefreshIndex=false`
-    // stops the refresh write that `git diff` makes.
+    // No read writes the index, including an optional refresh.
     GIT_OPTIONAL_LOCKS: "0",
     LC_ALL: "C",
     ...NO_TRACE,
@@ -249,10 +201,9 @@ const hookLists = new WeakMap<
  * The filter and pathspec keys of `env` name no hook, so they share the
  * list.
  *
- * The limit: an agent that adds a hook of the config during a read can run
- * it in a later call of that read, within its time limit, where it had
- * about 2ms before (see `hooksOff` in git.ts). No call of a read writes the
- * index or a ref (git 2.54), so no call of a read fires a hook event.
+ * No call of a change read writes the index or a ref, or fires a hook
+ * event. The list alone cannot protect a call that fires one, since a
+ * later Git process can see a different config.
  */
 function hookList(
   cwd: string,
@@ -546,7 +497,7 @@ function causeOf(error: unknown, roots: HiddenRoots): string {
       ? error.message
       : cut(`git ${error.what} failed: ${hidePaths(said, roots)}`)
   }
-  // A file of the runner's own work, such as its copy of the index.
+  // A file that the runner reads directly.
   if (error instanceof Error && "code" in error && "path" in error) {
     if (error.code === "EACCES" || error.code === "EPERM") {
       return cut(
@@ -590,6 +541,7 @@ const DRIVER_NOT_UTF8 = "A filter driver name in the git config is not UTF-8."
 const DRIVER_KEY = /^filter\.(.*)\.(clean|smudge|process|required)$/s
 
 /**
+ * Owner commits and drafts only. Change counts never rely on this list.
  * The config that turns off each filter driver of the place, as the
  * `GIT_CONFIG_COUNT` keys of the environment of git. A diff of the work
  * tree runs the `clean` command of the driver that `.gitattributes` names,
@@ -928,928 +880,14 @@ function utf8Of(raw: string): string | null {
   }
 }
 
-/** The file of a path (one char for each byte) in the work tree `top`. */
-function fsPath(top: string, raw: string): Buffer {
-  return Buffer.concat([Buffer.from(`${top}/`), Buffer.from(raw, "latin1")])
-}
+const listOf = (files: PlaceFile[]) => ({
+  files: files
+    .slice(0, PLACE_FILES_CAP)
+    .map((file) => ({ ...file, ...wirePath(file.path) })),
+  more: Math.max(0, files.length - PLACE_FILES_CAP),
+})
 
-/** One record of `git diff --raw --numstat -z`, by path. */
-type DiffFile = Omit<PlaceFile, "uncommitted"> & {
-  /** The blob of a deleted file, to tell an untracked copy that is the same. */
-  before?: string
-  /**
-   * The old blob of a binary file whose mode is the same and whose new id
-   * is all zeros: git did not hash the work tree file. The read hashes it,
-   * and drops the row when the two match, as for a text file whose only
-   * change is its time.
-   */
-  binaryFrom?: string
-  /**
-   * The file is in a folder that the runner cannot search, and the index
-   * holds it, so nobody can tell whether it changed. Not on the wire: the
-   * uncommitted view leaves the row out, and the branch row of the path
-   * gets no `uncommitted` mark.
-   */
-  unknown?: true
-}
-
-/**
- * Reads the output of `git diff --raw --numstat -z --no-renames`: the raw
- * records (`:<modes> <ids> <status>`, then the path) give the marks, and the
- * numstat records (`<added>\t<removed>\t<path>`) give the counts.
- */
-export function parseDiff(
-  out: string,
-  seen?: { statOnly: number },
-): Map<string, DiffFile> {
-  const files = new Map<string, DiffFile>()
-  // A file whose stat changed but whose content did not: git lists a text
-  // file whose only change is its time as `M` with no count line, because
-  // the index is not refreshed.
-  const statOnly = new Set<string>()
-  // The old blob of each such file, for a binary file, which has a count line.
-  const unhashed = new Map<string, string>()
-  const parts = out.split("\0")
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i] ?? ""
-    if (part === "") continue
-    if (part.startsWith(":")) {
-      const path = parts[++i] ?? ""
-      const fields = part.split(" ")
-      const status = fields.at(-1) ?? ""
-      const file = files.get(path) ?? { path, added: 0, removed: 0 }
-      if (status === "M" && fields[0] === `:${fields[1] ?? ""}`) {
-        statOnly.add(path)
-        if (/^0+$/.test(fields[3] ?? "")) unhashed.set(path, fields[2] ?? "")
-      }
-      if (status === "A") file.new = true
-      if (status === "D") {
-        file.deleted = true
-        file.before = fields[2] ?? ""
-      }
-      files.set(path, file)
-      continue
-    }
-    const [added = "", removed = "", ...rest] = part.split("\t")
-    const path = rest.join("\t")
-    statOnly.delete(path)
-    const file = files.get(path) ?? { path, added: 0, removed: 0 }
-    if (added === "-" || removed === "-") {
-      file.binary = true
-      const from = unhashed.get(path)
-      if (from !== undefined) file.binaryFrom = from
-    } else {
-      file.added = Number(added)
-      file.removed = Number(removed)
-    }
-    files.set(path, file)
-  }
-  for (const path of statOnly) files.delete(path)
-  if (seen !== undefined) seen.statOnly += statOnly.size
-  return files
-}
-
-/**
- * The default pathspec mode, in which `*` also matches `/`, whatever the
- * environment of the runner sets. `GIT_LITERAL_PATHSPECS`,
- * `GIT_GLOB_PATHSPECS` or `GIT_NOGLOB_PATHSPECS` would make the pattern of
- * a nested `.gitattributes` miss it.
- */
-const PATHSPEC_DEFAULT = {
-  GIT_LITERAL_PATHSPECS: "0",
-  GIT_GLOB_PATHSPECS: "0",
-  GIT_NOGLOB_PATHSPECS: "0",
-  GIT_ICASE_PATHSPECS: "0",
-}
-
-/**
- * The size at which git stops reading a `.gitattributes` file of the work
- * tree and reads the index copy instead: `ATTR_MAX_FILE_SIZE` at attr.h:120
- * of git 2.54.0, checked as `st.st_size >= ATTR_MAX_FILE_SIZE` at
- * attr.c:717. Measured on git 2.54.0: a file of 100 MiB falls back, and a
- * file of one byte less does not.
- */
-const ATTRIBUTES_LIMIT_BYTES = 100 * 1024 * 1024
-
-/**
- * Drops each binary row whose work tree file hashes to its old blob: its
- * only change is its time. One `git hash-object` call hashes them all, with
- * the conversions (eol, ident, encoding) that the `.gitattributes` files of
- * the work tree name. That call loads no index, so it misses two things
- * that the diff reads there. First, it can turn CRLF into LF where the diff
- * keeps the CR, as for a `text=auto` file whose index copy holds a CR. So a
- * second call hashes the raw bytes of each path that matched, with
- * `--no-filters`, and a row drops only when both hashes match. Second, it
- * misses the attributes of a `.gitattributes` that the index holds, which
- * git reads in place of the work tree file when that file is missing (also
- * for a skip-worktree or sparse entry), is a link, cannot be read, or is
- * `ATTRIBUTES_LIMIT_BYTES` or more, whether the diff lists that file or
- * not. So when a file that `git ls-files` names is in such a state, or is
- * not a plain file or a folder, every row stays. Git reads no attributes
- * from a folder that it can open, and neither does `hash-object`. No
- * filter driver runs, because `config` turns the drivers off, as for the
- * diff. Only plain files at or under `COUNT_LIMIT_BYTES` are hashed,
- * `COUNT_BUDGET_BYTES` in all, so a big file cannot make each read time
- * out. Every other file keeps its row. So does a path that `--stdin-paths`
- * cannot take: one that starts with `"`, holds a line break or ends in a
- * CR. When a git call fails, every row stays.
- */
-async function dropSameBinaries(
-  top: string,
-  diffs: readonly (Map<string, DiffFile> | null)[],
-  signal: AbortSignal,
-  config: Record<string, string>,
-): Promise<void> {
-  const paths = new Set<string>()
-  for (const diff of diffs) {
-    for (const file of diff?.values() ?? []) {
-      if (file.binaryFrom === undefined) continue
-      const { path } = file
-      if (path.startsWith('"') || path.includes("\n") || path.endsWith("\r"))
-        continue
-      paths.add(path)
-    }
-  }
-  if (paths.size === 0) return
-  // As countAll does: plain files only, each within the size limit, and all
-  // within the byte budget.
-  const infos = await Promise.all(
-    [...paths].map((path) => lstat(fsPath(top, path)).catch(() => null)),
-  )
-  if (signal.aborted) throw new ChangesTimeout()
-  const list: string[] = []
-  let budget = COUNT_BUDGET_BYTES
-  for (const [i, path] of [...paths].entries()) {
-    const info = infos[i]
-    if (info === null || info === undefined || !info.isFile()) continue
-    if (info.size > COUNT_LIMIT_BYTES || info.size > budget) continue
-    budget -= info.size
-    list.push(path)
-  }
-  if (list.length === 0) return
-  let held: { code: number; out: string }
-  try {
-    held = await git(
-      top,
-      ["ls-files", "-z", "--", ".gitattributes", "*/.gitattributes"],
-      signal,
-      undefined,
-      PATHSPEC_DEFAULT,
-      { bytes: true },
-    )
-  } catch (error) {
-    if (error instanceof ChangesTimeout) throw error
-    return
-  }
-  if (held.code !== 0) return
-  const attributes = held.out.split("\0").filter((path) => path !== "")
-  const found = await Promise.all(
-    attributes.map(async (path) => {
-      // Git reads the index copy when it cannot open the file or folder.
-      const full = fsPath(top, path)
-      const info = await lstat(full).catch(() => null)
-      if (info === null || !(info.isFile() || info.isDirectory())) return info
-      const readable = await access(full, constants.R_OK).then(
-        () => true,
-        () => false,
-      )
-      return readable ? info : null
-    }),
-  )
-  if (signal.aborted) throw new ChangesTimeout()
-  for (const info of found) {
-    if (info === null) return
-    if (info.isDirectory()) continue
-    if (!info.isFile() || info.size >= ATTRIBUTES_LIMIT_BYTES) return
-  }
-  // The hash of each path, or null when git fails: every row then stays.
-  const hashAll = async (
-    paths: readonly string[],
-    flags: readonly string[],
-  ): Promise<Map<string, string> | null> => {
-    let hashed: { code: number; out: string }
-    try {
-      hashed = await git(
-        top,
-        ["hash-object", ...flags, "--stdin-paths"],
-        signal,
-        Buffer.from(`${paths.join("\n")}\n`, "latin1"),
-        config,
-      )
-    } catch (error) {
-      if (error instanceof ChangesTimeout) throw error
-      return null
-    }
-    if (hashed.code !== 0) return null
-    const ids = hashed.out.split("\n")
-    return new Map(paths.map((path, i) => [path, ids[i] ?? ""]))
-  }
-  const sameIn = (hash: Map<string, string>, path: string) =>
-    diffs.some((diff) => {
-      const from = diff?.get(path)?.binaryFrom
-      return from !== undefined && hash.get(path) === from
-    })
-  const converted = await hashAll(list, [])
-  if (converted === null) return
-  const matched = list.filter((path) => sameIn(converted, path))
-  if (matched.length === 0) return
-  const raw = await hashAll(matched, ["--no-filters"])
-  if (raw === null) return
-  for (const diff of diffs) {
-    if (diff === null) continue
-    for (const file of diff.values()) {
-      const from = file.binaryFrom
-      if (from === undefined) continue
-      if (converted.get(file.path) === from && raw.get(file.path) === from) {
-        diff.delete(file.path)
-      }
-    }
-  }
-}
-
-/**
- * The lines of a text file as git counts them: each `\n`, and one more for
- * a last line with no `\n`. A NUL byte in the first 8000 bytes makes it
- * binary, as git checks. `Buffer.indexOf` finds each `\n` in native code,
- * so an 8MB file takes about a millisecond and never blocks the runner.
- *
- * The agent can swap the path, or a folder above it, between the `lstat`
- * of `countAll` and this open. The open follows no link at the end of the
- * path (it throws `ELOOP`), and does not wait for the writer of a FIFO.
- * Only the file that the `lstat` saw is read: the same device and inode,
- * and a regular file, so a folder swapped for a link reaches nothing
- * outside the work tree. No more than the size of both is read, so the
- * byte budget holds. Any other file throws, so the row is uncounted and
- * the memo keeps nothing: the next read counts it again.
- */
-async function countFile(
-  path: string | Buffer,
-  seen: { dev: number; ino: number; size: number },
-): Promise<Count> {
-  const handle = await open(
-    path,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  )
-  try {
-    const info = await handle.stat()
-    if (!info.isFile() || info.dev !== seen.dev || info.ino !== seen.ino) {
-      throw new Error("The file changed after its lstat.")
-    }
-    const size = Math.min(seen.size, info.size)
-    const bytes = Buffer.allocUnsafe(size)
-    let got = 0
-    while (got < size) {
-      const { bytesRead } = await handle.read(bytes, got, size - got, got)
-      if (bytesRead === 0) break
-      got += bytesRead
-    }
-    const data = bytes.subarray(0, got)
-    if (data.subarray(0, 8000).includes(0)) return { binary: true }
-    let lines = 0
-    for (let at = data.indexOf(10); at !== -1; at = data.indexOf(10, at + 1)) {
-      lines++
-    }
-    if (data.length > 0 && data.at(-1) !== 10) lines++
-    return { added: lines, removed: 0 }
-  } finally {
-    await handle.close()
-  }
-}
-
-/**
- * A path removed from the index can still share lines with the old blob.
- * Pipe the blob to git so binary data stays intact and no temp file is needed.
- */
-async function countAgainstBlob(
-  top: string,
-  path: string,
-  before: string,
-  signal: AbortSignal,
-  config: Record<string, string>,
-): Promise<Count> {
-  // Bun cannot pass bytes that are not UTF-8 in an argument of a spawn.
-  const name = utf8Of(path)
-  if (name === null) return { uncounted: true }
-  const size = ok(
-    await git(top, ["cat-file", "-s", before], signal),
-    "cat-file",
-  )
-  if (Number(size) > COUNT_LIMIT_BYTES) return { uncounted: true }
-  if (signal.aborted) throw new ChangesTimeout()
-  const blob = Bun.spawn([...gitStart(), "cat-file", "blob", before], {
-    cwd: top,
-    signal,
-    stdout: "pipe",
-    stderr: "ignore",
-    env: { ...process.env, PATH: trustedPath(), ...NO_TRACE },
-  })
-  const [code, diff] = await Promise.all([
-    blob.exited,
-    git(
-      top,
-      [
-        "diff",
-        "--no-index",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--numstat",
-        "--",
-        "-",
-        `./${name}`,
-      ],
-      signal,
-      blob.stdout,
-      config,
-    ),
-  ])
-  if (code !== 0) throw new Error(`git cat-file ended with code ${code}.`)
-  if (diff.code === 0) return { added: 0, removed: 0 }
-  // With --no-index, 1 means the files differ.
-  if (diff.code !== 1) ok(diff, "diff")
-  // A file that vanished between lstat and diff can also give code 1,
-  // but no numstat record. Never publish invalid counts.
-  const [added, removed] = diff.out.split("\t", 2)
-  if (removed === undefined) throw new Error("git diff gave no line counts.")
-  if (added === "-" || removed === "-") return { binary: true }
-  return { added: Number(added), removed: Number(removed) }
-}
-
-/**
- * Counts the lines of the new files of a read: a few at a time, within the
- * byte budget, with a check of the time limit between files. A file that
- * has the size and the time of the memo takes its count from it. The memo
- * then holds the files of this read only.
- */
-async function countAll(
-  top: string,
-  rows: readonly Row[],
-  memo: ChangesMemo,
-  signal: AbortSignal,
-  config: Record<string, string>,
-): Promise<Map<string, Count>> {
-  const counts = new Map<string, Count>()
-  const kept: ChangesMemo["counts"] = new Map()
-  const queue = new Map(rows.map((row) => [countKey(row), row])).entries()
-  let budget = COUNT_BUDGET_BYTES
-  async function worker() {
-    for (const [key, { path, before }] of queue) {
-      if (signal.aborted) throw new ChangesTimeout()
-      const full = fsPath(top, path)
-      const info = await lstat(full).catch(() => null)
-      // A link is one line: the path that it points to.
-      if (info?.isSymbolicLink() === true && before === undefined) {
-        counts.set(key, { added: 1, removed: 0 })
-        continue
-      }
-      // Gone since git listed it, or no plain file.
-      if (info === null || (!info.isFile() && !info.isSymbolicLink())) {
-        counts.set(key, { uncounted: true })
-        continue
-      }
-      const known = memo.counts.get(key)
-      if (known?.size === info.size && known.mtimeMs === info.mtimeMs) {
-        counts.set(key, known.count)
-        kept.set(key, known)
-        continue
-      }
-      if (info.size > COUNT_LIMIT_BYTES || info.size > budget) {
-        counts.set(key, { uncounted: true })
-        continue
-      }
-      budget -= info.size
-      let count: Count
-      try {
-        count =
-          before !== undefined
-            ? await countAgainstBlob(top, path, before, signal, config)
-            : await countFile(full, info)
-      } catch (error) {
-        if (error instanceof ChangesTimeout) throw error
-        // Retry transient failures on the next read, even if the file is unchanged.
-        counts.set(key, { uncounted: true })
-        continue
-      }
-      counts.set(key, count)
-      kept.set(key, { size: info.size, mtimeMs: info.mtimeMs, count })
-    }
-  }
-  await Promise.all(Array.from({ length: COUNT_AT_ONCE }, worker))
-  memo.counts = kept
-  return counts
-}
-
-/** Sorts the files by path, and cuts the list at the cap. */
-function capped<T extends PlaceFile>(files: Iterable<T>) {
-  const all = [...files].toSorted((a, b) =>
-    a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
-  )
-  return {
-    files: all.slice(0, PLACE_FILES_CAP),
-    more: Math.max(0, all.length - PLACE_FILES_CAP),
-  }
-}
-
-/** One row of a view before its counts: the path is in the work tree only. */
-type Row = DiffFile & {
-  /** The file is untracked, so the diff lacks its work tree contents. */
-  fresh?: true
-}
-
-/**
- * The rows of one view: the diff, and the untracked files. Each name is one
- * row, by its bytes (one char for each byte): two names never share a row.
- * An untracked file that the diff deletes was removed from the index (`git
- * rm --cached`): compare the work tree with the blob of each view.
- */
-function rowsOf(diff: Map<string, DiffFile>, untracked: readonly string[]) {
-  const rows = new Map<string, Row>(diff)
-  for (const path of untracked) {
-    const known = rows.get(path)
-    if (known === undefined) {
-      rows.set(path, { path, added: 0, removed: 0, new: true, fresh: true })
-    } else if (known.deleted === true) {
-      const { deleted: _deleted, ...rest } = known
-      rows.set(path, { ...rest, fresh: true })
-    }
-  }
-  return rows
-}
-
-/** The count depends on the path and the old blob, if any. */
-function countKey(row: Row): string {
-  return `${row.path}\0${row.before ?? ""}`
-}
-
-/** A row with its counts: the marks and fields of the wire only. */
-function finish(row: Row, counts: Map<string, Count>): PlaceFile {
-  const {
-    before: _before,
-    binaryFrom: _binaryFrom,
-    unknown: _unknown,
-    fresh,
-    ...rest
-  } = row
-  const file = { ...rest, ...wirePath(row.path) }
-  if (fresh !== true) return file
-  const count = counts.get(countKey(row))
-  if (count === undefined) return file
-  if ("binary" in count || file.binary === true) {
-    return { ...file, added: 0, removed: 0, binary: true }
-  }
-  if ("uncounted" in count) {
-    return { ...file, added: 0, removed: 0, uncounted: true }
-  }
-  return { ...file, ...count }
-}
-
-/** The args of each diff of a view, before `--numstat` and the commit. */
-const DIFF_ARGS = [
-  "-c",
-  "diff.autoRefreshIndex=false",
-  "diff",
-  "--raw",
-  "--no-abbrev",
-  "-z",
-  "--no-renames",
-  "--no-ext-diff",
-  "--no-textconv",
-  // A dirty submodule takes a `git status` in it, with the config of the
-  // submodule, which runs its filters.
-  "--ignore-submodules=dirty",
-]
-
-/**
- * The diff of the work tree against `rev`. `--numstat` reads each changed
- * file, and git stops the whole diff when it cannot read one (`fatal:
- * cannot hash`), as for a file at mode 000, while `git status` warns and
- * goes on (git 2.54.0). So when the diff fails, a `--raw` diff, which reads
- * no file, names the files that git had to read, and each one that the
- * runner cannot open is left out of a second `--numstat` diff. Each such
- * file keeps its row, with no counts (`uncounted`). When no file is
- * unreadable, or the second diff fails too, it throws. A name of the
- * `--raw` diff that a glob can match, and that the second diff lacks, goes
- * to a third `--numstat` diff when it is valid UTF-8. A name that is not
- * keeps a row with no counts, and with its `new` or `deleted` mark.
- * Past 1000 valid names, or past the room that an exec gives, each one
- * keeps a row with no counts as well: there, a file whose only change is
- * its time keeps its row, while under the cap it drops.
- *
- * A deleted row in a folder that the runner cannot search (mode 000 or
- * 644) stays, with no counts and no `deleted` mark: git lists it as
- * deleted, but cannot tell. A commit can change the file, so the row stays
- * here. The row also gets the `unsearchable` mark. When the index holds
- * the file as in HEAD, the state is unknown (the internal `unknown` mark),
- * and the views drop such a row unless a commit of the branch changes it.
- * When the index lacks it (a staged removal) or holds a staged edit, the
- * next commit changes the file, but the work tree state is still unknown:
- * the file may be there, or gone.
- *
- * With `head`, a second diff of the commits `rev` and `head`, which reads
- * no work tree, adds each committed path that the work tree diff lacks,
- * with no counts. Git lists no row for a file that is new in a commit in a
- * folder that it cannot search, yet a push sends the file. Such a row gets
- * the `unsearchable` mark, and `unknown` when the index holds the file as
- * in HEAD. That diff also drops each `unknown` row whose file no commit
- * between `rev` and `head` changes.
- *
- * `seen` counts the files whose only change is their time.
- */
-async function readDiff(
-  top: string,
-  rev: string,
-  signal: AbortSignal,
-  config: Record<string, string>,
-  seen: { statOnly: number },
-  head?: string,
-): Promise<Map<string, DiffFile>> {
-  const run = (more: readonly string[]) =>
-    git(top, [...DIFF_ARGS, ...more], signal, undefined, config, {
-      bytes: true,
-    })
-  const counted = await run(["--numstat", rev])
-  let files: Map<string, DiffFile>
-  if (counted.code === 0) files = parseDiff(counted.out, seen)
-  else {
-    const raw = ok(await run([rev]), "diff")
-    const blocked = await unreadable(top, raw)
-    if (signal.aborted) throw new ChangesTimeout()
-    if (blocked.length === 0) {
-      throw new Error(`git diff ended with code ${counted.code}.`)
-    }
-    // Bun cannot pass a name that is not UTF-8 in an argument. Its glob
-    // takes `?` for each byte that is not ASCII, so it can match more names.
-    const globbed = blocked
-      .map((file) => file.path)
-      .filter((path) => utf8Of(path) === null)
-    const rest = await run([
-      "--numstat",
-      rev,
-      "--",
-      ...blocked.map((file) => {
-        const name = utf8Of(file.path)
-        if (name !== null) return `:(exclude,literal,top)${name}`
-        const glob = file.path.replaceAll(/[\x80-\xff]|([*?[\\])/g, (c, g) =>
-          g === undefined ? "?" : `\\${c}`,
-        )
-        return `:(exclude,glob,top)${glob}`
-      }),
-    ])
-    files = parseDiff(ok(rest, "diff"), seen)
-    // Each name of the raw diff that a glob can match, and that the second
-    // diff lacks, keeps its row: a glob drops counts, never a row.
-    const near = (path: string) =>
-      globbed.some(
-        (glob) =>
-          (path.length === glob.length || path[glob.length] === "/") &&
-          [...glob].every(
-            (c, i) => c === path[i] || (c >= "\x80" && path[i] !== "/"),
-          ),
-      )
-    const skipped = new Set(blocked.map((file) => file.path))
-    const texts: string[] = []
-    const waiting: DiffFile[] = []
-    const parts = raw.split("\0")
-    for (let i = 0; i + 1 < parts.length; i += 2) {
-      const path = parts[i + 1] ?? ""
-      if (path === "" || files.has(path) || skipped.has(path)) continue
-      if (!near(path)) continue
-      const status = (parts[i] ?? "").split(" ").at(-1)
-      const row: DiffFile = {
-        path,
-        added: 0,
-        removed: 0,
-        uncounted: true,
-        ...(status === "A" ? { new: true as const } : {}),
-        ...(status === "D" ? { deleted: true as const } : {}),
-      }
-      const text = utf8Of(path)
-      // Bun cannot pass this name to git: no counts, but its marks.
-      if (text === null) files.set(path, row)
-      else {
-        texts.push(`:(literal,top)${text}`)
-        waiting.push(row)
-      }
-    }
-    // A valid name gets its counts and marks, and a file whose only change
-    // is its time drops, as in the first diff. Git tries each name against
-    // each pathspec, so the time grows with the square of the names. Past
-    // `cap` names, or past the room that an exec gives, each one keeps its
-    // row with no counts.
-    const cap = 1000
-    let third: Awaited<ReturnType<typeof run>> | null = null
-    if (texts.length > 0 && texts.length <= cap) {
-      try {
-        third = await run(["--numstat", rev, "--", ...texts])
-      } catch (error) {
-        const cause = error instanceof Error ? error.cause : undefined
-        const code = cause instanceof Error && "code" in cause && cause.code
-        if (code !== "E2BIG") throw error
-      }
-    }
-    if (third === null) for (const row of waiting) files.set(row.path, row)
-    else {
-      for (const [path, file] of parseDiff(ok(third, "diff"), seen)) {
-        files.set(path, file)
-      }
-    }
-    for (const file of blocked) files.set(file.path, file)
-  }
-  const closedFolder = searchCheck(top)
-  const inClosedFolder = (paths: readonly string[]) =>
-    unsearchable(top, paths, closedFolder, signal, config)
-  await uncountUnsearchable(files, inClosedFolder)
-  if (head !== undefined) {
-    const parts = ok(await run([rev, head]), "diff").split("\0")
-    const committed = new Set<string>()
-    const added: string[] = []
-    for (let i = 0; i + 1 < parts.length; i += 2) {
-      const path = parts[i + 1] ?? ""
-      if (path === "") continue
-      committed.add(path)
-      if (!files.has(path)) added.push(path)
-    }
-    // A row of a closed folder whose file the index holds as in HEAD
-    // (`unknown`) is a change of the branch only when its commits change
-    // the file. Else git lists it only because it cannot search the folder.
-    for (const [path, file] of files) {
-      if (file.unknown === true && !committed.has(path)) files.delete(path)
-    }
-    const closed = await inClosedFolder(added)
-    for (const path of added) {
-      files.set(path, {
-        path,
-        added: 0,
-        removed: 0,
-        uncounted: true,
-        ...closedMarks(closed.get(path)),
-      })
-    }
-  }
-  if (signal.aborted) throw new ChangesTimeout()
-  return files
-}
-
-/**
- * The rows of a `--raw -z` diff whose work tree file git has to read, as
- * its new id is all zeros, and that the runner cannot open: each with no
- * counts. A deleted file, a link and a submodule need no read, so only a
- * row with a regular file mode (`10…`) is checked. A path that is no
- * longer a regular file in the work tree (a FIFO, or a link put in its
- * place after git listed it) counts as one that the runner cannot open.
- */
-async function unreadable(top: string, out: string): Promise<DiffFile[]> {
-  const parts = out.split("\0")
-  const read: DiffFile[] = []
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const fields = (parts[i] ?? "").split(" ")
-    const path = parts[i + 1] ?? ""
-    const status = fields.at(-1) ?? ""
-    if (status === "D" || !/^0+$/.test(fields[3] ?? "")) continue
-    if (!(fields[1] ?? "").startsWith("10")) continue
-    read.push({
-      path,
-      added: 0,
-      removed: 0,
-      uncounted: true,
-      ...(status === "A" ? { new: true as const } : {}),
-    })
-  }
-  const open = await Promise.all(
-    read.map(async (file) => {
-      const path = fsPath(top, file.path)
-      try {
-        const stat = await lstat(path)
-        if (!stat.isFile()) return false
-        await access(path, constants.R_OK)
-        return true
-      } catch {
-        return false
-      }
-    }),
-  )
-  return read.filter((_, i) => open[i] === false)
-}
-
-/**
- * A check of whether the runner cannot search a folder of the work tree
- * `top` (mode 000 or 644): one check for each folder. A folder that is gone
- * is not closed. The macOS privacy controls block a read of a folder, not
- * `access` or `lstat` (measured on macOS 26 with ~/Library/Mail), so a
- * folder that they block gives git its files and never comes here.
- */
-function searchCheck(top: string) {
-  const folders = new Map<string, Promise<boolean>>()
-  return (folder: string) => {
-    let known = folders.get(folder)
-    if (known === undefined) {
-      known = access(fsPath(top, folder), constants.X_OK).then(
-        () => false,
-        (error: unknown) =>
-          error instanceof Error && "code" in error && error.code === "EACCES",
-      )
-      folders.set(folder, known)
-    }
-    return known
-  }
-}
-
-/**
- * The paths of `paths` (one char for each byte) in a folder of the work
- * tree `top` that the runner cannot search, each with whether its state is
- * unknown: the index holds it, the same as in HEAD. A path that the index
- * lacks is a known change: the next commit removes it (`git rm --cached`).
- * So is a path whose index entry differs from HEAD (a staged edit): the
- * next commit changes it. One `git ls-files` and one `git diff --cached`
- * for all of them, which read only the index and HEAD.
- */
-async function unsearchable(
-  top: string,
-  paths: readonly string[],
-  closedFolder: (folder: string) => Promise<boolean>,
-  signal: AbortSignal,
-  config: Record<string, string>,
-): Promise<Map<string, ClosedState>> {
-  const closed = await Promise.all(
-    paths.map((path) => closedFolder(dirname(path))),
-  )
-  const hidden = paths.filter((_, i) => closed[i] === true)
-  if (hidden.length === 0) return new Map()
-  // A pathspec of each closed folder, or all of the index when Bun cannot
-  // pass a folder name (it is not UTF-8).
-  const folders = [...new Set(hidden.map((path) => utf8Of(dirname(path))))]
-  const specs = folders.every((folder) => folder !== null && folder !== ".")
-    ? ["--", ...folders.map((folder) => `:(literal,top)${folder ?? ""}`)]
-    : []
-  const [listed, staged] = await Promise.all([
-    git(top, ["ls-files", "-z", ...specs], signal, undefined, config, {
-      bytes: true,
-    }),
-    // With no HEAD (a new repository), git compares the index with the
-    // empty tree.
-    git(
-      top,
-      ["diff", "--cached", "--no-renames", "--name-only", "-z", ...specs],
-      signal,
-      undefined,
-      config,
-      { bytes: true },
-    ),
-  ])
-  const indexed = new Set(ok(listed, "ls-files").split("\0"))
-  const changed = new Set(ok(staged, "diff --cached").split("\0"))
-  return new Map(
-    hidden.map((path): [string, ClosedState] => {
-      if (!changed.has(path))
-        return [path, indexed.has(path) ? "unknown" : "known"]
-      return [path, indexed.has(path) ? "known" : "removed"]
-    }),
-  )
-}
-
-/**
- * The state of a path in a closed folder. `unknown`: the index holds it as
- * in HEAD. `removed`: HEAD holds it and the index lacks it (a staged
- * removal). `known`: any other change of the index.
- */
-type ClosedState = "unknown" | "removed" | "known"
-
-/**
- * Marks each deleted row in a folder that the runner cannot search as
- * `uncounted`, with no `deleted` mark: git cannot tell whether the file is
- * there, or what it holds. The row stays here, as a commit can change the
- * file. A row gets `unsearchable`, and `unknown` when the index holds its
- * file as in HEAD: the uncommitted view leaves such a row out, and the
- * branch view keeps it only when a commit of the branch changes the file.
- * A row whose file the index lacks (a staged removal) or holds with a
- * staged edit is a known change to the next commit, but its work tree
- * state is still unknown. A folder that is gone stays a deletion.
- */
-async function uncountUnsearchable(
-  files: Map<string, DiffFile>,
-  inClosedFolder: (
-    paths: readonly string[],
-  ) => Promise<Map<string, ClosedState>>,
-) {
-  const deleted = [...files.values()].filter((file) => file.deleted === true)
-  const hidden = await inClosedFolder(deleted.map((file) => file.path))
-  for (const file of deleted) {
-    const state = hidden.get(file.path)
-    if (state === undefined) continue
-    files.set(file.path, {
-      path: file.path,
-      added: 0,
-      removed: 0,
-      uncounted: true,
-      ...closedMarks(state),
-    })
-  }
-}
-
-/**
- * The marks of a row in a closed folder: `unsearchable`, `unknown` when
- * the index holds the file as in HEAD, and `stagedRemoval` when the index
- * lacks it. None for a row in an open folder.
- */
-function closedMarks(
-  state: ClosedState | undefined,
-): Pick<DiffFile, "unsearchable" | "unknown" | "stagedRemoval"> {
-  if (state === undefined) return {}
-  if (state === "unknown") return { unsearchable: true, unknown: true }
-  if (state === "removed") return { unsearchable: true, stagedRemoval: true }
-  return { unsearchable: true }
-}
-
-/**
- * The path of the runner's own copy of the index of a place, which the
- * diffs of a read take as `GIT_INDEX_FILE`, or null to read the index
- * itself: the place has no index yet, or the runner has `GIT_INDEX_FILE` in
- * its environment.
- *
- * Git hashes each file whose stat is not the one in the index. A read never
- * writes the index (`DIFF_ARGS`), so after a formatter, a `touch` or a copy
- * gave many files a new time, each read hashed and compared each of them
- * again, until a git command of the agent refreshed the index: 2s for
- * 100,000 such files, past the time limit. So the read keeps a copy of the
- * index, and refreshes the copy when the last read found such a file or ran
- * out of time, and once for the first copy of each place. A refresh writes
- * only the copy, under a lock in the temp folder, so it never stops a git
- * command of the agent. The index of the place gets a new copy each time
- * git writes it.
- */
-async function indexCopy(
-  place: GitPlace,
-  memo: ChangesMemo,
-  signal: AbortSignal,
-  config: Record<string, string>,
-): Promise<string | null> {
-  if (process.env.GIT_INDEX_FILE !== undefined) return null
-  const real = join(place.gitDir, "index")
-  const info = await stat(real).catch(() => null)
-  if (info === null || !info.isFile()) return null
-  const key = `${real}\0${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
-  memo.index ??= {
-    dir: await mkdtemp(join(tmpdir(), "tiller-index-")),
-    key: null,
-    stale: false,
-  }
-  const copy = memo.index
-  const path = join(copy.dir, "index")
-  if (copy.key !== key || !(await exists(path))) {
-    // An index holds the files that git wrote in its last second as racy,
-    // and the copy's earlier time adds one more second: after a
-    // `git worktree add`, nearly every file. Each diff hashes them all
-    // again until git writes the index once more, so the first copy of each
-    // place is refreshed. The refresh keeps the racy rule: git hashes such
-    // a file, and leaves one that changed with a size of 0.
-    if (copy.key?.startsWith(`${real}\0`) !== true) copy.stale = true
-    copy.key = null
-    const next = join(copy.dir, "next")
-    await copyFile(real, next)
-    // Git takes an entry whose time is not before the time of the index
-    // file as one that may have changed in the same tick (racy git), and
-    // hashes it. A copy with a later time would hide such a change. One
-    // second before the time of the index, in whole seconds, never is.
-    const at = Math.floor(info.mtimeMs / 1000) - 1
-    await utimes(next, at, at)
-    await rename(next, path)
-    copy.key = key
-  }
-  if (copy.stale) {
-    // A refresh that fails leaves the copy as it was, which the diffs read
-    // right. It writes a whole index, never a shared index in the git
-    // folder.
-    await git(
-      place.top,
-      [
-        "-c",
-        "core.splitIndex=false",
-        "update-index",
-        "-q",
-        "--ignore-submodules",
-        "--refresh",
-      ],
-      signal,
-      undefined,
-      { ...config, GIT_INDEX_FILE: path },
-    )
-  }
-  if (signal.aborted) throw new ChangesTimeout()
-  return path
-}
-
-function exists(path: string): Promise<boolean> {
-  return access(path).then(
-    () => true,
-    () => false,
-  )
-}
-
-/**
- * Reads the changes of a place: null when the folder is in no git work
- * tree. It throws when git fails, and `ChangesTimeout` when the read takes
- * longer than the limit. `memo` keeps the refs, the counts and the copy of
- * the index of a watch.
- */
+/** Git supplies object IDs and attributes. All work-tree comparisons run here. */
 export async function readChanges(
   folder: string,
   {
@@ -1861,14 +899,9 @@ export async function readChanges(
   try {
     return await readWith(folder, limitMs, held)
   } catch (error) {
-    // A read that ran out of time may have hashed files whose only change
-    // is their time: the next read refreshes the copy first.
-    if (error instanceof ChangesTimeout && held.index !== null) {
-      held.index.stale = true
-    }
+    if (error instanceof DOMException && error.name === "TimeoutError")
+      throw new ChangesTimeout()
     throw error
-  } finally {
-    if (memo === undefined) await dropChangesMemo(held)
   }
 }
 
@@ -1908,24 +941,27 @@ async function readWith(
     if (found.code === 0) mergeBase = found.out.trim()
   }
   const own = head.code === 0 && ownBranch(base, current)
-  const { config, drivers } = await noFilters(top, signal)
-  const index = await indexCopy(known.place, memo, signal, config)
-  const seen = { statOnly: 0 }
-  const diffConfig =
-    index === null ? config : { ...config, GIT_INDEX_FILE: index }
-  const diff = (rev: string, head?: string) =>
-    readDiff(top, rev, signal, diffConfig, seen, head)
-  const [headDiff, baseDiff, others, ahead] = await Promise.all([
-    diff(from),
-    // The branch view adds the committed paths: a push sends them.
-    mergeBase === null ? null : diff(mergeBase, from),
-    git(
+  const run = async (args: string[], input?: string | Buffer) => {
+    const result = await git(
       top,
-      ["ls-files", "--others", "--exclude-standard", "-z"],
+      args,
       signal,
-      undefined,
-      {},
+      input,
+      { GIT_NO_REPLACE_OBJECTS: "1" },
       { bytes: true },
+    )
+    if (args[0] === "config" && result.code === 1) return ""
+    return ok(result, args[0] ?? "")
+  }
+  const [{ head: uncommitted, branch, filtered }, ahead] = await Promise.all([
+    changedFiles(
+      top,
+      known.place.gitDir,
+      from,
+      mergeBase,
+      run,
+      memo.counts,
+      signal,
     ),
     own
       ? aheadSince(known, mergeBase, signal).then((since) =>
@@ -1933,80 +969,12 @@ async function readWith(
         )
       : null,
   ])
-
-  if (index !== null) {
-    // Git reads a missing index file as an empty index, and would list each
-    // file as deleted: a sweep of the temp folder can remove the copy.
-    if (!(await exists(index))) {
-      throw new Error("The copy of the index went during the read.")
-    }
-    if (memo.index !== null) memo.index.stale = seen.statOnly > 0
-  }
-
-  // The untracked files are in the work tree of both views. A nested
-  // repository shows as its folder, with a `/` at the end: it is not a file.
-  const untracked = ok(others, "ls-files")
-    .split("\0")
-    .filter((path) => path !== "" && !path.endsWith("/"))
-  await dropSameBinaries(top, [headDiff, baseDiff], signal, config)
-  const uncommitted = rowsOf(headDiff, untracked)
-  const branch = baseDiff === null ? null : rowsOf(baseDiff, untracked)
-  const views = {
-    // A row of a closed folder whose file the index holds as in HEAD is no
-    // known change (`unknown`): the next commit does not change the file,
-    // so the uncommitted view leaves it out. A staged removal or a staged
-    // edit stays.
-    uncommitted: capped(
-      [...uncommitted.values()].filter((row) => row.unknown !== true),
-    ),
-    branch:
-      branch === null
-        ? null
-        : capped(
-            [...branch.values()].map((row) =>
-              // A row of a closed folder whose file the index holds as in
-              // HEAD is no known change: git lists the file as deleted, as
-              // it cannot search the folder. A staged removal or a staged
-              // edit is a change.
-              uncommitted.has(row.path) &&
-              uncommitted.get(row.path)?.unknown !== true
-                ? { ...row, uncommitted: true as const }
-                : row,
-            ),
-          ),
-  }
-
-  // The same path may have a different old blob in each view.
-  const shown = [...views.uncommitted.files, ...(views.branch?.files ?? [])]
-  const [counts, filtered] = await Promise.all([
-    countAll(
-      top,
-      shown.filter((row) => row.fresh === true),
-      memo,
-      signal,
-      config,
-    ),
-    // Only the listed paths of the uncommitted view, so `filtered` never
-    // holds more than `PLACE_FILES_CAP` paths.
-    filteredPaths(
-      top,
-      views.uncommitted.files.slice(0, PLACE_FILES_CAP).map((row) => row.path),
-      drivers,
-      signal,
-      {},
-      true,
-    ),
-  ])
   if (signal.aborted) throw new ChangesTimeout()
-  const listOf = (view: { files: Row[]; more: number }) => ({
-    files: view.files.map((row) => finish(row, counts)),
-    more: view.more,
-  })
   return {
-    uncommitted: listOf(views.uncommitted),
-    ...(views.branch === null || base === null
+    uncommitted: listOf(uncommitted),
+    ...(mergeBase === null || base === null
       ? {}
-      : { branch: { ...listOf(views.branch), base: base.name } }),
+      : { branch: { ...listOf(branch), base: base.name } }),
     ...(current === null
       ? {}
       : { current: current.replace(/^refs\/heads\//, "") }),
@@ -2308,11 +1276,6 @@ export function makeChangesWatch(options: {
     for (const stop of pushStops) stop()
     pushStops = []
     clearTimers()
-    // A read that still runs can make a copy of the index in the old memo.
-    const old = memo
-    void Promise.resolve(reading)
-      .catch(() => {})
-      .then(() => dropChangesMemo(old))
     memo = newChangesMemo()
     current = null
     failed = null

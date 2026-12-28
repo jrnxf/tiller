@@ -13,7 +13,6 @@ import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { spawn, type ChildProcess } from "node:child_process"
 import {
-  appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -1830,11 +1829,7 @@ describe("the runner core", () => {
     await runner.command({ ...create(h, "edit"), place: { folder: place } })
     await driver(h).held()
     // Before the first reader: the watch reads only while one is open.
-    // A filter driver name that is not UTF-8 makes each read throw.
-    appendFileSync(
-      join(place, ".git", "config"),
-      Buffer.from('[filter "bad\xff"]\n\tclean = cat\n', "latin1"),
-    )
+    writeFileSync(join(place, ".git", "index"), "broken")
 
     const follow = runner.follow(h.thread, null)
     if (follow === null) throw new Error("The core holds no such thread.")
@@ -1851,9 +1846,7 @@ describe("the runner core", () => {
 
     expect(state?.changes).toBe("reading")
     const error = state?.changesError
-    expect(error?.reason).toBe(
-      "A filter driver name in the git config is not UTF-8.",
-    )
+    expect(error?.reason).toBe("The git index of this folder is damaged.")
     // The first failed read waits 10s (thread protocol spec 5.3).
     expect(error?.retryAt).toBeGreaterThan(at)
     expect(error?.retryAt).toBeLessThanOrEqual(at + 10_000)
