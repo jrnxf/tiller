@@ -39,10 +39,17 @@ import {
   type ApprovedCommandRows,
 } from "./approved-commands"
 import { attachmentRows, type AttachmentRows } from "./attachments"
+import {
+  automationEventRows,
+  type AutomationEventRows,
+} from "./automation-events"
+import { automationRunRows, type AutomationRunRows } from "./automation-runs"
+import { automationRows, type AutomationRows } from "./automations"
 import { eventRows, type EventRows } from "./events"
 import { migrate } from "./migrate"
 import { receiptKey } from "./receipt-key"
 import { run } from "./run"
+import { runLogReads, type RunLogReads } from "./run-log"
 import {
   attachmentRefs,
   driver,
@@ -458,6 +465,20 @@ export type Store = {
   readonly events: EventRows
   /** The pairings and the paired devices (no server spec 5.2). */
   readonly access: AccessRows
+  /** The automations, their settings and the last tick (no server 5.8). */
+  readonly automations: AutomationRows
+  /** The history of the automations. */
+  readonly automationRuns: AutomationRunRows
+  /** The GitHub events that the automations took. */
+  readonly automationEvents: AutomationEventRows
+  /** What the log says of the runs of the automations. */
+  readonly runLog: RunLogReads
+  /**
+   * Does writes of more than one kind as one: all of them, or none when
+   * `work` throws. A call inside another one takes back only its own writes.
+   * `work` never waits, and stages no entry of a lane.
+   */
+  transact<T>(work: () => T): T
   close(): void
 }
 
@@ -1167,6 +1188,7 @@ export function openStore(options: StoreOptions): Store {
   }
 
   const files = attachmentRows(orm)
+  const automationEvents = automationEventRows(orm)
 
   return {
     runnerId: () => id,
@@ -1174,6 +1196,11 @@ export function openStore(options: StoreOptions): Store {
     approvedCommands: approvedCommandRows(orm, now),
     events: eventRows(orm, now),
     access: accessRows(orm),
+    automations: automationRows(orm, id),
+    automationRuns: automationRunRows(orm, automationEvents),
+    automationEvents,
+    runLog: runLogReads(orm),
+    transact: (work) => orm.transaction(work, { behavior: "immediate" }),
     acpAgents: acpAgentRows(orm, {
       receiptKey: key,
       checkpoint: () => {

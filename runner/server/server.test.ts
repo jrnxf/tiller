@@ -675,6 +675,20 @@ describe("the server on the Unix socket", () => {
     expect((await h.get(`/v1/threads/${body}/events`)).status).toBe(404)
   })
 
+  // Bug: Claude Code takes the hooks, the permissions and `.mcp.json` of a
+  // worktree from its main checkout, and the trust check reads the folder only.
+  test("an app makes the agent load the config of a folder that I never trusted", async () => {
+    const h = harness()
+    const thread = crypto.randomUUID()
+    const answer = await h.post(`/v1/threads/${thread}/commands`, {
+      ...create(thread, "a"),
+      place: { worktree: { main: "/etc", base: "abc" } },
+    })
+    expect(answer.status).toBe(403)
+    expect(await answer.json()).toMatchObject({ code: "place_refused" })
+    expect(h.core.threads()).toEqual([])
+  })
+
   // Bug: only the tool server and the runner may mark a message as from an
   // agent. An app that sends `from` puts words in another thread's mouth.
   test("an app can forge a sender by passing `from` through the socket", async () => {
