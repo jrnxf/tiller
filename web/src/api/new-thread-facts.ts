@@ -26,6 +26,7 @@ import {
   protocolRepositoriesQuery,
   protocolThreadsQuery,
 } from "./protocol-source"
+import { useThreadList, useThreadListValue } from "@/app/thread-list"
 
 import type {
   HubRunner,
@@ -98,10 +99,14 @@ function failedSoFar(
   return query.isError || query.data === undefined
 }
 
-/** The facts of the runner of the page. `down`: the loader got no answer. */
+/**
+ * The facts of the runner of the page. `down`: the loader got no answer.
+ * `away`: the machine at the door does not answer now.
+ */
 export function useRunnerFacts(
   client: ProtocolClient,
   down: boolean,
+  away: boolean,
 ): RunnerFacts {
   // The loader filled both, unless the runner was down. Then the page shows
   // with no folder and the reason, and fills when a refetch answers.
@@ -135,9 +140,37 @@ export function useRunnerFacts(
     providers.data === undefined
   const failed =
     down || providersFailed || failedSoFar(info) || failedSoFar(threads)
-  const summaries = threads.data ?? NO_SUMMARIES
-  const self = info.data ?? null
+  // At the door, the machine can be off. The first message then waits on
+  // this device, and the page takes what the kept thread list says.
+  const list = useThreadList()
+  const retrying = useThreadListValue(
+    ({ sources }) => sources[0]?.connection === "retrying",
+  )
+  const kept = away ? (list.snapshot().sources[0]?.info ?? null) : null
+  const gone = kept !== null && (down || failed || retrying)
+  const summaries = React.useMemo(
+    () =>
+      gone
+        ? atHome(list.snapshot().all.map(({ summary }) => summary))
+        : (threads.data ?? NO_SUMMARIES),
+    [gone, list, threads.data],
+  )
+  const self = info.data ?? kept
   const { inline: name } = ownMachine(self?.name)
+  if (gone && self !== null) {
+    return {
+      runner: { id: self.id, name, away: true },
+      runners: [{ id: self.id, name, own: true, state: "offline" }],
+      pickRunner: () => {},
+      summariesOf: () => summaries,
+      providers: providers.data ?? providerOptions(summaries, null),
+      providersFailed: false,
+      rows: repositories.data ?? null,
+      missing: false,
+      problem: null,
+      readAgain: () => undefined,
+    }
+  }
   return {
     runner: self === null ? null : { id: self.id, name, away: false },
     // At the door, the place chip names the machine. It has one choice.

@@ -1,5 +1,6 @@
 export * from "./keep"
 export * from "./outbox"
+export * from "./outbox-view"
 export {
   openSavedThreads,
   type SavedFollow,

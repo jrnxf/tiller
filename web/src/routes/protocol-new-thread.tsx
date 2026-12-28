@@ -67,6 +67,7 @@ import {
   type RunnerFacts,
 } from "@/api/new-thread-facts"
 import { HOST_SPEAKS, type ChooseFolder } from "@/api/new-thread-ports"
+import { outbox } from "@/api/outbox"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { Leaf } from "@/components/brand"
 import {
@@ -80,6 +81,7 @@ import {
 import { depart } from "@/components/new-thread/send-motion"
 import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
+import { isAway, useRunnerView } from "@/components/runner-state"
 import { PHONE_BOX, PHONE_COMPOSER } from "@/components/thread/composer-frame"
 import {
   DraftFileRow,
@@ -683,7 +685,8 @@ export function ProtocolNewThreadPage({
 }
 
 function OnRunner({ down, ...page }: PageProps) {
-  const facts = useRunnerFacts(page.client, down)
+  const away = isAway(useRunnerView())
+  const facts = useRunnerFacts(page.client, down, away)
   return <NewThreadPage {...page} remote={atDoor} facts={facts} />
 }
 
@@ -1050,6 +1053,18 @@ function NewThreadPage({
       kept.current = command
       setError(reasonOf(failure))
       setSending(false)
+      return
+    }
+    if (waits && outbox !== null) {
+      // The machine did not make the thread, so no stream is there. The
+      // message waits on this device, and the page of the thread shows it.
+      setSending(false)
+      setText("")
+      draftFiles.clear()
+      void navigate({
+        to: "/threads/$threadId",
+        params: { threadId: command.thread },
+      })
       return
     }
     // The page reads the stream of the new thread up to `live` before it

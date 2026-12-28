@@ -90,6 +90,7 @@ import {
   ThreadPopover,
   type ThreadPopoverHandle,
 } from "@/components/thread-popover"
+import { WaitingThreads } from "@/components/thread/waiting-threads"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1694,6 +1695,12 @@ export function ThinSidebar({
               {screens.automations.label}
             </span>
           </Link>
+          {!needsOnly && (
+            <WaitingThreads
+              selected={selectedThread}
+              onNavigate={onRowNavigate}
+            />
+          )}
           {!snapshot.loaded ? (
             <SkeletonRows />
           ) : groups.length === 0 ? (

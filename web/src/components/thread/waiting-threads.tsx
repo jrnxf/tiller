@@ -1,0 +1,232 @@
+// The new threads that wait on this device for the machine (no server spec
+// 5.5): the group over the thread list, and the page of one of them. The
+// machine did not make the thread yet, so no log and no summary exist.
+import {
+  heldMessageOf,
+  outboxDelivery,
+  type OutboxAnswer,
+  type Outgoing,
+} from "@jrnxf/tiller/chat/client"
+import { Link, useNavigate, useRouter } from "@tanstack/react-router"
+import * as React from "react"
+
+import { newThreadDraft } from "./new-thread-draft"
+import { PendingMessage } from "./thread-composer"
+import {
+  outbox,
+  useOutbox,
+  waitingThreads,
+  type WaitingThread,
+} from "@/api/outbox"
+import { useOwnMachine } from "@/api/own-machine"
+import { newThreadTo } from "@/components/nav"
+import { PageHeader } from "@/components/page"
+import { useIsPhone } from "@/hooks/use-media-query"
+import { cn } from "@/lib/utils"
+
+const titleOf = ({ command }: WaitingThread) =>
+  command.message.text.trim().split("\n")[0] || "New thread"
+
+/** "Waiting", or why the thread did not start. */
+const stateOf = ({ row }: WaitingThread) =>
+  row.state === "refused"
+    ? "Not started"
+    : row.starts > 0
+      ? "No answer yet"
+      : "Waiting"
+
+/** The group over the thread list. With no thread that waits, nothing. */
+export function WaitingThreads({
+  phone = false,
+  selected,
+  onNavigate,
+}: {
+  phone?: boolean
+  selected?: string | undefined
+  onNavigate?: (() => void) | undefined
+}) {
+  const waiting = waitingThreads(useOutbox())
+  if (waiting.length === 0) return null
+  return (
+    <section
+      data-slot="waiting-threads"
+      className={cn("flex shrink-0 flex-col", phone ? "mt-0.5" : "gap-0.5")}
+    >
+      <h2
+        className={cn(
+          "flex h-7 items-center gap-2 text-xs font-semibold text-muted-foreground",
+          !phone && "px-2",
+        )}
+      >
+        Waiting
+        <span className="meta-size font-normal num">{waiting.length}</span>
+      </h2>
+      {waiting.map((one) => (
+        <Link
+          key={one.command.thread}
+          to="/threads/$threadId"
+          params={{ threadId: one.command.thread }}
+          onClick={onNavigate}
+          data-slot="waiting-row"
+          data-thread={one.command.thread}
+          data-selected={selected === one.command.thread || undefined}
+          className={cn(
+            "flex min-w-0 shrink-0 items-center gap-2 outline-none",
+            phone
+              ? "border-b py-2.5 text-base/5.5 last:border-b-0 focus-visible:bg-muted active:bg-muted"
+              : "rounded-md px-2 py-2 text-sm hover:bg-sidebar-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50 data-selected:bg-sidebar-accent",
+          )}
+        >
+          <span className="min-w-0 truncate">{titleOf(one)}</span>
+          <span
+            className={cn(
+              "ml-auto shrink-0 text-xs",
+              one.row.state === "refused"
+                ? "text-destructive"
+                : "text-muted-foreground",
+            )}
+          >
+            {stateOf(one)}
+          </span>
+        </Link>
+      ))}
+    </section>
+  )
+}
+
+/** The page of a new thread that waits. It ends when the machine makes it. */
+export function WaitingThreadPage({ threadId }: { threadId: string }) {
+  const { rows, ended } = useOutbox()
+  const one = waitingThreads({ rows, ended }).find(
+    ({ command }) => command.thread === threadId,
+  )
+  const machine = useOwnMachine().inline
+  const phone = useIsPhone()
+  const navigate = useNavigate()
+  const router = useRouter()
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  // The owner drops it here, so the page leaves by itself.
+  const leaving = React.useRef(false)
+  const gone = one === undefined
+  // The machine made it, or another tab dropped it: the route looks again.
+  // The page keeps its words until the thread takes its place.
+  const [last, setLast] = React.useState(one)
+  if (one !== undefined && one.row !== last?.row) setLast(one)
+  const end = last === undefined ? undefined : ended.get(last.row.id)
+  React.useEffect(() => {
+    if (!gone || leaving.current) return
+    if (end === "taken_back" || end === "removed") {
+      void navigate({ to: "/", replace: true })
+    } else void router.invalidate()
+  }, [gone, end, router, navigate])
+  const shown = one ?? last
+  if (shown === undefined) return null
+  const { row, command } = shown
+  const message = heldMessageOf(command)
+  if (message === null) return null
+
+  /** Runs an act on the thread, and says why it failed. */
+  const act = async (work: () => Promise<OutboxAnswer | void>) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await work()
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "It did not work. Try again.",
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** The words go back to the new thread page. No thread is left. */
+  const leave = () => {
+    const words = [command.message.text, newThreadDraft.read()]
+    newThreadDraft.write(
+      words.filter((text) => text.trim() !== "").join("\n\n"),
+    )
+    const { folder } = command.place
+    void navigate({
+      to: newThreadTo(phone),
+      replace: true,
+      state:
+        folder === undefined
+          ? {}
+          : { startsIn: { runner: command.runner, folder } },
+    })
+  }
+
+  const drop = (work: () => Promise<boolean>) =>
+    act(async () => {
+      leaving.current = true
+      const dropped = await work().catch((failure: unknown) => {
+        leaving.current = false
+        throw failure
+      })
+      // False: it left for the machine in the meantime, and its line says so.
+      if (dropped) leave()
+      else leaving.current = false
+    })
+
+  const refused = row.state === "refused"
+  const outgoing: Outgoing = {
+    command: message,
+    state: refused ? "refused" : "held",
+    reason: row.reason?.message ?? null,
+    code: row.reason?.code ?? null,
+  }
+  const delivery = refused || gone ? null : outboxDelivery(row, machine)
+  const place = command.place.folder?.split("/").findLast(Boolean)
+  return (
+    <div
+      data-slot="waiting-thread"
+      data-state={row.state}
+      className="flex h-full min-h-0 flex-col"
+    >
+      <PageHeader title={titleOf(shown)} />
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4.5">
+        <div className="mx-auto flex max-w-(--chat-width) flex-col gap-4">
+          <PendingMessage
+            message={outgoing}
+            delivery={delivery}
+            takeBack={
+              delivery?.kind === "waiting"
+                ? {
+                    label: "Take back",
+                    pending: busy,
+                    run: () =>
+                      void drop(
+                        async () => (await outbox?.takeBack(row.id)) === true,
+                      ),
+                  }
+                : undefined
+            }
+            onRetry={() => void act(async () => outbox?.retry(row.id))}
+            onRemove={() =>
+              void drop(async () => {
+                await outbox?.remove(row.id)
+                return true
+              })
+            }
+          />
+          {error !== null && (
+            <p role="alert" className="self-end text-xs text-destructive">
+              {error}
+            </p>
+          )}
+          {!refused && (
+            <p className="text-center text-xs text-muted-foreground">
+              The thread starts
+              {place === undefined ? "" : ` in ${place}`} when {machine}{" "}
+              answers.
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

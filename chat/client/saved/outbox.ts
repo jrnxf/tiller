@@ -111,6 +111,7 @@ export const OUTBOX_REFUSAL = {
 
 /** The machine does not answer, and this device cannot keep the command. */
 export class CannotWait extends Error {
+  readonly code = "cannot_wait"
   constructor() {
     super(
       "The machine does not answer, and this browser cannot keep the message until it does. Send it again later.",
@@ -124,6 +125,7 @@ export class CannotWait extends Error {
  * retry must use the same id.
  */
 export class NoAnswer extends Error {
+  readonly code = "no_answer"
   constructor() {
     super("The machine did not answer. It may have got this. Try again.")
     this.name = "NoAnswer"
