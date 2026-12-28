@@ -1,6 +1,6 @@
-// The shared streams of a page: one request for each shared stream (./routes), and a body
-// of its own for each asker. Pure code with no DOM and no React, so it can
-// run in a worker for each tab of a browser.
+// The shared streams of a page: one request for each shared stream (./routes),
+// and a body of its own for each asker. Pure code with no DOM and no React, so
+// it can run in a worker for each tab of a browser.
 // - It has no retry policy. When the request ends or fails, each body
 //   ends or fails, and the read loop of each asker asks again. The first ask
 //   opens the next request, and the others join it.

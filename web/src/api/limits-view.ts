@@ -39,7 +39,8 @@ export function newestLimits(
 
 /**
  * From this age, a reading of another machine shows its age also while the
- * machine is online. The runner asks Codex again after 10m, and the app reads each half minute, so a younger one is current.
+ * machine is online. The runner asks Codex again after 10m, and the app reads
+ * each half minute, so a younger one is current.
  */
 const OLD_READING_MS = 15 * 60_000
 
@@ -145,10 +146,10 @@ const LIMIT_KINDS: ReadonlySet<ProviderInfo["kind"]> = new Set([
 /**
  * The meter cards of the skeleton of Usage, before the limits read
  * answers: two windows for each ready provider that gives plan limits.
- * Before the provider list answers, two: the shell carries its own Claude. The answer can still differ (Claude gives its
- * windows after its first turn, and a provider can give one window), so the
- * meters are the last part of Usage, and a change of their height moves
- * nothing on the screen.
+ * Before the provider list answers, two: the shell carries its own Claude. The
+ * answer can still differ (Claude gives its windows after its first turn, and a
+ * provider can give one window), so the meters are the last part of Usage, and
+ * a change of their height moves nothing on the screen.
  */
 export function skeletonMeters(
   providers: readonly ProviderInfo[] | undefined,

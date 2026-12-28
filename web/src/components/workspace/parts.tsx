@@ -11,7 +11,8 @@ import { cn } from "@/lib/utils"
 
 /**
  * The quota of the plan week (spec 5.12): the weekly window with the highest
- * use, from the machines of the page (more drivers spec 5.8). Null with no current reading.
+ * use, from the machines of the page (more drivers spec 5.8). Null with no
+ * current reading.
  */
 export function useQuota(): Quota | null {
   const { limits } = usePlanUsageRead()

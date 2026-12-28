@@ -26,8 +26,9 @@ export type RunnerFolder = { folder: string; repository: string | null }
 /**
  * The rows of the Repositories screen: one for each folder in the places of
  * the summaries, then each folder of the runner's list that no summary
- * names. The groups keep the order of the list, and the others follow by name. The screen and
- * the count of its section both read these rows, so the two agree.
+ * names. The groups keep the order of the list, and the others follow by name.
+ * The screen and the count of its section both read these rows, so the two
+ * agree.
  */
 export function repositoryRows(
   groups: readonly ThreadGroup[],

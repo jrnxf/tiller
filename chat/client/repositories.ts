@@ -1,6 +1,7 @@
 // The repository list of a runner and its trust marks, from the app (thread
 // screens issue 12, runner spec 5.11): `GET` and `POST /v1/repositories`.
-// An older runner answers 404. Pure over a request function, so `bun test` covers it.
+// An older runner answers 404. Pure over a request function, so `bun test`
+// covers it.
 import {
   repositoryListSchema,
   repositorySchema,

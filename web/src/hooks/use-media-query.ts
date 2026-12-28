@@ -1,6 +1,6 @@
 import * as React from "react"
 
-/** True while the media query matches. False on the runner. */
+/** True while the media query matches. False where there is no window. */
 export function useMediaQuery(query: string): boolean {
   const subscribe = React.useCallback(
     (onChange: () => void) => {

@@ -118,10 +118,10 @@ const shellRoute = createRoute({
 
 // The new thread: its data and its page, for `/` and for `/threads/new`.
 // A window with a thread source (the shell, the door of a runner, or the fake
-// source of a dev build) opens the new thread of that source (thread screens issue 06).
-// A runner that does not answer still shows the page, with an error line. An old link can
-// hold `?agent=`, the agent in code that the form opened on: it changes
-// nothing.
+// source of a dev build) opens the new thread of that source (thread screens
+// issue 06). A runner that does not answer still shows the page, with an error
+// line. An old link can hold `?agent=`, the agent in code that the form opened
+// on: it changes nothing.
 const newThreadLoader = async () => {
   const client = await protocolClient()
   if (client === null) throw new Error("This window has no source of threads.")
@@ -305,9 +305,9 @@ const threadRoute = createRoute({
       return { kind: "waiting" as const, machine: waiting.machine }
     }
     // The machines decide: a thread that one of them holds gets the thread
-    // view, and any other id is gone. A runner that is down does not fail the route (desktop
-    // shell 5.5): the page then reads the info of the source from the thread
-    // list.
+    // view, and any other id is gone. A runner that is down does not fail the
+    // route (desktop shell 5.5): the page then reads the info of the source
+    // from the thread list.
     const source =
       linked === null
         ? await threadSourceOf(queryClient, threadId)

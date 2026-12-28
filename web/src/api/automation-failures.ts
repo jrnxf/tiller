@@ -1,6 +1,6 @@
 // What a failed run says, and what the owner can do about it (automations
-// spec 5.11). The reason of a run is a code of the runner, of the runner or
-// of the turn. No code shows on the screen.
+// spec 5.11). The reason of a run is a code of the runner or of the turn.
+// No code shows on the screen.
 import { cutTurnLine } from "@jrnxf/tiller/chat/client"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"

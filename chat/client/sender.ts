@@ -18,7 +18,8 @@ const NO_NAME = "your phone"
 
 /**
  * The name of the device of the owner that sent a message or a command
- * (`from` of the `device` kind), or null when no device of the owner sent it: the Mac, a thread, the watch or an automation.
+ * (`from` of the `device` kind), or null when no device of the owner sent it:
+ * the Mac, a thread, the watch or an automation.
  */
 export function deviceOf(message: { from?: unknown }): string | null {
   const parsed = deviceFromSchema.safeParse(message.from)
