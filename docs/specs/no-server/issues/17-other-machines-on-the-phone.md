@@ -1,6 +1,10 @@
 # Other machines as sources on the phone
 
-Status: not started.
+Status: items 1, 2, 3 and 5 are built in PR @@. Items 4 and 6 (the phone side) are not started. Changed from the plan:
+
+- The home and the list of machines are settings of the door that only the socket changes. The Mac app sets them over SSH together with the key, and `tiller-runner home` and `tiller-runner machine` set them on a host with no Mac app.
+- A runner keeps a subscription that gets "gone" in its first 60s, because the push service of Google sends a false one (spec section 2.6).
+- A push of a second machine links to the page of the home, with `?machine=<runner id>`.
 
 Wave 4. Spec: [tiller with no server](../spec.md), section 5.7.
 
@@ -29,6 +33,65 @@ One list on one phone.
 - "any site reads my second machine"
 - "my second machine finished and my phone stayed quiet"
 - "the door gives the private push key to a device"
+
+## Contract for the phone side
+
+The home is the machine whose page the phone installed. A second machine is any other one.
+
+### What the owner does first
+
+- The Mac app gives a machine the push key and the origin of the home, and gives the home the origin of the machine. It does this at the add and at each Reconnect, over one SSH call. The private key is only in the stdin of that call.
+- It knows an origin only while that door is on. When the owner turns on a door later, or moves it, a Reconnect tells the other side.
+- With no Mac app: `tiller-runner home https://<home>` on the second machine, and `tiller-runner machine add https://<machine>` on the home. This does not share the push key.
+- One machine has one home. A new home replaces the old one, and ends each open connection.
+
+### What the page calls
+
+At the home, with its cookie as today:
+
+| Request | Answer |
+|---|---|
+| `GET /v1/door/machines` | `{ machines: string[] }`: the origins that the page may connect to (`machineOriginsSchema`). The page can show a machine only when its origin is here |
+
+At a second machine, each path of the door as at the home (`DOOR_PATHS` in `runner/server/door-paths.ts`), with `Authorization: Bearer <credential>`, `Protocol-Version` and `credentials: "omit"`:
+
+- **Pairing.** `POST /v1/pair/redeem` with `{ code, kind: "device", client: "browser", name }`. The answer is `{ id, kind: "device", credential }` and no cookie. When the page has an old bearer of this machine, it sends it in `Authorization`, and the runner removes that old device.
+- **Request headers** that the page may send: `authorization`, `content-type`, `last-event-id`, `Protocol-Version` and the commands header (`HOME_HEADERS` in `runner/server/door.ts`). Another header that a browser does not always allow fails the preflight.
+- **Answer headers** that the page can read, beside the ones that a browser always shows: `Automations-Version` and `Retry-After`.
+- **Streams** need `fetch`, as `EventSource` sends no bearer.
+- **Attachments.** An `<img>` sends no bearer. The page fetches the file and shows a `blob:` URL, which the policy allows.
+
+### Errors
+
+| What the page sees | What it means |
+|---|---|
+| A `TypeError` of `fetch` | The machine is off, or does not name this home, or is not in the list of the home. The browser hides which one, so the text for the owner must name the first two. The page checks the third with `GET /v1/door/machines` |
+| 401 `signin_required` | The bearer ended, or the owner removed the device there. Pair again |
+| 400 `pairing_invalid`, 429 `pairing_limit` or `redeem_limit` | As at the home |
+| 403 `origin_refused` | The page never reads it, because a refused origin gets no CORS header |
+
+### Push
+
+- The phone has one subscription, made with the key of the home. It sends the same one to each machine: `PUT /v1/push` with `{ endpoint, keys }`, and again when the endpoint changes.
+- Before that, it compares the `publicKey` of `GET /v1/push` at both. Equal: the machine shares the key, and its pushes arrive. Different: they do not. The page then sends no subscription there, removes one that it has there (`DELETE /v1/push`), and says so. A live subscription makes the machine keep its own key, so without the removal a Reconnect could not share it.
+- A tap opens `<home>/threads/<thread>?machine=<runner id>`. The runner id is the `id` of `GET /v1/info` of that machine. A link with no `machine` is a thread of the home.
+- The service worker reports a push to the home only, so the "last push" of the second machine does not move.
+
+### The page and its policy
+
+The `connect-src` is in the header of `index.html`, from the moment of the load. After the owner adds a machine, an open page and the saved page of the service worker still have the old policy. The page must compare `GET /v1/door/machines` with what it can reach, save the page again and reload.
+
+### Why this way
+
+- The list is changed only on the socket. A path of the door would let a stolen device credential, or a script in the page, open the page to a site of its own. Each change is a line in the log. The other design, a door path that tells each other device, lost: the notice comes after the harm.
+- The second machine learns its home before any pairing, because a preflight request has no body and no credential. Learning it from the pairing lost.
+- A cookie of a second machine counts for nothing in a request of the home page. Two machines of one network are one site, so the browser can send it.
+- A machine whose own key has a live subscription keeps its key. A replacement would end the pushes of a phone that works.
+- The Mac app takes the origin of a machine from the answer of that machine. A host that the owner added can so name an origin for the page of the home. It gets no more than the owner gives it: a page that may connect there, and no credential.
+
+### Not tested
+
+An iPhone, Safari, Apple's push service, and a real SSH server (the checks ran the commands through a local shell in its place).
 
 ## Dependencies
 
