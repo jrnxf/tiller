@@ -253,6 +253,7 @@ function machineOf(
     stopsAtLogout: boolean
     logoutScope: RemoteMachine["logoutScope"]
     atReboot: RemoteMachine["atReboot"]
+    lostEnv: string[]
   },
   result: SshResult,
   failed: RemoteFault | null,
@@ -287,6 +288,7 @@ function machineOf(
     state: up ? "up" : "down",
     managed,
     atReboot: up ? start.atReboot : base.atReboot,
+    lostEnv: up ? start.lostEnv : base.lostEnv,
     fault:
       failed ??
       (down === null ? null : fault("start", "start", down.error, down.reason)),
@@ -357,6 +359,7 @@ export async function addMachine(
       stopsAtLogout: probed.probe.stopsAtLogout,
       logoutScope: known?.logoutScope ?? null,
       atReboot: known?.atReboot ?? null,
+      lostEnv: known?.lostEnv ?? [],
     },
     result,
     failed,
@@ -456,6 +459,7 @@ export async function removeMachine(
     runnerId: null,
     managed: null,
     atReboot: null,
+    lostEnv: [],
     fault: null,
     checkedAt: (deps.now ?? Date.now)(),
   }

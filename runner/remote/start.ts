@@ -59,6 +59,9 @@ const LAST_READ_MS = 1_000
 
 const POLL_MS = 100
 
+/** How often the start wait asks systemd for the state of our unit. */
+const STATE_MS = 500
+
 const runFileSchema = z.object({
   pid: z.number().int().positive(),
   startedAt: z.number(),
@@ -69,6 +72,8 @@ const runFileSchema = z.object({
   version: z.string().nullable().optional(),
   /** What a reboot does to its automations. An older runner has none. */
   atReboot: z.enum(["starts", "stops"]).nullable().optional(),
+  /** The names of the variables that keep it from being a service. */
+  lostEnv: z.array(z.string()).optional(),
 })
 
 export type RunFile = z.infer<typeof runFileSchema>
@@ -102,6 +107,11 @@ export type StartLine =
        * at boot. Null with no active automation, or when `start` cannot tell.
        */
       atReboot: AtReboot
+      /**
+       * The names of the variables of the runner that a service on this host
+       * would not have. With one, the runner makes no service.
+       */
+      lostEnv: string[]
     }
   | {
       ok: true
@@ -171,7 +181,7 @@ type Options = {
   /** The version of this command, or null from source. */
   version?: string | null
   /** The service that the runner installed for an automation, on Linux. */
-  service?: Pick<AddedUnit, "start"> | null
+  service?: Pick<AddedUnit, "settle" | "start" | "state"> | null
   startWaitMs?: number
   stopWaitMs?: number
 }
@@ -460,6 +470,7 @@ function upLine(
     version: run?.version ?? null,
     order: versionOrder(run?.version, own),
     atReboot: run?.atReboot ?? null,
+    lostEnv: run?.lostEnv ?? [],
   }
 }
 
@@ -467,9 +478,9 @@ function upLine(
 async function waitUp(
   folder: string,
   until: number,
-  gone: () => boolean,
+  gone: () => boolean | Promise<boolean>,
 ): Promise<{ socket: string; id: string; run: RunFile } | null> {
-  while (performance.now() < until && !gone()) {
+  while (performance.now() < until && !(await gone())) {
     const run = readRunFile(folder)
     if (run !== null) {
       const info = await readInfo(run.socket, until)
@@ -482,6 +493,9 @@ async function waitUp(
 
 export async function startRunner(options: Options): Promise<StartLine> {
   const { folder } = options
+  // Before the look for a runner: with linger off, the SSH login itself can
+  // start our unit, and the logout then ends it.
+  await settleService(options.service ?? null)
   // One wait for the whole command, the reads of a runner that does not
   // answer included.
   const until = performance.now() + (options.startWaitMs ?? START_WAIT_MS)
@@ -549,9 +563,30 @@ export async function startRunner(options: Options): Promise<StartLine> {
   // start it at this moment too, and then this start waits for the same one.
   // When systemd does not start it, the runner starts as a plain process.
   if (await startService(options.service ?? null)) {
-    const up = await waitUp(folder, until, () => false)
+    const service = options.service
+    const state = async () => (await service?.state()) ?? "runs"
+    let looked = performance.now()
+    let last = await state()
+    const up = await waitUp(folder, until, async () => {
+      if (performance.now() - looked >= STATE_MS) {
+        last = await state()
+        looked = performance.now()
+      }
+      return last === "ended"
+    })
     if (up !== null)
       return upLine(up.socket, up.id, up.run, true, false, options.version)
+    if (last === "ended") return startLimit()
+    if (last === "failed") {
+      return {
+        ok: true,
+        action: "start",
+        status: "down",
+        reason: "exited",
+        error:
+          "The service of the runner exited before it served. The log of the runner says why.",
+      }
+    }
     return {
       ok: true,
       action: "start",
@@ -579,17 +614,7 @@ export async function startRunner(options: Options): Promise<StartLine> {
   const up = await waitUp(folder, until, () => exit !== null)
   if (up !== null)
     return upLine(up.socket, up.id, up.run, true, false, options.version)
-  if (exit === 0) {
-    // The runner exits 0 before it serves only when it stops the loop.
-    return {
-      ok: true,
-      action: "start",
-      status: "down",
-      reason: "start-limit",
-      error:
-        "The runner failed to start 5 times in 5m, so it stops the loop. Its log says why.",
-    }
-  }
+  if (exit === 0) return startLimit()
   if (exit !== null) {
     return {
       ok: true,
@@ -606,6 +631,26 @@ export async function startRunner(options: Options): Promise<StartLine> {
     status: "down",
     reason: "timeout",
     error: `The runner did not serve ${socket} in ${Math.round((options.startWaitMs ?? START_WAIT_MS) / 1000)}s, so it was stopped.`,
+  }
+}
+
+/** The runner exits 0 before it serves only when it stops the loop. */
+function startLimit(): StartLine {
+  return {
+    ok: true,
+    action: "start",
+    status: "down",
+    reason: "start-limit",
+    error:
+      "The runner failed to start 5 times in 5m, so it stops the loop. Its log says why.",
+  }
+}
+
+async function settleService(service: Options["service"]) {
+  try {
+    await service?.settle()
+  } catch {
+    // The start then finds what runs, as with no service.
   }
 }
 

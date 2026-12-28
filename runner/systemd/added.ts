@@ -15,7 +15,7 @@
 // worse than a plain process: the user manager ends it at the last logout. So
 // no linger means no service.
 import { execFile } from "node:child_process"
-import { existsSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, realpathSync } from "node:fs"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -53,22 +53,44 @@ export type AddedUnitOptions = {
 
 export type AddedUnit = {
   /**
-   * Whose unit file is there. `owner`: a unit with no mark, or one of
-   * another data folder.
+   * Whose unit has the name. `owner`: a unit with no mark, one of another data
+   * folder, a link, or a unit in another folder of systemd.
    */
   whose(): Promise<"none" | "ours" | "owner">
-  /** Whether the unit starts at boot: it is enabled, and linger is on. */
+  /**
+   * Whether the unit starts the runner of this data folder at boot: it pins
+   * the folder, it is enabled, and linger is on.
+   */
   startsAtBoot(): Promise<boolean>
+  /**
+   * The environment that the user manager gives each service, or null when
+   * this machine starts no service at boot. Turns on linger first: without
+   * it, the user manager can be gone. A value with a special character has the
+   * quotes of `systemctl`, so only the names are exact.
+   */
+  managerEnv(): Promise<Record<string, string> | null>
   /**
    * Turns on linger, writes our unit and enables it, and starts nothing.
    * False when this machine cannot do it. Then no unit of ours is left.
    */
   install(): Promise<boolean>
   /**
+   * Turns on linger again when our unit is there and linger is off. When
+   * linger stays off, it stops and removes our unit: the user manager would
+   * end the runner at the logout of the SSH session that started it.
+   */
+  settle(): Promise<void>
+  /**
    * Makes our unit run this binary, then starts it. A unit that runs stays as
-   * it is. False when there is no unit of ours, or systemd does not start it.
+   * it is. False when there is no unit of ours, linger is off, or systemd does
+   * not start it.
    */
   start(): Promise<boolean>
+  /**
+   * What systemd does with our unit after a start. `ended`: the runner exited
+   * with status 0. `failed`: it failed, and systemd starts it again or gives up.
+   */
+  state(): Promise<"runs" | "ended" | "failed">
   /** Hands the start to systemd and does not wait for it. */
   queueStart(): Promise<boolean>
   /** Stops and removes our unit, and only ours. Throws when systemd fails. */
@@ -98,6 +120,15 @@ function real(path: string): string {
     return realpathSync(path)
   } catch {
     return resolve(path)
+  }
+}
+
+/** Something has the path, also a link to nothing. */
+function taken(path: string): "no" | "link" | "yes" {
+  try {
+    return lstatSync(path).isSymbolicLink() ? "link" : "yes"
+  } catch {
+    return "no"
   }
 }
 
@@ -132,23 +163,41 @@ export function makeAddedUnit(options: AddedUnitOptions): AddedUnit {
     return (await systemctl(args, timeout)).status === 0
   }
 
-  async function text(): Promise<string | null> {
+  async function text(path = unitPath): Promise<string | null> {
     try {
-      return await readFile(unitPath, "utf8")
+      return await readFile(path, "utf8")
     } catch {
       return null
     }
   }
 
-  async function whose() {
-    const unit = await text()
-    if (unit === null) return existsSync(unitPath) ? "owner" : "none"
+  /** The unit file that systemd uses, or null when it knows none. */
+  async function fragment(): Promise<string | null> {
+    const { out } = await systemctl([
+      "show",
+      "--property=FragmentPath",
+      "--value",
+      UNIT_NAME,
+    ])
+    return out.trim() === "" ? null : out.trim()
+  }
+
+  function pinsFolder(unit: string | null): boolean {
     const { data } = pinned(unit)
-    return isMarked(unit) &&
-      data !== undefined &&
-      real(data) === real(options.folder)
-      ? "ours"
-      : "owner"
+    return data !== undefined && real(data) === real(options.folder)
+  }
+
+  async function whose() {
+    const at = taken(unitPath)
+    // tiller writes no link, so a link is of the owner, also a broken one.
+    if (at === "link") return "owner"
+    const unit = await text()
+    if (at === "yes" && !(unit !== null && isMarked(unit) && pinsFolder(unit)))
+      return "owner"
+    // Such as a unit in /etc/systemd/user, which ours would hide.
+    const used = await fragment()
+    if (used !== null && real(used) !== real(unitPath)) return "owner"
+    return at === "yes" ? "ours" : "none"
   }
 
   async function lingers(): Promise<boolean> {
@@ -191,46 +240,85 @@ export function makeAddedUnit(options: AddedUnitOptions): AddedUnit {
     await replace(unitPath, (temp) => writeFile(temp, unit), 0o644)
   }
 
+  /** Takes our unit away, also when no user manager answers. */
+  async function drop() {
+    await systemctl(["disable", "--now", UNIT_NAME], STOP_MS)
+    const wants = join(dirname(unitPath), "default.target.wants", UNIT_NAME)
+    if (taken(wants) === "link") await rm(wants, { force: true })
+    await rm(unitPath, { force: true })
+    await systemctl(["daemon-reload"])
+  }
+
+  async function settle() {
+    if ((await whose()) === "ours" && !(await turnOnLinger())) await drop()
+  }
+
   async function install(): Promise<boolean> {
     if ((await whose()) === "owner") return false
-    if (!(await turnOnLinger()) || !(await managerAnswers())) return false
+    if (!(await turnOnLinger()) || !(await managerAnswers())) {
+      if ((await whose()) === "ours") await drop()
+      return false
+    }
+    // Only a user manager that answers knows a unit of another folder.
+    if ((await whose()) === "owner") return false
     // A path that a unit cannot hold throws here, before a write.
     await write()
     if (await ok(["daemon-reload"])) {
       // The user manager may read another config folder than this process,
       // and then the name can be a unit of someone else.
-      const { out } = await systemctl([
-        "show",
-        "--property=FragmentPath",
-        "--value",
-        UNIT_NAME,
-      ])
+      const used = await fragment()
       if (
-        out.trim() !== "" &&
-        real(out.trim()) === real(unitPath) &&
+        used !== null &&
+        real(used) === real(unitPath) &&
         (await ok(["enable", UNIT_NAME]))
       )
         return true
     }
-    await rm(unitPath, { force: true })
-    await systemctl(["daemon-reload"])
+    await drop()
     return false
   }
 
   return {
     whose,
     install,
+    settle,
     async startsAtBoot() {
-      return (await ok(["is-enabled", UNIT_NAME])) && (await lingers())
+      return (
+        pinsFolder(await text((await fragment()) ?? unitPath)) &&
+        (await ok(["is-enabled", UNIT_NAME])) &&
+        (await lingers())
+      )
+    },
+    async managerEnv() {
+      if (!(await turnOnLinger()) || !(await managerAnswers())) return null
+      const { out } = await systemctl(["show-environment"])
+      const found: Record<string, string> = {}
+      for (const line of out.split("\n")) {
+        const at = line.indexOf("=")
+        if (at > 0) found[line.slice(0, at)] = line.slice(at + 1)
+      }
+      return found
+    },
+    async state() {
+      const { out } = await systemctl([
+        "show",
+        "--property=ActiveState,SubState",
+        UNIT_NAME,
+      ])
+      if (/^ActiveState=inactive$/m.test(out)) return "ended"
+      return /^(?:ActiveState=failed|SubState=auto-restart.*)$/m.test(out)
+        ? "failed"
+        : "runs"
     },
     async start() {
+      await settle()
       if ((await whose()) !== "ours") return false
       await write()
       return (await ok(["daemon-reload"])) && (await ok(["start", UNIT_NAME]))
     },
     queueStart: () => ok(["start", "--no-block", UNIT_NAME]),
     async remove() {
-      const unit = await text()
+      const unit = taken(unitPath) === "yes" ? await text() : null
       if (unit === null || !isMarked(unit)) return
       const { status } = await systemctl(
         ["disable", "--now", UNIT_NAME],

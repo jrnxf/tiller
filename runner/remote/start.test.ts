@@ -342,8 +342,6 @@ test("a read of a runner that does not answer runs 5s past the start wait", asyn
   expect(performance.now() - began).toBeLessThan(3500)
 }, 20_000)
 
-// A newer runner may have migrated the store. An older runner on it fails at
-// each start, uses up the start limit, and the host is down for every Mac.
 test("start with the service of the runner on the host starts that service, and a plain runner only when systemd does not", async () => {
   // Bug: after a reboot, the app connects while systemd starts the runner. A
   // second plain runner fails on the store of the first, or takes its place,
@@ -360,6 +358,8 @@ test("start with the service of the runner on the host starts that service, and 
     execPath: process.execPath,
   }
   const service = {
+    settle: async () => {},
+    state: async () => "runs" as const,
     start: async () => {
       const server = Bun.serve({
         unix: socket,
@@ -392,10 +392,15 @@ test("start with the service of the runner on the host starts that service, and 
     for (const cleanup of cleanups.splice(1)) cleanup()
   }
 
-  await startRunner({ ...options, service: { start: async () => false } })
+  await startRunner({
+    ...options,
+    service: { ...service, start: async () => false },
+  })
   expect(existsSync(plain)).toBe(true)
 })
 
+// A newer runner may have migrated the store. An older runner on it fails at
+// each start, uses up the start limit, and the host is down for every Mac.
 test("start of a runner older than the served version refuses, and starts nothing", async () => {
   const folder = mkdtempSync(join(tmpdir(), "rs-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))

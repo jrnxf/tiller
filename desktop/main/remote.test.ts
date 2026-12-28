@@ -91,6 +91,7 @@ async function known(
     stopsAtLogout: false,
     logoutScope: null,
     atReboot: null,
+    lostEnv: [],
     fault: null,
     checkedAt: 0,
     ...extra,

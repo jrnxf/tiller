@@ -24,7 +24,7 @@ import {
   storedEventBodySchema,
 } from "@jrnxf/tiller/chat/protocol"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, userInfo } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 
@@ -70,7 +70,7 @@ import {
   defaultLogFolder,
   SOCKET_FILE,
 } from "./launchd/paths"
-import { readShellPath } from "./launchd/shell-path"
+import { readShellEnv, readShellPath } from "./launchd/shell-path"
 import { admitStart } from "./launchd/starts"
 import { readLimits } from "./limits/read"
 import { redactedSink } from "./mcp/redact"
@@ -93,7 +93,8 @@ import {
 } from "./remote/start"
 import { makeSecretValues } from "./secrets/values"
 import { guardFolder, startServer, type RunnerServer } from "./server/server"
-import { startAddedService, type AtReboot } from "./service/added"
+import { handOverTo, startAddedService, type AtReboot } from "./service/added"
+import { addShellEnv, lostNames } from "./service/env"
 import { ADDED_ENV, makeAddedUnit } from "./systemd/added"
 import { openTerminals } from "./terminal/terminals"
 import { threadTools, toolInstructions } from "./tools"
@@ -411,7 +412,8 @@ function bridgeCommand(): { command: string; args: string[] } {
  * `ExitTimeOut`.
  *
  * Gives the same stop for the handover to the service. `last` runs when the
- * store is closed, just before the process ends.
+ * store is closed, just before the process ends. It can ask whether a signal
+ * came during the stop.
  */
 function stopOn(
   server: RunnerServer,
@@ -419,9 +421,10 @@ function stopOn(
   core: Runner,
   log: RunnerLog,
   folder: string,
-): (cause: string, last?: () => Promise<void>) => void {
+): (cause: string, last?: Last) => void {
   let stopping = false
-  const stop = (cause: string, last?: () => Promise<void>) => {
+  let signalled = false
+  const stop = (cause: string, last?: Last) => {
     if (stopping) return
     stopping = true
     const started = Date.now()
@@ -439,18 +442,24 @@ function stopOn(
       }
       // After the store closes: `start` must not see a runner that still holds it.
       removeRunFile(folder)
-      await last?.()
+      await last?.(() => signalled)
       console.log(`The runner stopped in ${Date.now() - started}ms.`)
       log.close()
       process.exit(status)
     })()
   }
-  process.on("SIGTERM", () => stop("SIGTERM"))
-  process.on("SIGINT", () => stop("SIGINT"))
-  // A closed terminal: a clean stop, not the default end of the process.
-  process.on("SIGHUP", () => stop("SIGHUP"))
+  // SIGHUP is a closed terminal: a clean stop, not the default end.
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      signalled = true
+      stop(signal)
+    })
+  }
   return stop
 }
+
+/** What a stop does last. Its argument: whether a signal came meanwhile. */
+type Last = (signalled: () => boolean) => Promise<void>
 
 /** How long the run file waits for what a reboot does. */
 const REBOOT_CHECK_MS = 5_000
@@ -464,6 +473,8 @@ async function serveAdded(options: {
   terminals: ReturnType<typeof openTerminals>
   folder: string
   inService: boolean
+  /** The names of the variables that this process started with. */
+  names: readonly string[]
   run: { build: string; version: string | null; socket: string }
   stop: ReturnType<typeof stopOn>
 }) {
@@ -471,6 +482,7 @@ async function serveAdded(options: {
   // The start time is the one of `ps`, which `stop` checks the pid with.
   const startedAt = await processStart(process.pid)
   let atReboot: AtReboot = null
+  let lostEnv: readonly string[] = []
   let written = false
   const write = () => {
     if (startedAt === null) return
@@ -479,6 +491,7 @@ async function serveAdded(options: {
       startedAt,
       binary: process.execPath,
       atReboot,
+      lostEnv: [...lostEnv],
       ...options.run,
     })
     written = true
@@ -492,12 +505,39 @@ async function serveAdded(options: {
   const unit = mayInstall
     ? makeAddedUnit({ folder, logs: logFolder(), binary: process.execPath })
     : null
+  const active = async () => {
+    const list = await core.clock.api.list()
+    return list.ok && list.value.some((one) => one.state === "active")
+  }
   const service = startAddedService({
     unit,
     inService,
-    active: async () => {
-      const list = await core.clock.api.list()
-      return list.ok && list.value.some((one) => one.state === "active")
+    active,
+    lost: async (added) => {
+      const manager = await added.managerEnv()
+      // No service at all here, which the install then says.
+      if (manager === null) return []
+      // The shell starts as it does in the service: with no variable of this
+      // process, which an rc file could pass on.
+      const user = userInfo()
+      const base = {
+        HOME: user.homedir,
+        USER: user.username,
+        LOGNAME: user.username,
+        SHELL: process.env.SHELL ?? "",
+        ...manager,
+      }
+      const shell = await readShellEnv(base.SHELL, { env: base })
+      return lostNames(
+        options.names,
+        new Set([
+          ...Object.keys(base),
+          ...Object.keys(shell ?? {}),
+          // The unit pins them.
+          "TILLER_RUNNER_DATA",
+          "TILLER_RUNNER_LOGS",
+        ]),
+      )
     },
     onChange: (listener) => core.clock.onChange(listener),
     busy: () =>
@@ -510,24 +550,32 @@ async function serveAdded(options: {
             (thread.tasks ?? []).length > 0 ||
             (terminals.list(thread.id) ?? []).some((row) => row.exit === null),
         ),
-    tell: (state) => {
+    tell: (state, lost) => {
       atReboot = state
+      lostEnv = lost
       if (written) write()
     },
     handOver: () =>
-      stop("the start of its service", async () => {
-        if (await unit?.queueStart()) return
-        // No service after all: a plain process again, not a dead runner.
-        console.log("systemd did not take the start, so the runner goes on.")
-        Bun.spawn([process.execPath], {
-          detached: true,
-          stdio: ["ignore", "ignore", "ignore"],
-          env: { ...process.env, [PLAIN_ENV]: "1" },
-        }).unref()
+      stop("the start of its service", async (cancelled) => {
+        if (unit === null) return
+        await handOverTo(unit, cancelled, () => {
+          // No service after all: a plain process again, not a dead runner.
+          console.log("systemd did not take the start, so the runner goes on.")
+          Bun.spawn([process.execPath], {
+            detached: true,
+            stdio: ["ignore", "ignore", "ignore"],
+            env: { ...process.env, [PLAIN_ENV]: "1" },
+          }).unref()
+        })
       }),
   })
   // `start` waits for this file, then prints what it says about a reboot.
-  await Promise.race([service.ready, Bun.sleep(REBOOT_CHECK_MS)])
+  const checked = await Promise.race([
+    service.ready.then(() => true),
+    Bun.sleep(REBOOT_CHECK_MS).then(() => false),
+  ])
+  // No answer yet: until the check ends, nothing starts this runner at boot.
+  if (!checked && atReboot === null && (await active())) atReboot = "stops"
   write()
 }
 
@@ -546,8 +594,15 @@ async function main() {
   delete process.env[PLAIN_ENV]
   const inService = process.env[ADDED_ENV] === "1"
   delete process.env[ADDED_ENV]
+  const names = Object.keys(process.env)
   // Before any driver starts an agent: each driver passes `process.env` on.
-  const path = await readShellPath()
+  // The plain runner has the exports of the owner's rc files from its SSH
+  // shell. The one of the service has none, so it reads them (`service/env.ts`).
+  const shell = inService ? await readShellEnv() : null
+  if (shell !== null) addShellEnv(process.env, shell)
+  if (inService && shell === null)
+    console.log("The environment of the login shell could not be read.")
+  const path = inService ? (shell?.PATH ?? null) : await readShellPath()
   if (path === null) {
     console.log("The PATH of the login shell could not be read. It stays.")
   } else {
@@ -686,6 +741,7 @@ async function main() {
       core,
       terminals,
       folder,
+      names,
       inService,
       run: { build, version, socket: server.path },
       stop: end,

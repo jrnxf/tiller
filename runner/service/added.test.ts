@@ -16,7 +16,7 @@ import { dirname, join } from "node:path"
 
 import { makeAddedUnit } from "../systemd/added"
 import { makeUnit, UNIT_NAME } from "../systemd/unit"
-import { startAddedService, type AtReboot } from "./added"
+import { handOverTo, startAddedService, type AtReboot } from "./added"
 
 const roots: string[] = []
 afterAll(() => {
@@ -31,7 +31,13 @@ function machine({ polkit }: { polkit: boolean }) {
   mkdirSync(folder)
   const binary = join(root, "versions", "1.0.0", "tiller-runner")
   const path = join(root, ".config", "systemd", "user", UNIT_NAME)
-  const system = { linger: false, enabled: false, calls: [] as string[] }
+  const system = {
+    polkit,
+    linger: false,
+    enabled: false,
+    starts: true,
+    calls: [] as string[],
+  }
   const unit = makeAddedUnit({
     folder,
     logs: join(root, "logs"),
@@ -44,10 +50,13 @@ function machine({ polkit }: { polkit: boolean }) {
       const call = args.filter((arg) => !arg.startsWith("--")).join(" ")
       system.calls.push(call)
       if (name === "loginctl") {
-        if (call.startsWith("enable-linger")) system.linger = polkit
+        if (call.startsWith("enable-linger")) system.linger = system.polkit
         return { status: 0, out: system.linger ? "yes\n" : "no\n" }
       }
-      if (call.startsWith("show ")) return { status: 0, out: `${path}\n` }
+      if (call.startsWith("show "))
+        return { status: 0, out: existsSync(path) ? `${path}\n` : "" }
+      if (call.startsWith("start "))
+        return { status: existsSync(path) && system.starts ? 0 : 1, out: "" }
       if (call.startsWith("enable ")) system.enabled = existsSync(path)
       if (call.startsWith("disable ")) system.enabled = false
       if (call.startsWith("is-enabled "))
@@ -75,6 +84,7 @@ function runner(unit: ReturnType<typeof machine>["unit"] | null) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+    lost: async () => [],
     busy: () => at.busy,
     tell: (state) => at.told.push(state),
     handOver: () => (at.handedOver += 1),
@@ -99,8 +109,9 @@ test("my server restarted and my nightly automation never ran again: the first a
   const { unit, path, folder, binary, system } = machine({ polkit: true })
   const { at, service, change } = runner(unit)
   await service.ready
-  // No automation: no trace of a service on the host of the owner.
-  expect(system.calls).toEqual([])
+  // No automation: no trace of a service on the host of the owner. It only
+  // asks whether systemd knows a unit of the name.
+  expect(system.calls).toEqual([`show ${UNIT_NAME}`])
 
   at.busy = true
   at.active = true
@@ -158,4 +169,45 @@ test("a remove deletes the service of the runner, and never one that the owner i
   await unit.remove()
   expect(readFileSync(path, "utf8")).toBe(own)
   expect(system.calls).toEqual([])
+})
+
+test("linger went off after the install: a start leaves no service that dies at the logout, so the caller starts a plain runner", async () => {
+  // Bug: the app connected and said that all is well. The user manager ended
+  // at the logout of that SSH session, and the runner and its turn with it.
+  const { unit, path, system } = machine({ polkit: true })
+  expect(await unit.install()).toBe(true)
+  system.linger = false
+  // The rules let the runner turn it on again.
+  expect(await unit.start()).toBe(true)
+  expect(system.linger).toBe(true)
+
+  Object.assign(system, { linger: false, polkit: false })
+  expect(await unit.start()).toBe(false)
+  expect(existsSync(path)).toBe(false)
+  expect(system.enabled).toBe(false)
+})
+
+test("a remove during the handover leaves no runner", async () => {
+  // Bug: the handover found no service, started a plain runner from the
+  // removed binary, and that runner installed the service again.
+  const { unit, system } = machine({ polkit: true })
+  let plain = 0
+  const handOver = (cancelled = false) =>
+    handOverTo(
+      unit,
+      () => cancelled,
+      () => (plain += 1),
+    )
+  await unit.install()
+  system.starts = false
+  await handOver()
+  expect(plain).toBe(1)
+
+  // The stop of the app: a signal while the process stops for the handover.
+  system.calls = []
+  await handOver(true)
+  expect(system.calls).toEqual([])
+  await unit.remove()
+  await handOver()
+  expect(plain).toBe(1)
 })

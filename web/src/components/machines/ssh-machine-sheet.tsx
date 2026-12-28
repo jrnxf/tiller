@@ -396,6 +396,11 @@ export function machineNotices(
     notices.push(
       `The automations on ${machine.host} stop at a reboot, until this app connects again.`,
     )
+    if (machine.lostEnv.length > 0) {
+      notices.push(
+        `tiller does not run as a service on ${machine.host}, because the service would not have ${machine.lostEnv.join(", ")}. Export it in the profile of your login shell there, such as ~/.profile. The next change of an automation tries again.`,
+      )
+    }
   }
   if (machine.stopsAtLogout && machine.logoutScope === "no-linger") {
     notices.push(
@@ -412,7 +417,7 @@ export function machineNotices(
 /** What the app says when the runner made itself a service there, or null. */
 export function serviceNote(machine: RemoteMachine): string | null {
   return machine.atReboot === "starts"
-    ? `${machine.host} has automations, so tiller runs there as a service now. It starts again after a reboot.`
+    ? `tiller runs there as a service. It starts again after ${machine.host} reboots.`
     : null
 }
 

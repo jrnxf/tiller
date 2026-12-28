@@ -493,6 +493,7 @@ export const startLineSchema = z.discriminatedUnion("status", [
       .default(null),
     // What a reboot does to the automations. An older runner does not say.
     atReboot: z.enum(["starts", "stops"]).nullable().default(null),
+    lostEnv: z.array(z.string()).default([]),
   }),
   z.object({
     ok: z.literal(true),

@@ -22,6 +22,7 @@ const machine = (change: Partial<RemoteMachine>): RemoteMachine => ({
   stopsAtLogout: false,
   logoutScope: null,
   atReboot: null,
+  lostEnv: [],
   fault: null,
   checkedAt: 0,
   ...change,
@@ -63,6 +64,6 @@ test("a host with automations says what a reboot does to them", () => {
   const service = machine({ atReboot: "starts", stopsAtLogout: true })
   expect(machineNotices(service)).toEqual([])
   expect(serviceNote(service)).toBe(
-    "dev@build-box has automations, so tiller runs there as a service now. It starts again after a reboot.",
+    "tiller runs there as a service. It starts again after dev@build-box reboots.",
   )
 })

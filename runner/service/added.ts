@@ -27,9 +27,14 @@ export type AddedServiceOptions = {
   onChange(listener: () => void): () => void
   /** Whether a restart now would cut something. */
   busy(): boolean
-  /** Gets each new state. */
-  tell(state: AtReboot): void
-  /** Stops this process and starts the service. */
+  /**
+   * The names of the variables of this process that the service would not have
+   * (`env.ts`). With one, the runner makes no service.
+   */
+  lost(unit: AddedUnit): Promise<string[]>
+  /** Gets each new state, with the names of `lost` that caused it. */
+  tell(state: AtReboot, lost: readonly string[]): void
+  /** Stops this process and starts the service (`handOverTo`). */
   handOver(): void
   log?(line: string): void
   /** How often a runner that waits for the handover looks again. */
@@ -37,6 +42,22 @@ export type AddedServiceOptions = {
 }
 
 const IDLE_MS = 5_000
+
+/**
+ * The last step of the handover, after the clean stop of this process.
+ * `cancelled`: a signal came during that stop, so the owner or the app wants
+ * no runner. When systemd does not take the start, a plain runner goes on, but
+ * only while our unit is there: a remove during the handover took it away, and
+ * the binary with it.
+ */
+export async function handOverTo(
+  unit: Pick<AddedUnit, "queueStart" | "whose">,
+  cancelled: () => boolean,
+  startPlain: () => void,
+) {
+  if (cancelled() || (await unit.queueStart())) return
+  if ((await unit.whose()) === "ours" && !cancelled()) startPlain()
+}
 
 export type AddedService = {
   /** Settles after the first check. It never rejects. */
@@ -53,10 +74,13 @@ export function startAddedService(options: AddedServiceOptions): AddedService {
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | null = null
 
-  function set(next: AtReboot) {
-    if (stopped || next === state) return
+  let lost: readonly string[] = []
+
+  function set(next: AtReboot, names: readonly string[] = []) {
+    if (stopped || (next === state && names.join() === lost.join())) return
     state = next
-    options.tell(next)
+    lost = names
+    options.tell(next, names)
   }
 
   function waitForIdle() {
@@ -83,6 +107,8 @@ export function startAddedService(options: AddedServiceOptions): AddedService {
 
   async function check() {
     if (stopped) return
+    // Linger can be off since the install. Then the runner turns it on again.
+    if (inService) await unit?.managerEnv()
     if (inService) return set((await unit?.startsAtBoot()) ? "starts" : "stops")
     if (state === "starts") return
     const whose = (await unit?.whose()) ?? "none"
@@ -98,6 +124,18 @@ export function startAddedService(options: AddedServiceOptions): AddedService {
     // The owner installed a service with the command. It stays as it is.
     if (whose === "owner")
       return set((await unit.startsAtBoot()) ? "starts" : "stops")
+    const names = await options.lost(unit)
+    if (names.length > 0) {
+      // The owner can add the variable to the login shell, so the next change
+      // of an automation tries again.
+      tried = false
+      log(
+        `The runner makes no service, because the service would not have ${names.join(", ")}.`,
+      )
+      // An enabled unit would start a runner without it at the next boot.
+      if (whose === "ours") await unit.remove()
+      return set("stops", names)
+    }
     if (!(await unit.install())) {
       log(
         "This machine starts no service of this user at boot, so its automations stop at a reboot.",
