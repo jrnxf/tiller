@@ -7,7 +7,9 @@
 // - TILLER_RUNNER_LOGS: another log folder, for tests.
 // - TILLER_RUNNER_FAKE_SCRIPT: a JSON file `{ "start": FakeTurn, "resume":
 //   FakeTurn }`. The core then plays it with the fake driver instead of
-//   Claude Code, so a test needs no agent and no account.
+//   Claude Code, so a test needs no agent and no account. `"messages": [{
+//   "has": string, "turn": FakeTurn }]` gives another turn to a message that
+//   holds a text: the first one that fits plays.
 //
 // `runner mcp-bridge` runs the stdio bridge of the tools for threads
 // instead (`mcp-bridge/bridge.ts`), for an ACP agent that takes only stdio.
@@ -174,7 +176,7 @@ const fakeStepSchema = z.discriminatedUnion("kind", [
     kind: z.literal("approval"),
     request: approvalEventSchema.omit({ type: true, id: true, state: true }),
   }),
-  z.object({ kind: z.literal("hold") }),
+  z.object({ kind: z.literal("hold"), until: z.string().optional() }),
   // A call of a thread tool with the token of the thread (secret prompt
   // issue 01), so a test of the app or the hub can open a secret card.
   z.object({
@@ -191,13 +193,33 @@ const fakeTurnSchema = z.object({
   result: resultEventSchema,
 })
 
-/** The file of TILLER_RUNNER_FAKE_SCRIPT: the turn for each kind of request. */
+/**
+ * The file of TILLER_RUNNER_FAKE_SCRIPT: the turn for each kind of request,
+ * and the turns of the messages that hold a text.
+ */
 const fakeScriptSchema = z.object({
   start: fakeTurnSchema,
   resume: fakeTurnSchema,
+  messages: z
+    .array(z.object({ has: z.string().min(1), turn: fakeTurnSchema }))
+    .optional(),
 })
 
-type FakeScript = { start: FakeTurn; resume: FakeTurn }
+type FakeScript = {
+  start: FakeTurn
+  resume: FakeTurn
+  messages?: { has: string; turn: FakeTurn }[]
+}
+
+/** The turn that the script plays for a request. */
+function fakeTurnOf(
+  script: FakeScript,
+  { kind, text }: { kind: "start" | "resume" | "task"; text: string },
+): FakeTurn {
+  if (kind === "resume") return script.resume
+  const own = script.messages?.find(({ has }) => text.includes(has))
+  return own?.turn ?? script.start
+}
 
 function readFakeScript(file: string): FakeScript {
   const parsed = fakeScriptSchema.safeParse(
@@ -292,7 +314,7 @@ async function makeDriver(
       return makeFakeDriver({
         sink: redactedSink(sink, threadTools),
         threadTools,
-        script: ({ kind }) => script[kind === "resume" ? "resume" : "start"],
+        script: (request) => fakeTurnOf(script, request),
       })
     }
     if (provider === "codex") {

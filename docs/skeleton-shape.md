@@ -1,6 +1,6 @@
 # Check the shape of a skeleton
 
-A skeleton must take the shape of the page that loads after it, so nothing moves at the swap. `e2e/shape.ts` checks the new thread page of a thread source, on a phone, with the fake service. It builds a dev web app to `build/web-dev`, which reads the fake thread source in the page, and holds that source for 3s, so the skeleton shows. It opens the page twice: a first visit with an empty browser store, and a repeat visit that reads what the first one saved.
+A skeleton must take the shape of the page that loads after it, so nothing moves at the swap. `e2e/shape.ts` checks the new thread page of a thread source, on a phone, with a plain file server. It builds a dev web app to `build/web-dev`, which reads the fake thread source in the page, and holds that source for 3s, so the skeleton shows. It opens the page twice: a first visit with an empty browser store, and a repeat visit that reads what the first one saved.
 
 `--trusted` makes the browser trust every folder, so the page shows no trust row. `--long` gives the fake repositories long names.
 

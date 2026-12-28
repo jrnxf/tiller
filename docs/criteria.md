@@ -9,8 +9,8 @@ Kinds: unit (`bun test`), e2e (`bun run test:e2e`), manual.
 | # | Criterion | Test or check | Kind |
 |---|---|---|---|
 | 2 | A time rule holds across DST | `shared/automations/slots.test.ts` "spring: a skipped local time runs once, at the change", "autumn: a repeated local time has one key for both passes" | unit |
-| 6, 12, 14, 15 | A new thread streams, survives a reload, and stops on Stop | `e2e/hub-thread.spec.ts` "a new thread streams, survives a reload, and goes on with the queued message after Stop" | e2e |
-| 8, 22 | An approval lets the turn go on, and a restart of the hub keeps the thread | `e2e/hub-thread.spec.ts` "Approve lets the turn go on, and a restart of the hub keeps the thread" | e2e |
+| 6, 12, 14, 15 | A new thread streams, survives a reload, and stops on Stop | `e2e/thread.spec.ts` "a new thread streams, survives a reload, and goes on with the queued message after Stop" | e2e |
+| 8, 22 | An approval lets the turn go on, and a restart of the runner keeps the thread | `e2e/thread.spec.ts` "Approve lets the turn go on, and a restart of the runner keeps the thread" | e2e |
 | 22 | A push reaches the phone | `platform/notify/web-push.test.ts`, `platform/notify/thread-push.test.ts`, `web/src/sw.test.ts`. See the gaps | unit |
 | 24 | Blue only for running | Look at each screen in light and dark before a release: blue marks only a running state | manual |
 | 25 | Keyboard and accessibility | An axe scan and a keyboard walk of each screen before a release | manual |
