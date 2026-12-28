@@ -703,8 +703,8 @@ export function OwnerButtons({
         <div
           data-slot="owner-actions"
           className={cn(
-            "pointer-events-auto flex gap-1.5",
-            wrap && "max-w-full min-w-0 flex-wrap",
+            "pointer-events-auto flex max-w-full min-w-0 gap-1.5",
+            wrap && "flex-wrap",
           )}
         >
           {actions.map((action, at) => (
@@ -714,14 +714,20 @@ export function OwnerButtons({
               variant={action.primary ? "default" : "outline"}
               disabled={off}
               onClick={() => run(action)}
-              className={cn(wrap && "max-w-full min-w-0 justify-start")}
+              className={cn(
+                wrap
+                  ? "max-w-full min-w-0 justify-start"
+                  : "last:min-w-0 last:shrink",
+              )}
             >
-              <ShownText
-                text={action.label}
-                parts={action.labelParts}
-                interactive={false}
-                filled={action.primary}
-              />
+              <span className="truncate">
+                <ShownText
+                  text={action.label}
+                  parts={action.labelParts}
+                  interactive={false}
+                  filled={action.primary}
+                />
+              </span>
             </Button>
           ))}
         </div>
@@ -772,7 +778,7 @@ export function BandSide({
   return (
     <div
       data-slot="band-side"
-      className="pointer-events-none relative z-10 col-start-1 row-start-1 grid self-start justify-self-end"
+      className="pointer-events-none relative z-10 col-span-full row-start-1 grid self-start justify-self-end"
     >
       <div className="min-h-0 overflow-hidden">
         <div

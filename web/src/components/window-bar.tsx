@@ -8,6 +8,7 @@ import {
   ArrowRightIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
+  PlusIcon,
   SearchIcon,
   SquarePenIcon,
 } from "lucide-react"
@@ -231,9 +232,9 @@ export function SearchRowButton(props: React.ComponentProps<"button">) {
 }
 
 /**
- * The row under the top row of a sidebar: Search, which opens the palette,
- * then the filter and New thread. `children` follow them (the key hint of the
- * full list).
+ * The row under the top row of a sidebar: New thread, the options of the
+ * list, and Search, which opens the palette. `children` follow them (the key
+ * hint of the full list).
  */
 export function SearchRow({
   onSearch,
@@ -242,7 +243,7 @@ export function SearchRow({
   children,
 }: {
   onSearch: () => void
-  /** The filter button of the list. */
+  /** The button of the options of the list. */
   filter?: React.ReactNode
   onNavigate?: () => void
   children?: React.ReactNode
@@ -252,33 +253,31 @@ export function SearchRow({
   const newThread = keyRow("new-thread").chord
   return (
     <div className="mt-1.5 flex h-8 shrink-0 items-center px-2">
-      <button
-        type="button"
-        data-slot="search-row"
-        aria-keyshortcuts={keyAria(palette)}
-        title={`Search (${keyLabel(palette)})`}
-        onClick={onSearch}
-        className={cn(
-          "mr-1 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 text-left text-sm font-medium text-muted-foreground outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
-          "transition duration-120 ease-out-strong active:scale-99 motion-reduce:transition-colors motion-reduce:active:scale-100",
-        )}
-      >
-        <SearchIcon aria-hidden className="size-4 shrink-0 text-sidebar-icon" />
-        <span className="truncate">Search</span>
-      </button>
-      {filter}
       <Link
         to={newThreadTo(phone)}
         state={{ startFocus: true }}
         onClick={onNavigate}
         data-slot="new-thread-row"
-        aria-label={newThreadPage.label}
         aria-keyshortcuts={keyAria(newThread)}
         title={`${newThreadPage.label} (${keyLabel(newThread)})`}
-        className={searchRowButton}
+        className={cn(
+          "mr-1 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 text-left text-sm font-medium text-muted-foreground outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+          "transition duration-120 ease-out-strong active:scale-99 motion-reduce:transition-colors motion-reduce:active:scale-100",
+        )}
       >
-        <SquarePenIcon aria-hidden />
+        <PlusIcon aria-hidden className="size-4 shrink-0 text-sidebar-icon" />
+        <span className="truncate">{newThreadPage.label}</span>
       </Link>
+      {filter}
+      <SearchRowButton
+        data-slot="search-row"
+        aria-label="Search"
+        aria-keyshortcuts={keyAria(palette)}
+        title={`Search (${keyLabel(palette)})`}
+        onClick={onSearch}
+      >
+        <SearchIcon aria-hidden />
+      </SearchRowButton>
       {children}
     </div>
   )

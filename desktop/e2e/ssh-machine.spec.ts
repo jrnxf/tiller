@@ -291,13 +291,15 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await page.waitForURL(/\/threads\/[^?]+\?machine=/)
 
   const row = page.getByRole("link", { name: /Count the files/ }).first()
-  await expect(row.locator('[data-slot="row-place"]')).toHaveText("build-box")
+  await expect(row.locator('[data-slot="row-place"]')).toHaveAccessibleName(
+    "build-box",
+  )
   await expect(
     page
       .getByRole("link", { name: /Fix the login form/ })
       .first()
       .locator('[data-slot="row-place"]'),
-  ).toHaveText("Mac")
+  ).toHaveAccessibleName("Mac")
   const topBar = page.locator('[data-slot="thread-top-bar"]')
   await expect(topBar).toContainText("build-box")
 

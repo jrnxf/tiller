@@ -1,6 +1,7 @@
 // The popover of the thin sidebar: a rest on a thread row shows what the row
-// cuts or leaves out: the whole title, the repository, the machine, the
-// branch, the worktree, the model and the pull requests. It shows facts only,
+// cuts or leaves out: the whole title, the latest activity, the repository,
+// the machine, the branch, the worktree, the changes, the model and the pull
+// requests. It shows facts only,
 // with no button and no link.
 //
 // One popover serves the whole list. Each row tells it about the pointer
@@ -8,13 +9,15 @@
 // down the list draws no row again.
 import { PreviewCard } from "@base-ui/react/preview-card"
 import {
+  latestLineOf,
   modelLabelOf,
   repositoryLabel,
+  rowChangesOf,
   titleOf,
   type ListThread,
   type PullRequestView,
 } from "@jrnxf/tiller/chat/client"
-import { FolderGit2Icon, GitBranchIcon } from "lucide-react"
+import { FileIcon, FolderGit2Icon, GitBranchIcon } from "lucide-react"
 import * as React from "react"
 
 import { useThreadListSnapshot } from "@/app/thread-list"
@@ -22,6 +25,7 @@ import { AgentMark } from "@/components/agent-mark"
 import { PlaceLabel } from "@/components/place-chip"
 import { PullRequestIcon } from "@/components/pull-request-icon"
 import { PlaceMark } from "@/components/repo-mark"
+import { Changes } from "@/components/row-fields"
 import { cn } from "@/lib/utils"
 
 /** The rest on a row before the first popover opens. */
@@ -52,11 +56,20 @@ function Facts({ thread }: { thread: ListThread }) {
   // The runner sends them in the order of their link to the thread.
   const pullRequests = (summary.pullRequests ?? []).toReversed()
   const more = pullRequests.length - PULL_REQUESTS_MAX
+  const latest = latestLineOf(summary.latestEvent).trim()
   return (
     <div className="p-3">
       <div className="mb-1.5 leading-snug font-medium text-pretty wrap-anywhere">
         {titleOf(summary)}
       </div>
+      {latest !== "" && (
+        <div
+          data-slot="popover-latest"
+          className="mb-1.5 line-clamp-2 text-ui leading-4.5 wrap-anywhere text-muted-foreground"
+        >
+          {latest}
+        </div>
+      )}
       <div className="flex flex-col text-ui leading-5 text-soft-foreground [&_svg]:shrink-0">
         <div className={line}>
           <PlaceMark
@@ -83,6 +96,12 @@ function Facts({ thread }: { thread: ListThread }) {
           <div className={cn(line, "text-muted-foreground")}>
             <FolderGit2Icon aria-hidden />
             <span className="truncate">{folderName(place.folder)}</span>
+          </div>
+        )}
+        {rowChangesOf(summary) !== null && (
+          <div className={line}>
+            <FileIcon aria-hidden className="text-muted-foreground" />
+            <Changes thread={thread} />
           </div>
         )}
         <div className={line}>

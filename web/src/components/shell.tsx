@@ -272,7 +272,7 @@ function menuCommandOf(event: KeyboardEvent): MenuCommand | null {
 function threadAfter(open: string | undefined, step: 1 | -1): string | null {
   const ids = [
     ...document.querySelectorAll<HTMLElement>(
-      '[data-slot="sidebar-aside"] :is([data-slot="thin-row"], [data-slot="archived-row"])',
+      '[data-slot="sidebar-aside"] :is([data-slot="thin-row"], [data-slot="need-card"], [data-slot="archived-row"])',
     ),
   ]
     .map((row) => row.dataset.thread)

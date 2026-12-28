@@ -39,8 +39,11 @@ export function PullRequestIcon({ pr }: { pr: PullRequestView }) {
  */
 export function PullRequestBadge({
   pullRequests,
+  iconOnly = false,
 }: {
   pullRequests: readonly PullRequestView[] | undefined
+  /** The icon with no number, for the end of a title. */
+  iconOnly?: boolean
 }) {
   // The runner sends them in the order of their link to the thread.
   const newest = (pullRequests ?? []).toReversed()
@@ -51,6 +54,22 @@ export function PullRequestBadge({
     newest[0]
   if (pr === undefined) return null
   const many = newest.length > 1
+  if (iconOnly) {
+    const label = many
+      ? `${newest.length} pull requests`
+      : `#${pr.number} ${pr.title}`
+    return (
+      <span
+        role="img"
+        data-slot="row-pull-requests"
+        aria-label={label}
+        title={label}
+        className="flex shrink-0 [&>svg]:size-3.25"
+      >
+        <PullRequestIcon pr={pr} />
+      </span>
+    )
+  }
   return (
     <span
       data-slot="row-pull-requests"

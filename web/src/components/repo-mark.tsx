@@ -11,8 +11,8 @@ import type { ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
 /**
  * The mark of a repository, or of an agent with no repository, in a fixed
- * 16px box. With an icon file in the repository, the image takes the place of
- * the letters once it has loaded. Until then, and with no image, two letters on
+ * box of 16px. With an icon file in the repository, the image takes the place
+ * of the letters once it has loaded. Until then, and with no image, two letters on
  * a color from a hash of the name show: the browser draws them, with no
  * request. The box never changes size, so the row does not shift.
  *
@@ -22,6 +22,7 @@ export function RepoMark({
   label,
   repository,
   machine,
+  large = false,
   className,
 }: {
   /** The label of the place: `owner/name` or a folder name. */
@@ -30,6 +31,8 @@ export function RepoMark({
   repository?: string
   /** The key of the machine of its thread. With none, the one of this part. */
   machine?: string
+  /** The box is 26px, for a row of two lines. */
+  large?: boolean
   className?: string
 }) {
   const here = useMachineKey()
@@ -56,8 +59,9 @@ export function RepoMark({
           : ({ "--mark-hue": markHue(label) } as React.CSSProperties)
       }
       className={cn(
-        "relative inline-flex size-4 shrink-0 items-center justify-center overflow-hidden repo-mark-box font-mono leading-none font-semibold tracking-tight",
+        "relative inline-flex shrink-0 items-center justify-center overflow-hidden repo-mark-box font-mono leading-none font-semibold tracking-tight",
         !shown && "repo-mark",
+        large ? "size-6.5 rounded-md text-xs" : "size-4",
         className,
       )}
     >
@@ -68,13 +72,13 @@ export function RepoMark({
           ref={image}
           src={src}
           alt=""
-          width={16}
-          height={16}
+          width={large ? 26 : 16}
+          height={large ? 26 : 16}
           decoding="async"
           draggable={false}
           onLoad={() => setLoaded(src)}
           className={cn(
-            "absolute inset-0 size-4 object-contain",
+            "absolute inset-0 size-full object-contain",
             !shown && "invisible",
           )}
         />
@@ -91,10 +95,13 @@ export function RepoMark({
 export function PlaceMark({
   place,
   machine,
+  large = false,
   className,
 }: {
   place: ThreadPlace
   machine?: string
+  /** The box is 26px, for a row of two lines. */
+  large?: boolean
   className?: string
 }) {
   const label = repositoryLabel(place)
@@ -103,7 +110,12 @@ export function PlaceMark({
       <SquareDashedIcon
         aria-hidden
         data-slot="no-project-mark"
-        className={cn("size-4 shrink-0 text-muted-foreground", className)}
+        strokeWidth={large ? 1.5 : undefined}
+        className={cn(
+          "shrink-0 text-muted-foreground",
+          large ? "size-6.5" : "size-4",
+          className,
+        )}
       />
     )
   }
@@ -112,6 +124,7 @@ export function PlaceMark({
       label={label}
       repository={place.repository}
       machine={machine}
+      large={large}
       className={className}
     />
   )
