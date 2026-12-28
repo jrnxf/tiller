@@ -1,6 +1,6 @@
 # The door of the runner
 
-Status: built in PR NNN. Changed from the plan:
+Status: built in PR 1160. Changed from the plan:
 
 - The settings of the door live in `door.json` in the data folder, not in the settings row, so no store step was needed. `GET` and `PATCH /v1/door` on the socket read and write them, and give the live state: `off`, `on`, `port_taken` or `failed`.
 - The door cannot be on with no public origin. A port that is taken gets a new try each 15s.
