@@ -59,7 +59,7 @@ export const planLimitsQuery = queryOptions({
 })
 
 /** The limits of a machine, by the key of its source. */
-const planLimitsAt = (key: string) =>
+export const planLimitsAt = (key: string) =>
   key === HOME
     ? planLimitsQuery
     : queryOptions({

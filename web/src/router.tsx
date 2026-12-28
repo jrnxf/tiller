@@ -22,7 +22,7 @@ import {
   MACHINE_WAIT_MS,
 } from "@/api/automations"
 import { ApiRequestError, signinGate } from "@/api/client"
-import { loadHubFacts } from "@/api/new-thread-facts"
+import { loadHubFacts, readPhoneShape } from "@/api/new-thread-facts"
 import { appChooseFolder, appSettings } from "@/api/new-thread-ports"
 import { HOME, otherMachines } from "@/api/other-machines"
 import { awayAt, outboxesReady, waitingThread } from "@/api/outbox"
@@ -111,6 +111,7 @@ const newThreadLoader = async () => {
     const down = await Promise.all([
       queryClient.ensureQueryData(protocolInfoQuery),
       queryClient.fetchQuery(protocolThreadsQuery),
+      isPhoneNow() ? readPhoneShape(queryClient, awayAt) : null,
     ]).then(
       () => false,
       () => true,

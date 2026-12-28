@@ -450,6 +450,8 @@ type PhoneShape = {
   chips: string[]
   /** "Trust it on the Mac first", or null. */
   line: string | null
+  /** The plan limit under the box, or null. */
+  limit: string | null
 }
 
 const isLabels = (value: unknown): value is string[] =>
@@ -461,9 +463,13 @@ const isLine = (value: unknown): value is string | null =>
 function recallPhoneShape(): PhoneShape | null {
   const shape = recall<Partial<PhoneShape>>(PHONE_SHAPE)
   if (shape === null) return null
-  const { macs, away, chips, line } = shape
-  return isLabels(macs) && isLine(away) && isLabels(chips) && isLine(line)
-    ? { macs, away, chips, line }
+  const { macs, away, chips, line, limit } = shape
+  return isLabels(macs) &&
+    isLine(away) &&
+    isLabels(chips) &&
+    isLine(line) &&
+    isLine(limit)
+    ? { macs, away, chips, line, limit }
     : null
 }
 
@@ -564,8 +570,20 @@ function PhoneNewThreadSkeleton() {
         )}
       </div>
       <div className={cn(composerColumn, PHONE_COMPOSER)}>
-        <div className="h-23 overflow-hidden rounded-2xl">
-          <Skeleton className="size-full" />
+        <div className="flex flex-col gap-1.5">
+          <div className="h-23 overflow-hidden rounded-2xl">
+            <Skeleton className="size-full" />
+          </div>
+          {typeof shape?.limit === "string" && (
+            <p aria-hidden className="px-3 text-xs">
+              <Skeleton
+                render={<span />}
+                className="box-decoration-clone text-transparent"
+              >
+                {shape.limit}
+              </Skeleton>
+            </p>
+          )}
         </div>
       </div>
     </div>
@@ -1279,6 +1297,14 @@ function NewThreadPage({
     first === undefined
       ? null
       : (macLineOf(first, trusted, setupOf(rows, first.folder))?.text ?? null)
+  // A plan limit of the provider that is close or reached.
+  const planLimits = usePlanLimits()
+  const minute = useMinute()
+  const limit =
+    provider === undefined || planLimits === undefined
+      ? null
+      : limitLine(planLimits, provider.id, minute)
+  const limitText = limit?.text ?? null
   const awayText = awayLine?.text ?? null
   const macs = facts.runners
     .map(({ name, state }) => (state === "offline" ? `${name} Offline` : name))
@@ -1292,8 +1318,9 @@ function NewThreadPage({
             away: awayText,
             chips: listed.map((one) => one.label),
             line: firstLine,
+            limit: limitText,
           },
-    [phone, missing, macs, awayText, listed, firstLine],
+    [phone, missing, macs, awayText, listed, firstLine, limitText],
   )
   useSavedPhoneShape(phoneShape)
   const composerSlot = React.useRef<HTMLDivElement>(null)
@@ -1339,13 +1366,6 @@ function NewThreadPage({
     (wentBack && noFolder !== null
       ? `${noFolder}, so “No project” is off.`
       : null)
-  // A plan limit of the provider that is close or reached.
-  const planLimits = usePlanLimits()
-  const minute = useMinute()
-  const limit =
-    provider === undefined || planLimits === undefined
-      ? null
-      : limitLine(planLimits, provider.id, minute)
   // The next visit opens on the first folder of the list, the first
   // provider, and the default mode and place, so a hand pick of any of them
   // saves no box. The model pick is in the settings, so the next visit
@@ -1430,7 +1450,11 @@ function NewThreadPage({
         <PhoneHeader
           title="New thread"
           line={
-            facts.runner === null ? undefined : `Runs on ${facts.runner.name}`
+            facts.runner === null ? undefined : (
+              <span className="min-w-0 truncate">
+                Runs on {facts.runner.name}
+              </span>
+            )
           }
         />
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">

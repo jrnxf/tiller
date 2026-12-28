@@ -4,7 +4,12 @@
 // picked one (thread protocol 5.28). A Mac that is off, or that is too old to
 // answer, gets the folders and the models of the threads that it ran, as on the
 // form of an automation.
-import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
+import {
+  queryOptions,
+  useQuery,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query"
 import * as React from "react"
 
 import { atDoor } from "../lib/shell"
@@ -17,6 +22,7 @@ import {
   type RunnerOption,
 } from "./automation-options"
 import { hubRunnersQuery, RUNNERS_POLL_MS } from "./hub-runners"
+import { planLimitsAt } from "./limits"
 import { HOME, otherMachines, useOtherMachines } from "./other-machines"
 import { ownMachine } from "./own-machine"
 import {
@@ -134,7 +140,9 @@ export function useRunnerFacts(
   const repositories = useQuery({
     ...protocolRepositoriesQuery,
     queryFn: () => client.repositories(),
-    refetchOnMount: "always",
+    // The loader of a phone read it just now.
+    refetchOnMount: ({ state }) =>
+      Date.now() - state.dataUpdatedAt < JUST_READ_MS ? false : "always",
   })
   // The Usage page shares the providers query, so its cache can hold an old
   // error. Only an error from this visit counts.
@@ -215,6 +223,46 @@ export const machineFactsQuery = (key: string) =>
     staleTime: 5000,
     retry: false,
   })
+
+/** A read of the loader counts for the page that it opens. */
+const JUST_READ_MS = 2000
+/** The phone page shows after this time, with the parts that it has. */
+const PHONE_WAIT_MS = 1000
+
+/**
+ * Reads what gives the phone page its shape: the folders, the providers and
+ * the plan limit under the box. The chips and the box move when one of them
+ * comes later. Only the first visit waits, and only a short time.
+ */
+export async function readPhoneShape(
+  queries: QueryClient,
+  isAway: (key: string) => boolean,
+): Promise<void> {
+  const read = (query: { queryKey: QueryKey }) =>
+    queries.getQueryData(query.queryKey) === undefined
+      ? queries.prefetchQuery(query)
+      : null
+  const reads = [
+    ...(isAway(HOME)
+      ? []
+      : [
+          read(protocolRepositoriesQuery),
+          read(protocolProvidersQuery),
+          read(planLimitsAt(HOME)),
+        ]),
+    ...otherMachines
+      .open()
+      .flatMap(({ key }) =>
+        isAway(key)
+          ? []
+          : [read(machineFactsQuery(key)), read(planLimitsAt(key))],
+      ),
+  ]
+  await Promise.race([
+    Promise.all(reads),
+    new Promise((resolve) => setTimeout(resolve, PHONE_WAIT_MS)),
+  ])
+}
 
 /** The machine of a new thread, and what the page knows of it. */
 export type DoorFacts = {
