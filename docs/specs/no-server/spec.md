@@ -314,6 +314,8 @@ The reason is rule 5: no data shows a user of the second route, and the saved co
 | Times that passed with no runner | Pass | 1m late: one run. Three times of an hourly rule: one run and one missed row of two. 13h late: no run, and a "Missed" push. A late reminder came. Each of the four sent its own push once. A crash of the runner (SIGKILL) and a start began nothing again |
 | The store after the last stop | Pass | It holds the five threads of the run and no other one. Each message and each run made exactly one turn |
 
+**The same run with no hub code in the runner: passed on 2026-12-28.** On the commit `ebb44bb4b6663c2b493ef5cfeec46cbbdd297efd` of PR 1176, each of the 39 checks passed again. The runner of that commit has no file of the hub, and `/v1/hub` is no path of it. The check "the runner has no hub" is now "no hub code can start".
+
 Two of the late times went back by a write in the throwaway store, because the run cannot wait for hours. Not tested: a real phone, Safari, the push services of Apple and Mozilla, a public certificate, a real agent, a real sleep of the machine, the compiled runner (it ran from source), the automation form (the script makes the automations with a request of the page), GitHub events, a second machine on the phone, the Mac app with no hub. What the hub does with no replacement is in [the issue](issues/18-the-test-with-no-server.md#not-replaced).
 
 ## 7. The path away from the hub

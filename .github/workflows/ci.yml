@@ -123,17 +123,6 @@ jobs:
       # setup steps and picks one worker here.
       - run: bun run test:e2e --shard=${{ matrix.shard }}/2 --workers=2
 
-      # The tests of the flows that only the hub has. These steps leave with
-      # the hub. Postgres comes here, after the tests above: they need none.
-      - name: Install Postgres 17
-        run: |
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y --no-install-recommends postgresql-17
-      - run: bun run test:e2e:hub --shard=${{ matrix.shard }}/2 --workers=2
-        env:
-          # The fake service starts a throwaway Postgres 17 cluster.
-          PG_BIN: /usr/lib/postgresql/17/bin
-
       # The traces of the browser tests that failed, to read on another machine.
       # The tests use fixture data and a fake model, so a trace holds no secret.
       - name: Upload the Playwright traces

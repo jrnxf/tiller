@@ -1,13 +1,13 @@
-// The facts of a new thread for the hub (protocol spec 5.28): what `GET
+// The facts of a new thread for a phone (protocol spec 5.28): what `GET
 // /v1/providers` and `GET /v1/repositories` tell the Mac app, less what a
-// phone does not need. The hub keeps none of it.
+// phone does not need.
 import type {
   NewThreadAnswer,
   ProviderInfo,
   Repository,
 } from "@jrnxf/tiller/chat/protocol"
 
-/** The most of an answer, in UTF-8 bytes. One frame of the line holds 4 MB. */
+/** The most of an answer, in UTF-8 bytes. */
 const ANSWER_MAX_BYTES = 1024 * 1024
 
 export function newThreadAnswer(

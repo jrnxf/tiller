@@ -1,11 +1,11 @@
 // The schema version of the store, and the steps that reach it. The version
 // lives in the database as `PRAGMA user_version`.
-import { sql } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 import { canHoldMark, realFolder } from "../repositories/path"
 import { run } from "./run"
-import { threads } from "./schema"
+import { attachmentRefs, threads } from "./schema"
 
 import type { Database } from "bun:sqlite"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
@@ -111,7 +111,7 @@ ALTER TABLE pull_requests ADD COLUMN approved_head TEXT;
 `
 
 // Version 5: the attachment store (runner issue 09, spec 5.16). A ref names
-// no foreign key: the `hub` owner is no thread, and the sweep reads refs
+// no foreign key: an owner of then could be no thread, and the sweep reads refs
 // before it removes a file.
 const VERSION_5 = `
 CREATE TABLE attachments (
@@ -673,6 +673,21 @@ function markFirstFolders(orm: BunSQLiteDatabase, now: number) {
   }
 }
 
+/**
+ * Version 25: the holds of the hub go, with the line to it (no server spec,
+ * issue 19). The hub had no table: its rows are the refs of the owner `hub`,
+ * and with no line nothing takes one back, so the sweep would keep those
+ * files with no end. A file that a thread holds too keeps the ref of the
+ * thread. To go back to version 24: `PRAGMA user_version = 24;` is enough. A
+ * store from an earlier build of the branch of this step can miss a step of
+ * main: delete that store.
+ */
+function dropHubHolds(orm: BunSQLiteDatabase) {
+  run(() =>
+    orm.delete(attachmentRefs).where(eq(attachmentRefs.owner, "hub")).run(),
+  )
+}
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -702,6 +717,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_22],
   [VERSION_23],
   [VERSION_24],
+  [dropHubHolds],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

@@ -21,13 +21,12 @@
 //   Chromium. An address passes only when a DNS answer gave it for a push host.
 import { chromium, expect, type Page } from "@playwright/test"
 import { Database } from "bun:sqlite"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { isIPv6 } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { HUB_FILE } from "../runner/hub/pairing"
 import { STORE_FILE } from "../runner/store/store"
 import { PAGE_FROM_RUNNER, PAGE_SOURCE_META } from "../shared/page/source"
 import { ensureBuild } from "./support/build"
@@ -786,12 +785,18 @@ async function run(runner: DoorRunner, browser: string) {
       !names.some((name) => HUB_NAMES.test(name)),
       names.filter((name) => name.startsWith("TILLER_")),
     )
-    const hub = await runner.request("GET", "/v1/hub")
+    // The routes of the runner and the files that it is built from.
+    const hub = await runner
+      .request("GET", "/v1/hub")
+      .then((answer) => JSON.stringify(answer), String)
+    const line = readdirSync("runner", {
+      recursive: true,
+      encoding: "utf8",
+    }).filter((file) => /(^|\/)hub(\/|[.-])/.test(file))
     check(
-      "the runner has no hub",
-      !existsSync(join(runner.folder, "data", HUB_FILE)) &&
-        (hub as { state: string }).state === "none",
-      hub,
+      "no hub code can start",
+      line.length === 0 && /path_unknown/.test(hub),
+      { hub, line },
     )
     const source = await page.evaluate(
       (name) =>

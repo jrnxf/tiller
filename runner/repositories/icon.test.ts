@@ -88,7 +88,7 @@ test("the icon is the best tracked file that fits, from any folder of the checko
   write(top, "web/public/favicon.svg", large)
   expect(await iconOf(top)).toEqual(["logo.svg", svg("logo")])
 
-  // No checkout is not the same as no icon: the hub keeps the mark then.
+  // No checkout is not the same as no icon: the last mark stays then.
   await expect(readIcon(tempFolder())).rejects.toThrow()
 })
 

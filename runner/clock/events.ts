@@ -128,7 +128,7 @@ function miss(
 ): void {
   const { upSince, store } = work
   const automationId = automation.id
-  // This runner is the hub of its own automations.
+  // The shared reasons tell the clock from the runner. Here both are one.
   const reasonOf = (event: TakenEvent) => {
     const reason = missedReason(event, state, upSince)
     return reason === "hub_away" ? "runner_away" : reason

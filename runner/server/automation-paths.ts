@@ -2,10 +2,9 @@
 // spec 5.14): `/v1/automations` and its parts. The clock checks each rule and
 // writes. This file only turns a request into a call of it.
 //
-// The Automations page reads these paths as it read those of the hub, so the
-// bodies, the status codes and the shape of an error,
-// `{ error: { code, message } }`, are the same. Each other path of the runner
-// answers `{ code, message }`.
+// The Automations page reads an error of these paths as
+// `{ error: { code, message } }`. Each other path of the runner answers
+// `{ code, message }`.
 //
 // The draft of a sentence, `POST /v1/automations/draft`, is in ./server.ts.
 import type {

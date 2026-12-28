@@ -1168,8 +1168,8 @@ export function openStore(options: StoreOptions): Store {
   }
 
   // Drizzle builds the SQL of a query each time it runs, which costs more
-  // than the read itself on the small reads below. A hub line open reads
-  // each thread once, so these two are built once and run with values.
+  // than the read itself on the small reads below, so these two are built
+  // once and run with values.
   const threadById = orm
     .select()
     .from(threads)
@@ -1245,8 +1245,8 @@ export function openStore(options: StoreOptions): Store {
         return { kind: "reset" }
       }
       // A commit writes the entries and `last_seq` in one transaction, so
-      // no entry comes after it. A caller at the end of the log (each
-      // thread of a hub line open) needs no read of the entries.
+      // no entry comes after it. A caller at the end of the log needs no
+      // read of the entries.
       if (cursor.seq === row.lastSeq) return { kind: "entries", entries: [] }
       const rows = run(() =>
         entriesAfter.all({ thread, seq: cursor.seq, limit: limit ?? -1 }),

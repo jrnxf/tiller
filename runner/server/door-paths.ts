@@ -2,8 +2,8 @@
 // spec 5.3). The door answers 404 to each path that no line of `DOOR_PATHS`
 // names, so a new path of the socket stays closed until a task adds its line
 // here. The terminals, the pairings, the removal of another device, the settings
-// of the runner, the door itself, the home, the push key, the hub and the
-// repositories have no line on purpose.
+// of the runner, the door itself, the home, the push key and the repository list
+// have no line on purpose.
 import { DOOR_CHECK_PATH } from "./door-check"
 
 import type { Command } from "@jrnxf/tiller/chat/protocol"
@@ -51,6 +51,8 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   // The providers too. `/v1/providers` names the arguments of an ACP agent,
   // and those can hold a key.
   { method: "GET", path: "/v1/new-thread" },
+  // By the name of the repository. No answer names a folder.
+  { method: "GET", path: "/v1/repository-icon" },
   { method: "GET", path: "/v1/limits" },
   { method: "GET", path: "/v1/search" },
   { method: "GET", path: "/v1/threads" },
@@ -65,7 +67,6 @@ export const DOOR_PATHS: readonly DoorPath[] = [
     method: "POST",
     path: "/v1/threads/:id/commands",
     serve: "command",
-    // As the hub takes from a device.
     maxBody: 128 * KIB,
   },
   { method: "POST", path: "/v1/attachments", serve: "upload" },
@@ -125,9 +126,9 @@ export const DOOR_PATHS: readonly DoorPath[] = [
 ]
 
 /**
- * The commands that a device may send: what a phone could send through the
- * hub. The handler of each one checks its input by itself. A command with no
- * line here is refused, so a new one stays closed until a task adds it.
+ * The commands that a device may send: what a phone needs. The handler of each
+ * one checks its input by itself. A command with no line here is refused, so a
+ * new one stays closed until a task adds it.
  */
 export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "thread.create",
