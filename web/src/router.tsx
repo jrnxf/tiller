@@ -22,15 +22,15 @@ import {
   MACHINE_WAIT_MS,
 } from "@/api/automations"
 import { ApiRequestError, signinGate } from "@/api/client"
-import { loadHubFacts, readPhoneShape } from "@/api/new-thread-facts"
+import { readPhoneShape } from "@/api/new-thread-facts"
 import { appChooseFolder, appSettings } from "@/api/new-thread-ports"
 import { HOME, otherMachines, useOtherMachines } from "@/api/other-machines"
 import { awayAt, outboxesReady, waitingThread } from "@/api/outbox"
 import {
-  hubClient,
   machineClient,
   machineSource,
   threadSourceOf,
+  hasProtocolSource,
   protocolClient,
   protocolInfoQuery,
   protocolThreadsQuery,
@@ -62,21 +62,43 @@ import { PAIR_PATH, SignInPage } from "@/routes/sign-in"
 import type { AutomationFormStart } from "@/api/automation-form-start"
 import type { MachineFacts } from "@/api/other-machines"
 
-// A page of the hub or of a runner with no valid cookie shows the sign-in page in place of
-// its screen, at its own URL (sign-in spec 5.5). The shell pairs
-// in Settings, so it never shows it.
+// A page at a door with no valid cookie shows the sign-in page in place of its
+// screen, at its own URL (sign-in spec 5.5). The shell adds its machines in
+// Settings, so it never shows it. A page that came from no machine, as from a
+// plain static host, has nothing to read, and says so.
 function Root() {
   const signinRequired = React.useSyncExternalStore(
     signinGate.subscribe,
     signinGate.get,
   )
+  if (!hasProtocolSource()) return <NoSourcePage />
   return signinRequired && !shell ? <SignInPage /> : <Outlet />
+}
+
+/** The page of a build that no machine serves. */
+function NoSourcePage() {
+  return (
+    <main
+      data-screen="no-source"
+      className="flex min-h-dvh items-start justify-center bg-background px-4 pt-24 pb-10 sm:pt-32"
+    >
+      <div className="flex w-full max-w-sm flex-col gap-1.5">
+        <h1 className="text-lg leading-6 font-semibold">
+          No machine serves this page
+        </h1>
+        <p className="text-ui leading-5 text-pretty text-muted-foreground">
+          Open tiller at the address of one of your machines, or in the Mac app.
+          The address is in Settings, under Phone access, on that machine.
+        </p>
+      </div>
+    </main>
+  )
 }
 
 const rootRoute = createRootRoute({ component: Root })
 
-// The pairing link, `https://<hub>/pair#<code>`, opens the sign-in page. It
-// sits outside the sidebar layout, and reads only the public info of the hub.
+// The pairing link, `https://<machine>/pair#<code>`, opens the sign-in page.
+// It sits outside the sidebar layout.
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: PAIR_PATH,
@@ -97,45 +119,37 @@ const shellRoute = createRoute({
 // The new thread: its data and its page, for `/` and for `/threads/new`.
 // A window with a thread source (the shell, the door of a runner, or the fake
 // source of a dev build) opens the new thread of that source (thread screens issue 06).
-// Another browser starts a thread on a Mac of the hub. A runner or a hub that
-// does not answer still shows the page, with an error line. An old link can
+// A runner that does not answer still shows the page, with an error line. An old link can
 // hold `?agent=`, the agent in code that the form opened on: it changes
 // nothing.
 const newThreadLoader = async () => {
   const client = await protocolClient()
+  if (client === null) throw new Error("This window has no source of threads.")
   // A machine that is off can take a minute to fail. The kept list of this
   // device says enough for a first message that waits.
-  if (client !== null && (await savedList()) !== null && awayAt(HOME)) {
-    return { kind: "runner", client, down: true } as const
+  if ((await savedList()) !== null && awayAt(HOME)) {
+    return { client, down: true }
   }
-  if (client !== null) {
-    const down = await Promise.all([
-      queryClient.ensureQueryData(protocolInfoQuery),
-      queryClient.fetchQuery(protocolThreadsQuery),
-      isPhoneNow() ? readPhoneShape(queryClient, awayAt) : null,
-    ]).then(
-      () => false,
-      () => true,
-    )
-    return { kind: "runner", client, down } as const
-  }
-  const hub = await hubClient()
-  // Only a shell has no hub, and a shell has a runner.
-  if (hub === null) throw new Error("This window has no source of threads.")
-  const down = await loadHubFacts(queryClient)
-  return { kind: "hub", client: hub, down } as const
+  const down = await Promise.all([
+    queryClient.ensureQueryData(protocolInfoQuery),
+    queryClient.fetchQuery(protocolThreadsQuery),
+    isPhoneNow() ? readPhoneShape(queryClient, awayAt) : null,
+  ]).then(
+    () => false,
+    () => true,
+  )
+  return { client, down }
 }
 
 type NewThreadData = Awaited<ReturnType<typeof newThreadLoader>>
 
 function NewThreadBody({
-  data: { kind, client, down },
+  data: { client, down },
 }: {
   data: NewThreadData
 }) {
   return (
     <ProtocolNewThreadPage
-      kind={kind}
       client={client}
       settings={appSettings}
       chooseFolder={appChooseFolder}
@@ -208,8 +222,7 @@ async function linkedMachine(
     (await queryClient.ensureQueryData(protocolInfoQuery).catch(() => null))?.id
   if (home === undefined) return null
   if (home === runner) return { key: HOME }
-  // The hub of the shell can hold a thread of a machine that it does not follow.
-  return shell ? null : { unknown: null }
+  return { unknown: null }
 }
 
 /** The copy of a thread on this device, from the machine that keeps it. */
@@ -283,7 +296,7 @@ const threadRoute = createRoute({
     const client = copy === null ? null : await machineClient(copy.machine)
     if (copy !== null && client !== null) {
       return {
-        kind: "runner" as const,
+        kind: "held" as const,
         client,
         machine: copy.machine,
         summary: undefined,
@@ -296,9 +309,8 @@ const threadRoute = createRoute({
     if (waiting !== null) {
       return { kind: "waiting" as const, machine: waiting.machine }
     }
-    // The thread sources decide: a thread that the runner or the copy of
-    // the hub holds gets the thread view, and any other id is gone (hub copy
-    // issue 15). A runner that is down does not fail the route (desktop
+    // The machines decide: a thread that one of them holds gets the thread
+    // view, and any other id is gone. A runner that is down does not fail the route (desktop
     // shell 5.5): the page then reads the info of the source from the thread
     // list.
     const source =
@@ -311,10 +323,15 @@ const threadRoute = createRoute({
     // The info names the place in the first frame ("This Mac"). A runner
     // that does not answer leaves it to the thread list, and the home says
     // nothing about a thread of another machine.
-    if (source.kind === "hub" || source.machine === HOME) {
+    if (source.machine === HOME) {
       await queryClient.ensureQueryData(protocolInfoQuery).catch(() => null)
     }
-    return { summary: undefined, ...source, saved: null }
+    return {
+      kind: "held" as const,
+      summary: undefined,
+      ...source,
+      saved: null,
+    }
   },
   pendingComponent: function ThreadRoutePending() {
     const { threadId } = threadRoute.useParams()
@@ -331,8 +348,8 @@ const threadRoute = createRoute({
         missing={
           shell
             ? otherMachines.all().length === 0
-              ? "No such thread on this Mac or the hub."
-              : "No such thread on your machines or the hub."
+              ? "No such thread on this Mac."
+              : "No such thread on your machines."
             : "No thread has this id."
         }
       />
@@ -345,7 +362,7 @@ const threadRoute = createRoute({
     if (data.kind === "no-machine") return <NoMachine name={data.name} />
     // The machine can go while its thread is open: the owner removed it, or it
     // does not know this device any more.
-    if (data.kind !== "hub" && data.machine !== HOME) {
+    if (data.machine !== HOME) {
       const own = others.find(({ key }) => key === data.machine)
       if (own === undefined || own.signedOut) {
         return <NoMachine name={own?.name ?? null} />
@@ -360,13 +377,12 @@ const threadRoute = createRoute({
         />
       )
     }
-    const { client, kind, machine, summary, saved } = data
+    const { client, machine, summary, saved } = data
     return (
       <ProtocolThreadPage
         key={`${machine} ${threadId}`}
         machine={machine}
         client={client}
-        kind={kind}
         found={summary}
         saved={saved}
         threadId={threadId}

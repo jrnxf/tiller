@@ -15,7 +15,7 @@ import type { ListThread } from "./join"
 const HOUR = 60 * 60_000
 
 function mac(summary: ThreadRow): ListThread {
-  return { source: "runner", sourceKind: "runner", place: "mac", summary }
+  return { source: "runner", place: "mac", summary }
 }
 
 function approvalOf(id: string): OpenCard {

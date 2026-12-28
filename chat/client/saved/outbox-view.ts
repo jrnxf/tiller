@@ -101,7 +101,7 @@ const refusalOf = (row: OutboxRow) =>
 export function outboxDelivery(
   row: OutboxRow,
   machine: string,
-): Extract<Delivery, { kind: "waiting" | "sent" }> {
+): Delivery {
   return row.starts === 0
     ? { kind: "waiting", text: `Waiting for ${machine}`, since: row.at }
     : { kind: "sent", text: `Sent to ${machine}, no answer yet` }

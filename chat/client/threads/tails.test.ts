@@ -166,7 +166,7 @@ async function eventually(holds: () => boolean): Promise<void> {
 async function liveList(threads: readonly ThreadRow[]) {
   const runner = fakeRunner(threads)
   const list = createThreadList({
-    sources: [{ key: "runner", kind: "runner", baseUrl: RUNNER_BASE }],
+    sources: [{ key: "runner", baseUrl: RUNNER_BASE }],
     storage: memoryStorage(),
     fetch: runner.fetch,
     now: () => NOW,

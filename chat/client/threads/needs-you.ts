@@ -70,9 +70,6 @@ export function needsYouSet(
   const ids = new Set<string>()
   for (const thread of threads) {
     const { summary } = thread
-    // The Mac of a removed runner answers nothing, so its thread waits on
-    // no one (hub copy spec 5.9).
-    if (summary.owner?.removed === true) continue
     const owner = ownerOf(
       ownerInputOf(summary, {
         seenSeq: seenSeqOf(summary, context.marks),

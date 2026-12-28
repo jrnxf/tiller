@@ -3,7 +3,6 @@
 // and the details (spent and context). Pure: no React, no DOM, no clock.
 // The panel in the web app draws what these functions give.
 import { commitShaSchema, spentOf } from "../protocol"
-import { mailboxOf } from "./delivery"
 import { pullRequestStatus, type PullRequestView } from "./owner-label"
 import { runningTurnOf } from "./thread-turns"
 import { shortAge } from "./threads/band"
@@ -498,18 +497,6 @@ const STEP_WAITS: Readonly<Record<GitStepId, string>> = {
     "The agent is working. You can create the pull request when the turn ends.",
 }
 
-/**
- * The line in place of the step while its command waits in the mailbox of
- * the hub for the Mac (owner git spec 5.6). A command that reaches the Mac
- * after `HEAD` moved is refused there.
- */
-export const STEP_HELD: Readonly<Record<GitStepId, string>> = {
-  "git-commit": "The commit waits for the Mac. It runs when the Mac connects.",
-  "git-push": "The push waits for the Mac. It runs when the Mac connects.",
-  "pr-create":
-    "The pull request waits for the Mac. It runs when the Mac connects.",
-}
-
 /** The line in place of the step when a changed path has a git filter. */
 export const FILTERED_LINE =
   "A changed file uses a git filter, so commit it from a terminal."
@@ -599,56 +586,6 @@ export function commitTitle(ticked: number, total: number): string {
   if (ticked === total)
     return `Commit ${total} ${total === 1 ? "file" : "files"}`
   return `Commit ${ticked} of ${total} ${total === 1 ? "file" : "files"}`
-}
-
-/**
- * The line of a draft whose ask waited in the mailbox of the hub: the Mac is
- * not on the line, so the dialog takes the ask back and nothing drafts
- * (owner git spec 5.6).
- */
-export const DRAFT_AWAY: Readonly<Record<"commit" | "pr", string>> = {
-  commit:
-    "The Mac is not connected, so nothing drafts. Write the message yourself.",
-  pr: "The Mac is not connected, so nothing drafts. Write the title and the body yourself.",
-}
-
-/** The step of each owner git command that the mailbox can hold. */
-const STEP_OF: Readonly<Record<string, GitStepId>> = {
-  "git.commit": "git-commit",
-  "git.push": "git-push",
-  "pr.create": "pr-create",
-}
-
-const REFUSED_NOUN: Readonly<Record<GitStepId, string>> = {
-  "git-commit": "commit",
-  "git-push": "push",
-  "pr-create": "pull request",
-}
-
-/**
- * The owner git commands in the mailbox of a hub, from the `mailbox` of the
- * session state (hub copy spec 5.8). `held`: the step of the first one that
- * waits or was sent, so the step stays off on each device and after a
- * reload. `refused`: the newest one that the Mac refused, with the line
- * that says why, until its sender removes it.
- */
-export function gitMailbox(state: unknown): {
-  held: GitStepId | null
-  refused: { command: string; line: string } | null
-} {
-  let held: GitStepId | null = null
-  let refused: { command: string; line: string } | null = null
-  for (const item of mailboxOf(state)) {
-    const id = STEP_OF[item.command.type]
-    if (id === undefined) continue
-    if (item.state === "refused") {
-      refused = {
-        command: item.command.id,
-        line: `The Mac refused the ${REFUSED_NOUN[id]}. ${item.reason.message}`,
-      }
-    } else held ??= id
-  }
-  return { held, refused }
 }
 
 /**

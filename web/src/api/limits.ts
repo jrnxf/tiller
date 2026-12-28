@@ -1,9 +1,8 @@
 // The plan limits (more drivers spec 5.8). The shell reads `GET /v1/limits`
 // of its runner through the protocol source of the page, and a dev build in
 // the browser reads the fake source. A page from the door of a runner reads
-// that runner. Another browser has no runner: the
-// sidebar foot, the phone and Usage read the last limits that each Mac sent
-// to the hub (`usePlanUsageRead`).
+// that runner. The sidebar foot, the phone and Usage join those of each machine
+// (`usePlanUsageRead`).
 import {
   focusManager,
   queryOptions,
@@ -14,10 +13,7 @@ import {
 } from "@tanstack/react-query"
 import * as React from "react"
 
-import { atDoor } from "../lib/shell"
-import { hubRunnersQuery } from "./access"
 import {
-  limitsOfRunners,
   newestLimits,
   planLimitsReadOf,
   type LimitsReading,
@@ -29,18 +25,10 @@ import {
   protocolClient,
   protocolProvidersQuery,
 } from "./protocol-source"
-import { readsMacRunner } from "./runner-settings"
 import { useMachineKey } from "@/app/machine"
 
 import type { RunnerView } from "@jrnxf/tiller/chat/client"
-import type {
-  HubRunnerList,
-  PlanLimits,
-  ProviderInfo,
-} from "@jrnxf/tiller/chat/protocol"
-
-/** The page reads the limits of one runner, and not those that a hub holds. */
-const readsRunner = readsMacRunner || atDoor
+import type { PlanLimits, ProviderInfo } from "@jrnxf/tiller/chat/protocol"
 
 const NO_LIMITS: readonly PlanLimits[] = []
 
@@ -81,7 +69,6 @@ export const planLimitsAt = (key: string) =>
  * skeleton has two cards for each ready provider, from the provider list.
  */
 export function startPlanLimits(client: QueryClient): void {
-  if (!readsRunner) return
   void client.prefetchQuery(protocolProvidersQuery)
   void client.prefetchQuery(planLimitsQuery)
 }
@@ -134,12 +121,7 @@ export function useReadPlanLimitsWhenRunnerReturns(
  * does. With no runner, or a runner with no such path, the list is empty.
  */
 export function usePlanLimitsRead(): PlanLimitsRead {
-  const query = useQuery({
-    ...planLimitsAt(useMachineKey()),
-    enabled: readsRunner,
-  })
-  if (!readsRunner) return { limits: NO_LIMITS, failed: false }
-  return planLimitsReadOf(query)
+  return planLimitsReadOf(useQuery(planLimitsAt(useMachineKey())))
 }
 
 /**
@@ -150,8 +132,6 @@ export function usePlanLimitsRead(): PlanLimitsRead {
 export function usePlanLimits(): readonly PlanLimits[] | undefined {
   return usePlanLimitsRead().limits
 }
-
-const limitsOfHub = ({ runners }: HubRunnerList) => limitsOfRunners(runners)
 
 /**
  * The readings of the other machines of this device. A machine that does not
@@ -173,19 +153,11 @@ function useOtherLimits(): readonly LimitsReading[] {
 
 /**
  * The plan limits for the sidebar foot, the phone and Usage: the newest of
- * each provider from the machines of this page, or in the browser those that
- * the Macs sent to the hub. A Mac sends them each minute.
+ * each provider from the machines of this page.
  */
 export function usePlanUsageRead(): PlanLimitsRead {
   const home = usePlanLimitsRead()
   const others = useOtherLimits()
-  const hub = useQuery({
-    ...hubRunnersQuery,
-    refetchInterval: 30_000,
-    enabled: !readsRunner,
-    select: limitsOfHub,
-  })
-  if (!readsRunner) return planLimitsReadOf(hub)
   if (others.length === 0) return home
   // A home that is silent or off does not hide what another machine gave.
   return {
@@ -199,9 +171,5 @@ export function usePlanUsageRead(): PlanLimitsRead {
  * the first read, and with no runner.
  */
 export function useMacProviders(): readonly ProviderInfo[] | undefined {
-  const { data } = useQuery({
-    ...protocolProvidersQuery,
-    enabled: readsRunner,
-  })
-  return data
+  return useQuery(protocolProvidersQuery).data
 }

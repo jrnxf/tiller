@@ -7,7 +7,7 @@ import { needsYouOf, type LastResult } from "../../protocol"
 import type { ThreadRow } from "./gaps"
 
 export const RUNNER_ID = "runner-mac"
-export const HUB_RUNNER_ID = "runner-other-mac"
+export const OTHER_RUNNER_ID = "runner-other-mac"
 
 /** 12:00 UTC on 2026-12-20. */
 export const NOW = Date.UTC(2026, 11, 20, 12)

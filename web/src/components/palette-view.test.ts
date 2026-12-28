@@ -18,7 +18,6 @@ function thread(
 ): ListThread {
   return {
     source: "runner",
-    sourceKind: "runner",
     place: "mac",
     summary: {
       id,

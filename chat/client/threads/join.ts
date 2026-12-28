@@ -1,19 +1,14 @@
 // The joined list (desktop shell spec 5.4 and 5.22, protocol 5.8): the
-// summaries of each source, joined by thread id. For a thread of a runner
-// that the app reads, the runner wins over the copy of the hub, also when the
-// runner has dropped it: once the list of that runner is loaded, a hub copy of
-// a thread of it that the runner does not list stays out (the copy is
-// never ahead of the log, hub copy spec rule 1). An archived thread
+// summaries of each source, joined by thread id. An archived thread
 // and a thread in the state `ended` leave the visible list. The default
 // list of a source leaves out archived threads (protocol 5.21), and the
 // Archived view joins the list of `archived=only` with the same rules.
 import type { ThreadRow } from "./gaps"
-import type { SourceKind } from "./sources"
 
 /**
  * Where a thread runs, for the place name of a row: `mac` for the runner of
  * this Mac ("Mac" in a row, "This Mac" elsewhere), `remote` for a thread of
- * another runner that a hub copies.
+ * another machine that the owner added.
  */
 export type ThreadPlaceKind = "mac" | "remote"
 
@@ -21,7 +16,6 @@ export type ThreadPlaceKind = "mac" | "remote"
 export type ListThread = {
   /** The key of the source that gave the summary. */
   source: string
-  sourceKind: SourceKind
   place: ThreadPlaceKind
   summary: ThreadRow
 }
@@ -29,12 +23,7 @@ export type ListThread = {
 /** The summaries of one source. */
 export type SourceList = {
   source: string
-  kind: SourceKind
   summaries: Iterable<ThreadRow>
-  /** The source gave its whole list once. */
-  loaded: boolean
-  /** The id of the runner of a `runner` source, or null before its info. */
-  runner?: string | null
 }
 
 function placeOf(
@@ -45,19 +34,6 @@ function placeOf(
   return "remote"
 }
 
-/**
- * Which of two summaries of one thread the list shows. A runner wins over a
- * copy of a hub, so a message goes to the machine itself. Of two hubs, the one
- * with the newer last entry wins.
- */
-function wins(next: ListThread, held: ListThread): boolean {
-  if (next.sourceKind !== held.sourceKind) return next.sourceKind === "runner"
-  // A thread lives on one runner. A second runner that names the same id gets
-  // no message for the first one, so the first source keeps it.
-  if (next.sourceKind === "runner") return false
-  return next.summary.seq > held.summary.seq
-}
-
 /** The newest last entry first. A thread with no entry goes last. */
 function byNewest(a: ListThread, b: ListThread): number {
   return (
@@ -66,47 +42,26 @@ function byNewest(a: ListThread, b: ListThread): number {
   )
 }
 
-/** The ids of the threads that each loaded runner lists, by its id. */
-function listedIds(lists: readonly (SourceList & { rows: ThreadRow[] })[]) {
-  return new Map(
-    lists.flatMap(({ kind, loaded, runner, rows }) =>
-      kind === "runner" && loaded && runner !== null && runner !== undefined
-        ? [[runner, new Set(rows.map((row) => row.id))] as const]
-        : [],
-    ),
-  )
-}
-
 /**
  * Each thread of the lists once, newest first, archived and ended ones too.
  * `ownRunner` is the id of the runner of this Mac (its `GET /v1/info`), or
- * null when the app has no runner. A hub row of a thread of a runner that the
- * app reads stays out when the loaded list of that runner does not hold the
- * thread: the owner deleted it there, and the copy has not caught up.
+ * null when the app has no runner. A thread lives on one runner. A second
+ * runner that names the same id gets no message for the first one, so the
+ * first source keeps it.
  */
 export function joinLists(
   lists: readonly SourceList[],
   ownRunner: string | null,
 ): ListThread[] {
-  const read = lists.map((list) => ({ ...list, rows: [...list.summaries] }))
-  const listed = listedIds(read)
   const byId = new Map<string, ListThread>()
-  for (const list of read) {
-    for (const summary of list.rows) {
-      if (
-        list.kind === "hub" &&
-        listed.get(summary.runner)?.has(summary.id) === false
-      ) {
-        continue
-      }
-      const next: ListThread = {
-        source: list.source,
-        sourceKind: list.kind,
+  for (const { source, summaries } of lists) {
+    for (const summary of summaries) {
+      if (byId.has(summary.id)) continue
+      byId.set(summary.id, {
+        source,
         place: placeOf(summary, ownRunner),
         summary,
-      }
-      const held = byId.get(summary.id)
-      if (held === undefined || wins(next, held)) byId.set(summary.id, next)
+      })
     }
   }
   return [...byId.values()].toSorted(byNewest)

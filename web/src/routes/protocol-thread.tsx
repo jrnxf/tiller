@@ -7,8 +7,6 @@ import * as React from "react"
 
 import { HOME } from "@/api/other-machines"
 import {
-  hubArchivedThreadsQuery,
-  hubThreadsQuery,
   protocolArchivedThreadsQuery,
   protocolInfoQuery,
   protocolThreadsQuery,
@@ -23,11 +21,6 @@ import {
   RunnerDownNotice,
   useRunnerView,
 } from "@/components/runner-state"
-import {
-  blocksHubThread,
-  HubDownNotice,
-  HubLine,
-} from "@/components/thread/hub-line"
 import { SavedLine } from "@/components/thread/saved-line"
 import { TerminalDrawer } from "@/components/thread/terminal-drawer"
 import { ThreadActionsProvider } from "@/components/thread/thread-actions"
@@ -44,7 +37,6 @@ import type { ProtocolClient } from "@/api/protocol-client"
 
 export function ProtocolThreadPage({
   client,
-  kind,
   machine,
   found,
   saved = null,
@@ -52,12 +44,6 @@ export function ProtocolThreadPage({
 }: {
   /** The client that the loader of the route loaded. */
   client: ProtocolClient
-  /**
-   * The source of the thread: the runner of this Mac, or the copy of the
-   * hub for a thread of another Mac or of a Mac that is off (hub copy
-   * issue 15).
-   */
-  kind: "runner" | "hub"
   /** The key of the source of the thread, as in the thread list. */
   machine: string
   /** The summary that the route found, for a thread that no list names. */
@@ -82,22 +68,18 @@ export function ProtocolThreadPage({
     enabled: false,
   })
   const { data: threadsAtLoad } = useQuery({
-    ...(kind === "hub" ? hubThreadsQuery : protocolThreadsQuery),
+    ...protocolThreadsQuery,
     enabled: false,
   })
   // The info of the source of the thread: the runner of this Mac names the
-  // place ("This Mac"). A thread of the hub is never one of this Mac (the
-  // route opens those from the runner), so the info of the hub gives its
-  // capabilities, and the owner of its copy names its Mac.
+  // place ("This Mac").
   const info = own?.info ?? (atHome ? infoAtLoad : null) ?? null
   // The default list leaves archived threads out (protocol 5.21). An
   // archived thread that the list does not hold follows the archived list
   // while it is open, so its panel has its own summary.
   const list = useThreadList()
   const { data: archivedAtLoad } = useQuery({
-    ...(kind === "hub"
-      ? hubArchivedThreadsQuery
-      : protocolArchivedThreadsQuery),
+    ...protocolArchivedThreadsQuery,
     enabled: false,
   })
   const inList = snapshot.all.some((thread) => thread.summary.id === threadId)
@@ -111,9 +93,9 @@ export function ProtocolThreadPage({
   )
   const listLoaded = own?.loaded === true
   const summaries = React.useMemo(() => {
-    // The reads of the loader are about the home or the hub.
+    // The reads of the loader are about the home.
     const atLoad: readonly ThreadRow[] =
-      listLoaded || (kind === "runner" && !atHome)
+      listLoaded || !atHome
         ? []
         : [...(archivedAtLoad ?? []), ...(threadsAtLoad ?? [])]
     const byId = new Map(
@@ -127,7 +109,6 @@ export function ProtocolThreadPage({
     )
     return [...byId.values()]
   }, [
-    kind,
     machine,
     atHome,
     found,
@@ -140,15 +121,10 @@ export function ProtocolThreadPage({
   const runnerView = useRunnerView(machine)
   // At the door, the machine can be off for hours. A thread with no copy on
   // this device then says so, not a skeleton that never ends.
-  const blocks =
-    kind === "hub"
-      ? blocksHubThread(own)
-      : isAway(runnerView, machine) || blocksThread(runnerView)
-  const down = !blocks ? undefined : kind === "hub" ? (
-    <HubDownNotice />
-  ) : (
+  const blocks = isAway(runnerView, machine) || blocksThread(runnerView)
+  const down = blocks ? (
     <RunnerDownNotice view={runnerView} machine={machine} />
-  )
+  ) : undefined
   const source = React.useMemo(
     () => client.thread(threadId),
     [client, threadId],
@@ -163,12 +139,9 @@ export function ProtocolThreadPage({
   const summary = summaries.find((thread) => thread.id === threadId)
   const slots = React.useMemo(
     () => ({
-      // A thread of the hub says first when its Mac is off, or when the
-      // hub does not answer: the copy then stops at its last entry.
       cards: (
         <>
-          {kind === "hub" && <HubLine threadId={threadId} />}
-          {kind === "runner" && atDoor && <SavedLine />}
+          {atDoor && <SavedLine />}
           <ThreadCards client={client} threadId={threadId} />
         </>
       ),
@@ -192,18 +165,18 @@ export function ProtocolThreadPage({
         />
       ),
       // The app reads the socket of the runner, on this Mac and on an added
-      // machine, and that serves terminals. A hub and a door answer 404.
-      ...(kind === "runner" && !atDoor
+      // machine, and that serves terminals. A door answers 404.
+      ...(!atDoor
         ? { terminal: <TerminalDrawer client={client} threadId={threadId} /> }
         : {}),
     }),
-    [client, kind, threadId, summaries, summary?.pending],
+    [client, threadId, summaries, summary?.pending],
   )
   const withDown = down === undefined ? slots : { ...slots, down }
   // A hit of the log search opens the thread at its entry.
   const openAt = useRouterState({ select: (s) => s.location.state.openAt })
   return (
-    <MachineProvider value={kind === "hub" ? HOME : machine}>
+    <MachineProvider value={machine}>
       <ThreadActionsProvider
         client={client}
         threadId={threadId}
@@ -221,7 +194,7 @@ export function ProtocolThreadPage({
             slots={withDown}
             openAt={openAt}
             saved={saved}
-            keepIn={kind === "runner" ? savedThreadsAt(machine) : null}
+            keepIn={savedThreadsAt(machine)}
           />
           <SendArrival threadId={threadId} />
         </div>
@@ -233,7 +206,7 @@ export function ProtocolThreadPage({
 /**
  * The pending page of the thread route, in the shape of the thread view. A
  * tap on a row knows its thread at once. An id that no list holds can still
- * be a thread (one that waits for its Mac) or no thread at all: the page
+ * be a thread or no thread at all: the page
  * stays blank until the source answers, so the owner never sees a thread
  * take shape and go.
  */
@@ -249,19 +222,11 @@ export function ThreadPending({ threadId }: { threadId: string }) {
     ...protocolArchivedThreadsQuery,
     enabled: false,
   })
-  const { data: hubThreads } = useQuery({
-    ...hubThreadsQuery,
-    enabled: false,
-  })
-  const { data: hubArchived } = useQuery({
-    ...hubArchivedThreadsQuery,
-    enabled: false,
-  })
   const held =
     [...snapshot.all, ...snapshot.archived].some(
       (thread) => thread.summary.id === threadId,
     ) ||
-    [threads, archived, hubThreads, hubArchived].some((list) =>
+    [threads, archived].some((list) =>
       list?.some((thread) => thread.id === threadId),
     )
   return held ? (

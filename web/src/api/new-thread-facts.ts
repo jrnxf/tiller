@@ -1,9 +1,7 @@
 // What the new thread page knows of the runner that a thread starts on. In the
 // shell, at the door of a runner and in a dev build, the runner of the page
-// answers for itself. In another browser, the hub names its Macs and asks the
-// picked one (thread protocol 5.28). A Mac that is off, or that is too old to
-// answer, gets the folders and the models of the threads that it ran, as on the
-// form of an automation.
+// answers for itself. A machine that is off gets the folders and the models of
+// the threads that it ran, as on the form of an automation.
 import {
   queryOptions,
   useQuery,
@@ -14,20 +12,15 @@ import * as React from "react"
 
 import { atDoor } from "../lib/shell"
 import { whileChecking } from "./acp-agents"
-import { lastFirst, pickRunner } from "./automation-defaults"
 import {
   atHome,
   providerOptions,
-  runnerOptions,
   type RunnerOption,
 } from "./automation-options"
-import { hubRunnersQuery, RUNNERS_POLL_MS } from "./hub-runners"
 import { planLimitsAt } from "./limits"
 import { HOME, otherMachines, useOtherMachines } from "./other-machines"
 import { ownMachine } from "./own-machine"
 import {
-  hubClient,
-  hubThreadsQuery,
   otherClient,
   protocolInfoQuery,
   protocolProvidersQuery,
@@ -42,7 +35,6 @@ import {
 
 import type { ThreadListSnapshot } from "@jrnxf/tiller/chat/client"
 import type {
-  HubRunner,
   ProviderInfo,
   Repository,
   ThreadSummary,
@@ -51,14 +43,14 @@ import type {
 import type { ProtocolClient } from "./protocol-client"
 
 export type RunnerFacts = {
-  /** Null: no runner answered yet, or no Mac is paired with the hub. */
+  /** Null: no runner answered yet. */
   runner: {
     id: string
     name: string
-    /** The hub holds the first message until the Mac is back. */
+    /** The first message waits on this device until the machine is back. */
     away: boolean
   } | null
-  /** The Macs of the hub, or the machines that the page follows. */
+  /** The machines that the page follows. */
   runners: readonly RunnerOption[]
   pickRunner: (id: string) => void
   /** The threads of a runner. */
@@ -79,14 +71,13 @@ export type RunnerFacts = {
 /** The error line while the runner does not answer. */
 const RUNNER_DOWN = "The runner did not answer. Send works when it answers."
 
-const HUB_DOWN = "The hub did not answer. Send works when it answers."
-
-const NO_MAC = "No Mac is paired with this hub. Pair one in Machines."
-
 /** No thread yet: the list of a runner that did not answer. */
 const NO_SUMMARIES: never[] = []
 
 const NO_RUNNERS: readonly RunnerOption[] = []
+
+/** The page follows what a machine trusts, and its models. */
+const FACTS_POLL_MS = 15_000
 
 /** While a read fails, it asks again each 5s. */
 function retryDown(query: { state: { status: string } }): number | false {
@@ -220,7 +211,7 @@ export const machineFactsQuery = (key: string) =>
     queryKey: ["machine", key, "new-thread"],
     queryFn: async ({ signal }) => {
       askedAt.set(key, Date.now())
-      return (await otherClient(key)?.newThreadFacts(null, signal)) ?? null
+      return (await otherClient(key)?.newThreadFacts(signal)) ?? null
     },
     staleTime: 5000,
     retry: false,
@@ -265,6 +256,9 @@ export async function readPhoneShape(
     new Promise((resolve) => setTimeout(resolve, PHONE_WAIT_MS)),
   ])
 }
+
+/** The longest that the page waits for a machine under its skeleton. */
+const MAC_WAIT_MS = 1000
 
 /** The machine of a new thread, and what the page knows of it. */
 export type DoorFacts = {
@@ -347,7 +341,7 @@ export function useDoorFacts({
     enabled: otherClientNow !== null && !away,
     // The owner trusts a folder at the machine while this page shows.
     refetchInterval: (query) =>
-      whileChecking(query.state.data?.providers) || RUNNERS_POLL_MS,
+      whileChecking(query.state.data?.providers) || FACTS_POLL_MS,
   })
   const listed = sources.find(({ config }) => config.key === other?.key)
   const loaded = listed?.loaded === true
@@ -424,124 +418,6 @@ export function useDoorFacts({
       readAgain: (queries) => {
         void queries.invalidateQueries(machineFactsQuery(other.key))
       },
-    },
-  }
-}
-
-/** What a Mac of the hub says of a new thread, or null when it says nothing. */
-const macFactsQuery = (runner: string) =>
-  queryOptions({
-    queryKey: ["hub", "new-thread", runner],
-    queryFn: async ({ signal }) => {
-      const client = await hubClient()
-      return client === null ? null : client.newThreadFacts(runner, signal)
-    },
-    // The page of the loader mounts with this answer, and asks no second time.
-    staleTime: 5000,
-    retry: false,
-  })
-
-/** The Mac that the page opens on: the one of the newest thread, if it is on. */
-const openingRunner = (
-  runners: readonly HubRunner[],
-  threads: readonly ThreadSummary[],
-) => pickRunner(null, runners, lastFirst(threads))
-
-/** The longest that the page waits for the Mac under its skeleton. */
-const MAC_WAIT_MS = 1000
-
-/** The reads of a browser, for the loader. True: the hub did not answer. */
-export async function loadHubFacts(queries: QueryClient): Promise<boolean> {
-  try {
-    const [runners, threads] = await Promise.all([
-      queries.fetchQuery(hubRunnersQuery),
-      queries.fetchQuery(hubThreadsQuery),
-    ])
-    const runner = openingRunner(runners, threads)
-    if (runners.some(({ id, open }) => id === runner && open)) {
-      await Promise.race([
-        queries.prefetchQuery(macFactsQuery(runner ?? "")),
-        new Promise((resolve) => setTimeout(resolve, MAC_WAIT_MS)),
-      ])
-    }
-    return false
-  } catch {
-    return true
-  }
-}
-
-/**
- * The facts of the Macs of the hub. `down`: the loader got no answer.
- * `opensOn`: the Mac that the page opens on, or none for the usual one.
- */
-export function useHubFacts(down: boolean, opensOn?: string): RunnerFacts {
-  const list = useQuery({
-    ...hubRunnersQuery,
-    refetchInterval: (query) => retryDown(query) || RUNNERS_POLL_MS,
-  })
-  const threads = useQuery({ ...hubThreadsQuery, refetchInterval: retryDown })
-  const live = React.useMemo(
-    () => list.data?.filter(({ removed }) => !removed),
-    [list.data],
-  )
-  // The page keeps the Mac that it opened on, or the pick of the owner: a
-  // newer thread or a Mac that wakes does not move a draft to another Mac.
-  const [picked, setPicked] = React.useState<string | null>(opensOn ?? null)
-  if (
-    live !== undefined &&
-    (threads.data !== undefined || threads.isError) &&
-    !live.some(({ id }) => id === picked)
-  ) {
-    const next = openingRunner(live, threads.data ?? NO_SUMMARIES)
-    if (next !== picked) setPicked(next)
-  }
-  const mac = live?.find(({ id }) => id === picked) ?? null
-  const facts = useQuery({
-    ...macFactsQuery(picked ?? ""),
-    enabled: mac?.open === true,
-    // The owner trusts a folder on the Mac while this page shows.
-    refetchInterval: (query) =>
-      whileChecking(query.state.data?.providers) || RUNNERS_POLL_MS,
-  })
-  // A worktree goes with its thread, so a new thread starts in the checkout
-  // that the worktree came from.
-  const all = React.useMemo(
-    () => atHome(threads.data ?? NO_SUMMARIES),
-    [threads.data],
-  )
-  const summariesOf = (runner: string | null) =>
-    all.filter((thread) => thread.runner === runner)
-  const asking = mac?.open === true && facts.isPending
-  const said = facts.data ?? null
-  const failed = down || failedSoFar(list) || failedSoFar(threads)
-  const missing = list.data === undefined || threads.data === undefined
-  return {
-    runner:
-      mac === null ? null : { id: mac.id, name: mac.name, away: !mac.open },
-    runners: runnerOptions({
-      runners: live ?? [],
-      own: null,
-      current: null,
-      nameOf: (id) => live?.find((one) => one.id === id)?.name ?? id,
-    }),
-    pickRunner: setPicked,
-    summariesOf,
-    providers:
-      said?.providers ??
-      (asking || mac === null
-        ? undefined
-        : providerOptions(summariesOf(picked), null)),
-    providersFailed: mac === null && !missing,
-    rows: said?.repositories ?? (asking ? undefined : null),
-    missing: missing || asking,
-    problem:
-      failed && missing
-        ? HUB_DOWN
-        : live !== undefined && live.length === 0
-          ? NO_MAC
-          : null,
-    readAgain: (queries) => {
-      void queries.invalidateQueries({ queryKey: ["hub", "new-thread"] })
     },
   }
 }

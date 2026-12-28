@@ -64,7 +64,6 @@ import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import {
   useDoorFacts,
-  useHubFacts,
   useRunnerFacts,
   type RunnerFacts,
 } from "@/api/new-thread-facts"
@@ -629,8 +628,8 @@ function reasonOf(error: unknown): string {
 }
 
 /**
- * The first message waits for a machine that does not answer (hub copy 5.8,
- * no server spec 5.5). The keys of the field stand beside it, so it is short.
+ * The first message waits for a machine that does not answer (no server spec
+ * 5.5). The keys of the field stand beside it, so it is short.
  */
 const waitsFor = (name: string) => `The message waits for ${name}.`
 
@@ -693,7 +692,7 @@ function MacNote({ line }: { line: MacLine | null }) {
   )
 }
 
-/** A Mac of the hub in the place chip. */
+/** A machine in the place chip. */
 const macChoice = ({ id, name, state }: RunnerOption): PlaceChoice => ({
   value: id,
   label: name,
@@ -711,15 +710,10 @@ type PageProps = {
 }
 
 /**
- * The new thread page. `runner`: the runner of the page answers.
- * The page can be at its door, on another device. `hub`: a browser starts the
- * thread on a Mac of the hub.
+ * The new thread page. The runner of the page answers. The page can be at its
+ * door, on another device.
  */
-export function ProtocolNewThreadPage({
-  kind,
-  ...page
-}: PageProps & { kind: "runner" | "hub" }) {
-  if (kind === "hub") return <OnHub {...page} />
+export function ProtocolNewThreadPage(page: PageProps) {
   return atDoor || shell !== undefined ? (
     <OnMachines {...page} />
   ) : (
@@ -757,12 +751,6 @@ function OnMachines({ down, client: home, chooseFolder, ...page }: PageProps) {
   )
 }
 
-function OnHub({ down, ...page }: PageProps) {
-  const startsIn = useRouterState({ select: (s) => s.location.state.startsIn })
-  const facts = useHubFacts(down, startsIn?.runner)
-  return <NewThreadPage {...page} remote facts={facts} />
-}
-
 function NewThreadPage({
   client,
   settings,
@@ -772,8 +760,8 @@ function NewThreadPage({
 }: Omit<PageProps, "down"> & {
   facts: RunnerFacts
   /**
-   * The thread starts on a Mac that this page is not on: one of the hub, or
-   * the runner whose door serves the page, or one that the owner added. Only
+   * The thread starts on a Mac that this page is not on: the runner whose
+   * door serves the page, or one that the owner added. Only
    * the machine itself trusts a folder and approves a script (runner rule 9),
    * so no dialog opens here.
    */
@@ -953,7 +941,7 @@ function NewThreadPage({
     item === null
       ? null
       : macLineOf(item, trusted, setup, machineWords(machine))
-  // Nothing on this device or at a hub keeps a message for the machine.
+  // Nothing keeps a message for the machine.
   const keepsNone = isOther(machine) && outboxAt(machine) === null
   const awayLine: MacLine | null =
     away && facts.runner !== null
@@ -1166,15 +1154,6 @@ function NewThreadPage({
     )
     if (primed !== null) handOffPrimedLog(command.thread, primed)
     setSending(false)
-    // The hub holds the thread until its Mac makes it. Only this device knows
-    // the id, so it keeps it for the line under the message.
-    if (waits) {
-      keepSent(command.thread, {
-        command: command.id,
-        draft: command.message.id,
-        listed: false,
-      })
-    }
     const sent = heldMessageOf(command)
     if (sent !== null) {
       handOffFirstMessage(command.thread, {
@@ -1371,8 +1350,8 @@ function NewThreadPage({
   useSavedPhoneShape(phoneShape)
   const composerSlot = React.useRef<HTMLDivElement>(null)
   const pageRoot = React.useRef<HTMLDivElement>(null)
-  // Only the socket of the Mac answers the approvals: the phone and a hub
-  // keep the refusal text alone.
+  // Only the socket of the Mac answers the approvals: the phone keeps the
+  // refusal text alone.
   const canReview = useGitCommandReview(
     client,
     unapproved?.folder,
@@ -1436,7 +1415,7 @@ function NewThreadPage({
   const [plusOpen, setPlusOpen] = React.useState(false)
   const plusButton = React.useRef<HTMLButtonElement>(null)
   // The slash commands and the files of the picked folder, which a thread
-  // gets from its own state (thread protocol 5.27). A hub has no such path.
+  // gets from its own state (thread protocol 5.27).
   const folder = item === null || item.none === true ? null : item.folder
   const providerKey = provider?.id
   const { data: commands } = useQuery({

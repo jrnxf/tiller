@@ -631,7 +631,7 @@ const firstRetryMs = 1_000
 // runner (desktop shell spec 5.5), so the tries stay close.
 const maxRetryMs = 5_000
 // A stream that ends with no error this long after `live` is a rotation. It
-// is one keepalive gap of the hub (15s), so a hub that closes each stream at
+// is one keepalive gap of the runner (15s), so a runner that closes each stream at
 // once after `live` still shows "Reconnecting" and backs off.
 const rotationMinMs = 15_000
 
@@ -655,7 +655,7 @@ const realClock: FollowClock = { now: () => performance.now(), sleep }
  * for 15s. So a host that resets each short stream still gets a wait before
  * every second try, and at most one skip happens for each 15s of live
  * stream. A body that ends with no error at least 15s after `live` is a
- * rotation: a hub ends a quiet stream at its age (thread protocol 5.4). The
+ * rotation: a source may end a quiet stream at its age (thread protocol 5.4). The
  * next try waits the first delay, but the connection stays `open`, so the
  * page shows no "Reconnecting" for it. A try that then fails shows it. A
  * shorter clean end shows it and backs off.

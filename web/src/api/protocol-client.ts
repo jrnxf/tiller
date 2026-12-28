@@ -1,5 +1,5 @@
 // The client of a thread source that speaks the thread protocol (protocol
-// 5.4, 5.5, 5.8 and 5.11): a runner, a hub, or the fake source of a dev
+// 5.4, 5.5, 5.8 and 5.11): a runner, or the fake source of a dev
 // build. It sends the `Protocol-Version` header on each request, and the
 // cursor of a stream in the `Last-Event-ID` header, as the runner reads it.
 import {
@@ -75,8 +75,8 @@ export type ProtocolClient = {
   limits(): Promise<PlanLimits[]>
   /**
    * The repository list of the runner, with its trust marks
-   * (`GET /v1/repositories`). Null for a source with no list: a hub, or an
-   * older runner.
+   * (`GET /v1/repositories`). Null for a source with no list: an older
+   * runner.
    */
   repositories(): Promise<Repository[] | null>
   /**
@@ -94,7 +94,7 @@ export type ProtocolClient = {
   /**
    * The shell settings of the repository of a folder (`GET
    * /v1/repository-commands`, runner spec 5.11). Null for a source with no
-   * such path: a hub, or an older runner. Only the socket of the Mac
+   * such path: an older runner. Only the socket of the Mac
    * answers, so the screen offers "Review" only when this is not null.
    */
   gitCommands(folder: string): Promise<GitCommandList | null>
@@ -118,32 +118,15 @@ export type ProtocolClient = {
    */
   threads(archived?: ArchivedFilter): Promise<ThreadSummary[]>
   /**
-   * The summary of one thread of a hub (`GET /v1/threads/:thread`, thread
-   * protocol 5.28), also of one that waits for its Mac. Null: the hub holds
-   * no such thread, or is older than the path.
+   * What a new thread on the machine can take (`GET /v1/new-thread`, thread
+   * protocol 5.28). Null: the runner is too old to say.
    */
-  summary(thread: string): Promise<ThreadSummary | null>
+  newThreadFacts(signal?: AbortSignal): Promise<NewThreadFacts | null>
   /**
-   * What a new thread on a runner of the hub can take (`GET
-   * /v1/runners/:id/new-thread`, thread protocol 5.28). Null: the runner is
-   * away or too old to say, or the hub is older than the path.
-   */
-  newThreadFacts(
-    runner: string | null,
-    signal?: AbortSignal,
-  ): Promise<NewThreadFacts | null>
-  /**
-   * Sends a command, and gives back its receipt. A hub answers a command
-   * for a runner whose line is closed with `waiting`: the command waits in
-   * its mailbox, and the receipt comes later (protocol 5.5 and 5.6).
+   * Sends a command, and gives back its receipt. `waiting`: a message for a
+   * machine that is away waits on this device (`./outbox.ts`).
    */
   command(command: Command): Promise<CommandAnswer>
-  /**
-   * Takes back a command that waits in the mailbox of the hub, or removes
-   * one that the runner refused (`DELETE /v1/threads/:thread/mailbox/:command`).
-   * A command that the hub sent throws `mailbox_sent`.
-   */
-  takeBack(thread: string, command: string): Promise<void>
   /**
    * The source of one thread for the chat stream. It opens with the tail of
    * the view (`tail=1`, thread protocol 5.13). A source that does not know
@@ -212,8 +195,7 @@ export type ProtocolClient = {
   /**
    * A file of a message, for the screen (`GET /v1/attachments/:id`). With
    * `bytes` false the read stops at the answer: a file of 50 MiB is not
-   * read to show its chip. A file that the hub names and the Mac has not
-   * sent yet is `pending` (hub copy issue 11).
+   * read to show its chip.
    */
   attachmentFile(
     id: string,
@@ -222,7 +204,7 @@ export type ProtocolClient = {
   ): Promise<AttachmentFile>
   /**
    * The terminals of a thread (runner spec 5.17). Only the socket of a
-   * runner serves them: a hub answers 404.
+   * runner serves them: a door answers 404.
    */
   terminals: TerminalClient
 }
@@ -270,8 +252,6 @@ const listSchema = z.looseObject({
   threads: z.array(threadSummarySchema),
   next: z.string().nullable(),
 })
-
-const oneSchema = z.looseObject({ thread: threadSummarySchema })
 
 async function failure(response: Response): Promise<ProtocolError> {
   const body = problemSchema.safeParse(await response.json().catch(() => null))
@@ -348,7 +328,7 @@ export function makeProtocolClient(
     return response.json()
   }
 
-  /** A file list. An older runner or a hub has no such path: no files. */
+  /** A file list. An older runner has no such path: no files. */
   async function fileList(
     path: string,
     signal: AbortSignal | undefined,
@@ -377,23 +357,9 @@ export function makeProtocolClient(
         archived === "only" ? "/v1/threads?archived=only" : "/v1/threads"
       return listSchema.parse(await json(path)).threads
     },
-    async summary(thread) {
+    async newThreadFacts(signal) {
       const response = await request(
-        `/v1/threads/${encodeURIComponent(thread)}`,
-      )
-      if (response.status === 404) {
-        // With its body unread, the request stays open.
-        await response.body?.cancel()
-        return null
-      }
-      if (!response.ok) throw await failure(response)
-      return oneSchema.parse(await response.json()).thread
-    },
-    async newThreadFacts(runner, signal) {
-      const response = await request(
-        runner === null
-          ? "/v1/new-thread"
-          : `/v1/runners/${encodeURIComponent(runner)}/new-thread`,
+        "/v1/new-thread",
         signal === undefined ? {} : { signal },
       )
       if (response.status === 404) {
@@ -422,13 +388,6 @@ export function makeProtocolClient(
         ...(signal === undefined ? {} : { signal }),
       })
       return automationDraftAnswerSchema.parse(answer)
-    },
-    async takeBack(thread, command) {
-      const response = await request(
-        `/v1/threads/${encodeURIComponent(thread)}/mailbox/${encodeURIComponent(command)}`,
-        { method: "DELETE" },
-      )
-      if (!response.ok) throw await failure(response)
     },
     async upload(file, name, signal) {
       const body = await json(

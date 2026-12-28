@@ -1,14 +1,12 @@
 // What the app shows of the plan limits (more drivers spec 5.8): the quota of
 // the sidebar foot, the meters of Usage, the usage line of the phone and the
 // limit line of the composer. The shell reads `GET /v1/limits` of its runner.
-// A browser or a phone reads the last numbers of each Mac on the hub.
+// Another device reads those of each machine at its door.
 import { providerLabelOf, shortAge } from "@jrnxf/tiller/chat/client"
-import { readPlanLimits } from "@jrnxf/tiller/chat/protocol"
 
 import { resetLabel, resetWords } from "@/api/usage-view"
 
 import type {
-  HubRunner,
   PlanLimits,
   PlanLimitWindow,
   ProviderInfo,
@@ -18,31 +16,15 @@ const NO_LIMITS: readonly PlanLimits[] = []
 
 /**
  * The limits of one provider. `online` is there only for a reading of
- * another machine, or one that came through the hub: that machine answers.
+ * another machine: that machine answers now.
  */
 export type LimitsReading = PlanLimits & { online?: boolean }
 
 /**
- * The limits of each provider from the Macs of the hub. The plan is of an
- * account and not of a Mac, so two Macs with one provider report the same
- * windows, and the newest reading counts.
+ * The newest reading of each provider, from the readings of all machines. The
+ * plan is of an account and not of a machine, so two machines with one provider
+ * report the same windows.
  */
-export function limitsOfRunners(
-  runners: readonly Pick<HubRunner, "machine" | "open" | "removed">[],
-): LimitsReading[] {
-  return newestLimits(
-    runners.flatMap(({ machine, open, removed }) =>
-      removed
-        ? []
-        : readPlanLimits(machine?.limits).map((limits) => ({
-            ...limits,
-            online: open,
-          })),
-    ),
-  )
-}
-
-/** The newest reading of each provider, from the readings of all machines. */
 export function newestLimits(
   readings: readonly LimitsReading[],
 ): LimitsReading[] {
@@ -56,9 +38,8 @@ export function newestLimits(
 }
 
 /**
- * From this age, a reading of a Mac on the hub shows its age also while the
- * Mac is online. The runner asks Codex again after 10m, its frame goes each
- * minute and the app reads each half minute, so a younger one is current.
+ * From this age, a reading of another machine shows its age also while the
+ * machine is online. The runner asks Codex again after 10m, and the app reads each half minute, so a younger one is current.
  */
 const OLD_READING_MS = 15 * 60_000
 
@@ -164,8 +145,7 @@ const LIMIT_KINDS: ReadonlySet<ProviderInfo["kind"]> = new Set([
 /**
  * The meter cards of the skeleton of Usage, before the limits read
  * answers: two windows for each ready provider that gives plan limits.
- * Before the provider list answers, and on the hub, which has none, two: the
- * shell carries its own Claude. The answer can still differ (Claude gives its
+ * Before the provider list answers, two: the shell carries its own Claude. The answer can still differ (Claude gives its
  * windows after its first turn, and a provider can give one window), so the
  * meters are the last part of Usage, and a change of their height moves
  * nothing on the screen.

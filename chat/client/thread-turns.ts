@@ -1391,7 +1391,7 @@ export function threadTurns(
       updates,
       questions,
       shownQuestions,
-      // A call with no step (a hub tool) runs while its turn runs. The
+      // A call with no step (a tool of the host) runs while its turn runs. The
       // call of a subagent is no step of `main`, so look in all steps.
       (toolUseId) => {
         const call = view?.steps.find((s) => s.toolUseId === toolUseId)
