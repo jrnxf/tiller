@@ -11,6 +11,7 @@ import {
   placeOf,
   REFUSAL,
   repositoryKey,
+  isSettled,
   type HistoryPage,
 } from "@jrnxf/tiller/chat/protocol"
 import { homedir } from "node:os"
@@ -39,6 +40,7 @@ import {
 import { makeRepositories, type Repositories } from "../repositories/list"
 import { realFolder } from "../repositories/path"
 import { threadFolders, writerOf } from "../repositories/thread-folders"
+import { startSettleLoop } from "../settle/loop"
 import { openStore, type Store, type StoredSettings } from "../store/store"
 import { follow, type Follow, type FollowSource } from "../thread/follow"
 import {
@@ -52,7 +54,12 @@ import {
 import { makeSystemProcesses, type ProcessTable } from "../thread/process"
 import { causeId } from "../tools/ids"
 import { callerRank } from "../tools/modes"
-import { startWatch, type Watch, type WatchPace } from "../watch/watch"
+import {
+  endedAtOf,
+  startWatch,
+  type Watch,
+  type WatchPace,
+} from "../watch/watch"
 import { makeChildren, type Children } from "./children"
 import { makeThreadList, type ListFollow } from "./list"
 import { ownerGit } from "./owner-git"
@@ -170,6 +177,8 @@ export type RunnerOptions = {
    * timer: the sweep at the start still runs.
    */
   sweepMs?: number
+  /** The time between two sweeps of the automatic settling. */
+  settleMs?: number
   /** The check of an ACP agent. A test passes a fake one. */
   checkAcpAgent?: CheckAcpAgent
   /**
@@ -1123,6 +1132,7 @@ export function startRunner(options: RunnerOptions): Runner {
           await host.mergeCancelled(number)
       },
       send: (notice) => command(notice),
+      ended: () => settling.poke(),
       changed(thread) {
         if (thread !== null) {
           show(thread)
@@ -1177,6 +1187,50 @@ export function startRunner(options: RunnerOptions): Runner {
   const sweepMs = options.sweepMs ?? attachmentLimits.sweepMs
   const sweepTimer = sweepMs > 0 ? setInterval(sweep, sweepMs) : null
   sweepTimer?.unref()
+
+  // The automatic settling (thread sections spec 4.6).
+  const settling = startSettleLoop({
+    trees() {
+      const open = list.summaries().filter((one) => !one.archived)
+      const children = new Map<string, string[]>()
+      for (const { id, parent } of open) {
+        if (parent === undefined) continue
+        const those = children.get(parent)
+        if (those === undefined) children.set(parent, [id])
+        else those.push(id)
+      }
+      const below = (parent: string): string[] =>
+        (children.get(parent) ?? []).flatMap((id) => [id, ...below(id)])
+      return open
+        .filter((one) => one.parent === undefined && !isSettled(one))
+        .map(({ id }) => [id, ...below(id)])
+    },
+    thread(id) {
+      const host = hosts.get(id)
+      const summary = host === undefined ? null : summaryOf(host)
+      if (host === undefined || summary === null) return null
+      return {
+        summary,
+        keptSeq: host.facts().section.keptSeq,
+        queued: host.state().queued.length > 0,
+        pullRequests: store
+          .pullRequests(id)
+          .map((row) => ({ endedAt: endedAtOf(row) })),
+        ownerMessageAt: () => store.ownerMessageAt(id),
+      }
+    },
+    settings: () => store.settings(),
+    settle: (thread, at) =>
+      command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "thread.settle",
+        settled: true,
+        at,
+      }),
+    now: clock,
+    ...(options.settleMs === undefined ? {} : { sweepMs: options.settleMs }),
+  })
 
   async function command(command: Command): Promise<Receipt> {
     if (stopped) throw new Error("The runner stopped.")
@@ -1582,6 +1636,7 @@ export function startRunner(options: RunnerOptions): Runner {
         sweepStop.abort()
         drafts.stop()
         watch?.stop()
+        settling.stop()
         watchers.clear()
         for (const kept of held.values()) clearTimeout(kept.timer)
         held.clear()

@@ -1106,15 +1106,19 @@ export function ThinSidebar({
   )
   const close = React.useCallback(() => shrink?.(), [shrink])
   const rowActions = useRowActions()
-  const snoozeRow = React.useCallback(
-    (id: string) => {
+  /** The keys that act on the row with the mark. */
+  const markKeys = React.useMemo(() => {
+    const on = (act: (thread: ListThread) => Promise<void>) => (id: string) => {
       const thread = snapshot.all.find((row) => row.summary.id === id)
-      if (thread !== undefined) void rowActions.snooze(thread)
-    },
-    [snapshot.all, rowActions],
-  )
+      if (thread !== undefined) void act(thread)
+    }
+    return {
+      snooze: on(rowActions.toggleSnoozed),
+      settle: on(rowActions.toggleSettled),
+    }
+  }, [snapshot.all, rowActions])
   useFullListKeys({
-    snooze: snoozeRow,
+    ...markKeys,
     active: full,
     rows: rowIds,
     mark,

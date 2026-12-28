@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { migrate, SCHEMA_VERSION, sqliteFloorProblem, STEPS } from "./migrate"
-import { dropSectionColumns } from "./older-store"
+import { dropSectionColumns, dropSettleSettings } from "./older-store"
 import { openStore, STORE_FILE, StoreLocked } from "./store"
 
 import type { Command, Receipt } from "@jrnxf/tiller/chat/protocol"
@@ -373,6 +373,7 @@ describe("the store", () => {
 
     const side = new Database(join(at, STORE_FILE))
     dropSectionColumns(side)
+    dropSettleSettings(side)
     side.exec(
       `UPDATE entries SET body = json_set(body, '$.at', ${Date.now()}) WHERE thread = '${fresh}'`,
     )
@@ -910,6 +911,7 @@ describe("the store", () => {
       side.exec("DROP TABLE runner_receipts")
       side.exec("DROP TABLE automation_runs")
       dropSectionColumns(side)
+      dropSettleSettings(side)
       side.exec("PRAGMA user_version = 9")
       side.close()
 

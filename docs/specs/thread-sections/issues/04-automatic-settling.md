@@ -1,6 +1,6 @@
 # Automatic settling
 
-Status: not started.
+Status: done.
 
 Wave 3. Spec: [thread sections](../spec.md), section 4.6. Needs: task 2. It reads the snooze of task 3 when that task is in.
 

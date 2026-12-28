@@ -256,6 +256,18 @@ export const settings = sqliteTable("settings", {
     .default(true),
   /** "Pause new runs": no new turn starts (runner spec 5.14). */
   paused: integer("paused", { mode: "boolean" }).notNull().default(false),
+  /** "Settle after no activity", in days, or null for off. */
+  settleAfterDays: integer("settle_after_days").default(7),
+  /** "Settle when the pull request ends". */
+  settleOnPullRequestEnd: integer("settle_on_pull_request_end", {
+    mode: "boolean",
+  })
+    .notNull()
+    .default(true),
+  /** "Keep threads with an open pull request". */
+  keepOpenPullRequests: integer("keep_open_pull_requests", { mode: "boolean" })
+    .notNull()
+    .default(false),
 })
 
 /**

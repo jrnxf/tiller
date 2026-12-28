@@ -93,6 +93,8 @@ export type PullRequestRead = {
   review: "approved" | "changes_requested" | "required" | null
   /** The head commit, when GitHub gave one. */
   head?: string
+  /** When it was merged or closed, in ms. */
+  endedAt?: number
   checks: PullRequestCheck[]
   /** Includes checks beyond the first page. */
   green?: boolean
@@ -463,7 +465,7 @@ export const READ_QUERY = `query($owner: String!, $name: String!, $number: Int!)
   rateLimit { cost remaining }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      title url state isDraft mergeStateStatus reviewDecision headRefOid
+      title url state isDraft mergeStateStatus reviewDecision headRefOid mergedAt closedAt
       autoMergeRequest { enabledAt }
       commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
         __typename
@@ -809,6 +811,7 @@ export function readOf(answer: unknown): PullRequestRead | null {
   const commit = asNode(nodesOf(pr.commits)[0]?.commit)
   const contexts = asNode(commit?.statusCheckRollup)?.contexts
   const review = typeof pr.reviewDecision === "string" ? pr.reviewDecision : ""
+  const endedAt = time(pr.mergedAt) ?? time(pr.closedAt)
   return {
     title: typeof pr.title === "string" ? pr.title : "",
     url: typeof pr.url === "string" ? pr.url : "",
@@ -817,6 +820,7 @@ export function readOf(answer: unknown): PullRequestRead | null {
     merge: MERGE[String(pr.mergeStateStatus)] ?? "unknown",
     review: REVIEW[review] ?? null,
     ...(typeof pr.headRefOid === "string" ? { head: pr.headRefOid } : {}),
+    ...(endedAt === null ? {} : { endedAt }),
     green: asNode(commit?.statusCheckRollup)?.state === "SUCCESS",
     checks: nodesOf(contexts).flatMap((node) => checkOf(node) ?? []),
     autoMerge: asNode(pr.autoMergeRequest) !== null,

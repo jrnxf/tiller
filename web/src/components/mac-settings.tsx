@@ -46,6 +46,19 @@ const keepAwakeChoices: readonly Choice<KeepAwake>[] = [
   { value: "battery", label: "Also on battery" },
 ]
 
+/** Off, or the days of the runner: 7 while it is off. */
+function settleChoices(
+  days: number | null | undefined,
+): readonly Choice<"off" | "on">[] {
+  return [
+    { value: "off", label: "Off" },
+    {
+      value: "on",
+      label: `${days ?? DEFAULT_RUNNER_SETTINGS.settleAfterDays}d`,
+    },
+  ]
+}
+
 /** Runs a call of the main process, and shows a toast when it fails. */
 function callMain(call: () => Promise<unknown>, failed: string): void {
   call().catch((error: unknown) => {
@@ -280,7 +293,7 @@ export function RunnerSettingsFailed({ retry }: { retry: () => void }) {
 }
 
 /**
- * Keep-awake, "Resume a cut turn" and auto-fix: only while the runner
+ * Keep-awake, "Resume a cut turn", auto-fix and settling: only while the runner
  * answers. A row whose field the runner leaves out, or a runner with no
  * settings path, shows the default, off, and says why (rule 7).
  */
@@ -291,6 +304,9 @@ function RunnerSettingRows() {
   const keepAwake = values?.keepAwake
   const resume = values?.resumeCutTurn
   const autoFix = values?.autoFix
+  const settleDays = values?.settleAfterDays
+  const settleOnEnd = values?.settleOnPullRequestEnd
+  const keepOpen = values?.keepOpenPullRequests
   return (
     <>
       <SettingRow
@@ -351,6 +367,76 @@ function RunnerSettingRows() {
             checked={autoFix ?? DEFAULT_RUNNER_SETTINGS.autoFix}
             disabled={autoFix === undefined}
             onCheckedChange={(next) => change({ autoFix: next })}
+          />
+        )}
+      </SettingRow>
+      <SettingRow
+        data-slot="settle-on-pull-request-end"
+        title="Settle when the pull request ends"
+        description={
+          !loading && settleOnEnd === undefined
+            ? NEEDS_NEWER_RUNNER
+            : "A thread settles when each of its pull requests is merged or closed."
+        }
+      >
+        {loading ? (
+          <SwitchSkeleton />
+        ) : (
+          <Switch
+            aria-label="Settle when the pull request ends"
+            checked={
+              settleOnEnd ?? DEFAULT_RUNNER_SETTINGS.settleOnPullRequestEnd
+            }
+            disabled={settleOnEnd === undefined}
+            onCheckedChange={(next) => change({ settleOnPullRequestEnd: next })}
+          />
+        )}
+      </SettingRow>
+      <SettingRow
+        data-slot="settle-after-no-activity"
+        title="Settle after no activity"
+        description={
+          !loading && settleDays === undefined
+            ? NEEDS_NEWER_RUNNER
+            : "An automation run with no news settles when it ends."
+        }
+      >
+        {loading ? (
+          <ChoiceSkeleton className="w-18.5" />
+        ) : (
+          <ChoiceControl
+            label="Settle after no activity"
+            value={settleDays === null ? "off" : "on"}
+            choices={settleChoices(settleDays)}
+            disabled={settleDays === undefined}
+            onChange={(next) =>
+              change({
+                settleAfterDays:
+                  next === "off"
+                    ? null
+                    : DEFAULT_RUNNER_SETTINGS.settleAfterDays,
+              })
+            }
+          />
+        )}
+      </SettingRow>
+      <SettingRow
+        data-slot="keep-open-pull-requests"
+        title="Keep threads with an open pull request"
+        description={
+          !loading && keepOpen === undefined
+            ? NEEDS_NEWER_RUNNER
+            : "No activity does not settle them."
+        }
+      >
+        {loading ? (
+          <SwitchSkeleton />
+        ) : (
+          <Switch
+            aria-label="Keep threads with an open pull request"
+            checked={keepOpen ?? DEFAULT_RUNNER_SETTINGS.keepOpenPullRequests}
+            disabled={keepOpen === undefined}
+            onCheckedChange={(next) => change({ keepOpenPullRequests: next })}
           />
         )}
       </SettingRow>

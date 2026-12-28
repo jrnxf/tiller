@@ -18,6 +18,7 @@ import {
   and,
   asc,
   between,
+  desc,
   eq,
   gt,
   inArray,
@@ -170,6 +171,10 @@ export type StoredSettings = {
   repositories: Record<string, { resumeCutTurn: boolean }>
   /** "Pause new runs" (runner spec 5.14). */
   paused: boolean
+  /** The automatic settling (thread sections spec 4.6). Null is off. */
+  settleAfterDays: number | null
+  settleOnPullRequestEnd: boolean
+  keepOpenPullRequests: boolean
 }
 
 /**
@@ -345,6 +350,8 @@ export type Store = {
   threads(): StoredThread[]
   /** The row of one thread, or null when the store holds no such thread. */
   thread(thread: string): StoredThread | null
+  /** When the owner wrote last in a thread, in ms, or null for never. */
+  ownerMessageAt(thread: string): number | null
   /** The pull request rows of a thread, or of each thread, oldest link first. */
   pullRequests(thread?: string): StoredPullRequest[]
   /**
@@ -830,6 +837,11 @@ function pullRequestOf(
   }
 }
 
+/** A field of the event of an entry: its body is JSON text. */
+function eventField(path: string) {
+  return sql<string | null>`json_extract(${entries.body}, ${`$.event.${path}`})`
+}
+
 /** The where clause of one pull request row. */
 function pullRequestKey(key: {
   thread: string
@@ -913,6 +925,9 @@ export function openStore(options: StoreOptions): Store {
           keepAwake: settings.keepAwake,
           resumeCutTurn: settings.resumeCutTurn,
           paused: settings.paused,
+          settleAfterDays: settings.settleAfterDays,
+          settleOnPullRequestEnd: settings.settleOnPullRequestEnd,
+          keepOpenPullRequests: settings.keepOpenPullRequests,
         })
         .from(settings)
         .where(eq(settings.key, 1))
@@ -930,6 +945,10 @@ export function openStore(options: StoreOptions): Store {
       keepAwake: row?.keepAwake ?? "power",
       resumeCutTurn: row?.resumeCutTurn ?? true,
       paused: row?.paused ?? false,
+      // Null is off, so only a store with no row takes the default.
+      settleAfterDays: row === undefined ? 7 : row.settleAfterDays,
+      settleOnPullRequestEnd: row?.settleOnPullRequestEnd ?? true,
+      keepOpenPullRequests: row?.keepOpenPullRequests ?? false,
       repositories: Object.fromEntries(
         overrides.map((o) => [
           o.repository,
@@ -1425,6 +1444,28 @@ export function openStore(options: StoreOptions): Store {
       return row === undefined ? null : storedThread(row)
     },
 
+    ownerMessageAt(thread) {
+      const row = run(() =>
+        orm
+          .select({ body: entries.body })
+          .from(entries)
+          .where(
+            and(
+              eq(entries.thread, thread),
+              eq(eventField("type"), "user.message"),
+              or(
+                isNull(eventField("from")),
+                eq(eventField("from.kind"), "device"),
+              ),
+            ),
+          )
+          .orderBy(desc(entries.seq))
+          .limit(1)
+          .get(),
+      )
+      return row === undefined ? null : (JSON.parse(row.body) as Entry).at
+    },
+
     pullRequests(thread) {
       const query = orm
         .select()
@@ -1551,11 +1592,18 @@ export function openStore(options: StoreOptions): Store {
 
     changeSettings(patch) {
       const { autoFix, keepAwake, resumeCutTurn, paused } = patch
+      const { settleAfterDays, settleOnPullRequestEnd, keepOpenPullRequests } =
+        patch
       const row = {
         ...(autoFix === undefined ? {} : { autoFix }),
         ...(keepAwake === undefined ? {} : { keepAwake }),
         ...(resumeCutTurn === undefined ? {} : { resumeCutTurn }),
         ...(paused === undefined ? {} : { paused }),
+        ...(settleAfterDays === undefined ? {} : { settleAfterDays }),
+        ...(settleOnPullRequestEnd === undefined
+          ? {}
+          : { settleOnPullRequestEnd }),
+        ...(keepOpenPullRequests === undefined ? {} : { keepOpenPullRequests }),
       }
       orm.transaction(
         (tx) => {

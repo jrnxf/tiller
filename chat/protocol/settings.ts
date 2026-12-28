@@ -13,6 +13,9 @@ import { z } from "zod"
 export const keepAwakeSchema = z.enum(["off", "power", "battery"])
 export type KeepAwake = z.infer<typeof keepAwakeSchema>
 
+/** The days of "Settle after no activity". */
+const settleDaysSchema = z.number().int().positive().max(365)
+
 /** The answer of `GET /v1/settings`. */
 export const runnerSettingsSchema = z.looseObject({
   /**
@@ -46,6 +49,19 @@ export const runnerSettingsSchema = z.looseObject({
    * that would start one waits in its queue. False by default.
    */
   paused: z.boolean().optional(),
+  /**
+   * "Settle after no activity" (thread sections spec 4.6), in days. Null is
+   * off. 7 by default. It covers a quiet run of an automation too, which
+   * settles at its end.
+   */
+  settleAfterDays: settleDaysSchema.nullable().optional(),
+  /** "Settle when the pull request ends". True by default. */
+  settleOnPullRequestEnd: z.boolean().optional(),
+  /**
+   * "Keep threads with an open pull request": no activity does not settle
+   * them. False by default.
+   */
+  keepOpenPullRequests: z.boolean().optional(),
 })
 export type RunnerSettings = z.infer<typeof runnerSettingsSchema>
 
@@ -61,6 +77,9 @@ export const runnerSettingsPatchSchema = z.looseObject({
   keepAwake: keepAwakeSchema.optional(),
   resumeCutTurn: z.boolean().optional(),
   paused: z.boolean().optional(),
+  settleAfterDays: settleDaysSchema.nullable().optional(),
+  settleOnPullRequestEnd: z.boolean().optional(),
+  keepOpenPullRequests: z.boolean().optional(),
   repositories: z
     .record(
       z.string(),
