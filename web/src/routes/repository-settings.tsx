@@ -18,6 +18,7 @@ import {
   appSettings,
   useAppSettings,
 } from "@/api/new-thread-ports"
+import { useOwnMachine } from "@/api/own-machine"
 import { readsMacRunner } from "@/api/runner-settings"
 import {
   NEEDS_NEWER_RUNNER,
@@ -51,6 +52,7 @@ function change(repository: string, next: RepositorySettings) {
 
 function RunsOnRow({ repository }: { repository: string }) {
   const settings = useAppSettings()
+  const machine = useOwnMachine()
   const own = settings.repositories[repository]?.runsOn
   const choices: Choice<string>[] = [
     { value: DEFAULT, label: "Use the default" },
@@ -71,7 +73,7 @@ function RunsOnRow({ repository }: { repository: string }) {
         title="New threads run on"
         description="The host runs no threads yet."
       >
-        <PlainValue>{RUNS_ON_LABELS.mac}</PlainValue>
+        <PlainValue>{machine.label}</PlainValue>
       </SettingRow>
     )
   }

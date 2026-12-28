@@ -54,7 +54,7 @@ import {
   menuKeys,
   type KeyRow,
 } from "@/lib/keys"
-import { shell } from "@/lib/shell"
+import { atDoor, shell } from "@/lib/shell"
 import { openLayer, shortcutKey } from "@/lib/shortcut"
 import {
   clampWidth,
@@ -256,6 +256,7 @@ function layerOpen(): boolean {
 function menuCommandOf(event: KeyboardEvent): MenuCommand | null {
   for (const row of keyTable as readonly KeyRow[]) {
     if (row.shellOnly === true && !shell) continue
+    if (row.hubOnly === true && atDoor) continue
     if (row.menu !== undefined && matchesChord(event, row.chord)) {
       return row.menu
     }
@@ -576,7 +577,7 @@ function ShellBody() {
         ? { "new-thread-no-folder": () => runCommand("new-thread-no-folder") }
         : {}),
       settings: () => settingsDialog.open(),
-      machines: () => settingsDialog.open("machines"),
+      ...(atDoor ? {} : { machines: () => settingsDialog.open("machines") }),
       usage: () => settingsDialog.open("usage"),
       repositories: () => settingsDialog.open("repositories"),
       archived: () => {

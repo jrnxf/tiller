@@ -29,10 +29,14 @@ function embedsClaude(): boolean {
 
 /**
  * Claude is ready when the runner carries its own CLI, or finds `claude` on
- * its PATH (checked on each read). Only the CLI knows its sign-in.
+ * its PATH (checked on each read). Only the CLI knows its sign-in. The fake
+ * driver of a test plays Claude with no CLI, so it is ready on each machine.
  */
 export function claudeProvider(noSandbox: string | null = null): ProviderInfo {
-  const ready = embedsClaude() || findOwnerTool("claude") !== null
+  const ready =
+    Boolean(process.env.TILLER_RUNNER_FAKE_SCRIPT) ||
+    embedsClaude() ||
+    findOwnerTool("claude") !== null
   return {
     id: "claude",
     kind: "claude",

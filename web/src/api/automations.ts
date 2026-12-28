@@ -19,7 +19,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query"
 
-import { shell } from "../lib/shell"
+import { atDoor, readsHost } from "../lib/shell"
 import { ApiRequestError, createClient } from "./client"
 import { readHubClock } from "./hub-clock"
 import { keys } from "./keys"
@@ -28,16 +28,20 @@ import { hubBase } from "./protocol-source"
 const PATH = "/v1/automations"
 
 const NO_HUB = "This Mac has no hub."
-/** Whether this app has a hub. A browser is always on one. */
+/**
+ * Whether this app has a hub. A browser is on one, but not in a page from the
+ * door of a runner.
+ */
 export const automationHubQuery = queryOptions({
   queryKey: keys.automationHub,
   queryFn: async () => (await hubBase()) !== null,
-  ...(shell === undefined && { initialData: true }),
+  ...(readsHost && { initialData: true }),
 })
 
-/** What a screen says in a shell with no hub. */
-export const NEEDS_HUB =
-  "Automations need a hub. The hub keeps the clock while this Mac sleeps."
+/** What a screen says in a shell with no hub, or at the door of a runner. */
+export const NEEDS_HUB = atDoor
+  ? "This page has no automations yet."
+  : "Automations need a hub. The hub keeps the clock while this Mac sleeps."
 
 const hub = createClient(async (path, init) => {
   const base = await hubBase()
@@ -60,7 +64,7 @@ export function actProblem(error: unknown): string {
 }
 
 /** The stream of the hub tells of a change. The shell reads no stream. */
-const POLL_MS = shell === undefined ? false : 30_000
+const POLL_MS = readsHost ? false : 30_000
 const AWAY_POLL_MS = 10_000
 /** No frame tells of a new read of GitHub (event triggers spec 5.13). */
 const EVENT_POLL_MS = 60_000

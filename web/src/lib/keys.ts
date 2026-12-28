@@ -42,6 +42,8 @@ export type KeyRow = {
   browserOnly?: boolean
   /** Only the shell binds it: the browser has its own key for it. */
   shellOnly?: boolean
+  /** It needs a hub: a page from the door of a runner does not bind it. */
+  hubOnly?: boolean
 }
 
 /** The rows, in the order of the key list. */
@@ -143,6 +145,7 @@ export const keyTable = [
     action: "Open Automations",
     places: ["anywhere"],
     menu: "automations",
+    hubOnly: true,
   },
   {
     id: "key-list",
