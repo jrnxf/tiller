@@ -14,6 +14,7 @@ import {
   type ListThread,
   type LogSearch,
 } from "@jrnxf/tiller/chat/client"
+import { isSettled, isSnoozeHeld } from "@jrnxf/tiller/chat/protocol"
 import {
   ArchiveIcon,
   InboxIcon,
@@ -230,6 +231,13 @@ function holds(words: readonly string[], ...fields: string[]): boolean {
   return words.every((word) => text.includes(word))
 }
 
+/** The word of a thread that is out of the active list, before its place. */
+function hintOf({ summary }: ListThread, now: number): string | null {
+  if (summary.state === "ended") return bandLabelOf(summary, now).text
+  if (isSnoozeHeld(summary, now)) return "Snoozed"
+  return isSettled(summary) ? "Settled" : null
+}
+
 /** The last row of a capped threads group: "12 more threads. Type to narrow." */
 export function moreLabel(more: number): string {
   return `${more} more ${more === 1 ? "thread" : "threads"}. Type to narrow.`
@@ -326,10 +334,7 @@ export function paletteGroups(input: {
         label: titleOf(thread.summary),
         thread,
         place,
-        hint:
-          thread.summary.state === "ended"
-            ? bandLabelOf(thread.summary, input.now).text
-            : place,
+        hint: hintOf(thread, input.now) ?? place,
       }
     })
   // A hit of a thread that the threads group draws already, or that the

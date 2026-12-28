@@ -1,6 +1,6 @@
 # The phone list, the board and the search
 
-Status: not started.
+Status: done.
 
 Wave 3. Spec: [thread sections](../spec.md), section 4.10. Needs: task 2.
 
