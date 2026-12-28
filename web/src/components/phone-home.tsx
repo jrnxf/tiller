@@ -457,8 +457,8 @@ function PhoneQuota() {
 }
 
 /**
- * The way to the Automations page, on top of the list (automations 5.15). The
- * door of a runner has no path for them.
+ * The way to the Automations page, on top of the list (automations 5.15). A
+ * page from a runner has no automation screens yet.
  */
 function AutomationsRow() {
   const { id, to, label, icon: Icon } = screens.automations

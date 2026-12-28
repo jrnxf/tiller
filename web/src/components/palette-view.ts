@@ -301,7 +301,7 @@ export function paletteGroups(input: {
 }): PaletteGroup[] {
   const words = wordsOf(input.query)
   const go: PaletteItem[] = goToTable
-    // The door of a runner has no path for the automations.
+    // A page from a runner has no automation screens yet.
     .filter((goTo) => !(atDoor && goTo.id === screens.automations.id))
     .filter((goTo) => !("action" in goTo) || input.actions.has(goTo.action))
     .filter((goTo) => holds(words, goTo.label))

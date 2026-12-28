@@ -440,7 +440,7 @@ export function DevicesSection() {
 
 /** Which sections have content in this build (spec, section 4). */
 export const sectionShows = {
-  // The door of a runner has no path for these.
+  // A page from a runner has none of these yet.
   notifications: () => !atDoor,
   approvals: () => !atDoor,
   machines: () => !atDoor,
