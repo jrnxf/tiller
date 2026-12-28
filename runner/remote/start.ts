@@ -8,9 +8,11 @@
 // Mac has no `setsid` program, so the detach lives here, not in a shell line.
 //
 // The runner writes the run file (`runner.json` in the data folder) once it
-// serves, only when `start` started it (`TILLER_RUNNER_PLAIN=1`). A runner
-// that a service or a terminal started has no run file, so `start` reports
-// it as `managed: "other"`, and `stop` leaves it alone.
+// serves, only when `start` started it (`TILLER_RUNNER_PLAIN=1`), or the
+// service that the runner itself installed for an automation
+// (`systemd/added.ts`). A runner that another service or a terminal started
+// has no run file, so `start` reports it as `managed: "other"`, and `stop`
+// leaves it alone.
 //
 // `stop` sends SIGTERM only to the pid of the run file, and only while that
 // pid has the start time of the file and runs the same binary as `stop`
@@ -34,9 +36,13 @@ import { z } from "zod"
 import { parseStart, psEnv, sameStart } from "../drivers/claude/process"
 import { defaultDataFolder, SOCKET_FILE } from "../launchd/paths"
 import { readSmallFile } from "../launchd/starts"
+import { ownerEnv } from "../service/env"
 import { systemTool } from "../system/tools"
+import { makeAddedUnit, type AddedUnit } from "../systemd/added"
 import { STOP_WAIT_MS } from "./limits"
 import { openPidfd, type Pidfd } from "./pidfd"
+
+import type { AtReboot } from "../service/added"
 
 /** The run file in the data folder. */
 export const RUN_FILE = "runner.json"
@@ -54,6 +60,12 @@ const LAST_READ_MS = 1_000
 
 const POLL_MS = 100
 
+/** The runner writes its run file at most 5s after it serves (`main.ts`). */
+const RUN_FILE_WAIT_MS = 6_000
+
+/** How often the start wait asks systemd for the state of our unit. */
+const STATE_MS = 500
+
 const runFileSchema = z.object({
   pid: z.number().int().positive(),
   startedAt: z.number(),
@@ -62,6 +74,10 @@ const runFileSchema = z.object({
   socket: z.string(),
   /** The version of the runner. A runner from source, or an older one, has none. */
   version: z.string().nullable().optional(),
+  /** What a reboot does to its automations. An older runner has none. */
+  atReboot: z.enum(["starts", "stops"]).nullable().optional(),
+  /** The names of the variables that keep it from being a service. */
+  lostEnv: z.array(z.string()).optional(),
 })
 
 export type RunFile = z.infer<typeof runFileSchema>
@@ -89,6 +105,17 @@ export type StartLine =
        * missing or is not a version.
        */
       order: -1 | 0 | 1 | null
+      /**
+       * `starts`: the runner is a service, so its automations go on after a
+       * reboot. `stops`: it has an active automation, and nothing starts it
+       * at boot. Null with no active automation, or when `start` cannot tell.
+       */
+      atReboot: AtReboot
+      /**
+       * The names of the variables of the runner that a service on this host
+       * would not have. With one, the runner makes no service.
+       */
+      lostEnv: string[]
     }
   | {
       ok: true
@@ -157,6 +184,8 @@ type Options = {
   execPath: string
   /** The version of this command, or null from source. */
   version?: string | null
+  /** The service that the runner installed for an automation, on Linux. */
+  service?: Pick<AddedUnit, "settle" | "start" | "state"> | null
   startWaitMs?: number
   stopWaitMs?: number
 }
@@ -444,6 +473,8 @@ function upLine(
     build: run?.build ?? null,
     version: run?.version ?? null,
     order: versionOrder(run?.version, own),
+    atReboot: run?.atReboot ?? null,
+    lostEnv: run?.lostEnv ?? [],
   }
 }
 
@@ -451,9 +482,9 @@ function upLine(
 async function waitUp(
   folder: string,
   until: number,
-  gone: () => boolean,
+  gone: () => boolean | Promise<boolean>,
 ): Promise<{ socket: string; id: string; run: RunFile } | null> {
-  while (performance.now() < until && !gone()) {
+  while (performance.now() < until && !(await gone())) {
     const run = readRunFile(folder)
     if (run !== null) {
       const info = await readInfo(run.socket, until)
@@ -466,6 +497,9 @@ async function waitUp(
 
 export async function startRunner(options: Options): Promise<StartLine> {
   const { folder } = options
+  // Before the look for a runner: with linger off, the SSH login itself can
+  // start our unit, and the logout then ends it.
+  const ours = await settleService(options.service ?? null)
   // One wait for the whole command, the reads of a runner that does not
   // answer included.
   const until = performance.now() + (options.startWaitMs ?? START_WAIT_MS)
@@ -473,16 +507,20 @@ export async function startRunner(options: Options): Promise<StartLine> {
   const socket = socketOf(folder, run)
   const state = run === null ? "gone" : await runState(run, options.execPath)
   const stale = state === "other-binary"
+  // Our service serves a moment before it writes its run file, such as when
+  // this SSH login started it. Without the file it looks like another runner.
+  const unnamed = async (id: string) => {
+    const end = Math.min(until, performance.now() + RUN_FILE_WAIT_MS)
+    const up = ours ? await waitUp(folder, end, () => false) : null
+    return up === null
+      ? upLine(socket, id, null, false, false, options.version)
+      : upLine(up.socket, up.id, up.run, false, false, options.version)
+  }
   const info = await readInfo(socket, until)
   if (info !== null)
-    return upLine(
-      socket,
-      info.id,
-      state === "gone" ? null : run,
-      false,
-      stale,
-      options.version,
-    )
+    return state === "gone"
+      ? unnamed(info.id)
+      : upLine(socket, info.id, run, false, stale, options.version)
   if (run !== null && state !== "gone") {
     // A runner of the run file that does not answer yet: it starts. A runner
     // of another version too, so the store never gets a second runner.
@@ -512,8 +550,7 @@ export async function startRunner(options: Options): Promise<StartLine> {
     }
     await pause(POLL_MS)
     const later = await readInfo(socket, until)
-    if (later !== null)
-      return upLine(socket, later.id, null, false, false, options.version)
+    if (later !== null) return unnamed(later.id)
   }
   // A newer runner may have migrated the store. An older runner would fail
   // at each start on it and use up the start limit (runner issue 27).
@@ -529,13 +566,49 @@ export async function startRunner(options: Options): Promise<StartLine> {
       error: `A newer runner (${served}) already updated the store on this host, so this app does not start its older runner (${own}). Update the app.`,
     }
   }
+  // With our service on the host, systemd starts the runner. At boot it may
+  // start it at this moment too, and then this start waits for the same one.
+  // When systemd does not start it, the runner starts as a plain process.
+  if (await startService(options.service ?? null)) {
+    const service = options.service
+    const state = async () => (await service?.state()) ?? "runs"
+    let looked = performance.now()
+    let last = await state()
+    const up = await waitUp(folder, until, async () => {
+      if (performance.now() - looked >= STATE_MS) {
+        last = await state()
+        looked = performance.now()
+      }
+      return last === "ended"
+    })
+    if (up !== null)
+      return upLine(up.socket, up.id, up.run, true, false, options.version)
+    if (last === "ended") return startLimit()
+    if (last === "failed") {
+      return {
+        ok: true,
+        action: "start",
+        status: "down",
+        reason: "exited",
+        error:
+          "The service of the runner exited before it served. The log of the runner says why.",
+      }
+    }
+    return {
+      ok: true,
+      action: "start",
+      status: "down",
+      reason: "timeout",
+      error: `The service of the runner started but did not serve ${socket} in time. The log of the runner says why.`,
+    }
+  }
   let child: ReturnType<typeof Bun.spawn>
   try {
     child = Bun.spawn(options.command, {
       // `setsid()` in the child: the end of the SSH session does not end it.
       detached: true,
       stdio: ["ignore", "ignore", "ignore"],
-      env: { ...process.env, [PLAIN_ENV]: "1" },
+      env: { ...ownerEnv(), [PLAIN_ENV]: "1" },
     })
   } catch (error) {
     return { ok: false, action: "start", error: message(error) }
@@ -548,17 +621,7 @@ export async function startRunner(options: Options): Promise<StartLine> {
   const up = await waitUp(folder, until, () => exit !== null)
   if (up !== null)
     return upLine(up.socket, up.id, up.run, true, false, options.version)
-  if (exit === 0) {
-    // The runner exits 0 before it serves only when it stops the loop.
-    return {
-      ok: true,
-      action: "start",
-      status: "down",
-      reason: "start-limit",
-      error:
-        "The runner failed to start 5 times in 5m, so it stops the loop. Its log says why.",
-    }
-  }
+  if (exit === 0) return startLimit()
   if (exit !== null) {
     return {
       ok: true,
@@ -575,6 +638,36 @@ export async function startRunner(options: Options): Promise<StartLine> {
     status: "down",
     reason: "timeout",
     error: `The runner did not serve ${socket} in ${Math.round((options.startWaitMs ?? START_WAIT_MS) / 1000)}s, so it was stopped.`,
+  }
+}
+
+/** The runner exits 0 before it serves only when it stops the loop. */
+function startLimit(): StartLine {
+  return {
+    ok: true,
+    action: "start",
+    status: "down",
+    reason: "start-limit",
+    error:
+      "The runner failed to start 5 times in 5m, so it stops the loop. Its log says why.",
+  }
+}
+
+async function settleService(service: Options["service"]): Promise<boolean> {
+  try {
+    return (await service?.settle()) ?? false
+  } catch {
+    // The start then finds what runs, as with no service.
+    return false
+  }
+}
+
+async function startService(service: Options["service"]): Promise<boolean> {
+  try {
+    return (await service?.start()) ?? false
+  } catch {
+    // Such as a config folder that this user cannot write.
+    return false
   }
 }
 
@@ -684,13 +777,26 @@ async function stopHeld(
 export async function runRemote(
   action: "start" | "stop",
   args: readonly string[],
-  options: { command: string[]; folder?: string; version: string | null },
+  options: {
+    command: string[]
+    folder?: string
+    logs: string
+    version: string | null
+    /** Only a compiled runner has a service of its own. */
+    compiled: boolean
+  },
 ): Promise<number> {
+  const folder = options.folder ?? defaultDataFolder()
+  const service =
+    options.compiled && process.platform === "linux"
+      ? makeAddedUnit({ folder, logs: options.logs, binary: process.execPath })
+      : null
   const line =
     args.length !== 1 || args[0] !== "--json"
       ? { ok: false, action, error: `Usage: tiller-runner ${action} --json` }
       : await (action === "start" ? startRunner : stopRunner)({
-          folder: options.folder ?? defaultDataFolder(),
+          folder,
+          service,
           command: options.command,
           execPath: process.execPath,
           version: options.version,
