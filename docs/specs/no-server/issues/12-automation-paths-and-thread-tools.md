@@ -1,6 +1,10 @@
 # The automation paths and the thread tools
 
-Status: not started.
+Status: built in PR 1161. Changed from the plan:
+
+- The paths answer on the socket. The door lists none of them until PR 1160 is merged. It needs one line for each path, and it must take a request with no body for pause, resume, run, restore and the deletes.
+- A change of an automation is its own frame of the list stream, `automations`, with no automation in it. The app reads the automations again.
+- The tools have no pairing check, so each agent of the owner gets them. The client of the hub for the tools is gone. Only the report of the GitHub events still goes to the hub.
 
 Wave 3. Spec: [tiller with no server](../spec.md), section 5.3 and 5.8.
 
