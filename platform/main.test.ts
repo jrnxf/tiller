@@ -19,13 +19,17 @@ import {
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import { freePort, spawnService, until } from "@/tests/support/service-process"
-import { signIn } from "@/tests/support/sign-in"
+import {
+  freePort,
+  spawnService,
+  until,
+} from "@/platform/testing/service-process"
+import { signIn } from "@/platform/testing/sign-in"
 
 import type { Subprocess } from "bun"
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "main-test-")))
-const support = join(import.meta.dir, "../tests/support")
+const support = join(import.meta.dir, "testing")
 
 let postgres: TestPostgres
 let db: Db

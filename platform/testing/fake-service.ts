@@ -11,16 +11,16 @@
 // console. The browser tests put it in the storage state of each context.
 import { join } from "node:path"
 
-import { createPairing, redeemPairing } from "../platform/access/pairing"
-import { loadConfig } from "../platform/config"
-import { migrate } from "../platform/db/migrate"
-import { createDb, type Db } from "../platform/db/pool"
-import { SESSION_COOKIE } from "../platform/http/guards"
-import { HttpError, type Route } from "../platform/http/router"
-import { startServer, type HttpServer } from "../platform/http/server"
-import { startPostgres } from "../platform/testing/postgres"
-import { startTriggers, type Triggers } from "../platform/triggers/queue"
-import { createRedeemLimiter } from "../shared/access/pairing"
+import { createRedeemLimiter } from "../../shared/access/pairing"
+import { createPairing, redeemPairing } from "../access/pairing"
+import { loadConfig } from "../config"
+import { migrate } from "../db/migrate"
+import { createDb, type Db } from "../db/pool"
+import { SESSION_COOKIE } from "../http/guards"
+import { HttpError, type Route } from "../http/router"
+import { startServer, type HttpServer } from "../http/server"
+import { startTriggers, type Triggers } from "../triggers/queue"
+import { startPostgres } from "./postgres"
 
 export type FakeServiceOptions = {
   /** The port to listen on. 0 asks the system for a free one. */
@@ -132,7 +132,7 @@ async function startApp(
       port,
       deps: { db },
       routes: [devSignInRoute(session)],
-      staticDir: options.staticDir ?? join(import.meta.dir, "../web/dist"),
+      staticDir: options.staticDir ?? join(import.meta.dir, "../../web/dist"),
     })
     triggers = await startTriggers({ databaseUrl: config.databaseUrl, db })
     return { url: server.url, port: server.port, stop }

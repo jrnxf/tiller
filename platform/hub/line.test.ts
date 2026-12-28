@@ -29,14 +29,14 @@ import {
   type LiveFrame,
 } from "./line"
 import { loadConfig, type Config } from "@/platform/config"
+import { wrappedDb } from "@/platform/testing/faulty-db"
+import { waitForLockWait } from "@/platform/testing/lock-wait"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import { wrappedDb } from "@/tests/support/faulty-db"
-import { waitForLockWait } from "@/tests/support/lock-wait"
-import { signIn, type SignedIn } from "@/tests/support/sign-in"
+import { signIn, type SignedIn } from "@/platform/testing/sign-in"
 
 let postgres: TestPostgres
 let db: Db

@@ -8,17 +8,17 @@ import {
   startOnce,
   type SignedDelivery,
 } from "./webhook"
+import { hookedDb } from "@/platform/testing/faulty-db"
+import {
+  findHookRun,
+  insertHookRun,
+  receiveHooks,
+} from "@/platform/testing/hook-receiver"
 import {
   POSTGRES_START_TIMEOUT_MS,
   startPostgres,
   type TestPostgres,
 } from "@/platform/testing/postgres"
-import { hookedDb } from "@/tests/support/faulty-db"
-import {
-  findHookRun,
-  insertHookRun,
-  receiveHooks,
-} from "@/tests/support/hook-receiver"
 
 let postgres: TestPostgres
 let db: Db
