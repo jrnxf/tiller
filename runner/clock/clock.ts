@@ -19,6 +19,7 @@ import { failRun, takeSend, trackRun } from "./track"
 
 import type { Command, GitHubEvent, Receipt } from "@jrnxf/tiller/chat/protocol"
 
+import type { AutomationRecord } from "../../shared/automations/record"
 import type { AutomationRunRow } from "../store/automation-runs"
 import type { RunCommand } from "../store/schema"
 import type { AutomationNews, ClockStore, Work } from "./work"
@@ -124,13 +125,11 @@ export function startClock({
   }
 
   /** A step that must not hold up the others. */
-  function attempt(what: string, does: (work: Work) => void): boolean {
+  function attempt(what: string, does: (work: Work) => void): void {
     try {
       step(does)
-      return true
     } catch (error) {
       console.error(`${what} failed.`, error)
-      return false
     }
   }
 
@@ -252,23 +251,33 @@ export function startClock({
     automations.ticked(now)
   }
 
+  function fire(id: string): void {
+    // A listener of the step before can have changed the row.
+    const withRow = (does: (work: Work, row: AutomationRecord) => void) =>
+      step((work) => {
+        const row = store.automations.get(id)
+        if (row !== null) does(work, row)
+      })
+    try {
+      withRow((work, row) => fireDue(work, row, act))
+    } catch (error) {
+      console.error(`The fire of the automation ${id} failed.`, error)
+      try {
+        withRow((work, row) => failDue(work, row, error))
+      } catch (second) {
+        // The next tick tries the fire again.
+        console.error(`The fire of ${id} has no row.`, second)
+      }
+    }
+  }
+
   function tick(): void {
     if (stopped) return
     attempt("The tick of the automations", readTime)
     // The runs first: an end leaves its note for the next one, and a due time
     // is skipped only behind a run that still goes on.
     for (const row of store.automationRuns.allOpen()) track(row)
-    for (const automation of store.automations.due(new Date(time()))) {
-      const { id } = automation
-      try {
-        step((work) => fireDue(work, automation, act))
-      } catch (error) {
-        console.error(`The fire of the automation ${id} failed.`, error)
-        attempt(`The record of the fire of ${id}`, (work) =>
-          failDue(work, automation, error),
-        )
-      }
-    }
+    for (const { id } of store.automations.due(new Date(time()))) fire(id)
     for (const automation of store.automationEvents.waiters()) {
       settle(automation)
     }
