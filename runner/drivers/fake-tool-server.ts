@@ -55,6 +55,7 @@ export function turnTools() {
         thread: "http://127.0.0.1:9/mcp/thread",
         pr: "http://127.0.0.1:9/mcp/pr",
         chat: "http://127.0.0.1:9/mcp/chat",
+        automations: "http://127.0.0.1:9/mcp/automations",
         get run() {
           return run
         },
