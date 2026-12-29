@@ -1,14 +1,14 @@
 // The panel of the sidebar list (thread sections spec 4.11): the project that
-// the list shows, its groups, the form of a thread that needs the owner, and
-// the place of each field of a row. The device keeps each choice.
-import { Radio } from "@base-ui/react/radio"
-import { RadioGroup } from "@base-ui/react/radio-group"
+// the list shows, its groups, the form of a thread that needs the owner, the
+// lines of a row and the place of each field. The device keeps each choice.
 import { placeLabel, type ThreadGroup } from "@jrnxf/tiller/chat/client"
 import { ChevronsUpDownIcon, FolderIcon, ListFilterIcon } from "lucide-react"
 import * as React from "react"
 
 import { PlaceMark } from "@/components/repo-mark"
+import { ProjectName } from "@/components/row-fields"
 import { ChoiceControl } from "@/components/settings-row"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Combobox,
   ComboboxEmpty,
@@ -23,22 +23,43 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import { Separator } from "@/components/ui/separator"
 import { SearchRowButton } from "@/components/window-bar"
 import { useIsPhone } from "@/hooks/use-media-query"
 import {
-  fieldPlaces,
+  buttonPlaces,
+  defaultSets,
   fits,
   groupings,
+  iconSizes,
+  indents,
+  linePlaces,
+  linesOf,
   needsForms,
-  presetOf,
   rowFields,
-  rowPresets,
+  rowLines,
+  sameSet,
+  type RowLines,
+  type RowSet,
   type SidebarRows,
 } from "@/lib/sidebar-rows"
+import { cn } from "@/lib/utils"
 
-type Item = { key: string | null; label: string; group: ThreadGroup | null }
+type Item = {
+  key: string | null
+  /** The full name: a search finds the owner too. */
+  label: string
+  /** The short name. */
+  name: string
+  group: ThreadGroup | null
+}
 
-const ALL: Item = { key: null, label: "All projects", group: null }
+const ALL: Item = {
+  key: null,
+  label: "All projects",
+  name: "All projects",
+  group: null,
+}
 
 function ItemMark({ group }: { group: ThreadGroup | null }) {
   return group === null ? (
@@ -60,10 +81,12 @@ function ProjectButton(props: React.ComponentProps<"button">) {
 
 function ProjectPicker({
   groups,
+  names,
   project,
   onProject,
 }: {
   groups: readonly ThreadGroup[]
+  names: ReadonlyMap<string, string>
   project: ThreadGroup | null
   onProject: (key: string | null) => void
 }) {
@@ -71,6 +94,7 @@ function ProjectPicker({
     const all = groups.map((group): Item => ({
       key: group.key,
       label: placeLabel(group.place),
+      name: names.get(group.key) ?? placeLabel(group.place),
       group,
     }))
     // "No project" is the last one: it is no name to look for.
@@ -79,7 +103,7 @@ function ProjectPicker({
       ...all.filter((item) => item.key !== ""),
       ...all.filter((item) => item.key === ""),
     ]
-  }, [groups])
+  }, [groups, names])
   const picked =
     items.find((item) => item.key === (project?.key ?? null)) ?? ALL
   return (
@@ -94,10 +118,17 @@ function ProjectPicker({
       <ComboboxTrigger
         data-slot="sidebar-project"
         data-command="sidebar-project"
-        render={<ProjectButton aria-label={`Project: ${picked.label}`} />}
+        render={
+          <ProjectButton
+            aria-label={`Project: ${picked.label}`}
+            title={picked.label}
+          />
+        }
       >
         <ItemMark group={picked.group} />
-        <span className="min-w-0 flex-1 truncate">{picked.label}</span>
+        <span className="flex min-w-0 flex-1">
+          <ProjectName name={picked.name} />
+        </span>
         <ChevronsUpDownIcon
           aria-hidden
           className="size-3.5 shrink-0 text-muted-foreground"
@@ -111,9 +142,13 @@ function ProjectPicker({
         <ComboboxEmpty>No project has this name.</ComboboxEmpty>
         <ComboboxList>
           {(item: Item) => (
-            <ComboboxItem key={item.key ?? "all"} value={item}>
+            <ComboboxItem
+              key={item.key ?? "all"}
+              value={item}
+              title={item.label}
+            >
               <ItemMark group={item.group} />
-              <span className="truncate">{item.label}</span>
+              <ProjectName name={item.name} />
             </ComboboxItem>
           )}
         </ComboboxList>
@@ -122,79 +157,167 @@ function ProjectPicker({
   )
 }
 
-const columns = "grid grid-cols-[1fr_46px_46px_46px] items-center"
+/** The columns of the table: the name of the field, and one for each place. */
+const tableColumns: Record<RowLines, string> = {
+  "1": "grid-cols-[1fr_--spacing(12)]",
+  "2": "grid-cols-[1fr_repeat(2,--spacing(12))]",
+  "3": "grid-cols-[1fr_repeat(3,--spacing(12))]",
+}
 
-/** The place of each field: one row of three radio buttons for each. */
-function FieldTable({
-  rows,
-  onRows,
-  computers,
+/** The small button that turns the form of a field: an icon, or its words. */
+function FormButton({
+  field,
+  full,
+  onFull,
 }: {
-  rows: SidebarRows
-  onRows: (rows: SidebarRows) => void
-  computers: boolean
+  field: (typeof rowFields)[number]
+  full: boolean
+  onFull: (full: boolean) => void
 }) {
+  if (field.forms === null) return null
+  const [small, words] = field.forms
+  const [now, next] = full ? [words, small] : [small, words]
+  return (
+    <button
+      type="button"
+      data-slot="field-form"
+      data-command={`row-field-form-${field.id}`}
+      aria-label={`${field.label} shows the ${now}. Change to the ${next}.`}
+      title={`Show the ${next}`}
+      onClick={() => onFull(!full)}
+      className="h-4.5 rounded-sm border px-1.5 text-xs leading-none text-muted-foreground capitalize outline-none hover:border-muted-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      {now}
+    </button>
+  )
+}
+
+/** The place of each field: a tick at one place of the row, or at none. */
+function FieldTable({
+  lines,
+  set,
+  inProject,
+  loose,
+  onSet,
+}: {
+  lines: RowLines
+  set: RowSet
+  /** The group header names the project, so a row does not. */
+  inProject: boolean
+  /** Some rows have no group header over them. */
+  loose: boolean
+  onSet: (set: RowSet) => void
+}) {
+  const places = linePlaces[lines]
+  const grid = cn("grid items-center", tableColumns[lines])
   return (
     <div data-slot="row-fields">
       <div
-        aria-hidden
-        className={`${columns} h-6 text-center text-xs text-muted-foreground`}
+        className={cn(grid, "h-6 text-center text-xs text-muted-foreground")}
       >
-        <span />
-        {fieldPlaces.map((place) => (
-          <span key={place.id}>{place.label}</span>
+        <span className="text-left">
+          {!sameSet(set, defaultSets[lines]) && (
+            <button
+              type="button"
+              data-command="reset-row-fields"
+              onClick={() => onSet(defaultSets[lines])}
+              className="rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              Reset
+            </button>
+          )}
+        </span>
+        {places.map((place) => (
+          <span key={place.id} aria-hidden>
+            {place.label}
+          </span>
         ))}
       </div>
-      {rowFields.map((field) => (
-        <RadioGroup
-          key={field.id}
-          aria-label={field.label}
-          data-field={field.id}
-          value={rows.places[field.id]}
-          onValueChange={(next) => {
-            const place = fieldPlaces.find(({ id }) => id === next)
-            if (place === undefined) return
-            onRows({
-              ...rows,
-              places: { ...rows.places, [field.id]: place.id },
-            })
-          }}
-          className={`${columns} min-h-8 border-t`}
-        >
-          <span className="min-w-0 truncate py-1 text-ui">
-            {field.label}
-            {field.id === "computer" && !computers && (
-              <span className="block text-xs leading-4 text-muted-foreground">
-                Hidden, one computer
-              </span>
-            )}
-          </span>
-          {fieldPlaces.map((place) =>
-            fits(field.id, place.id) ? (
-              <Radio.Root
-                key={place.id}
-                value={place.id}
-                nativeButton
-                aria-label={place.label}
-                data-place={place.id}
-                render={<button type="button" aria-label={place.label} />}
-                className="group/radio flex size-full items-center justify-center rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-              >
-                <span className="flex size-3.5 items-center justify-center rounded-full border border-muted-foreground/50 group-hover/radio:border-foreground group-data-checked/radio:border-foreground group-data-checked/radio:bg-foreground">
-                  <span className="hidden size-1.25 rounded-full bg-popover group-data-checked/radio:block" />
+      {rowFields.map((field) => {
+        const place = set.places[field.id]
+        const grouped = field.id === "project" && inProject
+        const taken = grouped && !loose
+        return (
+          <div
+            key={field.id}
+            role="group"
+            aria-label={field.label}
+            data-field={field.id}
+            className={cn(grid, "min-h-7.5 border-t")}
+          >
+            <div
+              className={cn(
+                "min-w-0 text-ui",
+                (place === null || taken) && "text-muted-foreground",
+              )}
+            >
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                {field.label}
+                {place !== null &&
+                  !taken &&
+                  // Beside the title, the project is always its icon.
+                  !(field.id === "project" && place === "title") && (
+                    <FormButton
+                      field={field}
+                      full={set.full[field.id]}
+                      onFull={(full) =>
+                        onSet({
+                          ...set,
+                          full: { ...set.full, [field.id]: full },
+                        })
+                      }
+                    />
+                  )}
+              </div>
+              {grouped && (
+                <div className="pb-1 text-xs leading-3.5 text-muted-foreground">
+                  {taken
+                    ? "Now in the group header"
+                    : "Only on rows outside a project"}
+                </div>
+              )}
+            </div>
+            {places.map(({ id, label }) =>
+              fits(field.id, id) ? (
+                <span key={id} className="flex justify-center">
+                  <Checkbox
+                    aria-label={`${field.label}, ${label}`}
+                    data-place={id}
+                    checked={place === id}
+                    disabled={taken}
+                    onCheckedChange={(checked) =>
+                      onSet({
+                        ...set,
+                        places: {
+                          ...set.places,
+                          [field.id]: checked ? id : null,
+                        },
+                      })
+                    }
+                  />
                 </span>
-              </Radio.Root>
-            ) : (
-              <span key={place.id} />
-            ),
-          )}
-        </RadioGroup>
-      ))}
+              ) : (
+                <span
+                  key={id}
+                  title="Too long to sit beside the title"
+                  className="text-center text-muted-foreground/60"
+                >
+                  <span aria-hidden>–</span>
+                  <span className="sr-only">
+                    Too long to sit beside the title
+                  </span>
+                </span>
+              ),
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }
 
-function Part({
+/** One setting: its name at the left and its control at the right. */
+function Line({
   label,
   children,
 }: {
@@ -202,36 +325,53 @@ function Part({
   children: React.ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-1.5 *:data-[slot=segmented-control]:w-full [&_[data-slot=segmented-control-item]]:flex-1">
+    <div className="grid min-h-7 grid-cols-[--spacing(23)_1fr] items-center *:data-[slot=segmented-control]:w-full [&_[data-slot=segmented-control-item]]:flex-1 [&_[data-slot=segmented-control-item]]:px-1 [&_[data-slot=segmented-control-item]]:text-xs">
       <span className="text-xs font-medium text-muted-foreground">{label}</span>
       {children}
     </div>
   )
 }
 
-const presetChoices = rowPresets.map(({ id, label }) => ({ value: id, label }))
+/** One setting with a few choices, all in view. */
+function ChoiceLine<T extends string>(
+  props: React.ComponentProps<typeof ChoiceControl<T>>,
+) {
+  return (
+    <Line label={props.label}>
+      <ChoiceControl {...props} />
+    </Line>
+  )
+}
+
+const lineChoices = rowLines.map((value) => ({ value, label: value }))
 
 export function SidebarFilter({
   groups,
+  names,
   project,
   onProject,
   rows,
   onRows,
-  computers,
+  loose,
 }: {
   /** Each project of the list, in the order of its newest thread. */
   groups: readonly ThreadGroup[]
+  /** The short name of each project, by its key. */
+  names: ReadonlyMap<string, string>
   /** The project that the list shows, or null: each one. */
   project: ThreadGroup | null
   onProject: (key: string | null) => void
   rows: SidebarRows
   onRows: (rows: SidebarRows) => void
-  /** The threads come from more than one computer. */
-  computers: boolean
+  /** Some rows have no group header over them. */
+  loose: boolean
 }) {
   const phone = useIsPhone()
   const label =
     project === null ? "List options" : `Project: ${placeLabel(project.place)}`
+  const inProject = rows.groupBy === "project"
+  const lines = linesOf(rows)
+  const set = rows.sets[lines]
   return (
     <Popover>
       <PopoverTrigger
@@ -256,44 +396,84 @@ export function SidebarFilter({
         align={phone ? "end" : "start"}
         // Past the search button, to the page at the right of the sidebar.
         sideOffset={phone ? 4 : 48}
-        className="w-73"
+        className="max-h-(--available-height) w-79 overflow-y-auto"
       >
-        <div className="flex flex-col gap-3.5 p-0.5">
-          <Part label="Project">
+        <div className="flex flex-col gap-2 p-0.5">
+          <h2 className="text-ui font-medium">List</h2>
+          <Line label="Project">
             <ProjectPicker
               groups={groups}
+              names={names}
               project={project}
               onProject={onProject}
             />
-          </Part>
-          <Part label="Group by">
-            <ChoiceControl
-              label="Group by"
-              value={rows.groupBy}
-              choices={groupings}
-              onChange={(groupBy) => onRows({ ...rows, groupBy })}
+          </Line>
+          <ChoiceLine
+            label="Group by"
+            value={rows.groupBy}
+            choices={groupings}
+            onChange={(groupBy) => onRows({ ...rows, groupBy })}
+          />
+          {inProject && (
+            <ChoiceLine
+              label="Indent"
+              value={rows.indent}
+              choices={indents}
+              onChange={(indent) => onRows({ ...rows, indent })}
             />
-          </Part>
-          <Part label="Needs you">
-            <ChoiceControl
-              label="Needs you"
-              value={rows.needsYou}
-              choices={needsForms}
-              onChange={(needsYou) => onRows({ ...rows, needsYou })}
-            />
-          </Part>
-          <Part label="Rows">
-            <ChoiceControl
-              label="Rows"
-              value={presetOf(rows.places) ?? ""}
-              choices={presetChoices}
-              onChange={(id) => {
-                const preset = rowPresets.find((each) => each.id === id)
-                if (preset) onRows({ ...rows, places: preset.places })
-              }}
-            />
-            <FieldTable rows={rows} onRows={onRows} computers={computers} />
-          </Part>
+          )}
+          <ChoiceLine
+            label="Needs you"
+            value={rows.needsYou}
+            choices={needsForms}
+            onChange={(needsYou) => onRows({ ...rows, needsYou })}
+          />
+          <Separator className="my-0.5" />
+          <h2 className="text-ui font-medium">
+            Rows
+            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+              {inProject
+                ? "1 or 2 lines under a project"
+                : "The same in every grouping"}
+            </span>
+          </h2>
+          <ChoiceLine
+            label="Lines"
+            value={lines}
+            choices={inProject ? lineChoices.slice(0, 2) : lineChoices}
+            onChange={(next) => onRows({ ...rows, lines: next })}
+          />
+          <FieldTable
+            lines={lines}
+            set={set}
+            inProject={inProject}
+            loose={loose}
+            onSet={(next) =>
+              onRows({ ...rows, sets: { ...rows.sets, [lines]: next } })
+            }
+          />
+          {lines === "2" &&
+            (!inProject || loose) &&
+            set.places.project === "title" && (
+              <ChoiceLine
+                label="Project icon"
+                value={rows.icon}
+                choices={iconSizes}
+                onChange={(icon) => onRows({ ...rows, icon })}
+              />
+            )}
+          <Separator className="my-0.5" />
+          <ChoiceLine
+            label="Hover buttons"
+            value={rows.buttons}
+            choices={buttonPlaces}
+            onChange={(buttons) => onRows({ ...rows, buttons })}
+          />
+          {!phone && (
+            <p className="border-t pt-2 text-xs text-muted-foreground">
+              Rest the pointer on a thread to see every field.
+            </p>
+          )}
         </div>
       </PopoverContent>
     </Popover>

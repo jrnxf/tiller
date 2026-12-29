@@ -1094,11 +1094,75 @@
   opacity: 1;
   transition: opacity 220ms ease-out 140ms;
 }
-/* The status of line 1: part 1 holds the same state. */
-[data-slot="sidebar"] [data-slot="row-status"] {
+/* The background of a thread row with no alpha: its buttons lie over its
+   fields, and fade them out at their left edge. */
+[data-slot="thread-row"] {
+  --row-bg: var(--sidebar);
+}
+[data-slot="thread-row"]:is(
+  :hover,
+  :has([data-slot="row-actions"] [aria-expanded="true"])
+) {
+  --row-bg: color-mix(in oklab, var(--sidebar-accent) 60%, var(--sidebar));
+}
+[data-slot="thread-row"]:has([data-holds]) {
+  --row-bg: color-mix(in oklab, var(--sidebar-accent) 40%, var(--sidebar));
+}
+[data-slot="thread-row"]:has([data-selected]) {
+  --row-bg: var(--sidebar-accent);
+}
+[data-slot="sidebar"]:not([data-full])
+  [data-buttons="over"]
+  > [data-slot="row-actions"] {
+  border-radius: 6px;
+  background-color: var(--row-bg);
+}
+[data-slot="sidebar"]:not([data-full])
+  [data-buttons="over"]
+  > [data-slot="row-actions"]::before {
+  position: absolute;
+  inset-block: 0;
+  right: 100%;
+  width: 12px;
+  background: linear-gradient(to right, transparent, var(--row-bg));
+  content: "";
+  pointer-events: none;
+}
+/* The lines from a thread to its child threads. The color has no alpha, so
+   two lines that meet are not darker. They lie over the rows, because a row
+   under the pointer has a background. */
+:is([data-slot="tree-line"], [data-slot="tree-elbow"]) {
+  position: absolute;
+  z-index: 1;
+  border-color: color-mix(in oklab, var(--foreground) 24%, var(--sidebar));
+  border-left-width: 1px;
+  pointer-events: none;
+}
+[data-slot="tree-elbow"] {
+  border-bottom-width: 1px;
+  border-bottom-left-radius: 6px;
+}
+/* A row of the wide list is a card with room between, so no line shows. */
+[data-slot="sidebar"][data-full]
+  :is([data-slot="tree-line"], [data-slot="tree-elbow"]) {
+  opacity: 0;
+}
+/* The status of a row, and its mark beside it: part 1 holds the same state. A
+   mark that leads its row stays, and so does the mark of a hidden child. */
+[data-slot="sidebar"]
+  :is(
+    [data-slot="row-status"],
+    [data-slot="row-above"] [data-slot="state-mark"],
+    [data-slot="row-tail"] [data-slot="state-mark"]
+  ) {
   transition: opacity 120ms ease-out;
 }
-[data-slot="sidebar"][data-full] [data-slot="row-status"] {
+[data-slot="sidebar"][data-full]
+  :is(
+    [data-slot="row-status"],
+    [data-slot="row-above"] [data-slot="state-mark"]:not([data-of-child]),
+    [data-slot="row-tail"] [data-slot="state-mark"]:not([data-of-child])
+  ) {
   opacity: 0;
 }
 /* A row grows into a card: 1px border, 6px corners, the card background,
@@ -1181,7 +1245,7 @@
     top 300ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 [data-slot="sidebar"][data-full] [data-slot="row-kids"] {
-  margin-top: 12px;
+  margin-top: calc(12px + var(--row-above, 0px));
 }
 /* Parts 2 and 3: 55% of the card, inside its padding. */
 [data-slot="sidebar"] [data-slot="band-side"] {
@@ -1196,6 +1260,7 @@
       [data-slot="full-list-keys"],
       [data-slot="band-fade"],
       [data-slot="row-status"],
+      [data-slot="state-mark"],
       [data-slot="thread-row"],
       [data-slot="thin-row"],
       [data-slot="row-kids"],

@@ -1,8 +1,7 @@
 // The popover of the thin sidebar: a rest on a thread row shows what the row
 // cuts or leaves out: the whole title, the latest activity, the repository,
-// the machine, the branch, the worktree, the changes, the model and the pull
-// requests. It shows facts only,
-// with no button and no link.
+// the machine, the branch, the worktree, the changes, the model, the time and
+// the pull requests. It shows facts only, with no button and no link.
 //
 // One popover serves the whole list. Each row tells it about the pointer
 // through one handle, and it holds its own state, so a pointer that moves
@@ -12,12 +11,18 @@ import {
   latestLineOf,
   modelLabelOf,
   repositoryLabel,
+  rowAgeOf,
   rowChangesOf,
   titleOf,
   type ListThread,
   type PullRequestView,
 } from "@jrnxf/tiller/chat/client"
-import { FileIcon, FolderGit2Icon, GitBranchIcon } from "lucide-react"
+import {
+  ClockIcon,
+  FileIcon,
+  FolderGit2Icon,
+  GitBranchIcon,
+} from "lucide-react"
 import * as React from "react"
 
 import { useThreadListSnapshot } from "@/app/thread-list"
@@ -26,6 +31,7 @@ import { PlaceLabel } from "@/components/place-chip"
 import { PullRequestIcon } from "@/components/pull-request-icon"
 import { PlaceMark } from "@/components/repo-mark"
 import { Changes } from "@/components/row-fields"
+import { useClockValue } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
 /** The rest on a row before the first popover opens. */
@@ -57,6 +63,7 @@ function Facts({ thread }: { thread: ListThread }) {
   const pullRequests = (summary.pullRequests ?? []).toReversed()
   const more = pullRequests.length - PULL_REQUESTS_MAX
   const latest = latestLineOf(summary.latestEvent).trim()
+  const age = useClockValue((now) => rowAgeOf(summary, now))
   return (
     <div className="p-3">
       <div className="mb-1.5 leading-snug font-medium text-pretty wrap-anywhere">
@@ -107,6 +114,10 @@ function Facts({ thread }: { thread: ListThread }) {
         <div className={line}>
           <AgentMark provider={summary.provider} className="size-3.5" />
           <span className="truncate">{modelLabelOf(summary.model)}</span>
+        </div>
+        <div className={cn(line, "text-muted-foreground")}>
+          <ClockIcon aria-hidden />
+          <span className="num">{age}</span>
         </div>
         {pullRequests.length > 0 && (
           <div className="mt-2 flex flex-col border-t pt-2">

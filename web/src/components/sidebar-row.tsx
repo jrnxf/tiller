@@ -1,8 +1,9 @@
 // The rows of the sidebar list (thread sections spec 4.11): a thread as a row
-// of one or two lines, its child threads under it, and a thread that needs
+// of one to three lines, its child threads under it, and a thread that needs
 // the owner as a card.
 import {
   hasNews,
+  placeLabel,
   titleOf,
   type ListThread,
   type OpenCard,
@@ -24,15 +25,16 @@ import {
 } from "@/components/full-list"
 import { PlaceMark } from "@/components/repo-mark"
 import {
-  FirstLine,
+  FieldLine,
   RowAge,
-  RowLead,
-  SecondLine,
-  secondLineOf,
+  RowMark,
+  rowShapeOf,
+  type RowShape,
+  TitleFields,
 } from "@/components/row-fields"
 import { ShownText } from "@/components/shown-text"
 import { Button } from "@/components/ui/button"
-import { togglePin, type RowPlaces } from "@/lib/sidebar-rows"
+import { defaultSets, togglePin, type RowLayout } from "@/lib/sidebar-rows"
 import { cn } from "@/lib/utils"
 
 import type { ThreadPopoverHandle } from "@/components/thread-popover"
@@ -139,10 +141,10 @@ export const ThinRow = React.memo(function ThinRow({
   needs,
   quiet,
   inProject,
-  indented,
+  project,
+  start,
   child,
-  places,
-  computers,
+  layout,
   pinned,
   wakesAt,
   onNavigate,
@@ -179,14 +181,14 @@ export const ThinRow = React.memo(function ThinRow({
   quiet: boolean
   /** A header or a parent over the row names its project. */
   inProject: boolean
-  /** The row is one step in, under the name of its project. */
-  indented: boolean
+  /** The name of the project of the thread, as the list shows it. */
+  project: string
+  /** The room at the start of the row, in px. */
+  start: number
   /** The row is a child thread, under its parent. */
   child: boolean
-  /** Where each field shows. */
-  places: RowPlaces
-  /** The threads come from more than one computer. */
-  computers: boolean
+  /** The lines of the row and the place of each field. */
+  layout: RowLayout
   /** The pin of the row, or null for a row that takes no pin. */
   pinned: boolean | null
   /** When the snooze of the thread ends, or null: it has none. */
@@ -201,19 +203,50 @@ export const ThinRow = React.memo(function ThinRow({
   const owner = !banded && filtered ? (rowBand?.owner ?? null) : null
   const actions = rowActions?.(thread) ?? null
   const news = hasNews(summary, seenSeq)
-  const second =
-    child || owner !== null ? [] : secondLineOf(thread, places, computers)
-  const tall = second.length > 0
-  const field = { thread, openCard, wakesAt, needs }
+  const shape = rowShapeOf(thread, layout, { inProject, child })
+  const { lead, above, below } = shape
+  const lines = 1 + Number(above !== null) + Number(below !== null)
+  const large = lead === "large-icon"
+  const icon = lead === "icon" || large
+  const field = {
+    thread,
+    openCard,
+    seenSeq,
+    wakesAt,
+    needs,
+    // A child row is short: it has the age and no words.
+    full: child ? defaultSets["1"].full : layout.set.full,
+    project,
+  }
+  // The mark leads the row. Where the icon of the project leads, or nothing,
+  // the mark goes to the end of the first line.
+  const stateMark = (slot = false) => (
+    <RowMark
+      thread={thread}
+      needs={needs}
+      seenSeq={seenSeq}
+      kidsMark={kidsMark}
+      slot={slot}
+    />
+  )
   const PinMark = pinned === true ? PinOffIcon : PinIcon
   return (
     <div
       data-slot="thread-row"
-      data-lines={tall ? 2 : 1}
+      data-lines={lines}
+      data-child={child || undefined}
+      data-buttons={layout.buttons}
       onPointerMove={(event) => popover.current?.over(event, summary.id)}
       onPointerLeave={() => popover.current?.leave()}
       data-owned={owner !== null || undefined}
-      className="group/row relative grid grid-cols-[auto_minmax(0,1fr)_auto_auto_0%] rounded-md data-owned:hover:bg-sidebar-accent/60 data-owned:has-data-selected:bg-sidebar-accent"
+      style={
+        {
+          "--row-start": `${start}px`,
+          // The height of the line over the title, with its gap.
+          "--row-above": above === null ? "0px" : "23px",
+        } as React.CSSProperties
+      }
+      className="group/row relative grid grid-cols-[auto_minmax(--spacing(14),1fr)_auto_auto_0%] rounded-md data-owned:hover:bg-sidebar-accent/60 data-owned:has-data-selected:bg-sidebar-accent"
     >
       <Link
         to="/threads/$threadId"
@@ -237,31 +270,41 @@ export const ThinRow = React.memo(function ThinRow({
         title={muted ? "The last state the runner gave" : undefined}
         className={cn(
           "col-span-full row-start-1 grid min-w-0 grid-cols-subgrid rounded-md text-xs text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-muted:opacity-70",
-          child ? "py-1" : "py-1.5",
+          child ? "py-1" : above === null ? "py-1.5" : "py-2",
           owner === null
-            ? "group-hover/row:not-data-holds:not-data-selected:bg-sidebar-accent/60 data-holds:bg-sidebar-accent/40 data-selected:bg-sidebar-accent"
+            ? "group-hover/row:not-data-holds:not-data-selected:bg-sidebar-accent/60 group-has-[[data-slot=row-actions]_[aria-expanded=true]]/row:not-data-holds:not-data-selected:bg-sidebar-accent/60 data-holds:bg-sidebar-accent/40 data-selected:bg-sidebar-accent"
             : "pb-1",
         )}
       >
         <span
           data-slot="row-lead"
           className={cn(
-            "col-start-1 row-start-1 flex min-h-5 items-center self-start",
-            indented ? "pl-6.5" : "pl-2.5",
-            tall && !inProject ? "row-span-2 pr-2.5" : "pr-2",
+            "col-start-1 row-start-2 flex items-center self-start pl-(--row-start)",
+            large ? "row-span-2 h-9 pr-2.5" : "h-5",
+            !large && lead !== "none" && "pr-2",
           )}
         >
-          <RowLead
-            thread={thread}
-            needs={needs}
-            seenSeq={seenSeq}
-            kidsMark={kidsMark}
-            inProject={inProject}
-            tall={tall}
-            quiet={quiet && !selected}
-          />
+          {lead === "mark" && stateMark(true)}
+          {icon && (
+            <span title={placeLabel(summary.place)} className="flex shrink-0">
+              <PlaceMark
+                place={summary.place}
+                machine={thread.source}
+                large={large}
+                className={quiet && !selected ? "opacity-65" : undefined}
+              />
+            </span>
+          )}
         </span>
-        <span className="col-start-2 row-start-1 flex h-5 min-w-0 items-center gap-1.5">
+        {above !== null && (
+          <span
+            data-slot="row-above"
+            className="col-start-2 col-end-5 row-start-1 mb-0.75 flex h-5 min-w-0 items-center gap-2.25 pr-2.5"
+          >
+            <FieldLine {...field} line={above} mark={stateMark()} />
+          </span>
+        )}
+        <span className="col-start-2 row-start-2 flex h-5 min-w-0 items-center gap-1.5">
           <AutomationMark thread={thread} />
           <span
             data-slot="row-title"
@@ -278,43 +321,47 @@ export const ThinRow = React.memo(function ThinRow({
             {titleOf(summary)}
           </span>
         </span>
-        {/* The row actions take the place of the small fields. */}
         <span
           data-slot="row-tail"
           className={cn(
-            "col-start-4 row-start-1 flex h-5 min-w-13 items-center justify-end gap-1.75 pr-2.5 pl-1.75",
+            "col-start-4 row-start-2 flex h-5 min-w-13 flex-row-reverse flex-wrap content-start gap-x-1.75 overflow-hidden pr-2.5 pl-1.75 leading-5 *:h-5",
+            // The buttons never cover the count of the child threads.
+            kids === 0 && "empty:min-w-2.5 empty:px-0",
+            // The room of the buttons beside the fields. It wins over the
+            // padding of an empty tail.
             actions !== null &&
               !full &&
-              "group-hover/row:opacity-0 group-has-focus-visible/row:opacity-0 group-has-[[data-slot=row-actions]_[aria-expanded=true]]/row:opacity-0",
+              layout.buttons === "beside" &&
+              (pinned === null
+                ? "group-hover/row:pr-8.5! group-has-focus-visible/row:pr-8.5! group-has-[[data-slot=row-actions]_[aria-expanded=true]]/row:pr-8.5!"
+                : "group-hover/row:pr-14.5! group-has-focus-visible/row:pr-14.5! group-has-[[data-slot=row-actions]_[aria-expanded=true]]/row:pr-14.5!"),
           )}
         >
-          {child ? (
-            <RowAge thread={thread} openCard={openCard} needs={needs} />
-          ) : (
-            <FirstLine {...field} places={places} computers={computers} />
-          )}
+          <TitleFields
+            {...field}
+            shape={shape}
+            mark={lead === "mark" || above !== null ? null : stateMark()}
+          />
         </span>
-        {tall && (
+        {below !== null && (
           <span
-            data-slot="row-second"
-            className="col-start-2 col-end-5 row-start-2 flex h-4 min-w-0 items-center gap-2.25 pr-2.5"
+            data-slot="row-below"
+            className={cn(
+              "col-start-2 col-end-5 row-start-3 flex h-4 min-w-0 items-center gap-2.25 pr-2.5",
+              above !== null && "mt-0.75",
+            )}
           >
-            <SecondLine {...field} fields={second} />
+            <FieldLine {...field} line={below} />
           </span>
         )}
         {owner !== null && (
           <OwnerLine
             owner={owner}
-            className="col-start-2 col-end-5 row-start-2 pr-2.5"
+            className="col-start-2 col-end-5 row-start-3 pr-2.5"
           />
         )}
         {band !== null && (
-          <span
-            className={cn(
-              "col-start-1 col-end-5 row-start-3 min-w-0",
-              indented ? "pl-6.5" : "pl-2.5",
-            )}
-          >
+          <span className="col-start-1 col-end-5 row-start-4 min-w-0 pl-(--row-start)">
             <BandLead openCard={openCard} band={band} />
           </span>
         )}
@@ -331,7 +378,7 @@ export const ThinRow = React.memo(function ThinRow({
           onClick={() => onToggleFold?.(summary.id)}
           className={cn(
             "relative col-start-3 row-start-1 ml-1 flex h-5 items-center gap-0.5 self-start rounded-sm px-1 text-xs text-muted-foreground num outline-none group-has-data-muted/row:opacity-70 before:absolute before:inset-x-0 before:-inset-y-1.5 hover:bg-fg10 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
-            child ? "mt-1" : "mt-1.5",
+            child ? "mt-1" : above === null ? "mt-1.5" : "mt-7.75",
           )}
         >
           {kids}
@@ -363,7 +410,7 @@ export const ThinRow = React.memo(function ThinRow({
           data-slot="row-actions"
           className={cn(
             "absolute right-1 flex items-center opacity-0 group-hover/row:opacity-100 group-has-focus-visible/row:opacity-100 has-aria-expanded:opacity-100",
-            child ? "top-0.5" : "top-1",
+            child ? "top-0.5" : above === null ? "top-1" : "top-7.25",
           )}
         >
           {pinned !== null && (
@@ -381,6 +428,21 @@ export const ThinRow = React.memo(function ThinRow({
           {actions}
         </div>
       )}
+      {fold === "open" && !child && lines > 1 && lead !== "none" && (
+        <span
+          aria-hidden
+          data-slot="tree-line"
+          className={cn(
+            "-bottom-px left-(--tree-line)",
+            large ? "top-9.25" : above === null ? "top-7" : "top-13.5",
+          )}
+          style={
+            {
+              "--tree-line": `${treeLineOf(start, shape)}px`,
+            } as React.CSSProperties
+          }
+        />
+      )}
     </div>
   )
 })
@@ -392,27 +454,42 @@ function childrenIdOf(id: string): string {
 
 export type RowFold = React.ComponentProps<typeof ThinRow>["fold"]
 
+/** The left edge of the line under a row: the middle of its lead, in px. */
+export function treeLineOf(start: number, { lead }: RowShape): number {
+  return start + (lead === "large-icon" ? 13 : 8)
+}
+
+/** From the line of a tree to the text of the rows on it, in px. */
+const TREE_TEXT = 16
+/** From the line of a tree to the line of the tree under a child, in px. */
+const TREE_STEP = 20
+
 /**
- * A row and, under it, its children, one step in (thread tools spec 5.7).
- * With `folded` null (the filter), the rows have no fold.
+ * A row and, under it, its children, each on the line of the tree (thread
+ * tools spec 5.7). With `folded` null (the filter), the rows have no fold.
  */
 export function TreeRows({
   node,
   folded,
   depth = 0,
-  indented = false,
-  isTall,
+  start,
+  line,
   renderRow,
 }: {
   node: TreeNode
   /** The parents that hide their children. */
   folded: ReadonlySet<string> | null
   depth?: number
-  /** The top row is one step in, so its children start further in. */
-  indented?: boolean
-  /** The top row has two lines and a large icon: its children start further in. */
-  isTall: (thread: ListThread) => boolean
-  renderRow: (node: TreeNode, fold: RowFold, depth: number) => React.ReactNode
+  /** The room at the start of the row, in px. */
+  start: number
+  /** The left edge of the line of its children, in px. */
+  line: number
+  renderRow: (
+    node: TreeNode,
+    fold: RowFold,
+    depth: number,
+    start: number,
+  ) => React.ReactNode
 }) {
   const id = node.thread.summary.id
   const open = folded !== null && !folded.has(id)
@@ -424,31 +501,42 @@ export function TreeRows({
         : "closed"
   return (
     <>
-      {renderRow(node, fold, depth)}
+      {renderRow(node, fold, depth, start)}
       {open && node.children.length > 0 && (
         <div
           id={childrenIdOf(id)}
           role="group"
           aria-label={`Child threads of ${titleOf(node.thread.summary)}`}
           data-slot="thread-children"
-          className={cn(
-            "flex flex-col gap-px",
-            indented
-              ? "pl-10"
-              : depth === 0 && isTall(node.thread)
-                ? "pl-9"
-                : "pl-6",
-          )}
+          className="flex flex-col gap-px"
         >
-          {node.children.map((child) => (
-            <TreeRows
+          {node.children.map((child, index) => (
+            <div
               key={`${child.thread.source}:${child.thread.summary.id}`}
-              node={child}
-              folded={folded}
-              depth={depth + 1}
-              isTall={isTall}
-              renderRow={renderRow}
-            />
+              className="relative flex flex-col gap-px"
+              style={{ "--tree-line": `${line}px` } as React.CSSProperties}
+            >
+              <TreeRows
+                node={child}
+                folded={folded}
+                depth={depth + 1}
+                start={line + TREE_TEXT}
+                line={line + TREE_STEP}
+                renderRow={renderRow}
+              />
+              {index < node.children.length - 1 && (
+                <span
+                  aria-hidden
+                  data-slot="tree-line"
+                  className="-inset-y-px left-(--tree-line)"
+                />
+              )}
+              <span
+                aria-hidden
+                data-slot="tree-elbow"
+                className="-top-px left-(--tree-line) h-3.75 w-2.25"
+              />
+            </div>
           ))}
         </div>
       )}

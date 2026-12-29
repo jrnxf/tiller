@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { groupByPlace, moveGroup, orderGroups } from "./groups"
+import { groupByPlace, moveGroup, orderGroups, shortNames } from "./groups"
 import { summary } from "./summaries.fixtures"
 
 import type { ListThread } from "./join"
@@ -55,4 +55,12 @@ test("a move under a filter keeps the hidden groups in place", () => {
     "example/c",
     "example/b",
   ])
+})
+
+// Bug: two projects with the same repository name read as one project in the
+// list, because each short name drops its owner.
+test("a short name keeps its owner when another project has the same name", () => {
+  expect([
+    ...shortNames(groups("example/a", "other/A", "example/b")).values(),
+  ]).toEqual(["example/a", "other/A", "b"])
 })

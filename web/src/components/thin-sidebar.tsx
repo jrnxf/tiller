@@ -47,6 +47,7 @@ import {
   placeLabel,
   sectionsOf,
   seenSeqOf,
+  shortNames,
   thinStatusOf,
   threadsOfTree,
   threadTree,
@@ -81,13 +82,20 @@ import {
 import { LostCommands } from "@/components/lost-commands"
 import { screens } from "@/components/nav"
 import { PlaceMark } from "@/components/repo-mark"
-import { secondLineOf, StateMark } from "@/components/row-fields"
+import {
+  ProjectName,
+  rowHeightOf,
+  rowShapeOf,
+  StateMark,
+  type RowShape,
+} from "@/components/row-fields"
 import { useRowActions } from "@/components/row-menu"
 import { useSettings } from "@/components/settings/use-settings"
 import { SidebarFilter } from "@/components/sidebar-filter"
 import {
   NeedCard,
   ThinRow,
+  treeLineOf,
   TreeRows,
   type RowFold,
 } from "@/components/sidebar-row"
@@ -115,7 +123,11 @@ import { reducedMotion } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
 import { keyAria, keyLabel, keyRow, type KeyId } from "@/lib/keys"
 import {
+  filterLayout,
+  indents,
+  layoutOf,
   readKeys,
+  ROW_START,
   usePins,
   useSidebarRows,
   writeKeys,
@@ -358,10 +370,13 @@ function pointAnchor(x: number, y: number) {
  */
 function GroupFace({
   group,
+  name,
   folded,
   mark,
 }: {
   group: ThreadGroup
+  /** The short name of the project. */
+  name: string
   folded: boolean
   mark: ThreadMark | null
 }) {
@@ -372,7 +387,7 @@ function GroupFace({
         machine={group.threads[0]?.source}
         className="opacity-65 group-hover/header:opacity-100"
       />
-      <span className="truncate">{placeLabel(group.place)}</span>
+      <ProjectName name={name} />
       <span
         data-slot="group-meta"
         className="ml-auto flex items-center gap-1 not-pointer-coarse:group-hover/header:invisible not-pointer-coarse:group-has-[[data-slot=group-menu-trigger]:focus-visible]/header:invisible not-pointer-coarse:group-has-[[data-slot=group-menu-trigger][data-popup-open]]/header:invisible"
@@ -423,10 +438,12 @@ function PartHeading({
 /** The header under the pointer while the owner drags it (app shape 06). */
 function LiftedHeader({
   group,
+  name,
   folded,
   mark,
 }: {
   group: ThreadGroup
+  name: string
   folded: boolean
   mark: ThreadMark | null
 }) {
@@ -443,13 +460,14 @@ function LiftedHeader({
         aria-hidden
         className="absolute -left-0.5 size-3 text-muted-foreground"
       />
-      <GroupFace group={group} folded={folded} mark={mark} />
+      <GroupFace group={group} name={name} folded={folded} mark={mark} />
     </div>
   )
 }
 
 function GroupHeader({
   group,
+  name,
   folded,
   mark,
   index,
@@ -458,6 +476,7 @@ function GroupHeader({
   onMove,
 }: {
   group: ThreadGroup
+  name: string
   folded: boolean
   /** The most urgent mark of its threads. */
   mark: ThreadMark | null
@@ -495,6 +514,7 @@ function GroupHeader({
         type="button"
         data-slot="group-header"
         aria-expanded={!folded}
+        title={label}
         onClick={onToggle}
         {...listeners}
         className={cn(
@@ -504,7 +524,7 @@ function GroupHeader({
           "hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:pr-8",
         )}
       >
-        <GroupFace group={group} folded={folded} mark={mark} />
+        <GroupFace group={group} name={name} folded={folded} mark={mark} />
       </button>
       <DropdownMenu
         open={open}
@@ -636,6 +656,8 @@ type ListItem = { key: string; low: boolean } & (
     }
 )
 
+type NodeItem = Extract<ListItem, { kind: "node" }>
+
 /**
  * The height of an item before the list measures it. Each item has the gap
  * over it, the first one too, so an item that moves to the top keeps the
@@ -643,7 +665,7 @@ type ListItem = { key: string; low: boolean } & (
  */
 function estimateOf(
   item: ListItem | undefined,
-  isTall: (thread: ListThread) => boolean,
+  shapeOf: (item: NodeItem) => RowShape,
 ): number {
   switch (item?.kind) {
     case undefined:
@@ -660,7 +682,7 @@ function estimateOf(
       // An item draws its row and each child row under an open fold: an
       // estimate of one row puts the end of the list short until the user
       // scrolls by it.
-      return (isTall(item.node.thread) ? 49 : 33) + (item.rows.length - 1) * 29
+      return rowHeightOf(shapeOf(item)) + 1 + (item.rows.length - 1) * 29
   }
 }
 
@@ -755,16 +777,24 @@ export function ThinSidebar({
   const banded = fullList?.mounted ?? false
   const full = fullList?.full ?? false
   const byProject = rows.groupBy === "project" && !needsOnly
-  // The computer of a row says nothing while there is only one.
-  const computers = React.useMemo(
-    () => new Set(snapshot.all.map((thread) => thread.source)).size > 1,
-    [snapshot.all],
+  const layout = React.useMemo(
+    () => (needsOnly ? filterLayout : layoutOf(rows)),
+    [needsOnly, rows],
   )
-  const isTall = React.useCallback(
-    (thread: ListThread) =>
-      !needsOnly && secondLineOf(thread, rows.places, computers).length > 0,
-    [needsOnly, rows.places, computers],
+  const shapeOf = React.useCallback(
+    ({ node, inProject }: NodeItem) =>
+      rowShapeOf(node.thread, layout, { inProject, child: false }),
+    [layout],
   )
+  const groupStart =
+    indents.find(({ value }) => value === rows.indent)?.px ?? ROW_START
+  const startOf = (item: NodeItem) => (item.inProject ? groupStart : ROW_START)
+  const names = React.useMemo(
+    () => shortNames(snapshot.groups),
+    [snapshot.groups],
+  )
+  const nameOf = (place: ThreadGroup["place"]) =>
+    names.get(placeKey(place)) ?? placeLabel(place)
   // The start of the day of the owner, for the groups by day.
   const today = useClockValue((time) => new Date(time).setHours(0, 0, 0, 0))
   // The filter shows the threads of the one count (spec 5.10), so the
@@ -827,10 +857,9 @@ export function ThinSidebar({
   /** The name of a group as the header shows it, for a screen reader. */
   const labelOf = React.useCallback(
     (key: string) => {
-      const group = snapshot.groups.find((other) => other.key === key)
-      return group === undefined ? key : placeLabel(group.place)
+      return names.get(key) ?? key
     },
-    [snapshot.groups],
+    [names],
   )
   // What a screen reader says about a move of a group (app shape issue 06).
   // The words live in a small part of their own, so a word draws only it.
@@ -1064,6 +1093,9 @@ export function ThinSidebar({
     folded,
     openLow,
   ])
+  // Rows under no project header: the pinned, snoozed and settled ones.
+  const looseRows =
+    !needsOnly && items.some((item) => item.kind === "node" && !item.inProject)
   // The open parts of the list, for the rows that only a parent hides.
   const openNodes = React.useMemo(
     () => items.flatMap((item) => (item.kind === "node" ? [item.node] : [])),
@@ -1170,8 +1202,8 @@ export function ThinSidebar({
     if (node !== null) setListTop(node.offsetTop)
   }, [])
   const estimateSize = React.useCallback(
-    (index: number) => estimateOf(items[index], isTall),
-    [items, isTall],
+    (index: number) => estimateOf(items[index], shapeOf),
+    [items, shapeOf],
   )
   const getItemKey = React.useCallback(
     (index: number) => items[index]?.key ?? index,
@@ -1569,7 +1601,8 @@ export function ThinSidebar({
     node: TreeNode,
     fold: RowFold,
     depth: number,
-    item: Extract<ListItem, { kind: "node" }>,
+    start: number,
+    item: NodeItem,
   ) => {
     const { thread } = node
     const { id } = thread.summary
@@ -1598,10 +1631,10 @@ export function ThinSidebar({
         needs={needsYou.has(id)}
         quiet={item.low}
         inProject={item.inProject || depth > 0}
-        indented={item.inProject && depth === 0}
+        project={nameOf(thread.summary.place)}
+        start={start}
         child={depth > 0}
-        places={rows.places}
-        computers={computers}
+        layout={layout}
         pinned={depth > 0 || item.low || needsOnly ? null : pins.includes(id)}
         wakesAt={
           isSnoozed(thread, now) ? (thread.summary.snooze?.until ?? null) : null
@@ -1641,11 +1674,12 @@ export function ThinSidebar({
         filter={
           <SidebarFilter
             groups={snapshot.groups}
+            names={names}
             project={project}
             onProject={keepProject}
             rows={rows}
             onRows={setRows}
-            computers={computers}
+            loose={looseRows}
           />
         }
       >
@@ -1754,6 +1788,7 @@ export function ThinSidebar({
                     {item.kind === "group" ? (
                       <GroupHeader
                         group={item.group}
+                        name={nameOf(item.group.place)}
                         folded={item.folded}
                         mark={markOf(item.group.threads)}
                         index={shownKeys.indexOf(item.group.key)}
@@ -1805,10 +1840,10 @@ export function ThinSidebar({
                       <TreeRows
                         node={item.node}
                         folded={needsOnly ? null : folded}
-                        indented={item.inProject}
-                        isTall={isTall}
-                        renderRow={(node, fold, depth) =>
-                          renderRow(node, fold, depth, item)
+                        start={startOf(item)}
+                        line={treeLineOf(startOf(item), shapeOf(item))}
+                        renderRow={(node, fold, depth, start) =>
+                          renderRow(node, fold, depth, start, item)
                         }
                       />
                     )}
@@ -1835,6 +1870,7 @@ export function ThinSidebar({
           {liftedGroup !== undefined && (
             <LiftedHeader
               group={liftedGroup}
+              name={nameOf(liftedGroup.place)}
               folded={folds.has(liftedGroup.key)}
               mark={markOf(liftedGroup.threads)}
             />
