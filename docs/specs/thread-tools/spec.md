@@ -235,6 +235,8 @@ allowedTools: ["mcp__thread__*", "mcp__pr__*"],
 - The `pr` tools act only on a pull request of the repository of the place of the thread. `pr.link` refuses another repository.
 - `pr.open` refuses on the default branch, with a message that tells the agent to make a branch first. It refuses a branch with no commit ahead of the base.
 
+- The instructions of the `thread` server say when to start a child ([thread family](../thread-family/spec.md) 5.9): "Use your own subagent to search, read or review inside this turn. Start a child thread only when the work needs its own branch, must go on after your turn, or the owner asks for a thread."
+
 ### 5.6 Child threads
 
 **Start.** `thread.start` sends a `thread.create` command to the runner core, with `parent` set to the caller and a new thread id. The child gets:
