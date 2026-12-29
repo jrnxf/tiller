@@ -8,6 +8,7 @@ import {
   createThreadTurnsCache,
   limitResetsOf,
   repositoryLabel,
+  shortNameIn,
   shownState,
   summaryStatus,
   threadStartOf,
@@ -66,7 +67,7 @@ import {
 } from "@/api/protocol-source"
 import { useKeptThread } from "@/api/saved-threads"
 import { useMachineKey } from "@/app/machine"
-import { useThreadListSnapshot } from "@/app/thread-list"
+import { useThreadListSnapshot, useThreadListValue } from "@/app/thread-list"
 import {
   Conversation,
   ConversationContent,
@@ -82,6 +83,7 @@ import { FileLinkContext } from "@/components/ai/markdown"
 import { ThreadAutomationsProvider } from "@/components/automations/thread-automations"
 import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
+import { ProjectName } from "@/components/row-fields"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -401,35 +403,47 @@ function PhoneState({
 }
 
 /**
- * The mark of the repository or the folder of the thread. The mark draws
- * letters only, so a tooltip and the accessible name give the whole name:
- * the repository, or the last part of the folder path.
+ * The project of the thread before its title: the mark, the name as the
+ * sidebar shows it, and a slash. A tooltip and the accessible name give the
+ * whole name. In a narrow bar only the mark stays, so the title keeps its room.
  */
-function PlaceMark({
+function ProjectCrumb({
   label,
   repository,
 }: {
   label: string
   repository: string | undefined
 }) {
+  const name = useThreadListValue(({ groups }) => shortNameIn(groups, label))
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-label={label}
-            data-slot="thread-place-mark"
-            className="inline-flex shrink-0 cursor-default rounded-[4px] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          />
-        }
+    <>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={label}
+              data-slot="thread-project"
+              className="inline-flex shrink-0 cursor-default items-center gap-2 rounded-[4px] text-sm font-medium text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            />
+          }
+        >
+          <RepoMark label={label} repository={repository} />
+          <span className="hidden max-w-40 min-w-0 @3xl/thread-top-bar:flex">
+            <ProjectName name={name} />
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" align="start">
+          {label}
+        </TooltipContent>
+      </Tooltip>
+      <span
+        aria-hidden
+        className="hidden shrink-0 text-sm text-muted-foreground/60 @3xl/thread-top-bar:inline"
       >
-        <RepoMark label={label} repository={repository} />
-      </TooltipTrigger>
-      <TooltipContent side="bottom" align="start">
-        {label}
-      </TooltipContent>
-    </Tooltip>
+        /
+      </span>
+    </>
   )
 }
 
@@ -470,10 +484,10 @@ function TopBar({
   return (
     <header
       data-slot="thread-top-bar"
-      className="flex h-[52px] shrink-0 items-center gap-2.5 border-b pr-4 pl-5"
+      className="@container/thread-top-bar flex h-[52px] shrink-0 items-center gap-2.5 border-b pr-4 pl-5"
     >
       <SidebarButton />
-      {label !== null && <PlaceMark label={label} repository={repository} />}
+      {label !== null && <ProjectCrumb label={label} repository={repository} />}
       <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {views !== undefined && <ThreadViewSwitch {...views} />}

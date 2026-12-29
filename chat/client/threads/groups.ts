@@ -53,6 +53,24 @@ export function shortNames(
   )
 }
 
+/**
+ * The short name of one place label, as `shortNames` gives it for a group:
+ * the owner stays only when a group with another label has the same name.
+ */
+export function shortNameIn(
+  groups: readonly ThreadGroup[],
+  label: string,
+): string {
+  const name = lastPart(label)
+  const shared = groups.some((group) => {
+    const other = placeLabel(group.place)
+    return (
+      other !== label && lastPart(other).toLowerCase() === name.toLowerCase()
+    )
+  })
+  return shared ? label : name
+}
+
 /** The key of the group of a place: "" for a place with no project. */
 export function placeKey(place: ThreadPlace): string {
   return place.repository ?? place.folder ?? ""
