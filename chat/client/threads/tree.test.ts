@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 
 import { NOW, summary } from "./summaries.fixtures"
-import { foldedAncestor, threadTree, type TreeNode } from "./tree"
+import { threadTree, type TreeNode } from "./tree"
 
 import type { ThreadRow } from "./gaps"
 import type { ListThread } from "./join"
@@ -67,22 +67,4 @@ test("children with no start sort by their last entry, then by id, not NaN", () 
     "  b",
     "  a",
   ])
-})
-
-test("foldedAncestor names the folded row that hides a thread", () => {
-  const parent = row({ title: "parent" })
-  const kid = row({ title: "kid", parent: parent.summary.id, firstAt: NOW })
-  const grandkid = row({
-    title: "grandkid",
-    parent: kid.summary.id,
-    firstAt: NOW,
-  })
-  const tree = threadTree([parent, kid, grandkid])
-  const folded = new Set([kid.summary.id, parent.summary.id])
-
-  expect(foldedAncestor(tree, folded, grandkid.summary.id)).toBe(
-    parent.summary.id,
-  )
-  expect(foldedAncestor(tree, folded, parent.summary.id)).toBeNull()
-  expect(foldedAncestor(tree, new Set(), grandkid.summary.id)).toBeNull()
 })

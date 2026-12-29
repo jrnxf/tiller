@@ -200,7 +200,7 @@ The section rule never reads local storage. The last task removes the mover and 
 **The sidebar.** The list has the groups that the owner picked in the filter panel (4.11). A thread that is snoozed or settled leaves the groups.
 
 - **The strip.** Over the foot bar, "1 snoozed" and "38 settled" are text buttons. A press opens that part at the end of the list, and a second press closes it. A part with no thread has no button. The open parts are not kept.
-- **The tree.** Children stay under their parent and are closed by default. A closed parent shows the count of its children and the most urgent mark under it. The device keeps the open parents.
+- **The tree.** Children stay under their parent. The parent shows their count. The setting "Child threads" (4.11) says which children have a row. The device keeps the open parents.
 - **The virtual list.** A heading, a card and a tree are each one item. Settled shows its first 10 rows and one "Show more" item.
 - **Keys.** "Next thread" and "Previous thread" walk the rows in the order on screen. A new key settles the open thread. `S` snoozes it, as today.
 - **Stable ids.** The commands `settle`, `unsettle` and `wake` in `web/src/lib/keys.ts`. The parts `section-snoozed` and `section-settled`.
@@ -240,6 +240,8 @@ The panel opens at the right of the sidebar, so the list stays in view while the
 - None has no heading. With a pinned thread, the others are under "Recent".
 
 **Needs you.** Rows (default) or Cards. As a row, the thread stays in its place, with an amber mark and an amber age. As a card, it moves to the top with its buttons. Three cards show, then "N more". The wide list shows the same threads as rows, because its bands have the buttons.
+
+**Child threads.** Needs you (default), Always or Never. With "Needs you", a closed parent shows a row only for a child that needs the owner and for the open thread, and the count opens the rest. With "Never", the parent has the most urgent mark of its children. Three or more finished children fold behind one button ([thread family](../thread-family/spec.md) 5.8).
 
 **The names.** The list, its headers and its picker show the name of a repository with no owner. The owner stays, in a quiet tone, only where two projects of the list have the same name. The tooltip and the hover card have the full name.
 

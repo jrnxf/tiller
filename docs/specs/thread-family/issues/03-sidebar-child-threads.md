@@ -1,13 +1,13 @@
 # The sidebar setting "Child threads" and the finished fold
 
-Status: not built.
+Status: built.
 
 Spec: [the thread family](../spec.md), section 5.8.
 
 ## What
 
 1. `SidebarRows` gets `children`: `needs` (default), `always` or `never`. The read gives the default for a kept choice that has no such part.
-2. The List options popover gets the control "Child threads" under "Needs you", with "When they need you", "Always" and "Never". Its stable id is `sidebar-child-threads`.
+2. The List options popover gets the control "Child threads" under "Needs you", with "Needs you" (its tooltip says "When they need you"), "Always" and "Never". Its stable id is `sidebar-child-threads`.
 3. One pure function gives the child rows of a parent, from the setting, the open parents, the needs-you set, the open thread and the fold of the finished ones. It takes the place of the `folded` set of the sidebar. The row order of the keys and the mark of a hidden row read it too.
 4. The count on a parent row is a button only in "When they need you". In the other two it is plain text, with no hover state and no pointer.
 5. In "Never" the parent row shows the most urgent mark of its children. In the other two it shows its own mark.
@@ -23,7 +23,7 @@ A parent with many children fills the list with rows that need nothing. The owne
 
 - `web/src/lib/sidebar-rows.ts`: the part `children`.
 - `web/src/components/sidebar-filter.tsx`: the control.
-- `chat/client/threads/tree.ts`: the function of the child rows.
+- `chat/client/threads/child-rows.ts` (new): the function of the child rows.
 - `web/src/components/thin-sidebar.tsx`: the rows, the keys and the marks read the function.
 - `web/src/components/sidebar-row.tsx`: the count as text, the fold button, the end of the tree line.
 - `web/src/index.css`: the button, when a class is not enough.
@@ -45,7 +45,7 @@ Run each on a local build with the fake source, in the thin sidebar and in the f
 
 ## Tests
 
-In `chat/client/threads/tree.test.ts`, on the function of the child rows:
+In `chat/client/threads/child-rows.test.ts`, on the function of the child rows:
 
 | Test | The bug it catches |
 |---|---|

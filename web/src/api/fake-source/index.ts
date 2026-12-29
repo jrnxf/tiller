@@ -22,6 +22,7 @@ import { noCancel, sendOff, takesFiles } from "./fixtures/controls"
 import { cutRetry, cutWaits } from "./fixtures/cut-turns"
 import { entryLimit } from "./fixtures/entry-limit"
 import { failed } from "./fixtures/failed"
+import { family } from "./fixtures/family"
 import { folderOnly } from "./fixtures/folder-only"
 import { fromPhone } from "./fixtures/from-phone"
 import { ownerCases } from "./fixtures/owner-cases"
@@ -125,6 +126,8 @@ export const fixtures: FakeFixture[] = [
   // The threads that automations started (automations issue 16).
   ...automationRuns,
   ...receiptThreads,
+  // A parent with many children (thread family issue 03).
+  ...family,
 ]
 
 /** The id of the fake runner. */

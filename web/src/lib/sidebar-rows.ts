@@ -3,6 +3,8 @@
 // list, and the form of a thread that needs the owner. The device keeps them.
 import * as React from "react"
 
+import type { ChildSetting } from "@jrnxf/tiller/chat/client"
+
 /**
  * The facts that a row can show. The title and the state always show. `forms`
  * names the small form and the full one, for a field that has two.
@@ -130,6 +132,17 @@ export const needsForms = [
 
 export type NeedsForm = (typeof needsForms)[number]["value"]
 
+/** When a child thread has a row under its parent. */
+export const childSettings = [
+  { value: "needs", label: "Needs you", title: "When they need you" },
+  { value: "always", label: "Always" },
+  { value: "never", label: "Never" },
+] as const satisfies readonly {
+  value: ChildSetting
+  label: string
+  title?: string
+}[]
+
 /** The room at the start of a row outside a project, in px. */
 export const ROW_START = 10
 
@@ -161,6 +174,7 @@ export type ButtonPlace = (typeof buttonPlaces)[number]["value"]
 export type SidebarRows = {
   groupBy: Grouping
   needsYou: NeedsForm
+  children: ChildSetting
   indent: Indent
   lines: RowLines
   icon: IconSize
@@ -172,6 +186,7 @@ export type SidebarRows = {
 const DEFAULT: SidebarRows = {
   groupBy: "project",
   needsYou: "rows",
+  children: "needs",
   indent: "small",
   lines: "2",
   icon: "small",
@@ -266,6 +281,7 @@ function readRows(text: string | null): SidebarRows {
     return {
       groupBy: oneOf(groupings, from?.groupBy, DEFAULT.groupBy),
       needsYou: oneOf(needsForms, from?.needsYou, DEFAULT.needsYou),
+      children: oneOf(childSettings, from?.children, DEFAULT.children),
       indent: oneOf(indents, from?.indent, DEFAULT.indent),
       lines: known(rowLines, from?.lines, DEFAULT.lines),
       icon: oneOf(iconSizes, from?.icon, DEFAULT.icon),

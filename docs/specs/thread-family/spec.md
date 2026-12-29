@@ -220,9 +220,9 @@ The ids live in code as constants, in the form of `web/src/lib/keys.ts`.
 
 ### 5.8 The sidebar setting
 
-`SidebarRows` gets `children: "needs" | "always" | "never"`, with the default `needs`. The List options popover gets the control "Child threads" under "Needs you".
+`SidebarRows` gets `children: "needs" | "always" | "never"`, with the default `needs`. The List options popover gets the control "Child threads" under "Needs you". The first choice reads "Needs you" there, because "When they need you" is wider than the popover. Its tooltip has the full words.
 
-One pure function in `chat/client/threads/` gives the child rows of a parent. The sidebar, the keys for the next and the previous thread, and the mark of a hidden row all read it.
+One pure function, `treeRowOf` in `chat/client/threads/child-rows.ts`, gives the child rows of a parent. The sidebar, the keys for the next and the previous thread, and the mark of a hidden row all read it.
 
 | Setting | The child rows | The count on the parent | The mark of the parent |
 |---|---|---|---|

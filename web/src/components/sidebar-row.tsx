@@ -9,7 +9,7 @@ import {
   type OpenCard,
   type OwnerLabel,
   type ThreadMark,
-  type TreeNode,
+  type TreeRow,
 } from "@jrnxf/tiller/chat/client"
 import { Link } from "@tanstack/react-router"
 import { ChevronDownIcon, PinIcon, PinOffIcon } from "lucide-react"
@@ -135,6 +135,7 @@ export const ThinRow = React.memo(function ThinRow({
   kids,
   kidsMark,
   fold,
+  joined,
   onToggleFold,
   rowActions,
   muted,
@@ -161,15 +162,17 @@ export const ThinRow = React.memo(function ThinRow({
   full: boolean
   /** The open thread sits under this row, and the fold hides it. */
   holds: boolean
-  /** The children that the fold opens: the ones in the tree under the row. */
+  /** The children in the list, in view or not. */
   kids: number
-  /** The most urgent mark of the children that the fold hides, or null. */
+  /** The most urgent mark of the children that never have a row, or null. */
   kidsMark: ThreadMark | null
   /**
-   * The fold of the children under the row (thread tools spec 5.7). Without
-   * it (the "Needs you" filter), the rows are flat and no count shows.
+   * The fold of the children under the row (thread family spec 5.8). Null:
+   * the count opens nothing, so it is a text.
    */
-  fold?: "open" | "closed"
+  fold: TreeRow["fold"]
+  /** A child row shows under this row, so the line of the tree starts here. */
+  joined: boolean
   /** Opens or closes the fold of the row with this id. */
   onToggleFold?: (id: string) => void
   /** The actions at the right of the row (`SidebarSlots.rowActions`). */
@@ -229,6 +232,8 @@ export const ThinRow = React.memo(function ThinRow({
       slot={slot}
     />
   )
+  // The count of the children is on the line of the title.
+  const kidsTop = child ? "mt-1" : above === null ? "mt-1.5" : "mt-7.75"
   const PinMark = pinned === true ? PinOffIcon : PinIcon
   return (
     <div
@@ -366,7 +371,20 @@ export const ThinRow = React.memo(function ThinRow({
           </span>
         )}
       </Link>
-      {kids > 0 && fold !== undefined && (
+      {kids > 0 && fold === null && (
+        <span
+          data-slot="row-kids"
+          className={cn(
+            // A click goes through it, to the link of the row.
+            "pointer-events-none relative col-start-3 row-start-1 ml-1 flex h-5 items-center self-start px-1 text-xs text-muted-foreground num group-has-data-muted/row:opacity-70",
+            kidsTop,
+          )}
+        >
+          <span aria-hidden>{kids}</span>
+          <span className="sr-only">{kidsLabel(kids)}</span>
+        </span>
+      )}
+      {kids > 0 && fold !== null && (
         // Beside the link, not in it: a button cannot live inside a link.
         <button
           type="button"
@@ -378,7 +396,7 @@ export const ThinRow = React.memo(function ThinRow({
           onClick={() => onToggleFold?.(summary.id)}
           className={cn(
             "relative col-start-3 row-start-1 ml-1 flex h-5 items-center gap-0.5 self-start rounded-sm px-1 text-xs text-muted-foreground num outline-none group-has-data-muted/row:opacity-70 before:absolute before:inset-x-0 before:-inset-y-1.5 hover:bg-fg10 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
-            child ? "mt-1" : above === null ? "mt-1.5" : "mt-7.75",
+            kidsTop,
           )}
         >
           {kids}
@@ -428,7 +446,7 @@ export const ThinRow = React.memo(function ThinRow({
           {actions}
         </div>
       )}
-      {fold === "open" && !child && lines > 1 && lead !== "none" && (
+      {joined && !child && lines > 1 && lead !== "none" && (
         <span
           aria-hidden
           data-slot="tree-line"
@@ -452,8 +470,6 @@ function childrenIdOf(id: string): string {
   return `thread-children-${id}`
 }
 
-export type RowFold = React.ComponentProps<typeof ThinRow>["fold"]
-
 /** The left edge of the line under a row: the middle of its lead, in px. */
 export function treeLineOf(start: number, { lead }: RowShape): number {
   return start + (lead === "large-icon" ? 13 : 8)
@@ -465,66 +481,56 @@ const TREE_TEXT = 16
 const TREE_STEP = 20
 
 /**
- * A row and, under it, its children, each on the line of the tree (thread
- * tools spec 5.7). With `folded` null (the filter), the rows have no fold.
+ * A row and, under it, its child rows in view, each on the line of the tree
+ * (thread family spec 5.8). The line ends at the last one: the button of the
+ * finished children is not on it.
  */
 export function TreeRows({
-  node,
-  folded,
+  row,
   depth = 0,
   start,
   line,
+  onToggleFinished,
   renderRow,
 }: {
-  node: TreeNode
-  /** The parents that hide their children. */
-  folded: ReadonlySet<string> | null
+  row: TreeRow
   depth?: number
   /** The room at the start of the row, in px. */
   start: number
   /** The left edge of the line of its children, in px. */
   line: number
-  renderRow: (
-    node: TreeNode,
-    fold: RowFold,
-    depth: number,
-    start: number,
-  ) => React.ReactNode
+  /** Shows or hides the finished children of the row with this id. */
+  onToggleFinished: (id: string) => void
+  renderRow: (row: TreeRow, depth: number, start: number) => React.ReactNode
 }) {
-  const id = node.thread.summary.id
-  const open = folded !== null && !folded.has(id)
-  const fold: RowFold =
-    folded === null || node.children.length === 0
-      ? undefined
-      : open
-        ? "open"
-        : "closed"
+  const { id } = row.thread.summary
+  const { finished } = row
   return (
     <>
-      {renderRow(node, fold, depth, start)}
-      {open && node.children.length > 0 && (
+      {renderRow(row, depth, start)}
+      {(row.rows.length > 0 || finished !== null) && (
         <div
           id={childrenIdOf(id)}
           role="group"
-          aria-label={`Child threads of ${titleOf(node.thread.summary)}`}
+          aria-label={`Child threads of ${titleOf(row.thread.summary)}`}
           data-slot="thread-children"
           className="flex flex-col gap-px"
         >
-          {node.children.map((child, index) => (
+          {row.rows.map((child, index) => (
             <div
               key={`${child.thread.source}:${child.thread.summary.id}`}
               className="relative flex flex-col gap-px"
               style={{ "--tree-line": `${line}px` } as React.CSSProperties}
             >
               <TreeRows
-                node={child}
-                folded={folded}
+                row={child}
                 depth={depth + 1}
                 start={line + TREE_TEXT}
                 line={line + TREE_STEP}
+                onToggleFinished={onToggleFinished}
                 renderRow={renderRow}
               />
-              {index < node.children.length - 1 && (
+              {index < row.rows.length - 1 && (
                 <span
                   aria-hidden
                   data-slot="tree-line"
@@ -538,6 +544,31 @@ export function TreeRows({
               />
             </div>
           ))}
+          {finished !== null && (
+            <button
+              type="button"
+              data-control="sidebar-finished-children"
+              aria-expanded={finished.open}
+              onClick={() => onToggleFinished(id)}
+              className="flex h-7 w-full items-center gap-1 rounded-md pr-2.5 pl-(--fold-start) text-xs text-soft-foreground num outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+              style={
+                {
+                  "--fold-start": `${line + TREE_TEXT}px`,
+                } as React.CSSProperties
+              }
+            >
+              {finished.open
+                ? "Hide finished"
+                : `Show ${finished.count} finished`}
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "size-3 transition-transform duration-120 ease-out motion-reduce:transition-none",
+                  !finished.open && "-rotate-90",
+                )}
+              />
+            </button>
+          )}
         </div>
       )}
     </>

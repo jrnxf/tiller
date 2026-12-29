@@ -68,39 +68,3 @@ export function threadTree(threads: readonly ListThread[]): TreeNode[] {
   }
   return roots
 }
-
-/** The ids of the tree in the order of the rows, without the children of a folded parent. */
-export function treeRowIds(
-  nodes: readonly TreeNode[],
-  folded: ReadonlySet<string>,
-): string[] {
-  return nodes.flatMap((node) => {
-    const id = node.thread.summary.id
-    return folded.has(id) ? [id] : [id, ...treeRowIds(node.children, folded)]
-  })
-}
-
-/**
- * The folded row that hides `id`: the top folded ancestor of the row, or null
- * when `id` is in view (or not in the tree).
- */
-export function foldedAncestor(
-  nodes: readonly TreeNode[],
-  folded: ReadonlySet<string>,
-  id: string,
-): string | null {
-  const holds = (node: TreeNode): boolean =>
-    node.children.some(
-      (child) => child.thread.summary.id === id || holds(child),
-    )
-  for (const node of nodes) {
-    const own = node.thread.summary.id
-    if (folded.has(own)) {
-      if (holds(node)) return own
-    } else {
-      const found = foldedAncestor(node.children, folded, id)
-      if (found !== null) return found
-    }
-  }
-  return null
-}
