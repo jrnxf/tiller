@@ -32,6 +32,10 @@ export * from "./threads"
 // changes, the child threads, spent and the context use.
 export * from "./thread-panel"
 
+// The family of a thread (thread family issue 04): its child threads and
+// their subagents, for the Tree and the Timeline.
+export * from "./family"
+
 // The composer (thread screens issue 02): the fixed provider list, the
 // controls, the picks and the commands of the composer of a thread.
 export * from "./composer"

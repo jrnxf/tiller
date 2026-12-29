@@ -48,6 +48,7 @@ import { Button } from "@/components/ui/button"
 import { isPhoneNow, useIsPhone } from "@/hooks/use-media-query"
 import { removedPath } from "@/lib/removed-path"
 import { shell } from "@/lib/shell"
+import { familyViewIn, type FamilyViewId } from "@/lib/thread-views"
 import { AutomationScreen } from "@/routes/automation"
 import { AutomationFormScreen } from "@/routes/automation-form"
 import { BoardScreen } from "@/routes/board"
@@ -267,8 +268,19 @@ const threadRoute = createRoute({
   // the copy of then, not the one of this visit.
   ...(savedThreads === null ? {} : { gcTime: 0 }),
   // A push names the runner of its thread, so the page asks no other one.
-  validateSearch: (search: Record<string, unknown>): { machine?: string } =>
-    typeof search.machine === "string" ? { machine: search.machine } : {},
+  // `view` is the drawing of the family in place of the chat (thread family
+  // spec 5.2). It loads nothing, so it is no dependency of the loader.
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { machine?: string; view?: FamilyViewId } => {
+    const view = familyViewIn(search.view)
+    return {
+      ...(typeof search.machine === "string"
+        ? { machine: search.machine }
+        : {}),
+      ...(view === undefined ? {} : { view }),
+    }
+  },
   loaderDeps: ({ search: { machine } }) => ({ machine }),
   loader: async ({ params: { threadId }, deps }) => {
     const linked = await linkedMachine(deps.machine)

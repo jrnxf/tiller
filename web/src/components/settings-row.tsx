@@ -93,12 +93,15 @@ export function ChoiceControl<T extends string>({
   choices,
   onChange,
   disabled,
+  wide = false,
 }: {
   label: string
   value: T
   choices: readonly Choice<T>[]
   onChange: (value: T) => void
   disabled?: boolean
+  /** The control fills its row, each item in an equal part. */
+  wide?: boolean
 }) {
   return (
     <RadioGroup
@@ -109,7 +112,7 @@ export function ChoiceControl<T extends string>({
         const picked = choices.find((choice) => choice.value === next)
         if (picked) onChange(picked.value)
       }}
-      render={<SegmentedControl size="sm" />}
+      render={<SegmentedControl size="sm" className={cn(wide && "w-full")} />}
     >
       {choices.map((choice) => (
         <Radio.Root
@@ -124,7 +127,11 @@ export function ChoiceControl<T extends string>({
           nativeButton
           // 24px items in a 2px frame: 28px, as the buttons and selects of
           // the rows.
-          render={<SegmentedControlItem className="h-6 sm:h-6" />}
+          render={
+            <SegmentedControlItem
+              className={cn("h-6 sm:h-6", wide && "h-8 flex-1 sm:h-8")}
+            />
+          }
         >
           {choice.icon ?? choice.label}
         </Radio.Root>

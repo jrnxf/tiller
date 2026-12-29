@@ -1,4 +1,4 @@
-import { type ListThread } from "@jrnxf/tiller/chat/client"
+import { familyChildrenOf, type ListThread } from "@jrnxf/tiller/chat/client"
 import {
   Outlet,
   useNavigate,
@@ -68,11 +68,13 @@ import {
 } from "@/lib/side-width"
 import { toggleTerminal } from "@/lib/terminal"
 import { useThreadAtEnd } from "@/lib/thread-at-end"
+import {
+  nextThreadView,
+  openThreadId,
+  toggleFamilySubagents,
+  useThreadView,
+} from "@/lib/thread-views"
 import { cn } from "@/lib/utils"
-
-/** The thread of the open page. */
-const openThreadId = (pathname: string): string | undefined =>
-  /^\/threads\/([^/]+)/.exec(pathname)?.[1]
 
 /** A value of this device, read before the first paint, so nothing moves. */
 function readKept(key: string): string | null {
@@ -335,6 +337,16 @@ function ShellBody() {
       : (snapshot.all.find((row) => row.summary.id === openId) ??
         snapshot.archived.find((row) => row.summary.id === openId))
 
+  // The views of the open thread (thread family spec 5.2). A thread with no
+  // child thread has only its chat.
+  const { view: threadView, show: showThreadView } = useThreadView(openId)
+  const hasViews =
+    openId !== undefined &&
+    familyChildrenOf(
+      snapshot.all.map(({ summary }) => summary),
+      openId,
+    ).length > 0
+
   /** Shows the "Needs you" filter in the sidebar, or in the sheet. */
   const showNeedsYou = React.useCallback(() => {
     setNeedsOnly(true)
@@ -488,6 +500,12 @@ function ShellBody() {
         void rowActions.toggleSettled(openThread)
         return
       }
+      // V goes to the next view of the open thread, as its switch does.
+      if (isKey(key, "thread-view-next") && hasViews) {
+        event.preventDefault()
+        showThreadView(nextThreadView(threadView))
+        return
+      }
       // The one-key N is for the browser, where ⌘N opens a window. The
       // shell has ⌘N (the key table).
       if (!shell && isKey(key, "new-thread-key")) {
@@ -505,6 +523,9 @@ function ShellBody() {
     openThread,
     rowActions,
     closeSheet,
+    hasViews,
+    threadView,
+    showThreadView,
   ])
 
   const runCommandRef = React.useRef(runCommand)
@@ -583,6 +604,15 @@ function ShellBody() {
       ...(hasProtocolSource()
         ? { "new-thread-no-folder": () => runCommand("new-thread-no-folder") }
         : {}),
+      ...(hasViews
+        ? {
+            "thread-view-chat": () => showThreadView("chat"),
+            "thread-view-tree": () => showThreadView("tree"),
+            ...(threadView === "chat"
+              ? {}
+              : { "family-subagents": toggleFamilySubagents }),
+          }
+        : {}),
       settings: () => settingsDialog.open(),
       ...(atDoor ? {} : { machines: () => settingsDialog.open("machines") }),
       usage: () => settingsDialog.open("usage"),
@@ -602,7 +632,16 @@ function ShellBody() {
           ].find((button) => button.checkVisibility()) ?? null
       },
     }),
-    [showNeedsYou, fullList, runCommand, sidebar, settingsDialog],
+    [
+      showNeedsYou,
+      fullList,
+      runCommand,
+      sidebar,
+      settingsDialog,
+      hasViews,
+      threadView,
+      showThreadView,
+    ],
   )
   // The runner states (desktop shell spec 5.5). The browser build shows none.
   const runnerSlots = useRunnerSlots()
