@@ -796,7 +796,7 @@ Reversible: two new paths, two new frames and one feature name. A phone or a bro
 Reversible: three new frames, with no new version and no feature name. The hub reads no GitHub for an icon ([remove the agents in code](../remove-agents-in-code/issues/10-icon-lookup-through-the-runner.md)).
 
 - The runner reads the icon in the folder of a thread whose place has a `repository`. For a worktree of the runner, it reads the main checkout. With more than one folder, the folder of the newest thread that can be read counts.
-- git lists the tracked files of the whole checkout. The best name wins (`favicon.svg`, then `icon.svg` or `app-icon.svg`, then `logo.svg`), then the fewest folders. Test, fixture and vendor folders do not count. The file must be an SVG of at most 256 KiB.
+- git lists the tracked files of the whole checkout. The best name wins (`favicon.svg`, then `icon.svg` or `app-icon.svg`, then `logo.svg`, then the same names and `apple-touch-icon` as a PNG or an ICO), then the fewest folders. Test, fixture and vendor folders do not count. The file must be an SVG, a PNG or an ICO of at most 256 KiB. Its first bytes give the type, not its name.
 - A path that leads out of the checkout through a link is never read. A link to another file of the checkout counts only when git tracks that file.
 - The runner sends `icons` after the `index` of each line, and again when the SHA-256 of a file changes. It reads each repository again once an hour, and at the first thread in a new folder.
 - The hub answers `icon.want` when its copy has another hash or path. So the bytes cross the network once for each content. It never asks for a repository with an upload of the owner. After the owner removes an upload, it asks again.

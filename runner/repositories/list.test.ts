@@ -44,6 +44,7 @@ import {
 } from "../drivers/fake"
 import { startServer } from "../server/server"
 import { FileNotAbsolute } from "../store/approved-commands"
+import { dropSectionColumns, dropSettleSettings } from "../store/older-store"
 import { openStore, STORE_FILE, type Store } from "../store/store"
 import { FolderTooWide, makeRepositories } from "./list"
 import { markableTempdir } from "./markable-temp"
@@ -3817,6 +3818,8 @@ describe("the marks of the first start", () => {
       )
     }
     db.exec("DROP TABLE automation_runs")
+    dropSectionColumns(db)
+    dropSettleSettings(db)
     db.exec("PRAGMA user_version = 13")
     db.close()
     return folder

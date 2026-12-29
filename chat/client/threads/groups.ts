@@ -25,8 +25,8 @@ export function placeLabel(place: ThreadPlace): string {
   return repositoryLabel(place) ?? "No project"
 }
 
-/** The key of the group of a place. */
-function groupKey(place: ThreadPlace): string {
+/** The key of the group of a place: "" for a place with no project. */
+export function placeKey(place: ThreadPlace): string {
   return place.repository ?? place.folder ?? ""
 }
 
@@ -38,7 +38,7 @@ export function groupByPlace(threads: readonly ListThread[]): ThreadGroup[] {
   const groups = new Map<string, ThreadGroup>()
   for (const thread of threads) {
     const { place } = thread.summary
-    const key = groupKey(place)
+    const key = placeKey(place)
     const group = groups.get(key)
     if (group === undefined) {
       groups.set(key, { key, place, threads: [thread], count: 1 })

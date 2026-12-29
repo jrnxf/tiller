@@ -1,11 +1,11 @@
 // The schema version of the store, and the steps that reach it. The version
 // lives in the database as `PRAGMA user_version`.
-import { eq, sql } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 import { canHoldMark, realFolder } from "../repositories/path"
 import { run } from "./run"
-import { attachmentRefs, threads } from "./schema"
+import { attachmentRefs, entries, threads } from "./schema"
 
 import type { Database } from "bun:sqlite"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
@@ -688,6 +688,87 @@ function dropHubHolds(orm: BunSQLiteDatabase) {
   )
 }
 
+// Version 26: the settle of a thread and its return (thread sections spec
+// 4.1). To go back to version 25: `ALTER TABLE threads DROP COLUMN
+// settled_at;`, the same for `settled_seq`, `returned_at` and `kept_seq`, and
+// `PRAGMA user_version = 25;`. A store from an earlier build of the branch of
+// this step can miss a step of main: delete that store.
+const VERSION_26 = `
+ALTER TABLE threads ADD COLUMN settled_at INTEGER;
+ALTER TABLE threads ADD COLUMN settled_seq INTEGER;
+ALTER TABLE threads ADD COLUMN returned_at INTEGER;
+ALTER TABLE threads ADD COLUMN kept_seq INTEGER;
+`
+
+/** The threads as version 26 holds them: the columns that its step uses. */
+const threadsV26 = sqliteTable("threads", {
+  id: text("id").primaryKey(),
+  lastSeq: integer("last_seq").notNull(),
+  archived: integer("archived", { mode: "boolean" }).notNull(),
+  stateName: text("state_name"),
+  settledAt: integer("settled_at"),
+  settledSeq: integer("settled_seq"),
+})
+
+/** A thread with no entry for this long is old at the update. */
+const OLD_THREAD_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * Settles each old thread once (thread sections spec 4.7), at the time of its
+ * last entry. Without it, each old thread is in the active list after the
+ * update. The last `seq` stands for the news: it is never under it.
+ */
+function settleOldThreads(orm: BunSQLiteDatabase, now: number) {
+  const rows = run(() =>
+    orm
+      .select({
+        id: threadsV26.id,
+        seq: threadsV26.lastSeq,
+        state: threadsV26.stateName,
+        at: sql<number | null>`json_extract(${entries.body}, '$.at')`,
+      })
+      .from(threadsV26)
+      .innerJoin(
+        entries,
+        and(
+          eq(entries.thread, threadsV26.id),
+          eq(entries.seq, threadsV26.lastSeq),
+        ),
+      )
+      .where(eq(threadsV26.archived, false))
+      .all(),
+  )
+  for (const { id, seq, state, at } of rows) {
+    if (state === "running" || state === "waiting") continue
+    if (at === null || at > now - OLD_THREAD_MS) continue
+    run(() =>
+      orm
+        .update(threadsV26)
+        .set({ settledAt: at, settledSeq: seq })
+        .where(eq(threadsV26.id, id))
+        .run(),
+    )
+  }
+}
+
+// Version 27: the snooze of a thread (thread sections spec 4.1). To go back to
+// version 26: `ALTER TABLE threads DROP COLUMN snoozed_until;`, the same for
+// `snoozed_at`, and `PRAGMA user_version = 26;`.
+const VERSION_27 = `
+ALTER TABLE threads ADD COLUMN snoozed_until INTEGER;
+ALTER TABLE threads ADD COLUMN snoozed_at INTEGER;
+`
+
+// Version 28: the settings of the automatic settling (thread sections spec
+// 4.6). To go back to version 27: `ALTER TABLE settings DROP COLUMN
+// settle_after_days;`, the same for `settle_on_pull_request_end` and
+// `keep_open_pull_requests`, and `PRAGMA user_version = 27;`.
+const VERSION_28 = `
+ALTER TABLE settings ADD COLUMN settle_after_days INTEGER DEFAULT 7;
+ALTER TABLE settings ADD COLUMN settle_on_pull_request_end INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE settings ADD COLUMN keep_open_pull_requests INTEGER NOT NULL DEFAULT 0;
+`
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -718,6 +799,9 @@ export const STEPS: readonly Step[][] = [
   [VERSION_23],
   [VERSION_24],
   [dropHubHolds],
+  [VERSION_26, settleOldThreads],
+  [VERSION_27],
+  [VERSION_28],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

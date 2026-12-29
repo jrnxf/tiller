@@ -13,6 +13,7 @@ import {
   type Band,
   type ListThread,
 } from "@jrnxf/tiller/chat/client"
+import { isSettled, isSnoozeHeld } from "@jrnxf/tiller/chat/protocol"
 import { Link, useNavigate } from "@tanstack/react-router"
 import {
   ChevronDownIcon,
@@ -116,6 +117,8 @@ export function BoardScreen() {
     for (const thread of snapshot.threads) {
       const { summary } = thread
       if (repo !== ALL && repoOf(thread) !== repo) continue
+      // The owner put it away: a snooze or a settle holds it.
+      if (isSnoozeHeld(summary, now) || isSettled(summary)) continue
       const band = bandOf({
         summary,
         seenSeq: seenSeqOf(summary, snapshot.marks),

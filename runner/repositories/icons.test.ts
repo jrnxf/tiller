@@ -26,7 +26,11 @@ function setup(place: ThreadSummary["place"]) {
     async read(folder) {
       h.reads.push(folder)
       if (!h.there.has(folder)) throw new Error("The folder is gone.")
-      return { path: "icon.svg", bytes: Buffer.from(`${h.reads.length}`) }
+      return {
+        path: "icon.svg",
+        type: "image/svg+xml",
+        bytes: Buffer.from(`${h.reads.length}`),
+      }
     },
   })
   return h

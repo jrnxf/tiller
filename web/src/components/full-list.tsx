@@ -170,10 +170,11 @@ export function useFullList(): FullList {
 
 /**
  * ↑ and ↓ (or k and j) move the keyboard mark, Enter opens the marked row,
- * S snoozes it, and Esc shrinks the list (spec 5.8). The keys work only while the list is
- * wide, outside a field and with no open layer. The list covers the page,
- * so it takes each one-key shortcut first (capture) and the page under it
- * does not get it: a question card does not take Esc or a number.
+ * S snoozes it, E settles it, and Esc shrinks the list (spec 5.8). The keys
+ * work only while the list is wide, outside a field and with no open layer.
+ * The list covers the page, so it takes each one-key shortcut first
+ * (capture) and the page under it does not get it: a question card does not
+ * take Esc or a number.
  */
 export function useFullListKeys({
   active,
@@ -183,6 +184,7 @@ export function useFullListKeys({
   open,
   shrink,
   snooze,
+  settle,
 }: {
   active: boolean
   /** The ids of the rows, in the order they show. */
@@ -193,6 +195,8 @@ export function useFullListKeys({
   shrink: () => void
   /** S: snoozes the marked thread until tomorrow (spec 5.17). */
   snooze?: (id: string) => void
+  /** E: settles the marked thread, or takes a settled one back. */
+  settle?: (id: string) => void
 }) {
   React.useEffect(() => {
     if (!active) return
@@ -226,6 +230,11 @@ export function useFullListKeys({
         snooze(mark)
         return
       }
+      if (isKey(key, "settle") && mark !== null && settle !== undefined) {
+        event.preventDefault()
+        settle(mark)
+        return
+      }
       // Enter on a focused link or button clicks it by itself.
       const target = event.target
       const onControl =
@@ -237,7 +246,7 @@ export function useFullListKeys({
     }
     window.addEventListener("keydown", onKey, { capture: true })
     return () => window.removeEventListener("keydown", onKey, { capture: true })
-  }, [active, rows, mark, setMark, open, shrink, snooze])
+  }, [active, rows, mark, setMark, open, shrink, snooze, settle])
 }
 
 // --- The top row --------------------------------------------------------------
@@ -282,7 +291,7 @@ export function KeyHint() {
     <span
       data-slot="full-list-keys"
       aria-hidden
-      className="ml-auto flex shrink-0 items-center gap-1 pr-2 text-xs whitespace-nowrap text-muted-foreground"
+      className="ml-auto flex shrink-0 items-center gap-1 pr-2 pl-3 text-xs whitespace-nowrap text-muted-foreground"
     >
       <Kbd size="sm">↑</Kbd>
       <Kbd size="sm">↓</Kbd>
@@ -703,8 +712,8 @@ export function OwnerButtons({
         <div
           data-slot="owner-actions"
           className={cn(
-            "pointer-events-auto flex gap-1.5",
-            wrap && "max-w-full min-w-0 flex-wrap",
+            "pointer-events-auto flex max-w-full min-w-0 gap-1.5",
+            wrap && "flex-wrap",
           )}
         >
           {actions.map((action, at) => (
@@ -714,14 +723,20 @@ export function OwnerButtons({
               variant={action.primary ? "default" : "outline"}
               disabled={off}
               onClick={() => run(action)}
-              className={cn(wrap && "max-w-full min-w-0 justify-start")}
+              className={cn(
+                wrap
+                  ? "max-w-full min-w-0 justify-start"
+                  : "last:min-w-0 last:shrink",
+              )}
             >
-              <ShownText
-                text={action.label}
-                parts={action.labelParts}
-                interactive={false}
-                filled={action.primary}
-              />
+              <span className="truncate">
+                <ShownText
+                  text={action.label}
+                  parts={action.labelParts}
+                  interactive={false}
+                  filled={action.primary}
+                />
+              </span>
             </Button>
           ))}
         </div>
@@ -772,7 +787,7 @@ export function BandSide({
   return (
     <div
       data-slot="band-side"
-      className="pointer-events-none relative z-10 col-start-1 row-start-1 grid self-start justify-self-end"
+      className="pointer-events-none relative z-10 col-span-full row-start-1 grid self-start justify-self-end"
     >
       <div className="min-h-0 overflow-hidden">
         <div

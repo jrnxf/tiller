@@ -1,6 +1,5 @@
-// The top row of the window: the small lockup, the sidebar button, and back
-// and forward (the F layout of the window header mocks). The lockup and the
-// sidebar button sit in one fixed corner of the window, over the sidebar or
+// The top row of the window: the sidebar button, the small lockup, and back
+// and forward. The sidebar button and the lockup sit in one fixed corner of the window, over the sidebar or
 // over the screen header, so the button never moves on ⌘B. The sidebar and
 // the header keep an empty space of the same size under the corner.
 import { Link, useRouter } from "@tanstack/react-router"
@@ -9,6 +8,7 @@ import {
   ArrowRightIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
+  PlusIcon,
   SearchIcon,
   SquarePenIcon,
 } from "lucide-react"
@@ -16,7 +16,6 @@ import * as React from "react"
 
 import { Lockup } from "@/components/brand"
 import { newThreadPage, newThreadTo } from "@/components/nav"
-import { Kbd } from "@/components/ui/kbd"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { keyAria, keyLabel, keyRow } from "@/lib/keys"
 import { cn } from "@/lib/utils"
@@ -33,9 +32,9 @@ export const barButton = cn(
   press,
 )
 
-/** The lockup of the window bar: 14px tall, the leaf in line with the rows. */
-export function BarLockup() {
-  return <Lockup className="-ml-0.5 h-3.5" />
+/** The lockup of the window bar: 14px tall, after the sidebar button. */
+export function BarLockup({ className }: { className?: string }) {
+  return <Lockup className={cn("ml-1.5 h-3.5", className)} />
 }
 
 // The key under which the router keeps the index of an entry in its state.
@@ -117,8 +116,8 @@ export function HistoryButtons({ className }: { className?: string }) {
 }
 
 /**
- * The fixed corner of a wide window: the lockup, then Hide or Show the
- * sidebar. It stays in one place whether the sidebar shows or not. In the
+ * The fixed corner of a wide window: Hide or Show the sidebar, then the
+ * lockup. It stays in one place whether the sidebar shows or not. In the
  * desktop shell it starts after the traffic lights (index.css).
  */
 export function WindowCorner({
@@ -135,7 +134,6 @@ export function WindowCorner({
       data-slot="window-corner"
       className="pointer-events-none fixed top-0 left-0 z-30 hidden h-13 items-center pl-4 md:flex"
     >
-      <BarLockup />
       <button
         type="button"
         data-slot={hidden ? "sidebar-show" : "sidebar-hide"}
@@ -143,7 +141,12 @@ export function WindowCorner({
         aria-label={label}
         aria-keyshortcuts={keyAria(chord)}
         title={`${label} (${keyLabel(chord)})`}
-        className={cn(barButton, "pointer-events-auto ml-1.5")}
+        className={cn(
+          barButton,
+          // Its icon is in line with the marks of the rows.
+          "pointer-events-auto -ml-0.5",
+          !hidden && "text-sidebar-icon",
+        )}
       >
         {hidden ? (
           <PanelLeftOpenIcon aria-hidden />
@@ -151,6 +154,7 @@ export function WindowCorner({
           <PanelLeftCloseIcon aria-hidden />
         )}
       </button>
+      <BarLockup className={hidden ? undefined : "text-sidebar-title-open"} />
     </div>
   )
 }
@@ -163,8 +167,8 @@ export function CornerSpace() {
       data-slot="corner-space"
       className="invisible flex shrink-0 items-center"
     >
+      <span className="-ml-0.5 size-6" />
       <BarLockup />
-      <span className="ml-1.5 size-6" />
     </span>
   )
 }
@@ -182,7 +186,7 @@ export function SidebarTop({ children }: { children?: React.ReactNode }) {
     >
       <CornerSpace />
       {children}
-      <HistoryButtons className="ml-auto pl-2" />
+      <HistoryButtons className="ml-auto pl-2 *:text-sidebar-icon *:hover:text-foreground" />
     </div>
   )
 }
@@ -216,17 +220,31 @@ export function HiddenSidebarBar() {
   )
 }
 
+/** An icon button of the search row: 28px, with a 16px icon. */
+const searchRowButton = cn(
+  "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-sidebar-icon outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:bg-sidebar-accent data-popup-open:text-foreground [&_svg]:size-4",
+  press,
+)
+
+/** A button of the search row that is no link, as the trigger of a menu. */
+export function SearchRowButton(props: React.ComponentProps<"button">) {
+  return <button type="button" {...props} className={searchRowButton} />
+}
+
 /**
- * The row under the top row of a sidebar: Search, which opens the palette,
- * and New thread at its right. `children` follow them (the key hint of the
- * full list).
+ * The row under the top row of a sidebar: New thread, the options of the
+ * list, and Search, which opens the palette. `children` follow them (the key
+ * hint of the full list).
  */
 export function SearchRow({
   onSearch,
   onNavigate,
+  filter,
   children,
 }: {
   onSearch: () => void
+  /** The button of the options of the list. */
+  filter?: React.ReactNode
   onNavigate?: () => void
   children?: React.ReactNode
 }) {
@@ -234,39 +252,32 @@ export function SearchRow({
   const palette = keyRow("palette").chord
   const newThread = keyRow("new-thread").chord
   return (
-    <div className="flex h-8 shrink-0 items-center gap-1 px-2">
-      <button
-        type="button"
-        data-slot="search-row"
-        aria-keyshortcuts={keyAria(palette)}
-        onClick={onSearch}
-        className={cn(
-          "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-foreground/5 pr-1.5 pl-2.25 text-left text-ui text-muted-foreground outline-none hover:bg-fg7 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
-          "transition duration-120 ease-out-strong active:scale-99 motion-reduce:transition-colors motion-reduce:active:scale-100",
-        )}
-      >
-        <SearchIcon aria-hidden className="size-3.5 shrink-0" />
-        Search
-        {/* A touch screen has no keyboard to press the chord on. */}
-        <Kbd size="sm" className="ml-auto pointer-coarse:hidden">
-          {keyLabel(palette)}
-        </Kbd>
-      </button>
+    <div className="mt-1.5 flex h-8 shrink-0 items-center px-2">
       <Link
         to={newThreadTo(phone)}
         state={{ startFocus: true }}
         onClick={onNavigate}
         data-slot="new-thread-row"
-        aria-label={newThreadPage.label}
         aria-keyshortcuts={keyAria(newThread)}
         title={`${newThreadPage.label} (${keyLabel(newThread)})`}
         className={cn(
-          "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4",
-          press,
+          "mr-1 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 text-left text-sm font-medium text-muted-foreground outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+          "transition duration-120 ease-out-strong active:scale-99 motion-reduce:transition-colors motion-reduce:active:scale-100",
         )}
       >
-        <SquarePenIcon aria-hidden />
+        <PlusIcon aria-hidden className="size-4 shrink-0 text-sidebar-icon" />
+        <span className="truncate">{newThreadPage.label}</span>
       </Link>
+      {filter}
+      <SearchRowButton
+        data-slot="search-row"
+        aria-label="Search"
+        aria-keyshortcuts={keyAria(palette)}
+        title={`Search (${keyLabel(palette)})`}
+        onClick={onSearch}
+      >
+        <SearchIcon aria-hidden />
+      </SearchRowButton>
       {children}
     </div>
   )

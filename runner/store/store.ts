@@ -18,6 +18,7 @@ import {
   and,
   asc,
   between,
+  desc,
   eq,
   gt,
   inArray,
@@ -170,7 +171,33 @@ export type StoredSettings = {
   repositories: Record<string, { resumeCutTurn: boolean }>
   /** "Pause new runs" (runner spec 5.14). */
   paused: boolean
+  /** The automatic settling (thread sections spec 4.6). Null is off. */
+  settleAfterDays: number | null
+  settleOnPullRequestEnd: boolean
+  keepOpenPullRequests: boolean
 }
+
+/**
+ * What the owner decided about the section of a thread (thread sections spec
+ * 4.1). State of the reader, not of the log.
+ */
+export type SectionMarks = {
+  /** The settle: its time, and the `newsSeq` of the thread then. */
+  settled: { at: number; seq: number } | null
+  /** When the owner took the thread back into the active list. */
+  returnedAt: number | null
+  /** The `newsSeq` at that return: with no news since, no rule settles it. */
+  keptSeq: number | null
+  /** The snooze: when it ends, and when the owner set it. */
+  snooze: { until: number; at: number } | null
+}
+
+export const NO_SECTION_MARKS: SectionMarks = Object.freeze({
+  settled: null,
+  returnedAt: null,
+  keptSeq: null,
+  snooze: null,
+})
 
 /** The state name of a thread, and the time in ms that it got it. */
 export type StateMark = { name: string; since: number }
@@ -224,6 +251,8 @@ export type StepWrite = {
    * owner. A smaller mark than the stored one keeps the stored one.
    */
   seen?: number
+  /** The section marks after the step, all of them. */
+  section?: SectionMarks
   /**
    * Links a pull request to the thread, with the `pr.link` entry of the
    * same step. A pull request that the thread has keeps its row.
@@ -321,6 +350,8 @@ export type Store = {
   threads(): StoredThread[]
   /** The row of one thread, or null when the store holds no such thread. */
   thread(thread: string): StoredThread | null
+  /** When the owner wrote last in a thread, in ms, or null for never. */
+  ownerMessageAt(thread: string): number | null
   /** The pull request rows of a thread, or of each thread, oldest link first. */
   pullRequests(thread?: string): StoredPullRequest[]
   /**
@@ -389,6 +420,13 @@ export type Store = {
    * stored one. It gives the mark after the write, or null for no thread.
    */
   raiseSeen(thread: string, seq: number): number | null
+  /** The section marks of a thread: none for no thread. */
+  sectionMarks(thread: string): SectionMarks
+  /**
+   * A write outside a step (rule 2): the end of a snooze that no command
+   * asked for. As the seen mark, it is not an entry.
+   */
+  endSnooze(thread: string): void
   /**
    * The state name of a thread and the time it got it (protocol 5.17), or
    * null for no thread or no mark yet.
@@ -772,6 +810,19 @@ function storedThread(row: typeof threads.$inferSelect): StoredThread {
   }
 }
 
+/** The columns of the section marks. */
+function sectionColumns(marks: SectionMarks) {
+  const { settled, returnedAt, keptSeq, snooze } = marks
+  return {
+    settledAt: settled?.at ?? null,
+    settledSeq: settled?.seq ?? null,
+    returnedAt,
+    keptSeq,
+    snoozedUntil: snooze?.until ?? null,
+    snoozedAt: snooze?.at ?? null,
+  }
+}
+
 function pullRequestOf(
   row: typeof pullRequests.$inferSelect,
 ): StoredPullRequest {
@@ -789,6 +840,11 @@ function pullRequestOf(
     mergeMark: row.mergeMark,
     fixHead: row.fixHead,
   }
+}
+
+/** A field of the event of an entry: its body is JSON text. */
+function eventField(path: string) {
+  return sql<string | null>`json_extract(${entries.body}, ${`$.event.${path}`})`
 }
 
 /** The where clause of one pull request row. */
@@ -874,6 +930,9 @@ export function openStore(options: StoreOptions): Store {
           keepAwake: settings.keepAwake,
           resumeCutTurn: settings.resumeCutTurn,
           paused: settings.paused,
+          settleAfterDays: settings.settleAfterDays,
+          settleOnPullRequestEnd: settings.settleOnPullRequestEnd,
+          keepOpenPullRequests: settings.keepOpenPullRequests,
         })
         .from(settings)
         .where(eq(settings.key, 1))
@@ -891,6 +950,10 @@ export function openStore(options: StoreOptions): Store {
       keepAwake: row?.keepAwake ?? "power",
       resumeCutTurn: row?.resumeCutTurn ?? true,
       paused: row?.paused ?? false,
+      // Null is off, so only a store with no row takes the default.
+      settleAfterDays: row === undefined ? 7 : row.settleAfterDays,
+      settleOnPullRequestEnd: row?.settleOnPullRequestEnd ?? true,
+      keepOpenPullRequests: row?.keepOpenPullRequests ?? false,
       repositories: Object.fromEntries(
         overrides.map((o) => [
           o.repository,
@@ -978,6 +1041,9 @@ export function openStore(options: StoreOptions): Store {
                 ...(step.seen === undefined
                   ? {}
                   : { seenSeq: sql`max(${threads.seenSeq}, ${step.seen})` }),
+                ...(step.section === undefined
+                  ? {}
+                  : sectionColumns(step.section)),
               })
               .where(eq(threads.id, thread))
               .returning({ id: threads.id })
@@ -1383,6 +1449,28 @@ export function openStore(options: StoreOptions): Store {
       return row === undefined ? null : storedThread(row)
     },
 
+    ownerMessageAt(thread) {
+      const row = run(() =>
+        orm
+          .select({ body: entries.body })
+          .from(entries)
+          .where(
+            and(
+              eq(entries.thread, thread),
+              eq(eventField("type"), "user.message"),
+              or(
+                isNull(eventField("from")),
+                eq(eventField("from.kind"), "device"),
+              ),
+            ),
+          )
+          .orderBy(desc(entries.seq))
+          .limit(1)
+          .get(),
+      )
+      return row === undefined ? null : (JSON.parse(row.body) as Entry).at
+    },
+
     pullRequests(thread) {
       const query = orm
         .select()
@@ -1509,11 +1597,18 @@ export function openStore(options: StoreOptions): Store {
 
     changeSettings(patch) {
       const { autoFix, keepAwake, resumeCutTurn, paused } = patch
+      const { settleAfterDays, settleOnPullRequestEnd, keepOpenPullRequests } =
+        patch
       const row = {
         ...(autoFix === undefined ? {} : { autoFix }),
         ...(keepAwake === undefined ? {} : { keepAwake }),
         ...(resumeCutTurn === undefined ? {} : { resumeCutTurn }),
         ...(paused === undefined ? {} : { paused }),
+        ...(settleAfterDays === undefined ? {} : { settleAfterDays }),
+        ...(settleOnPullRequestEnd === undefined
+          ? {}
+          : { settleOnPullRequestEnd }),
+        ...(keepOpenPullRequests === undefined ? {} : { keepOpenPullRequests }),
       }
       orm.transaction(
         (tx) => {
@@ -1609,6 +1704,37 @@ export function openStore(options: StoreOptions): Store {
           .all(),
       )
       return row?.seenSeq ?? null
+    },
+
+    endSnooze(thread) {
+      run(() =>
+        orm
+          .update(threads)
+          .set({ snoozedUntil: null, snoozedAt: null })
+          .where(eq(threads.id, thread))
+          .run(),
+      )
+    },
+
+    sectionMarks(thread) {
+      const row = run(() =>
+        orm.select().from(threads).where(eq(threads.id, thread)).get(),
+      )
+      if (row === undefined) return NO_SECTION_MARKS
+      const { settledAt, settledSeq, returnedAt, keptSeq } = row
+      const { snoozedUntil, snoozedAt } = row
+      return {
+        settled:
+          settledAt === null || settledSeq === null
+            ? null
+            : { at: settledAt, seq: settledSeq },
+        returnedAt,
+        keptSeq,
+        snooze:
+          snoozedUntil === null || snoozedAt === null
+            ? null
+            : { until: snoozedUntil, at: snoozedAt },
+      }
     },
 
     stateMark(thread) {

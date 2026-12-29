@@ -50,6 +50,9 @@ export * from "./summary-facts"
 // Thread protocol issue 11: the "needs you" mark.
 export * from "./needs-you"
 
+// Thread sections issue 01: the section of a thread in the list.
+export * from "./sections"
+
 // Thread protocol issue 14: the search of log text.
 export * from "./search"
 

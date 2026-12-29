@@ -1,13 +1,15 @@
 // The set of threads that need you (desktop shell spec 5.10): each thread
-// for which `ownerOf` gives `you`, less a snoozed one. The rule lives in the
+// for which `ownerOf` gives `you`, less a snoozed or a
+// settled one. The rule lives in the
 // owner label (thread screens spec 5.8, `countsAsNeedsYou`); this file only
 // gathers its input from the summary, the open card and the local marks.
+import { isSettled, isSnoozeHeld } from "../../protocol"
 import { countsAsNeedsYou, ownerOf, type OwnerInput } from "../owner-label"
-import { snoozeHolds, type LocalMarks } from "./marks"
 
 import type { OpenCard } from "../open-card"
 import type { ThreadRow } from "./gaps"
 import type { ListThread } from "./join"
+import type { LocalMarks } from "./marks"
 
 /** What the list knows of a thread past its summary. */
 export type ThreadContext = {
@@ -53,13 +55,9 @@ export function ownerInputOf(
   }
 }
 
-/** Whether a thread is snoozed now, from the local marks (spec 5.17). */
-export function isSnoozed(
-  thread: ListThread,
-  marks: LocalMarks,
-  now: number,
-): boolean {
-  return snoozeHolds(marks.snoozes[thread.summary.id], now)
+/** Whether a thread is snoozed now, from its summary. */
+export function isSnoozed(thread: ListThread, now: number): boolean {
+  return isSnoozeHeld(thread.summary, now)
 }
 
 /** The ids of the threads that need you, from the visible threads. */
@@ -77,8 +75,8 @@ export function needsYouSet(
         now: context.now,
       }),
     )
-    const snoozed = isSnoozed(thread, context.marks, context.now)
-    if (countsAsNeedsYou(owner, snoozed)) ids.add(summary.id)
+    const held = isSnoozed(thread, context.now) || isSettled(summary)
+    if (countsAsNeedsYou(owner, held)) ids.add(summary.id)
   }
   return ids
 }

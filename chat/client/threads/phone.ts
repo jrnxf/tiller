@@ -1,39 +1,39 @@
+// The groups of the phone home list (thread sections spec 4.10): "Needs you",
+// the other active threads, "Working", "Snoozed" and "Settled", in this
+// order. The shared rule of the sections gives the group, so the phone says
+// what the sidebar says. A child has a row of its own, in the group of its
+// parent. The card of "Needs you" names its kind and its actions.
+import { needsRowsOf } from "./list-rows"
+import { sectionsOf, threadsOfTree } from "./sections"
+
+import type { ThreadSection } from "../../protocol"
 import type { OwnerAction, OwnerLabel } from "../owner-label"
-// The groups of the phone home list (thread screens spec 5.12, issue 09):
-// "Needs you", "Working" and "Recent", in this order. Each thread is in one
-// group only: the first group that holds it takes it. "Needs you" is the
-// needs-you set of the shared core, so a snoozed thread leaves it until its
-// snooze ends. The card of "Needs you" names its kind and its actions.
 import type { ListThread } from "./join"
 
-export type PhoneGroups = {
-  /** The threads that need you, newest last entry first. */
+/** The threads of each section, less the ones that need you. */
+export type PhoneGroups = Record<ThreadSection, ListThread[]> & {
+  /** The threads that need you, in the order of the sidebar. */
   needsYou: ListThread[]
-  /** The other threads in the state `running` or `waiting`. */
-  working: ListThread[]
-  /** The rest that are not archived or ended, newest last entry first. */
-  recent: ListThread[]
 }
 
-/**
- * The three groups, from the threads of the list and the needs-you set
- * (`ThreadListSnapshot.threads` and `.needsYou`). The store gives the
- * threads newest first, with no archived or ended one, and each group keeps
- * that order.
- */
+/** The groups, from the threads of the list and the needs-you set. */
 export function phoneGroupsOf(
   threads: readonly ListThread[],
   needsYou: ReadonlySet<string>,
+  now: number,
 ): PhoneGroups {
-  const groups: PhoneGroups = { needsYou: [], working: [], recent: [] }
-  for (const thread of threads) {
-    const { id, state } = thread.summary
-    if (needsYou.has(id)) groups.needsYou.push(thread)
-    else if (state === "running" || state === "waiting") {
-      groups.working.push(thread)
-    } else groups.recent.push(thread)
+  const sections = sectionsOf(threads, { needsYou, now })
+  const rows = (section: ThreadSection) =>
+    sections[section]
+      .flatMap(threadsOfTree)
+      .filter(({ summary }) => !needsYou.has(summary.id))
+  return {
+    needsYou: needsRowsOf(threads, needsYou, now),
+    active: rows("active"),
+    working: rows("working"),
+    snoozed: rows("snoozed"),
+    settled: rows("settled"),
   }
-  return groups
 }
 
 /** The kind of a card of "Needs you", as round 12 names it. */

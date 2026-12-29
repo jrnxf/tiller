@@ -4,14 +4,7 @@ import { PROTOCOL_VERSION } from "../../protocol"
 import { ownerOf } from "../owner-label"
 import { makeAlertWatch, type ThreadAlert } from "./alerts"
 import { joinLists } from "./join"
-import {
-  MARKS_KEY,
-  memoryStorage,
-  readMarks,
-  snoozeEndedBy,
-  snoozeOf,
-  writeMarks,
-} from "./marks"
+import { MARKS_KEY, memoryStorage, readMarks, writeMarks } from "./marks"
 import { needsYouSet, ownerInputOf } from "./needs-you"
 import {
   createThreadList,
@@ -67,6 +60,8 @@ function fakeRunner(
   const calls: Call[] = []
   /** The `seq` of each `PUT /seen`, in order. */
   const seenBodies: number[] = []
+  /** The body of each command, in order. */
+  const commands: unknown[] = []
   const encoder = new TextEncoder()
   let start = crypto.randomUUID()
   let last = 0
@@ -135,6 +130,7 @@ function fakeRunner(
     }
     if (path.endsWith("/commands") && init?.method === "POST") {
       const body: unknown = JSON.parse(String(init.body))
+      commands.push(body)
       const id =
         typeof body === "object" && body !== null && "id" in body
           ? body.id
@@ -194,6 +190,7 @@ function fakeRunner(
     fetch,
     calls,
     seenBodies,
+    commands,
     /** How many list streams the app opened. */
     streams: () =>
       calls.filter((call) => call.path === "/v1/threads/events").length,
@@ -824,92 +821,36 @@ test("a thread that waits and then fails alerts Failed once", async () => {
 })
 
 // Bug: a snoozed thread stayed in the count, or never came back.
-test("a snoozed Mac thread leaves the set and comes back at its time or a new turn", async () => {
+test("a snoozed thread leaves the set at once and comes back at its time", async () => {
   const waiting = gapSummary({ state: "waiting", seq: 12, lastResult: null })
-  const { list, runner } = await liveList([waiting])
+  const { list } = await liveList([waiting])
   expect(list.snapshot().counts.needYou).toBe(1)
 
-  await list.snooze(waiting.id, NOW + HOUR)
+  void list.snooze(waiting.id, NOW + HOUR)
   const snoozed = list.snapshot()
   expect([snoozed.needsYou.size, snoozed.counts.needYou]).toEqual([0, 0])
 
   // The clock passes the hour.
   const context = { marks: snoozed.marks, now: NOW + HOUR + 1 }
   expect(needsYouSet(snoozed.threads, context).has(waiting.id)).toBe(true)
-
-  // A new turn starts and waits again, within the hour.
-  runner.put({ ...waiting, state: "running", seq: 13, lastAt: NOW })
-  runner.put({ ...waiting, state: "waiting", seq: 15, lastAt: NOW })
-  const back = await until(list, (snapshot) => snapshot.needsYou.size === 1)
-  expect(back.counts.needYou).toBe(1)
 })
 
-// Bug: a rename woke a snoozed thread, as the new seq looked like a new turn.
-test("a rename of a snoozed thread keeps it snoozed", async () => {
+// Bug: after the update, each thread that I had snoozed on this Mac was back.
+test("a snooze that an older app kept here goes to the runner, then leaves", async () => {
   const waiting = gapSummary({ state: "waiting", seq: 12, lastResult: null })
-  const { list, runner } = await liveList([waiting])
-  await list.snooze(waiting.id, NOW + HOUR)
-
-  runner.put({ ...waiting, title: "Renamed", seq: 13 })
-  const renamed = await until(
-    list,
-    (snapshot) => snapshot.all[0]?.summary.title === "Renamed",
-  )
-  expect(renamed.needsYou.size).toBe(0)
-})
-
-// Bug: a watch that runs each hour ended each snooze within the hour, with
-// nothing new. A run that asks after its start must still end one.
-test("a quiet run ends the snooze of its thread", () => {
-  const idle = gapSummary({
-    state: "idle",
-    seq: 12,
-    newsSeq: 12,
-    lastResult: { ...lastResult("success", "success"), turn: "t1" },
+  const runner = fakeRunner([waiting])
+  const storage = memoryStorage()
+  const wakesAt = NOW + HOUR
+  writeMarks(storage, {
+    seen: {},
+    snoozes: { [waiting.id]: { until: wakesAt } },
   })
-  const snooze = snoozeOf(idle, NOW + HOUR)
-  const runs = { ...idle, state: "running", turn: "t2", seq: 14 } as const
-  const quiet = {
-    ...idle,
-    seq: 18,
-    lastResult: {
-      ...lastResult("success", "success"),
-      turn: "t2",
-      quiet: true,
-    },
-  }
-  const asks = { ...runs, state: "waiting", seq: 16, newsSeq: 16 } as const
-  // The host stopped in the run: no turn, and no result.
-  const stops = {
-    ...idle,
-    state: "failed",
-    seq: 15,
-    newsSeq: 15,
-    lastResult: null,
-  } as const
-  const stopsAgain = { ...stops, seq: 20, newsSeq: 20 }
-  // A rename moves the thread, and the next run may be quiet too.
-  const renamed = { ...quiet, seq: 19, lastAt: NOW }
-  const runsAgain = { ...runs, turn: "t3", seq: 21, lastAt: NOW }
-  expect(
-    [runs, quiet, renamed, runsAgain, asks, stops].map((one) =>
-      snoozeEndedBy(snooze, one, false),
-    ),
-  ).toEqual([false, false, false, false, true, true])
-  expect(snoozeEndedBy(snoozeOf(runs, NOW + HOUR), stops, false)).toBe(true)
-  expect(snoozeEndedBy(snoozeOf(stops, NOW + HOUR), stopsAgain, false)).toBe(
-    true,
-  )
-  expect(snoozeEndedBy(snooze, renamed, true)).toBe(false)
-  expect(snoozeEndedBy({ until: NOW + HOUR, seq: 12 }, asks, false)).toBe(true)
-})
-
-// Bug: the line of a reminder looked like a new turn after a reconnect.
-test("a reminder ends the snooze of its thread after a reconnect", () => {
-  const snooze = { until: NOW + HOUR, seq: 12 }
-  const thread = { state: "waiting", seq: 13 }
-  expect(snoozeEndedBy(snooze, { ...thread, workSeq: 12 }, true)).toBe(false)
-  expect(snoozeEndedBy(snooze, thread, true)).toBe(true)
+  const list = await liveSeenList(runner, storage, () => NOW)
+  await until(list, (snapshot) => snapshot.marks.snoozes[waiting.id] == null)
+  expect(runner.commands).toMatchObject([
+    { type: "thread.snooze", thread: waiting.id, until: wakesAt },
+  ])
+  expect(readMarks(storage).snoozes).toEqual({})
 })
 
 // Bug: a snooze past 24.8 days overflowed setTimeout, so the wake timer

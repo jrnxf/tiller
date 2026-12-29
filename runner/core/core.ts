@@ -11,6 +11,8 @@ import {
   placeOf,
   REFUSAL,
   repositoryKey,
+  isSettled,
+  isSnoozeHeld,
   type HistoryPage,
 } from "@jrnxf/tiller/chat/protocol"
 import { homedir } from "node:os"
@@ -39,6 +41,7 @@ import {
 import { makeRepositories, type Repositories } from "../repositories/list"
 import { realFolder } from "../repositories/path"
 import { threadFolders, writerOf } from "../repositories/thread-folders"
+import { startSettleLoop } from "../settle/loop"
 import { openStore, type Store, type StoredSettings } from "../store/store"
 import { follow, type Follow, type FollowSource } from "../thread/follow"
 import {
@@ -52,7 +55,12 @@ import {
 import { makeSystemProcesses, type ProcessTable } from "../thread/process"
 import { causeId } from "../tools/ids"
 import { callerRank } from "../tools/modes"
-import { startWatch, type Watch, type WatchPace } from "../watch/watch"
+import {
+  endedAtOf,
+  startWatch,
+  type Watch,
+  type WatchPace,
+} from "../watch/watch"
 import { makeChildren, type Children } from "./children"
 import { makeThreadList, type ListFollow } from "./list"
 import { ownerGit } from "./owner-git"
@@ -170,6 +178,8 @@ export type RunnerOptions = {
    * timer: the sweep at the start still runs.
    */
   sweepMs?: number
+  /** The time between two sweeps of the automatic settling. */
+  settleMs?: number
   /** The check of an ACP agent. A test passes a fake one. */
   checkAcpAgent?: CheckAcpAgent
   /**
@@ -668,6 +678,15 @@ export function startRunner(options: RunnerOptions): Runner {
       seq: facts.seq,
       ...(facts.workSeq < facts.seq ? { workSeq: facts.workSeq } : {}),
       seenSeq: facts.seenSeq,
+      ...(facts.section.settled === null
+        ? {}
+        : { settled: facts.section.settled }),
+      ...(facts.section.snooze === null
+        ? {}
+        : { snooze: facts.section.snooze }),
+      ...(facts.section.returnedAt === null
+        ? {}
+        : { returnedAt: facts.section.returnedAt }),
       stateSince: facts.stateSince,
       ...(reason === undefined ? {} : { reason }),
       latestEvent: facts.latestEvent,
@@ -816,11 +835,39 @@ export function startRunner(options: RunnerOptions): Runner {
     for (const source of followers.get(thread) ?? []) source.restate()
   }
 
+  /** The wake time of each thread that the list last showed with a snooze. */
+  const snoozes = new Map<string, number>()
+
+  /**
+   * Keeps the snooze of a tree as one (thread sections spec 4.4). A thread
+   * that raised its hand loses its snooze for good, or the row would go back
+   * to Snoozed when the owner has seen it. A snooze that ends before its time
+   * also ends in the parent and the children that got it with this one.
+   */
+  function followSnooze(host: ThreadHost, summary: ThreadSummary) {
+    const now = clock()
+    const { id: thread, parent, snooze } = summary
+    if (snooze !== undefined) {
+      snoozes.set(thread, snooze.until)
+      if (snooze.until > now && !isSnoozeHeld(summary, now)) host.endSnooze()
+      return
+    }
+    const until = snoozes.get(thread)
+    if (until === undefined) return
+    snoozes.delete(thread)
+    if (until <= now) return
+    for (const one of list.summaries()) {
+      if (one.id !== parent && one.parent !== thread) continue
+      if (one.snooze?.until === until) hosts.get(one.id)?.endSnooze()
+    }
+  }
+
   /** Puts the summary of a thread in the list, or takes it out. */
   function show(thread: string) {
     if (stopped) return
     const host = hosts.get(thread)
     if (host === undefined) {
+      snoozes.delete(thread)
       wakeAtReset(thread, null)
       list.set(thread, null)
       return
@@ -830,6 +877,7 @@ export function startRunner(options: RunnerOptions): Runner {
     wakeAtReset(thread, summary)
     if (summary !== null) list.set(thread, summary)
     notify(thread)
+    if (summary !== null) followSnooze(host, summary)
   }
 
   // One count for each task: a start that opens many threads, or a turn
@@ -1114,6 +1162,7 @@ export function startRunner(options: RunnerOptions): Runner {
           await host.mergeCancelled(number)
       },
       send: (notice) => command(notice),
+      ended: () => settling.poke(),
       changed(thread) {
         if (thread !== null) {
           show(thread)
@@ -1169,6 +1218,55 @@ export function startRunner(options: RunnerOptions): Runner {
   const sweepTimer = sweepMs > 0 ? setInterval(sweep, sweepMs) : null
   sweepTimer?.unref()
 
+  // The automatic settling (thread sections spec 4.6).
+  const settling = startSettleLoop({
+    trees() {
+      const open = list.summaries().filter((one) => !one.archived)
+      const ids = new Set(open.map((one) => one.id))
+      const children = new Map<string, string[]>()
+      for (const { id, parent } of open) {
+        if (parent === undefined) continue
+        const those = children.get(parent)
+        if (those === undefined) children.set(parent, [id])
+        else those.push(id)
+      }
+      const below = (parent: string): string[] =>
+        (children.get(parent) ?? []).flatMap((id) => [id, ...below(id)])
+      return (
+        open
+          // A child of an archived or deleted thread is a row of its own.
+          .filter(({ parent }) => parent === undefined || !ids.has(parent))
+          .filter((one) => !isSettled(one))
+          .map(({ id }) => [id, ...below(id)])
+      )
+    },
+    thread(id) {
+      const host = hosts.get(id)
+      const summary = host === undefined ? null : summaryOf(host)
+      if (host === undefined || summary === null) return null
+      return {
+        summary,
+        keptSeq: host.facts().section.keptSeq,
+        queued: host.state().queued.length > 0,
+        pullRequests: store
+          .pullRequests(id)
+          .map((row) => ({ endedAt: endedAtOf(row) })),
+        ownerMessageAt: () => store.ownerMessageAt(id),
+      }
+    },
+    settings: () => store.settings(),
+    settle: (thread, at) =>
+      command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "thread.settle",
+        settled: true,
+        at,
+      }),
+    now: clock,
+    ...(options.settleMs === undefined ? {} : { sweepMs: options.settleMs }),
+  })
+
   async function command(command: Command): Promise<Receipt> {
     if (stopped) throw new Error("The runner stopped.")
     // A message over the limit is refused before any other work.
@@ -1207,6 +1305,13 @@ export function startRunner(options: RunnerOptions): Runner {
         // The children stay. The turn of each one that runs stops.
         children.deleted(thread)
       }
+      if (
+        (command.type === "thread.settle" ||
+          command.type === "thread.snooze") &&
+        receipt.state === "accepted"
+      ) {
+        await toChildren(command)
+      }
       return receipt
     }
     const kept = keptReceipt(command)
@@ -1243,6 +1348,28 @@ export function startRunner(options: RunnerOptions): Runner {
       throw error
     } finally {
       countTurns()
+    }
+  }
+
+  /**
+   * Sends a section command of a parent to each child that is not archived
+   * (thread sections spec 4.2). A settle leaves a child in a turn: it would
+   * hide the next question of the child. The id comes from the command, so a
+   * retry has no second effect.
+   */
+  async function toChildren(
+    sent: Extract<Command, { type: "thread.settle" | "thread.snooze" }>,
+  ) {
+    const settles = sent.type === "thread.settle" && sent.settled
+    for (const { id: child, state } of list
+      .summaries()
+      .filter((one) => one.parent === sent.thread && !one.archived)) {
+      if (settles && (state === "running" || state === "waiting")) continue
+      await command({
+        ...sent,
+        id: causeId(`section:${sent.id}:${child}`),
+        thread: child,
+      })
     }
   }
 
@@ -1547,6 +1674,7 @@ export function startRunner(options: RunnerOptions): Runner {
         sweepStop.abort()
         drafts.stop()
         watch?.stop()
+        settling.stop()
         watchers.clear()
         for (const kept of held.values()) clearTimeout(kept.timer)
         held.clear()

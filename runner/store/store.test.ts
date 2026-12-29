@@ -9,6 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { migrate, SCHEMA_VERSION, sqliteFloorProblem, STEPS } from "./migrate"
+import { dropSectionColumns, dropSettleSettings } from "./older-store"
 import { openStore, STORE_FILE, StoreLocked } from "./store"
 
 import type { Command, Receipt } from "@jrnxf/tiller/chat/protocol"
@@ -320,6 +321,7 @@ describe("the store", () => {
     side.exec("DROP TABLE approved_commands")
     side.exec("DROP INDEX entries_turn")
     side.exec("DROP TABLE automation_runs")
+    dropSectionColumns(side)
     side.exec("PRAGMA user_version = 1")
     side.close()
 
@@ -359,6 +361,40 @@ describe("the store", () => {
     })
     expect(shapes[0]).toEqual(shapes[1])
     expect(shapes[0]?.version).toEqual({ user_version: STEPS.length })
+  })
+
+  // The bug: after the update, every old thread sat in my active list.
+  test("the update settles the threads with no entry for 7 days", () => {
+    const at = folder()
+    const s = store(at)
+    const [old, fresh, waits, archived] = [THREAD, OTHER, "waits", "archived"]
+    for (const thread of [old, fresh, waits, archived]) create(s, thread)
+    open.pop()?.close()
+
+    const side = new Database(join(at, STORE_FILE))
+    dropSectionColumns(side)
+    dropSettleSettings(side)
+    side.exec(
+      `UPDATE entries SET body = json_set(body, '$.at', ${Date.now()}) WHERE thread = '${fresh}'`,
+    )
+    side.exec("UPDATE threads SET state_name = 'waiting' WHERE id = 'waits'")
+    side.exec("UPDATE threads SET archived = 1 WHERE id = 'archived'")
+    side.exec("PRAGMA user_version = 25")
+    side.close()
+
+    const again = openStore({ folder: at, now: Date.now })
+    open.push(again)
+    const last = again.log(old)?.entries.at(-1)
+    expect(again.sectionMarks(old).settled).toMatchObject({
+      at: last?.at,
+      seq: last?.seq,
+    })
+    for (const thread of [fresh, waits, archived]) {
+      expect([thread, again.sectionMarks(thread).settled]).toEqual([
+        thread,
+        null,
+      ])
+    }
   })
 
   // The bug: the step that drops the holds of the hub deletes a file that a
@@ -427,7 +463,7 @@ describe("the store", () => {
           rows: side.query(`SELECT * FROM "${name}"`).all(),
         }))
     const before = rows()
-    migrate(side, drizzle({ client: side }), Date.now)
+    migrate(side, drizzle({ client: side }), Date.now, STEPS.slice(0, 25))
     const after = rows()
     side.close()
 
@@ -874,6 +910,8 @@ describe("the store", () => {
       side.exec("DROP TABLE acp_agents")
       side.exec("DROP TABLE runner_receipts")
       side.exec("DROP TABLE automation_runs")
+      dropSectionColumns(side)
+      dropSettleSettings(side)
       side.exec("PRAGMA user_version = 9")
       side.close()
 

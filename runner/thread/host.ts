@@ -66,6 +66,7 @@ import {
   isDeviceFrom,
   lastTurnFailed,
   foldPlace,
+  placeOf,
   EMPTY_PLACE_FOLD,
   type PlaceFold,
   notesProblem,
@@ -100,7 +101,7 @@ import {
   type LogFacts,
   type TurnEnd,
 } from "../restart/rule"
-import { LinkHeld } from "../store/store"
+import { LinkHeld, NO_SECTION_MARKS } from "../store/store"
 import { copyIncluded, INCLUDE_FILE } from "../worktrees/include"
 import { lockWorktree, readLock, unlockWorktree } from "../worktrees/lock"
 import {
@@ -160,6 +161,7 @@ import type { Repositories, Trust } from "../repositories/list"
 import type {
   AgentProcess,
   NewWorktree,
+  SectionMarks,
   StateMark,
   StepWrite,
   Store,
@@ -328,6 +330,11 @@ export type ThreadHost = {
    * a delete stops the host. A write that raises the mark calls `onChange`.
    */
   seen(seq: number): number | null
+  /**
+   * Ends the snooze of the thread for good, with no command: it raised its
+   * hand, or its tree came back. The end calls `onChange`.
+   */
+  endSnooze(): void
   /**
    * Fills the repository of the place of a thread that was made with none,
    * as `owner/name`. A name that the place holds stays.
@@ -539,6 +546,8 @@ export type ThreadFacts = {
   workSeq: number
   /** The seen mark (protocol 5.16): the last `seq` that the owner saw. */
   seenSeq: number
+  /** The section marks (thread sections spec 4.1). */
+  section: SectionMarks
   /**
    * The time in ms that the state got its name, by the runner clock
    * (protocol 5.17). A restart that keeps the name keeps the time.
@@ -643,6 +652,8 @@ type Facts = {
   workSeq: number
   /** The seen mark that the store holds. */
   seenSeq: number
+  /** The section marks that the store holds. */
+  section: SectionMarks
   settings: ThreadSettings
   /**
    * The mode that the owner set last: the one of `thread.start`, or of a
@@ -717,6 +728,26 @@ function ownOptions(
   }
 }
 
+/**
+ * Whether a receipt is of an accepted command of the owner that starts or
+ * continues a turn. An automation, a watch and another agent say who sent
+ * their message, and a device speaks for the owner.
+ */
+function isOwnerTurn(kept: StepWrite["receipt"]): boolean {
+  if (kept?.receipt.state !== "accepted") return false
+  const { command } = kept
+  switch (command.type) {
+    case "message.send":
+      return command.from === undefined || isDeviceFrom(command.from)
+    case "approval.answer":
+    case "question.answer":
+    case "turn.retry":
+      return true
+    default:
+      return false
+  }
+}
+
 function emptyFacts(): Facts {
   return {
     provider: "",
@@ -727,6 +758,7 @@ function emptyFacts(): Facts {
     seq: 0,
     workSeq: 0,
     seenSeq: 0,
+    section: NO_SECTION_MARKS,
     settings: { model: "", permissionMode: "" },
     ownerMode: "",
     summary: emptySummaryFold(),
@@ -1406,6 +1438,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           facts: readLog(log.entries),
         }
   facts.seenSeq = store.seenSeq(thread) ?? 0
+  facts.section = store.sectionMarks(thread)
   /** The state name and the time it began (protocol 5.17). */
   let stateMark: StateMark | null = store.stateMark(thread)
   /** The store holds `stateMark`: a new thread has no row until its create. */
@@ -2574,6 +2607,26 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     throw error
   }
 
+  /** The last `seq` of news in the thread, as its summary gives it. */
+  const newsSeq = () => placeOf(facts.listPlace, stateName()).newsSeq
+
+  /**
+   * The section marks that a write changes, or undefined. News after a settle
+   * ended it already (`sectionOf`), so the write drops the old mark. A
+   * command of the owner that starts or continues a turn ends the snooze.
+   */
+  function sectionAfter(step: StepWrite): SectionMarks | undefined {
+    const { settled, snooze } = facts.section
+    const news = settled !== null && newsSeq() > settled.seq
+    const awake = snooze !== null && isOwnerTurn(step.receipt)
+    if (!news && !awake) return undefined
+    return {
+      ...facts.section,
+      ...(news ? { settled: null } : {}),
+      ...(awake ? { snooze: null } : {}),
+    }
+  }
+
   /**
    * Commits the staged entries and the rest of the step in one write, then
    * shows them to the readers. A failed commit stops the host.
@@ -2585,8 +2638,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   ) {
     const next = seenAfter(facts, staged)
     const seen = next > facts.seenSeq ? next : undefined
+    const section = step.section ?? sectionAfter(step)
     try {
-      store.lane(thread).commit(seen === undefined ? step : { ...step, seen })
+      store.lane(thread).commit({
+        ...step,
+        ...(seen === undefined ? {} : { seen }),
+        ...(section === undefined ? {} : { section }),
+      })
     } catch (error) {
       // A refused link wrote nothing, and the lane goes on: no failure.
       if (error instanceof LinkHeld) throw error
@@ -2594,6 +2652,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     }
     for (const entry of staged) observe(facts, entry, thread)
     if (seen !== undefined) facts.seenSeq = seen
+    if (section !== undefined) facts.section = section
     if (staged.some((entry) => entry.event.type === "tool.result")) {
       changes.toolResult()
     }
@@ -3458,6 +3517,45 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           command.archived === undefined ? {} : { archived: command.archived },
         )
       }
+      case "thread.settle": {
+        // State of the reader, as the seen mark: no entry, so the place and
+        // the seen mark stay (thread sections spec 4.2).
+        const at = command.at ?? store.now()
+        const receipt: Receipt = { command: command.id, state: "accepted" }
+        kept.set(command.id, { command, receipt })
+        const section: SectionMarks = command.settled
+          ? { ...NO_SECTION_MARKS, settled: { at, seq: newsSeq() } }
+          : {
+              ...facts.section,
+              settled: null,
+              returnedAt: store.now(),
+              keptSeq: newsSeq(),
+            }
+        commit({ receipt: { command, receipt }, section }, [])
+        return receipt
+      }
+      case "thread.snooze": {
+        const receipt: Receipt = { command: command.id, state: "accepted" }
+        kept.set(command.id, { command, receipt })
+        const at = store.now()
+        // At its wake time the thread goes to the top of the active list, so
+        // a snooze ends a settle.
+        const section: SectionMarks =
+          command.until === null
+            ? {
+                ...facts.section,
+                snooze: null,
+                returnedAt: at,
+                keptSeq: newsSeq(),
+              }
+            : {
+                ...facts.section,
+                settled: null,
+                snooze: { until: command.until, at },
+              }
+        commit({ receipt: { command, receipt }, section }, [])
+        return receipt
+      }
       case "reminder.post":
         // The line of a reminder (automations spec 5.6): one entry with no
         // turn. No turn starts, so the trust of the folder does not matter.
@@ -4069,6 +4167,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       seq: facts.seq,
       workSeq: facts.workSeq,
       seenSeq: facts.seenSeq,
+      section: facts.section,
       stateSince: stateSince(),
       ...facts.summary.facts,
     }),
@@ -4084,6 +4183,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       facts.seenSeq = stored
       options.onChange?.()
       return stored
+    },
+    // Not a job of the lane, as the seen mark.
+    endSnooze() {
+      if (deleting || facts.section.snooze === null) return
+      store.endSnooze(thread)
+      facts.section = { ...facts.section, snooze: null }
+      options.onChange?.()
     },
     // Not a job of the lane, as the seen mark: the name is no entry.
     nameRepository(repository) {

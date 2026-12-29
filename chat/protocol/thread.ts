@@ -414,6 +414,18 @@ export const threadSummarySchema = z.looseObject({
    * it out.
    */
   newsSeq: z.number().int().nonnegative().optional(),
+  /**
+   * The settle of the thread (thread sections spec 4.1): its time in ms, and
+   * the `newsSeq` of the thread then. News after that `seq` ends it. A thread
+   * with none, or an older runner, leaves it out.
+   */
+  settled: z
+    .looseObject({ at: z.number(), seq: z.number().int().nonnegative() })
+    .optional(),
+  /** The snooze of the thread: when it ends and when it was set, in ms. */
+  snooze: z.looseObject({ until: z.number(), at: z.number() }).optional(),
+  /** When the owner took the thread back into the active list, in ms. */
+  returnedAt: z.number().optional(),
   archived: z.boolean(),
   /**
    * The pull requests of the thread, merged and closed ones too. A runner

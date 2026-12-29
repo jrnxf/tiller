@@ -18,6 +18,7 @@ import {
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
   ICON_MAX_BYTES,
+  iconTypeOf,
   receiptSchema,
   folderCommandsAnswerSchema,
   fileAnswerSchema,
@@ -509,7 +510,7 @@ export function makeProtocolClient(
       // The type is not the one of the answer: the page draws it as an image.
       return bytes === null
         ? null
-        : new Blob([bytes], { type: "image/svg+xml" })
+        : new Blob([bytes], { type: iconTypeOf(bytes) ?? "image/svg+xml" })
     },
     thread(id) {
       return {

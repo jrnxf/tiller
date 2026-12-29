@@ -42,6 +42,7 @@ import { installCodex } from "../providers/codex"
 import { makeRepositories } from "../repositories/list"
 import { markableTempdir } from "../repositories/markable-temp"
 import { RESTART_SUBTYPE } from "../restart/rule"
+import { dropSectionColumns, dropSettleSettings } from "../store/older-store"
 import { openStore, STORE_FILE, type Store } from "../store/store"
 import { CHOICE_ROWS_MAX } from "../thread/choices"
 import { HOST_REFUSAL, makeThreadHost, PAUSED_REASON } from "../thread/host"
@@ -163,6 +164,8 @@ type Harness = {
   now: (() => number) | null
   /** The longest hold of a failed step, in place of 30s, when set. */
   reopenHoldMs: number | null
+  /** The time between two sweeps of the settling, in place of 1m, when set. */
+  settleMs: number | null
   runner: Runner
   /** Starts a core on the folder, after a stop of the one before. */
   start(): Promise<Runner>
@@ -189,6 +192,7 @@ function harness(options: Partial<Pick<Harness, "processes">> = {}): Harness {
     keepAwake: null,
     now: null,
     reopenHoldMs: null,
+    settleMs: null,
     runner: undefined as unknown as Runner,
     async start() {
       await h.runner.stop()
@@ -217,6 +221,7 @@ function harness(options: Partial<Pick<Harness, "processes">> = {}): Harness {
       },
       ...(h.now === null ? {} : { now: h.now }),
       ...(h.reopenHoldMs === null ? {} : { reopenHoldMs: h.reopenHoldMs }),
+      ...(h.settleMs === null ? {} : { settleMs: h.settleMs }),
     })
     runners.push(runner)
     h.runner = runner
@@ -4357,6 +4362,8 @@ describe("the summary facts", () => {
     side.exec("ALTER TABLE threads DROP COLUMN state_name")
     side.exec("ALTER TABLE threads DROP COLUMN state_since")
     side.exec("DROP TABLE automation_runs")
+    dropSectionColumns(side)
+    dropSettleSettings(side)
     side.exec("PRAGMA user_version = 7")
     side.close()
 
@@ -4658,5 +4665,99 @@ describe("the value cap of an option", () => {
       third.state(h.thread)?.options.find((o) => o.id === id)?.value
     expect(now("model")).toBe("")
     expect(now("permissionMode")).toBe("")
+  })
+})
+
+describe("the sections of a parent and its child", () => {
+  /** A parent whose turn ended, and its child in a turn that holds. */
+  async function family() {
+    const h = harness()
+    const runner = await h.start()
+    await runner.command(create(h, "parent"))
+    await driver(h).held()
+    driver(h).release()
+    const one = (id: string) => runner.threads().find((t) => t.id === id)
+    await waitFor(() => one(h.thread)?.state === "idle", "the parent ends")
+    const child = crypto.randomUUID()
+    await runner.command({
+      ...create({ thread: child }, "child"),
+      parent: h.thread,
+    })
+    await driver(h).held()
+    const mark = (
+      command:
+        | { type: "thread.settle"; settled: boolean }
+        | { type: "thread.snooze"; until: number | null },
+    ) =>
+      runner.command({ id: crypto.randomUUID(), thread: h.thread, ...command })
+    return {
+      h,
+      runner,
+      child,
+      mark,
+      parentRow: () => one(h.thread),
+      childRow: () => one(child),
+    }
+  }
+  const tomorrow = () => Date.now() + 86_400_000
+
+  // Bug: a settle of the parent also settled its child in a turn, so the
+  // question that the child asked next stayed under Settled.
+  test("a settle leaves a child in a turn", async () => {
+    const { mark, parentRow, childRow } = await family()
+    await mark({ type: "thread.settle", settled: true })
+    expect(parentRow()?.settled).toBeDefined()
+    expect(childRow()?.settled).toBeUndefined()
+  })
+
+  // Bug: a snoozed thread that failed went back to Snoozed when the owner
+  // had seen the failure.
+  test("a failure ends the snooze of the tree for good", async () => {
+    const { h, runner, child, mark, parentRow, childRow } = await family()
+    h.script = (request) => ({
+      ...holdTurn(request),
+      result: { ...done, status: "error", subtype: "error" },
+    })
+    driver(h).release()
+    await waitFor(() => childRow()?.state === "idle", "the child ends")
+    await runner.command(send({ thread: child }, "again"))
+    await driver(h).held()
+    await mark({ type: "thread.snooze", until: tomorrow() })
+    expect(childRow()?.snooze).toBeDefined()
+    driver(h).release()
+    await waitFor(() => childRow()?.state === "failed", "the child fails")
+    expect(childRow()?.snooze).toBeUndefined()
+    expect(parentRow()?.snooze).toBeUndefined()
+  })
+
+  // Bug: a message to a snoozed parent brought the row back, and its child
+  // stayed snoozed, so the failure of the child showed nowhere.
+  test("a message to the parent ends the snooze of the child", async () => {
+    const { h, runner, mark, childRow } = await family()
+    await mark({ type: "thread.snooze", until: tomorrow() })
+    expect(childRow()?.snooze).toBeDefined()
+    await runner.command(send(h, "go on"))
+    expect(childRow()?.snooze).toBeUndefined()
+  })
+
+  // Bug: a child whose parent was archived never settled by itself.
+  test("a child of an archived parent settles by itself", async () => {
+    const { h, runner, child } = await family()
+    driver(h).release()
+    const ended = () =>
+      runner.threads().find((t) => t.id === child)?.state === "idle"
+    await waitFor(ended, "the child ends")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "thread.update",
+      archived: true,
+    })
+    h.settleMs = 5
+    h.now = () => Date.now() + 8 * 86_400_000
+    const later = await h.start()
+    const settled = () =>
+      later.threads().find((t) => t.id === child)?.settled !== undefined
+    await waitFor(settled, "the child settles")
   })
 })

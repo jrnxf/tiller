@@ -29,6 +29,7 @@ import {
   runnerSettingsPatchSchema,
   seenBodySchema,
   type SourceInfo,
+  type IconType,
 } from "@jrnxf/tiller/chat/protocol"
 import { disposition } from "@jrnxf/tiller/chat/server"
 import {
@@ -377,9 +378,12 @@ const ATTACHMENT_READ_HEADERS = {
 // page: a browser that opens the path saves a file, and the policy stops each
 // script and request of it. Inline styles stay, as an SVG can set its colors
 // in one.
+const ICON_NAMES: Record<IconType, string> = {
+  "image/svg+xml": "icon.svg",
+  "image/png": "icon.png",
+  "image/x-icon": "icon.ico",
+}
 const ICON_HEADERS = {
-  "Content-Type": "image/svg+xml",
-  "Content-Disposition": disposition("attachment", "icon.svg"),
   "X-Content-Type-Options": "nosniff",
   "Content-Security-Policy":
     "default-src 'none'; style-src 'unsafe-inline'; sandbox",
@@ -595,7 +599,7 @@ export function startServer(options: ServerOptions): RunnerServer {
     repositories: () => core.repositories.list(),
   })
 
-  /** `GET /v1/repository-icon?repository=owner/name`: the bytes of the SVG. */
+  /** `GET /v1/repository-icon?repository=owner/name`: the bytes of the icon. */
   async function repositoryIcon(url: URL): Promise<Response> {
     const repository = url.searchParams.get("repository")
     if (repository === null || repository === "") {
@@ -605,7 +609,13 @@ export function startServer(options: ServerOptions): RunnerServer {
     if (icon === null) {
       return problem(404, "icon_missing", "This runner has no such icon.")
     }
-    return new Response(Buffer.from(icon.bytes), { headers: ICON_HEADERS })
+    return new Response(Buffer.from(icon.bytes), {
+      headers: {
+        ...ICON_HEADERS,
+        "Content-Type": icon.type,
+        "Content-Disposition": disposition("attachment", ICON_NAMES[icon.type]),
+      },
+    })
   }
 
   /** The file list of a thread for the @ list (thread protocol 5.25). */

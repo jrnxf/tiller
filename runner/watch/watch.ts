@@ -121,6 +121,8 @@ export type WatchOptions = {
   send(command: Command): Promise<Receipt>
   /** The pull requests of a thread changed, or of each thread for null. */
   changed(thread: string | null): void
+  /** A read found that a pull request is merged or closed. */
+  ended?(): void
   /** The branch and the repository of a place. A test gives its own. */
   branchOf?: (place: ThreadPlace) => Promise<PlaceBranch | null>
   pace?: Partial<WatchPace>
@@ -241,6 +243,15 @@ function ended(row: StoredPullRequest): boolean {
   return row.read.state === "merged" || row.read.state === "closed"
 }
 
+/**
+ * When a pull request ended, in ms, or null while it is open. A row from
+ * before the read held the end takes the time of that read.
+ */
+export function endedAtOf(row: StoredPullRequest): number | null {
+  if (!ended(row) || !isRead(row.read)) return null
+  return row.read.endedAt ?? row.readAt
+}
+
 function isClosed(row: StoredPullRequest): boolean {
   return ended(row) && isRead(row.read) && row.read.state === "closed"
 }
@@ -275,6 +286,14 @@ export function startWatch(options: WatchOptions): Watch {
   // A command supersedes any watch read that has not returned yet. Do not
   // let that read act on the mark, even for the same head.
   const reading = new Map<string, StoredPullRequest | "command">()
+
+  /** Keeps a read. False when the row is gone. */
+  function keep(row: StoredPullRequest, read: PullRequestRead): boolean {
+    if (!store.saveRead(row, read, now())) return false
+    const over = read.state === "merged" || read.state === "closed"
+    if (over && !ended(row)) options.ended?.()
+    return true
+  }
 
   async function command(action: PullCommand): Promise<Refusal | null> {
     const { thread, number } = action
@@ -330,11 +349,11 @@ export function startWatch(options: WatchOptions): Watch {
         store.setMergeMark(row, null)
         if (last?.autoMerge) {
           await github.disableAuto(repository, number, calls.signal)
-          store.saveRead(row, { ...last, autoMerge: false }, now())
+          keep(row, { ...last, autoMerge: false })
         }
       } else {
         const found = await github.read(repository, number, calls.signal)
-        store.saveRead(row, found, now())
+        keep(row, found)
         options.changed(thread)
         const head = action.head
         if (
@@ -531,7 +550,7 @@ export function startWatch(options: WatchOptions): Watch {
       // The store closes after a stop. A command during the read made it
       // stale.
       if (stopped || reading.get(key) !== row) return
-      if (!store.saveRead(row, found, now())) return
+      if (!keep(row, found)) return
       options.changed(row.thread)
       await fix(row, found)
       if (stopped || reading.get(key) !== row) return
@@ -563,11 +582,7 @@ export function startWatch(options: WatchOptions): Watch {
       store.setMergeMark(row, null)
       options.changed(row.thread)
       const after = await github.read(repository, row.number, calls.signal)
-      if (
-        !stopped &&
-        reading.get(key) === row &&
-        store.saveRead(row, after, now())
-      )
+      if (!stopped && reading.get(key) === row && keep(row, after))
         options.changed(row.thread)
     })
   }

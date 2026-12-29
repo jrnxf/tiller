@@ -11,11 +11,31 @@ import { useOwnMachine } from "@/api/own-machine"
 import { atDoor } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
-export function PlaceLabel({ thread }: { thread: ListThread }) {
+export function PlaceLabel({
+  thread,
+  iconOnly = false,
+}: {
+  thread: ListThread
+  /** The icon with its name in the tooltip, for the end of a title. */
+  iconOnly?: boolean
+}) {
   const PlaceIcon = thread.place === "mac" ? LaptopIcon : ServerIcon
   const machine = useOwnMachine(thread.source)
   const name = atDoor || isOther(thread.source) ? machine.label : null
   const place = thread.place === "mac" ? "Mac" : "Remote"
+  if (iconOnly) {
+    return (
+      <span
+        role="img"
+        data-slot="row-place"
+        aria-label={name ?? place}
+        title={name ?? place}
+        className="flex shrink-0 text-muted-foreground"
+      >
+        <PlaceIcon aria-hidden className="size-3.25" />
+      </span>
+    )
+  }
   return (
     <span
       data-slot="row-place"

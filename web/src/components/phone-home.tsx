@@ -1,6 +1,6 @@
 // The phone home list (thread screens spec 5.12, issue 09): the header row
 // "Threads" with search and more, the Automations row, the usage line, then "Needs you",
-// "Working" and "Recent", and the bottom bar with Settings and compose. It
+// the other active threads, "Working", "Snoozed" and "Settled", and the bottom bar with Settings and compose. It
 // reads the shared thread list, and passes the ids of its cards in view to
 // it, so a card that scrolls into view gets its tail stream and answers in
 // place. The phone has a push stack: each screen above this one has a back
@@ -50,6 +50,7 @@ import { screens } from "@/components/nav"
 import { SidebarSheetContext } from "@/components/page"
 import { PlaceLabel } from "@/components/place-chip"
 import { RepoMark } from "@/components/repo-mark"
+import { RowMenu } from "@/components/row-menu"
 import {
   isAway,
   RunnerBanner,
@@ -64,6 +65,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { QuotaMeta, useQuota } from "@/components/workspace/parts"
 import { useClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
+
+import type { ThreadSection } from "@jrnxf/tiller/chat/protocol"
 
 /** What the shell gives the home list: the palette for search. */
 export const PhoneHomeContext = React.createContext<{
@@ -325,36 +328,45 @@ function PhoneRow({
 }) {
   const { summary } = thread
   return (
-    <Link
-      to="/threads/$threadId"
-      params={{ threadId: summary.id }}
+    <div
       data-slot="phone-row"
       data-thread={summary.id}
-      className="flex shrink-0 flex-col gap-0.5 border-b py-2.5 outline-none last:border-b-0 focus-visible:bg-muted active:bg-muted"
+      className="relative shrink-0 border-b select-none [-webkit-touch-callout:none] last:border-b-0"
     >
-      <span className="flex h-4.5 min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <PlaceLabel thread={thread} />
-        <RepoLabel thread={thread} />
-        <RowStatus
-          thread={thread}
-          openCard={snapshot.openCards.get(summary.id) ?? null}
-        />
-      </span>
-      <span
-        className={cn(
-          "truncate text-base/5.5",
-          isQuiet(summary)
-            ? "text-muted-foreground"
-            : soft
-              ? "text-soft-foreground"
-              : "text-foreground",
-        )}
+      <Link
+        to="/threads/$threadId"
+        params={{ threadId: summary.id }}
+        draggable={false}
+        className="flex flex-col gap-0.5 py-2.5 outline-none focus-visible:bg-muted active:bg-muted"
       >
-        <AutomationMark thread={thread} phone />
-        {titleOf(summary)}
-      </span>
-      <WorkOwnerLine thread={thread} snapshot={snapshot} now={now} />
-    </Link>
+        <span className="flex h-4.5 min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <PlaceLabel thread={thread} />
+          <RepoLabel thread={thread} />
+          <RowStatus
+            thread={thread}
+            openCard={snapshot.openCards.get(summary.id) ?? null}
+          />
+        </span>
+        <span
+          className={cn(
+            "truncate text-base/5.5",
+            isQuiet(summary)
+              ? "text-muted-foreground"
+              : soft
+                ? "text-soft-foreground"
+                : "text-foreground",
+          )}
+        >
+          <AutomationMark thread={thread} phone />
+          {titleOf(summary)}
+        </span>
+        <WorkOwnerLine thread={thread} snapshot={snapshot} now={now} />
+      </Link>
+      {/* A long press opens the menu. The button shows for the keys only. */}
+      <div className="pointer-events-none absolute top-1.5 right-0 rounded-md opacity-0 has-focus-visible:opacity-100">
+        <RowMenu thread={thread} pins={false} />
+      </div>
+    </div>
   )
 }
 
@@ -502,11 +514,11 @@ function ListSkeleton() {
           <Skeleton shape="chip" className="h-8 w-16" />
         </div>
       </div>
-      <div className="mt-3 flex h-7 items-center">
-        <Skeleton className="h-3 w-16" />
-      </div>
       {[0, 1, 2].map((n) => (
-        <div key={n} className="flex flex-col gap-1.5 border-b py-2.5">
+        <div
+          key={n}
+          className="flex flex-col gap-1.5 border-b py-2.5 nth-3:mt-3"
+        >
           <div className="flex h-4.5 items-center gap-1.5">
             <Skeleton className="size-3.5" />
             <Skeleton className="h-3 w-8" />
@@ -562,6 +574,66 @@ function EmptyHome({ view }: { view: RunnerView }) {
   )
 }
 
+/** The most rows of "Settled" before "Show more". */
+const SETTLED_MAX = 10
+/** What "Show more" adds. */
+const SETTLED_STEP = 25
+
+const sectionNames: Record<ThreadSection, string | null> = {
+  active: null,
+  working: "Working",
+  snoozed: "Snoozed",
+  settled: "Settled",
+}
+
+/** The rows of one section. The active threads have no name over them. */
+function PhoneSection({
+  section,
+  threads,
+  count,
+  snapshot,
+  now,
+  onMore,
+}: {
+  section: ThreadSection
+  /** The threads that show: `count` can be larger. */
+  threads: readonly ListThread[]
+  count: number
+  snapshot: ThreadListSnapshot
+  now: number
+  onMore: () => void
+}) {
+  if (threads.length === 0) return null
+  const name = sectionNames[section]
+  return (
+    <section
+      data-slot={`phone-${section}`}
+      className="mt-3 flex flex-col first-of-type:mt-0.5"
+    >
+      {name !== null && <GroupLabel count={count}>{name}</GroupLabel>}
+      {threads.map((thread) => (
+        <PhoneRow
+          key={thread.summary.id}
+          thread={thread}
+          snapshot={snapshot}
+          now={now}
+          soft={section === "snoozed" || section === "settled"}
+        />
+      ))}
+      {count > threads.length && (
+        <button
+          type="button"
+          data-command="more-settled"
+          onClick={onMore}
+          className="h-11 shrink-0 text-left text-sm text-muted-foreground outline-none focus-visible:bg-muted active:bg-muted"
+        >
+          Show more
+        </button>
+      )}
+    </section>
+  )
+}
+
 /** The phone home list. */
 export function PhoneHome() {
   const snapshot = useThreadListSnapshot()
@@ -572,12 +644,17 @@ export function PhoneHome() {
   // more, the lines above name each one.
   const alone = useOtherMachines().length === 0
   const settled = [...views.values()].every(({ state }) => state === "ok")
-  const groups = phoneGroupsOf(snapshot.threads, snapshot.needsYou)
+  const [settledMax, setSettledMax] = React.useState(SETTLED_MAX)
+  const groups = phoneGroupsOf(snapshot.threads, snapshot.needsYou, now)
+  const shown = {
+    ...groups,
+    settled: groups.settled.slice(0, settledMax),
+  }
   const scroller = React.useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = React.useState(false)
-  const ids = [...groups.needsYou, ...groups.working, ...groups.recent].map(
-    (thread) => thread.summary.id,
-  )
+  const ids = Object.values(shown)
+    .flat()
+    .map((thread) => thread.summary.id)
   // The cards in view get their tail stream first (desktop shell 5.10).
   useReportInView(scroller, ids)
   const empty = ids.length === 0
@@ -622,39 +699,18 @@ export function PhoneHome() {
                 ))}
               </section>
             )}
-            {groups.working.length > 0 && (
-              <section
-                data-slot="phone-working"
-                className="mt-3 flex flex-col first-of-type:mt-0.5"
-              >
-                <GroupLabel count={groups.working.length}>Working</GroupLabel>
-                {groups.working.map((thread) => (
-                  <PhoneRow
-                    key={thread.summary.id}
-                    thread={thread}
-                    snapshot={snapshot}
-                    now={now}
-                    soft={false}
-                  />
-                ))}
-              </section>
-            )}
-            {groups.recent.length > 0 && (
-              <section
-                data-slot="phone-recent"
-                className="mt-3 flex flex-col first-of-type:mt-0.5"
-              >
-                <GroupLabel>Recent</GroupLabel>
-                {groups.recent.map((thread) => (
-                  <PhoneRow
-                    key={thread.summary.id}
-                    thread={thread}
-                    snapshot={snapshot}
-                    now={now}
-                    soft
-                  />
-                ))}
-              </section>
+            {(["active", "working", "snoozed", "settled"] as const).map(
+              (section) => (
+                <PhoneSection
+                  key={section}
+                  section={section}
+                  threads={shown[section]}
+                  count={groups[section].length}
+                  snapshot={snapshot}
+                  now={now}
+                  onMore={() => setSettledMax((max) => max + SETTLED_STEP)}
+                />
+              ),
             )}
           </>
         )}

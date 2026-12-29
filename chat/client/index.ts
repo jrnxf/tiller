@@ -14,6 +14,8 @@ export * from "./turns"
 // the pull request view model.
 export * from "./open-card"
 export * from "./owner-label"
+// The latest event of a summary in words.
+export * from "./latest-line"
 
 // The thread view (thread screens issue 01): the log of a protocol thread,
 // its turns, and the work time that the run page shares.

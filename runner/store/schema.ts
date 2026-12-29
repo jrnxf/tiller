@@ -65,6 +65,18 @@ export const threads = sqliteTable("threads", {
   stateName: text("state_name"),
   /** The time in ms that the state got `state_name`, by the runner clock. */
   stateSince: integer("state_since"),
+  /** When the owner or the runner settled the thread, in ms, or null. */
+  settledAt: integer("settled_at"),
+  /** The `newsSeq` of the thread when it was settled. */
+  settledSeq: integer("settled_seq"),
+  /** When the owner took the thread back into the active list, or null. */
+  returnedAt: integer("returned_at"),
+  /** The `newsSeq` of the thread at that return. */
+  keptSeq: integer("kept_seq"),
+  /** When the snooze of the thread ends, in ms, or null for no snooze. */
+  snoozedUntil: integer("snoozed_until"),
+  /** When the owner set the snooze. */
+  snoozedAt: integer("snoozed_at"),
 })
 
 /** Each entry of each log. */
@@ -244,6 +256,18 @@ export const settings = sqliteTable("settings", {
     .default(true),
   /** "Pause new runs": no new turn starts (runner spec 5.14). */
   paused: integer("paused", { mode: "boolean" }).notNull().default(false),
+  /** "Settle after no activity", in days, or null for off. */
+  settleAfterDays: integer("settle_after_days").default(7),
+  /** "Settle when the pull request ends". */
+  settleOnPullRequestEnd: integer("settle_on_pull_request_end", {
+    mode: "boolean",
+  })
+    .notNull()
+    .default(true),
+  /** "Keep threads with an open pull request". */
+  keepOpenPullRequests: integer("keep_open_pull_requests", { mode: "boolean" })
+    .notNull()
+    .default(false),
 })
 
 /**

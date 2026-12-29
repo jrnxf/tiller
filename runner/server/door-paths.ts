@@ -144,6 +144,9 @@ export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "option.set",
   // The title and the archive mark, on its own thread only.
   "thread.update",
+  // The section of its own thread: state of the reader, with no entry.
+  "thread.settle",
+  "thread.snooze",
   "thread.delete",
   // The four git commands run only in a trusted folder, with no turn in
   // flight, and on the commit and the branch that the device saw.
