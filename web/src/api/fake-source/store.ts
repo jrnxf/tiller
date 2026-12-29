@@ -250,7 +250,7 @@ export function makeFakeStore(options: { runner: string }) {
     const state = thread.state.state
     // The facts of the log, with the fold of the runner: the latest event,
     // the last result, its limit and the last card answer.
-    const logFacts = summaryFactsOf(thread.entries)
+    const { subagents, ...logFacts } = summaryFactsOf(thread.entries)
     // The active turn, for the Stop of a child row, as the runner names it.
     const turn =
       state === "running" || state === "waiting"
@@ -259,6 +259,7 @@ export function makeFakeStore(options: { runner: string }) {
     const summary = threadSummarySchema.parse({
       ...thread.gaps,
       ...logFacts,
+      ...(subagents === null ? {} : { subagents }),
       id: thread.id,
       runner: options.runner,
       ...titleOf(facts),

@@ -356,6 +356,39 @@ export const threadWorktreeSchema = z.looseObject({
 })
 export type ThreadWorktree = z.infer<typeof threadWorktreeSchema>
 
+/** The most subagents that a summary lists (thread family spec 5.1). */
+export const SUBAGENTS_MAX = 30
+/** The longest title of a subagent in a summary. */
+export const SUBAGENT_TITLE_MAX = 80
+
+/** One subagent of a thread: an Agent call of the main model. */
+export const subagentSchema = z.looseObject({
+  /** The tool call id of the Agent call. */
+  id: z.string(),
+  /** What it does, in the words of the agent. Absent until the input comes. */
+  title: z.string().optional(),
+  /** The `seq` of the `step.start` of the call, so the chat can open there. */
+  seq: z.number().int().nonnegative(),
+  startedAt: z.number(),
+  /** Absent while the subagent works. */
+  endedAt: z.number().optional(),
+  /**
+   * How it ended when it did not end well: `error` or `stopped`. A reader
+   * takes a value that it does not know as an end like any other.
+   */
+  end: z.string().optional(),
+})
+export type Subagent = z.infer<typeof subagentSchema>
+
+/** The `subagents` of a summary. */
+export const threadSubagentsSchema = z.looseObject({
+  /** Each Agent call of the main model in the log. */
+  total: z.number().int().nonnegative(),
+  /** The newest `SUBAGENTS_MAX` by start, oldest first. */
+  list: z.array(subagentSchema),
+})
+export type ThreadSubagents = z.infer<typeof threadSubagentsSchema>
+
 /** The automation that started a thread, with its name at that time. */
 export const startedBySchema = z.looseObject({
   id: z.string(),
@@ -483,6 +516,12 @@ export const threadSummarySchema = z.looseObject({
    * say leaves it out.
    */
   spent: threadSpentSchema.optional(),
+  /**
+   * The subagents of the thread (thread family spec 5.1), so a view of many
+   * threads reads no log. A thread with none leaves it out, and so does a
+   * thread of a provider that marks no subagent.
+   */
+  subagents: threadSubagentsSchema.optional(),
 })
 export type ThreadSummary = z.infer<typeof threadSummarySchema>
 

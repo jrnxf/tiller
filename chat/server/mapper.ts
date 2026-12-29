@@ -20,6 +20,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk"
 
 import type {
+  BackgroundAgentsEvent,
   Json,
   JsonObject,
   PlatformEvent,
@@ -493,7 +494,7 @@ export function createEventMapper(options: {
       if (!background.has(part.tool_use_id)) endSubagentCalls(part.tool_use_id)
       // A background Agent call that fails starts no subagent, so no
       // task_notification ends it.
-      else if (isError) endBackgroundAgent(part.tool_use_id)
+      else if (isError) endBackgroundAgent(part.tool_use_id, "error")
     }
   }
 
@@ -501,14 +502,26 @@ export function createEventMapper(options: {
   // ended, so its open calls stop as at the end of a foreground Agent call.
   function onTaskNotification(message: SDKMessage): void {
     const toolUseId = field(message, "tool_use_id")
-    if (typeof toolUseId === "string") endBackgroundAgent(toolUseId)
+    if (typeof toolUseId !== "string") return
+    const status = field(message, "status")
+    endBackgroundAgent(
+      toolUseId,
+      status === "failed"
+        ? "error"
+        : status === "stopped"
+          ? "stopped"
+          : undefined,
+    )
   }
 
-  function endBackgroundAgent(toolUseId: string): void {
+  function endBackgroundAgent(
+    toolUseId: string,
+    end?: BackgroundAgentsEvent["end"],
+  ): void {
     if (!backgroundAgents.has(toolUseId)) return
     backgroundAgents.delete(toolUseId)
     endSubagentCalls(toolUseId)
-    if (liveAgents.delete(toolUseId)) emitBackgroundAgents()
+    if (liveAgents.delete(toolUseId)) emitBackgroundAgents(end)
   }
 
   function addBackgroundAgent(toolUseId: string): void {
@@ -520,8 +533,13 @@ export function createEventMapper(options: {
     emitBackgroundAgents()
   }
 
-  function emitBackgroundAgents(): void {
-    emit({ type: "background.agents", count: liveAgents.size })
+  function emitBackgroundAgents(end?: BackgroundAgentsEvent["end"]): void {
+    emit({
+      type: "background.agents",
+      count: liveAgents.size,
+      ids: [...liveAgents],
+      ...(end === undefined ? {} : { end }),
+    })
   }
 
   // True for a call of a background subagent that still runs, or of a
@@ -834,7 +852,7 @@ export function createEventMapper(options: {
     // The end of `claude` ends its subagents.
     if (liveAgents.size > 0) {
       liveAgents.clear()
-      emitBackgroundAgents()
+      emitBackgroundAgents("stopped")
     }
     const ended = out
     out = []

@@ -19,17 +19,22 @@ import {
 } from "./quiet-run"
 import {
   LATEST_TEXT_MAX,
+  SUBAGENT_TITLE_MAX,
+  SUBAGENTS_MAX,
   type CardAnswer,
   type Entry,
   type LastResult,
   type LatestEvent,
   type LimitStop,
+  type Subagent,
   type ThreadSpent,
+  type ThreadSubagents,
 } from "./thread"
 import { LINE_MARK } from "./title"
 
 import type {
   ApprovalEvent,
+  BackgroundAgentsEvent,
   CostEvent,
   Json,
   JsonObject,
@@ -49,6 +54,7 @@ export type SummaryFacts = {
   lastCardAnswer: CardAnswer | null
   limit: LimitStop | null
   spent: ThreadSpent
+  subagents: ThreadSubagents | null
 }
 
 export const NO_SPENT: ThreadSpent = Object.freeze({ usd: null, steps: 0 })
@@ -59,6 +65,7 @@ export const NO_SUMMARY_FACTS: SummaryFacts = Object.freeze({
   lastCardAnswer: null,
   limit: null,
   spent: NO_SPENT,
+  subagents: null,
 })
 
 /**
@@ -77,6 +84,21 @@ type SpentFold = {
   /** The tool call ids of the question cards. */
   questions: Set<string>
   steps: number
+}
+
+/**
+ * What the fold keeps of the subagents (thread family spec 5.1). A subagent
+ * is an Agent call of the main model: a step of a subagent makes none.
+ */
+type SubagentFold = {
+  /** Each Agent call of the log, so a call that starts again counts once. */
+  seen: Set<string>
+  /** The Agent calls that have not ended: the turn of each one. */
+  open: Map<string, string | undefined>
+  /** The Agent call of each open step. */
+  steps: Map<number, string>
+  /** The calls whose subagent runs on after the step of the call ends. */
+  background: Set<string>
 }
 
 /** What a fold keeps of a turn beside its `TurnFold`. */
@@ -110,6 +132,7 @@ export type SummaryFold = {
    */
   reply: { turn: string | undefined; event: LatestEvent } | null
   spent: SpentFold
+  subagents: SubagentFold
   /** The run of a quiet automation (automations spec 5.7). */
   quiet: QuietFold
 }
@@ -117,6 +140,12 @@ export type SummaryFold = {
 export function emptySummaryFold(): SummaryFold {
   return {
     spent: emptySpentFold(),
+    subagents: {
+      seen: new Set(),
+      open: new Map(),
+      steps: new Map(),
+      background: new Set(),
+    },
     facts: NO_SUMMARY_FACTS,
     ends: emptyTurnEnds(),
     more: new Map(),
@@ -477,10 +506,108 @@ function noteSpent(spent: SpentFold, event: Entry["event"]): void {
   }
 }
 
+/**
+ * Folds one entry into the subagents of the thread. It gives `facts` as it
+ * came when the entry changes none, so most entries copy no list.
+ */
+function noteSubagents(
+  fold: SubagentFold,
+  facts: ThreadSubagents | null,
+  { event, seq, at, turn }: Entry,
+): ThreadSubagents | null {
+  const change = (ids: readonly string[], to: Partial<Subagent>) =>
+    facts === null || ids.length === 0
+      ? facts
+      : {
+          ...facts,
+          list: facts.list.map((one) =>
+            ids.includes(one.id) ? { ...one, ...to } : one,
+          ),
+        }
+  const close = (ids: readonly string[], end?: string) => {
+    for (const id of ids) fold.open.delete(id)
+    return change(ids, { endedAt: at, ...(end === undefined ? {} : { end }) })
+  }
+  switch (event.type) {
+    case "step.start": {
+      const start = event as StepStartEvent
+      if (
+        start.kind !== "tool" ||
+        start.toolName !== "Agent" ||
+        start.parentToolUseId !== undefined
+      ) {
+        return facts
+      }
+      const id = start.toolUseId
+      fold.steps.set(start.step, id)
+      // The replay of a call after a resume is the same subagent.
+      const again = fold.seen.has(id)
+      fold.seen.add(id)
+      fold.open.set(id, turn)
+      const before = facts?.list ?? []
+      if (again) {
+        return {
+          total: fold.seen.size,
+          list: before.map((one) => {
+            if (one.id !== id) return one
+            const { endedAt: _endedAt, end: _end, ...rest } = one
+            return rest
+          }),
+        }
+      }
+      return {
+        total: fold.seen.size,
+        list: [...before, { id, seq, startedAt: at }].slice(-SUBAGENTS_MAX),
+      }
+    }
+    case "tool.input": {
+      const { toolUseId, input } = event as ToolInputEvent
+      if (!fold.seen.has(toolUseId)) return facts
+      const text = field(input, "description") ?? field(input, "subagent_type")
+      const title = text === null ? "" : oneLine(text, SUBAGENT_TITLE_MAX)
+      return title === "" ? facts : change([toolUseId], { title })
+    }
+    case "step.end": {
+      const { step, status } = event as StepEndEvent
+      const id = fold.steps.get(step)
+      if (id === undefined) return facts
+      fold.steps.delete(step)
+      if (!fold.open.has(id)) return facts
+      if (status === "done") {
+        return fold.background.has(id) ? facts : close([id])
+      }
+      return close([id], status === "error" ? "error" : "stopped")
+    }
+    case "background.agents": {
+      const { ids, end } = event as BackgroundAgentsEvent
+      if (ids === undefined) return facts
+      const gone = [...fold.background].filter((id) => !ids.includes(id))
+      fold.background = new Set(ids)
+      return close(
+        gone.filter((id) => fold.open.has(id)),
+        end,
+      )
+    }
+    case "run.cancel":
+    case "result":
+      // Claude Code ends its subagents with the turn.
+      return close(
+        [...fold.open].filter(([, of]) => of === turn).map(([id]) => id),
+        "stopped",
+      )
+    case "run.start":
+      // A new stream holds no subagent of the one before it.
+      fold.background.clear()
+      return close([...fold.open.keys()], "stopped")
+    default:
+      return facts
+  }
+}
+
 /** The facts of the end of the last turn that ended, as `ownerOf` reads them. */
 function endFacts(
   fold: SummaryFold,
-): Omit<SummaryFacts, "latestEvent" | "spent"> {
+): Omit<SummaryFacts, "latestEvent" | "spent" | "subagents"> {
   let end: Segment | null = fold.looseEnd
   let turn: string | null = null
   if (end === null) {
@@ -567,6 +694,7 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     latestEvent: latest ?? fold.facts.latestEvent,
     ...endFacts(fold),
     spent,
+    subagents: noteSubagents(fold.subagents, fold.facts.subagents, entry),
   }
   return fold.facts
 }
