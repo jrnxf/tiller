@@ -7,6 +7,7 @@
 // the tool call (`ids.ts`). So a retry of the same call gets the first
 // receipt, and a restart cannot do the act twice.
 
+import { isAbsolute } from "node:path"
 import { z } from "zod"
 
 import { HostStopped } from "../thread/host"
@@ -136,7 +137,7 @@ function inTurn<T>(parent: string, work: () => Promise<T>): Promise<T> {
 export const threadStart = defineTool({
   name: "start",
   description:
-    "Starts a child thread in your folder, with the prompt as its first message. It runs on its own: call wait to get its answer, or go on with other work and get a notice when it ends. The child gets your provider, and your model and mode unless you name a narrower mode or another model. A child cannot start threads.",
+    "Starts a thread with the prompt as its first message. By default it is a child thread in your folder: it runs on its own, call wait to get its answer, or go on with other work and get a notice when it ends. top true starts a top-level thread of the owner instead, with no parent, in the sidebar as any thread: give folder for another folder, or worktree with base for a new worktree. The thread gets your provider, and your model and mode unless you name a narrower mode or another model. A child cannot start threads.",
   input: z.object({
     title: z.string().trim().min(1).max(200).describe("A short title."),
     prompt: z.string().min(1).describe("The first message of the child."),
@@ -149,7 +150,27 @@ export const threadStart = defineTool({
       .boolean()
       .optional()
       .describe(
-        "True: the child works in a new git worktree of its own, on a new branch from your HEAD commit, so it sees your commits and does not change your files. Commit first what it must see.",
+        "True: the thread works in a new git worktree of its own, on a new branch from base (your HEAD commit by default), so it sees your commits and does not change your files. Commit first what it must see.",
+      ),
+    base: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(
+        "The commit or ref that the new worktree starts from, such as origin/main. Only with worktree.",
+      ),
+    top: z
+      .boolean()
+      .optional()
+      .describe(
+        "True: a top-level thread of the owner, with no parent, not a child of yours. wait does not cover it, and you get no notice when it ends.",
+      ),
+    folder: z
+      .string()
+      .optional()
+      .describe(
+        "The absolute path of the folder that the thread works in, or the repository of its worktree. Only with top. By default, your folder.",
       ),
   }),
   changes: true,
@@ -172,16 +193,31 @@ async function start(
     model?: string
     mode?: string
     worktree?: boolean
+    base?: string
+    top?: boolean
+    folder?: string
   },
   context: ToolContext,
 ) {
   const { caller, runner, toolUseId, signal } = context
   if (signal.aborted) return fail("The calling turn ended.")
+  const top = input.top === true
+  if (input.folder !== undefined && !top) {
+    return fail("A child works in your folder. Give folder only with top true.")
+  }
+  if (input.folder !== undefined && !isAbsolute(input.folder)) {
+    return fail("folder must be an absolute path.")
+  }
+  if (input.base !== undefined && input.worktree !== true) {
+    return fail("Give base only with worktree true.")
+  }
   const summaries = runner.threads()
   const own = find(summaries, caller.thread)
   const driver = runner.driver(caller.thread)
   if (own === undefined || driver === null) return fail(notHere)
-  const limit = childLimit(summaries, caller.thread)
+  // A top-level thread is no child of the caller, so the child limits do
+  // not count it. The chain limit does: its first message is from an agent.
+  const limit = top ? null : childLimit(summaries, caller.thread)
   if (limit !== null) return fail(limit.message)
   const place = runner.children.chain(caller.thread, caller.turn) + 1
   if (place > MAX_CHAIN) return fail(chainRefusal)
@@ -213,21 +249,24 @@ async function start(
 
   const title = oneLine(input.title)
   const thread = idOf(`start-thread:${caller.thread}`, toolUseId)
+  // A child shares the folder of its parent (tools spec, section 6, item 3).
+  // A top-level thread can name another folder (section 5.14).
+  const where =
+    input.folder === undefined ? own.place : { folder: input.folder }
   const command: Command = {
     id: idOf(`start:${caller.thread}`, toolUseId),
     thread,
     type: "thread.create",
     runner: runner.id,
-    // A child shares the folder of its parent (tools spec, section 6,
-    // item 3). With `worktree`, it gets a worktree of its own, with the
-    // HEAD commit of the parent as its base (runner spec 5.12).
+    // With `worktree`, the thread gets a worktree of its own, with the HEAD
+    // commit of the caller as its base unless it names one (runner spec
+    // 5.12).
     ...(input.worktree === true
       ? {
-          place:
-            own.place.folder === undefined ? {} : { folder: own.place.folder },
-          worktree: { base: "HEAD" },
+          place: where.folder === undefined ? {} : { folder: where.folder },
+          worktree: { base: input.base ?? "HEAD" },
         }
-      : { place: own.place }),
+      : { place: where }),
     provider: own.provider,
     model,
     permissionMode: mode,
@@ -236,7 +275,7 @@ async function start(
       text: input.prompt,
     },
     title,
-    parent: caller.thread,
+    ...(top ? {} : { parent: caller.thread }),
     from: fromOf(context),
   }
   runner.children.chained(command.id, place)
@@ -244,7 +283,7 @@ async function start(
   if (typeof receipt === "string") return fail(receipt)
   if (receipt.state === "refused") return receiptOf(receipt)
   const state = find(runner.threads(), thread)?.state ?? "running"
-  return ok({ thread, title, state })
+  return ok({ thread, title, state, ...(top && { top }) })
 }
 
 export const threadSend = defineTool({

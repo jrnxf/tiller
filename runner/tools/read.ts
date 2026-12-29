@@ -11,6 +11,7 @@ import {
 import { z } from "zod"
 
 import { realFolder } from "../repositories/path"
+import { listMarks } from "./manage"
 import { defineTool, fail, ok, type ToolRunner } from "./tool"
 
 /** The longest text that `thread.read` gives, in characters. */
@@ -27,12 +28,13 @@ const notHere =
 export const threadList = defineTool({
   name: "list",
   description:
-    "Lists threads of this runner, each with the folder that it works in. scope children (the default) lists the child threads that you started. scope all lists every thread, archived ones and you too.",
+    "Lists threads of this runner, each with the folder that it works in, and whether it is settled, snoozed (until when) or archived. scope children (the default) lists the child threads that you started. scope all lists every thread, archived ones and you too.",
   input: z.object({
     scope: z.enum(["children", "all"]).default("children"),
   }),
   changes: false,
   async handler({ scope }, { caller, runner }) {
+    const now = Date.now()
     const threads = runner
       .threads()
       .filter((one) => scope === "all" || one.parent === caller.thread)
@@ -42,6 +44,7 @@ export const threadList = defineTool({
         state: one.state,
         parent: one.parent ?? null,
         archived: one.archived,
+        ...listMarks(one, now),
         lastAt: one.lastAt,
         // A run that cleans up worktrees must see which ones have a thread.
         // The real path, because git names a worktree by that.
