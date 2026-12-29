@@ -28,6 +28,7 @@ import { SearchRowButton } from "@/components/window-bar"
 import { useIsPhone } from "@/hooks/use-media-query"
 import {
   buttonPlaces,
+  childSettings,
   defaultSets,
   fits,
   groupings,
@@ -318,14 +319,20 @@ function FieldTable({
 
 /** One setting: its name at the left and its control at the right. */
 function Line({
+  id,
   label,
   children,
 }: {
+  /** The stable id of the control. */
+  id?: string
   label: string
   children: React.ReactNode
 }) {
   return (
-    <div className="grid min-h-7 grid-cols-[--spacing(23)_1fr] items-center *:data-[slot=segmented-control]:w-full [&_[data-slot=segmented-control-item]]:flex-1 [&_[data-slot=segmented-control-item]]:px-1 [&_[data-slot=segmented-control-item]]:text-xs">
+    <div
+      data-control={id}
+      className="grid min-h-7 grid-cols-[--spacing(23)_1fr] items-center *:data-[slot=segmented-control]:w-full [&_[data-slot=segmented-control-item]]:flex-1 [&_[data-slot=segmented-control-item]]:px-1 [&_[data-slot=segmented-control-item]]:text-xs"
+    >
       <span className="text-xs font-medium text-muted-foreground">{label}</span>
       {children}
     </div>
@@ -333,11 +340,12 @@ function Line({
 }
 
 /** One setting with a few choices, all in view. */
-function ChoiceLine<T extends string>(
-  props: React.ComponentProps<typeof ChoiceControl<T>>,
-) {
+function ChoiceLine<T extends string>({
+  id,
+  ...props
+}: React.ComponentProps<typeof ChoiceControl<T>> & { id?: string }) {
   return (
-    <Line label={props.label}>
+    <Line {...(id === undefined ? {} : { id })} label={props.label}>
       <ChoiceControl {...props} />
     </Line>
   )
@@ -427,6 +435,13 @@ export function SidebarFilter({
             value={rows.needsYou}
             choices={needsForms}
             onChange={(needsYou) => onRows({ ...rows, needsYou })}
+          />
+          <ChoiceLine
+            id="sidebar-child-threads"
+            label="Child threads"
+            value={rows.children}
+            choices={childSettings}
+            onChange={(children) => onRows({ ...rows, children })}
           />
           <Separator className="my-0.5" />
           <h2 className="text-ui font-medium">

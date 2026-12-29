@@ -34,7 +34,7 @@ The owner cannot see a run of many child threads at once. The sidebar shows rows
 
 ## Acceptance check
 
-Run each on a local build with the fake source. The fake source needs one family: a parent with 2 subagents and 5 children, of which one needs the owner, one failed, two work, and each has subagents.
+Run each on a local build with the fake source. The fake source has one family (`fixtures/family.ts`): a parent with 2 subagents and 8 children, of which one needs the owner, one failed, two work and four are finished.
 
 - The thread with children shows the switch. A thread with none shows none, and `?view=tree` on it shows Chat.
 - Tree shows the parent on top, 5 cards on one row at 1280px, and the subagent lines under each card.

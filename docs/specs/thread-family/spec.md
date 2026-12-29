@@ -28,7 +28,7 @@ The build is a success when all of these are true:
 | Child thread | A thread that another thread started with `thread.start`. The owner can open it, write to it and approve in it |
 | Subagent | A helper that the agent starts with its own Agent tool inside one turn. It is steps in the log of its thread. The owner can read it, not write to it |
 | Family | One parent, its child threads in the list, and the subagents of each |
-| Finished child | A child with no turn (not `running`, not `waiting`) that does not need the owner |
+| Finished child | A child with no turn (not `running`, not `waiting`) that did not fail and does not need the owner |
 
 ## 3. Facts
 
@@ -220,9 +220,9 @@ The ids live in code as constants, in the form of `web/src/lib/keys.ts`.
 
 ### 5.8 The sidebar setting
 
-`SidebarRows` gets `children: "needs" | "always" | "never"`, with the default `needs`. The List options popover gets the control "Child threads" under "Needs you".
+`SidebarRows` gets `children: "needs" | "always" | "never"`, with the default `needs`. The List options popover gets the control "Child threads" under "Needs you". The first choice reads "Needs you" there, because "When they need you" is wider than the popover. Its tooltip has the full words.
 
-One pure function in `chat/client/threads/` gives the child rows of a parent. The sidebar, the keys for the next and the previous thread, and the mark of a hidden row all read it.
+One pure function, `treeRowOf` in `chat/client/threads/child-rows.ts`, gives the child rows of a parent. The sidebar, the keys for the next and the previous thread, and the mark of a hidden row all read it.
 
 | Setting | The child rows | The count on the parent | The mark of the parent |
 |---|---|---|---|

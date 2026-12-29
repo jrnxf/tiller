@@ -28,7 +28,7 @@ import {
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers"
 import { getEventCoordinates } from "@dnd-kit/utilities"
 import {
-  foldedAncestor,
+  finishedButtonsOf,
   isSnoozed,
   capOrder,
   moveGroup,
@@ -51,7 +51,10 @@ import {
   thinStatusOf,
   threadsOfTree,
   threadTree,
-  treeRowIds,
+  treeRowOf,
+  rowIdsOf,
+  rowThatHides,
+  type TreeRow,
   type ListThread,
   type ThinStatus,
   type ThreadGroup,
@@ -97,7 +100,6 @@ import {
   ThinRow,
   treeLineOf,
   TreeRows,
-  type RowFold,
 } from "@/components/sidebar-row"
 import {
   ThreadPopover,
@@ -649,6 +651,8 @@ type ListItem = { key: string; low: boolean } & (
   | {
       kind: "node"
       node: TreeNode
+      /** The node with only its rows in view. */
+      tree: TreeRow
       /** A header over the row names its project. */
       inProject: boolean
       /** The ids of the rows of the item in view: the row and its open children. */
@@ -682,7 +686,11 @@ function estimateOf(
       // An item draws its row and each child row under an open fold: an
       // estimate of one row puts the end of the list short until the user
       // scrolls by it.
-      return rowHeightOf(shapeOf(item)) + 1 + (item.rows.length - 1) * 29
+      return (
+        rowHeightOf(shapeOf(item)) +
+        1 +
+        (item.rows.length - 1 + finishedButtonsOf(item.tree)) * 29
+      )
   }
 }
 
@@ -761,6 +769,19 @@ export function ThinSidebar({
   const settings = useSettings()
   const { folds, toggle } = useFolds(FOLDS_KEY)
   const openChildren = useFolds(OPEN_CHILDREN_KEY, OPEN_CHILDREN_MAX)
+  /** The parents whose finished children show. A reload closes them. */
+  const [openFinished, setOpenFinished] = React.useState<ReadonlySet<string>>(
+    new Set(),
+  )
+  const toggleFinished = React.useCallback(
+    (id: string) =>
+      setOpenFinished((before) => {
+        const next = new Set(before)
+        if (!next.delete(id)) next.add(id)
+        return next
+      }),
+    [],
+  )
   const groupOrder = useGroupOrder()
   const [rows, setRows] = useSidebarRows()
   const pins = usePins()
@@ -921,18 +942,15 @@ export function ThinSidebar({
       nav.removeEventListener("transitionend", onEnd)
     }
   }, [full, mark])
-  // Each parent that is not open hides its children.
-  const folded = React.useMemo(
-    () =>
-      new Set(
-        snapshot.threads
-          .map((thread) => thread.summary.parent)
-          .filter(
-            (id): id is string =>
-              id !== undefined && !openChildren.folds.has(id),
-          ),
-      ),
-    [snapshot.threads, openChildren.folds],
+  const childView = React.useMemo(
+    () => ({
+      children: rows.children,
+      open: openChildren.folds,
+      openFinished,
+      needsYou,
+      selected: selectedThread,
+    }),
+    [rows.children, openChildren.folds, openFinished, needsYou, selectedThread],
   )
   // The parts of the list under the cards and the pins, each as trees of
   // parents and children (thread tools spec 5.7).
@@ -975,13 +993,15 @@ export function ThinSidebar({
       { inProject = false, low = false } = {},
     ) => {
       for (const node of nodes) {
+        const tree = treeRowOf(node, childView)
         items.push({
           kind: "node",
           key: `${node.thread.source}:${node.thread.summary.id}`,
           low,
           node,
+          tree,
           inProject,
-          rows: treeRowIds([node], folded),
+          rows: rowIdsOf(tree),
         })
       }
     }
@@ -1090,15 +1110,15 @@ export function ThinSidebar({
     parts,
     sections,
     folds,
-    folded,
+    childView,
     openLow,
   ])
   // Rows under no project header: the pinned, snoozed and settled ones.
   const looseRows =
     !needsOnly && items.some((item) => item.kind === "node" && !item.inProject)
   // The open parts of the list, for the rows that only a parent hides.
-  const openNodes = React.useMemo(
-    () => items.flatMap((item) => (item.kind === "node" ? [item.node] : [])),
+  const openTrees = React.useMemo(
+    () => items.flatMap((item) => (item.kind === "node" ? [item.tree] : [])),
     [items],
   )
   // The keys never act on a row that is not in view. A fold that hides the
@@ -1107,11 +1127,11 @@ export function ThinSidebar({
   const [markRows, setMarkRows] = React.useState(rowIds)
   const markMoves = React.useMemo(() => {
     if (mark === null || rowIds.includes(mark)) return null
-    const parent = foldedAncestor(openNodes, folded, mark)
+    const parent = rowThatHides(openTrees, mark)
     if (parent !== null) return parent
     const at = markRows.indexOf(mark)
     return at === -1 ? null : (rowIds[at] ?? rowIds.at(-1) ?? null)
-  }, [mark, markRows, rowIds, openNodes, folded])
+  }, [mark, markRows, rowIds, openTrees])
   if (markRows !== rowIds) setMarkRows(rowIds)
   if (markMoves !== null) setMark(markMoves)
   // The folded parent that holds the open thread gets a quiet mark.
@@ -1119,8 +1139,8 @@ export function ThinSidebar({
     () =>
       selectedThread === undefined
         ? null
-        : foldedAncestor(openNodes, folded, selectedThread),
-    [selectedThread, openNodes, folded],
+        : rowThatHides(openTrees, selectedThread),
+    [selectedThread, openTrees],
   )
   // A link of the sidebar shrinks the list, and its page opens under it.
   const onRowNavigate = React.useCallback(() => {
@@ -1598,13 +1618,12 @@ export function ThinSidebar({
       ),
     )
   const renderRow = (
-    node: TreeNode,
-    fold: RowFold,
+    row: TreeRow,
     depth: number,
     start: number,
     item: NodeItem,
   ) => {
-    const { thread } = node
+    const { thread } = row
     const { id } = thread.summary
     return (
       <ThinRow
@@ -1618,13 +1637,12 @@ export function ThinSidebar({
         full={full}
         holds={id === holdsSelected}
         onOpen={openRow}
-        kids={node.children.length}
+        kids={row.count}
         kidsMark={
-          fold === "closed"
-            ? markOf(node.children.flatMap(threadsOfTree))
-            : null
+          rows.children === "never" && row.count > 0 ? markOf(row.hidden) : null
         }
-        fold={fold}
+        fold={row.fold}
+        joined={row.rows.length > 0}
         onToggleFold={openChildren.toggle}
         rowActions={slots.rowActions}
         muted={slots.muted?.(thread) ?? false}
@@ -1838,12 +1856,12 @@ export function ThinSidebar({
                       </button>
                     ) : (
                       <TreeRows
-                        node={item.node}
-                        folded={needsOnly ? null : folded}
+                        row={item.tree}
+                        onToggleFinished={toggleFinished}
                         start={startOf(item)}
                         line={treeLineOf(startOf(item), shapeOf(item))}
-                        renderRow={(node, fold, depth, start) =>
-                          renderRow(node, fold, depth, start, item)
+                        renderRow={(row, depth, start) =>
+                          renderRow(row, depth, start, item)
                         }
                       />
                     )}
