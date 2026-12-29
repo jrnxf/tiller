@@ -172,6 +172,19 @@ test("a background subagent ends at the event that no longer names it", () => {
   expect(ended).not.toHaveProperty("end")
 })
 
+// Bug: a background subagent that failed or was cut shows as finished.
+test("a background subagent keeps the end that its event names", () => {
+  const { subagents } = summaryFactsOf(
+    turnOf([
+      agentStart(1, "a"),
+      { type: "background.agents", count: 1, ids: ["a"] },
+      agentEnd(1),
+      { type: "background.agents", count: 0, ids: [], end: "error" },
+    ]),
+  )
+  expect(subagents?.list[0]).toMatchObject({ endedAt: 4_000, end: "error" })
+})
+
 // Bug: the subagent of a turn that the owner stopped spins for good.
 test("a stop of the turn ends its subagent as stopped", () => {
   const { subagents } = summaryFactsOf(
