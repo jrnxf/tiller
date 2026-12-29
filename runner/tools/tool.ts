@@ -14,6 +14,8 @@ import type {
   GithubSignIn,
   PrLinkEvent,
   Receipt,
+  SearchAnswer,
+  SearchQuery,
   ThreadState,
   ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
@@ -189,6 +191,8 @@ export type ToolRunner = {
   state(thread: string): ThreadState | null
   /** The whole log of a thread, archived ones too, or null. */
   log(thread: string): Entry[] | null
+  /** The search of log text (protocol 5.22), from the index of the store. */
+  search(query: SearchQuery): SearchAnswer
   /** A queued message of the thread starts a turn later (ThreadHost). */
   startsLater(thread: string): boolean
   /**
