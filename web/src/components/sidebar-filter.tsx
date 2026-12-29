@@ -240,7 +240,7 @@ export function SidebarFilter({
         aria-label="List options"
         side={phone ? "bottom" : "right"}
         align={phone ? "end" : "start"}
-        // Past the search button, to the page at the right of the sidebar.
+        // Past the New thread button, to the page at the right of the sidebar.
         sideOffset={phone ? 4 : 48}
         className="max-h-(--available-height) w-101 max-w-(--available-width) overflow-y-auto"
       >
