@@ -6,6 +6,8 @@
 import {
   formatDuration,
   createThreadTurnsCache,
+  createThreadItemsCache,
+  itemIds,
   limitResetsOf,
   repositoryLabel,
   shownState,
@@ -17,6 +19,7 @@ import {
   type SavedLog,
   type SavedThreads,
   useThreadLog,
+  threadItems,
   turnKeys,
   withEarly,
   type EarlierTurns,
@@ -40,6 +43,7 @@ import * as React from "react"
 import { ThreadComposerSkeleton } from "./composer-frame"
 import { ThreadViewSwitch, type ThreadViewPick } from "./family-view"
 import { MessageRail, useSmoothJump } from "./message-rail"
+import { useSummaries } from "./notice-row"
 import { OpenInEditor } from "./open-in-editor"
 import { dropPrimedLog, primedLogOf } from "./thread-composer"
 import {
@@ -934,7 +938,7 @@ function messageEdges(view: HTMLElement, id: string): Edges | null {
 function RestoreScroll({
   anchor,
   earlier,
-  turns,
+  itemOf,
   viewport,
   onJump,
   onDone,
@@ -943,7 +947,8 @@ function RestoreScroll({
   /** The message to open at, or none yet while its page loads. */
   anchor: string | undefined
   earlier: EarlierTurns | null
-  turns: readonly ThreadTurn[]
+  /** The item of each turn that the view shows. */
+  itemOf: ReadonlyMap<string, string>
   viewport: React.RefObject<HTMLDivElement | null>
   onJump: () => void
   onDone: () => void
@@ -951,7 +956,7 @@ function RestoreScroll({
   scrollRef: React.RefObject<(() => void) | null>
 }) {
   const { scrollToMessage, scrollToEnd } = useConversationScroller()
-  const shown = anchor !== undefined && turns.some((turn) => turn.id === anchor)
+  const shown = anchor !== undefined && itemOf.has(anchor)
   const done = React.useRef(false)
   const waited = React.useRef(false)
   const more = earlier !== null && !earlier.failed
@@ -1014,6 +1019,14 @@ function RestoreScroll({
     [scrollRef],
   )
   return null
+}
+
+/** The item that shows a turn, or the turn itself while it has not loaded. */
+function itemIdOf(
+  itemOf: ReadonlyMap<string, string>,
+  turn: string | undefined,
+): string | undefined {
+  return turn === undefined ? undefined : (itemOf.get(turn) ?? turn)
 }
 
 /**
@@ -1313,7 +1326,28 @@ function Turns({
   runner: { id: string | null; name: string | null }
   provider: string | null
 }) {
-  const keys = turnKeys(turns)
+  const summaries = useSummaries()
+  const children = React.useMemo(
+    () =>
+      new Set(
+        [...summaries.values()]
+          .filter((row) => threadId !== undefined && row.parent === threadId)
+          .map((row) => row.id),
+      ),
+    [summaries, threadId],
+  )
+  // The items of the last fold, so an item keeps its id and its object.
+  const [itemsCache] = React.useState(createThreadItemsCache)
+  const items = React.useMemo(
+    () => threadItems(turns, children, itemsCache),
+    [turns, children, itemsCache],
+  )
+  // A jump names a turn, and the scroller knows the item that shows it.
+  const itemOf = React.useMemo(() => itemIds(items), [items])
+  const keys = React.useMemo(() => {
+    const all = turnKeys(turns)
+    return new Map(turns.map((turn, index) => [turn.id, all[index]]))
+  }, [turns])
   // Read once: the view opens where the owner left it, or at the turn of a
   // hit of the log search.
   const [restore] = React.useState(() =>
@@ -1521,14 +1555,24 @@ function Turns({
               )
             }
           >
-            {turns.map((turn, index) => (
-              <ConversationItem key={keys[index]} id={turn.id}>
-                <ThreadTurnView turn={turn} last={index === turns.length - 1} />
+            {items.map(({ id, turn, child }, index) => (
+              // The message of the owner in the last turn of a child chat
+              // must not change the key: the chat would close.
+              <ConversationItem
+                key={child === null ? (keys.get(id) ?? id) : id}
+                id={id}
+              >
+                <ThreadTurnView
+                  turn={turn}
+                  child={child}
+                  last={index === items.length - 1}
+                />
               </ConversationItem>
             ))}
           </ConversationContent>
           <MessageRail
             turns={turns}
+            itemOf={itemOf}
             earlier={earlier}
             paused={restoring || jumping}
             viewport={viewport}
@@ -1557,9 +1601,9 @@ function Turns({
       />
       {opensAt && restoring && (
         <RestoreScroll
-          anchor={jump === undefined ? restore : jump.turn}
+          anchor={itemIdOf(itemOf, jump === undefined ? restore : jump.turn)}
           earlier={earlier}
-          turns={turns}
+          itemOf={itemOf}
           viewport={viewport}
           onJump={jumped}
           onDone={restored}

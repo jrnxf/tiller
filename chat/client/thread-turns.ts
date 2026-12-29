@@ -114,6 +114,8 @@ export type ThreadNotice = {
   from: NoticeFrom
   /** The stored text, as it is. */
   text: string
+  /** When it came to the thread. */
+  at: number | null
 }
 
 /** "Opened #421": a pull request that the turn linked (spec 5.9). */
@@ -333,6 +335,11 @@ function toolNameOf(name: string | null): string | null {
   } catch {
     return name
   }
+}
+
+/** Whether a step is a call that sends a message to a thread. */
+export function isThreadSend(step: StreamStep): boolean {
+  return step.kind === "tool" && toolNameOf(step.toolName) === "thread.send"
 }
 
 /** A list of strings, or none. */
@@ -1335,9 +1342,10 @@ export function threadTurns(
     const refusals = refusalLines(entries)
     const limit = limitLine(turnEnd, clock)
     const said = entries.map((e) => e.event).filter(isUserMessage)
-    const notices = said.flatMap((message): ThreadNotice[] => {
-      const from = noticeFromOf(message)
-      return from === null ? [] : [{ from, text: message.text }]
+    const notices = entries.flatMap(({ event, at }): ThreadNotice[] => {
+      if (!isUserMessage(event)) return []
+      const from = noticeFromOf(event)
+      return from === null ? [] : [{ from, text: event.text, at }]
     })
     const stopped = stoppedLine(entries, log.entries, notices)
     // The stored text of each step, so a text finds it in one lookup.

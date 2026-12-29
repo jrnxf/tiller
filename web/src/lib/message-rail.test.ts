@@ -30,9 +30,9 @@ test("a turn with no message marks the message before it", () => {
       messages: Array.from({ length: messages }),
     }) as unknown as ThreadTurn
   const turns = [turn("task", 0), turn("a", 1), turn("b", 0), turn("c", 2)]
-  expect([...shownPlaces(turns, ["task"])]).toEqual([])
-  expect([...shownPlaces(turns, ["b"])]).toEqual([0])
-  expect([...shownPlaces(turns, ["b", "c"])]).toEqual([0, 1])
+  expect([...shownPlaces(turns, new Map(), ["task"])]).toEqual([])
+  expect([...shownPlaces(turns, new Map(), ["b"])]).toEqual([0])
+  expect([...shownPlaces(turns, new Map(), ["b", "c"])]).toEqual([0, 1])
 })
 
 test("the card shows an answer with no Markdown marks", () => {

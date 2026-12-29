@@ -21,6 +21,7 @@ export * from "./latest-line"
 // its turns, and the work time that the run page shares.
 export * from "./thread-log"
 export * from "./thread-turns"
+export * from "./child-chats"
 export * from "./automation-receipts"
 export * from "./work-time"
 

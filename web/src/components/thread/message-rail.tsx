@@ -21,6 +21,7 @@ import {
   railMessages,
   railSize,
   shownPlaces,
+  type ItemOf,
   type RailMessage,
 } from "@/lib/message-rail"
 import { cn } from "@/lib/utils"
@@ -94,6 +95,7 @@ export function useSmoothJump(viewport: React.RefObject<HTMLElement | null>) {
 
 export function MessageRail({
   turns,
+  itemOf,
   earlier,
   paused,
   viewport,
@@ -101,6 +103,7 @@ export function MessageRail({
   onJump,
 }: {
   turns: readonly ThreadTurn[]
+  itemOf: ItemOf
   /** The turns before the tail, which have a dash and load on demand. */
   earlier: EarlierTurns | null
   /** The view opens at a kept message, or a smooth jump runs: no page loads. */
@@ -110,7 +113,10 @@ export function MessageRail({
   /** Runs before a jump: the place is the owner's from then on. */
   onJump: (smooth: boolean) => void
 }) {
-  const messages = React.useMemo(() => railMessages(turns), [turns])
+  const messages = React.useMemo(
+    () => railMessages(turns, itemOf),
+    [turns, itemOf],
+  )
   const count = messages.length + (earlier?.count ?? 0)
   const { visibleMessageIds } = useMessageScrollerVisibility()
   const scrollable = useMessageScrollerScrollable()
@@ -175,7 +181,7 @@ export function MessageRail({
   const { height, dashes } = railSize(count, viewHeight)
   const first = count - messages.length
   const shown = new Set(
-    [...shownPlaces(turns, visibleMessageIds)].map((place) =>
+    [...shownPlaces(turns, itemOf, visibleMessageIds)].map((place) =>
       dashOf(first + place, count, dashes),
     ),
   )
@@ -187,7 +193,7 @@ export function MessageRail({
 
   /** The newest message that shows, as the first pick of the keyboard. */
   const here = () => {
-    const place = Math.max(...shownPlaces(turns, visibleMessageIds), 0)
+    const place = Math.max(...shownPlaces(turns, itemOf, visibleMessageIds), 0)
     return messages.length - 1 - place
   }
   /** The message under the pointer, from the end. */

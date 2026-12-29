@@ -12,7 +12,9 @@ import {
   formatLiveDuration,
   formatStepDuration,
   isFileId,
+  shortAge,
   splitAnswer,
+  type ChildChats,
   type ChildStep,
   type LiveRow,
   type ThreadEntry,
@@ -50,6 +52,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { ChildChatCard } from "./child-chat"
 import { ChildMark } from "./child-mark"
 import { holdLive, type LiveHold } from "./live-hold"
 import {
@@ -88,6 +91,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { reducedMotion } from "@/hooks/use-media-query"
+import { useClockValue } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
 import type { StepToggle } from "@/components/notes/step-diff"
@@ -253,33 +257,36 @@ function StepRow({
 /**
  * The steps of a turn, folded into one line that opens them. While the turn
  * runs the line says "Working 12s" and shimmers. When it ends the same line
- * says "Worked for 13s", so nothing moves (the T3 Code model).
+ * says "Worked for 13s", so nothing moves (the T3 Code model). Under a child
+ * chat the line also holds the turns before this one: "2 earlier notes".
  */
 function Fold({
   turn,
   fold,
+  earlier,
   steps,
   holding,
 }: {
   turn: ThreadTurn
-  fold: NonNullable<ThreadTurn["fold"]>
+  /** Null for a turn of text alone, whose line only opens `earlier`. */
+  fold: ThreadTurn["fold"]
+  /** The turns of the child chat before this one. */
+  earlier: readonly ThreadTurn[]
   steps: readonly ThreadStep[]
   /** The live row holds its label: the line says "Working" until it goes. */
   holding: boolean
 }) {
-  const empty = steps.length === 0
+  const live = fold?.live ?? false
+  const before = earlierWords(earlier)
+  const empty = steps.length === 0 && before === null
   // While a label holds (up to 600ms after a card shows), the live row
   // still shimmers under the line, so the line shimmers too.
-  const waiting = fold.live && turn.waiting && !holding
+  const waiting = live && turn.waiting && !holding
   // Screen readers hear the change of the line once: the text of a button
   // that changes is not read out. Nothing is said before a first wait.
   const [waited, setWaited] = React.useState(waiting)
   if (waiting && !waited) setWaited(true)
-  const said = waiting
-    ? "Waiting for you"
-    : waited && fold.live
-      ? "Working"
-      : ""
+  const said = waiting ? "Waiting for you" : waited && live ? "Working" : ""
   return (
     <Collapsible className="flex flex-col" disabled={empty}>
       <CollapsibleTrigger
@@ -293,7 +300,7 @@ function Fold({
           />
         }
       >
-        {fold.live ? (
+        {live ? (
           // While the turn runs, the tiller leaf takes the place of the
           // chevron: it pulses while the agent works and holds still while
           // the turn waits for the owner. The chevron comes back on hover,
@@ -332,7 +339,7 @@ function Fold({
             className="size-3.5 transition-transform duration-120 ease-out group-data-[panel-open]/fold:rotate-90 motion-reduce:transition-none"
           />
         )}
-        {waiting ? (
+        {fold === null ? null : waiting ? (
           // A card waits for the owner: the turn is stopped, so the line is
           // still, and its time holds (the model leaves the wait out of
           // `workMs`). Codex CLI pauses its timer, Gemini CLI holds a still
@@ -367,26 +374,94 @@ function Fold({
             )}
           </span>
         )}
-        {fold.children > 0 && (
+        {fold !== null && fold.children > 0 && (
           <>
-            <span
-              aria-hidden
-              className="size-[3px] rounded-full bg-current/50"
-            />
+            <FoldDot />
             <span>
               {fold.children}{" "}
               {fold.children === 1 ? "child thread" : "child threads"}
             </span>
           </>
         )}
+        {before !== null && (
+          <>
+            {fold !== null && <FoldDot />}
+            <span>{before}</span>
+          </>
+        )}
       </CollapsibleTrigger>
       <CollapsibleContent className="-mx-2">
-        <FoldSteps turn={turn} steps={steps} />
+        {earlier.map((each) => (
+          <EarlierTurn key={each.id} turn={each} />
+        ))}
+        {steps.length > 0 && <FoldSteps turn={turn} steps={steps} />}
       </CollapsibleContent>
       <span role="status" className="sr-only">
         {said}
       </span>
     </Collapsible>
+  )
+}
+
+function FoldDot() {
+  return <span aria-hidden className="size-[3px] rounded-full bg-current/50" />
+}
+
+/** The texts of a turn, in order: the notes, then the answer. */
+function textsOf(
+  turn: ThreadTurn,
+): { step: number; text: string; answer: boolean }[] {
+  return [
+    ...turn.notes.map((note) => ({ ...note, answer: false })),
+    ...(turn.answer === null || turn.answerStep === null
+      ? []
+      : [
+          {
+            step: turn.answerStep,
+            text: answerText(turn.answer),
+            answer: true,
+          },
+        ]),
+  ]
+}
+
+/** "2 earlier notes", or null when the earlier turns left nothing to open. */
+function earlierWords(earlier: readonly ThreadTurn[]): string | null {
+  const notes = earlier.flatMap(textsOf).length
+  if (notes > 0) return `${notes} earlier ${notes === 1 ? "note" : "notes"}`
+  const steps = earlier.flatMap((turn) => turn.steps).length
+  if (steps > 0) return `${steps} earlier ${steps === 1 ? "step" : "steps"}`
+  return null
+}
+
+/** A turn before the last one of a child chat: its steps and its texts. */
+function EarlierTurn({ turn }: { turn: ThreadTurn }) {
+  return (
+    <>
+      {turn.steps.length > 0 && <FoldSteps turn={turn} steps={turn.steps} />}
+      {textsOf(turn).map(({ step, text, answer }) => (
+        <div key={step} className="flex gap-3 pt-0.75 pr-2 pb-1.25 pl-7.5">
+          <div className="min-w-0 flex-1">
+            <ReplyText
+              entry={turn.stepEnds.get(step)}
+              answer={answer}
+              text={text}
+              streaming={false}
+              small
+            />
+          </div>
+          <NoteAge at={turn.stepEnds.get(step)?.at ?? null} />
+        </div>
+      ))}
+    </>
+  )
+}
+
+/** How long ago the parent wrote an earlier note. */
+function NoteAge({ at }: { at: number | null }) {
+  const age = useClockValue((now) => (at === null ? null : shortAge(now - at)))
+  return age === null ? null : (
+    <time className="meta-size text-muted-foreground num">{age}</time>
   )
 }
 
@@ -864,6 +939,7 @@ const ReplyText = React.memo(function ReplyText({
   text,
   streaming,
   slot = "thread-note",
+  small = false,
 }: {
   /** The `step.end` entry of the step of the text, with its stored text. */
   entry: ThreadEntry | undefined
@@ -872,6 +948,8 @@ const ReplyText = React.memo(function ReplyText({
   text: string
   streaming: boolean
   slot?: string
+  /** A step smaller and softer, for an earlier note in the fold. */
+  small?: boolean
 }) {
   // A streaming text has no stored text yet.
   const source = React.useMemo(() => {
@@ -893,9 +971,11 @@ const ReplyText = React.memo(function ReplyText({
   // no text note.
   const noted = wholeText === undefined ? source : null
   const map = useSourceMap(noted?.shown ?? text, noted?.start)
-  const className =
+  const className = cn(
     // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-    "flex flex-col gap-2 text-[13.5px]/[22px] text-foreground [&_p]:my-0"
+    "flex flex-col gap-2 text-[13.5px]/[22px] text-foreground [&_p]:my-0",
+    small && "text-ui leading-5 text-soft-foreground",
+  )
   const markdown = (
     <MarkdownText
       text={wholeText?.trim() ?? source?.shown ?? text}
@@ -967,6 +1047,8 @@ function EndLine({
   )
 }
 
+const NONE: readonly ThreadTurn[] = []
+
 /**
  * One turn of the thread. It draws again only for a new turn object:
  * `threadTurns` keeps the object of a turn that did not change, so a new
@@ -974,13 +1056,17 @@ function EndLine({
  */
 export const ThreadTurnView = React.memo(function ThreadTurnView({
   turn,
+  child = null,
   last = false,
 }: {
   turn: ThreadTurn
+  /** The child chat that the turn ends, or null for any other turn. */
+  child?: ChildChats | null
   /** The turn is the last of the thread. */
   last?: boolean
 }) {
   const summaries = useSummaries()
+  const earlier = child?.earlier ?? NONE
   const live = useLiveRow(turn)
   // A label that holds past the end of the turn keeps the turn live: the
   // fold says "Worked for" and the end lines show once it goes.
@@ -996,14 +1082,22 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
       {turn.origin === "task" && turn.messages.length === 0 && (
         <TaskTurnMarker />
       )}
-      {turn.notices.map((notice, index) => (
-        <NoticeRow
-          // A notice has no id of its own, and the notices never reorder.
-          key={index}
-          notice={notice}
-          summaries={summaries}
-        />
-      ))}
+      {child === null
+        ? turn.notices.map((notice, index) => (
+            <NoticeRow
+              // A notice has no id of its own, and the notices never reorder.
+              key={index}
+              notice={notice}
+              summaries={summaries}
+            />
+          ))
+        : child.chats.map((chat) => (
+            <ChildChatCard
+              key={chat.thread}
+              chat={chat}
+              summary={summaries.get(chat.thread) ?? null}
+            />
+          ))}
       {turn.messages.map((message, index) => (
         <React.Fragment
           // A message has no id of its own, and the messages never reorder.
@@ -1038,10 +1132,15 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
         <SystemLine key={index} line={line} />
       ))}
       {/* A turn that waits on a card has a fold too: the card shows the call. */}
-      {turn.fold !== null && (
+      {(turn.fold !== null || earlierWords(earlier) !== null) && (
         <Fold
           turn={turn}
-          fold={holding ? { ...turn.fold, live: true } : turn.fold}
+          earlier={earlier}
+          fold={
+            holding && turn.fold !== null
+              ? { ...turn.fold, live: true }
+              : turn.fold
+          }
           steps={turn.steps}
           holding={holding}
         />
