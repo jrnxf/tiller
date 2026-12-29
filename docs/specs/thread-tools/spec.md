@@ -260,6 +260,14 @@ allowedTools: ["mcp__thread__*", "mcp__pr__*"],
 
 **When the child ends a turn.** If no `thread.wait` of the parent covers the child, the runner sends the parent a notice: "Child thread <title> finished: <first 2,000 characters of the answer>." It is a `message.send` with `how: auto`, so it starts a parent turn when the parent is idle, and it waits in the queue when the parent runs. Claude Code does the same for a background subagent (section 2.5). The command id is `notice:<child>:<turn>`, so a restart cannot send it twice (rule 8).
 
+**The chat with a child.** The screens show the notices of a child, and the messages that the parent sends to it with `thread.send`, as one chat card.
+
+- At rest the card is one row: the title of the child, the last message, its time, a link to the thread, and a dot while the child runs or after it failed. A last message of the parent starts with "Parent:".
+- A click opens the messages in place, with the child on the left and the parent on the right. An open chat shows the last 6 messages, and "Show 4 earlier" shows the rest.
+- One card holds the notices of turns that follow each other, as long as the parent only writes text, thinks or sends messages to threads. Other work of the parent, or a message of the owner, ends the group. The next notice then starts a new card at its own place in the thread.
+- Two children in one group have one card each. The answer under the cards is the last answer of the parent. Its earlier answers are in a fold, "3 earlier notes".
+- A `thread.send` that failed is not in the chat. It stays a tool step in the fold.
+
 **Stop.** A stop of the parent's turn aborts its open `thread.wait` call, as any tool call. The children run on. The owner stops a child in the child, or from its row in the panel. A delete of the parent cancels the turn of each child that runs. The children stay. Their `parent` then names no thread, so the screens show them as top-level threads.
 
 **A restart of the runner.** Each child is a thread, so the restart rule decides for it alone (runner spec 5.5). A parent turn that was cut while it waited resumes with the note of the runner and a new token (section 5.3). The agent then calls `thread.wait` again. The limits count from the store at start, not from memory.
@@ -277,7 +285,7 @@ A message that an agent or the runner sends must never read as the owner's words
 - `message.send` and `thread.create` get an optional `from` (protocol rule 7): `{ kind: "thread", thread, toolUseId }`, or `{ kind: "watch", repository, number }`. The automations spec (section 5.4) adds `{ kind: "automation", automation, name, run }`, which only the service sends.
 - The queued draft in the `session` frame and the eventual `user.message` both keep `from`.
 - The driver gets one heading line before the text of a message with `from`: `[From thread "<title>" (<id>), not the owner]`. The log keeps the text as sent. A message of an automation has the heading `[From the automation "<name>", not the owner]`. A resume goes on in the session that holds the heading, and a message with `from` never steers.
-- The screens show a message with `from` as a notice row: "From <thread title>" with a link, or "From the watch of #421". It never shows as a message of the owner.
+- The screens show a message with `from` as a notice row: "From <thread title>" with a link, or "From the watch of #421". The notice of a child is in its chat card instead (section 5.6). A message from a parent, or from another thread, keeps the row, so its full text shows. It never shows as a message of the owner.
 - The socket of the app refuses a command with `from`. Only the tool server and the watch set it. They call the core in the same process.
 - `thread.create` gets an optional `parent`. The app may set it, so the owner can start a child from the panel later. The runner checks that the parent is a thread of this runner.
 

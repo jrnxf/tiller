@@ -1645,6 +1645,7 @@ describe("the child steps", () => {
       {
         from: { kind: "thread", thread: child },
         text: "Child thread Find the bug finished: it is fixed.",
+        at: 9 * s,
       },
     ])
   })

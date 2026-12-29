@@ -7,12 +7,21 @@ import { unified } from "unified"
 
 import type { ThreadTurn } from "@jrnxf/tiller/chat/client"
 
+/** A message of the rail: the item that shows it, and its turn. */
 export type RailMessage = { id: string; turn: ThreadTurn }
 
+/** The item that shows each turn. A child chat shows more than one turn. */
+export type ItemOf = ReadonlyMap<string, string>
+
 /** The turns with a message of the owner, in order. */
-export function railMessages(turns: readonly ThreadTurn[]): RailMessage[] {
+export function railMessages(
+  turns: readonly ThreadTurn[],
+  itemOf: ItemOf,
+): RailMessage[] {
   return turns.flatMap((turn) =>
-    turn.messages.length === 0 ? [] : [{ id: turn.id, turn }],
+    turn.messages.length === 0
+      ? []
+      : [{ id: itemOf.get(turn.id) ?? turn.id, turn }],
   )
 }
 
@@ -22,6 +31,7 @@ export function railMessages(turns: readonly ThreadTurn[]): RailMessage[] {
  */
 export function shownPlaces(
   turns: readonly ThreadTurn[],
+  itemOf: ItemOf,
   visible: readonly string[],
 ): Set<number> {
   const ids = new Set(visible)
@@ -29,7 +39,7 @@ export function shownPlaces(
   let place = -1
   for (const turn of turns) {
     if (turn.messages.length > 0) place += 1
-    if (place >= 0 && ids.has(turn.id)) places.add(place)
+    if (place >= 0 && ids.has(itemOf.get(turn.id) ?? turn.id)) places.add(place)
   }
   return places
 }

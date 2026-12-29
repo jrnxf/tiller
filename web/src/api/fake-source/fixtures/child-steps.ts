@@ -3,8 +3,8 @@
 // recorded run `child-threads` (tool names `mcp__thread__start` and
 // `mcp__thread__wait`, each result as JSON). The turn links pull request
 // #421. A notice of the watch then starts the fix of #421, which the owner
-// stops, and a notice of the first child starts the last turn. The first
-// child is done. The second one runs, so its card has a live mark and its
+// stops. The notices of the children start the last four turns, which show as
+// one item: a chat with each child. The first child is done. The second one runs, so its card has a live mark and its
 // panel row has "Stop".
 import {
   ago,
@@ -44,6 +44,19 @@ function start(
     end,
     JSON.stringify({ thread: child, title, state: "running" }),
   )
+}
+
+/** The notice that the runner sends when a child ends a turn. */
+function notice(turn: string, at: number, thread: string, text: string): Line {
+  return {
+    turn,
+    ago: at,
+    event: {
+      type: "user.message",
+      text,
+      from: { kind: "thread", thread, toolUseId: "" },
+    },
+  }
 }
 
 export const childSteps: FakeFixture = {
@@ -164,7 +177,7 @@ export const childSteps: FakeFixture = {
       ago: ago(3),
       event: {
         type: "user.message",
-        text: "Child thread Find the login bug finished: the other session checks compare the expiry in ms already.",
+        text: 'Child thread "Find the login bug" finished: The other session checks compare the expiry in ms already.',
         from: {
           kind: "thread",
           thread: BUG_CHILD_ID,
@@ -182,6 +195,83 @@ export const childSteps: FakeFixture = {
       ago(2, 40),
     ),
     result("k3", ago(2, 40)),
+
+    notice(
+      "k4",
+      ago(2, 20),
+      BUG_CHILD_ID,
+      'Child thread "Find the login bug" finished: `session.test.ts` fails on main too. Do I fix it here?',
+    ),
+    runStart("k4", ago(2, 20)),
+    ...call(
+      "k4",
+      8,
+      "mcp__thread__send",
+      {
+        thread: BUG_CHILD_ID,
+        text: "Yes. Fix it in the same pull request.",
+        how: "auto",
+      },
+      ago(2, 15),
+      ago(2, 14),
+      JSON.stringify({ outcome: "started" }),
+    ),
+    ...block(
+      "k4",
+      9,
+      "text",
+      "One more test fails on main. I asked the child to fix it in #421.",
+      ago(2, 12),
+      ago(2, 10),
+    ),
+    result("k4", ago(2, 10)),
+
+    notice(
+      "k5",
+      ago(1, 40),
+      TESTS_CHILD_ID,
+      'Child thread "Run the tests" ended with no success (error_during_execution): The disk is full, and the install stopped halfway.',
+    ),
+    runStart("k5", ago(1, 40)),
+    ...call(
+      "k5",
+      10,
+      "mcp__thread__send",
+      {
+        thread: TESTS_CHILD_ID,
+        text: "I cleared the cache. Run the e2e tests on Safari too.",
+        how: "auto",
+      },
+      ago(1, 12),
+      ago(1, 11),
+      JSON.stringify({ outcome: "started" }),
+    ),
+    ...block(
+      "k5",
+      11,
+      "text",
+      "The test run stopped on a full disk. I started it again.",
+      ago(1, 9),
+      ago(1, 8),
+    ),
+    result("k5", ago(1, 8)),
+
+    notice(
+      "k6",
+      ago(0, 40),
+      BUG_CHILD_ID,
+      'Child thread "Find the login bug" finished: Fixed. All 14 tests pass:\n\n- `session.test.ts` read the clock two times\n- the expiry check now reads it once',
+    ),
+    runStart("k6", ago(0, 40)),
+    ...block(
+      "k6",
+      12,
+      "text",
+      "The login bug and the old test failure are fixed in #421. The Safari run is not done yet.",
+      ago(0, 34),
+      ago(0, 30),
+    ),
+    result("k6", ago(0, 30)),
   ],
 }
 
