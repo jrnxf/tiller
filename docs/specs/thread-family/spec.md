@@ -133,7 +133,7 @@ The summary reaches each place that the views need, with no new moving part. The
 - Its title comes from the `tool.input` of the call.
 - A step with `parentToolUseId` makes no item. So a subagent of a subagent has no line of its own.
 - A foreground call ends at the `step.end` of the call. The status `error` gives `end: "error"`. The status `stopped` or `dropped` gives `end: "stopped"`.
-- A background call does not end at its `step.end`. The event `background.agents` gets a new optional field `ids`, the tool call ids of the live background subagents. A call that an event names is a background call. It ends at the first later `background.agents` event that does not name it.
+- A background call does not end at its `step.end`. The event `background.agents` gets a new optional field `ids`, the tool call ids of the live background subagents. A call that an event names is a background call. It ends at the first later `background.agents` event that does not name it. The optional field `end` of that event (`error` or `stopped`) says that it failed, or that a stop or the end of `claude` cut it.
 - A `result` or a `run.cancel` of a turn ends each call of that turn that is still open, as `stopped`. A background subagent keeps its turn open, so a good end always comes before the `result`.
 - A `run.start` ends each call that is still open, as `stopped`. A new stream has none from before.
 
