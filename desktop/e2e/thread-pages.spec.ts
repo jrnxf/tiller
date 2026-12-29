@@ -296,6 +296,16 @@ test.afterAll(async () => {
 })
 
 /**
+ * Waits until the thread page is gone. The URL changes at once, but the
+ * thread view stays while the Automations page loads (about 1s). A click
+ * back in that time keeps the view and its pages, so no restore runs.
+ */
+async function leftThread(): Promise<void> {
+  await page.waitForURL("app://app/automations")
+  await expect(page.locator('[data-slot="thread-view"]')).toHaveCount(0)
+}
+
+/**
  * Leaves the thread for the Automations page through the Go menu, then opens
  * the thread again from its row in the sidebar, in the window.
  */
@@ -303,7 +313,7 @@ async function awayAndBack(): Promise<void> {
   await hidden.app.evaluate(({ Menu }) => {
     Menu.getApplicationMenu()?.getMenuItemById("automations")?.click()
   })
-  await page.waitForURL("app://app/automations")
+  await leftThread()
   await page.locator(`[data-slot="thin-row"][data-thread="${ID}"]`).click()
   await page.waitForURL(`app://app/threads/${ID}`)
 }
@@ -520,7 +530,7 @@ test("a restore into an older turn shows no tail turn before the jump", async ()
   await hidden.app.evaluate(({ Menu }) => {
     Menu.getApplicationMenu()?.getMenuItemById("automations")?.click()
   })
-  await page.waitForURL("app://app/automations")
+  await leftThread()
   // The turns that show in the view, from the top, after each change of the
   // page and each scroll: a change that could paint. Not each frame: the
   // hidden window paints about one frame a second.
