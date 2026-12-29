@@ -58,6 +58,8 @@ export function treeRowOf(node: TreeNode, view: ChildView): TreeRow {
       ({ summary }) =>
         summary.state === "running" ||
         summary.state === "waiting" ||
+        // The button says "finished", so it hides no failure.
+        summary.state === "failed" ||
         view.needsYou.has(summary.id),
     )
 

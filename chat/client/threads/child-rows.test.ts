@@ -50,14 +50,22 @@ test("with no child rows, the parent answers for the open child", () => {
   expect(rowThatHides(rows, "done")).toBe("parent")
 })
 
-test("the fold of the finished children hides no child that is open or needs the owner", () => {
+test("the fold of the finished children hides no child that is open, failed or needs the owner", () => {
   const { rows, ids } = rowsOf(
-    { read: "idle", asks: "idle", a: "idle", works: "running", b: "idle" },
+    {
+      read: "idle",
+      asks: "idle",
+      a: "idle",
+      works: "running",
+      b: "idle",
+      c: "idle",
+      failed: "failed",
+    },
     { children: "always", needsYou: new Set(["asks"]), selected: "read" },
   )
 
-  expect(ids).toEqual(["parent", "read", "asks", "works"])
-  expect(rows[0]?.finished).toEqual({ count: 2, open: false })
+  expect(ids).toEqual(["parent", "read", "asks", "works", "failed"])
+  expect(rows[0]?.finished).toEqual({ count: 3, open: false })
 })
 
 test("two finished children stay as rows", () => {
