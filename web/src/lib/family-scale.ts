@@ -55,12 +55,14 @@ export function familyScale({
   /** The most ticks. */
   most: number
 }): FamilyScale {
-  const live = [parent, ...parts].some(({ endedAt }) => endedAt === null)
+  // A thread with no entry has no start and no end, and it does not work.
+  const spans = [parent, ...parts].filter(({ startedAt }) => startedAt !== null)
+  const live = spans.some(({ endedAt }) => endedAt === null)
   const starts = parts.flatMap(({ startedAt }) => startedAt ?? [])
   const start = Math.min(...(starts.length > 0 ? starts : [now]))
   const end = live
     ? now
-    : Math.max(...[parent, ...parts].map(({ endedAt }) => endedAt ?? now))
+    : Math.max(start, ...spans.map(({ endedAt }) => endedAt ?? now))
   const span = Math.max(1000, end - start)
   const at = (time: number) =>
     Math.min(1, Math.max(0, (time - start) / span)) * width

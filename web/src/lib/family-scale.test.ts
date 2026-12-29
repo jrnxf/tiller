@@ -37,3 +37,18 @@ test("a subagent of 2 seconds in 5 hours has a bar inside the chart", () => {
   expect(bar(short)?.width).toBe(3)
   expect(bar(last)).toEqual({ left: 597, width: 3 })
 })
+
+// Bug: a child with no entry kept the axis of a finished family at now.
+test("a part with no start does not keep the axis at now", () => {
+  const over = { startedAt: now - 2 * HOUR, endedAt: now - HOUR }
+  const { live, bar } = familyScale({
+    parent: over,
+    parts: [over, { startedAt: null, endedAt: null }],
+    now,
+    width: 600,
+    most: 8,
+  })
+
+  expect(live).toBe(false)
+  expect(bar(over)).toEqual({ left: 0, width: 600 })
+})

@@ -1,6 +1,6 @@
 # Spec: the thread family
 
-Status: approved mock, picks made on 2026-12-29. Not built.
+Status: approved mock, picks made on 2026-12-29. Built.
 Date: 2026-12-29.
 
 Each task has its own file in [issues/](issues/). The layout is in [the issue tracker note](../../agents/issue-tracker.md).
