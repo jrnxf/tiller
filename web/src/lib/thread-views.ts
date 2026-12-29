@@ -10,6 +10,7 @@ import { recall, remember } from "@/lib/remember"
 export const threadViews = [
   { value: "chat", label: "Chat" },
   { value: "tree", label: "Tree" },
+  { value: "timeline", label: "Timeline" },
 ] as const
 
 export type ThreadViewId = (typeof threadViews)[number]["value"]

@@ -199,13 +199,14 @@ export function ProtocolThreadPage({
   const family =
     view === "chat" || noFamily ? undefined : hasChildren ? (
       <FamilyView
+        view={view}
         threadId={threadId}
         summaries={summaries}
         needsYou={snapshot.needsYou}
         onChat={showChat}
       />
     ) : (
-      <FamilySkeleton />
+      <FamilySkeleton view={view} />
     )
   const shownSlots = {
     ...slots,
@@ -275,7 +276,7 @@ export function ThreadPending({ threadId }: { threadId: string }) {
   const slots = known.some((summary) => summary.parent === threadId)
     ? {
         views: { view, onChange: show },
-        ...(view === "chat" ? {} : { family: <FamilySkeleton /> }),
+        ...(view === "chat" ? {} : { family: <FamilySkeleton view={view} /> }),
       }
     : {}
   return known.some((summary) => summary.id === threadId) ? (

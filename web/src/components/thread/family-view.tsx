@@ -13,6 +13,10 @@ import * as React from "react"
 
 import { ChoiceControl } from "@/components/settings-row"
 import { FamilyMark, type FamilyPart } from "@/components/thread/family-parts"
+import {
+  FamilyTimeline,
+  FamilyTimelineSkeleton,
+} from "@/components/thread/family-timeline"
 import { FamilyTree, FamilyTreeSkeleton } from "@/components/thread/family-tree"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -22,8 +26,10 @@ import {
   threadViews,
   toggleFamilySubagents,
   useFamilySubagents,
+  type FamilyViewId,
   type ThreadViewId,
 } from "@/lib/thread-views"
+import { cn } from "@/lib/utils"
 
 /** The view that shows, and the way to another one. */
 export type ThreadViewPick = {
@@ -74,8 +80,9 @@ function Counts({ counts }: { counts: FamilyCounts }) {
 
 const SUMMARY =
   "flex min-h-11 shrink-0 items-center gap-3.5 border-b px-4 py-2 text-xs/4 text-muted-foreground md:px-5"
-const SCROLLER =
-  "min-h-0 flex-1 overflow-y-auto px-4 py-4 [scrollbar-gutter:stable] md:px-5"
+const SCROLLER = "min-h-0 flex-1 overflow-y-auto"
+/** The Timeline has rows of the full width, so it holds its own room. */
+const TREE_ROOM = "px-4 py-4 [scrollbar-gutter:stable] md:px-5"
 const FOOTER =
   "flex min-h-15 shrink-0 items-center gap-3 border-t px-4 py-2.5 mb-[env(safe-area-inset-bottom)] md:px-5"
 
@@ -86,11 +93,13 @@ const withoutSubagents = (thread: FamilyThread): FamilyThread => ({
 })
 
 export function FamilyView({
+  view,
   threadId,
   summaries,
   needsYou,
   onChat,
 }: {
+  view: FamilyViewId
   threadId: string
   /** The threads of the machine of the thread. */
   summaries: readonly ThreadRow[]
@@ -107,7 +116,7 @@ export function FamilyView({
       family?.children.find((child) => child.state === "needs")?.key ??
       threadId,
   )
-  if (family === null) return <FamilySkeleton />
+  if (family === null) return <FamilySkeleton view={view} />
   const { parent, children } = shown
     ? family
     : {
@@ -138,6 +147,7 @@ export function FamilyView({
         : { state: { openAt: { seq, key: crypto.randomUUID() } } }),
     })
   }
+  const Drawing = view === "tree" ? FamilyTree : FamilyTimeline
   return (
     <div data-slot="family-view" className="flex min-h-0 flex-1 flex-col">
       <div className={SUMMARY}>
@@ -158,8 +168,8 @@ export function FamilyView({
           </Toggle>
         )}
       </div>
-      <div className={SCROLLER}>
-        <FamilyTree
+      <div className={cn(SCROLLER, view === "tree" && TREE_ROOM)}>
+        <Drawing
           family={{ parent, children }}
           now={now}
           selected={selected.key}
@@ -183,15 +193,15 @@ export function FamilyView({
 }
 
 /** The shape of the view while the thread list has not come. */
-export function FamilySkeleton() {
+export function FamilySkeleton({ view }: { view: FamilyViewId }) {
   return (
     <div aria-hidden className="flex min-h-0 flex-1 flex-col">
       <div className={SUMMARY}>
         <Skeleton className="h-3 w-52" />
         <Skeleton className="ml-auto h-7 w-24" />
       </div>
-      <div className={SCROLLER}>
-        <FamilyTreeSkeleton />
+      <div className={cn(SCROLLER, view === "tree" && TREE_ROOM)}>
+        {view === "tree" ? <FamilyTreeSkeleton /> : <FamilyTimelineSkeleton />}
       </div>
       <div className={FOOTER}>
         <div className="flex flex-1 flex-col gap-1.5">
