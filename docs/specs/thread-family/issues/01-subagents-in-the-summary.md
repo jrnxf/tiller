@@ -1,6 +1,6 @@
 # The subagents of a thread in its summary
 
-Status: not built.
+Status: built.
 
 Spec: [the thread family](../spec.md), section 5.1.
 

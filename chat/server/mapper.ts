@@ -521,7 +521,11 @@ export function createEventMapper(options: {
   }
 
   function emitBackgroundAgents(): void {
-    emit({ type: "background.agents", count: liveAgents.size })
+    emit({
+      type: "background.agents",
+      count: liveAgents.size,
+      ids: [...liveAgents],
+    })
   }
 
   // True for a call of a background subagent that still runs, or of a

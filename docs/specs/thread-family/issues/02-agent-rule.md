@@ -1,6 +1,6 @@
 # The rule for a subagent or a child thread
 
-Status: not built.
+Status: built.
 
 Spec: [the thread family](../spec.md), section 5.9.
 

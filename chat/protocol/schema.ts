@@ -412,6 +412,7 @@ export const resultEventSchema = z.looseObject({
 export const backgroundAgentsEventSchema = z.looseObject({
   type: z.literal("background.agents"),
   count: z.number(),
+  ids: z.array(z.string()).optional(),
 })
 
 export const mirrorErrorEventSchema = z.looseObject({

@@ -221,6 +221,8 @@ export type ResultEvent = {
 export type BackgroundAgentsEvent = {
   type: "background.agents"
   count: number
+  /** The tool call ids of the Agent calls that run now. An older log has none. */
+  ids?: string[]
 }
 
 /** The session store failed to save a part of the transcript. */

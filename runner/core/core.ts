@@ -694,6 +694,7 @@ export function startRunner(options: RunnerOptions): Runner {
       lastCardAnswer: facts.lastCardAnswer,
       limit: facts.limit,
       spent: facts.spent,
+      ...(facts.subagents === null ? {} : { subagents: facts.subagents }),
       archived: facts.archived,
       ...(tasks.length === 0 ? {} : { tasks: [...tasks] }),
       ...(worktree === null ? {} : { worktree }),
