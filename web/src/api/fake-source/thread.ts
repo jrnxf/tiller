@@ -427,6 +427,9 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
         const child = row.parent === thread.id && !row.archived
         const one = store.thread(row.id)
         if (one === undefined || (one !== thread && !child)) continue
+        const inTurn = row.state === "running" || row.state === "waiting"
+        const settles = command.type === "thread.settle" && command.settled
+        if (one !== thread && settles && inTurn) continue
         const { settled: _was, snooze, returnedAt: _back, ...gaps } = one.gaps
         if (command.type === "thread.snooze") {
           one.gaps =

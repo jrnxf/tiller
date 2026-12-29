@@ -17,7 +17,6 @@ export type SettleThread = {
     | "lastResult"
     | "needsYou"
     | "newsSeq"
-    | "parent"
     | "pullRequests"
     | "returnedAt"
     | "seq"
@@ -70,7 +69,7 @@ export function autoSettleAt(
   now: number,
 ): number | null {
   const [{ summary, keptSeq }] = tree
-  if (summary.archived || summary.parent !== undefined) return null
+  if (summary.archived) return null
   if (isSettled(summary)) return null
   // The owner took it back, and nothing new came since.
   if (keptSeq !== null && (summary.newsSeq ?? summary.seq) === keptSeq) {

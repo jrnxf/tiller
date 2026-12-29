@@ -12,6 +12,7 @@ import {
   REFUSAL,
   repositoryKey,
   isSettled,
+  isSnoozeHeld,
   type HistoryPage,
 } from "@jrnxf/tiller/chat/protocol"
 import { homedir } from "node:os"
@@ -834,11 +835,39 @@ export function startRunner(options: RunnerOptions): Runner {
     for (const source of followers.get(thread) ?? []) source.restate()
   }
 
+  /** The wake time of each thread that the list last showed with a snooze. */
+  const snoozes = new Map<string, number>()
+
+  /**
+   * Keeps the snooze of a tree as one (thread sections spec 4.4). A thread
+   * that raised its hand loses its snooze for good, or the row would go back
+   * to Snoozed when the owner has seen it. A snooze that ends before its time
+   * also ends in the parent and the children that got it with this one.
+   */
+  function followSnooze(host: ThreadHost, summary: ThreadSummary) {
+    const now = clock()
+    const { id: thread, parent, snooze } = summary
+    if (snooze !== undefined) {
+      snoozes.set(thread, snooze.until)
+      if (snooze.until > now && !isSnoozeHeld(summary, now)) host.endSnooze()
+      return
+    }
+    const until = snoozes.get(thread)
+    if (until === undefined) return
+    snoozes.delete(thread)
+    if (until <= now) return
+    for (const one of list.summaries()) {
+      if (one.id !== parent && one.parent !== thread) continue
+      if (one.snooze?.until === until) hosts.get(one.id)?.endSnooze()
+    }
+  }
+
   /** Puts the summary of a thread in the list, or takes it out. */
   function show(thread: string) {
     if (stopped) return
     const host = hosts.get(thread)
     if (host === undefined) {
+      snoozes.delete(thread)
       wakeAtReset(thread, null)
       list.set(thread, null)
       return
@@ -848,6 +877,7 @@ export function startRunner(options: RunnerOptions): Runner {
     wakeAtReset(thread, summary)
     if (summary !== null) list.set(thread, summary)
     notify(thread)
+    if (summary !== null) followSnooze(host, summary)
   }
 
   // One count for each task: a start that opens many threads, or a turn
@@ -1192,6 +1222,7 @@ export function startRunner(options: RunnerOptions): Runner {
   const settling = startSettleLoop({
     trees() {
       const open = list.summaries().filter((one) => !one.archived)
+      const ids = new Set(open.map((one) => one.id))
       const children = new Map<string, string[]>()
       for (const { id, parent } of open) {
         if (parent === undefined) continue
@@ -1201,9 +1232,13 @@ export function startRunner(options: RunnerOptions): Runner {
       }
       const below = (parent: string): string[] =>
         (children.get(parent) ?? []).flatMap((id) => [id, ...below(id)])
-      return open
-        .filter((one) => one.parent === undefined && !isSettled(one))
-        .map(({ id }) => [id, ...below(id)])
+      return (
+        open
+          // A child of an archived or deleted thread is a row of its own.
+          .filter(({ parent }) => parent === undefined || !ids.has(parent))
+          .filter((one) => !isSettled(one))
+          .map(({ id }) => [id, ...below(id)])
+      )
     },
     thread(id) {
       const host = hosts.get(id)
@@ -1318,15 +1353,18 @@ export function startRunner(options: RunnerOptions): Runner {
 
   /**
    * Sends a section command of a parent to each child that is not archived
-   * (thread sections spec 4.2). The id comes from the command, so a retry
-   * has no second effect.
+   * (thread sections spec 4.2). A settle leaves a child in a turn: it would
+   * hide the next question of the child. The id comes from the command, so a
+   * retry has no second effect.
    */
   async function toChildren(
     sent: Extract<Command, { type: "thread.settle" | "thread.snooze" }>,
   ) {
-    for (const { id: child } of list
+    const settles = sent.type === "thread.settle" && sent.settled
+    for (const { id: child, state } of list
       .summaries()
       .filter((one) => one.parent === sent.thread && !one.archived)) {
+      if (settles && (state === "running" || state === "waiting")) continue
       await command({
         ...sent,
         id: causeId(`section:${sent.id}:${child}`),

@@ -576,6 +576,8 @@ function EmptyHome({ view }: { view: RunnerView }) {
 
 /** The most rows of "Settled" before "Show more". */
 const SETTLED_MAX = 10
+/** What "Show more" adds. */
+const SETTLED_STEP = 25
 
 const sectionNames: Record<ThreadSection, string | null> = {
   active: null,
@@ -642,11 +644,11 @@ export function PhoneHome() {
   // more, the lines above name each one.
   const alone = useOtherMachines().length === 0
   const settled = [...views.values()].every(({ state }) => state === "ok")
-  const [allSettled, setAllSettled] = React.useState(false)
+  const [settledMax, setSettledMax] = React.useState(SETTLED_MAX)
   const groups = phoneGroupsOf(snapshot.threads, snapshot.needsYou, now)
   const shown = {
     ...groups,
-    settled: allSettled ? groups.settled : groups.settled.slice(0, SETTLED_MAX),
+    settled: groups.settled.slice(0, settledMax),
   }
   const scroller = React.useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = React.useState(false)
@@ -706,7 +708,7 @@ export function PhoneHome() {
                   count={groups[section].length}
                   snapshot={snapshot}
                   now={now}
-                  onMore={() => setAllSettled(true)}
+                  onMore={() => setSettledMax((max) => max + SETTLED_STEP)}
                 />
               ),
             )}

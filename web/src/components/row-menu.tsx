@@ -147,8 +147,11 @@ export function useRowActions() {
       async snooze(thread: ListThread) {
         try {
           await list.snooze(thread.summary.id, tomorrowAt9(Date.now()))
+          // The snooze ended a settle, so its undo settles again.
           undoToast("Snoozed until tomorrow", thread, () => {
-            void actions.wake(thread)
+            void (isSettled(thread.summary)
+              ? actions.resettle(thread)
+              : actions.wake(thread))
           })
         } catch (error) {
           failed("snooze the thread", error)
@@ -169,9 +172,30 @@ export function useRowActions() {
       async settle(thread: ListThread) {
         try {
           await list.settle(thread.summary.id)
-          undoToast("Settled", thread, () => void actions.unsettle(thread))
+          // The settle ended a snooze, so its undo snoozes again.
+          const { snooze } = thread.summary
+          undoToast("Settled", thread, () => {
+            void (snooze !== undefined &&
+            isSnoozeHeld(thread.summary, Date.now())
+              ? actions.resnooze(thread, snooze.until)
+              : actions.unsettle(thread))
+          })
         } catch (error) {
           failed("settle the thread", error)
+        }
+      },
+      async resettle(thread: ListThread) {
+        try {
+          await list.settle(thread.summary.id)
+        } catch (error) {
+          failed("settle the thread", error)
+        }
+      },
+      async resnooze(thread: ListThread, until: number) {
+        try {
+          await list.snooze(thread.summary.id, until)
+        } catch (error) {
+          failed("snooze the thread", error)
         }
       },
       async unsettle(thread: ListThread) {

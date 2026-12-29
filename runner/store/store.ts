@@ -423,6 +423,11 @@ export type Store = {
   /** The section marks of a thread: none for no thread. */
   sectionMarks(thread: string): SectionMarks
   /**
+   * A write outside a step (rule 2): the end of a snooze that no command
+   * asked for. As the seen mark, it is not an entry.
+   */
+  endSnooze(thread: string): void
+  /**
    * The state name of a thread and the time it got it (protocol 5.17), or
    * null for no thread or no mark yet.
    */
@@ -1699,6 +1704,16 @@ export function openStore(options: StoreOptions): Store {
           .all(),
       )
       return row?.seenSeq ?? null
+    },
+
+    endSnooze(thread) {
+      run(() =>
+        orm
+          .update(threads)
+          .set({ snoozedUntil: null, snoozedAt: null })
+          .where(eq(threads.id, thread))
+          .run(),
+      )
     },
 
     sectionMarks(thread) {

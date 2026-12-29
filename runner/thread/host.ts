@@ -331,6 +331,11 @@ export type ThreadHost = {
    */
   seen(seq: number): number | null
   /**
+   * Ends the snooze of the thread for good, with no command: it raised its
+   * hand, or its tree came back. The end calls `onChange`.
+   */
+  endSnooze(): void
+  /**
    * Fills the repository of the place of a thread that was made with none,
    * as `owner/name`. A name that the place holds stays.
    */
@@ -4178,6 +4183,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       facts.seenSeq = stored
       options.onChange?.()
       return stored
+    },
+    // Not a job of the lane, as the seen mark.
+    endSnooze() {
+      if (deleting || facts.section.snooze === null) return
+      store.endSnooze(thread)
+      facts.section = { ...facts.section, snooze: null }
+      options.onChange?.()
     },
     // Not a job of the lane, as the seen mark: the name is no entry.
     nameRepository(repository) {

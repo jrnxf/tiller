@@ -71,7 +71,7 @@ Two new commands in `chat/protocol/commands.ts`. Each has a receipt, as each com
 
 More rules of the runner:
 
-- A command on a thread with children does the same to each child that is not archived. A child has no settle or snooze action of its own.
+- A command on a thread with children does the same to each child that is not archived. A settle leaves a child whose turn runs or waits, so it never hides the next question of the child. A child has no settle or snooze action of its own.
 - A command of the owner that starts or continues a turn clears the snooze: `message.send`, `approval.answer`, `question.answer`, `turn.retry`.
 - The runner clears a settle whose `settled_seq` is under the `newsSeq` of the thread, at its next write to the row. The section rule does not wait for that.
 - The runner refuses neither command for a thread state. The menu decides what to offer (section 4.9).
@@ -127,6 +127,8 @@ What differs from T3, on purpose:
 | The owner sends a message to a snoozed thread | The snooze ends |
 | The owner wakes it | The top of Active |
 
+A snooze that ends before its time ends for good, in the parent and its children together. So a failure that the owner has seen does not go back to Snoozed.
+
 A failed check with no agent to fix it gives no new state. It does not wake a snoozed thread and does not bring back a settled one. The count of "Needs you" does not show it then. T3 has the same limit. The pull request screen still shows the check.
 
 ### 4.5 The order in each section
@@ -152,7 +154,7 @@ It settles a thread when one of these holds:
 
 It never settles a thread that:
 
-- is archived, settled or a child;
+- is archived, settled or a child of an open thread;
 - is in Working or needs the owner, by the rule of section 4.3, for each thread of its tree;
 - has a message in the queue;
 - the owner un-settled, while no news came since (`newsSeq` equals `kept_seq`);
@@ -165,7 +167,7 @@ More details:
 - The watch adds the end time of GitHub (`mergedAt` or `closedAt`) to its read. A row that was read before this change uses its `read_at`.
 - Each kind of link counts: `open`, `branch` and `link`. Section 8 has the reason.
 - Three settings in the runner settings, with a row each in Settings: "Settle after no activity" (7 days, or off), "Settle when the pull request ends" (on) and "Keep threads with an open pull request" (off).
-- A child thread never settles alone. It follows its parent.
+- A child of an open thread never settles alone. It follows its parent. A child of an archived or deleted thread is a row of its own, so it settles alone.
 - A quiet run never brings a thread back, by rule 3 of section 3 and by `newsSeq`.
 
 ### 4.7 The first launch

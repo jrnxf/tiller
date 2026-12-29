@@ -165,6 +165,8 @@ const CARDS_MAX = 3
 
 /** The most settled rows before "Show more". */
 const SETTLED_MAX = 10
+/** What "Show more" adds. */
+const SETTLED_STEP = 25
 
 /**
  * The parts that open at the end of the list, from the strip over the foot,
@@ -742,7 +744,7 @@ export function ThinSidebar({
   const pins = usePins()
   const [openLow, setOpenLow] = React.useState<ReadonlySet<LowPart>>(new Set())
   const [allCards, setAllCards] = React.useState(false)
-  const [allSettled, setAllSettled] = React.useState(false)
+  const [settledMax, setSettledMax] = React.useState(SETTLED_MAX)
   // A project with no thread left filters nothing: its button could not say
   // why the list is empty.
   const [keptProject, keepProject] = useKept(PROJECT_KEY)
@@ -1014,9 +1016,8 @@ export function ThinSidebar({
         const nodes = sections[section]
         if (!openLow.has(id) || nodes.length === 0) continue
         addHeading(id, label, nodes.length, true)
-        const hidden =
-          section === "settled" && !allSettled ? nodes.length - SETTLED_MAX : 0
-        addNodes(hidden > 0 ? nodes.slice(0, SETTLED_MAX) : nodes, {
+        const hidden = section === "settled" ? nodes.length - settledMax : 0
+        addNodes(hidden > 0 ? nodes.slice(0, settledMax) : nodes, {
           low: true,
         })
         if (hidden > 0) {
@@ -1054,7 +1055,7 @@ export function ThinSidebar({
     needsYou,
     cards,
     allCards,
-    allSettled,
+    settledMax,
     pinned,
     groups,
     parts,
@@ -1068,13 +1069,19 @@ export function ThinSidebar({
     () => items.flatMap((item) => (item.kind === "node" ? [item.node] : [])),
     [items],
   )
-  // A fold that hides the marked row moves the mark to the folded parent, so
-  // the keys never act on a row that is not in view.
-  const markHidden = React.useMemo(() => {
+  // The keys never act on a row that is not in view. A fold that hides the
+  // marked row moves the mark to the folded parent. A row that left the list,
+  // as at a settle, gives the mark to the row that took its place.
+  const [markRows, setMarkRows] = React.useState(rowIds)
+  const markMoves = React.useMemo(() => {
     if (mark === null || rowIds.includes(mark)) return null
-    return foldedAncestor(openNodes, folded, mark)
-  }, [mark, rowIds, openNodes, folded])
-  if (markHidden !== null) setMark(markHidden)
+    const parent = foldedAncestor(openNodes, folded, mark)
+    if (parent !== null) return parent
+    const at = markRows.indexOf(mark)
+    return at === -1 ? null : (rowIds[at] ?? rowIds.at(-1) ?? null)
+  }, [mark, markRows, rowIds, openNodes, folded])
+  if (markRows !== rowIds) setMarkRows(rowIds)
+  if (markMoves !== null) setMark(markMoves)
   // The folded parent that holds the open thread gets a quiet mark.
   const holdsSelected = React.useMemo(
     () =>
@@ -1783,7 +1790,7 @@ export function ThinSidebar({
                         onClick={() =>
                           item.id === "more-cards"
                             ? setAllCards((all) => !all)
-                            : setAllSettled(true)
+                            : setSettledMax((max) => max + SETTLED_STEP)
                         }
                         className={textButton}
                       >

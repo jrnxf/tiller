@@ -35,7 +35,7 @@ Wave 2. Spec: [thread sections](../spec.md), sections 4.1, 4.2, 4.7, 4.9 and 4.1
 - A message to a settled thread brings it back: under "Working" while the turn runs, then at the top of the active list.
 - A quiet run of an automation leaves a settled thread under "Settled".
 - "Un-settle" puts the thread at the top of the active list.
-- "Undo" within 5s puts the row back where it was.
+- "Undo" within 5s takes the row back to the top of the active list. A row that was snoozed before gets its snooze back.
 - After the store step, no thread whose last entry is older than 7 days is in the active list. A thread that runs is not settled by the step.
 - The seen mark and the place of a thread do not change by a settle.
 - `bun preflight` and `bun run test:desktop` pass.
