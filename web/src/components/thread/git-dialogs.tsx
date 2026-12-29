@@ -92,20 +92,38 @@ function errorText(error: unknown): string {
 const DRAFT_DEADLINE_MS = 20_000
 
 /**
- * The draft of one ask: `asked` is the id of the `git.draft` command that
- * the dialog sent. Until the session field names it, the draft runs. A
- * refused ask fails at once, and a late one fails at the deadline.
+ * One ask of the dialog: the id of the `git.draft` command that it sent,
+ * and how the ask ended before a draft came. `running` until the hub
+ * refuses it or the deadline passes. Only the last ask counts.
  */
-function useDraft(
+export type Ask = { id: string; end: "running" | "refused" | "late" }
+
+/**
+ * Ends the ask `id` as `end`. An answer of an earlier ask changes nothing:
+ * its fetch can end after "Draft again" sent the next one.
+ */
+export function endAsk(
+  ask: Ask | null,
+  id: string,
+  end: "refused" | "late",
+): Ask | null {
+  if (ask === null || ask.id !== id || ask.end !== "running") return ask
+  return { id, end }
+}
+
+/**
+ * The state of the draft of an ask. Until the session field names the ask,
+ * the draft runs. A refused ask fails at once, and a late one fails at the
+ * deadline.
+ */
+export function draftState(
   draft: GitDraft | undefined,
-  asked: string | null,
-  refused: boolean,
-  late: boolean,
+  ask: Ask | null,
 ): GitDraft["state"] | null {
-  if (asked === null) return null
-  if (refused) return "failed"
-  const state = draft?.command === asked ? draft.state : "drafting"
-  return state === "drafting" && late ? "failed" : state
+  if (ask === null) return null
+  if (ask.end === "refused") return "failed"
+  const state = draft?.command === ask.id ? draft.state : "drafting"
+  return state === "drafting" && ask.end === "late" ? "failed" : state
 }
 
 /**
@@ -118,9 +136,7 @@ function useAsk(
   send: SendGit,
   body: () => { kind: "commit" | "pr"; paths?: string[] },
 ) {
-  const [asked, setAsked] = React.useState<string | null>(null)
-  const [refused, setRefused] = React.useState(false)
-  const [late, setLate] = React.useState(false)
+  const [current, setCurrent] = React.useState<Ask | null>(null)
   // No clear on unmount: React strict mode runs that cleanup after the
   // first ask, and a late set on a closed dialog does nothing.
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -129,11 +145,11 @@ function useAsk(
     // With no file ticked, nothing can draft: the owner writes the text.
     if (paths !== undefined && paths.length === 0) return
     const id = crypto.randomUUID()
-    setAsked(id)
-    setRefused(false)
-    setLate(false)
+    const end = (how: "refused" | "late") =>
+      setCurrent((last) => endAsk(last, id, how))
+    setCurrent({ id, end: "running" })
     if (timer.current !== null) clearTimeout(timer.current)
-    timer.current = setTimeout(() => setLate(true), DRAFT_DEADLINE_MS)
+    timer.current = setTimeout(() => end("late"), DRAFT_DEADLINE_MS)
     send({
       id,
       thread,
@@ -142,9 +158,9 @@ function useAsk(
       ...(paths === undefined ? {} : { paths }),
     }).then(
       (answer) => {
-        if (answer.state === "refused") setRefused(true)
+        if (answer.state === "refused") end("refused")
       },
-      () => setRefused(true),
+      () => end("refused"),
     )
   }, [thread, send, body])
   const first = React.useRef(false)
@@ -153,7 +169,7 @@ function useAsk(
     first.current = true
     ask()
   }, [ask])
-  return { asked, refused, late, ask }
+  return { current, ask }
 }
 
 /** The skeleton of a message: a subject line, a blank line, two body lines. */
@@ -289,8 +305,8 @@ function CommitForm({
     () => ({ kind: "commit" as const, paths }),
     [paths],
   )
-  const { asked, refused, late, ask } = useAsk(thread, send, body)
-  const state = useDraft(draft, asked, refused, late)
+  const { current, ask } = useAsk(thread, send, body)
+  const state = draftState(draft, current)
   const [message, setMessage] = React.useState("")
   // The ask whose text is in the box: a new ready draft fills it once.
   const [filled, setFilled] = React.useState<string | null>(null)
@@ -489,8 +505,8 @@ function PullRequestForm({
 }) {
   const [head] = React.useState(liveHead)
   const body = React.useCallback(() => ({ kind: "pr" as const }), [])
-  const { asked, refused, late, ask } = useAsk(thread, send, body)
-  const state = useDraft(draft, asked, refused, late)
+  const { current, ask } = useAsk(thread, send, body)
+  const state = draftState(draft, current)
   const [title, setTitle] = React.useState("")
   const [text, setText] = React.useState("")
   const [isDraft, setIsDraft] = React.useState(false)
