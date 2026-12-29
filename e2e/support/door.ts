@@ -312,7 +312,7 @@ export async function startDoorRunner(
     if (errors.length > 0) throw errors[0]
   }
   try {
-    const port = await freePort()
+    let port = await freePort()
     const certificate = await makeCertificate(folder)
     let answers = Promise.resolve()
     const open = (at?: number) =>
@@ -359,11 +359,16 @@ export async function startDoorRunner(
     const request = async (method: string, path: string, body?: unknown) =>
       (await (await send(method, path, body)).json()) as unknown
 
-    const door = (await request("PATCH", "/v1/door", {
-      on: true,
-      port,
-      origin,
-    })) as { state: string }
+    const openDoor = async () =>
+      (await request("PATCH", "/v1/door", { on: true, port, origin })) as {
+        state: string
+      }
+    let door = await openDoor()
+    // Another process can take the free port before the door opens on it.
+    for (let tries = 1; door.state === "port_taken" && tries < 5; tries++) {
+      port = await freePort()
+      door = await openDoor()
+    }
     if (door.state !== "on") throw new Error(`The door is ${door.state}.`)
     return {
       url: origin,
