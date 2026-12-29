@@ -22,13 +22,26 @@ export function familyViewIn(value: unknown): FamilyViewId | undefined {
   return known === "chat" ? undefined : known
 }
 
+/** The thread in an address. */
+export const openThreadId = (pathname: string): string | undefined =>
+  /^\/threads\/([^/]+)/.exec(pathname)?.[1]
+
 /** The view of the open thread, and the way to another one. */
 export function useThreadView(threadId: string | undefined) {
   const navigate = useNavigate()
   const view = useRouterState({
-    select: (state): ThreadViewId =>
-      familyViewIn((state.location.search as { view?: unknown }).view) ??
-      "chat",
+    select: ({ location, matches }): ThreadViewId => {
+      // The location is of the next page from the start of a navigation. The
+      // page of this thread is still here then, and keeps its own view.
+      const at =
+        openThreadId(location.pathname) === threadId
+          ? location
+          : matches.find(({ pathname }) => openThreadId(pathname) === threadId)
+      return (
+        familyViewIn((at?.search as { view?: unknown } | undefined)?.view) ??
+        "chat"
+      )
+    },
   })
   const show = React.useCallback(
     (next: ThreadViewId, { replace = false } = {}) => {

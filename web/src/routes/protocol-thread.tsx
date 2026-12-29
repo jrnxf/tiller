@@ -1,6 +1,7 @@
 // The page of a thread of the protocol source. One route,
 // `/threads/$threadId`, serves each thread. The route opens this page when a
 // thread source holds the id.
+import { familyChildrenOf } from "@jrnxf/tiller/chat/client"
 import { useQuery } from "@tanstack/react-query"
 import { useNavigate, useRouterState } from "@tanstack/react-router"
 import * as React from "react"
@@ -177,7 +178,7 @@ export function ProtocolThreadPage({
   // A thread with child threads has the views of its family (thread family
   // spec 5.2). Until the list comes, no one knows if it has one.
   const { view, show } = useThreadView(threadId)
-  const hasChildren = summaries.some((each) => each.parent === threadId)
+  const hasChildren = familyChildrenOf(summaries, threadId).length > 0
   const listed = listLoaded || (atHome && threadsAtLoad !== undefined)
   const noFamily = view !== "chat" && !hasChildren && listed
   React.useEffect(() => {
@@ -196,8 +197,11 @@ export function ProtocolThreadPage({
       state: { openAt: { seq, key: crypto.randomUUID() } },
     })
   }
+  // While the machine does not answer, no list comes, so the chat shows.
   const family =
-    view === "chat" || noFamily ? undefined : hasChildren ? (
+    view === "chat" ||
+    noFamily ||
+    (blocks && !hasChildren) ? undefined : hasChildren ? (
       <FamilyView
         threadId={threadId}
         summaries={summaries}
@@ -272,12 +276,13 @@ export function ThreadPending({ threadId }: { threadId: string }) {
     ...(threads ?? []),
     ...(archived ?? []),
   ]
-  const slots = known.some((summary) => summary.parent === threadId)
-    ? {
-        views: { view, onChange: show },
-        ...(view === "chat" ? {} : { family: <FamilySkeleton /> }),
-      }
-    : {}
+  const slots =
+    familyChildrenOf(known, threadId).length > 0
+      ? {
+          views: { view, onChange: show },
+          ...(view === "chat" ? {} : { family: <FamilySkeleton /> }),
+        }
+      : {}
   return known.some((summary) => summary.id === threadId) ? (
     <ThreadViewSkeleton threadId={threadId} slots={slots} />
   ) : (
