@@ -139,6 +139,7 @@ export const ThinRow = React.memo(function ThinRow({
   needs,
   quiet,
   inProject,
+  indented,
   child,
   places,
   computers,
@@ -178,6 +179,8 @@ export const ThinRow = React.memo(function ThinRow({
   quiet: boolean
   /** A header or a parent over the row names its project. */
   inProject: boolean
+  /** The row is one step in, under the name of its project. */
+  indented: boolean
   /** The row is a child thread, under its parent. */
   child: boolean
   /** Where each field shows. */
@@ -243,7 +246,8 @@ export const ThinRow = React.memo(function ThinRow({
         <span
           data-slot="row-lead"
           className={cn(
-            "col-start-1 row-start-1 flex min-h-5 items-center self-start pl-2.5",
+            "col-start-1 row-start-1 flex min-h-5 items-center self-start",
+            indented ? "pl-6.5" : "pl-2.5",
             tall && !inProject ? "row-span-2 pr-2.5" : "pr-2",
           )}
         >
@@ -305,7 +309,12 @@ export const ThinRow = React.memo(function ThinRow({
           />
         )}
         {band !== null && (
-          <span className="col-start-1 col-end-5 row-start-3 min-w-0 pl-2.5">
+          <span
+            className={cn(
+              "col-start-1 col-end-5 row-start-3 min-w-0",
+              indented ? "pl-6.5" : "pl-2.5",
+            )}
+          >
             <BandLead openCard={openCard} band={band} />
           </span>
         )}
@@ -391,6 +400,7 @@ export function TreeRows({
   node,
   folded,
   depth = 0,
+  indented = false,
   isTall,
   renderRow,
 }: {
@@ -398,6 +408,8 @@ export function TreeRows({
   /** The parents that hide their children. */
   folded: ReadonlySet<string> | null
   depth?: number
+  /** The top row is one step in, so its children start further in. */
+  indented?: boolean
   /** The top row has two lines and a large icon: its children start further in. */
   isTall: (thread: ListThread) => boolean
   renderRow: (node: TreeNode, fold: RowFold, depth: number) => React.ReactNode
@@ -421,7 +433,11 @@ export function TreeRows({
           data-slot="thread-children"
           className={cn(
             "flex flex-col gap-px",
-            depth === 0 && isTall(node.thread) ? "pl-9" : "pl-6",
+            indented
+              ? "pl-10"
+              : depth === 0 && isTall(node.thread)
+                ? "pl-9"
+                : "pl-6",
           )}
         >
           {node.children.map((child) => (

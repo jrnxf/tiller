@@ -396,7 +396,7 @@ function GroupFace({
 }
 
 const headerClass =
-  "flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-ui font-medium text-muted-foreground outline-none"
+  "flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-ui font-medium text-sidebar-title-new outline-none"
 
 /** The heading of a part of the list: its name and its count. */
 function PartHeading({
@@ -1598,6 +1598,7 @@ export function ThinSidebar({
         needs={needsYou.has(id)}
         quiet={item.low}
         inProject={item.inProject || depth > 0}
+        indented={item.inProject && depth === 0}
         child={depth > 0}
         places={rows.places}
         computers={computers}
@@ -1804,6 +1805,7 @@ export function ThinSidebar({
                       <TreeRows
                         node={item.node}
                         folded={needsOnly ? null : folded}
+                        indented={item.inProject}
                         isTall={isTall}
                         renderRow={(node, fold, depth) =>
                           renderRow(node, fold, depth, item)
