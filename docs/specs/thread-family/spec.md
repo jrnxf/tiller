@@ -1,6 +1,6 @@
 # Spec: the thread family
 
-Status: approved mock, picks made on 2026-12-29. Not built.
+Status: approved mock, picks made on 2026-12-29. Built.
 Date: 2026-12-29.
 
 Each task has its own file in [issues/](issues/). The layout is in [the issue tracker note](../../agents/issue-tracker.md).
@@ -182,11 +182,11 @@ A log from before the field `ids` has no way to name a background subagent. Its 
 ### 5.4 Timeline
 
 - The first row is the parent. Then each child in start order, each with its subagents under it. The subagents of the parent come right under the parent row.
-- The name column is 270px, and 150px at phone width. The axis is sticky at the top.
+- The name column is 270px, and 158px in a view under 640px. The axis is sticky at the top.
 - The axis goes from the earliest start of a child or a listed subagent to now. When nothing in the family has a turn, it ends at the last end. The bar of the parent is cut to this span. A parent can be days older than its first child, so the axis does not start at the start of the parent.
-- The tick step is the smallest of 1m, 5m, 15m, 30m, 1h, 2h, 6h, 12h and 1d that gives 8 ticks or fewer, and 4 or fewer at phone width.
+- The tick step is the smallest of 1m, 5m, 15m, 30m, 1h, 2h, 6h, 12h and 1d that gives 8 ticks or fewer, and 4 or fewer in a view under 640px. A longer family has steps of 2, 4 or more days.
 - A bar is at least 3px wide. The work time stands at the right of the bar. A live family has a line at "now".
-- The colors: live for a thread that works, the needs-you color for one that waits for the owner, the failure color for a failed one, a quiet grey for a finished one.
+- The colors: live for a thread that works, the needs-you color for one that waits for the owner, the failure color for a failed one, a quiet grey for a finished one. The bar of the parent is thin and grey, because it spans the whole axis.
 
 ### 5.5 The summary line and the footer
 
@@ -196,7 +196,7 @@ A log from before the field `ids` has no way to name a background subagent. Its 
 ### 5.6 Phone, keyboard and screen reader
 
 - At phone width the switch is a full-width row under the phone header. It covers no icon.
-- Tree uses the same function. At 390px it gives 2 cards in a row. Timeline halves the ticks and scrolls sideways when it must. The footer keeps the safe area at the bottom.
+- Tree uses the same function. At 390px it gives 2 cards in a row. Timeline halves the ticks and never scrolls sideways. The footer keeps the safe area at the bottom.
 - The check of the phone layout is an automated run at 390px. No task gives the owner a phone pass.
 - Each view is one tab stop with a moving focus. The arrow keys move the focus and the selection: left and right inside a row of cards, up and down between the parent, the rows and the subagent lines. In Timeline, up and down move by row. Enter does the action of the footer. Home goes to the parent.
 - The order in the document is the parent, its subagents, then each child with its subagents. The view is a list with a nested list for each thread.

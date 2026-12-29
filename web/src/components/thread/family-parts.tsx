@@ -27,6 +27,23 @@ export type FamilyViewProps = {
   onOpen: (item: FamilyPart) => void
 }
 
+/** The width of an element, before the first paint and at each change. */
+export function useWidth(
+  ref: React.RefObject<HTMLElement | null>,
+): number | null {
+  const [width, setWidth] = React.useState<number | null>(null)
+  React.useLayoutEffect(() => {
+    const element = ref.current
+    if (element === null) return
+    const read = () => setWidth(element.clientWidth)
+    read()
+    const observer = new ResizeObserver(read)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [ref])
+  return width
+}
+
 /** The mark of a state. A finished part is quiet: most of a run is that. */
 export function FamilyMark({
   state,

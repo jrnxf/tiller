@@ -18,6 +18,7 @@ import { isSettled, isSnoozeHeld } from "@jrnxf/tiller/chat/protocol"
 import {
   ArchiveIcon,
   BotIcon,
+  ChartGanttIcon,
   InboxIcon,
   Maximize2Icon,
   MessageSquareIcon,
@@ -49,6 +50,7 @@ export type PaletteAction =
   // Only while the open thread has child threads (thread family spec 5.7).
   | "thread-view-chat"
   | "thread-view-tree"
+  | "thread-view-timeline"
   | "family-subagents"
 
 /** The routes of the "Go to" group (spec 5.15). */
@@ -87,6 +89,12 @@ export const goToTable: readonly GoTo[] = [
     label: "Tree of this thread",
     icon: NetworkIcon,
     action: "thread-view-tree",
+  },
+  {
+    id: "thread-view-timeline",
+    label: "Timeline of this thread",
+    icon: ChartGanttIcon,
+    action: "thread-view-timeline",
   },
   {
     id: "family-subagents",

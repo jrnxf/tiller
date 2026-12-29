@@ -14,27 +14,13 @@ import { PlaceMark } from "@/components/repo-mark"
 import {
   FamilyButton,
   FamilyMark,
+  useWidth,
   type FamilyPart,
   type FamilyViewProps,
 } from "@/components/thread/family-parts"
 import { Skeleton } from "@/components/ui/skeleton"
 import { familyLayout, type Box } from "@/lib/family-layout"
 import { cn } from "@/lib/utils"
-
-/** The width of an element, before the first paint and at each change. */
-function useWidth(ref: React.RefObject<HTMLElement | null>): number | null {
-  const [width, setWidth] = React.useState<number | null>(null)
-  React.useLayoutEffect(() => {
-    const element = ref.current
-    if (element === null) return
-    const read = () => setWidth(element.clientWidth)
-    read()
-    const observer = new ResizeObserver(read)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [ref])
-  return width
-}
 
 /** Puts a part at its place in the layout. */
 function Placed({ box, children }: { box: Box; children: React.ReactNode }) {

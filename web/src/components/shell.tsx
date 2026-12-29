@@ -608,6 +608,7 @@ function ShellBody() {
         ? {
             "thread-view-chat": () => showThreadView("chat"),
             "thread-view-tree": () => showThreadView("tree"),
+            "thread-view-timeline": () => showThreadView("timeline"),
             ...(threadView === "chat"
               ? {}
               : { "family-subagents": toggleFamilySubagents }),

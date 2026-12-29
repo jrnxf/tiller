@@ -1,6 +1,6 @@
 # The Timeline view
 
-Status: not built.
+Status: built.
 
 Spec: [the thread family](../spec.md), sections 5.4 and 5.6.
 
