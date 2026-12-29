@@ -157,6 +157,14 @@ export const keyTable = [
     action: "Close the top layer",
     places: ["anywhere"],
   },
+  // Only a thread with child threads has more than one view (thread family
+  // spec 5.7).
+  {
+    id: "thread-view-next",
+    chord: { key: "v" },
+    action: "Next view of the thread",
+    places: ["thread"],
+  },
   // The full list (desktop shell issue 06): `useFullListKeys` binds them.
   {
     id: "snooze",

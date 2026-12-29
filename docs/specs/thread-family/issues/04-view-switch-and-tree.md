@@ -1,6 +1,6 @@
 # The view switch and the Tree view
 
-Status: not built.
+Status: built.
 
 Spec: [the thread family](../spec.md), sections 5.2, 5.3, 5.5, 5.6 and 5.7.
 
@@ -37,11 +37,11 @@ The owner cannot see a run of many child threads at once. The sidebar shows rows
 Run each on a local build with the fake source. The fake source has one family (`fixtures/family.ts`): a parent with 2 subagents and 8 children, of which one needs the owner, one failed, two work and four are finished.
 
 - The thread with children shows the switch. A thread with none shows none, and `?view=tree` on it shows Chat.
-- Tree shows the parent on top, 5 cards on one row at 1280px, and the subagent lines under each card.
+- Tree shows the parent on top, 2 rows of 4 cards at 1280px, and the subagent lines under each card.
 - A new subagent in the fake source shows with no reload.
 - A click on a card selects it, and the footer names it. "Open thread" opens the child. "Show in its chat" opens the chat at the Agent call.
 - With the keyboard alone: Tab reaches the view, the arrows move, Enter opens.
-- Back after a switch to Tree returns to Chat, and the chat is at its old scroll place.
+- Back after a switch to Tree returns to Chat, and the chat opens at the turn that the owner read, as after a switch of threads.
 - At 390px: 2 cards in a row, no sideways scroll of the page, the switch under the header.
 - Screenshots: 1280px and 390px, dark and light. Each clickable part has a hover state. No line is brighter where two meet.
 - A reload on `?view=tree` shows the skeleton, then the tree, with no layout shift.

@@ -17,8 +17,11 @@ import {
 import { isSettled, isSnoozeHeld } from "@jrnxf/tiller/chat/protocol"
 import {
   ArchiveIcon,
+  BotIcon,
   InboxIcon,
   Maximize2Icon,
+  MessageSquareIcon,
+  NetworkIcon,
   PauseIcon,
   PlusIcon,
   SquareDashedIcon,
@@ -43,6 +46,10 @@ export type PaletteAction =
   | "machines"
   | "usage"
   | "repositories"
+  // Only while the open thread has child threads (thread family spec 5.7).
+  | "thread-view-chat"
+  | "thread-view-tree"
+  | "family-subagents"
 
 /** The routes of the "Go to" group (spec 5.15). */
 export type GoToRoute =
@@ -68,6 +75,24 @@ export const goToTable: readonly GoTo[] = [
     label: "Full list of threads",
     icon: Maximize2Icon,
     action: "full-list",
+  },
+  {
+    id: "thread-view-chat",
+    label: "Chat of this thread",
+    icon: MessageSquareIcon,
+    action: "thread-view-chat",
+  },
+  {
+    id: "thread-view-tree",
+    label: "Tree of this thread",
+    icon: NetworkIcon,
+    action: "thread-view-tree",
+  },
+  {
+    id: "family-subagents",
+    label: "Show or hide the subagents",
+    icon: BotIcon,
+    action: "family-subagents",
   },
   { id: "needs-you", label: "Needs you", icon: InboxIcon, action: "needs-you" },
   { ...screens.automations, key: "automations" },

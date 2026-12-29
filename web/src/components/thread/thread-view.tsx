@@ -38,6 +38,7 @@ import {
 import * as React from "react"
 
 import { ThreadComposerSkeleton } from "./composer-frame"
+import { ThreadViewSwitch, type ThreadViewPick } from "./family-view"
 import { MessageRail, useSmoothJump } from "./message-rail"
 import { OpenInEditor } from "./open-in-editor"
 import { dropPrimedLog, primedLogOf } from "./thread-composer"
@@ -127,6 +128,13 @@ export type ThreadSlots = {
    * thread of this Mac in the shell.
    */
   terminal?: React.ReactNode
+  /** The views of a thread with child threads. Others have no switch. */
+  views?: ThreadViewPick
+  /**
+   * The family of the thread, in place of the conversation and the composer
+   * (thread family spec 5.2). The panel at the right stays.
+   */
+  family?: React.ReactNode
 }
 
 /** What a slot reads of the thread: its log, its turns and the end scroll. */
@@ -436,6 +444,7 @@ function TopBar({
   panel,
   pending = false,
   openIn = null,
+  views,
 }: {
   title: string
   repository: string | undefined
@@ -456,6 +465,7 @@ function TopBar({
   panel: { open: boolean; toggle: () => void } | null
   /** The thread that "Open in" opens: in the shell, a thread of this Mac. */
   openIn?: string | null
+  views?: ThreadSlots["views"]
 }) {
   return (
     <header
@@ -466,6 +476,7 @@ function TopBar({
       {label !== null && <PlaceMark label={label} repository={repository} />}
       <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        {views !== undefined && <ThreadViewSwitch {...views} />}
         {openIn !== null && <OpenInEditor thread={openIn} />}
         {/* The agent pill waits on the gap of the agent (spec 5.14). */}
         {place === null ? (
@@ -536,6 +547,16 @@ const COLUMN = "max-w-(--chat-width) gap-7 px-2 pt-5 pb-5 md:pt-6"
 
 /** A short thread sits at the bottom, by the composer, as in round 12. */
 const AT_END = "justify-end"
+
+/** The switch of the views under the phone header, in a row of its own. */
+function PhoneViewSwitch({ views }: Pick<ThreadSlots, "views">) {
+  if (views === undefined) return null
+  return (
+    <div className="shrink-0 px-4 pt-1 pb-2">
+      <ThreadViewSwitch {...views} wide />
+    </div>
+  )
+}
 
 /** A skeleton in a shape of its own: the wrapper owns the corners. */
 function Shape({ className }: { className: string }) {
@@ -737,10 +758,24 @@ function EarlierTurnsSkeleton({
  * shows what the thread list knows of the thread, with the toggle of the
  * panel, in the places of the top bar of the view.
  */
-export function ThreadViewSkeleton({ threadId }: { threadId?: string }) {
+export function ThreadViewSkeleton({
+  threadId,
+  slots = {},
+}: {
+  threadId?: string
+  slots?: Pick<ThreadSlots, "views" | "family">
+}) {
   const phone = useIsPhone()
   const head = useSummaryHead(threadId)
   const [panelOpen, togglePanel] = usePanelOpen(threadId)
+  const body = slots.family ?? (
+    <>
+      <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
+        <ThreadTurnsSkeleton />
+      </div>
+      <ThreadComposerSkeleton />
+    </>
+  )
   if (phone) {
     return (
       <div
@@ -749,10 +784,8 @@ export function ThreadViewSkeleton({ threadId }: { threadId?: string }) {
         className="flex h-full min-h-0 flex-col"
       >
         <PhoneHeaderSkeleton />
-        <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
-          <ThreadTurnsSkeleton />
-        </div>
-        <ThreadComposerSkeleton />
+        <PhoneViewSwitch views={slots.views} />
+        {body}
       </div>
     )
   }
@@ -780,17 +813,13 @@ export function ThreadViewSkeleton({ threadId }: { threadId?: string }) {
         <TopBar
           {...head}
           pending
+          views={slots.views}
           reconnecting={false}
           panel={{ open: panelOpen, toggle: togglePanel }}
         />
       )}
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
-            <ThreadTurnsSkeleton />
-          </div>
-          <ThreadComposerSkeleton />
-        </div>
+        <div className="flex min-w-0 flex-1 flex-col">{body}</div>
         {panelOpen && (
           <ThreadPanelSide onClose={togglePanel}>
             <ThreadPanelSkeleton />
@@ -1754,7 +1783,7 @@ export function ThreadView({
   if (connection === "not_found") return <ThreadGone />
   if (!log.live && log.entries.length === 0) {
     return slots.down === undefined ? (
-      <ThreadViewSkeleton threadId={threadId} />
+      <ThreadViewSkeleton threadId={threadId} slots={slots} />
     ) : (
       <div data-slot="thread-view" className="flex h-full min-h-0 flex-col">
         <header className="flex h-[52px] shrink-0 items-center gap-2.5 border-b pr-4 pl-5">
@@ -1822,40 +1851,46 @@ export function ThreadView({
                     : { open: panelOpen, toggle: togglePanel }
                 }
                 openIn={openIn}
+                views={slots.views}
               />
             )}
+            {phone && <PhoneViewSwitch views={slots.views} />}
             <div className="flex min-h-0 flex-1">
               <div className="flex min-w-0 flex-1 flex-col">
-                {draws ? (
-                  <Turns
-                    // A new hit of the log search opens the view again.
-                    key={
-                      openAt === undefined
-                        ? threadId
-                        : `${threadId ?? ""} ${openAt.key}`
-                    }
-                    turns={turns}
-                    threadId={threadId}
-                    earlier={earlier}
-                    endScrollRef={endScrollRef}
-                    sendScrollRef={sendScrollRef}
-                    jump={jump}
-                    dockRef={dock}
-                    runner={{ id: runner ?? null, name: place }}
-                    provider={provider}
-                  />
-                ) : (
-                  <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
-                    <ThreadTurnsSkeleton />
-                  </div>
+                {slots.family ?? (
+                  <>
+                    {draws ? (
+                      <Turns
+                        // A new hit of the log search opens the view again.
+                        key={
+                          openAt === undefined
+                            ? threadId
+                            : `${threadId ?? ""} ${openAt.key}`
+                        }
+                        turns={turns}
+                        threadId={threadId}
+                        earlier={earlier}
+                        endScrollRef={endScrollRef}
+                        sendScrollRef={sendScrollRef}
+                        jump={jump}
+                        dockRef={dock}
+                        runner={{ id: runner ?? null, name: place }}
+                        provider={provider}
+                      />
+                    ) : (
+                      <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
+                        <ThreadTurnsSkeleton />
+                      </div>
+                    )}
+                    {/* It shrinks on a short screen, so the composer stays in view. */}
+                    <div ref={dock} className="flex min-h-0 flex-col">
+                      {slots.cards}
+                    </div>
+                    {slots.planLine}
+                    {slots.composer}
+                    {draws && <AfterComposer scrollRef={endScrollRef} />}
+                  </>
                 )}
-                {/* It shrinks on a short screen, so the composer stays in view. */}
-                <div ref={dock} className="flex min-h-0 flex-col">
-                  {slots.cards}
-                </div>
-                {slots.planLine}
-                {slots.composer}
-                {draws && <AfterComposer scrollRef={endScrollRef} />}
                 {terminalOn && slots.terminal}
               </div>
               {!phone && panelOpen && slots.panel !== undefined && (

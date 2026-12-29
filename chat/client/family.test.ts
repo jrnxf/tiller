@@ -1,0 +1,49 @@
+import { expect, test } from "bun:test"
+
+import { familyOf, familyTime } from "./family"
+import { NOW, summary } from "./threads/summaries.fixtures"
+
+const MINUTE = 60_000
+
+test("a failed child is not finished, and a child with an open card is not at work", () => {
+  const family = familyOf(
+    [
+      summary({ id: "parent", state: "running" }),
+      summary({ id: "failed", parent: "parent", state: "failed" }),
+      summary({ id: "asks", parent: "parent", state: "waiting" }),
+      summary({ id: "works", parent: "parent", state: "running" }),
+      summary({ id: "done", parent: "parent", state: "idle" }),
+    ],
+    "parent",
+    { needsYou: new Set(), now: NOW },
+  )
+
+  expect(family?.counts).toEqual({
+    needs: 1,
+    working: 1,
+    failed: 1,
+    finished: 1,
+  })
+})
+
+test("the time of a child goes on with its turn, and stops at its last entry", () => {
+  const at = {
+    parent: "parent",
+    firstAt: NOW - 30 * MINUTE,
+    lastAt: NOW - 10 * MINUTE,
+  }
+  const family = familyOf(
+    [
+      summary({ id: "parent" }),
+      summary({ ...at, id: "a-works", state: "running", turn: "turn-1" }),
+      summary({ ...at, id: "b-done", state: "idle", turn: undefined }),
+    ],
+    "parent",
+    { needsYou: new Set(), now: NOW },
+  )
+
+  expect(family?.children.map((child) => familyTime(child, NOW))).toEqual([
+    30 * MINUTE,
+    20 * MINUTE,
+  ])
+})

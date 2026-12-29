@@ -173,7 +173,7 @@ A log from before the field `ids` has no way to name a background subagent. Its 
 - One pure function gives the place of each part from the width of the view, the count of children and the count of subagent lines of each. A resize observer of the view gives the width. No layout library: the depth is 1 and a parent has at most 20 children, so the layout is one row rule.
 - The sizes come from the mock: the parent card is 52px high and at most 260px wide. A child card is 66px high, with a title of 2 lines at the most. A subagent line is 20px. The gap is 14px.
 - All children are on one row when each card can be 140px or more. Else the row holds an even count of cards of 168px or more, and the rest wrap to the next rows. Each row is centered under the parent.
-- The lines are one SVG path with one opaque stroke: the foreground at 24% mixed with the background of the view. One path has no overlap that looks brighter.
+- The lines are one SVG path with one stroke of the foreground at 25%. One path paints each point once, so no place where two lines meet looks brighter.
 - The subagents of the parent sit at the right of the parent card when 150px or more are free there. With less room the parent card names their count ("5 child threads, 2 subagents, 1h4m"), and Timeline and Chat show them.
 - A child card shows the title, the state mark, and one of: its work time, "Needs you" or "Failed". The pull request shows as "#412" at the right, with the existing icon of its state.
 - A card that needs the owner has the needs-you border color. A selected card has the accent background. Each card and each line has a hover state and the pointer of a button.

@@ -2,7 +2,7 @@
 // `/threads/$threadId`, serves each thread. The route opens this page when a
 // thread source holds the id.
 import { useQuery } from "@tanstack/react-query"
-import { useRouterState } from "@tanstack/react-router"
+import { useNavigate, useRouterState } from "@tanstack/react-router"
 import * as React from "react"
 
 import { HOME } from "@/api/other-machines"
@@ -21,6 +21,7 @@ import {
   RunnerDownNotice,
   useRunnerView,
 } from "@/components/runner-state"
+import { FamilySkeleton, FamilyView } from "@/components/thread/family-view"
 import { SavedLine } from "@/components/thread/saved-line"
 import { TerminalDrawer } from "@/components/thread/terminal-drawer"
 import { ThreadActionsProvider } from "@/components/thread/thread-actions"
@@ -30,6 +31,7 @@ import { ThreadPanel } from "@/components/thread/thread-panel"
 import { ThreadPlanLine } from "@/components/thread/thread-plan-line"
 import { ThreadView, ThreadViewSkeleton } from "@/components/thread/thread-view"
 import { atDoor } from "@/lib/shell"
+import { useThreadView } from "@/lib/thread-views"
 
 import type { SavedLog, ThreadRow } from "@jrnxf/tiller/chat/client"
 
@@ -172,7 +174,49 @@ export function ProtocolThreadPage({
     }),
     [client, threadId, summaries, summary?.pending],
   )
-  const withDown = down === undefined ? slots : { ...slots, down }
+  // A thread with child threads has the views of its family (thread family
+  // spec 5.2). Until the list comes, no one knows if it has one.
+  const { view, show } = useThreadView(threadId)
+  const hasChildren = summaries.some((each) => each.parent === threadId)
+  const listed = listLoaded || (atHome && threadsAtLoad !== undefined)
+  const noFamily = view !== "chat" && !hasChildren && listed
+  React.useEffect(() => {
+    if (noFamily) show("chat", { replace: true })
+  }, [noFamily, show])
+  const navigate = useNavigate()
+  const showChat = (seq?: number) => {
+    if (seq === undefined) {
+      show("chat")
+      return
+    }
+    void navigate({
+      to: "/threads/$threadId",
+      params: { threadId },
+      search: ({ machine: at }) => (at === undefined ? {} : { machine: at }),
+      state: { openAt: { seq, key: crypto.randomUUID() } },
+    })
+  }
+  const family =
+    view === "chat" || noFamily ? undefined : hasChildren ? (
+      <FamilyView
+        threadId={threadId}
+        summaries={summaries}
+        needsYou={snapshot.needsYou}
+        onChat={showChat}
+      />
+    ) : (
+      <FamilySkeleton />
+    )
+  const shownSlots = {
+    ...slots,
+    ...(down === undefined ? {} : { down }),
+    ...(hasChildren
+      ? {
+          views: { view, onChange: show },
+        }
+      : {}),
+    ...(family === undefined ? {} : { family }),
+  }
   // A hit of the log search opens the thread at its entry.
   const openAt = useRouterState({ select: (s) => s.location.state.openAt })
   return (
@@ -191,7 +235,7 @@ export function ProtocolThreadPage({
             summary={summary}
             info={info}
             threadId={threadId}
-            slots={withDown}
+            slots={shownSlots}
             openAt={openAt}
             saved={saved}
             keepIn={savedThreadsAt(machine)}
@@ -222,15 +266,20 @@ export function ThreadPending({ threadId }: { threadId: string }) {
     ...protocolArchivedThreadsQuery,
     enabled: false,
   })
-  const held =
-    [...snapshot.all, ...snapshot.archived].some(
-      (thread) => thread.summary.id === threadId,
-    ) ||
-    [threads, archived].some((list) =>
-      list?.some((thread) => thread.id === threadId),
-    )
-  return held ? (
-    <ThreadViewSkeleton threadId={threadId} />
+  const { view, show } = useThreadView(threadId)
+  const known = [
+    ...[...snapshot.all, ...snapshot.archived].map((thread) => thread.summary),
+    ...(threads ?? []),
+    ...(archived ?? []),
+  ]
+  const slots = known.some((summary) => summary.parent === threadId)
+    ? {
+        views: { view, onChange: show },
+        ...(view === "chat" ? {} : { family: <FamilySkeleton /> }),
+      }
+    : {}
+  return known.some((summary) => summary.id === threadId) ? (
+    <ThreadViewSkeleton threadId={threadId} slots={slots} />
   ) : (
     <div aria-busy className="h-full" />
   )
