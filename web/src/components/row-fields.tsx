@@ -1,9 +1,9 @@
 // The fields of a thread row (thread sections spec 4.11): the mark of its
 // state, and each field as an icon or with its words, on the line that the
-// owner picked.
+// owner picked. No code measures a line: a value with words ends in an
+// ellipsis, and an icon or a number keeps its size.
 import {
   latestLineOf,
-  placeLabel,
   providerLabelOf,
   rowAgeOf,
   rowChangesOf,
@@ -23,11 +23,16 @@ import * as React from "react"
 import { AgentMark } from "@/components/agent-mark"
 import { PlaceLabel } from "@/components/place-chip"
 import { PullRequestBadge } from "@/components/pull-request-icon"
-import { PlaceMark } from "@/components/repo-mark"
 import { useClockValue } from "@/lib/clock"
+import {
+  linesOfKind,
+  type RowField,
+  type RowLayout,
+  type RowLine,
+  type RowSet,
+  type RowSide,
+} from "@/lib/sidebar-rows"
 import { cn } from "@/lib/utils"
-
-import type { RowField, RowLayout, RowPlace, RowSet } from "@/lib/sidebar-rows"
 
 const markWord: Record<ThreadMark, string> = {
   waits: "Needs you",
@@ -226,7 +231,6 @@ function has({ summary }: ListThread, field: RowField): boolean {
       return summary.place.branch !== undefined
     case "latest":
       return latestLineOf(summary.latestEvent).trim() !== ""
-    case "project":
     case "machine":
     case "time":
     case "agent":
@@ -234,96 +238,91 @@ function has({ summary }: ListThread, field: RowField): boolean {
   }
 }
 
-/** The fields beside the title, up to the mark and the time at the end. */
-const titleOrder: readonly RowField[] = [
-  "changes",
-  "pull-request",
-  "branch",
-  "agent",
-  "machine",
-]
-/** The fields at the start of a line of its own, and the ones at its end. */
-const startOrder: readonly RowField[] = [
-  "project",
-  "machine",
-  "latest",
-  "branch",
-  "changes",
-]
-const endOrder: readonly RowField[] = ["pull-request", "agent"]
-
-type Line = { start: RowField[]; end: RowField[]; time: boolean }
+type LineFields = Record<RowSide, readonly RowField[]>
 
 /** What each line of the row of a thread holds. */
 export type RowShape = {
   /**
    * The start of the title line: the icon of the project, the mark of the
-   * state, or nothing where the line over the title holds the mark.
+   * state, or nothing where a line over the title names the project.
    */
-  lead: "icon" | "large-icon" | "mark" | "none"
-  above: Line | null
-  title: { fields: RowField[]; time: boolean }
-  below: Line | null
+  lead: "icon" | "mark" | "none"
+  /** The line over the title, or null. It starts with the project. */
+  project: LineFields | null
+  title: readonly RowField[]
+  /** The line under the title, or null for a line with nothing to show. */
+  details: LineFields | null
+  /**
+   * The line that holds the mark of the state, or null where the mark leads.
+   * The mark is before the time, or it ends the line where no time shows.
+   */
+  mark: RowLine | null
 }
+
+const holdsTime = (line: LineFields | null) =>
+  line !== null && [...line.left, ...line.right].includes("time")
 
 export function rowShapeOf(
   thread: ListThread,
-  { set, lines, largeIcon }: RowLayout,
+  { set, kind }: RowLayout,
   {
     inProject,
     child,
+    snoozed,
   }: {
     /** A header over the row names its project. */
     inProject: boolean
     /** The row is a child thread: its title, its mark and its time. */
     child: boolean
+    /** A snoozed row always shows when it wakes. */
+    snoozed: boolean
   },
 ): RowShape {
   if (child) {
     return {
       lead: "none",
-      above: null,
-      title: { fields: [], time: true },
-      below: null,
+      project: null,
+      title: ["time"],
+      details: null,
+      mark: "title",
     }
   }
-  const at = (place: RowPlace) => (field: RowField) =>
-    set.places[field] === place &&
-    has(thread, field) &&
-    (field !== "project" || !inProject)
-  const line = (place: RowPlace): Line | null => {
-    const start = startOrder.filter(at(place))
-    const end = endOrder.filter(at(place))
-    const time = at(place)("time")
-    return start.length + end.length > 0 || time ? { start, end, time } : null
+  const lines = linesOfKind[kind]
+  const at = (line: RowLine, side: RowSide) =>
+    set.lines[line][side].filter((field) => has(thread, field))
+  const fieldsOf = (line: RowLine): LineFields => ({
+    left: at(line, "left"),
+    right: at(line, "right"),
+  })
+  const project = lines.includes("project") ? fieldsOf("project") : null
+  const under = lines.includes("details") ? fieldsOf("details") : null
+  const details =
+    under !== null && under.left.length + under.right.length > 0 ? under : null
+  const beside = at("title", "right")
+  const title =
+    snoozed &&
+    !beside.includes("time") &&
+    !holdsTime(project) &&
+    !holdsTime(details)
+      ? [...beside, "time" as const]
+      : beside
+  const lead = project !== null ? "none" : inProject ? "mark" : "icon"
+  const mark = (): RowLine | null => {
+    if (lead === "mark") return null
+    if (title.includes("time")) return "title"
+    if (holdsTime(details)) return "details"
+    return project === null ? "title" : "project"
   }
-  const above = line("above")
-  const below = line("below")
-  const icon = at("title")("project")
-  return {
-    lead: icon
-      ? largeIcon && lines === "2" && below !== null
-        ? "large-icon"
-        : "icon"
-      : above === null
-        ? "mark"
-        : "none",
-    above,
-    title: {
-      fields: titleOrder.filter(at("title")),
-      time: at("title")("time"),
-    },
-    below,
-  }
+  return { lead, project, title, details, mark: mark() }
 }
 
 /** The height of a row, before the list measures it. */
-export function rowHeightOf({ above, below }: RowShape): number {
-  if (above === null) return below === null ? 32 : 48
-  return below === null ? 59 : 78
+export function rowHeightOf({ project, details }: RowShape): number {
+  if (project === null) return details === null ? 32 : 48
+  return details === null ? 56 : 74
 }
 
-type FieldProps = {
+export type FieldProps = {
   thread: ListThread
   openCard: OpenCard | null
   /** The seen mark of the thread (`seenSeqOf`). */
@@ -334,8 +333,6 @@ type FieldProps = {
   needs: boolean
   /** The fields in their full form. */
   full: RowSet["full"]
-  /** The name of the project of the thread, as the list shows it. */
-  project: string
 }
 
 /** The time of a row, or its state in words while it has one. */
@@ -357,8 +354,9 @@ function RowTime({
     return (
       <span
         data-slot="row-status"
+        data-words
         title={age}
-        className={cn("shrink-0", markTone[mark])}
+        className={cn("truncate", markTone[mark])}
       >
         {markWord[mark]}
       </span>
@@ -375,43 +373,41 @@ function RowTime({
 }
 
 /** One field, as its icon or with its words. */
-function Field({
+function FieldValue({
   field,
-  thread,
-  full,
-  project,
-}: FieldProps & { field: RowField }) {
+  mark,
+  onTitle,
+  ...props
+}: FieldProps & {
+  field: RowField
+  mark: React.ReactNode
+  onTitle: boolean
+}) {
+  const { thread, full } = props
   const { summary } = thread
   const words = full[field]
   switch (field) {
-    case "project":
-      return (
-        <span
-          title={placeLabel(summary.place)}
-          className={cn(
-            "flex items-center gap-1",
-            words ? "min-w-0" : "shrink-0",
-          )}
-        >
-          <PlaceMark place={summary.place} machine={thread.source} />
-          {words && <ProjectName name={project} />}
-        </span>
-      )
     case "machine":
-      return <PlaceLabel thread={thread} iconOnly={!words} />
+      return (
+        <PlaceLabel
+          thread={thread}
+          iconOnly={!words}
+          className="max-w-full shrink gap-1 [&>svg]:size-3.25"
+        />
+      )
     case "agent": {
       const agent = providerLabelOf(summary.provider)
       const icon = (
         <AgentMark
           provider={summary.provider}
           title={agent}
-          className="size-3.25"
+          className="size-3.25 shrink-0"
         />
       )
       return words ? (
-        <span className="flex shrink-0 items-center gap-1">
+        <span className="flex min-w-0 items-center gap-1">
           {icon}
-          {agent}
+          <span className="truncate">{agent}</span>
         </span>
       ) : (
         icon
@@ -446,72 +442,134 @@ function Field({
       return <Changes thread={thread} />
     case "latest":
       return (
-        <span data-slot="row-latest" className="flex-1 truncate">
+        <span data-slot="row-latest" className="truncate">
           {latestLineOf(summary.latestEvent)}
         </span>
       )
     case "time":
-      return null
+      return (
+        <>
+          {mark}
+          <RowTime
+            {...props}
+            className={onTitle ? "min-w-5.75 text-right" : undefined}
+          />
+        </>
+      )
   }
 }
 
+/** The values that give up their room first, because their names can be long. */
+const longFields: readonly RowField[] = ["machine", "branch", "latest"]
+
 /**
- * The fields at the end of the title line, from the right: the time, the mark,
- * then the others. The line wraps out of view, so a field with no room leaves
- * whole, and the time leaves last.
+ * The long values shrink before any other one. The factor is this large
+ * because the others still lose a letter to rounding at 100.
  */
+const SHRINKS_FIRST = "shrink-[99999]"
+
+/** True when the field shows words that an ellipsis can cut. */
+export function cuts(field: RowField, full: RowSet["full"]): boolean {
+  return field === "latest" || (field !== "changes" && full[field])
+}
+
+/** One field of a line, in the room that the line leaves for it. */
+export function Field({
+  field,
+  onTitle = false,
+  mark = null,
+  className,
+  ...props
+}: FieldProps & {
+  field: RowField
+  className?: string
+  /** The field shares its line with the title, so it has less room. */
+  onTitle?: boolean
+  /** The mark of the state, for the time. */
+  mark?: React.ReactNode
+}) {
+  const long = longFields.includes(field)
+  return (
+    <span
+      data-field={field}
+      className={cn(
+        "flex items-center overflow-hidden",
+        !cuts(field, props.full) && "shrink-0",
+        cuts(field, props.full) &&
+          field !== "time" &&
+          cn(
+            long && SHRINKS_FIRST,
+            field === "latest"
+              ? "min-w-0"
+              : long && !onTitle
+                ? "min-w-9"
+                : "min-w-3.25",
+            onTitle && "max-w-28",
+          ),
+        // The time is an age while the thread has no state to name.
+        field === "time" && [
+          "shrink-0 gap-1 has-data-words:shrink",
+          mark === null
+            ? "has-data-words:min-w-5.5"
+            : "has-data-words:min-w-9.5",
+        ],
+        className,
+      )}
+    >
+      <FieldValue field={field} onTitle={onTitle} mark={mark} {...props} />
+    </span>
+  )
+}
+
+/** The fields at the end of the title line, with the mark where it is theirs. */
 export function TitleFields({
   shape,
   mark,
   ...props
 }: FieldProps & { shape: RowShape; mark: React.ReactNode }) {
-  const { fields, time } = shape.title
-  // A snoozed row always shows when it wakes.
-  const wakes =
-    props.wakesAt !== null &&
-    shape.above?.time !== true &&
-    shape.below?.time !== true
+  const own = shape.mark === "title" ? mark : null
   return (
     <>
-      {(time || wakes) && (
-        <RowTime {...props} className="min-w-5.75 text-right" />
-      )}
-      {mark}
-      {fields.toReversed().map((field) => (
-        <span
-          key={field}
-          className={cn(
-            "flex shrink-0 items-center",
-            field === "branch" && "max-w-21",
-          )}
-        >
-          <Field field={field} {...props} />
-        </span>
+      {shape.title.map((field) => (
+        <Field key={field} field={field} onTitle mark={own} {...props} />
       ))}
+      {!shape.title.includes("time") && own}
     </>
   )
 }
 
-/** The fields of a line over or under the title. */
+/** The fields of a line over or under the title, at its two ends. */
 export function FieldLine({
-  line,
-  mark = null,
+  fields,
+  mark,
   ...props
-}: FieldProps & { line: Line; mark?: React.ReactNode }) {
+}: FieldProps & {
+  fields: LineFields
+  /** The mark of the state, or null where another place has it. */
+  mark: React.ReactNode
+}) {
+  const { left, right } = fields
+  const alone = left.includes("time") || right.includes("time") ? null : mark
   return (
     <>
-      {line.start.map((field) => (
-        <Field key={field} field={field} {...props} />
+      {left.map((field) => (
+        <Field key={field} field={field} mark={mark} {...props} />
       ))}
-      {(line.end.length > 0 || line.time || mark !== null) && (
-        <span className="ml-auto flex shrink-0 items-center gap-1.75">
-          {line.end.map((field) => (
-            <Field key={field} field={field} {...props} />
-          ))}
-          <span className="flex items-center gap-1 empty:hidden">
-            {mark}
-            {line.time && <RowTime {...props} />}
-          </span>
+      {/* No box around them: each one must keep its own least width. */}
+      {right.map((field, index) => (
+        <Field
+          key={field}
+          field={field}
+          mark={mark}
+          className={index === 0 ? "ml-auto" : "-ml-0.5"}
+          {...props}
+        />
+      ))}
+      {alone !== null && (
+        <span
+          className={cn("shrink-0", right.length === 0 ? "ml-auto" : "-ml-0.5")}
+        >
+          {alone}
         </span>
       )}
     </>

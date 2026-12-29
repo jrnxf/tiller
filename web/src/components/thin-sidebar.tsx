@@ -121,6 +121,7 @@ import {
 } from "@/components/ui/tooltip"
 import { SearchRow, SidebarTop } from "@/components/window-bar"
 import { GROUP_FLASH_MS, useGroupFlasher } from "@/components/workspace/parts"
+import { quietAnnouncements, useDragEscape } from "@/hooks/use-drag"
 import { reducedMotion } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
 import { keyAria, keyLabel, keyRow, type KeyId } from "@/lib/keys"
@@ -324,17 +325,6 @@ export function RowStatus({
       </span>
     </span>
   )
-}
-
-/**
- * dnd-kit says nothing: its words name the raw key of a group. The sidebar
- * speaks the moves itself, with the name that the header shows.
- */
-const quietAnnouncements = {
-  onDragStart: () => undefined,
-  onDragOver: () => undefined,
-  onDragEnd: () => undefined,
-  onDragCancel: () => undefined,
 }
 
 /** The commands of the menu of a group header, with their stable ids. */
@@ -804,7 +794,12 @@ export function ThinSidebar({
   )
   const shapeOf = React.useCallback(
     ({ node, inProject }: NodeItem) =>
-      rowShapeOf(node.thread, layout, { inProject, child: false }),
+      rowShapeOf(node.thread, layout, {
+        inProject,
+        child: false,
+        // The time to the wake changes no height.
+        snoozed: false,
+      }),
     [layout],
   )
   const groupStart =
@@ -1113,9 +1108,6 @@ export function ThinSidebar({
     childView,
     openLow,
   ])
-  // Rows under no project header: the pinned, snoozed and settled ones.
-  const looseRows =
-    !needsOnly && items.some((item) => item.kind === "node" && !item.inProject)
   // The open parts of the list, for the rows that only a parent hides.
   const openTrees = React.useMemo(
     () => items.flatMap((item) => (item.kind === "node" ? [item.tree] : [])),
@@ -1394,21 +1386,8 @@ export function ThinSidebar({
     }
   }, [dragging, aim])
   // Escape during a drag only puts the header back. The sheet would close
-  // and the shell would turn the filter off (its Esc, spec 5.16), so the
-  // sidebar takes the key first. The drag stops on the `code` of a key, and
-  // Base UI and the shell read its `key`: a key with the code alone reaches
-  // the drag only.
-  React.useEffect(() => {
-    if (!dragging) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return
-      event.preventDefault()
-      event.stopPropagation()
-      document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape" }))
-    }
-    window.addEventListener("keydown", onKey, true)
-    return () => window.removeEventListener("keydown", onKey, true)
-  }, [dragging])
+  // and the shell would turn the filter off (its Esc, spec 5.16).
+  useDragEscape(dragging)
   const dragFrom = drag === null ? -1 : shownKeys.indexOf(drag.key)
   /** The gap of a drop, or null where the drop moves nothing. */
   const dropOf = (slot: number | null) =>
@@ -1697,7 +1676,6 @@ export function ThinSidebar({
             onProject={keepProject}
             rows={rows}
             onRows={setRows}
-            loose={looseRows}
           />
         }
       >
@@ -1859,7 +1837,7 @@ export function ThinSidebar({
                         row={item.tree}
                         onToggleFinished={toggleFinished}
                         start={startOf(item)}
-                        line={treeLineOf(startOf(item), shapeOf(item))}
+                        line={treeLineOf(startOf(item))}
                         renderRow={(row, depth, start) =>
                           renderRow(row, depth, start, item)
                         }

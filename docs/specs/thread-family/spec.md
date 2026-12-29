@@ -55,13 +55,13 @@ The build is a success when all of these are true:
 | The thread view reads the joined list already | `web/src/components/thread/thread-view.tsx:634` |
 | The child threads of a thread are the summaries whose `parent` is it. `GET /v1/threads` has no filter by parent | `chat/client/thread-panel.ts:630-643` |
 | The list tree puts a child under its parent, oldest start first. A child whose parent is not in the list sits at the top level | `chat/client/threads/tree.ts:1-5`, `chat/client/threads/tree.ts:41-70` |
-| The sidebar hides the children of each parent that is not open, and keeps the open parents on the device | `web/src/components/thin-sidebar.tsx:163-167`, `web/src/components/thin-sidebar.tsx:924-936` |
-| A closed parent row shows the most urgent mark of its children | `web/src/components/thin-sidebar.tsx:1621-1626` |
-| The count on a parent row is a button that opens and closes the children | `web/src/components/sidebar-row.tsx:369-384` |
+| The sidebar hides the children of each parent that is not open, and keeps the open parents on the device | `web/src/components/thin-sidebar.tsx` |
+| A closed parent row shows the most urgent mark of its children | `web/src/components/thin-sidebar.tsx` |
+| The count on a parent row is a button that opens and closes the children | `web/src/components/sidebar-row.tsx` |
 | The full list has no rows of its own. The thin sidebar draws them | `web/src/components/full-list.tsx:1-6` |
-| The sidebar choices are one object on the device, read with a default for each part | `web/src/lib/sidebar-rows.ts:161-182`, `web/src/lib/sidebar-rows.ts:262-282` |
-| The List options popover has the control "Needs you" | `web/src/components/sidebar-filter.tsx:426-428` |
-| The tree lines of the sidebar have an opaque color, mixed with the sidebar background | `web/src/index.css:1134-1137` |
+| The sidebar choices are one object on the device, read with a default for each part | `web/src/lib/sidebar-rows.ts` |
+| The List options popover has the control "Needs you" | `web/src/components/sidebar-filter.tsx` |
+| The tree lines of the sidebar have an opaque color, mixed with the sidebar background | `web/src/index.css` |
 | The thread route keeps only `machine` in its search | `web/src/router.tsx:270-271` |
 | The thread view can open at the entry of a `seq`, and loads history pages until that entry shows | `web/src/router.tsx:643-645`, `web/src/components/thread/thread-view.tsx:890-893` |
 | The text that the agent gets for the thread tools is `toolInstructions.thread` | `runner/tools/index.ts:25-33` |

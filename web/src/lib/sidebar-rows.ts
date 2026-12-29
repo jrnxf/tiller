@@ -6,112 +6,169 @@ import * as React from "react"
 import type { ChildSetting } from "@jrnxf/tiller/chat/client"
 
 /**
- * The facts that a row can show. The title and the state always show. `forms`
- * names the small form and the full one, for a field that has two.
+ * The facts that a row can show. The title, the project and the state always
+ * show, so they are not here. `forms` names the small form and the full one,
+ * for a field that has two.
  */
 export const rowFields = [
-  { id: "project", label: "Project", forms: ["icon", "name"] },
-  { id: "machine", label: "Machine", forms: ["icon", "name"] },
-  { id: "agent", label: "Agent", forms: ["icon", "name"] },
-  { id: "pull-request", label: "Pull request", forms: ["icon", "number"] },
-  { id: "branch", label: "Branch", forms: ["icon", "name"] },
+  { id: "machine", label: "Machine", forms: ["Icon", "Name"] },
+  { id: "agent", label: "Agent", forms: ["Icon", "Name"] },
+  { id: "pull-request", label: "Pull request", forms: ["Icon", "Number"] },
+  { id: "branch", label: "Branch", forms: ["Icon", "Name"] },
   { id: "changes", label: "Changes", forms: null },
   { id: "latest", label: "Latest activity", forms: null },
-  { id: "time", label: "Time", forms: ["age", "state"] },
+  { id: "time", label: "Time", forms: ["Age", "State"] },
 ] as const
 
 export type RowField = (typeof rowFields)[number]["id"]
 
-/** Where a field shows in a row: on the line of the title, or over or under it. */
-export type RowPlace = "above" | "title" | "below"
-
-/** The lines of a row at the most. With 3, the title is in the middle. */
+/** The lines of a row at the most. */
 export const rowLines = ["1", "2", "3"] as const
 
 export type RowLines = (typeof rowLines)[number]
 
-/** The places of a row of so many lines, from the top. */
-export const linePlaces: Readonly<
-  Record<RowLines, readonly { id: RowPlace; label: string }[]>
-> = {
-  "1": [{ id: "title", label: "Title" }],
-  "2": [
-    { id: "title", label: "Title" },
-    { id: "below", label: "Below" },
-  ],
-  "3": [
-    { id: "above", label: "Above" },
-    { id: "title", label: "Title" },
-    { id: "below", label: "Below" },
-  ],
+/** A line of a row: the project over the title, or the details under it. */
+export type RowLine = "project" | "title" | "details"
+
+/** The end of a line that a field is at. The title takes the left of its line. */
+export type RowSide = "left" | "right"
+
+/**
+ * The rows that keep fields of their own: one for each number of lines, and
+ * the two lines of a row under the header of its project.
+ */
+export type RowKind = RowLines | "grouped"
+
+/** The lines of each kind of row, from the top. */
+export const linesOfKind: Readonly<Record<RowKind, readonly RowLine[]>> = {
+  "1": ["title"],
+  "2": ["project", "title"],
+  "3": ["project", "title", "details"],
+  grouped: ["title", "details"],
 }
 
-/** The latest activity is a long text, so it never shows beside the title. */
-export function fits(field: RowField, place: RowPlace): boolean {
-  return field !== "latest" || place !== "title"
-}
+type LineFields = Readonly<Record<RowSide, readonly RowField[]>>
 
-/** The fields of a row: the place of each one, and the ones in their full form. */
+/** The fields of a row in their order, and the ones in their full form. */
 export type RowSet = {
-  /** Null: the field shows only in the hover card. */
-  places: Readonly<Record<RowField, RowPlace | null>>
+  /** A field on no line shows only in the hover card. */
+  lines: Readonly<Record<RowLine, LineFields>>
   full: Readonly<Record<RowField, boolean>>
 }
 
+/** The sides of a line that take fields. */
+export function sidesOf(line: RowLine): readonly RowSide[] {
+  return line === "title" ? ["right"] : ["left", "right"]
+}
+
+/** The latest activity is a long text, so it needs the left of the details. */
+export function fits(field: RowField, line: RowLine, side: RowSide): boolean {
+  if (!sidesOf(line).includes(side)) return false
+  return field !== "latest" || (line === "details" && side === "left")
+}
+
+const NONE: LineFields = { left: [], right: [] }
+
+function fullOf(of: (field: RowField) => boolean): RowSet["full"] {
+  return Object.fromEntries(rowFields.map(({ id }) => [id, of(id)])) as Record<
+    RowField,
+    boolean
+  >
+}
+
 function rowSet(
-  places: Partial<Record<RowField, RowPlace>>,
+  lines: Partial<Record<RowLine, Partial<LineFields>>>,
   full: readonly RowField[],
 ): RowSet {
-  const each = <T>(of: (field: RowField) => T) =>
-    Object.fromEntries(rowFields.map(({ id }) => [id, of(id)])) as Record<
-      RowField,
-      T
-    >
   return {
-    places: each((field) => places[field] ?? null),
-    full: each((field) => full.includes(field)),
+    lines: {
+      project: { ...NONE, ...lines.project },
+      title: { ...NONE, ...lines.title },
+      details: { ...NONE, ...lines.details },
+    },
+    full: fullOf((field) => full.includes(field)),
   }
 }
 
-/** The fields before the owner changes one, for each number of lines. */
-export const defaultSets: Readonly<Record<RowLines, RowSet>> = {
+/** The fields before the owner changes one. Three lines are as in T3 Code. */
+export const defaultSets: Readonly<Record<RowKind, RowSet>> = {
   "1": rowSet(
-    {
-      project: "title",
-      machine: "title",
-      agent: "title",
-      "pull-request": "title",
-      time: "title",
-    },
+    { title: { right: ["pull-request", "agent", "machine", "time"] } },
     [],
   ),
   "2": rowSet(
     {
-      project: "title",
-      machine: "title",
-      agent: "title",
-      time: "title",
-      latest: "below",
-      "pull-request": "below",
+      project: { left: ["machine"], right: ["time"] },
+      title: { right: ["pull-request", "agent"] },
     },
-    ["pull-request"],
+    ["machine", "time"],
   ),
   "3": rowSet(
     {
-      project: "above",
-      machine: "above",
-      time: "above",
-      branch: "below",
-      "pull-request": "below",
-      agent: "below",
+      project: { right: ["time"] },
+      details: { left: ["machine"], right: ["pull-request", "agent"] },
     },
-    ["project", "machine", "time", "branch", "pull-request"],
+    ["machine", "time"],
+  ),
+  grouped: rowSet(
+    {
+      title: { right: ["agent", "machine", "time"] },
+      details: { left: ["latest"], right: ["pull-request"] },
+    },
+    ["pull-request"],
   ),
 }
 
+/** Where a field is in a row. `index` counts the other fields of the side. */
+export type FieldPlace = { line: RowLine; side: RowSide; index: number }
+
+const allLines = linesOfKind["3"]
+
+/** The place of a field, or null for one that does not show. */
+export function placeOfField(set: RowSet, field: RowField): FieldPlace | null {
+  for (const line of allLines) {
+    for (const side of sidesOf(line)) {
+      const index = set.lines[line][side].indexOf(field)
+      if (index !== -1) return { line, side, index }
+    }
+  }
+  return null
+}
+
+/** The set with the field at the place, or with no such field for null. */
+export function placeField(
+  set: RowSet,
+  field: RowField,
+  place: FieldPlace | null,
+): RowSet {
+  const side = (line: RowLine, at: RowSide): readonly RowField[] => {
+    const others = set.lines[line][at].filter((each) => each !== field)
+    return place?.line === line && place.side === at
+      ? others.toSpliced(place.index, 0, field)
+      : others
+  }
+  const line = (id: RowLine): LineFields => ({
+    left: side(id, "left"),
+    right: side(id, "right"),
+  })
+  return {
+    ...set,
+    lines: {
+      project: line("project"),
+      title: line("title"),
+      details: line("details"),
+    },
+  }
+}
+
 export function sameSet(a: RowSet, b: RowSet): boolean {
-  return rowFields.every(
-    ({ id }) => a.places[id] === b.places[id] && a.full[id] === b.full[id],
+  return (
+    rowFields.every(({ id }) => a.full[id] === b.full[id]) &&
+    allLines.every((line) =>
+      sidesOf(line).every(
+        (side) => a.lines[line][side].join() === b.lines[line][side].join(),
+      ),
+    )
   )
 }
 
@@ -155,14 +212,6 @@ export const indents = [
 
 export type Indent = (typeof indents)[number]["value"]
 
-/** The icon of the project at the start of a row of two lines. */
-export const iconSizes = [
-  { value: "small", label: "Small" },
-  { value: "large", label: "Large" },
-] as const
-
-export type IconSize = (typeof iconSizes)[number]["value"]
-
 /** Where the buttons of a row show on hover. */
 export const buttonPlaces = [
   { value: "over", label: "Over fields" },
@@ -177,10 +226,9 @@ export type SidebarRows = {
   children: ChildSetting
   indent: Indent
   lines: RowLines
-  icon: IconSize
   buttons: ButtonPlace
-  /** Each number of lines keeps its own fields. */
-  sets: Readonly<Record<RowLines, RowSet>>
+  /** Each kind of row keeps its own fields. */
+  sets: Readonly<Record<RowKind, RowSet>>
 }
 
 const DEFAULT: SidebarRows = {
@@ -189,7 +237,6 @@ const DEFAULT: SidebarRows = {
   children: "needs",
   indent: "small",
   lines: "2",
-  icon: "small",
   buttons: "over",
   sets: defaultSets,
 }
@@ -202,30 +249,28 @@ export function linesOf(rows: SidebarRows): RowLines {
   return rows.groupBy === "project" && rows.lines === "3" ? "2" : rows.lines
 }
 
+/** The kind of the rows that the list shows. */
+export function kindOf(rows: SidebarRows): RowKind {
+  const lines = linesOf(rows)
+  return rows.groupBy === "project" && lines === "2" ? "grouped" : lines
+}
+
 /** What a row needs to draw itself. */
 export type RowLayout = {
-  lines: RowLines
+  kind: RowKind
   set: RowSet
-  /** The icon of the project is 26px in a row of two lines. */
-  largeIcon: boolean
   buttons: ButtonPlace
 }
 
 export function layoutOf(rows: SidebarRows): RowLayout {
-  const lines = linesOf(rows)
-  return {
-    lines,
-    set: rows.sets[lines],
-    largeIcon: rows.icon === "large",
-    buttons: rows.buttons,
-  }
+  const kind = kindOf(rows)
+  return { kind, set: rows.sets[kind], buttons: rows.buttons }
 }
 
 /** The rows of the "Needs you" filter: one line, over the line of the owner. */
 export const filterLayout: RowLayout = {
-  lines: "1",
+  kind: "1",
   set: defaultSets["1"],
-  largeIcon: false,
   buttons: "over",
 }
 
@@ -247,34 +292,43 @@ const oneOf = <T extends string>(
 
 type Kept<T> = Partial<Record<keyof T, unknown>> | null | undefined
 
-function readSet(lines: RowLines, value: unknown): RowSet {
+/** The kept fields of a kind of row: each known field once, where it fits. */
+function readSet(kind: RowKind, value: unknown): RowSet {
   const from = value as Kept<RowSet>
-  const places = (from?.places ?? {}) as Kept<RowSet["places"]>
-  const full = (from?.full ?? {}) as Kept<RowSet["full"]>
-  const fallback = defaultSets[lines]
-  const place = (field: RowField): RowPlace | null => {
-    const kept = places?.[field]
-    if (kept === null) return null
-    const allowed = linePlaces[lines]
-      .map(({ id }) => id)
-      .filter((id) => fits(field, id))
-    return allowed.find((id) => id === kept) ?? fallback.places[field]
+  const fallback = defaultSets[kind]
+  if (typeof from?.lines !== "object" || from.lines === null) return fallback
+  const lines = from.lines as Kept<RowSet["lines"]>
+  const full = from.full as Kept<RowSet["full"]>
+  const seen = new Set<RowField>()
+  const side = (line: RowLine, at: RowSide): readonly RowField[] => {
+    if (!linesOfKind[kind].includes(line)) return []
+    const kept = (lines?.[line] as Kept<LineFields>)?.[at]
+    if (!Array.isArray(kept)) return []
+    return kept.flatMap((each: unknown) => {
+      const field = rowFields.find(({ id }) => id === each)?.id
+      if (field === undefined || seen.has(field) || !fits(field, line, at)) {
+        return []
+      }
+      seen.add(field)
+      return [field]
+    })
   }
+  const line = (id: RowLine): LineFields => ({
+    left: side(id, "left"),
+    right: side(id, "right"),
+  })
   return {
-    places: Object.fromEntries(
-      rowFields.map(({ id }) => [id, place(id)]),
-    ) as RowSet["places"],
-    full: Object.fromEntries(
-      rowFields.map(({ id }) => [
-        id,
-        known([true, false], full?.[id], fallback.full[id]),
-      ]),
-    ) as RowSet["full"],
+    lines: {
+      project: line("project"),
+      title: line("title"),
+      details: line("details"),
+    },
+    full: fullOf((id) => known([true, false], full?.[id], fallback.full[id])),
   }
 }
 
 /** The kept choice. A part that this app does not know gives its default. */
-function readRows(text: string | null): SidebarRows {
+export function readRows(text: string | null): SidebarRows {
   try {
     const from = JSON.parse(text ?? "{}") as Kept<SidebarRows>
     const sets = (from?.sets ?? {}) as Kept<SidebarRows["sets"]>
@@ -284,12 +338,12 @@ function readRows(text: string | null): SidebarRows {
       children: oneOf(childSettings, from?.children, DEFAULT.children),
       indent: oneOf(indents, from?.indent, DEFAULT.indent),
       lines: known(rowLines, from?.lines, DEFAULT.lines),
-      icon: oneOf(iconSizes, from?.icon, DEFAULT.icon),
       buttons: oneOf(buttonPlaces, from?.buttons, DEFAULT.buttons),
       sets: {
         "1": readSet("1", sets?.["1"]),
         "2": readSet("2", sets?.["2"]),
         "3": readSet("3", sets?.["3"]),
+        grouped: readSet("grouped", sets?.grouped),
       },
     }
   } catch {
