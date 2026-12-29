@@ -579,11 +579,14 @@ function noteSubagents(
       return close([id], status === "error" ? "error" : "stopped")
     }
     case "background.agents": {
-      const { ids } = event as BackgroundAgentsEvent
+      const { ids, end } = event as BackgroundAgentsEvent
       if (ids === undefined) return facts
       const gone = [...fold.background].filter((id) => !ids.includes(id))
       fold.background = new Set(ids)
-      return close(gone.filter((id) => fold.open.has(id)))
+      return close(
+        gone.filter((id) => fold.open.has(id)),
+        end,
+      )
     }
     case "run.cancel":
     case "result":
