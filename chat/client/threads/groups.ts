@@ -25,6 +25,34 @@ export function placeLabel(place: ThreadPlace): string {
   return repositoryLabel(place) ?? "No project"
 }
 
+/** The last part of a label: "tiller" of "example/tiller". */
+function lastPart(label: string): string {
+  return label.split("/").at(-1) ?? label
+}
+
+/**
+ * The short name of each group, by its key: the name of its repository. The
+ * owner stays only on a name that two groups share.
+ */
+export function shortNames(
+  groups: readonly ThreadGroup[],
+): ReadonlyMap<string, string> {
+  const labels = groups.map((group) => placeLabel(group.place))
+  const counts = new Map<string, number>()
+  for (const label of labels) {
+    const name = lastPart(label).toLowerCase()
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  return new Map(
+    groups.map((group, index) => {
+      const label = labels[index] ?? ""
+      const name = lastPart(label)
+      const shared = (counts.get(name.toLowerCase()) ?? 0) > 1
+      return [group.key, shared ? label : name]
+    }),
+  )
+}
+
 /** The key of the group of a place: "" for a place with no project. */
 export function placeKey(place: ThreadPlace): string {
   return place.repository ?? place.folder ?? ""

@@ -1,89 +1,115 @@
 // The rows that a person builds for the sidebar (thread sections spec 4.11):
-// the place of each field, the groups of the list, and the form of a thread
-// that needs the owner. The device keeps them.
+// the lines of a row, the place and the form of each field, the groups of the
+// list, and the form of a thread that needs the owner. The device keeps them.
 import * as React from "react"
 
-/** The facts that a row can show. The title and the state always show. */
+/**
+ * The facts that a row can show. The title and the state always show. `forms`
+ * names the small form and the full one, for a field that has two.
+ */
 export const rowFields = [
-  { id: "pull-request", label: "Pull request" },
-  { id: "time", label: "Time" },
-  { id: "computer", label: "Computer" },
-  { id: "agent", label: "Agent" },
-  { id: "changes", label: "Changes" },
-  { id: "branch", label: "Branch" },
-  { id: "latest", label: "Latest activity" },
+  { id: "project", label: "Project", forms: ["icon", "name"] },
+  { id: "machine", label: "Machine", forms: ["icon", "name"] },
+  { id: "agent", label: "Agent", forms: ["icon", "name"] },
+  { id: "pull-request", label: "Pull request", forms: ["icon", "number"] },
+  { id: "branch", label: "Branch", forms: ["icon", "name"] },
+  { id: "changes", label: "Changes", forms: null },
+  { id: "latest", label: "Latest activity", forms: null },
+  { id: "time", label: "Time", forms: ["age", "state"] },
 ] as const
 
 export type RowField = (typeof rowFields)[number]["id"]
 
-/** Where a field shows: a line of the row, or only the card on hover. */
-export const fieldPlaces = [
-  { id: "line-1", label: "Line 1" },
-  { id: "line-2", label: "Line 2" },
-  { id: "hover", label: "Hover" },
-] as const
+/** Where a field shows in a row: on the line of the title, or over or under it. */
+export type RowPlace = "above" | "title" | "below"
 
-export type FieldPlace = (typeof fieldPlaces)[number]["id"]
+/** The lines of a row at the most. With 3, the title is in the middle. */
+export const rowLines = ["1", "2", "3"] as const
 
-export type RowPlaces = Readonly<Record<RowField, FieldPlace>>
+export type RowLines = (typeof rowLines)[number]
 
-/** A long text has no small form, so it never shows beside the title. */
-export function fits(field: RowField, place: FieldPlace): boolean {
-  return field !== "latest" || place !== "line-1"
+/** The places of a row of so many lines, from the top. */
+export const linePlaces: Readonly<
+  Record<RowLines, readonly { id: RowPlace; label: string }[]>
+> = {
+  "1": [{ id: "title", label: "Title" }],
+  "2": [
+    { id: "title", label: "Title" },
+    { id: "below", label: "Below" },
+  ],
+  "3": [
+    { id: "above", label: "Above" },
+    { id: "title", label: "Title" },
+    { id: "below", label: "Below" },
+  ],
 }
 
-export const rowPresets = [
-  {
-    id: "clean",
-    label: "Clean",
-    places: {
-      "pull-request": "line-1",
-      time: "line-1",
-      computer: "line-1",
-      agent: "hover",
-      changes: "hover",
-      branch: "hover",
-      latest: "hover",
-    },
-  },
-  {
-    id: "live",
-    label: "Live",
-    places: {
-      "pull-request": "line-2",
-      time: "line-1",
-      computer: "line-1",
-      agent: "hover",
-      changes: "hover",
-      branch: "hover",
-      latest: "line-2",
-    },
-  },
-  {
-    id: "detailed",
-    label: "Detailed",
-    places: {
-      "pull-request": "line-2",
-      time: "line-1",
-      computer: "line-2",
-      agent: "line-1",
-      changes: "line-2",
-      branch: "line-2",
-      latest: "hover",
-    },
-  },
-] as const satisfies readonly {
-  id: string
-  label: string
-  places: RowPlaces
-}[]
+/** The latest activity is a long text, so it never shows beside the title. */
+export function fits(field: RowField, place: RowPlace): boolean {
+  return field !== "latest" || place !== "title"
+}
 
-/** The preset with these places, or null for a row of the owner's own. */
-export function presetOf(places: RowPlaces): string | null {
-  return (
-    rowPresets.find((preset) =>
-      rowFields.every(({ id }) => preset.places[id] === places[id]),
-    )?.id ?? null
+/** The fields of a row: the place of each one, and the ones in their full form. */
+export type RowSet = {
+  /** Null: the field shows only in the hover card. */
+  places: Readonly<Record<RowField, RowPlace | null>>
+  full: Readonly<Record<RowField, boolean>>
+}
+
+function rowSet(
+  places: Partial<Record<RowField, RowPlace>>,
+  full: readonly RowField[],
+): RowSet {
+  const each = <T>(of: (field: RowField) => T) =>
+    Object.fromEntries(rowFields.map(({ id }) => [id, of(id)])) as Record<
+      RowField,
+      T
+    >
+  return {
+    places: each((field) => places[field] ?? null),
+    full: each((field) => full.includes(field)),
+  }
+}
+
+/** The fields before the owner changes one, for each number of lines. */
+export const defaultSets: Readonly<Record<RowLines, RowSet>> = {
+  "1": rowSet(
+    {
+      project: "title",
+      machine: "title",
+      agent: "title",
+      "pull-request": "title",
+      time: "title",
+    },
+    [],
+  ),
+  "2": rowSet(
+    {
+      project: "title",
+      machine: "title",
+      agent: "title",
+      time: "title",
+      latest: "below",
+      "pull-request": "below",
+    },
+    ["pull-request"],
+  ),
+  "3": rowSet(
+    {
+      project: "above",
+      machine: "above",
+      time: "above",
+      branch: "below",
+      "pull-request": "below",
+      agent: "below",
+    },
+    ["project", "machine", "time", "branch", "pull-request"],
+  ),
+}
+
+export function sameSet(a: RowSet, b: RowSet): boolean {
+  return rowFields.every(
+    ({ id }) => a.places[id] === b.places[id] && a.full[id] === b.full[id],
   )
 }
 
@@ -104,16 +130,88 @@ export const needsForms = [
 
 export type NeedsForm = (typeof needsForms)[number]["value"]
 
+/** The room at the start of a row outside a project, in px. */
+export const ROW_START = 10
+
+/** The step of the threads under the name of their project, in px. */
+export const indents = [
+  { value: "none", label: "None", px: ROW_START },
+  { value: "small", label: "Small", px: 18 },
+  { value: "large", label: "Large", px: 26 },
+] as const
+
+export type Indent = (typeof indents)[number]["value"]
+
+/** The icon of the project at the start of a row of two lines. */
+export const iconSizes = [
+  { value: "small", label: "Small" },
+  { value: "large", label: "Large" },
+] as const
+
+export type IconSize = (typeof iconSizes)[number]["value"]
+
+/** Where the buttons of a row show on hover. */
+export const buttonPlaces = [
+  { value: "over", label: "Over fields" },
+  { value: "beside", label: "Beside fields" },
+] as const
+
+export type ButtonPlace = (typeof buttonPlaces)[number]["value"]
+
 export type SidebarRows = {
   groupBy: Grouping
   needsYou: NeedsForm
-  places: RowPlaces
+  indent: Indent
+  lines: RowLines
+  icon: IconSize
+  buttons: ButtonPlace
+  /** Each number of lines keeps its own fields. */
+  sets: Readonly<Record<RowLines, RowSet>>
 }
 
 const DEFAULT: SidebarRows = {
   groupBy: "project",
   needsYou: "rows",
-  places: rowPresets[0].places,
+  indent: "small",
+  lines: "2",
+  icon: "small",
+  buttons: "over",
+  sets: defaultSets,
+}
+
+/**
+ * The lines that the list shows. The group header names the project, so a row
+ * under it has 2 lines at the most. A kept 3 comes back in the other groups.
+ */
+export function linesOf(rows: SidebarRows): RowLines {
+  return rows.groupBy === "project" && rows.lines === "3" ? "2" : rows.lines
+}
+
+/** What a row needs to draw itself. */
+export type RowLayout = {
+  lines: RowLines
+  set: RowSet
+  /** The icon of the project is 26px in a row of two lines. */
+  largeIcon: boolean
+  buttons: ButtonPlace
+}
+
+export function layoutOf(rows: SidebarRows): RowLayout {
+  const lines = linesOf(rows)
+  return {
+    lines,
+    set: rows.sets[lines],
+    largeIcon: rows.icon === "large",
+    buttons: rows.buttons,
+  }
+}
+
+/** The rows of the "Needs you" filter: one line, over the line of the owner. */
+export const filterLayout: RowLayout = {
+  lines: "1",
+  set: defaultSets["1"],
+  largeIcon: false,
+  buttons: "over",
 }
 
 const ROWS_KEY = "tiller:sidebar-rows"
@@ -121,35 +219,62 @@ const ROWS_KEY = "tiller:sidebar-rows"
 const known = <T>(values: readonly T[], value: unknown, fallback: T): T =>
   values.find((each) => each === value) ?? fallback
 
+const oneOf = <T extends string>(
+  choices: readonly { value: T }[],
+  value: unknown,
+  fallback: T,
+): T =>
+  known(
+    choices.map((choice) => choice.value),
+    value,
+    fallback,
+  )
+
+type Kept<T> = Partial<Record<keyof T, unknown>> | null | undefined
+
+function readSet(lines: RowLines, value: unknown): RowSet {
+  const from = value as Kept<RowSet>
+  const places = (from?.places ?? {}) as Kept<RowSet["places"]>
+  const full = (from?.full ?? {}) as Kept<RowSet["full"]>
+  const fallback = defaultSets[lines]
+  const place = (field: RowField): RowPlace | null => {
+    const kept = places?.[field]
+    if (kept === null) return null
+    const allowed = linePlaces[lines]
+      .map(({ id }) => id)
+      .filter((id) => fits(field, id))
+    return allowed.find((id) => id === kept) ?? fallback.places[field]
+  }
+  return {
+    places: Object.fromEntries(
+      rowFields.map(({ id }) => [id, place(id)]),
+    ) as RowSet["places"],
+    full: Object.fromEntries(
+      rowFields.map(({ id }) => [
+        id,
+        known([true, false], full?.[id], fallback.full[id]),
+      ]),
+    ) as RowSet["full"],
+  }
+}
+
 /** The kept choice. A part that this app does not know gives its default. */
 function readRows(text: string | null): SidebarRows {
   try {
-    const kept: unknown = JSON.parse(text ?? "{}")
-    const from = kept as Partial<Record<keyof SidebarRows, unknown>> | null
-    const places = (from?.places ?? {}) as Record<string, unknown>
+    const from = JSON.parse(text ?? "{}") as Kept<SidebarRows>
+    const sets = (from?.sets ?? {}) as Kept<SidebarRows["sets"]>
     return {
-      groupBy: known(
-        groupings.map(({ value }) => value),
-        from?.groupBy,
-        DEFAULT.groupBy,
-      ),
-      needsYou: known(
-        needsForms.map(({ value }) => value),
-        from?.needsYou,
-        DEFAULT.needsYou,
-      ),
-      places: Object.fromEntries(
-        rowFields.map(({ id }) => [
-          id,
-          known(
-            fieldPlaces
-              .map((place) => place.id)
-              .filter((place) => fits(id, place)),
-            places[id],
-            DEFAULT.places[id],
-          ),
-        ]),
-      ) as Record<RowField, FieldPlace>,
+      groupBy: oneOf(groupings, from?.groupBy, DEFAULT.groupBy),
+      needsYou: oneOf(needsForms, from?.needsYou, DEFAULT.needsYou),
+      indent: oneOf(indents, from?.indent, DEFAULT.indent),
+      lines: known(rowLines, from?.lines, DEFAULT.lines),
+      icon: oneOf(iconSizes, from?.icon, DEFAULT.icon),
+      buttons: oneOf(buttonPlaces, from?.buttons, DEFAULT.buttons),
+      sets: {
+        "1": readSet("1", sets?.["1"]),
+        "2": readSet("2", sets?.["2"]),
+        "3": readSet("3", sets?.["3"]),
+      },
     }
   } catch {
     return DEFAULT

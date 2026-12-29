@@ -1,5 +1,6 @@
 // The fields of a thread row (thread sections spec 4.11): the mark of its
-// state, the small forms of line 1, and the full words of line 2.
+// state, and each field as an icon or with its words, on the line that the
+// owner picked.
 import {
   latestLineOf,
   placeLabel,
@@ -17,6 +18,7 @@ import {
   type ThreadMark,
 } from "@jrnxf/tiller/chat/client"
 import { GitBranchIcon } from "lucide-react"
+import * as React from "react"
 
 import { AgentMark } from "@/components/agent-mark"
 import { PlaceLabel } from "@/components/place-chip"
@@ -25,7 +27,7 @@ import { PlaceMark } from "@/components/repo-mark"
 import { useClockValue } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
-import type { RowField, RowPlaces } from "@/lib/sidebar-rows"
+import type { RowField, RowLayout, RowPlace, RowSet } from "@/lib/sidebar-rows"
 
 const markWord: Record<ThreadMark, string> = {
   waits: "Needs you",
@@ -45,10 +47,13 @@ const markTone: Record<ThreadMark, string> = {
 export function StateMark({
   mark,
   title,
+  ofChild = false,
 }: {
   mark: ThreadMark | null
   /** More than the word of the mark: "2 tasks run in the background". */
   title?: string
+  /** The state is the one of a child thread that the row hides. */
+  ofChild?: boolean
 }) {
   if (mark === null) return <span aria-hidden className="size-4 shrink-0" />
   return (
@@ -56,6 +61,7 @@ export function StateMark({
       role="img"
       data-slot="state-mark"
       data-mark={mark}
+      data-of-child={ofChild || undefined}
       aria-label={markWord[mark]}
       title={title ?? markWord[mark]}
       className={cn(
@@ -83,60 +89,50 @@ function useThreadMark(
   )
 }
 
-/**
- * The start of a row: its state, or the icon of its project where no group
- * header names the project. A row of two lines shows the icon at 26px, with
- * the state as a badge on its corner.
- */
-export function RowLead({
+/** The mark of a row: its own, or the one of a child thread that it hides. */
+export function RowMark({
   thread,
   needs,
   seenSeq,
   kidsMark,
-  inProject,
-  tall,
-  quiet,
+  slot = false,
 }: {
   thread: ListThread
   needs: boolean
   seenSeq: number
   /** The most urgent mark of the child threads that the row hides, or null. */
   kidsMark: ThreadMark | null
-  /** The row sits under the header of its project, or under its parent. */
-  inProject: boolean
-  /** The row has two lines. */
-  tall: boolean
-  quiet: boolean
+  /** The mark keeps its room when the thread has none. */
+  slot?: boolean
 }) {
-  const mark = urgentMark([useThreadMark(thread, needs, seenSeq), kidsMark])
+  const own = useThreadMark(thread, needs, seenSeq)
+  const mark = urgentMark([own, kidsMark])
   const tasks = taskMark(thread.summary.tasks)
-  const title =
-    mark === "running" && tasks !== null
-      ? `Working · ${tasks} in the background`
-      : undefined
-  if (inProject || (!tall && mark !== null)) {
-    return <StateMark mark={mark} title={title} />
-  }
-  const icon = (
-    <PlaceMark
-      place={thread.summary.place}
-      machine={thread.source}
-      large={tall}
-      className={quiet ? "opacity-65" : undefined}
+  if (mark === null && !slot) return null
+  return (
+    <StateMark
+      mark={mark}
+      ofChild={mark !== own}
+      title={
+        mark === "running" && tasks !== null
+          ? `Working · ${tasks} in the background`
+          : undefined
+      }
     />
   )
-  const project = placeLabel(thread.summary.place)
+}
+
+/** The name of a project. The owner shows only before a name that is not unique. */
+export function ProjectName({ name }: { name: string }) {
+  const cut = name.lastIndexOf("/") + 1
   return (
-    <span
-      title={project}
-      className={cn("relative flex shrink-0", tall ? "size-6.5" : "size-4")}
-    >
-      {icon}
-      {tall && mark !== null && (
-        <span className="absolute -right-1 -bottom-1 flex size-3 items-center justify-center rounded-full bg-sidebar [&>[data-slot=state-mark]]:scale-85">
-          <StateMark mark={mark} title={title} />
+    <span className="truncate">
+      {cut > 0 && (
+        <span className="font-normal text-muted-foreground">
+          {name.slice(0, cut)}
         </span>
       )}
+      {name.slice(cut)}
     </span>
   )
 }
@@ -219,82 +215,223 @@ export function Changes({ thread }: { thread: ListThread }) {
   )
 }
 
-/** The order of the fields of line 2. The pull request goes to its end. */
-const secondLine: readonly RowField[] = [
-  "latest",
-  "computer",
-  "agent",
-  "branch",
-  "changes",
-  "time",
-  "pull-request",
-]
-
 /** True when the thread has something to show for the field. */
-function has(
-  thread: ListThread,
-  field: RowField,
-  /** The threads come from more than one computer. */
-  computers: boolean,
-): boolean {
-  const { summary } = thread
+function has({ summary }: ListThread, field: RowField): boolean {
   switch (field) {
     case "pull-request":
       return (summary.pullRequests ?? []).length > 0
-    case "computer":
-      return computers
     case "changes":
       return rowChangesOf(summary) !== null
     case "branch":
       return summary.place.branch !== undefined
     case "latest":
       return latestLineOf(summary.latestEvent).trim() !== ""
+    case "project":
+    case "machine":
     case "time":
     case "agent":
       return true
   }
 }
 
-/** The fields of line 2 that this thread fills. With none, it has one line. */
-export function secondLineOf(
+/** The fields beside the title, up to the mark and the time at the end. */
+const titleOrder: readonly RowField[] = [
+  "changes",
+  "pull-request",
+  "branch",
+  "agent",
+  "machine",
+]
+/** The fields at the start of a line of its own, and the ones at its end. */
+const startOrder: readonly RowField[] = [
+  "project",
+  "machine",
+  "latest",
+  "branch",
+  "changes",
+]
+const endOrder: readonly RowField[] = ["pull-request", "agent"]
+
+type Line = { start: RowField[]; end: RowField[]; time: boolean }
+
+/** What each line of the row of a thread holds. */
+export type RowShape = {
+  /**
+   * The start of the title line: the icon of the project, the mark of the
+   * state, or nothing where the line over the title holds the mark.
+   */
+  lead: "icon" | "large-icon" | "mark" | "none"
+  above: Line | null
+  title: { fields: RowField[]; time: boolean }
+  below: Line | null
+}
+
+export function rowShapeOf(
   thread: ListThread,
-  places: RowPlaces,
-  computers: boolean,
-): RowField[] {
-  return secondLine.filter(
-    (field) => places[field] === "line-2" && has(thread, field, computers),
-  )
+  { set, lines, largeIcon }: RowLayout,
+  {
+    inProject,
+    child,
+  }: {
+    /** A header over the row names its project. */
+    inProject: boolean
+    /** The row is a child thread: its title, its mark and its time. */
+    child: boolean
+  },
+): RowShape {
+  if (child) {
+    return {
+      lead: "none",
+      above: null,
+      title: { fields: [], time: true },
+      below: null,
+    }
+  }
+  const at = (place: RowPlace) => (field: RowField) =>
+    set.places[field] === place &&
+    has(thread, field) &&
+    (field !== "project" || !inProject)
+  const line = (place: RowPlace): Line | null => {
+    const start = startOrder.filter(at(place))
+    const end = endOrder.filter(at(place))
+    const time = at(place)("time")
+    return start.length + end.length > 0 || time ? { start, end, time } : null
+  }
+  const above = line("above")
+  const below = line("below")
+  const icon = at("title")("project")
+  return {
+    lead: icon
+      ? largeIcon && lines === "2" && below !== null
+        ? "large-icon"
+        : "icon"
+      : above === null
+        ? "mark"
+        : "none",
+    above,
+    title: {
+      fields: titleOrder.filter(at("title")),
+      time: at("title")("time"),
+    },
+    below,
+  }
+}
+
+/** The height of a row, before the list measures it. */
+export function rowHeightOf({ above, below }: RowShape): number {
+  if (above === null) return below === null ? 32 : 48
+  return below === null ? 59 : 78
 }
 
 type FieldProps = {
   thread: ListThread
   openCard: OpenCard | null
+  /** The seen mark of the thread (`seenSeqOf`). */
+  seenSeq: number
   /** When the snooze of the thread ends, or null: it has none. */
   wakesAt: number | null
   /** The thread needs the owner. */
   needs: boolean
+  /** The fields in their full form. */
+  full: RowSet["full"]
+  /** The name of the project of the thread, as the list shows it. */
+  project: string
 }
 
-/** The small forms at the end of line 1: icons and numbers. */
-export function FirstLine({
+/** The time of a row, or its state in words while it has one. */
+function RowTime({
   thread,
   openCard,
+  seenSeq,
   wakesAt,
   needs,
-  places,
-  computers,
-}: FieldProps & { places: RowPlaces; computers: boolean }) {
-  const on = (field: RowField) =>
-    places[field] === "line-1" && has(thread, field, computers)
-  const { summary } = thread
-  const { branch } = summary.place
+  full,
+  className,
+}: FieldProps & { className?: string }) {
+  const mark = useThreadMark(thread, needs, seenSeq)
+  const age = useClockValue((now) => rowAgeOf(thread.summary, now))
+  if (wakesAt !== null) {
+    return <WakeTime until={wakesAt} className={className} />
+  }
+  if (full.time && mark !== null) {
+    return (
+      <span
+        data-slot="row-status"
+        title={age}
+        className={cn("shrink-0", markTone[mark])}
+      >
+        {markWord[mark]}
+      </span>
+    )
+  }
   return (
-    <>
-      {on("changes") && <Changes thread={thread} />}
-      {on("pull-request") && (
-        <PullRequestBadge pullRequests={summary.pullRequests} iconOnly />
-      )}
-      {on("branch") && branch !== undefined && (
+    <RowAge
+      thread={thread}
+      openCard={openCard}
+      needs={needs}
+      className={className}
+    />
+  )
+}
+
+/** One field, as its icon or with its words. */
+function Field({
+  field,
+  thread,
+  full,
+  project,
+}: FieldProps & { field: RowField }) {
+  const { summary } = thread
+  const words = full[field]
+  switch (field) {
+    case "project":
+      return (
+        <span
+          title={placeLabel(summary.place)}
+          className={cn(
+            "flex items-center gap-1",
+            words ? "min-w-0" : "shrink-0",
+          )}
+        >
+          <PlaceMark place={summary.place} machine={thread.source} />
+          {words && <ProjectName name={project} />}
+        </span>
+      )
+    case "machine":
+      return <PlaceLabel thread={thread} iconOnly={!words} />
+    case "agent": {
+      const agent = providerLabelOf(summary.provider)
+      const icon = (
+        <AgentMark
+          provider={summary.provider}
+          title={agent}
+          className="size-3.25"
+        />
+      )
+      return words ? (
+        <span className="flex shrink-0 items-center gap-1">
+          {icon}
+          {agent}
+        </span>
+      ) : (
+        icon
+      )
+    }
+    case "pull-request":
+      return (
+        <PullRequestBadge
+          pullRequests={summary.pullRequests}
+          iconOnly={!words}
+        />
+      )
+    case "branch": {
+      const branch = summary.place.branch ?? ""
+      return words ? (
+        <span title={branch} className="flex min-w-0 items-center gap-1">
+          <GitBranchIcon aria-hidden className="size-3 shrink-0" />
+          <span className="truncate">{branch}</span>
+        </span>
+      ) : (
         <span
           role="img"
           aria-label={`Branch ${branch}`}
@@ -303,90 +440,80 @@ export function FirstLine({
         >
           <GitBranchIcon aria-hidden className="size-3.25" />
         </span>
+      )
+    }
+    case "changes":
+      return <Changes thread={thread} />
+    case "latest":
+      return (
+        <span data-slot="row-latest" className="flex-1 truncate">
+          {latestLineOf(summary.latestEvent)}
+        </span>
+      )
+    case "time":
+      return null
+  }
+}
+
+/**
+ * The fields at the end of the title line, from the right: the time, the mark,
+ * then the others. The line wraps out of view, so a field with no room leaves
+ * whole, and the time leaves last.
+ */
+export function TitleFields({
+  shape,
+  mark,
+  ...props
+}: FieldProps & { shape: RowShape; mark: React.ReactNode }) {
+  const { fields, time } = shape.title
+  // A snoozed row always shows when it wakes.
+  const wakes =
+    props.wakesAt !== null &&
+    shape.above?.time !== true &&
+    shape.below?.time !== true
+  return (
+    <>
+      {(time || wakes) && (
+        <RowTime {...props} className="min-w-5.75 text-right" />
       )}
-      {on("agent") && (
-        <AgentMark
-          provider={summary.provider}
-          title={providerLabelOf(summary.provider)}
-          className="size-3.25"
-        />
-      )}
-      {on("computer") && <PlaceLabel thread={thread} iconOnly />}
-      {wakesAt !== null ? (
-        <WakeTime until={wakesAt} className="min-w-5.75 text-right" />
-      ) : (
-        on("time") && (
-          <RowAge
-            thread={thread}
-            openCard={openCard}
-            needs={needs}
-            className="min-w-5.75 text-right"
-          />
-        )
-      )}
+      {mark}
+      {fields.toReversed().map((field) => (
+        <span
+          key={field}
+          className={cn(
+            "flex shrink-0 items-center",
+            field === "branch" && "max-w-21",
+          )}
+        >
+          <Field field={field} {...props} />
+        </span>
+      ))}
     </>
   )
 }
 
-/** The fields of line 2, each with its words. */
-export function SecondLine({
-  thread,
-  openCard,
-  wakesAt,
-  needs,
-  fields,
-}: FieldProps & { fields: readonly RowField[] }) {
-  const { summary } = thread
-  const { branch } = summary.place
-  return fields.map((field) => {
-    switch (field) {
-      case "latest":
-        return (
-          <span key={field} data-slot="row-latest" className="flex-1 truncate">
-            {latestLineOf(summary.latestEvent)}
+/** The fields of a line over or under the title. */
+export function FieldLine({
+  line,
+  mark = null,
+  ...props
+}: FieldProps & { line: Line; mark?: React.ReactNode }) {
+  return (
+    <>
+      {line.start.map((field) => (
+        <Field key={field} field={field} {...props} />
+      ))}
+      {(line.end.length > 0 || line.time || mark !== null) && (
+        <span className="ml-auto flex shrink-0 items-center gap-1.75">
+          {line.end.map((field) => (
+            <Field key={field} field={field} {...props} />
+          ))}
+          <span className="flex items-center gap-1 empty:hidden">
+            {mark}
+            {line.time && <RowTime {...props} />}
           </span>
-        )
-      case "computer":
-        return <PlaceLabel key={field} thread={thread} />
-      case "agent":
-        return (
-          <span key={field} className="flex shrink-0 items-center gap-1">
-            <AgentMark
-              provider={summary.provider}
-              title={providerLabelOf(summary.provider)}
-            />
-            {providerLabelOf(summary.provider)}
-          </span>
-        )
-      case "branch":
-        return (
-          <span
-            key={field}
-            title={branch}
-            className="flex min-w-0 items-center gap-1"
-          >
-            <GitBranchIcon aria-hidden className="size-3 shrink-0" />
-            <span className="truncate">{branch}</span>
-          </span>
-        )
-      case "changes":
-        return <Changes key={field} thread={thread} />
-      case "time":
-        // A snoozed row has its wake time at the end of line 1.
-        return wakesAt !== null ? null : (
-          <RowAge
-            key={field}
-            thread={thread}
-            openCard={openCard}
-            needs={needs}
-          />
-        )
-      case "pull-request":
-        return (
-          <span key={field} className="ml-auto shrink-0 pl-1">
-            <PullRequestBadge pullRequests={summary.pullRequests} />
-          </span>
-        )
-    }
-  })
+        </span>
+      )}
+    </>
+  )
 }

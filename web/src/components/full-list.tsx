@@ -387,7 +387,7 @@ export function BandLead({
       <span className="min-h-0 overflow-hidden">
         <span
           data-slot="band-fade"
-          className="flex min-w-(--band-lead-min) items-start gap-1.75 pt-1.5 text-ui leading-4.5 [&>span:first-child]:mt-0.5 [&>svg]:mt-0.5 [&>svg]:size-3.5 [&>svg]:shrink-0"
+          className="flex min-w-[calc(var(--band-lead-min)+10px-var(--row-start,10px))] items-start gap-1.75 pt-1.5 text-ui leading-4.5 [&>span:first-child]:mt-0.5 [&>svg]:mt-0.5 [&>svg]:size-3.5 [&>svg]:shrink-0"
         >
           {look.icon}
           <span className="line-clamp-2 min-w-0 text-soft-foreground">

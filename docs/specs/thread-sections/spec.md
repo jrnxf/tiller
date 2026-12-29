@@ -234,30 +234,39 @@ The panel opens at the right of the sidebar, so the list stays in view while the
 
 **Group by.** Project (default), None, State or Day.
 
-- Project keeps the drag order and the folds. A closed project shows its count and its most urgent mark. An open one shows no count.
+- Project keeps the drag order and the folds. Its rows are one step in: none, small (default) or large. A closed project shows its count and its most urgent mark. An open one shows no count.
 - State has the headings "Needs you", "Working", "New results" and "Earlier".
 - Day has "Today", "This week" and "Older".
 - None has no heading. With a pinned thread, the others are under "Recent".
 
 **Needs you.** Rows (default) or Cards. As a row, the thread stays in its place, with an amber mark and an amber age. As a card, it moves to the top with its buttons. Three cards show, then "N more". The wide list shows the same threads as rows, because its bands have the buttons.
 
-**The fields.** Each field has one place: line 1, line 2 or the hover card. Latest activity has no form for line 1. There is no line 3: a list of 600px shows about 18 threads with one line, 12 with two and 9 with three.
+**The names.** The list, its headers and its picker show the name of a repository with no owner. The owner stays, in a quiet tone, only where two projects of the list have the same name. The tooltip and the hover card have the full name.
 
-| Field | Clean (default) | Live | Detailed |
-|---|---|---|---|
-| Pull request | Line 1 | Line 2 | Line 2 |
-| Time | Line 1 | Line 1 | Line 1 |
-| Computer | Line 1 | Line 1 | Line 2 |
-| Agent | Hover | Hover | Line 1 |
-| Changes | Hover | Hover | Line 2 |
-| Branch | Hover | Hover | Line 2 |
-| Latest activity | Hover | Line 2 | Hover |
+**The lines.** A row has 1, 2 (default) or 3 lines. With 3, the title is in the middle. A row under the header of its project has 2 at the most, because the header names the project. A kept 3 comes back in the other groups. Each number of lines keeps its own fields, and the fields are the same in each grouping.
 
-Line 1 has icons and numbers. Line 2 has words. The computer hides by itself while there is only one. Changes are `+42 −8` from a source that counts the lines, else `3 files`.
+**The fields.** Each field has one place or none: over the title, beside it or under it. A field with no place shows only in the hover card, which has every field. Latest activity is too long to sit beside the title.
 
-**The sizes.** A row is 32px, or 48px with a field on line 2. A child row is 28px: its mark, its title and its time.
+| Field | 1 line | 2 lines (default) | 3 lines | Forms |
+|---|---|---|---|---|
+| Project | Title | Title | Above, name | Icon or name |
+| Machine | Title | Title | Above, name | Icon or name |
+| Agent | Title | Title | Below, icon | Icon or name |
+| Pull request | Title | Below, number | Below, number | Icon or number |
+| Branch | - | - | Below, name | Icon or name |
+| Changes | - | - | - | - |
+| Latest activity | - | Below | - | - |
+| Time | Title | Title | Above, state | Age or state |
 
-**The mark.** A ring runs, a bright dot has a new result, an amber dot waits, and a red dot failed. A failure is red only while it needs the owner or is new. A row of two lines outside a project group has the icon of the project at 26px, with the mark on its corner.
+Beside the title, the project is always its icon, and the icon leads the row. In a row of 2 lines it can be 26px, over both lines. The state form of the time says "Working", and it is the age while the thread has no state. Changes are `+42 −8` from a source that counts the lines, else `3 files`.
+
+**The sizes.** A row is 32px, 48px or 78px for 1, 2 or 3 lines. A line with no field takes no room. A child row is 28px: its title, its mark and its age.
+
+**The child threads.** They sit under their parent on the line of a tree.
+
+**The mark.** A ring runs, a bright dot has a new result, an amber dot waits, and a red dot failed. A failure is red only while it needs the owner or is new. The mark leads the row. Where the icon of the project leads, the mark is at the end of the first line, and it never covers the icon.
+
+**The buttons.** They show on hover, over the fields (default) or beside them.
 
 **Pins.** The pin button shows on hover, beside the row menu. The pinned threads are under "Pinned" at the top of each grouping. The device keeps them.
 
@@ -287,7 +296,7 @@ Tasks 3, 4 and 5 can run side by side after task 2. The whole build takes about 
 4. A snoozed thread stays hidden through a run that completes, and returns on a new question.
 5. A thread whose pull request merged settles within 6 minutes, with each app closed.
 6. After the update, no thread older than 7 days is in the active list.
-7. Each row shows its project: in its group, or as its icon where the row has two lines.
+7. Each row shows its project: in its group, or as its icon or its name in the row.
 8. `bun preflight` and `bun run test:desktop` pass.
 
 ## 7. Out of scope
@@ -311,7 +320,7 @@ Each line has a pick. No data from the owner's own use stands behind them: the c
 2. **Which pull request links count for a settle?** Pick: each kind. T3 leaves out a link that an agent made. In tiller, the link tool is also how a thread takes its own pull request from another worktree. A wrong settle costs one click, and the thread is at the top of Settled.
 3. **Does an open pull request block the 7-day rule?** Decided by the owner: no by default, with a setting to keep such a thread. T3 does the same.
 4. **7 days.** Pick: 7, the T3 default, as a setting.
-5. **The row.** Decided by the owner on a live demo: the row builder of 4.11, with no line 3. The threads that need the owner are rows by default, and cards are a choice.
+5. **The row.** Decided by the owner on a live demo: the row builder of 4.11. A third line came later, by the owner on a second demo, with the title in the middle. The threads that need the owner are rows by default, and cards are a choice.
 6. **The settle key.** Pick: `E`. It is free in `web/src/lib/keys.ts`.
 
 ## 9. Tests
