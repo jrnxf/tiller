@@ -91,14 +91,16 @@ function threadOf(
 ): FamilyThread {
   const title = titleOf(summary)
   const list = summary.subagents?.list ?? []
+  // Only such a thread has a turn, so only its clock goes on.
+  const live = summary.state === "running" || summary.state === "waiting"
+  const lastAt = summary.lastAt ?? summary.firstAt ?? null
   return {
     key: summary.id,
     kind,
     title,
     state: stateOf(summary, needsYou, now),
     startedAt: summary.firstAt ?? null,
-    // A thread with a turn works or waits, so its clock goes on.
-    endedAt: summary.turn === undefined ? (summary.lastAt ?? null) : null,
+    endedAt: live ? null : lastAt,
     thread: summary.id,
     ask: summary.state === "waiting" ? latestLineOf(summary.latestEvent) : "",
     pullRequests: summary.pullRequests,
@@ -109,14 +111,17 @@ function threadOf(
       title: each.title ?? "Subagent",
       state:
         each.endedAt === undefined
-          ? "working"
+          ? // A runner that stopped leaves its subagents with no end.
+            live
+            ? "working"
+            : "stopped"
           : each.end === "error"
             ? "failed"
             : each.end === "stopped"
               ? "stopped"
               : "finished",
       startedAt: each.startedAt,
-      endedAt: each.endedAt ?? null,
+      endedAt: each.endedAt ?? (live ? null : lastAt),
       thread: summary.id,
       seq: each.seq,
       of: title,
@@ -125,14 +130,24 @@ function threadOf(
   }
 }
 
-/** The family of a thread, or null when it has no child thread in the list. */
+/** The child threads that the views show: not archived, and not ended. */
+export function familyChildrenOf(
+  summaries: Iterable<ThreadRow>,
+  thread: string,
+): ThreadRow[] {
+  return childThreadsOf(summaries, thread).filter(
+    (kid) => !kid.archived && kid.state !== "ended",
+  )
+}
+
+/** The family of a thread, or null when it has no child thread to show. */
 export function familyOf(
   summaries: readonly ThreadRow[],
   thread: string,
   { needsYou, now }: { needsYou: ReadonlySet<string>; now: number },
 ): Family | null {
   const own = summaries.find((summary) => summary.id === thread)
-  const kids = childThreadsOf(summaries, thread)
+  const kids = familyChildrenOf(summaries, thread)
   if (own === undefined || kids.length === 0) return null
   const parent = threadOf(own, "parent", needsYou, now)
   const children = kids.map((kid) => threadOf(kid, "child", needsYou, now))

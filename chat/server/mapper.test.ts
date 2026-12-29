@@ -1032,7 +1032,10 @@ describe("a subagent in the sandbox", () => {
     )
     const cut = createEventMapper({ now: () => 0, trusted: false })
     expect(counts(frames.slice(0, end).flatMap((m) => cut.map(m)))).toEqual([1])
-    expect(counts(cut.endBackground())).toEqual([0])
+    const last = cut.endBackground()
+    expect(counts(last)).toEqual([0])
+    // Bug: a subagent that died with `claude` showed as finished.
+    expect(ofType(last, "background.agents")[0]?.end).toBe("stopped")
   })
 
   // Bug: a background Agent call that failed (a denial or bad input) starts

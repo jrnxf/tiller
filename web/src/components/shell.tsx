@@ -1,4 +1,4 @@
-import { type ListThread } from "@jrnxf/tiller/chat/client"
+import { familyChildrenOf, type ListThread } from "@jrnxf/tiller/chat/client"
 import {
   Outlet,
   useNavigate,
@@ -70,14 +70,11 @@ import { toggleTerminal } from "@/lib/terminal"
 import { useThreadAtEnd } from "@/lib/thread-at-end"
 import {
   nextThreadView,
+  openThreadId,
   toggleFamilySubagents,
   useThreadView,
 } from "@/lib/thread-views"
 import { cn } from "@/lib/utils"
-
-/** The thread of the open page. */
-const openThreadId = (pathname: string): string | undefined =>
-  /^\/threads\/([^/]+)/.exec(pathname)?.[1]
 
 /** A value of this device, read before the first paint, so nothing moves. */
 function readKept(key: string): string | null {
@@ -345,7 +342,10 @@ function ShellBody() {
   const { view: threadView, show: showThreadView } = useThreadView(openId)
   const hasViews =
     openId !== undefined &&
-    snapshot.all.some(({ summary }) => summary.parent === openId)
+    familyChildrenOf(
+      snapshot.all.map(({ summary }) => summary),
+      openId,
+    ).length > 0
 
   /** Shows the "Needs you" filter in the sidebar, or in the sheet. */
   const showNeedsYou = React.useCallback(() => {

@@ -26,6 +26,34 @@ test("a failed child is not finished, and a child with an open card is not at wo
   })
 })
 
+// Bug: a subagent spins for good under a thread whose runner stopped.
+test("an open subagent of a thread that does not run has stopped", () => {
+  const family = familyOf(
+    [
+      summary({ id: "parent" }),
+      summary({
+        id: "cut",
+        parent: "parent",
+        state: "failed",
+        lastAt: NOW - MINUTE,
+        subagents: {
+          total: 1,
+          list: [{ id: "call", seq: 1, startedAt: NOW - 3 * MINUTE }],
+        },
+      }),
+      summary({ id: "old", parent: "parent", archived: true }),
+    ],
+    "parent",
+    { needsYou: new Set(), now: NOW },
+  )
+
+  expect(family?.children.map((child) => child.key)).toEqual(["cut"])
+  expect(family?.children[0]?.subagents[0]).toMatchObject({
+    state: "stopped",
+    endedAt: NOW - MINUTE,
+  })
+})
+
 test("the time of a child goes on with its turn, and stops at its last entry", () => {
   const at = {
     parent: "parent",

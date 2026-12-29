@@ -1887,9 +1887,15 @@ export function ThreadView({
                       {slots.cards}
                     </div>
                     {slots.planLine}
-                    {slots.composer}
-                    {draws && <AfterComposer scrollRef={endScrollRef} />}
                   </>
+                )}
+                {/* The composer stays under the family, out of sight: it holds
+                    the files of the draft and the messages on their way. */}
+                <div hidden={slots.family !== undefined} className="contents">
+                  {slots.composer}
+                </div>
+                {draws && slots.family === undefined && (
+                  <AfterComposer scrollRef={endScrollRef} />
                 )}
                 {terminalOn && slots.terminal}
               </div>
