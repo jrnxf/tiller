@@ -1,14 +1,14 @@
-// The panel of the sidebar list (thread sections spec 4.11): the project that
-// the list shows, its groups, the form of a thread that needs the owner, the
-// lines of a row and the place of each field. The device keeps each choice.
+// The panel of the sidebar list (thread sections spec 4.11), in two tabs: what
+// the list shows and how it is grouped, and the lines and fields of a row. The
+// device keeps each choice.
 import { placeLabel, type ThreadGroup } from "@jrnxf/tiller/chat/client"
 import { ChevronsUpDownIcon, FolderIcon, ListFilterIcon } from "lucide-react"
 import * as React from "react"
 
 import { PlaceMark } from "@/components/repo-mark"
+import { RowEditor } from "@/components/row-editor"
 import { ProjectName } from "@/components/row-fields"
 import { ChoiceControl } from "@/components/settings-row"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   Combobox,
   ComboboxEmpty,
@@ -23,28 +23,23 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { Separator } from "@/components/ui/separator"
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs"
 import { SearchRowButton } from "@/components/window-bar"
 import { useIsPhone } from "@/hooks/use-media-query"
 import {
   buttonPlaces,
   childSettings,
   defaultSets,
-  fits,
   groupings,
-  iconSizes,
   indents,
-  linePlaces,
+  kindOf,
   linesOf,
   needsForms,
-  rowFields,
   rowLines,
   sameSet,
-  type RowLines,
   type RowSet,
   type SidebarRows,
 } from "@/lib/sidebar-rows"
-import { cn } from "@/lib/utils"
 
 type Item = {
   key: string | null
@@ -158,165 +153,6 @@ function ProjectPicker({
   )
 }
 
-/** The columns of the table: the name of the field, and one for each place. */
-const tableColumns: Record<RowLines, string> = {
-  "1": "grid-cols-[1fr_--spacing(12)]",
-  "2": "grid-cols-[1fr_repeat(2,--spacing(12))]",
-  "3": "grid-cols-[1fr_repeat(3,--spacing(12))]",
-}
-
-/** The small button that turns the form of a field: an icon, or its words. */
-function FormButton({
-  field,
-  full,
-  onFull,
-}: {
-  field: (typeof rowFields)[number]
-  full: boolean
-  onFull: (full: boolean) => void
-}) {
-  if (field.forms === null) return null
-  const [small, words] = field.forms
-  const [now, next] = full ? [words, small] : [small, words]
-  return (
-    <button
-      type="button"
-      data-slot="field-form"
-      data-command={`row-field-form-${field.id}`}
-      aria-label={`${field.label} shows the ${now}. Change to the ${next}.`}
-      title={`Show the ${next}`}
-      onClick={() => onFull(!full)}
-      className="h-4.5 rounded-sm border px-1.5 text-xs leading-none text-muted-foreground capitalize outline-none hover:border-muted-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-    >
-      {now}
-    </button>
-  )
-}
-
-/** The place of each field: a tick at one place of the row, or at none. */
-function FieldTable({
-  lines,
-  set,
-  inProject,
-  loose,
-  onSet,
-}: {
-  lines: RowLines
-  set: RowSet
-  /** The group header names the project, so a row does not. */
-  inProject: boolean
-  /** Some rows have no group header over them. */
-  loose: boolean
-  onSet: (set: RowSet) => void
-}) {
-  const places = linePlaces[lines]
-  const grid = cn("grid items-center", tableColumns[lines])
-  return (
-    <div data-slot="row-fields">
-      <div
-        className={cn(grid, "h-6 text-center text-xs text-muted-foreground")}
-      >
-        <span className="text-left">
-          {!sameSet(set, defaultSets[lines]) && (
-            <button
-              type="button"
-              data-command="reset-row-fields"
-              onClick={() => onSet(defaultSets[lines])}
-              className="rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              Reset
-            </button>
-          )}
-        </span>
-        {places.map((place) => (
-          <span key={place.id} aria-hidden>
-            {place.label}
-          </span>
-        ))}
-      </div>
-      {rowFields.map((field) => {
-        const place = set.places[field.id]
-        const grouped = field.id === "project" && inProject
-        const taken = grouped && !loose
-        return (
-          <div
-            key={field.id}
-            role="group"
-            aria-label={field.label}
-            data-field={field.id}
-            className={cn(grid, "min-h-7.5 border-t")}
-          >
-            <div
-              className={cn(
-                "min-w-0 text-ui",
-                (place === null || taken) && "text-muted-foreground",
-              )}
-            >
-              <div className="flex items-center gap-1.5 whitespace-nowrap">
-                {field.label}
-                {place !== null &&
-                  !taken &&
-                  // Beside the title, the project is always its icon.
-                  !(field.id === "project" && place === "title") && (
-                    <FormButton
-                      field={field}
-                      full={set.full[field.id]}
-                      onFull={(full) =>
-                        onSet({
-                          ...set,
-                          full: { ...set.full, [field.id]: full },
-                        })
-                      }
-                    />
-                  )}
-              </div>
-              {grouped && (
-                <div className="pb-1 text-xs leading-3.5 text-muted-foreground">
-                  {taken
-                    ? "Now in the group header"
-                    : "Only on rows outside a project"}
-                </div>
-              )}
-            </div>
-            {places.map(({ id, label }) =>
-              fits(field.id, id) ? (
-                <span key={id} className="flex justify-center">
-                  <Checkbox
-                    aria-label={`${field.label}, ${label}`}
-                    data-place={id}
-                    checked={place === id}
-                    disabled={taken}
-                    onCheckedChange={(checked) =>
-                      onSet({
-                        ...set,
-                        places: {
-                          ...set.places,
-                          [field.id]: checked ? id : null,
-                        },
-                      })
-                    }
-                  />
-                </span>
-              ) : (
-                <span
-                  key={id}
-                  title="Too long to sit beside the title"
-                  className="text-center text-muted-foreground/60"
-                >
-                  <span aria-hidden>–</span>
-                  <span className="sr-only">
-                    Too long to sit beside the title
-                  </span>
-                </span>
-              ),
-            )}
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
 /** One setting: its name at the left and its control at the right. */
 function Line({
   id,
@@ -360,7 +196,6 @@ export function SidebarFilter({
   onProject,
   rows,
   onRows,
-  loose,
 }: {
   /** Each project of the list, in the order of its newest thread. */
   groups: readonly ThreadGroup[]
@@ -371,15 +206,18 @@ export function SidebarFilter({
   onProject: (key: string | null) => void
   rows: SidebarRows
   onRows: (rows: SidebarRows) => void
-  /** Some rows have no group header over them. */
-  loose: boolean
 }) {
   const phone = useIsPhone()
   const label =
     project === null ? "List options" : `Project: ${placeLabel(project.place)}`
   const inProject = rows.groupBy === "project"
-  const lines = linesOf(rows)
-  const set = rows.sets[lines]
+  const kind = kindOf(rows)
+  const set = rows.sets[kind]
+  const onSet = (next: RowSet) =>
+    onRows({ ...rows, sets: { ...rows.sets, [kind]: next } })
+  /** The project of the sample row: the one that the list shows first. */
+  const shown = project ?? groups[0]
+  const [tab, setTab] = React.useState<"list" | "rows">("list")
   return (
     <Popover>
       <PopoverTrigger
@@ -404,92 +242,114 @@ export function SidebarFilter({
         align={phone ? "end" : "start"}
         // Past the search button, to the page at the right of the sidebar.
         sideOffset={phone ? 4 : 48}
-        className="max-h-(--available-height) w-79 overflow-y-auto"
+        className="max-h-(--available-height) w-101 max-w-(--available-width) overflow-y-auto"
       >
-        <div className="flex flex-col gap-2 p-0.5">
-          <h2 className="text-ui font-medium">List</h2>
-          <Line label="Project">
-            <ProjectPicker
-              groups={groups}
-              names={names}
-              project={project}
-              onProject={onProject}
-            />
-          </Line>
-          <ChoiceLine
-            label="Group by"
-            value={rows.groupBy}
-            choices={groupings}
-            onChange={(groupBy) => onRows({ ...rows, groupBy })}
-          />
-          {inProject && (
-            <ChoiceLine
-              label="Indent"
-              value={rows.indent}
-              choices={indents}
-              onChange={(indent) => onRows({ ...rows, indent })}
-            />
-          )}
-          <ChoiceLine
-            label="Needs you"
-            value={rows.needsYou}
-            choices={needsForms}
-            onChange={(needsYou) => onRows({ ...rows, needsYou })}
-          />
-          <ChoiceLine
-            id="sidebar-child-threads"
-            label="Child threads"
-            value={rows.children}
-            choices={childSettings}
-            onChange={(children) => onRows({ ...rows, children })}
-          />
-          <Separator className="my-0.5" />
-          <h2 className="text-ui font-medium">
-            Rows
-            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-              {inProject
-                ? "1 or 2 lines under a project"
-                : "The same in every grouping"}
-            </span>
-          </h2>
-          <ChoiceLine
-            label="Lines"
-            value={lines}
-            choices={inProject ? lineChoices.slice(0, 2) : lineChoices}
-            onChange={(next) => onRows({ ...rows, lines: next })}
-          />
-          <FieldTable
-            lines={lines}
-            set={set}
-            inProject={inProject}
-            loose={loose}
-            onSet={(next) =>
-              onRows({ ...rows, sets: { ...rows.sets, [lines]: next } })
-            }
-          />
-          {lines === "2" &&
-            (!inProject || loose) &&
-            set.places.project === "title" && (
-              <ChoiceLine
-                label="Project icon"
-                value={rows.icon}
-                choices={iconSizes}
-                onChange={(icon) => onRows({ ...rows, icon })}
-              />
+        <Tabs
+          value={tab}
+          onValueChange={(next: "list" | "rows") => setTab(next)}
+        >
+          <div className="flex items-center border-b">
+            <TabsList variant="underline" size="sm" className="-mb-px -ml-2">
+              <TabsTab value="list" data-command="list-options-list">
+                List
+              </TabsTab>
+              <TabsTab value="rows" data-command="list-options-rows">
+                Rows
+              </TabsTab>
+            </TabsList>
+            {tab === "rows" && !sameSet(set, defaultSets[kind]) && (
+              <button
+                type="button"
+                data-command="reset-row-fields"
+                onClick={() => onSet(defaultSets[kind])}
+                className="ml-auto rounded-sm text-xs text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+              >
+                Reset
+              </button>
             )}
-          <Separator className="my-0.5" />
-          <ChoiceLine
-            label="Hover buttons"
-            value={rows.buttons}
-            choices={buttonPlaces}
-            onChange={(buttons) => onRows({ ...rows, buttons })}
-          />
-          {!phone && (
-            <p className="border-t pt-2 text-xs text-muted-foreground">
-              Rest the pointer on a thread to see every field.
-            </p>
-          )}
-        </div>
+          </div>
+          <TabsPanel value="list">
+            <div className="flex flex-col gap-2">
+              <Line id="sidebar-project" label="Project">
+                <ProjectPicker
+                  groups={groups}
+                  names={names}
+                  project={project}
+                  onProject={onProject}
+                />
+              </Line>
+              <ChoiceLine
+                id="sidebar-group-by"
+                label="Group by"
+                value={rows.groupBy}
+                choices={groupings}
+                onChange={(groupBy) => onRows({ ...rows, groupBy })}
+              />
+              {inProject && (
+                <ChoiceLine
+                  id="sidebar-indent"
+                  label="Indent"
+                  value={rows.indent}
+                  choices={indents}
+                  onChange={(indent) => onRows({ ...rows, indent })}
+                />
+              )}
+              <ChoiceLine
+                id="sidebar-needs-you"
+                label="Needs you"
+                value={rows.needsYou}
+                choices={needsForms}
+                onChange={(needsYou) => onRows({ ...rows, needsYou })}
+              />
+              <ChoiceLine
+                id="sidebar-child-threads"
+                label="Child threads"
+                value={rows.children}
+                choices={childSettings}
+                onChange={(children) => onRows({ ...rows, children })}
+              />
+              <ChoiceLine
+                id="sidebar-hover-buttons"
+                label="Hover buttons"
+                value={rows.buttons}
+                choices={buttonPlaces}
+                onChange={(buttons) => onRows({ ...rows, buttons })}
+              />
+            </div>
+          </TabsPanel>
+          <TabsPanel value="rows">
+            <div className="flex flex-col gap-2">
+              <ChoiceLine
+                id="sidebar-row-lines"
+                label="Lines"
+                value={linesOf(rows)}
+                choices={inProject ? lineChoices.slice(0, 2) : lineChoices}
+                onChange={(lines) => onRows({ ...rows, lines })}
+              />
+              <RowEditor
+                key={kind}
+                kind={kind}
+                set={set}
+                from={shown?.threads[0]}
+                project={
+                  shown === undefined
+                    ? "Project"
+                    : (names.get(shown.key) ?? placeLabel(shown.place))
+                }
+                inProject={inProject}
+                onSet={onSet}
+              />
+              <p className="text-xs text-muted-foreground">
+                Drag to move. Drag outside to remove.
+                {inProject && (
+                  <span className="block">
+                    The group header names the project.
+                  </span>
+                )}
+              </p>
+            </div>
+          </TabsPanel>
+        </Tabs>
       </PopoverContent>
     </Popover>
   )

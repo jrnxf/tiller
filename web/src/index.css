@@ -1153,6 +1153,7 @@
   :is(
     [data-slot="row-status"],
     [data-slot="row-above"] [data-slot="state-mark"],
+    [data-slot="row-below"] [data-slot="state-mark"],
     [data-slot="row-tail"] [data-slot="state-mark"]
   ) {
   transition: opacity 120ms ease-out;
@@ -1161,6 +1162,7 @@
   :is(
     [data-slot="row-status"],
     [data-slot="row-above"] [data-slot="state-mark"]:not([data-of-child]),
+    [data-slot="row-below"] [data-slot="state-mark"]:not([data-of-child]),
     [data-slot="row-tail"] [data-slot="state-mark"]:not([data-of-child])
   ) {
   opacity: 0;
@@ -1176,7 +1178,7 @@
 /* The last column of the row is the room of the parts at its right. */
 [data-slot="sidebar"][data-full] [data-slot="thread-row"] {
   margin-block: 2px;
-  grid-template-columns: auto minmax(0, 1fr) auto auto 57%;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, auto) 57%;
 }
 [data-slot="sidebar"][data-banded] [data-slot="thin-row"] {
   box-shadow: inset 0 0 0 1px transparent;

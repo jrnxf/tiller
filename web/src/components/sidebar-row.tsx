@@ -26,10 +26,10 @@ import {
 import { PlaceMark } from "@/components/repo-mark"
 import {
   FieldLine,
+  ProjectName,
   RowAge,
   RowMark,
   rowShapeOf,
-  type RowShape,
   TitleFields,
 } from "@/components/row-fields"
 import { ShownText } from "@/components/shown-text"
@@ -190,7 +190,7 @@ export const ThinRow = React.memo(function ThinRow({
   start: number
   /** The row is a child thread, under its parent. */
   child: boolean
-  /** The lines of the row and the place of each field. */
+  /** The lines of the row and the fields of each one. */
   layout: RowLayout
   /** The pin of the row, or null for a row that takes no pin. */
   pinned: boolean | null
@@ -206,11 +206,14 @@ export const ThinRow = React.memo(function ThinRow({
   const owner = !banded && filtered ? (rowBand?.owner ?? null) : null
   const actions = rowActions?.(thread) ?? null
   const news = hasNews(summary, seenSeq)
-  const shape = rowShapeOf(thread, layout, { inProject, child })
-  const { lead, above, below } = shape
-  const lines = 1 + Number(above !== null) + Number(below !== null)
-  const large = lead === "large-icon"
-  const icon = lead === "icon" || large
+  const shape = rowShapeOf(thread, layout, {
+    inProject,
+    child,
+    snoozed: wakesAt !== null,
+  })
+  const { lead, details } = shape
+  const over = shape.project !== null
+  const lines = 1 + Number(over) + Number(details !== null)
   const field = {
     thread,
     openCard,
@@ -219,10 +222,14 @@ export const ThinRow = React.memo(function ThinRow({
     needs,
     // A child row is short: it has the age and no words.
     full: child ? defaultSets["1"].full : layout.set.full,
-    project,
   }
-  // The mark leads the row. Where the icon of the project leads, or nothing,
-  // the mark goes to the end of the first line.
+  const projectMark = (
+    <PlaceMark
+      place={summary.place}
+      machine={thread.source}
+      className={quiet && !selected ? "opacity-65" : undefined}
+    />
+  )
   const stateMark = (slot = false) => (
     <RowMark
       thread={thread}
@@ -233,7 +240,7 @@ export const ThinRow = React.memo(function ThinRow({
     />
   )
   // The count of the children is on the line of the title.
-  const kidsTop = child ? "mt-1" : above === null ? "mt-1.5" : "mt-7.75"
+  const kidsTop = child ? "mt-1" : over ? "mt-7.25" : "mt-1.5"
   const PinMark = pinned === true ? PinOffIcon : PinIcon
   return (
     <div
@@ -248,10 +255,10 @@ export const ThinRow = React.memo(function ThinRow({
         {
           "--row-start": `${start}px`,
           // The height of the line over the title, with its gap.
-          "--row-above": above === null ? "0px" : "23px",
+          "--row-above": over ? "22px" : "0px",
         } as React.CSSProperties
       }
-      className="group/row relative grid grid-cols-[auto_minmax(--spacing(14),1fr)_auto_auto_0%] rounded-md data-owned:hover:bg-sidebar-accent/60 data-owned:has-data-selected:bg-sidebar-accent"
+      className="group/row relative grid grid-cols-[auto_minmax(--spacing(12),1fr)_auto_minmax(0,auto)_0%] rounded-md data-owned:hover:bg-sidebar-accent/60 data-owned:has-data-selected:bg-sidebar-accent"
     >
       <Link
         to="/threads/$threadId"
@@ -275,7 +282,7 @@ export const ThinRow = React.memo(function ThinRow({
         title={muted ? "The last state the runner gave" : undefined}
         className={cn(
           "col-span-full row-start-1 grid min-w-0 grid-cols-subgrid rounded-md text-xs text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-muted:opacity-70",
-          child ? "py-1" : above === null ? "py-1.5" : "py-2",
+          child ? "py-1" : over ? "py-1.75" : "py-1.5",
           owner === null
             ? "group-hover/row:not-data-holds:not-data-selected:bg-sidebar-accent/60 group-has-[[data-slot=row-actions]_[aria-expanded=true]]/row:not-data-holds:not-data-selected:bg-sidebar-accent/60 data-holds:bg-sidebar-accent/40 data-selected:bg-sidebar-accent"
             : "pb-1",
@@ -284,29 +291,34 @@ export const ThinRow = React.memo(function ThinRow({
         <span
           data-slot="row-lead"
           className={cn(
-            "col-start-1 row-start-2 flex items-center self-start pl-(--row-start)",
-            large ? "row-span-2 h-9 pr-2.5" : "h-5",
-            !large && lead !== "none" && "pr-2",
+            "col-start-1 row-start-2 flex h-5 items-center self-start pl-(--row-start)",
+            lead !== "none" && "pr-2",
           )}
         >
           {lead === "mark" && stateMark(true)}
-          {icon && (
+          {lead === "icon" && (
             <span title={placeLabel(summary.place)} className="flex shrink-0">
-              <PlaceMark
-                place={summary.place}
-                machine={thread.source}
-                large={large}
-                className={quiet && !selected ? "opacity-65" : undefined}
-              />
+              {projectMark}
             </span>
           )}
         </span>
-        {above !== null && (
+        {shape.project !== null && (
           <span
             data-slot="row-above"
-            className="col-start-2 col-end-5 row-start-1 mb-0.75 flex h-5 min-w-0 items-center gap-2.25 pr-2.5"
+            className="col-start-2 col-end-5 row-start-1 mb-0.5 flex h-5 min-w-0 items-center gap-2.25 overflow-hidden pr-2.5"
           >
-            <FieldLine {...field} line={above} mark={stateMark()} />
+            <span
+              title={placeLabel(summary.place)}
+              className="flex min-w-8.5 items-center gap-1"
+            >
+              {projectMark}
+              <ProjectName name={project} />
+            </span>
+            <FieldLine
+              {...field}
+              fields={shape.project}
+              mark={shape.mark === "project" ? stateMark() : null}
+            />
           </span>
         )}
         <span className="col-start-2 row-start-2 flex h-5 min-w-0 items-center gap-1.5">
@@ -329,9 +341,9 @@ export const ThinRow = React.memo(function ThinRow({
         <span
           data-slot="row-tail"
           className={cn(
-            "col-start-4 row-start-2 flex h-5 min-w-13 flex-row-reverse flex-wrap content-start gap-x-1.75 overflow-hidden pr-2.5 pl-1.75 leading-5 *:h-5",
+            "col-start-4 row-start-2 flex h-5 items-center justify-end gap-1.25 overflow-hidden pr-2.5 pl-1.75",
             // The buttons never cover the count of the child threads.
-            kids === 0 && "empty:min-w-2.5 empty:px-0",
+            kids > 0 ? "min-w-13" : "min-w-0 empty:min-w-2.5 empty:px-0",
             // The room of the buttons beside the fields. It wins over the
             // padding of an empty tail.
             actions !== null &&
@@ -342,21 +354,21 @@ export const ThinRow = React.memo(function ThinRow({
                 : "group-hover/row:pr-14.5! group-has-focus-visible/row:pr-14.5! group-has-[[data-slot=row-actions]_[aria-expanded=true]]/row:pr-14.5!"),
           )}
         >
-          <TitleFields
-            {...field}
-            shape={shape}
-            mark={lead === "mark" || above !== null ? null : stateMark()}
-          />
+          <TitleFields {...field} shape={shape} mark={stateMark()} />
         </span>
-        {below !== null && (
+        {details !== null && (
           <span
             data-slot="row-below"
             className={cn(
-              "col-start-2 col-end-5 row-start-3 flex h-4 min-w-0 items-center gap-2.25 pr-2.5",
-              above !== null && "mt-0.75",
+              "col-start-2 col-end-5 row-start-3 flex h-4 min-w-0 items-center gap-2.25 overflow-hidden pr-2.5",
+              over && "mt-0.5",
             )}
           >
-            <FieldLine {...field} line={below} />
+            <FieldLine
+              {...field}
+              fields={details}
+              mark={shape.mark === "details" ? stateMark() : null}
+            />
           </span>
         )}
         {owner !== null && (
@@ -428,7 +440,7 @@ export const ThinRow = React.memo(function ThinRow({
           data-slot="row-actions"
           className={cn(
             "absolute right-1 flex items-center opacity-0 group-hover/row:opacity-100 group-has-focus-visible/row:opacity-100 has-aria-expanded:opacity-100",
-            child ? "top-0.5" : above === null ? "top-1" : "top-7.25",
+            child ? "top-0.5" : over ? "top-6.75" : "top-1",
           )}
         >
           {pinned !== null && (
@@ -450,14 +462,9 @@ export const ThinRow = React.memo(function ThinRow({
         <span
           aria-hidden
           data-slot="tree-line"
-          className={cn(
-            "-bottom-px left-(--tree-line)",
-            large ? "top-9.25" : above === null ? "top-7" : "top-13.5",
-          )}
+          className="top-7 -bottom-px left-(--tree-line)"
           style={
-            {
-              "--tree-line": `${treeLineOf(start, shape)}px`,
-            } as React.CSSProperties
+            { "--tree-line": `${treeLineOf(start)}px` } as React.CSSProperties
           }
         />
       )}
@@ -471,8 +478,8 @@ function childrenIdOf(id: string): string {
 }
 
 /** The left edge of the line under a row: the middle of its lead, in px. */
-export function treeLineOf(start: number, { lead }: RowShape): number {
-  return start + (lead === "large-icon" ? 13 : 8)
+export function treeLineOf(start: number): number {
+  return start + 8
 }
 
 /** From the line of a tree to the text of the rows on it, in px. */

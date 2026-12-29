@@ -14,10 +14,13 @@ import { cn } from "@/lib/utils"
 export function PlaceLabel({
   thread,
   iconOnly = false,
+  className,
 }: {
   thread: ListThread
-  /** The icon with its name in the tooltip, for the end of a title. */
+  /** The icon with its name in the tooltip. */
   iconOnly?: boolean
+  /** Over the look of the label with its name: a row cuts a long name. */
+  className?: string
 }) {
   const PlaceIcon = thread.place === "mac" ? LaptopIcon : ServerIcon
   const machine = useOwnMachine(thread.source)
@@ -46,11 +49,12 @@ export function PlaceLabel({
         // label that shrank with the row would cut a short name and leave a
         // long one wide.
         name === null ? "shrink-0" : "max-w-32 shrink-0",
+        className,
       )}
     >
       <PlaceIcon aria-hidden className="size-3.5 shrink-0" />
       {name === null ? (
-        place
+        <span className="truncate">{place}</span>
       ) : (
         // `dir="auto"` isolates the name, so a right-to-left name cannot
         // turn the text around it.

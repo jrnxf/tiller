@@ -33,7 +33,8 @@ export function PullRequestIcon({ pr }: { pr: PullRequestView }) {
 }
 
 /**
- * The pull requests of a row: the number of the one, or the count of more.
+ * The pull requests of a row: the number of the one, or "5 PRs" for more. As
+ * an icon, "+4" counts the others, as T3 Code does.
  * The icon is the one that matters most: a failed one, else the newest open
  * one, else the newest.
  */
@@ -42,7 +43,7 @@ export function PullRequestBadge({
   iconOnly = false,
 }: {
   pullRequests: readonly PullRequestView[] | undefined
-  /** The icon with no number, for the end of a title. */
+  /** The icon with no number of the pull request. */
   iconOnly?: boolean
 }) {
   // The runner sends them in the order of their link to the thread.
@@ -64,9 +65,10 @@ export function PullRequestBadge({
         data-slot="row-pull-requests"
         aria-label={label}
         title={label}
-        className="flex shrink-0 [&>svg]:size-3.25"
+        className="flex shrink-0 items-center gap-0.75 num [&>svg]:size-3.25"
       >
         <PullRequestIcon pr={pr} />
+        {many && `+${newest.length - 1}`}
       </span>
     )
   }
@@ -74,10 +76,12 @@ export function PullRequestBadge({
     <span
       data-slot="row-pull-requests"
       title={many ? `${newest.length} pull requests` : pr.title}
-      className="flex items-center gap-0.75 text-xs text-muted-foreground num [&>svg]:size-3"
+      className="flex min-w-0 items-center gap-0.75 text-xs text-muted-foreground num [&>svg]:size-3 [&>svg]:shrink-0"
     >
       <PullRequestIcon pr={pr} />
-      {many ? `+${newest.length}` : `#${pr.number}`}
+      <span className="truncate">
+        {many ? `${newest.length} PRs` : `#${pr.number}`}
+      </span>
     </span>
   )
 }

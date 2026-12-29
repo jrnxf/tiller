@@ -230,7 +230,7 @@ The section rule never reads local storage. The last task removes the mover and 
 
 ### 4.11 Build your row
 
-The panel opens at the right of the sidebar, so the list stays in view while the owner changes it. It has the project, the groups, the form of the threads that need the owner, and the rows. The device keeps each choice.
+The panel opens at the right of the sidebar, so the list stays in view while the owner changes it. It has two tabs. List has the project, the groups, the form of the threads that need the owner, the child threads and the hover buttons. Rows has the lines and the fields. The device keeps each choice.
 
 **Group by.** Project (default), None, State or Day.
 
@@ -245,28 +245,37 @@ The panel opens at the right of the sidebar, so the list stays in view while the
 
 **The names.** The list, its headers and its picker show the name of a repository with no owner. The owner stays, in a quiet tone, only where two projects of the list have the same name. The tooltip and the hover card have the full name.
 
-**The lines.** A row has 1, 2 (default) or 3 lines. With 3, the title is in the middle. A row under the header of its project has 2 at the most, because the header names the project. A kept 3 comes back in the other groups. Each number of lines keeps its own fields, and the fields are the same in each grouping.
+**The lines.** A row has 1, 2 (default) or 3 lines. With 2 or 3, the icon and the name of the project always start line 1, and the title is on line 2. With 1, the icon of the project leads the title. Under the header of a project, a row has 2 lines at the most: the title and the details, because the header names the project. A kept 3 comes back in the other groups. Each number of lines keeps its own fields, and so do the 2 lines under a header.
 
-**The fields.** Each field has one place or none: over the title, beside it or under it. A field with no place shows only in the hover card, which has every field. Latest activity is too long to sit beside the title.
+**The fields.** Each field has one place or none: the left or the right of a line, in the order that the owner gives. The title fills the left of its line, so that line takes fields only on the right. Latest activity is a long text, so it goes only at the left of the details line. A field with no place shows only in the hover card, which has every field.
 
-| Field | 1 line | 2 lines (default) | 3 lines | Forms |
-|---|---|---|---|---|
-| Project | Title | Title | Above, name | Icon or name |
-| Machine | Title | Title | Above, name | Icon or name |
-| Agent | Title | Title | Below, icon | Icon or name |
-| Pull request | Title | Below, number | Below, number | Icon or number |
-| Branch | - | - | Below, name | Icon or name |
-| Changes | - | - | - | - |
-| Latest activity | - | Below | - | - |
-| Time | Title | Title | Above, state | Age or state |
+| Rows | Line | Left | Right |
+|---|---|---|---|
+| 1 line | Title | - | Pull request, agent, machine, time |
+| 2 lines (default) | Project | Machine (name) | Time (state) |
+| | Title | - | Pull request, agent |
+| 3 lines | Project | - | Time (state) |
+| | Title | - | - |
+| | Details | Machine (name) | Pull request, agent |
+| 2 lines under a header | Title | - | Agent, machine, time |
+| | Details | Latest activity | Pull request (number) |
 
-Beside the title, the project is always its icon, and the icon leads the row. In a row of 2 lines it can be 26px, over both lines. The state form of the time says "Working", and it is the age while the thread has no state. Changes are `+42 −8` from a source that counts the lines, else `3 files`.
+Machine, agent and branch show their icon or their name. A pull request shows its icon or its number, and more than one shows the count. The state form of the time says "Working", and it is the age while the thread has no state. Changes are `+42 −8` from a source that counts the lines, else `3 files`. The defaults of 3 lines are those of T3 Code.
 
-**The sizes.** A row is 32px, 48px or 78px for 1, 2 or 3 lines. A line with no field takes no room. A child row is 28px: its title, its mark and its age.
+**Long values.** Each long name truncates by itself (CSS only). The app measures nothing and moves no field away. A row that is too full shows that it needs fewer fields.
+
+**The editor.** The Rows tab has a sample row. Each field is a slot, and each side with a field to offer has a "+" button.
+
+- A drag moves a slot, and the row changes while the pointer moves. A drop outside the row removes the field. Escape puts it back.
+- A click on a slot opens its two forms and Remove.
+- The "+" button lists the fields that do not show ("Add") and the ones from another place ("Move here"). A left "+" adds at the end, and a right "+" adds at the start.
+- Reset gives the default fields of these rows. It shows only after a change.
+
+**The sizes.** A row is 32px, 56px or 74px for 1, 2 or 3 lines, and 48px for the 2 lines under a header. A details line with no field takes no room. A child row is 28px: its title, its mark and its age.
 
 **The child threads.** They sit under their parent on the line of a tree.
 
-**The mark.** A ring runs, a bright dot has a new result, an amber dot waits, and a red dot failed. A failure is red only while it needs the owner or is new. The mark leads the row. Where the icon of the project leads, the mark is at the end of the first line, and it never covers the icon.
+**The mark.** A ring runs, a bright dot has a new result, an amber dot waits, and a red dot failed. A failure is red only while it needs the owner or is new. Under the header of a project, the mark leads the row. In the other rows it is just before the time, or it ends line 1 where no time shows. It never covers the icon of the project. A snoozed row always shows when it wakes.
 
 **The buttons.** They show on hover, over the fields (default) or beside them.
 
