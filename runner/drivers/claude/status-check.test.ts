@@ -40,6 +40,15 @@ test("the sign-in of Claude carries nothing of the account", async () => {
   expect(JSON.stringify(out)).not.toContain("example.com")
 })
 
+// The bug: a Claude Code that answers and leaves a process behind has the
+// problem "Did not answer", as that process holds the output open.
+test("a Claude Code that leaves a process behind still gives its sign-in", async () => {
+  const answer = `sleep 30 & echo '{"loggedIn":true}'`
+  expect(
+    await checkClaudeStatus({ ...claude(answer), limitMs: 5_000 }),
+  ).toEqual({ version: "2.1.346", signedIn: true })
+})
+
 // The bug: a Claude Code that hangs keeps its row a skeleton for ever.
 test("a Claude Code that does not answer has a problem, not an endless check", async () => {
   const out = await checkClaudeStatus({

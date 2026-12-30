@@ -17,6 +17,12 @@ const STATUS_LIMIT_MS = 10_000
 /** `auth status` prints less than 1 KB. */
 const MAX_OUTPUT = 16_384
 
+/**
+ * How long an ended command has for the rest of its output. A child outside its
+ * group can hold the pipe open for as long as it lives.
+ */
+const REST_MS = 200
+
 type Output = { text: string; code: number | null }
 
 /** The output of one command, "late" at the limit, or null: no start. */
@@ -34,9 +40,19 @@ function outputOf(
       stdio: ["ignore", "pipe", "ignore"],
     })
     let text = ""
+    let rest: ReturnType<typeof setTimeout> | undefined
+    let killed = false
+    /** One time: after the exit, the system can give the id to another group. */
+    const kill = () => {
+      if (killed) return
+      killed = true
+      if (child.pid !== undefined && child.pid > 1) killGroup(child.pid)
+    }
     const end = (result: Output | "late" | null) => {
       clearTimeout(timer)
-      if (child.pid !== undefined && child.pid > 1) killGroup(child.pid)
+      clearTimeout(rest)
+      kill()
+      child.stdout.destroy()
       resolve(result)
     }
     const timer = setTimeout(() => end("late"), limitMs)
@@ -44,6 +60,12 @@ function outputOf(
       if (text.length < MAX_OUTPUT) text += data.toString("utf8")
     })
     child.once("error", () => end(null))
+    // The kill ends the children that hold the pipe, so `close` comes at once.
+    child.once("exit", (code) => {
+      clearTimeout(timer)
+      kill()
+      rest = setTimeout(() => end({ text, code }), REST_MS)
+    })
     child.once("close", (code) => end({ text, code }))
   })
 }
