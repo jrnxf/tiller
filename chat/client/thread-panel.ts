@@ -459,9 +459,13 @@ export function changesPanel(
 /**
  * The branch lines under the Changes head: the name, and one line with its
  * commits past the base and where the thread works. `name` is null when no
- * branch is checked out.
+ * branch is checked out, and `none` is then the line in its place.
  */
-export type BranchLines = { name: string | null; detail: string }
+export type BranchLines = {
+  name: string | null
+  none?: string
+  detail: string
+}
 
 /**
  * Before the first read, the place of the thread says what it can. Null when
@@ -482,6 +486,12 @@ export function branchLines(
   const past = read === null ? null : commitsWords(read)
   return {
     name: name ?? null,
+    ...(name === undefined && {
+      none:
+        read?.rebasing === undefined
+          ? "No branch checked out"
+          : `Rebasing ${read.rebasing}`,
+    }),
     detail:
       past === null
         ? `${where[0]?.toUpperCase()}${where.slice(1)}`
