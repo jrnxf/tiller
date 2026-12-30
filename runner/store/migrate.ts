@@ -780,6 +780,16 @@ CREATE TABLE IF NOT EXISTS plan_limits (
 ) STRICT;
 `
 
+// Version 30: the work that each thread left in its folder. To go back to
+// version 29: `DROP TABLE thread_work;` and `PRAGMA user_version = 29;`. Then
+// a worktree is read again, and another thread shows under Done.
+const VERSION_30 = `
+CREATE TABLE IF NOT EXISTS thread_work (
+  thread TEXT PRIMARY KEY,
+  facts TEXT NOT NULL
+) STRICT;
+`
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -814,6 +824,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_27],
   [VERSION_28],
   [VERSION_29],
+  [VERSION_30],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

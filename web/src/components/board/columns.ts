@@ -2,14 +2,15 @@
 // reads the band of the thread (`bandOf`), so the board says what the full
 // list says. "Needs you" is the set of the shared list (`needsYou`), so its
 // count is the sidebar count, snoozes included.
-import type { Band, ListThread } from "@jrnxf/tiller/chat/client"
+import { finishOf, type Band, type ListThread } from "@jrnxf/tiller/chat/client"
 
-export type BoardColumn = "need" | "work" | "review" | "landed"
+export type BoardColumn = "need" | "work" | "review" | "done" | "landed"
 
 export const COLUMNS: readonly BoardColumn[] = [
   "need",
   "work",
   "review",
+  "done",
   "landed",
 ]
 
@@ -17,16 +18,18 @@ export const COLUMN_NAMES: Record<BoardColumn, string> = {
   need: "Needs you",
   work: "Working",
   review: "In review",
+  done: "Done",
   landed: "Landed",
 }
 
 /**
  * The column of a thread, first match wins:
  * 1. it needs you (the sidebar rule);
- * 2. an agent works on it, or a turn runs;
- * 3. it has a pull request that is ready or waits for CI, or changes that
- *    no pull request holds yet;
- * 4. else it landed: merged, answered, failed or stopped.
+ * 2. an agent works on it, a turn runs, or the runner still reads what the
+ *    turn left, so a card does not pass through a column on its way;
+ * 3. it has a pull request that is ready or waits for CI;
+ * 4. its work is merged or pushed, and nothing is left (`finishOf`);
+ * 5. else it is only done: work is left, no change, failed or stopped.
  */
 export function columnOf(
   thread: ListThread,
@@ -39,8 +42,8 @@ export function columnOf(
     return "work"
   }
   if (owner.who === "ready" || owner.who === "ci") return "review"
-  if (band.work.some((line) => line.kind === "uncommitted")) return "review"
-  return "landed"
+  if (finishOf(thread.summary).reading) return "work"
+  return owner.case === "landed" ? "landed" : "done"
 }
 
 /**

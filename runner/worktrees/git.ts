@@ -102,10 +102,13 @@ export async function readNul(
   args: readonly string[],
   {
     limitMs = WORKTREE_GIT_LIMIT_MS,
+    env = {},
     input,
     accept = [],
   }: {
     limitMs?: number
+    /** More environment keys, such as the filter drivers that are off. */
+    env?: Record<string, string>
     /** Bytes for the stdin of git, such as a NUL-separated list of paths. */
     input?: Uint8Array
     /** Exit codes other than 0 that still mean an answer, such as 1. */
@@ -116,7 +119,7 @@ export async function readNul(
   try {
     const done = await git(folder, args, {
       limitMs,
-      env: { GIT_OPTIONAL_LOCKS: "0" },
+      env: { GIT_OPTIONAL_LOCKS: "0", ...env },
       ...(input === undefined ? {} : { input }),
       onStdout: (chunk) => {
         chunks.push(chunk.slice())

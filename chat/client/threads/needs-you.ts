@@ -51,6 +51,7 @@ export function ownerInputOf(
     ...(summary.pullRequests === undefined
       ? {}
       : { pullRequests: summary.pullRequests }),
+    ...(summary.gitWork === undefined ? {} : { gitWork: summary.gitWork }),
     ...(more.now === undefined ? {} : { now: more.now }),
   }
 }

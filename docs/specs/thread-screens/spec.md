@@ -368,8 +368,10 @@ The first case that holds wins:
 | A pull request has a failed check that no agent fixes | `idle`, or `failed` | you | Needs you | "test failed on #33" | Ask to fix #33 |
 | A pull request is ready to merge | `idle` | ready | Ready for you | "Checks pass", or "3 PRs open" | Merge #421 |
 | A pull request has checks that run | `idle` | ci | Waiting for CI | "e2e runs on #218 · 2m" | Merge when green |
-| Else | `idle` or `ended` | none | Done | "Nothing left to do" | — |
+| The work is merged or pushed, and nothing is left | `idle` or `ended` | none | Landed | "#12 merged", or "Pushed · 2 commits" | — |
+| Else | `idle` or `ended` | none | Done | What is left: "Uncommitted: 2 files", "Not pushed: 1 commit", "Plan only", "No changes" | — |
 
+- The last two rows come from `finishOf` (`chat/client/finish.ts`), which reads `gitWork` of the summary. The board takes its Landed and Done columns from the same case. Work that nobody could read is never "Landed".
 - A failed turn that the owner saw, with a failed check that no agent fixes, skips the failed rows and gets the check row: "Needs you" and "Ask to fix #33". The state cell of the check row names `failed` for this case. A failed runner turn ends as `idle`, so the same row holds for it.
 - A failed thread needs the owner until the owner sees it. When the seen mark reaches its last `seq`, the label becomes "Failed", with no attention color, and the thread leaves the "needs you" count. The action stays.
 - "Stopped" comes after the two rows of a running turn. A deny does not end the turn (section 5.3): the agent can try another way and end with a clean `result`. So the case holds only when the `result` after the deny has the status `error`.
@@ -390,7 +392,8 @@ The first case that holds wins:
 | The turn failed, and the last `seq` is past the seen mark | you | Needs you | "The run failed" | Retry |
 | The turn failed | none | Failed | "The run failed" | Retry |
 | The state is `running` | agent | Agent working | "Nothing for you yet" | — |
-| Else | none | Done | "Nothing left to do" | — |
+| The work is merged or pushed, and nothing is left | none | Landed | "#12 merged", or "Pushed · 2 commits" | — |
+| Else | none | Done | What is left, or "Changes not known" for a summary that does not say | — |
 
 "The turn failed" is the rule of the main table: the state `failed`, or a failed last `result` in the summary. A cut turn that waits never counts as failed (the rule above), and its row comes first. So no row shows "The run failed" or Retry for a cut turn.
 

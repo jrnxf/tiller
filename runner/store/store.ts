@@ -70,8 +70,10 @@ import {
   settings,
   threads,
   worktrees,
+  threadWork,
 } from "./schema"
 import { searchLog, searchRowid } from "./search"
+import { threadWorkRows, type ThreadWorkRows } from "./thread-work"
 
 import type {
   Command,
@@ -502,6 +504,7 @@ export type Store = {
   readonly acpAgents: AcpAgentRows
   /** The last plan limits of each provider (more drivers spec 5.8). */
   readonly planLimits: PlanLimitRows
+  readonly threadWork: ThreadWorkRows
   /** The approvals of git shell settings (runner spec 5.11). */
   readonly approvedCommands: ApprovedCommandRows
   /** What the runner remembers of its reads of GitHub (event triggers 5.6). */
@@ -1298,6 +1301,7 @@ export function openStore(options: StoreOptions): Store {
     runnerId: () => id,
     attachments: files,
     planLimits: planLimitRows(orm),
+    threadWork: threadWorkRows(orm),
     approvedCommands: approvedCommandRows(orm, now),
     events: eventRows(orm, now),
     eventReads: eventReadRows(orm),
@@ -1822,6 +1826,9 @@ export function openStore(options: StoreOptions): Store {
           }
           run(() => tx.delete(queued).where(eq(queued.thread, thread)).run())
           run(() => tx.delete(driver).where(eq(driver.thread, thread)).run())
+          run(() =>
+            tx.delete(threadWork).where(eq(threadWork.thread, thread)).run(),
+          )
           run(() =>
             tx
               .delete(pullRequests)

@@ -63,5 +63,12 @@ export const untitled: FakeFixture = {
     ],
     uncommitted: null,
     toPush: null,
+    gitWork: {
+      state: "known",
+      uncommitted: 0,
+      unpushed: 0,
+      pushed: 0,
+      plan: true,
+    },
   }),
 }
