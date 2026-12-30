@@ -20,6 +20,7 @@ import {
   agentsShape,
   sendAcpCommand,
   useAcpAgents,
+  type AgentShape,
   type AgentsRead,
 } from "@/api/acp-agents"
 import { appSettings, useAppSettings } from "@/api/new-thread-ports"
@@ -52,6 +53,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
+import { savedHeight, useSavedBox } from "@/hooks/use-saved-box"
 import { cn } from "@/lib/utils"
 
 import type { AgentStatus, ProviderInfo } from "@jrnxf/tiller/chat/protocol"
@@ -94,7 +96,7 @@ const ButtonSkeleton = () => <Skeleton aria-hidden className="h-7 w-32" />
 function CommandText({ command }: { command: string }) {
   return (
     <>
-      <code className="rounded-sm bg-muted px-1 py-0.5 font-mono break-all text-foreground">
+      <code className="rounded-sm bg-muted px-1 py-0.5 font-mono wrap-anywhere text-foreground">
         {command}
       </code>
       {/* The button is higher than the line, and must not push it apart. */}
@@ -136,10 +138,11 @@ function StatusLine({
   return (
     <span
       data-slot="agent-state"
-      // The reason of an added agent can hold lines of its output.
+      // The reason of an added agent can hold lines of its output. Its end can
+      // say what to do, so a long one scrolls.
       className={cn(
-        "break-words whitespace-pre-wrap",
-        command === undefined ? "line-clamp-4" : "block",
+        "block break-words whitespace-pre-wrap",
+        command === undefined && "max-h-48 overflow-y-auto",
       )}
     >
       {version}
@@ -183,7 +186,7 @@ function ModelControl({ provider }: { provider: ProviderInfo }) {
           variant="outline"
           size="sm"
           data-slot="agent-model"
-          className="max-w-full min-w-0"
+          className="max-w-full min-w-0 max-sm:max-w-52"
         />
       }
       onPick={(next, option) => {
@@ -213,12 +216,36 @@ function statusOf(provider: ProviderInfo): AgentStatus {
   }
 }
 
+/**
+ * Keeps the height of a row for the skeleton of the next visit: a problem can
+ * take some lines. A row that still waits takes the saved height, before paint.
+ */
+function useRowHeight(id: string, waits: boolean) {
+  const row = React.useRef<HTMLDivElement>(null)
+  const key = `tiller.agent-row.${id}`
+  useSavedBox(key, () => row.current, !waits)
+  React.useLayoutEffect(() => {
+    const node = row.current
+    if (node === null || !waits) return
+    const height = savedHeight(key, node.clientWidth)
+    if (height === null) return
+    node.style.minHeight = `${height}px`
+    return () => {
+      node.style.minHeight = ""
+    }
+  }, [key, waits])
+  return row
+}
+
 function AgentRow({ provider }: { provider: ProviderInfo }) {
   const { agent } = provider
   const status = statusOf(provider)
+  const row = useRowHeight(provider.id, !status.checked)
   const line = agent === undefined ? null : commandLine(agent)
   return (
     <SettingRow
+      ref={row}
+      narrow={agent === undefined && status.problem === undefined}
       data-slot="agent"
       data-agent={provider.kind === "acp" ? "acp" : provider.id}
       data-ready={provider.ready}
@@ -231,7 +258,7 @@ function AgentRow({ provider }: { provider: ProviderInfo }) {
             <LineSkeleton className="h-3 w-40" />
           )}
           {agent !== undefined && line !== null && (
-            <span className="mt-0.5 block font-mono break-all">
+            <span className="mt-0.5 block font-mono wrap-anywhere">
               {status.checked && status.problem !== undefined ? (
                 <CommandText command={line} />
               ) : (
@@ -259,18 +286,25 @@ function AgentRow({ provider }: { provider: ProviderInfo }) {
 }
 
 /** A row before the first answer, in the shape that it will have. */
-function AgentRowSkeleton({ env }: { env: number | null }) {
+function AgentRowSkeleton({ id, env }: AgentShape) {
+  const row = useRowHeight(id, true)
   return (
     <div
+      ref={row}
       data-slot="agent-skeleton"
       aria-hidden
       className="flex min-h-13 flex-wrap items-center gap-x-4 gap-y-2 py-2 not-first:border-t"
     >
-      <div className="flex min-w-0 grow basis-48 flex-col gap-0.5">
+      <div
+        className={cn(
+          "flex min-w-0 grow flex-col gap-0.5",
+          env === null ? "basis-32" : "basis-48",
+        )}
+      >
         <span className="flex h-5 items-center">
           <Skeleton className="h-3.5 w-20" />
         </span>
-        <LineSkeleton className="h-3 w-40" />
+        <LineSkeleton className="h-3 w-40 max-w-full" />
         {Array.from({ length: env === null ? 0 : env + 1 }, (_, at) => (
           <LineSkeleton key={at} className="h-3 w-56" />
         ))}
@@ -545,7 +579,9 @@ export function AgentsSetting() {
       {read.error !== null && <AgentsErrorRow {...read} />}
       {read.agents === undefined &&
         read.error === null &&
-        agentsShape().map((env, at) => <AgentRowSkeleton key={at} env={env} />)}
+        agentsShape().map((shape) => (
+          <AgentRowSkeleton key={shape.id} {...shape} />
+        ))}
       <AddAgentRow />
     </>
   )

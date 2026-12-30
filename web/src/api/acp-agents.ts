@@ -61,7 +61,18 @@ const PROBLEM_POLL_MS = 5000
 const OPEN_POLL_MS = 15_000
 
 /** The rows of the last visit, for the shape of the skeleton. */
-const SHAPE_KEY = "tiller.agents-shape.v1"
+const SHAPE_KEY = "tiller.agents-shape.v2"
+
+/**
+ * An agent of the last visit. `env`: the number of its variables, or null for
+ * an agent that comes with the app.
+ */
+export type AgentShape = { id: string; env: number | null }
+
+const FIRST_SHAPE: readonly AgentShape[] = [
+  { id: "claude", env: null },
+  { id: "codex", env: null },
+]
 
 /** The last read failed, so the rows before it say nothing of now. */
 type ReadState = { dataUpdatedAt: number; errorUpdatedAt: number }
@@ -82,7 +93,10 @@ export const acpAgentsQuery = queryOptions({
       )
       remember(
         SHAPE_KEY,
-        agents.map(({ agent }) => agent?.env.length ?? null),
+        agents.map(({ id, agent }): AgentShape => ({
+          id,
+          env: agent?.env.length ?? null,
+        })),
       )
       return agents
     } catch (error) {
@@ -134,12 +148,9 @@ export function useAcpAgents(): AgentsRead {
   }
 }
 
-/**
- * The shape of the rows before the first answer: for each one the number of
- * its variables, or null for an agent that comes with the app.
- */
-export function agentsShape(): readonly (number | null)[] {
-  return recall<(number | null)[]>(SHAPE_KEY) ?? [null, null]
+/** The shape of the rows before the first answer. */
+export function agentsShape(): readonly AgentShape[] {
+  return recall<AgentShape[]>(SHAPE_KEY) ?? FIRST_SHAPE
 }
 
 /**
