@@ -87,18 +87,22 @@ export async function openInEditor(
 }
 
 /**
- * Shows the folder of a thread in Finder, for its project. The main process
- * takes the folder from the runner. The app used last stays.
+ * Shows the folder of the project of a thread in Finder. The main process
+ * takes the folder from the runner: the main checkout for a thread in a
+ * worktree. The app used last stays.
  */
 export async function showProjectFolder(thread: string): Promise<void> {
   if (shell === undefined) return
   const result = await shell
-    .openInEditor({ thread, editor: "finder" })
+    .showProjectFolder(thread)
     .catch(() => ({ ok: false as const, code: "failed" }))
   if (result.ok) return
   toast.add({
     title: "Could not open the folder",
-    description: REFUSALS[result.code] ?? "Nothing opened.",
+    description:
+      result.code === "folder_gone"
+        ? "The folder of the project is gone."
+        : (REFUSALS[result.code] ?? "Nothing opened."),
   })
 }
 
