@@ -206,7 +206,7 @@ The section rule never reads local storage. The last task removes the mover and 
 - **Stable ids.** The commands `settle`, `unsettle` and `wake` of the full list, and `thread-settle`, `thread-unsettle`, `thread-snooze` and `thread-wake` of the open thread, in `web/src/lib/keys.ts`. The parts `section-snoozed` and `section-settled`.
 - **Group order by drag.** Only the projects have one.
 
-**The row menu.** "Settle" replaces "Dismiss". A settled row offers "Un-settle". "Snooze until tomorrow" and "Wake now" stay. "Archive" stays. "Settle" is off while a turn runs, because the next entry would bring the thread back.
+**The row menu.** "Settle" replaces "Dismiss". A settled row offers "Un-settle". "Snooze until" gives four times ([desktop shell](../desktop-shell/spec.md), section 5.17), and "Wake now" stays. "Archive" stays. "Settle" is off while a turn runs, because the next entry would bring the thread back.
 
 **Undo.** The toast of a settle, a snooze and an archive has an "Undo" action for 5s. It sends the reverse command.
 
@@ -317,7 +317,7 @@ T3 has these, and tiller does not need them now:
 - Thread groups that the owner names, and pins that each device shares.
 - Drag to order the active list, and drag to settle a range.
 - Worktree cleanup and scripts on settle.
-- Snooze choices, custom times and "indefinitely". The one choice of today stays.
+- A custom snooze time and "indefinitely".
 - "Never settle this thread" for one thread. An un-settle already holds a thread until its next news.
 - A setting to turn the Working section off.
 - `mod+z` for Undo.

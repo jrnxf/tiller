@@ -24,7 +24,7 @@ The sidebar listed each open thread. It did not say which threads are done, whic
 - Thread groups with names, and pins that each device shares. A pin of tiller is on one device.
 - A drag that orders the active list, and a drag that settles a range.
 - The cleanup of a worktree and a script at a settle.
-- More snooze times. The one choice stays: tomorrow at 09:00.
+- A snooze time of your own, and a snooze with no end. The menu has four times: 1 hour, this evening, tomorrow and next week.
 - "Never settle this thread" for one thread.
 - A setting that turns the Working section off.
 
