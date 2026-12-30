@@ -2,7 +2,8 @@
 // at the top, and the place that stays when the page changes round it.
 //
 // - After a jump the file stays at the top until the owner scrolls, so a
-//   diff above it that comes later does not move it.
+//   diff above it that comes later does not move it. When the file turns
+//   out to be the old path of a renamed one, that one takes its place.
 // - After that, the line at the top of the view stays. When the files
 //   change, `hold` finds the line in the new rows (`keep-line.tsx`). When a
 //   box only takes another height, the browser keeps it (scroll anchoring).
@@ -63,12 +64,15 @@ export type ReviewScroll = {
 export function useReviewScroll({
   scroller,
   order,
+  moved,
   layout,
   landed,
 }: {
   scroller: HTMLElement | null
   /** The files in the order of the page. */
   order: readonly ChangedFile[]
+  /** The new path of each old path that has no box now. */
+  moved: ReadonlyMap<string, string>
   /** Changes when the rows take another shape: the layout, wrap, width. */
   layout: string
   /** A jump ended. */
@@ -127,6 +131,11 @@ export function useReviewScroll({
     },
     [scroller, look, landed],
   )
+
+  React.useLayoutEffect(() => {
+    const to = moved.get(pin.current ?? "")
+    if (to !== undefined) jump(to)
+  }, [moved, jump])
 
   const toStart = React.useCallback(() => {
     if (scroller === null) return

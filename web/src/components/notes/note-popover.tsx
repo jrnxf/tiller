@@ -116,7 +116,14 @@ export function NotePopover({
             ref={popup}
             {...{ [NOTE_UI]: "" }}
             data-slot="note-popover"
-            initialFocus={takesFocus ? field : false}
+            initialFocus={
+              takesFocus &&
+              (() => {
+                // The words that are here already go on at their end.
+                field.current?.setSelectionRange(text.length, text.length)
+                return field.current
+              })
+            }
             aria-label={mode === "add" ? "Add a note" : "Edit the note"}
             className="flex w-88 max-w-[calc(100vw-16px)] origin-(--transform-origin) flex-col gap-2 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
           >

@@ -25,6 +25,8 @@ import {
 /** The answer of the runner for one file (review screen spec 3.3). */
 export type FileDiff = {
   path: string
+  /** The old path of a renamed file. The diff is against that file. */
+  from?: string
   state: "text" | "binary" | "too_large" | "unreadable"
   /** The unified diff. Left out for a file with no text diff. */
   diff?: string
@@ -134,9 +136,9 @@ function sameFields(a: object, b: object): boolean {
  * on the list or on a row holds.
  */
 export function keepFiles(
-  previous: readonly ChangedFile[],
-  next: readonly ChangedFile[],
-): readonly ChangedFile[] {
+  previous: readonly ReviewFile[],
+  next: readonly ReviewFile[],
+): readonly ReviewFile[] {
   const known = new Map(previous.map((file) => [file.path, file]))
   const files = next.map((file) => {
     const last = known.get(file.path)
@@ -148,9 +150,86 @@ export function keepFiles(
     : files
 }
 
+/**
+ * A file of the review. The list has a renamed file as a deleted row and a
+ * new row. The review has it as one file, with the old path in `from`.
+ */
+export type ReviewFile = ChangedFile & { from?: string }
+
+export type Renames = {
+  files: readonly ReviewFile[]
+  /** The files past the limit of the list. */
+  more: number
+  /** The new path of each old path that has no row of its own now. */
+  moved: ReadonlyMap<string, string>
+}
+
+const NONE: ReadonlySet<string> = new Set()
+const NO_PATHS: ReadonlyMap<string, string> = new Map()
+
+/**
+ * The files of a list with each renamed file as one. Only the answer of the
+ * new file tells of a rename. So the two rows show until it comes, and they
+ * come back when a later answer has no `from`. The counts of a renamed file
+ * are those of its diff.
+ */
+export function pairRenames(
+  list: { files: readonly ChangedFile[]; more: number },
+  reads: FileReads,
+): Renames {
+  const rows = new Map(list.files.map((file) => [file.path, file]))
+  const moved = new Map<string, string>()
+  let { more } = list
+  const paired = list.files.map((file): ReviewFile => {
+    const answer = answerOf(reads.get(file.path))
+    const from = answer?.from
+    if (!file.isNew || !answer || from === undefined || moved.has(from))
+      return file
+    // The list is newer than the answer: the old path is a file again. A
+    // list over its limit can hold the old path past its end.
+    const old = rows.get(from)
+    if (old === undefined ? more === 0 : !old.isDeleted) return file
+    if (old === undefined) more -= 1
+    moved.set(from, file.path)
+    const hunks = answer.state === "text" ? hunksOf(answer) : null
+    return {
+      ...file,
+      from,
+      isNew: false,
+      added: hunks?.added ?? 0,
+      removed: hunks?.removed ?? 0,
+      uncounted: answer.cut === true || answer.state === "too_large",
+    }
+  })
+  if (moved.size === 0) return { ...list, moved: NO_PATHS }
+  return { files: paired.filter((file) => !moved.has(file.path)), more, moved }
+}
+
+/**
+ * The new files that can be renamed ones, each with a stamp. The review reads
+ * them all, also far from the view, so the pairs do not come one by one in a
+ * scroll. It reads one again when its stamp changes: its own lines, or the
+ * deleted files, are others now.
+ */
+export function maybeRenamed(list: {
+  files: readonly ChangedFile[]
+  more: number
+}): ReadonlyMap<string, string> {
+  const gone = list.files.filter((file) => file.isDeleted)
+  if (list.more === 0 && gone.length === 0) return NO_PATHS
+  let hash = list.more
+  for (const letter of gone.map((file) => file.path).join("\n"))
+    hash = (Math.imul(hash, 31) + (letter.codePointAt(0) ?? 0)) | 0
+  return new Map(
+    list.files
+      .filter((file) => file.isNew)
+      .map((file) => [file.path, `${file.added} ${hash}`]),
+  )
+}
+
 /** The files that the rail and the scroll show. */
 export function shownFiles(
-  files: readonly ChangedFile[],
+  files: readonly ReviewFile[],
   {
     filter,
     hidden,
@@ -160,12 +239,13 @@ export function shownFiles(
     /** The viewed files, when "Hide viewed" is on. */
     hidden?: ReadonlySet<string>
   },
-): readonly ChangedFile[] {
+): readonly ReviewFile[] {
   const words = filter.trim().toLowerCase()
   const shown = files.filter(
     (file) =>
       hidden?.has(file.path) !== true &&
-      file.path.toLowerCase().includes(words),
+      (file.path.toLowerCase().includes(words) ||
+        file.from?.toLowerCase().includes(words) === true),
   )
   return shown.length === files.length ? files : shown
 }
@@ -189,11 +269,11 @@ export type ReviewFolder = {
 
 export type ReviewNode =
   | ReviewFolder
-  | { kind: "file"; id: string; name: string; file: ChangedFile }
+  | { kind: "file"; id: string; name: string; file: ReviewFile }
 
 type Branch = {
   folders: Map<string, Branch>
-  files: { name: string; file: ChangedFile }[]
+  files: { name: string; file: ReviewFile }[]
 }
 
 const names = new Intl.Collator("en", { numeric: true })
@@ -209,7 +289,7 @@ function byName(a: string, b: string): number {
  * changes the order of the files that stay.
  */
 export function reviewTree(
-  files: readonly ChangedFile[],
+  files: readonly ReviewFile[],
 ): readonly ReviewNode[] {
   const root: Branch = { folders: new Map(), files: [] }
   for (const file of files) {
@@ -267,8 +347,8 @@ function nodesOf(branch: Branch, above: string): readonly ReviewNode[] {
 }
 
 /** The files in the order of the tree: the scroll, `j` and `k` follow it. */
-export function reviewOrder(tree: readonly ReviewNode[]): ChangedFile[] {
-  const order: ChangedFile[] = []
+export function reviewOrder(tree: readonly ReviewNode[]): ReviewFile[] {
+  const order: ReviewFile[] = []
   const walk = (nodes: readonly ReviewNode[]) => {
     for (const node of nodes) {
       if (node.kind === "file") order.push(node.file)
@@ -360,6 +440,8 @@ export type FileContent =
   | { kind: "text"; hunks: Hunks; cut: boolean }
   /** A change with no line, such as an empty new file or a new mode. */
   | { kind: "no_lines" }
+  /** A renamed file with the content of the old one. */
+  | { kind: "moved" }
   | { kind: "binary" }
   | { kind: "too_large" }
   /** `why`: the closed folder, or the file itself. */
@@ -380,7 +462,7 @@ const CONTEXT_ROWS = 6
  * the answer says which files are too large. A row with `unreadable` waits
  * too: the mark is for its quoted name, and the runner still has its diff.
  */
-export function fileContent(file: ChangedFile, read: FileRead): FileContent {
+export function fileContent(file: ReviewFile, read: FileRead): FileContent {
   if (read === null) return { kind: "no_source" }
   if (read === "gone") return { kind: "gone" }
   if (read !== undefined && "failed" in read)
@@ -406,7 +488,8 @@ export function fileContent(file: ChangedFile, read: FileRead): FileContent {
   if (read.state === "unreadable") return unreadable(file)
   if (read.state !== "text") return { kind: read.state }
   const hunks = hunksOf(read)
-  if (hunks === null) return { kind: "no_lines" }
+  if (hunks === null)
+    return { kind: read.from === undefined ? "no_lines" : "moved" }
   return { kind: "text", hunks, cut: read.cut === true || hunks.cut }
 }
 
@@ -563,8 +646,6 @@ export type ReviewEvent =
   | { kind: "turn_end" }
   | { kind: "focus" }
   | { kind: "refresh" }
-
-const NONE: ReadonlySet<string> = new Set()
 
 /**
  * The files to read again after an event. `held` names the files that have a

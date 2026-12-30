@@ -6,6 +6,7 @@
 // - `rail.tsx`: the tree of the files.
 // - `file-box.tsx` and `file-states.tsx`: a file, and what stands for a diff.
 // - `use-review-reads.ts` and `read-queue.ts`: the diffs, and their order.
+// - `use-renames.ts`: the two rows of a renamed file as one.
 // - `use-live-reads.ts`: what makes the diffs read again.
 // - `use-updated.ts`: how long the "Updated" mark of a file stays.
 // - `use-review-scroll.ts`: the file at the top, and the place that stays.
@@ -25,11 +26,19 @@ import { RailTree } from "./rail"
 import { FilesSkeleton, RailSkeleton } from "./skeleton"
 import { useFolds } from "./use-folds"
 import { type Turns, useLiveReads } from "./use-live-reads"
+import { useRenames } from "./use-renames"
 import { useReviewReads } from "./use-review-reads"
 import { useReviewScroll } from "./use-review-scroll"
 import { useUpdatedMarks } from "./use-updated"
 import { WaitingNote } from "./waiting-note"
-import { fileContent, keepFiles, reviewOrder, reviewTree } from "@/api/review"
+import {
+  fileContent,
+  keepFiles,
+  maybeRenamed,
+  reviewOrder,
+  type ReviewFile,
+  reviewTree,
+} from "@/api/review"
 import { useDiffLayout } from "@/components/notes/diff-layout"
 import { reviewPlaceOf } from "@/components/notes/note-list"
 import { openNotesOf } from "@/components/notes/open-note"
@@ -63,6 +72,10 @@ const RAIL_FROM = 900
 const RAIL_BESIDE = 640
 /** The least width of the files for the split layout. */
 const SPLIT_FROM = 700
+
+/** The room of the header beside the paths, and of one letter of a path. */
+const PATHS_BESIDE = 330
+const PATH_LETTER = 7.3
 
 const NO_FILES: readonly ChangedFile[] = []
 
@@ -107,7 +120,32 @@ export function ReviewScreen({
   const [files, setFiles] = React.useState(listed)
   const kept = keepFiles(files, listed)
   if (kept !== files) setFiles(kept)
-  const tree = React.useMemo(() => reviewTree(kept), [kept])
+  const {
+    reads,
+    updated,
+    onSeen,
+    update,
+    changed,
+    watch,
+    readAgain,
+    refresh,
+    land,
+  } = useReviewReads({
+    client,
+    machine,
+    threadId,
+    view,
+    files: kept,
+    scroller,
+  })
+  const listedMore = panel.reading ? 0 : panel.list.more
+  const paired = useRenames(kept, listedMore, reads)
+  const { at, moved } = paired
+  const maybe = React.useMemo(
+    () => maybeRenamed({ files: kept, more: listedMore }),
+    [kept, listedMore],
+  )
+  const tree = React.useMemo(() => reviewTree(paired.files), [paired.files])
   const order = React.useMemo(() => reviewOrder(tree), [tree])
   const empty = !panel.reading && order.length === 0
 
@@ -125,30 +163,12 @@ export function ReviewScreen({
   const [wrapPick, setWrapPick] = React.useState<boolean | null>(null)
   const wrap = wrapPick ?? layout === "split"
 
-  // --- The diffs, the folds and the scroll ------------------------------------
-  const {
-    reads,
-    updated,
-    onSeen,
-    update,
-    changed,
-    watch,
-    readAgain,
-    refresh,
-    land,
-  } = useReviewReads({
-    client,
-    machine,
-    threadId,
-    view,
-    files: order,
-    scroller,
-  })
+  // --- The folds and the scroll -----------------------------------------------
   const { offers, isOpen, fold } = useFolds(scope, order, reads)
   const shut = new Set(
     order.filter((one) => !isOpen(one)).map(({ path }) => path),
   )
-  React.useEffect(() => update((path) => shut.has(path)))
+  React.useEffect(() => update((path) => shut.has(path), maybe))
   useLiveReads({ scope, files: kept, turns, changed })
   const {
     current,
@@ -159,6 +179,7 @@ export function ReviewScreen({
   } = useReviewScroll({
     scroller,
     order,
+    moved,
     layout: `${layout} ${wrap} ${paneWidth}`,
     landed: land,
   })
@@ -187,8 +208,8 @@ export function ReviewScreen({
     // The first list answers it. A file that comes into the list later must
     // not move the page under the owner.
     asked.current = `${view} ${file}`
-    jump(file)
-  }, [file, view, jump, panel.reading, scroller])
+    jump(at(file))
+  }, [file, view, jump, at, panel.reading, scroller])
   // The rail over the files takes the focus with it when it closes, so the
   // diffs get it: the arrow keys scroll them at once.
   const closeDrawer = React.useCallback(() => {
@@ -225,7 +246,8 @@ export function ReviewScreen({
     held.park()
     const on = knownAnchor(note.on)
     if (on?.kind !== "diff" || !("commit" in on.source)) return
-    if (order.some(({ path }) => path === on.file)) go(on.file)
+    const shows = at(on.file)
+    if (order.some(({ path }) => path === shows)) go(shows)
     else {
       // The other view can list it: it then opens at the file.
       const place = reviewPlaceOf(on, changes)
@@ -239,10 +261,10 @@ export function ReviewScreen({
   // --- The open field ---------------------------------------------------------
   // `held` has the words of a new note above the files: each file can go.
   const note = React.useSyncExternalStore(held.subscribe, held.read)
-  const noted = order.find(({ path }) => path === note?.file)
+  const noted = note && order.find(({ path }) => path === at(note.file))
   const notedRead = noted && reads.get(noted.path)
   const hasRows = React.useMemo(() => {
-    if (noted === undefined) return false
+    if (!noted) return false
     const content = fileContent(noted, notedRead)
     return (
       content.kind === "waiting" ||
@@ -252,12 +274,19 @@ export function ReviewScreen({
   }, [noted, notedRead])
   /** Opens the field at its lines again. False before its box is here. */
   const bringBack = () => {
-    if (note === null || !hasRows || !jump(note.file)) return false
-    fold(note.file, true)
-    held.set({ ...note, parked: false })
+    if (note === null || !hasRows) return false
+    const path = at(note.file)
+    if (!jump(path)) return false
+    fold(path, true)
+    held.set({ ...note, file: path, parked: false })
     setTarget(note.on)
     return true
   }
+  // The file of the field is a renamed one now: the field goes with it.
+  React.useLayoutEffect(() => {
+    if (note !== null && moved.has(note.file))
+      held.set({ ...note, file: at(note.file) })
+  }, [note, moved, at, held])
   // The list that the field was placed in: a new one, or the review that
   // opens again, brings it back, unless the owner asked for another file.
   const placedIn = React.useRef<string | null>(null)
@@ -267,11 +296,10 @@ export function ReviewScreen({
     placedIn.current = scope
     if (note === null) return
     if (isNew) {
+      const other = file !== undefined && at(file) !== at(note.file)
       if (held.words().trim() === "") held.set(null)
       // oxlint-disable-next-line react/set-state-in-effect -- the lines go to the file box once for each new list, after the boxes stand
-      else if ((file !== undefined && file !== note.file) || !bringBack()) {
-        held.park()
-      }
+      else if (other || !bringBack()) held.park()
       return
     }
     if (!note.parked && (!hasRows || (noted && !isOpen(noted)))) held.park()
@@ -357,14 +385,14 @@ export function ReviewScreen({
                 },
               }
         }
-        sum={panel.reading || empty ? null : sumOf(panel)}
+        sum={panel.reading || empty ? null : sumOf(panel, paired)}
         noSplit={fits ? undefined : `Side by side needs ${SPLIT_FROM}px`}
         wrap={wrap}
         onWrap={setWrapPick}
         onRefresh={refresh}
         pullRequest={pullRequest}
       />
-      <Announce scope={scope} files={kept} />
+      <Announce scope={scope} files={kept} count={order.length} />
       <div className="relative min-h-0 flex-1">
         <Rail
           open={railOpen}
@@ -380,7 +408,7 @@ export function ReviewScreen({
             <RailTree
               key={scope}
               tree={tree}
-              more={panel.list.more}
+              more={paired.more}
               current={current}
               updated={updated}
               onPick={go}
@@ -417,15 +445,16 @@ export function ReviewScreen({
                 </p>
               ) : (
                 <KeepLine order={order} reads={reads} hold={hold}>
-                  {order.map((one, at) => (
+                  {order.map((one, index) => (
                     <FileBox
                       key={`${view} ${one.path}`}
                       file={one}
+                      bothPaths={hasRoom(one, paneWidth)}
                       read={reads.get(one.path)}
                       open={isOpen(one)}
                       offers={offers(one)}
                       updated={updated.has(one.path)}
-                      last={at === order.length - 1}
+                      last={index === order.length - 1}
                       layout={layout}
                       wrap={wrap}
                       scroller={scroller}
@@ -435,11 +464,15 @@ export function ReviewScreen({
                       onOpen={onOpen}
                       onNoted={onNoted}
                       held={held}
-                      target={target?.file === one.path ? target : null}
+                      target={
+                        target !== null && at(target.file) === one.path
+                          ? target
+                          : null
+                      }
                       onTargetDone={onTargetDone}
                     />
                   ))}
-                  <End more={panel.list.more} />
+                  <End more={paired.more} />
                 </KeepLine>
               )}
             </div>
@@ -495,16 +528,25 @@ function End({ more }: { more: number }) {
   )
 }
 
-function sumOf(panel: Extract<ChangesPanel, { reading: false }>) {
+/** Whether both paths of a renamed file fit in its header. */
+function hasRoom({ path, from }: ReviewFile, width: number): boolean {
+  const letters = path.length + (from?.length ?? 0) + 4
+  return width >= PATHS_BESIDE + letters * PATH_LETTER
+}
+
+function sumOf(
+  panel: Extract<ChangesPanel, { reading: false }>,
+  { files, more }: { files: readonly ReviewFile[]; more: number },
+) {
   let added = 0
   let removed = 0
-  for (const file of panel.list.files) {
+  for (const file of files) {
     added += file.added
     removed += file.removed
   }
   return {
-    files: panel.list.files.length,
-    more: panel.list.more,
+    files: files.length,
+    more,
     added,
     removed,
     title:
@@ -518,9 +560,13 @@ function sumOf(panel: Extract<ChangesPanel, { reading: false }>) {
 function Announce({
   scope,
   files,
+  count,
 }: {
   scope: string
+  /** The list. Each new one says its count. */
   files: readonly ChangedFile[]
+  /** The files that show: a renamed file is one. */
+  count: number
 }) {
   const [last, setLast] = React.useState({ scope, files, text: "" })
   if (last.scope !== scope || last.files !== files) {
@@ -530,7 +576,7 @@ function Announce({
       text:
         last.scope !== scope || last.files.length === 0
           ? ""
-          : `${files.length} ${files.length === 1 ? "file" : "files"} changed`,
+          : `${count} ${count === 1 ? "file" : "files"} changed`,
     })
   }
   return (

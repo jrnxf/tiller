@@ -2,10 +2,13 @@
 // The queue has no list of waiting files: each time a place is free, it
 // takes the wanted file that is nearest to the view then. So a file that the
 // owner scrolled past does not stand in front of the one they stopped at.
+// A few places go to files far from the view (`far`) when none near it waits.
 // No React here.
 
 /** The diffs that load at one time. */
 const MOST = 4
+/** Those of them that are far from the view. */
+const MOST_FAR = 2
 
 /** A box asks for its diff when it comes this near the view. */
 const NEAR = "600px 0px"
@@ -30,11 +33,14 @@ export type ReadQueue = {
 
 export function createReadQueue({
   wants,
+  far,
   ask,
   onLeave,
 }: {
   /** Whether a file needs an answer now. */
   wants: (path: string) => boolean
+  /** The files that need an answer though they are far from the view. */
+  far: () => string[]
   /** Asks for a diff. It ends with the answer, a failure or the signal. */
   ask: (path: string, signal: AbortSignal) => Promise<void>
   /** A file is no longer near the view, so its read may never come. */
@@ -55,8 +61,25 @@ export function createReadQueue({
     return Math.max(0, view.top - box.bottom, box.top - view.bottom)
   }
 
+  const start = (path: string) => {
+    const own = new AbortController()
+    running.set(path, own)
+    void ask(path, own.signal).finally(() => {
+      if (running.get(path) !== own) return
+      running.delete(path)
+      pump()
+    })
+  }
+
   const pump = () => {
     if (scroller === null || settle !== undefined) return
+    pumpNear(scroller)
+    if (running.size >= MOST_FAR) return
+    const next = far().filter((path) => !running.has(path))
+    for (const path of next.slice(0, MOST_FAR - running.size)) start(path)
+  }
+
+  const pumpNear = (scroller: HTMLElement) => {
     const waiting = [...near].filter(
       (path) => !running.has(path) && wants(path),
     )
@@ -77,13 +100,7 @@ export function createReadQueue({
         running.get(past)?.abort()
         running.delete(past)
       }
-      const own = new AbortController()
-      running.set(path, own)
-      void ask(path, own.signal).finally(() => {
-        if (running.get(path) !== own) return
-        running.delete(path)
-        pump()
-      })
+      start(path)
     }
   }
 

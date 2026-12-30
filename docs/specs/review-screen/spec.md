@@ -129,6 +129,7 @@ It answers one file:
 | Field | What it holds |
 |---|---|
 | `path` | The path that was asked |
+| `from` | The old path, when the runner pairs this new file with a deleted file of the view. The diff then holds only the changed lines. Absent for every other file |
 | `diff` | The unified diff of the file as text, from its first `@@` line, with 3 lines of context. Empty for a change with no line (a new empty file, a new mode). Absent for a file with no text diff |
 | `state` | `text`, `binary`, `too_large` or `unreadable`. A file that left the view answers 404 `file_unknown` |
 | `key` | A short hash of the diff text, of the bytes of a binary file, or of the size and time of another file with no text. The viewed mark and the stale check compare it |
@@ -136,7 +137,7 @@ It answers one file:
 | `head` | The full id of `HEAD` at the read |
 | `cut` | True when the diff is over the limit and holds only its start |
 
-- **One file for each request.** The review asks for a file when it comes near the view, at most 4 at one time. So an answer has a size limit, a list of 200 files costs nothing until the owner scrolls, and one bad file fails alone. T3 Code loads the files of a long diff on demand the same way.
+- **One file for each request.** The review asks for a file when it comes near the view, at most 4 at one time. So an answer has a size limit, a list of 200 files costs nothing until the owner scrolls (a new file that can be a renamed one reads before that, two at a time), and one bad file fails alone. T3 Code loads the files of a long diff on demand the same way.
 - **The limits.** A diff over 1 MiB of text or 20,000 rows comes back `cut` at that point. A file over 8MB on either side is `too_large`, as the list already leaves it `uncounted`. [Issue 01](issues/01-diff-of-a-changed-file.md) measured the numbers and kept them.
 - **Safety.** The runner serves a diff only for a path that is in the list of that view at the read. Git never compares a file on disk: the runner reads both sides and makes the diff itself. It follows no link. A path that is not in the list answers 404. A read has the time limit of a changes read, and no failure throws (section 2.1).
 - **The door.** The path joins `DOOR_PATHS`, so the phone reads it. It names file contents of the thread's folder, as the events of the thread already do.
@@ -156,7 +157,7 @@ It answers one file:
 | `cut` | The start of the diff, then "The rest is not shown: this diff is over 20,000 lines." |
 | A diff over 2,000 changed lines, a deleted file, or a generated file | Folded, with its counts and "Show diff". Generated: lock files and minified files by name, as GitHub hides generated files by default |
 | A new file | Every line added. In the split view it spans both columns, as GitHub does since 2026-10-22 |
-| A renamed file | Until [issue 09](issues/09-renamed-files.md): one deleted file and one new file, as the list gives them. After it: one file with "old path → new path" and only its changed lines |
+| A renamed file | One file with "old path → new path" and only its changed lines ([issue 09](issues/09-renamed-files.md)). Until the diff of the new file is here, and with a source that sends no `from`: one deleted file and one new file |
 | `unsearchable`, or the answer `unreadable` | The row and the header show the mark of the panel. The box says why no diff shows |
 | `unreadable` in the list (a quoted name) | The row and the header show the mark of the panel. The box waits for its diff as each other file |
 | 404 `file_unknown` | The file leaves the page at the next list. Until then its box says "This file has no change now." |

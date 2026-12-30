@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils"
 import type { ChangedFile } from "@jrnxf/tiller/chat/client"
 import type { DiffAnchor } from "@jrnxf/tiller/chat/protocol"
 
-import type { FileContent, FileRead } from "@/api/review"
+import type { FileContent, FileRead, ReviewFile } from "@/api/review"
 import type { DiffPlace } from "@/components/notes/diff-anchor"
 import type { DiffLayout } from "@/components/notes/diff-layout"
 import type { OpenNotes } from "@/components/notes/open-note"
@@ -31,7 +31,9 @@ const SLIDE_MOST = 600
 const TARGET_TOP = 160
 
 export type FileBoxProps = {
-  file: ChangedFile
+  file: ReviewFile
+  /** The header has room for both paths of a renamed file. */
+  bothPaths: boolean
   read: FileRead
   open: boolean
   /** The file starts folded, so its closed box offers the diff. */
@@ -66,6 +68,46 @@ function foldedWord(file: ChangedFile): string {
   return "This diff is long."
 }
 
+/** The old path of a renamed file, before the new one. */
+function OldPath({ from }: { from: string }) {
+  return (
+    <>
+      <span
+        className="min-w-0 shrink-[999] truncate font-mono text-xs text-muted-foreground"
+        title={from}
+      >
+        {from}
+      </span>
+      <Arrow />
+    </>
+  )
+}
+
+function Arrow() {
+  return (
+    <>
+      <span
+        aria-hidden
+        className="shrink-0 px-1.5 text-xs text-muted-foreground"
+      >
+        →
+      </span>
+      <span className="sr-only"> renamed to </span>
+    </>
+  )
+}
+
+/** Both paths in full, over the rows, where the header has no room. */
+function MovedLine({ from, to }: { from: string; to: string }) {
+  return (
+    <p className="border-b px-4 py-2 font-mono text-xs wrap-anywhere text-muted-foreground">
+      {from}
+      <Arrow />
+      <span className="text-foreground">{to}</span>
+    </p>
+  )
+}
+
 function FilePath({ file }: { file: ChangedFile }) {
   const cut = file.unreadable ? 0 : file.path.lastIndexOf("/") + 1
   return (
@@ -84,6 +126,7 @@ function FilePath({ file }: { file: ChangedFile }) {
 
 export const FileBox = React.memo(function FileBox({
   file,
+  bothPaths,
   read,
   open,
   offers,
@@ -101,7 +144,7 @@ export const FileBox = React.memo(function FileBox({
   target,
   onTargetDone,
 }: FileBoxProps) {
-  const { path } = file
+  const { path, from } = file
   const box = React.useRef<HTMLElement>(null)
   const body = React.useRef<HTMLDivElement>(null)
   const folder = React.useRef<HTMLButtonElement>(null)
@@ -133,8 +176,8 @@ export const FileBox = React.memo(function FileBox({
     () =>
       commit === null
         ? null
-        : { file: path, oldFile: path, source: { commit } },
-    [commit, path],
+        : { file: path, oldFile: from ?? path, source: { commit } },
+    [commit, path, from],
   )
   const onTarget = React.useCallback(
     (row: HTMLElement | null) => {
@@ -218,6 +261,7 @@ export const FileBox = React.memo(function FileBox({
           />
         </button>
         <h2 className="flex min-w-0 items-center">
+          {from !== undefined && bothPaths && <OldPath from={from} />}
           <FilePath file={file} />
         </h2>
         <FileFacts file={file} counted={countsOf(content)} />
@@ -247,6 +291,9 @@ export const FileBox = React.memo(function FileBox({
       >
         <div className="min-h-0 min-w-0 overflow-clip" inert={!shown}>
           <div ref={body}>
+            {from !== undefined && !bothPaths && (
+              <MovedLine from={from} to={path} />
+            )}
             {offer ? (
               <ShowDiff
                 why={foldedWord(file)}

@@ -4,7 +4,8 @@
 // nothing again.
 //
 // A change of the files marks the diffs that can be old (`changed`). Those
-// near the view read again at once, and the others when they come near.
+// near the view read again at once, and the others when they come near. A
+// file that can be a renamed one reads also far from the view.
 import * as React from "react"
 
 import { createReadQueue } from "./read-queue"
@@ -55,6 +56,8 @@ type Render = Source & {
   reads: FileReads
   /** Whether the box of a file shows no diff, so it needs none. */
   closed: (path: string) => boolean
+  /** The files that can be renamed ones, each with a stamp. */
+  maybe: ReadonlyMap<string, string>
   onRead: (scope: string, path: string, read: FileRead) => void
 }
 
@@ -62,6 +65,8 @@ function createReads(first: Render) {
   let now = first
   /** The files whose answer can be old. */
   let again = new Set(first.reads.keys())
+  /** The stamp of `maybe` at the last read of a file. */
+  const stamps = new Map<string, string | undefined>()
   /** The reads that run, each with its own signal. */
   const asking = new Map<string, AbortSignal>()
   /** Who waits for the last answer of a file, and if one before it differed. */
@@ -89,6 +94,7 @@ function createReads(first: Render) {
     // stays and the file reads once more.
     const old = again.delete(path)
     asking.set(path, signal)
+    stamps.set(path, now.maybe.get(path))
     const next: FileRead = await queryClient
       .fetchQuery({
         queryKey,
@@ -106,6 +112,7 @@ function createReads(first: Render) {
     if (asking.get(path) === signal) asking.delete(path)
     if (signal.aborted) {
       if (old) again.add(path)
+      stamps.delete(path)
       return
     }
     const before = now.reads.get(path)
@@ -129,6 +136,12 @@ function createReads(first: Render) {
       now.client !== null &&
       !now.closed(path) &&
       (now.reads.get(path) === undefined || again.has(path)),
+    far: () =>
+      now.client === null
+        ? []
+        : [...now.maybe]
+            .filter(([path, stamp]) => stamps.get(path) !== stamp)
+            .map(([path]) => path),
     onLeave: (path) => settle(path, "left"),
   })
 
@@ -154,6 +167,7 @@ function createReads(first: Render) {
         queue.stop()
         again = new Set(render.reads.keys())
         asking.clear()
+        stamps.clear()
       }
       for (const path of waits.keys())
         if (moved || now.client === null || now.closed(path))
@@ -255,7 +269,14 @@ export function useReviewReads({
   )
 
   const [store] = React.useState(() =>
-    createReads({ ...source, scope, reads, onRead, closed: () => false }),
+    createReads({
+      ...source,
+      scope,
+      reads,
+      onRead,
+      closed: () => false,
+      maybe: new Map(),
+    }),
   )
   React.useEffect(
     () => (scroller === null ? undefined : store.start(scroller)),
@@ -265,8 +286,10 @@ export function useReviewReads({
    * Call it in an effect after each render, with the files that show no
    * diff: a file that opens, or a new one of the list, asks for its own.
    */
-  const update = (closed: (path: string) => boolean) =>
-    store.update({ ...source, scope, reads, onRead, closed })
+  const update = (
+    closed: (path: string) => boolean,
+    maybe: ReadonlyMap<string, string>,
+  ) => store.update({ ...source, scope, reads, onRead, closed, maybe })
   return {
     reads,
     updated,
