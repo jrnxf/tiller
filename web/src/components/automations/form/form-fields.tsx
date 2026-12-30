@@ -1,4 +1,9 @@
-import { modeName, placeOf, repositoryLabel } from "@jrnxf/tiller/chat/client"
+import {
+  modelRows,
+  modeName,
+  placeOf,
+  repositoryLabel,
+} from "@jrnxf/tiller/chat/client"
 import {
   effortOption,
   rankedModesOf,
@@ -348,16 +353,24 @@ function ModelControl() {
                   ? each.label
                   : `${each.label}. ${each.reason ?? "It is not ready."}`}
               </SelectLabel>
-              {each.models.map((one) => (
-                <SelectItem
-                  key={one.value}
-                  value={modelKey(each.id, one.value)}
-                  disabled={!each.ready}
-                  className={ITEM}
-                >
-                  {one.label}
-                </SelectItem>
-              ))}
+              {modelRows(each.models, provider === each.id ? model : "").map(
+                (one) => (
+                  <SelectItem
+                    key={one.value}
+                    value={modelKey(each.id, one.value)}
+                    disabled={!each.ready}
+                    className={ITEM}
+                  >
+                    {one.label}
+                    {/* The mark of the model menu of the composer. */}
+                    {one.value === "" && one.label !== "Default" && (
+                      <span className="ml-auto self-center pl-2 text-xs text-muted-foreground">
+                        default
+                      </span>
+                    )}
+                  </SelectItem>
+                ),
+              )}
             </SelectGroup>
           ))}
         </SelectContent>
