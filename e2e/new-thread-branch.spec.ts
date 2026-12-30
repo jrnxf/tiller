@@ -6,7 +6,8 @@
 //
 // The bug: I press Send before the branch shows, while its read fails, or while
 // the page reads it again, and the thread starts in the checkout where another
-// thread works.
+// thread works. A place that I pick during the wait is lost. A folder whose
+// read never passes starts no thread at all.
 import { expect, test } from "@playwright/test"
 import { mkdir } from "node:fs/promises"
 
@@ -27,7 +28,7 @@ test.afterAll(async () => {
   await runner?.stop()
 })
 
-test("a send waits for the branch, and stops when its read fails", async ({
+test("a send waits for the branch, and stops when its read fails or a pick changes", async ({
   page,
 }, testInfo) => {
   // The runner trusts no folder in the temp folder of the system.
@@ -88,4 +89,29 @@ test("a send waits for the branch, and stops when its read fails", async ({
   await expect.poll(() => created.length).toBeGreaterThan(0)
   await expect(sending).toBeHidden()
   expect(created).toEqual([expect.objectContaining({ worktree: {} })])
+
+  // The read fails again, and another place is picked during the wait.
+  const failAgain = async () => {
+    answers = Promise.resolve(false)
+    const failed = page.waitForResponse("**/v1/folder-branch?*")
+    await runner.start("Work here", folder)
+    await (await failed).finished()
+  }
+  await failAgain()
+  const late = Promise.withResolvers<boolean>()
+  answers = late.promise
+  await field.press("Enter")
+  await expect(sending).toBeVisible()
+  await page.getByRole("button", { name: "New worktree from main" }).click()
+  await page.getByRole("menuitemradio", { name: "This checkout" }).click()
+  late.resolve(true)
+  await expect(sending).toBeHidden()
+  await expect(field).toHaveText("Work beside it")
+  expect(created).toHaveLength(1)
+
+  // The pick of the checkout needs no read.
+  await failAgain()
+  await field.press("Enter")
+  await expect.poll(() => created.length).toBe(2)
+  expect(created[1]?.worktree).toBeUndefined()
 })

@@ -160,3 +160,20 @@ test("a git that fails is an error, and not a folder with no git", async () => {
   writeFileSync(join(main, ".git", "config"), "[core\n")
   await expect(readFolderBranch(main, [])).rejects.toThrow()
 })
+
+// The bug: one branch that points to a missing object failed the whole read,
+// and no thread could start in a repository that git still works in.
+test("a branch with a missing object does not fail the read", async () => {
+  const main = repository()
+  commit(main)
+  sh(main, "branch", "side")
+  writeFileSync(
+    join(main, ".git", "refs", "heads", "broken"),
+    `${"1".repeat(40)}\n`,
+  )
+  const branch = await readFolderBranch(main, [])
+  expect(branch).toMatchObject({ current: "main", working: 0 })
+  expect(branch?.branches.map(({ name }) => name)).toEqual(
+    expect.arrayContaining(["main", "side"]),
+  )
+})

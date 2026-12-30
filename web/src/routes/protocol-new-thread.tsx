@@ -1032,13 +1032,20 @@ function NewThreadPage({
   const untrusted = folder !== null && needsTrust(folder, trusted)
   // The checkout or a new worktree. The pick of the owner is for one folder
   // of one machine. An open menu holds what it opened with.
-  const { branch, known: branchKnown } = useFolderBranch({
+  const branchAt = `${machine} ${folder ?? ""}`
+  // The place whose last read for a send failed.
+  const [sendUnread, setSendUnread] = React.useState<string | null>(null)
+  const {
+    branch,
+    known: branchKnown,
+    failed: branchFailed,
+  } = useFolderBranch({
     client,
     machine,
     folder: untrusted ? null : folder,
     away,
+    unread: sendUnread === branchAt,
   })
-  const branchAt = `${machine} ${folder ?? ""}`
   const [branchPicked, setBranchPicked] = React.useState<BranchAt | null>(() =>
     draft?.branch && draft.folder !== null
       ? {
@@ -1053,10 +1060,12 @@ function NewThreadPage({
   const branchPick = branchPickOf(branch, ownPick ?? heldPick)
   const pickBranch = (pick: BranchPick) =>
     setBranchPicked({ at: branchAt, pick })
+  // After a failed read, the chip gives the owner a way to start the thread.
   const branchChip = (
     trigger: React.ComponentProps<typeof BranchChip>["trigger"],
   ) =>
-    branch === null || (branch === undefined && ownPick === null) ? null : (
+    branch === null ||
+    (branch === undefined && ownPick === null && !branchFailed) ? null : (
       <BranchChip
         key={branchAt}
         branch={branch ?? null}
@@ -1361,13 +1370,13 @@ function NewThreadPage({
     if (abort.signal.aborted) return false
     setSending(false)
     const after = draftNow.current
+    // A change comes before a failure: the next Send can need no read.
     const reason =
-      failed ??
-      (after.text !== before.text ||
+      after.text !== before.text ||
       after.ownPicks !== before.ownPicks ||
       !sameFiles(after.files, before.files)
         ? "The message changed before it went. Send it again."
-        : null)
+        : failed
     if (reason !== null) setError(reason)
     return reason === null
   }
@@ -1408,13 +1417,15 @@ function NewThreadPage({
   /**
    * Where the thread of a send works. A trusted folder waits for the read of
    * its branch, as another thread can work in the checkout. Null: the read
-   * failed, and the line under the field says why. A machine that is off
-   * answers no read, and its message waits with the pick that shows.
+   * failed, and the line under the field says why. "This checkout" needs no
+   * read once the owner picked it. A machine that is off answers no read, and
+   * its message waits with the pick that shows.
    * `trustedNow`: the owner trusted the folder in this send.
    */
   async function placeForSend(trustedNow = false): Promise<SendPlace | null> {
     const shown = { branch: branch ?? null, pick: branchPick }
     if (folder === null || away) return shown
+    if (ownPick?.worktree === false) return shown
     if (!trustedNow && (untrusted || branchKnown)) return shown
     const read: { branch: FolderBranch | null } = { branch: null }
     const went = await putFirst(async (signal) => {
@@ -1426,8 +1437,10 @@ function NewThreadPage({
           folder,
           signal,
         })
+        setSendUnread(null)
         return null
       } catch (failure) {
+        setSendUnread(branchAt)
         return reasonOf(failure)
       }
     })

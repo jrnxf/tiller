@@ -15,6 +15,9 @@ const BRANCH_POLL_MS = 15_000
 /** The most time that a send waits for the branch. */
 const SEND_WAIT_MS = 10_000
 
+/** What the owner can do when the branch does not load. */
+const WAY_OUT = `Pick “This checkout” to start there, or send it again.`
+
 const branchKey = (machine: string, folder: string | null) => [
   "protocol",
   "folder-branch",
@@ -55,9 +58,12 @@ export async function readBranchForSend({
       : error instanceof Error
         ? error.message
         : ""
-    throw new Error(`The branch of this folder did not load. ${why}`.trim(), {
-      cause: error,
-    })
+    throw new Error(
+      ["The branch of this folder did not load.", why, WAY_OUT]
+        .filter(Boolean)
+        .join(" "),
+      { cause: error },
+    )
   }
 }
 
@@ -65,13 +71,16 @@ export async function readBranchForSend({
  * The branch of `folder`. Undefined: the machine did not say yet. Null: the
  * folder has no branch to show. `known` is false when a send must read it
  * first: no answer came since the page opened the folder, or the last read
- * failed. A read after a failure has no error yet, and no data.
+ * failed. A read after a failure has no error yet, and no data. `failed` is
+ * true until a read passes, and `branch` is then never null: an old "no branch"
+ * says nothing of the folder of now.
  */
 export function useFolderBranch({
   client,
   machine,
   folder,
   away,
+  unread,
 }: {
   client: ProtocolClient
   /** The key of its source. */
@@ -79,7 +88,13 @@ export function useFolderBranch({
   /** Null: no folder, or one that the owner does not trust. */
   folder: string | null
   away: boolean
-}): { branch: FolderBranch | null | undefined; known: boolean } {
+  /** The last read for a send failed. */
+  unread: boolean
+}): {
+  branch: FolderBranch | null | undefined
+  known: boolean
+  failed: boolean
+} {
   // The threads that work on the machine. A change asks at once.
   const working = useThreadListValue(({ all }) =>
     all
@@ -107,10 +122,8 @@ export function useFolderBranch({
     seen.current = working
     if (folder !== null && !away) void refetch()
   }, [working, folder, away, refetch])
-  return folder === null
-    ? { branch: null, known: true }
-    : {
-        branch: data,
-        known: isFetchedAfterMount && data !== undefined && !isError,
-      }
+  if (folder === null) return { branch: null, known: true, failed: false }
+  const known = isFetchedAfterMount && data !== undefined && !isError
+  const failed = !known && (isFetchedAfterMount || unread)
+  return { branch: failed ? (data ?? undefined) : data, known, failed }
 }

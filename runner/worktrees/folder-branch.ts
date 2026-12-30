@@ -37,28 +37,37 @@ function workingIn(top: string, threads: readonly ThreadSummary[]): number {
 
 /**
  * The newest local branches, and each branch of `origin` that has no local
- * one. The branches with a name of `kept` are always in the list. The output
+ * one. The branches `current` and `base` are always in the list. The output
  * of git streams, so a repository can have any number of them.
+ *
+ * One ref to an object that is missing stops the sort by date, so the list
+ * then comes in the order of the names. With no list at all, it has the
+ * current branch alone: the thread can still start.
  */
 async function branchesOf(
   folder: string,
-  kept: readonly (string | null)[],
+  current: string | null,
+  base: string | null,
 ): Promise<FolderBranch["branches"]> {
-  const refs = await readNul(folder, [
-    "for-each-ref",
-    "--sort=-committerdate",
-    "--format=%(refname)%00",
-    HEADS,
-    ORIGIN,
-  ])
-  if (refs === null) throw new GitError("git did not list the branches.")
+  const list = (...sort: string[]) =>
+    readNul(folder, [
+      "for-each-ref",
+      ...sort,
+      "--format=%(refname)%00",
+      HEADS,
+      ORIGIN,
+    ])
+  const refs =
+    (await list("--sort=-committerdate")) ??
+    (await list()) ??
+    (current === null ? [] : [`${HEADS}${current}`])
   // Each name comes as bytes, after the line end of the one before it.
   const all = refs
     .map((ref) => pathBytes(ref).toString("utf8").trim())
     .filter((ref) => ref !== "")
   const local = new Set(all.filter((ref) => ref.startsWith(HEADS)))
   const always = new Set(
-    kept.flatMap((name) =>
+    [current, base].flatMap((name) =>
       name === null ? [] : [`${HEADS}${name}`, `${ORIGIN}${name}`],
     ),
   )
@@ -127,7 +136,7 @@ export async function readFolderBranch(
   ])
   // The short name of git has more parts when a tag has the same name.
   const current = head?.startsWith(HEADS) ? head.slice(HEADS.length) : null
-  const branches = await branchesOf(folder, [current, base])
+  const branches = await branchesOf(folder, current, base)
   // With no commit of the base, a worktree starts from the head.
   const canStart =
     commit !== null ||
