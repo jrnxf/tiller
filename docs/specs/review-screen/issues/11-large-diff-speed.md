@@ -1,6 +1,6 @@
 # The speed of a large diff
 
-Status: Built on 2026-12-30 (PR #0000).
+Status: Built on 2026-12-30 (PR #1248).
 
 A follow-up of wave 3. Spec: [the review screen](../spec.md), section 7, item 5. Depends on: issue 07.
 
