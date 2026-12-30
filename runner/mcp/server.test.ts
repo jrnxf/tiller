@@ -959,6 +959,35 @@ describe("the tool server", () => {
     ])
   })
 
+  // Bug: an owner who steers the plan turn of an automation gets the plan as
+  // text, with no card to press.
+  test("an owner who steers a turn of an automation gets the card", async () => {
+    const { s, sdk, answers, card, press } = planSetup("plan", {
+      steers: true,
+      holdAt: 1,
+    })
+    const automation = {
+      kind: "automation" as const,
+      automation: crypto.randomUUID(),
+      name: "Plan the week",
+      run: crypto.randomUUID(),
+    }
+    const thread = await claudeThread(s, "plan", automation)
+    await sdk.held()
+    const queued = await send(s, thread)
+    const steered = await s.runner.command({
+      id: crypto.randomUUID(),
+      thread,
+      type: "queue.steer",
+      queued,
+    })
+    expect(steered.state).toBe("accepted")
+    sdk.release()
+    await press(thread, await card(thread), "build-default")
+    await turnsEnd(s, thread, 1)
+    expect(answers).toMatchObject([{ behavior: "allow" }])
+  })
+
   // Bug: a process that started with no mode took the owner mode
   // acceptEdits, then made a plan round trip. The driver went back to no
   // mode, so the next message of the owner sent acceptEdits to Claude Code

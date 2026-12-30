@@ -212,8 +212,8 @@ export type ClaudeDriverOptions = {
    */
   ownerMode?: () => string
   /**
-   * False while the last message of the thread is of an automation or of
-   * another agent, so no owner waits for an answer.
+   * False while an automation or another agent started the turn and the
+   * owner did not steer it, so no owner waits for an answer.
    */
   ownerAsks?: () => boolean
   /** The saved data of the thread, from the store. */

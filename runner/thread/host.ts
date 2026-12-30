@@ -188,7 +188,7 @@ export type ThreadSettings = {
    * when the agent took plan mode by itself.
    */
   ownerMode?: string
-  /** False when an automation or another agent sent the last message. */
+  /** False when no message of the owner started or steered the turn. */
   ownerAsks?: boolean
 }
 
@@ -1685,8 +1685,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
    */
   function settingsNow(): ThreadSettings & { ownerMode: string } {
     const own = facts.turnOptions
-    const ownerAsks =
-      facts.lastFrom === undefined || isDeviceFrom(facts.lastFrom)
+    // The owner sent the message of the turn, or steered the turn.
+    const ownerAsks = facts.asked.words !== null
     if (own === null) {
       return { ...facts.settings, ownerMode: facts.ownerMode, ownerAsks }
     }
