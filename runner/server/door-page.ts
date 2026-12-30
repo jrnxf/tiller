@@ -5,13 +5,14 @@
 //
 // The compiled runner carries the build as one archive, `web.tar`
 // (`scripts/build-runner.ts`). A runner from source reads `web/dist`. The
-// files stay in memory, about 1 MB in their Brotli form, and a request picks
+// files stay in memory, about 2 MB in their Brotli form, and a request picks
 // one by its exact name. So no path of a request ever reaches the disk.
 import { existsSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { brotliCompress, brotliDecompress } from "node:zlib"
 
+import { DIAGRAM_WORKER_POLICY, isDiagramWorker } from "../../desktop/contract"
 import { PAGE_FROM_RUNNER, PAGE_SOURCE_META } from "../../shared/page/source"
 
 const compress = promisify(brotliCompress)
@@ -159,7 +160,9 @@ export function openDoorPage(
     const file = files.get(name)
     if (file === undefined) return null
     const headers = new Headers({
-      "content-security-policy": policy(name === INDEX ? machines() : []),
+      "content-security-policy": isDiagramWorker(name)
+        ? DIAGRAM_WORKER_POLICY
+        : policy(name === INDEX ? machines() : []),
       "permissions-policy": PERMISSIONS,
       "content-type": file.type,
       // Vite puts a hash of the content in each name under `assets/`.

@@ -39,7 +39,9 @@ import { queryClient } from "@/api/queries"
 import { loadSavedAutomations, savedAutomations } from "@/api/saved-automations"
 import { savedList, savedThreads, savedThreadsAt } from "@/api/saved-threads"
 import { shellMachines } from "@/api/shell-machines"
+import { DiagramContext } from "@/components/ai/markdown"
 import { AutomationsSkeleton } from "@/components/automations/page-frame"
+import { Diagram } from "@/components/diagram/diagram"
 import { PageHeader, ScreenError } from "@/components/page"
 import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
 import { Shell } from "@/components/shell"
@@ -700,10 +702,18 @@ declare module "@tanstack/history" {
   }
 }
 
+const drawDiagram = (code: string, block: React.ReactNode) => (
+  <Diagram key={code} code={code}>
+    {block}
+  </Diagram>
+)
+
 export function AppRouter() {
   return (
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <DiagramContext value={drawDiagram}>
+        <RouterProvider router={router} />
+      </DiagramContext>
     </QueryClientProvider>
   )
 }

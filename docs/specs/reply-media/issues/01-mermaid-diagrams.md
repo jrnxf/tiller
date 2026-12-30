@@ -1,21 +1,25 @@
 # Mermaid diagrams in replies
 
-Status: not built.
+Status: built on 2026-12-30 (pull request PRNUM).
 
 Spec: [diagrams and images in replies](../spec.md), sections 3.1 and 6. Depends on: the review screen build is merged, so that its workers are free.
 
 ## What
 
 1. Add `mermaid` at the version that is 7 days old or more at the time of the build (the package check has that rule).
-2. A closed fenced block with the language `mermaid` draws as a diagram, in a frame with the sandbox `AGENT_FRAME_SANDBOX` and a content policy with no network (`default-src 'none'`, `script-src` with a nonce, `style-src 'unsafe-inline'`). The frame inherits `script-src 'self'` of the app, so the renderer is a script file on the app origin with the nonce, as `page-layer.js` is. Inline code does not run.
-3. `securityLevel: "stricter"`, a 2s limit for one diagram, and a size message from the frame to the app.
-4. The Mermaid code is one file with no import on demand, such as `dist/mermaid.min.js` (13.0.0: 2.66 MB, 938 KB with gzip), plus a small script that draws and sends the size. It loads when the first closed Mermaid block comes near the view.
+2. A closed fenced block with the language `mermaid` draws as a diagram. A worker makes the SVG, and a frame with an empty sandbox shows it. The policy of the worker file is `default-src 'none'`. The policy of the frame adds only `style-src 'unsafe-inline'`.
+3. `securityLevel: "stricter"`, and a 2s limit for one diagram. The app ends the worker at the limit.
+4. The Mermaid code and the code of the worker are one file with no import on demand (13.0.0: 2,619 KB, 900 KB with gzip, 708 KB with Brotli). It loads when the first closed Mermaid block comes near the view.
 5. The box rules of spec section 3.1: no shift but one, the error line, "Show code" and "Copy code", light and dark.
 6. Use the `emil-design-eng` skill for the swap and the controls.
 
 ## Why
 
 The owner fixed "diagrams in the thread" in decision 0013, and the replies about this repository's own specs hold Mermaid blocks.
+
+## What changed from the plan
+
+The plan put the renderer in the frame, with a nonce and a size message. A frame that never stops blocks the app for as long as it runs (3s of 3s measured in Chromium), so the 2s limit could not work there. The renderer is now in a worker, which the app can end. The frame has no script, so it has no message either.
 
 ## Acceptance check
 
@@ -32,6 +36,6 @@ The owner fixed "diagrams in the thread" in decision 0013, and the replies about
 
 ## Files
 
-New: `web/src/components/ai/diagram.tsx`, a frame document beside `web/src/components/notes/page-document.ts`. Changed: `web/src/components/ai/markdown.tsx`, `package.json`, `bun.lock`.
+New: `web/src/components/diagram/` and `e2e/diagram.spec.ts`. Changed: `web/src/components/ai/markdown.tsx`, `web/src/router.tsx`, the headers of the door (`runner/server/door-page.ts`) and of the shell (`desktop/main/scheme.ts`), and the build (`web/page-files.ts`, `web/vite.config.ts`).
 
 `markdown.tsx` holds measured streaming work (the 50-line chunks). Do not change that path: a closed Mermaid block is the only new case.

@@ -102,6 +102,7 @@
     "fuzzysort": "4.0.2",
     "idb": "8.0.4",
     "lucide-react": "1.94.0",
+    "mermaid": "13.0.0",
     "papaparse": "5.7.2",
     "pdfjs-dist": "6.5.438",
     "remark-breaks": "4.0.0",
