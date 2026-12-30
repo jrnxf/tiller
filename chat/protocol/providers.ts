@@ -2,6 +2,28 @@ import { z } from "zod"
 
 import { capabilitiesSchema } from "./schema"
 
+/**
+ * What the last check of an agent found, for its row in Settings (more
+ * drivers spec 5.7). It holds no account name, email or plan.
+ */
+const agentStatusSchema = z.looseObject({
+  /** False until a check of the last minutes ended: the row has no facts. */
+  checked: z.boolean(),
+  /** True while a check runs. A client then reads the list again. */
+  checking: z.boolean(),
+  version: z.string().optional(),
+  /** Unset when the agent has no way to say it. */
+  signedIn: z.boolean().optional(),
+  /** What is wrong, in one short line. Unset when the agent works. */
+  problem: z.string().optional(),
+  /** The command that fixes the problem. Unset when the runner knows none. */
+  command: z.string().optional(),
+  /** The command only shows the cause of the problem. */
+  toSee: z.boolean().optional(),
+})
+
+export type AgentStatus = z.infer<typeof agentStatusSchema>
+
 /** One entry of GET /v1/providers (more drivers, section 5.7). */
 export const providerInfoSchema = z.looseObject({
   id: z.string(),
@@ -25,6 +47,8 @@ export const providerInfoSchema = z.looseObject({
    * again until no provider is `checking`.
    */
   checking: z.boolean().optional(),
+  /** Only in the answer to `GET /v1/providers?status=1`, for Settings. */
+  status: agentStatusSchema.optional().catch(undefined),
   /**
    * Why this provider starts no thread with no folder: its sandbox cannot
    * start on the host (no-folder threads spec 4.4). Unset when it can, and

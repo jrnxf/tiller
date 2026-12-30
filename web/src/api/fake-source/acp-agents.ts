@@ -39,15 +39,25 @@ function agentsOf(store: FakeStore): FakeAgents {
   return made
 }
 
-/** The providers of the agents of the fake runner. */
+/** The providers of the agents of the fake runner, with their `status`. */
 export function fakeAcpProviders(store: FakeStore): ProviderInfo[] {
   const agents = agentsOf(store)
   const now = Date.now()
   return agents.list.map((agent) => {
-    if (now >= (agents.checkEnds.get(agent.id) ?? 0)) return agent
+    if (now >= (agents.checkEnds.get(agent.id) ?? 0)) {
+      return {
+        ...agent,
+        status: {
+          checked: true,
+          checking: false,
+          ...(agent.ready ? { version: "1.4.0" } : { problem: agent.reason }),
+        },
+      }
+    }
     const { reason: _, ...rest } = agent
     return {
       ...rest,
+      status: { checked: false, checking: true },
       ready: false,
       checking: true,
       reason: "The runner is checking this agent.",
@@ -104,7 +114,7 @@ async function command(request: Request, store: FakeStore): Promise<Response> {
       ready: !fails,
       ...(fails
         ? {
-            reason: `${sent.name} exited before it answered. Run \`${sent.command}\` in a terminal to see why.`,
+            reason: `${sent.name} exited before it answered. Run its full command in a terminal.`,
           }
         : {}),
       models: [{ value: "", label: "Default", efforts: [] }],
