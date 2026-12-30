@@ -345,6 +345,12 @@ export type ShellApi = {
    * threads spec 4.3). The main process takes the path from the runner.
    */
   showThreadHome(thread: string): Promise<OpenInEditorResult>
+  /**
+   * Shows the folder of the project of a thread in Finder: the main checkout
+   * for a thread in a worktree, else the folder of the thread. The main
+   * process takes the path from the runner.
+   */
+  showProjectFolder(thread: string): Promise<OpenInEditorResult>
 
   // Issue 19: a machine over SSH (spec 5.26).
   /** The machines that the app added over SSH. */
