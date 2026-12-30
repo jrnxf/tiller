@@ -16,6 +16,8 @@ export type ViewFile = {
   /** The id of a sent file, or the key of a file of the draft. */
   key: string
   name: string
+  /** What the agent wrote under an image of its reply. */
+  caption?: string
   kind: "image" | "file"
   bytes: number
   /** The bytes on this device. Null: the machine of the thread has them. */

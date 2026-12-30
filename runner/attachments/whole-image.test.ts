@@ -1,7 +1,8 @@
 // Each test name is the bug that it guards, as docs/testing.md asks.
 import { expect, test } from "bun:test"
 
-import { wholeImage } from "./whole-image"
+import { animationOf } from "./png.fixtures"
+import { IMAGE_BLOCKS, IMAGE_FRAMES, wholeImage } from "./whole-image"
 
 /** One small image of each type, as a browser or an encoder wrote it. */
 const IMAGES = [
@@ -59,6 +60,34 @@ test.each(IMAGES)(
     expect(kept).toBeLessThanOrEqual(type === "webp" ? bytes.byteLength : 0)
   },
 )
+
+// Bug: 10 MiB of empty frames blocked the runner for up to 0.3s.
+test.each(["gif", "webp", "png"] as const)(
+  "an animated %s of any number of frames is walked to its end",
+  (type) => {
+    expect(wholeImage(animationOf(type, IMAGE_FRAMES)).ok).toBe(true)
+    expect(wholeImage(animationOf(type, IMAGE_FRAMES + 1))).toEqual({
+      ok: false,
+      problem: "frames",
+    })
+  },
+)
+
+// Bug: 10 MiB of empty APP1 segments blocked the runner for 0.5s.
+test("a JPEG of any number of segments is walked to its end", () => {
+  const jpeg = Buffer.from(bytesOf(IMAGES[1].base64))
+  const withSegments = (count: number) => {
+    const empty = Buffer.alloc(4 * count, Buffer.from("ffe10002", "hex"))
+    const all = [jpeg.subarray(0, 2), empty, jpeg.subarray(2)]
+    return new Uint8Array(Buffer.concat(all))
+  }
+  // The photo has a few segments of its own.
+  expect(wholeImage(withSegments(IMAGE_BLOCKS - 20)).ok).toBe(true)
+  expect(wholeImage(withSegments(IMAGE_BLOCKS))).toEqual({
+    ok: false,
+    problem: "broken",
+  })
+})
 
 test("a photo that the camera turned holds a place of the wrong shape", () => {
   const jpeg = Buffer.from(bytesOf(IMAGES[1].base64))

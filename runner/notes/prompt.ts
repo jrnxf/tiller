@@ -111,7 +111,7 @@ export function notePlaces(
     if (useId !== undefined && toolName !== undefined) {
       tools.set(useId, toolName)
     }
-    // Each file that the log names: an agent page of chat.show, and the
+    // Each file that the log names: an image of chat.show, and the
     // files of a message, a steer or a note of a resume.
     const files = [event["file"], ...asArray(event["attachments"])]
     for (const file of files) {
