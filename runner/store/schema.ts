@@ -77,6 +77,11 @@ export const threads = sqliteTable("threads", {
   snoozedUntil: integer("snoozed_until"),
   /** When the owner set the snooze. */
   snoozedAt: integer("snoozed_at"),
+  /**
+   * The title that the agent wrote after the first turn, or null. A name in
+   * the log wins over it.
+   */
+  writtenTitle: text("written_title"),
 })
 
 /** Each entry of each log. */

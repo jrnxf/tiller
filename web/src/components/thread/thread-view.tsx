@@ -52,6 +52,7 @@ import { ThreadViewSwitch, type ThreadViewPick } from "./family-view"
 import { MessageRail, useSmoothJump } from "./message-rail"
 import { useSummaries } from "./notice-row"
 import { OpenInEditor } from "./open-in-editor"
+import { useThreadActions } from "./thread-actions"
 import { dropPrimedLog, primedLogOf } from "./thread-composer"
 import {
   PanelPlaceContext,
@@ -1661,7 +1662,8 @@ function Turns({
  * The focus goes back to the part that had it when the review closes
  * (review screen spec 3.1): the row or the button that opened it. Gives the
  * ref for the last part of the view that took the focus. `fallback` takes
- * it when that part is gone, as a row of the phone sheet is.
+ * it when that part is gone, as a row of the phone sheet is, and after a
+ * cold link to the review. With no fallback, the composer takes it.
  */
 function useFocusBack(
   covered: boolean,
@@ -1669,15 +1671,16 @@ function useFocusBack(
 ) {
   const last = React.useRef<HTMLElement | null>(null)
   const wasCovered = React.useRef(covered)
+  const composer = useThreadActions()?.field
   React.useLayoutEffect(() => {
     const opens = wasCovered.current && !covered
     wasCovered.current = covered
     if (!opens) return
     const target = last.current?.checkVisibility()
       ? last.current
-      : fallback.current
+      : (fallback.current ?? composer?.current)
     target?.focus({ preventScroll: true })
-  }, [covered, fallback])
+  }, [covered, fallback, composer])
   return last
 }
 
@@ -1875,7 +1878,7 @@ export function ThreadView({
     ? (plainTitle(summary?.title) ??
       threadTitle(log.entries.filter((e) => e.event.type !== "user.message")) ??
       "Thread")
-    : (threadTitle(log.entries) ?? (log.live ? "New thread" : ""))
+    : (threadTitle(log.entries, summary) ?? (log.live ? "New thread" : ""))
   const runner = start?.runner ?? summary?.runner
   const threadPlace = start?.place ?? summary?.place
   const place = placeOf(runner, info, machine)

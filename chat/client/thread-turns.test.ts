@@ -13,6 +13,7 @@ import {
   threadStatus,
   answersRowAbove,
   threadTurns,
+  threadTitle,
 } from "./thread-turns"
 
 import type { SDKMessage as SdkMessage } from "@anthropic-ai/claude-agent-sdk"
@@ -320,6 +321,51 @@ describe("threadTurns", () => {
       { step: 1, text: "It depends.\n\nOn the measure." },
     ])
     expect(called?.liveStep?.verb).toBe("Run")
+  })
+
+  test("a steer in an open fold stands above the step that ran before it", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Fix the parser") },
+      { turn: "a", at: 0, body: runStart() },
+      ...say("a", 1, "I run the tests.", s),
+      ...bash("a", 2, "bun run test", 3 * s, 4 * s),
+      {
+        turn: "a",
+        at: 5 * s,
+        body: { type: "steer", id: "st-1", text: "Also check the lexer" },
+      },
+      { turn: "a", at: 6 * s, body: { type: "steer.read", id: "st-1" } },
+      ...bash("a", 3, "cat lexer.ts", 7 * s, 8 * s),
+      ...say("a", 4, "Done.", 9 * s),
+      { turn: "a", at: 11 * s, body: result("success") },
+    ])
+    const [turn] = threadTurns({ log, now: 12 * s, clock })
+    // The closed view places it after text 1, the open fold after call 2.
+    expect(turn?.steers).toMatchObject([{ after: 1, afterStep: 2 }])
+  })
+
+  test("a clear sent into a turn stands between its message and the next one", () => {
+    const steer = (id: string, text: string, at: number): Line[] => [
+      { turn: "a", at, body: { type: "steer", id, text } },
+    ]
+    const log = play([
+      { turn: "a", at: 0, body: message("Fix the parser") },
+      { turn: "a", at: 0, body: runStart() },
+      ...say("a", 1, "Fixed.", s),
+      ...steer("st-1", "/clear", 2 * s),
+      ...steer("st-2", "What did we do?", 3 * s),
+      { turn: "a", at: 4 * s, body: { type: "steer.read", id: "st-1" } },
+      { turn: "a", at: 5 * s, body: { type: "context.clear" } },
+      { turn: "a", at: 6 * s, body: { type: "steer.read", id: "st-2" } },
+      ...say("a", 2, "I do not know.", 7 * s),
+      { turn: "a", at: 9 * s, body: result("success") },
+    ])
+    const [turn] = threadTurns({ log, now: 10 * s, clock })
+    const [clear] = turn?.clears ?? []
+    expect(clear).toMatchObject({ at: 5 * s, after: 1, afterStep: 1 })
+    const [first, second] = turn?.steers.map((steer) => steer.place) ?? []
+    expect(first).toBeLessThan(clear?.place ?? 0)
+    expect(second).toBeGreaterThan(clear?.place ?? 0)
   })
 
   test("the live row says Thinking only while a thinking step streams", () => {
@@ -1481,6 +1527,20 @@ describe("threadStatus", () => {
 })
 
 // The child steps of a turn (tools for threads, issue 08).
+// The bug: the list shows the title that the agent wrote, and the header of
+// the same thread still shows the first message, or a renamed thread shows
+// the title of the agent.
+test("the header takes a name of the log, then the title of the summary", () => {
+  const entry = (seq: number, event: object) =>
+    ({ seq, at: seq, event }) as ThreadLog["entries"][number]
+  const first = entry(1, { type: "user.message", text: "fix the push" })
+  const written = { title: "Unknown error on `push`" }
+  expect(threadTitle([first])).toBe("fix the push")
+  expect(threadTitle([first], written)).toBe("Unknown error on push")
+  const named = entry(2, { type: "thread.update", title: "My bug" })
+  expect(threadTitle([first, named], written)).toBe("My bug")
+})
+
 describe("the child steps", () => {
   /**
    * The recorded run of the child thread tools (`child-threads`): the turn

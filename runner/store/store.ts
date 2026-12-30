@@ -423,6 +423,10 @@ export type Store = {
    * stored one. It gives the mark after the write, or null for no thread.
    */
   raiseSeen(thread: string, seq: number): number | null
+  /** The title that the agent wrote for a thread, or null. */
+  writtenTitle(thread: string): string | null
+  /** A write outside a step (rule 2): the title is not an entry. */
+  writeTitle(thread: string, title: string): void
   /** The section marks of a thread: none for no thread. */
   sectionMarks(thread: string): SectionMarks
   /**
@@ -1748,6 +1752,27 @@ export function openStore(options: StoreOptions): Store {
         orm
           .update(threads)
           .set({ snoozedUntil: null, snoozedAt: null })
+          .where(eq(threads.id, thread))
+          .run(),
+      )
+    },
+
+    writtenTitle(thread) {
+      const row = run(() =>
+        orm
+          .select({ writtenTitle: threads.writtenTitle })
+          .from(threads)
+          .where(eq(threads.id, thread))
+          .get(),
+      )
+      return row?.writtenTitle ?? null
+    },
+
+    writeTitle(thread, title) {
+      run(() =>
+        orm
+          .update(threads)
+          .set({ writtenTitle: title })
           .where(eq(threads.id, thread))
           .run(),
       )

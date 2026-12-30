@@ -269,6 +269,7 @@ export function redactedSink(
     mode: (turn, mode) => sink.mode(turn, mode),
     modeChanged: (mode) => sink.modeChanged(mode),
     modelChanged: (model) => sink.modelChanged(clean(model)),
+    titled: (title) => sink.titled(clean(title)),
     commands: (list) =>
       sink.commands(
         list.map((command) => ({

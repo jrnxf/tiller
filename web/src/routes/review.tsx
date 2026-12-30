@@ -48,10 +48,13 @@ export function ReviewPage({
   const session = log?.state ?? null
   const changes = session === null ? "reading" : session.changes
   const picked = review?.changes ?? null
-  const panel = React.useMemo(
-    () => changesPanel(changes, picked),
-    [changes, picked],
-  )
+  const panel = React.useMemo(() => {
+    const read = changesPanel(changes, picked)
+    // The runner leaves the field out for a thread with no folder, and for a
+    // folder with no git: no change can come (thread protocol 5.3).
+    if (changes !== undefined || read.reading) return read
+    return { ...read, empty: "This thread has no git repository." }
+  }, [changes, picked])
   const entries = log?.entries
   const prs = summary?.pullRequests
   const pullRequest = React.useMemo(() => {
@@ -68,9 +71,9 @@ export function ReviewPage({
     )
   }, [entries, prs, summary])
   const title =
-    (entries === undefined ? null : threadTitle(entries)) ??
-    plainTitle(summary?.title) ??
-    "Thread"
+    (entries === undefined
+      ? plainTitle(summary?.title)
+      : threadTitle(entries, summary)) ?? "Thread"
   const error = session?.changesError ?? null
 
   return (

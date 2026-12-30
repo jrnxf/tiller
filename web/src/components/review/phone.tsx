@@ -221,7 +221,7 @@ const ListRow = React.memo(function ListRow({
             </span>
           )}
         </span>
-        <FileCounts file={file} />
+        <FileCounts says file={file} />
         {/* Each row holds the room, so a mark moves no counts. */}
         <span className="flex size-4 shrink-0 items-center">
           {viewed && (

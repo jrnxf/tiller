@@ -780,10 +780,17 @@ CREATE TABLE IF NOT EXISTS plan_limits (
 ) STRICT;
 `
 
-// Version 30: the work that each thread left in its folder. To go back to
-// version 29: `DROP TABLE thread_work;` and `PRAGMA user_version = 29;`. Then
-// a worktree is read again, and another thread shows under Done.
+// Version 30: the title that the agent wrote for a thread (thread screens spec
+// 5.2). To go back to version 29: `ALTER TABLE threads DROP COLUMN
+// written_title;` and `PRAGMA user_version = 29;`.
 const VERSION_30 = `
+ALTER TABLE threads ADD COLUMN written_title TEXT;
+`
+
+// Version 31: the work that each thread left in its folder. To go back to
+// version 30: `DROP TABLE thread_work;` and `PRAGMA user_version = 30;`. Then
+// a worktree is read again, and another thread shows under Done.
+const VERSION_31 = `
 CREATE TABLE IF NOT EXISTS thread_work (
   thread TEXT PRIMARY KEY,
   facts TEXT NOT NULL
@@ -825,6 +832,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_28],
   [VERSION_29],
   [VERSION_30],
+  [VERSION_31],
 ]
 
 /** The schema version that this code reads and writes: the last step. */
