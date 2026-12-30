@@ -1,6 +1,4 @@
 // The words that the rules and the history of a run share.
-import { cutTitle, TITLE_MAX } from "@jrnxf/tiller/chat/protocol"
-
 import type { AutomationRecord } from "./record"
 
 /** Why a due time started no run. The words of each one are in the UI. */
@@ -78,8 +76,7 @@ export function isSamePass(
 
 /**
  * "Check the deploy, Dec 26": the day of the due time, in its own zone. An
- * event has no zone, and nobody knows the one of the owner, so it is UTC. A
- * long name loses its end, so Rename takes the title.
+ * event has no zone, and nobody knows the one of the owner, so it is UTC.
  */
 export function runTitle(
   { name, trigger }: Pick<AutomationRecord, "name" | "trigger">,
@@ -90,6 +87,5 @@ export function runTitle(
     day: "numeric",
     timeZone: trigger.kind === "time" ? trigger.rule.timeZone : "UTC",
   }).format(dueAt)
-  const end = `, ${day}`
-  return `${cutTitle(name, TITLE_MAX - end.length)}${end}`
+  return `${name}, ${day}`
 }
