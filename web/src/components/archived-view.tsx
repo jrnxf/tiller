@@ -6,7 +6,6 @@
 // view follows `archived=only` of each source while it is open (thread
 // protocol 5.21).
 import {
-  modelLabelOf,
   providerLabelOf,
   titleOf,
   type ListThread,
@@ -15,6 +14,7 @@ import { Link } from "@tanstack/react-router"
 import { ArrowLeftIcon } from "lucide-react"
 import * as React from "react"
 
+import { useThreadModel } from "@/api/thread-model"
 import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
 import { AgentMark } from "@/components/agent-mark"
 import { PlaceLabel } from "@/components/place-chip"
@@ -39,6 +39,7 @@ function ArchivedRow({
   onNavigate?: () => void
 }) {
   const { summary } = thread
+  const model = useThreadModel(thread)
   return (
     <div data-slot="thread-row" className="group/row relative grid">
       <Link
@@ -60,7 +61,7 @@ function ArchivedRow({
           <PlaceLabel thread={thread} />
           <AgentMark
             provider={summary.provider}
-            title={`${providerLabelOf(summary.provider)} · ${modelLabelOf(summary.model)}`}
+            title={`${providerLabelOf(summary.provider)} · ${model}`}
             className="ml-auto"
           />
         </span>

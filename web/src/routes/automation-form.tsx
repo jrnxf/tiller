@@ -1,7 +1,7 @@
 // The form that makes or changes an automation (automations spec 5.15), with
 // the stable ids `new-automation` and `edit-automation`. This file loads what
 // the form needs, and says why when it cannot.
-import { CLAUDE_PROVIDER, titleOf } from "@jrnxf/tiller/chat/client"
+import { CLAUDE_PROVIDER, providerIn, titleOf } from "@jrnxf/tiller/chat/client"
 import { ownerModeOf } from "@shared/automations/modes"
 import { useQueries, useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
@@ -302,8 +302,12 @@ function Loaded({
       : runner === ownRunner
         ? { providers, repositories }
         : (facts[machines.findIndex((one) => one.runner === runner)] ?? null)
-  const providersOf = (runner: string | null) =>
-    providerOptions(threadsOf(runner), saidOf(runner)?.providers ?? null)
+  const providersOf: FormData["providersOf"] = (runner, place) => {
+    const said = saidOf(runner)
+    return providerOptions(threadsOf(runner), said?.providers ?? null).map(
+      (one) => providerIn(one, place, said?.repositories),
+    )
+  }
   return (
     <AutomationForm
       key={`${round}:${handed}`}

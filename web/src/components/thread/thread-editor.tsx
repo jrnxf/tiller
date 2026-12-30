@@ -253,7 +253,9 @@ export function ThreadEditor(props: Props) {
   const titles = useThreadTitles()
   const menu = React.useId()
   const [match, setMatch] = React.useState<Match | null>(null)
-  const [index, setIndex] = React.useState(0)
+  // The row that the owner moved to, by its key: the files come a moment after
+  // the threads, and must not put another row under Enter.
+  const [moved, setMoved] = React.useState<string | null>(null)
   const view = useFileViewer()
   const draftFiles = props.files
   const [chips, setChips] = React.useState<readonly ChipPlace[]>([])
@@ -279,16 +281,22 @@ export function ThreadEditor(props: Props) {
     props.findFiles,
     props.filesFolder,
   )
-  const count = choices.length + matches.length + commands.length
-  const active = index < count ? index : 0
+  // The files come first: the owner types a file name after `@`, as in Claude Code.
+  const rows = [
+    ...commands.map(({ name }) => name),
+    ...matches.map(({ path }) => path),
+    ...choices.map(({ id }) => id),
+  ]
+  const count = rows.length
+  const active = moved === null ? 0 : Math.max(0, rows.indexOf(moved))
   const open = count > 0
 
   function pick(i: number) {
     if (!match || !editor.current) return
     const range = { from: match.from, to: match.to }
     const command = commands[i]
-    const item = choices[i]
-    const file = matches[i - choices.length]
+    const file = matches[i]
+    const item = choices[i - matches.length]
     if (command !== undefined) {
       editor.current.commands.insertContentAt(range, {
         type: "text",
@@ -316,9 +324,9 @@ export function ThreadEditor(props: Props) {
         return true
       }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        setIndex(
-          (active + (event.key === "ArrowDown" ? 1 : -1) + count) % count,
-        )
+        const next =
+          (active + (event.key === "ArrowDown" ? 1 : -1) + count) % count
+        setMoved(rows[next] ?? null)
         return true
       }
       if (event.key === "Enter" || event.key === "Tab") {
@@ -432,7 +440,7 @@ export function ThreadEditor(props: Props) {
       },
       onSelectionUpdate: ({ editor }) => {
         setMatch(slash(editor) ?? mention(editor))
-        setIndex(0)
+        setMoved(null)
       },
       onBlur: () => setMatch(null),
     })
@@ -601,7 +609,7 @@ export function ThreadEditor(props: Props) {
                   commands.length > 0
                     ? "Commands"
                     : matches.length > 0
-                      ? "Threads and files"
+                      ? "Files and threads"
                       : "Threads"
                 }
                 id={menu}
@@ -618,43 +626,43 @@ export function ThreadEditor(props: Props) {
                     aria-selected={i === active}
                     className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui aria-selected:bg-accent aria-selected:text-accent-foreground"
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseMove={() => setIndex(i)}
+                    onMouseMove={() => setMoved(command.name)}
                     onClick={() => pick(i)}
                   >
                     <CommandRow command={command} />
                   </button>
                 ))}
-                {choices.map((item, i) => (
+                {matches.map((file, i) => (
                   <button
                     type="button"
                     tabIndex={-1}
-                    key={item.id}
+                    key={file.path}
                     id={`${menu}-${i}`}
                     role="option"
                     aria-selected={i === active}
                     className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-ui aria-selected:bg-accent aria-selected:text-accent-foreground"
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseMove={() => setIndex(i)}
+                    onMouseMove={() => setMoved(file.path)}
                     onClick={() => pick(i)}
                   >
-                    <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{item.title}</span>
+                    <FileRow file={file} />
                   </button>
                 ))}
-                {matches.map((file, j) => (
+                {choices.map((item, j) => (
                   <button
                     type="button"
                     tabIndex={-1}
-                    key={file.path}
-                    id={`${menu}-${choices.length + j}`}
+                    key={item.id}
+                    id={`${menu}-${matches.length + j}`}
                     role="option"
-                    aria-selected={choices.length + j === active}
+                    aria-selected={matches.length + j === active}
                     className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-ui aria-selected:bg-accent aria-selected:text-accent-foreground"
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseMove={() => setIndex(choices.length + j)}
-                    onClick={() => pick(choices.length + j)}
+                    onMouseMove={() => setMoved(item.id)}
+                    onClick={() => pick(matches.length + j)}
                   >
-                    <FileRow file={file} />
+                    <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{item.title}</span>
                   </button>
                 ))}
               </div>

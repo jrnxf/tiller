@@ -64,6 +64,12 @@ export type SessionOption = {
   choices: { value: string; label: string }[]
 }
 
+/** The name of an effort: "High". Only `xhigh` needs a name of its own. */
+export function effortName(effort: string): string {
+  if (effort === "xhigh") return "Extra high"
+  return `${effort.charAt(0).toUpperCase()}${effort.slice(1)}`
+}
+
 /**
  * The effort of the current model, before or after thread creation. Like
  * the default model, "" leaves the choice to the agent when the provider
@@ -76,7 +82,10 @@ export function effortOption(
   const levels = model?.efforts
   if (!levels?.length) return undefined
   const fallback = levels.find((level) => level === model?.defaultEffort) ?? ""
-  const choices = levels.map((value) => ({ value, label: value }))
+  const choices = levels.map((value) => ({
+    value,
+    label: effortName(value),
+  }))
   if (!fallback) choices.unshift({ value: "", label: "Default" })
   return {
     id: "effort",

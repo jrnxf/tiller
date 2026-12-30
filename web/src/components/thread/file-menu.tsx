@@ -1,5 +1,5 @@
 // The file rows of the @ list (thread screens spec 5.17): the files of the
-// thread's folder, after the thread rows. A pick puts the path in the text,
+// thread's folder, before the thread rows. A pick puts the path in the text,
 // as Claude Code does, not a chip.
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { FileIcon, FolderIcon } from "lucide-react"
