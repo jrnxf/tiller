@@ -939,7 +939,8 @@ export function ThreadComposer({
     const row = outboxRowOf(kept.rows, message)
     const sent = sentDrafts.current.get(message.command.draft.id)
     try {
-      if (row !== undefined) await outbox?.remove(row.id)
+      // With no row, the device can still hold it for the next page.
+      await outbox?.remove(row?.id ?? message.command.id)
       putBack(message, sent)
     } catch (failure) {
       setError(reasonOf(failure))

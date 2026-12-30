@@ -290,6 +290,44 @@ test("I reloaded right after Send, and my message was gone", async () => {
   after.close()
 })
 
+// The same reload, in a browser that gives no database at all.
+test("with no database, a reload during the send lost my message", async () => {
+  const mac = machineOf("bare")
+  const storage = memoryStorage()
+  const { open } = indexedDB
+  indexedDB.open = () => {
+    throw new DOMException("No.", "InvalidStateError")
+  }
+  // The reload cuts the request.
+  const cut: typeof mac.fetch = async (input, init) => {
+    if (input.endsWith("/v1/info")) return mac.fetch(input, init)
+    throw new DOMException("The page went.", "AbortError")
+  }
+  const sendAndGo = async (text: string) => {
+    const page = openOutbox({ ...mac, fetch: cut, storage })
+    await page.send(message(text, "one"), "bare").catch(() => undefined)
+    page.close()
+  }
+  const held = () => storage.get("tiller.outbox.handover.v1")
+
+  await sendAndGo("keep me")
+  const next = openOutbox({ ...mac, fetch: mac.fetch, storage })
+  await until(() => held() === "{}")
+  expect(mac.turns).toEqual(["keep me"])
+  next.close()
+
+  // No page has the words of a refused one, so its row stays until Remove.
+  await sendAndGo("not now")
+  mac.refuses = "No."
+  const last = openOutbox({ ...mac, fetch: mac.fetch, storage })
+  await until(() => last.snapshot().rows[0]?.reason?.message === "No.")
+  await last.remove(last.snapshot().rows[0]?.id ?? "")
+  expect(last.snapshot().rows).toEqual([])
+  expect(held()).toBe("{}")
+  last.close()
+  indexedDB.open = open
+})
+
 // I pressed Retry on a new thread that waited. The machine refused it again,
 // and my words were gone.
 test("a retry that is refused again deleted my message", async () => {

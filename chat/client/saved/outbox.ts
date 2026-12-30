@@ -41,6 +41,9 @@ const NAME = "tiller-outbox"
 /** A change of the shape only adds: these records exist nowhere else. */
 const VERSION = 1
 
+/** The place of a row that is not in the store. The store counts from 1. */
+const LOOSE = 0
+
 /** The messages that the store does not have yet, by the id of the command. */
 const HANDOVER_KEY = "tiller.outbox.handover.v1"
 
@@ -328,6 +331,8 @@ export function openOutbox(options: OutboxOptions): Outbox {
     hasText: boolean
   }
   const callers = new Map<string, Caller>()
+  /** The commands that this page sends now: no take-over needs them. */
+  const sending = new Set<string>()
 
   const channel =
     typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(NAME)
@@ -813,21 +818,102 @@ export function openOutbox(options: OutboxOptions): Outbox {
 
   /** Takes the messages of a page that ended before its write did. */
   async function takeOver() {
-    const rows = handover.of(base)
+    const rows = handover.of(base).filter(({ id }) => !sending.has(id))
     if (rows.length === 0) return
-    await write(async (store) => {
-      // A clear came first, and its delete does not see a later row.
-      if (closed) return
-      for (const row of rows) await addOnce(store, row)
-    })
+    try {
+      await write(async (store) => {
+        // A clear came first, and its delete does not see a later row.
+        if (closed) return
+        for (const row of rows) await addOnce(store, row)
+      })
+    } catch {
+      void sendHeld(rows).catch(() => undefined)
+      return
+    }
     handover.drop(({ id }) => rows.some((row) => row.id === id))
     announce({ base })
     // The look of a wake can be over already.
     if (started) drain()
   }
 
+  /** Sends the messages of an earlier page that this device cannot keep. */
+  async function sendHeld(rows: readonly NewRow[]) {
+    for (const row of rows) {
+      // No answer: they stay for the next wake or the next page.
+      if (closed) return
+      const sent = await direct(row.id, row.body, row.machine)
+      if (sent.state === "accepted") {
+        handover.drop(({ id }) => id === row.id)
+        continue
+      }
+      // Nothing else has its words, so it stays, and this page shows why.
+      const { reason } = sent
+      show([
+        ...snapshot.rows.filter(({ id }) => id !== row.id),
+        { ...row, order: LOOSE, state: "refused", reason },
+      ])
+    }
+  }
+
+  /** Drops a message that the store does not have. False: it can have it. */
+  function dropHeld(id: string): boolean {
+    const loose =
+      handover.of(base).some((row) => row.id === id) ||
+      snapshot.rows.some((row) => row.id === id && row.order === LOOSE)
+    if (!loose) return false
+    handover.drop((row) => row.id === id)
+    show(snapshot.rows.filter((row) => row.id !== id))
+    return true
+  }
+
+  async function send(
+    body: OutboxBody,
+    machine: string | null,
+  ): Promise<OutboxAnswer> {
+    const id = body.kind === "command" ? body.command.id : crypto.randomUUID()
+    if (closed) throw new CannotWait()
+    const row: NewRow = {
+      base,
+      machine,
+      id,
+      lane: laneOf(id, body),
+      body,
+      at: now(),
+      starts: 0,
+      failures: 0,
+      state: "waiting",
+      reason: null,
+    }
+    // Before the first wait: the caller empties the field now. The draft of a
+    // new thread stays in a store of its own until the thread is there.
+    if (isMessage(body)) handover.put(row)
+    sending.add(id)
+    const held = () => handover.drop((one) => one.id === id)
+    try {
+      return await follow(
+        id,
+        async () => {
+          await write((store) => addOnce(store, row))
+          held()
+        },
+        true,
+      )
+    } catch {
+      try {
+        const sent = await direct(id, body, machine)
+        held()
+        return sent
+      } catch (error) {
+        // It can have arrived, or a reload cut it: the next page asks.
+        if (!(error instanceof NoAnswer)) held()
+        throw error
+      }
+    } finally {
+      sending.delete(id)
+    }
+  }
+
   const ready = takeOver()
-    // The device refused it. They stay for the next page.
     .catch(() => undefined)
     .then(() => reload())
     .catch(() => undefined)
@@ -839,38 +925,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
       return () => listeners.delete(listener)
     },
     ready,
-    async send(body, machine) {
-      const id = body.kind === "command" ? body.command.id : crypto.randomUUID()
-      if (closed) throw new CannotWait()
-      const row: NewRow = {
-        base,
-        machine,
-        id,
-        lane: laneOf(id, body),
-        body,
-        at: now(),
-        starts: 0,
-        failures: 0,
-        state: "waiting",
-        reason: null,
-      }
-      // Before the first wait: the caller empties the field now. The draft of a
-      // new thread stays in a store of its own until the thread is there.
-      if (isMessage(body)) handover.put(row)
-      const held = () => handover.drop((one) => one.id === id)
-      try {
-        return await follow(
-          id,
-          async () => {
-            await write((store) => addOnce(store, row))
-            held()
-          },
-          true,
-        )
-      } catch {
-        return await direct(id, body, machine).finally(held)
-      }
-    },
+    send,
     async takeBack(id) {
       const row = await change(id, (one) =>
         one.starts === 0 && one.state === "waiting" ? "drop" : null,
@@ -881,6 +936,10 @@ export function openOutbox(options: OutboxOptions): Outbox {
     async retry(id) {
       const old = snapshot.rows.find((one) => one.id === id)
       if (old === undefined) return { state: "waiting" }
+      if (dropHeld(id) && old.body.kind === "command") {
+        const command = { ...old.body.command, id: crypto.randomUUID() }
+        return send({ kind: "command", command }, null)
+      }
       // The machine keeps a refusal under its id, so a new try needs a new
       // one. A command with no sure answer keeps its id: it can be done.
       const unsure = old.starts > 0
@@ -922,6 +981,9 @@ export function openOutbox(options: OutboxOptions): Outbox {
       )
     },
     async remove(id) {
+      if (dropHeld(id)) return
+      // A refused message that this device could not keep has no row.
+      if (!snapshot.rows.some((one) => one.id === id)) return
       const row = await change(id, (one) =>
         one.state === "refused" ? "drop" : null,
       )
@@ -930,6 +992,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
     wake() {
       probed = null
       retryMs = RETRY_MS
+      void takeOver().catch(() => undefined)
       // The snapshot can miss a command, so the store decides.
       drain()
     },
