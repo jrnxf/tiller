@@ -11,6 +11,8 @@ import { go } from "./go"
 
 /** The longest title or line that an alert shows. */
 const MAX_TEXT = 200
+/** How long the system has to show an alert. */
+const SHOW_MS = 5_000
 /** The longest thread id. A protocol id is a UUID, a host id a run id. */
 const THREAD_ID = /^[\w.:-]{1,128}$/
 
@@ -38,6 +40,15 @@ export function watchNeedsYou(watcher: (next: NeedsYou) => void): () => void {
  */
 const showing = new Set<Notification>()
 
+/**
+ * The alerts with a `run` that showed, or that the system has now. The window
+ * keeps a list too, for the next start of the app, but a reload can come
+ * before the window hears that the alert showed.
+ */
+const runs = new Map<string, Promise<boolean>>()
+/** The window keeps as many. */
+const MAX_RUNS = 500
+
 function text(value: unknown): string | null {
   if (typeof value !== "string") return null
   const line = value.trim()
@@ -63,11 +74,20 @@ function alertPath(fields: Record<string, unknown>): string | null {
   if (typeof settings === "string") {
     return SECTION_ID.test(settings) ? `/?settings=${settings}` : null
   }
+  if (fields.automation !== undefined) {
+    // The id of an automation is a UUID, as the id of a thread.
+    const automation = threadId(fields.automation)
+    return automation === null ? null : `/automations/${automation}`
+  }
   const thread = threadId(fields.thread)
   return thread === null ? null : threadPath(thread)
 }
 
-function notify(_context: ShellContext, alert: unknown): void {
+/**
+ * Settles with whether the alert showed. macOS says `failed` when the owner
+ * allows no alerts of the app, or when the app has no signature.
+ */
+function notify(_context: ShellContext, alert: unknown): Promise<boolean> {
   const fields =
     typeof alert === "object" && alert !== null
       ? (alert as Record<string, unknown>)
@@ -76,8 +96,25 @@ function notify(_context: ShellContext, alert: unknown): void {
   const title = text(fields.title)
   const line = text(fields.line)
   if (path === null || title === null || line === null) {
-    throw new Error("An alert has a thread or a section, a title and a line.")
+    throw new Error("An alert has a target, a title and a line.")
   }
+  const run = threadId(fields.run)
+  if (run === null) return show(path, title, line)
+  const known = runs.get(run)
+  if (known !== undefined) return known
+  const shows = show(path, title, line).then((showed) => {
+    if (!showed) runs.delete(run)
+    return showed
+  })
+  runs.set(run, shows)
+  for (const old of runs.keys()) {
+    if (runs.size <= MAX_RUNS) break
+    runs.delete(old)
+  }
+  return shows
+}
+
+function show(path: string, title: string, line: string): Promise<boolean> {
   const notification = new Notification({ title, body: line })
   showing.add(notification)
   notification.on("click", () => {
@@ -85,12 +122,25 @@ function notify(_context: ShellContext, alert: unknown): void {
     go(path)
   })
   notification.on("close", () => showing.delete(notification))
-  // An unsigned app gets `failed` and shows no alert (spec section 2).
-  notification.on("failed", (_event, error) => {
-    showing.delete(notification)
-    console.warn(`[alerts] the alert did not show: ${String(error)}`)
+  return new Promise((resolve) => {
+    const failed = (why: string) => {
+      clearTimeout(timer)
+      showing.delete(notification)
+      console.warn(`[alerts] the alert did not show: ${why}`)
+      resolve(false)
+    }
+    const timer = setTimeout(() => {
+      // One that shows after this answer would come a second time.
+      notification.close()
+      failed("the system did not answer")
+    }, SHOW_MS)
+    notification.on("show", () => {
+      clearTimeout(timer)
+      resolve(true)
+    })
+    notification.on("failed", (_event, error) => failed(String(error)))
+    notification.show()
   })
-  notification.show()
 }
 
 /** The needs-you set of the window, checked, or null. */

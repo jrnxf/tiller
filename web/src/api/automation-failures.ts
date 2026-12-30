@@ -78,8 +78,8 @@ const FAILURES = new Map<string, Row>([
   [
     "push_not_set_up",
     [
-      "The reminder reached no device.",
-      "Turn on push notifications on your phone, or give the reminder a thread.",
+      "Nobody saw the reminder.",
+      "Keep tiller open on your Mac with its alerts on, or pair a phone in Settings → Phone.",
     ],
   ],
   // The runner, when it refuses the run.

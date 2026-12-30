@@ -1,6 +1,7 @@
 // The push of this runner (no server spec 5.6). It tells the paired devices
 // that a thread needs the owner and what the clock has to say. The rule of a
-// thread is in shared/notify/thread-push.ts.
+// thread is in shared/notify/thread-push.ts. A reminder also goes to the open
+// windows of the Mac app (./windows.ts).
 //
 // Each fact of a thread is claimed in the store before its send. So a second
 // check or a restart of the runner sends nothing. A fact is claimed with no
@@ -29,6 +30,7 @@ import {
 } from "../../shared/notify/web-push"
 import { makePushAgent } from "./address"
 import { openPushKeys, type PushKeyFile } from "./keys"
+import { openWindows, type AppWindows, type Seen } from "./windows"
 
 import type {
   PushKeys,
@@ -96,11 +98,15 @@ export type PushOptions = {
   /** In place of the send over HTTPS. */
   send?: SendPush
   lookMs?: number
+  /** How long an open app has to claim a reminder. */
+  claimMs?: number
   /** In place of the waits before the next tries. */
   retryMs?: readonly number[]
 }
 
 export type Push = {
+  /** The paths of the open windows of the Mac app, for the socket only. */
+  windows: AppWindows["paths"]
   /** What a device sees of its own push. */
   state(device: string): PushState
   /**
@@ -136,6 +142,8 @@ export type Push = {
 
 type Send = Pick<PushRetry, "notice" | "fact">
 
+type Reminder = Extract<AutomationNews, { kind: "reminder" }>
+
 function textOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -150,6 +158,12 @@ export function startPush(options: PushOptions): Push {
   const send: SendPush =
     options.send ??
     ((target, payload, vapid) => sendPush(target, payload, { vapid, agent }))
+
+  // An app that opens takes the reminders that nobody saw.
+  const windows = openWindows({
+    onOpen: () => core.clock.tellAgain(),
+    claimMs: options.claimMs,
+  })
 
   let stopped = false
   const running = new Set<Promise<unknown>>()
@@ -428,25 +442,50 @@ export function startPush(options: PushOptions): Push {
   }
 
   /**
+   * Shows a reminder in the open apps, once. The end is in the store before
+   * the pushes go out, so a next try for a phone gives no second alert.
+   */
+  async function remindApps({
+    automation,
+    push: { title, body },
+    run,
+    thread,
+  }: Reminder): Promise<Seen> {
+    const key = `reminder:${run}:app`
+    if (core.push.settled(key) === true) return "shown"
+    const seen = await windows.offer({ run, automation, thread, title, body })
+    if (seen !== "nobody" && !stopped) core.push.settle(key, true, now())
+    return seen
+  }
+
+  /**
    * A reminder comes again until each device has it. The end for each device is
    * in the store, so a try for one device sends no second push to another. A
    * send that a stop cuts off has no end: nobody knows whether it came, and
    * the next start sends it again.
+   *
+   * The open apps come first. As with a thread, the phone stays quiet when the
+   * owner has the window in front.
    */
-  async function remind({
-    over,
-    push,
-    run,
-  }: Extract<AutomationNews, { kind: "reminder" }>): Promise<Taken> {
-    let out = false
+  async function remind(news: Reminder): Promise<Taken> {
+    const { over, push, run } = news
     let again = false
     const keyOf = (device: string) => `reminder:${run}:${device}`
     if (over) {
-      out = core.push
-        .list()
-        .some(({ device }) => core.push.settled(keyOf(device)) === true)
-      return out ? undefined : "nobody"
+      const seen = [
+        ...core.push.list().map(({ device }) => device),
+        "app",
+        "seen",
+      ]
+      return seen.some((one) => core.push.settled(keyOf(one)) === true)
+        ? undefined
+        : "nobody"
     }
+    const app = await remindApps(news)
+    if (app === "front") return undefined
+    // Somebody saw it, also when their device is no target any more.
+    const seen = keyOf("seen")
+    let out = app === "shown" || core.push.settled(seen) === true
     await Promise.all(
       targets().map(async (row) => {
         const key = keyOf(row.device)
@@ -459,7 +498,9 @@ export function startPush(options: PushOptions): Push {
           const outcome = await deliver(row, push)
           if (outcome.state === "sent") out = true
           if (outcome.state === "failed" && outcome.again) again = true
-          else if (!stopped) {
+          // One that is gone has no subscription, so no try follows. When its
+          // owner turns the notifications on again, it gets this reminder.
+          else if (outcome.state !== "gone" && !stopped) {
             core.push.settle(key, outcome.state === "sent", now())
           }
         } catch (error) {
@@ -469,8 +510,9 @@ export function startPush(options: PushOptions): Push {
         }
       }),
     )
-    if (again) throw new Error("A reminder did not reach each device.")
-    return out ? undefined : "nobody"
+    if (!out) return "nobody"
+    if (!stopped) core.push.settle(seen, true, now())
+    return again ? "again" : undefined
   }
 
   /** True when the push of the thread itself tells this news. */
@@ -507,19 +549,22 @@ export function startPush(options: PushOptions): Push {
       console.error(`The push of a pairing failed: ${textOf(error)}`)
     }
   })
-  const offNews = core.clock.onNews((news): Taken | Promise<Taken> => {
-    if (stopped) return undefined
-    if (news.kind === "reminder") {
-      const work = remind(news)
-      // The clock hears of its failure. Here it only holds the stop.
-      track(work.catch(() => undefined))
-      return work
-    }
-    if (!toldByThread(news)) {
-      sendAll(targets(), { notice: news.push, fact: null })
-    }
-    return undefined
-  })
+  const offNews = core.clock.onNews(
+    (news): Taken | Promise<Taken> => {
+      if (stopped) return undefined
+      if (news.kind === "reminder") {
+        const work = remind(news)
+        // The clock hears of its failure. Here it only holds the stop.
+        track(work.catch(() => undefined))
+        return work
+      }
+      if (!toldByThread(news)) {
+        sendAll(targets(), { notice: news.push, fact: null })
+      }
+      return undefined
+    },
+    () => windows.reaches() || targets().length > 0,
+  )
 
   function prune(): void {
     try {
@@ -541,6 +586,7 @@ export function startPush(options: PushOptions): Push {
   pruning.unref()
 
   return {
+    windows: windows.paths,
     state(device) {
       const row = core.push.of(device)
       return {
@@ -599,6 +645,7 @@ export function startPush(options: PushOptions): Push {
       offThreads()
       offNews()
       offPaired()
+      windows.stop()
       clearInterval(pruning)
       for (const timer of timers) clearTimeout(timer)
       timers.clear()

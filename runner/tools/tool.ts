@@ -170,6 +170,8 @@ export type AutomationAccess = {
     ClockApi,
     "list" | "read" | "settings" | "create" | "change" | "act" | "remove"
   >
+  /** Whether a reminder that is due now could reach the owner. */
+  reaches(): boolean
   /**
    * Writes the `automation.link` entry of a call in its turn, also when that
    * turn ended during the call. False when the thread is gone.
