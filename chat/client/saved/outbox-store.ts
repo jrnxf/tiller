@@ -28,7 +28,10 @@ const BESIDE_KEY = "tiller.outbox.beside.v1"
 
 /** A browser can leave IndexedDB with no answer. */
 export const STORE_MS = 3000
-/** After no answer, no call waits for the database for this long. */
+/**
+ * After no answer, no call waits for the database until that answer comes, or
+ * for this long.
+ */
 const LATE_MS = 30_000
 /** The next try to delete the rows of a removed device. */
 const CLEAR_AGAIN_MS = 2000
@@ -151,12 +154,16 @@ function databaseOf() {
   const askable = () => {
     if (performance.now() < lateUntil) throw new Error("IndexedDB is late.")
   }
+  /** An answer, also a late one: the next call can ask again. */
+  const answers = () => (lateUntil = 0)
 
   return {
     async read(): Promise<OutboxRow[]> {
       askable()
+      const reading = open().then((db) => db.getAll("commands"))
+      reading.then(answers, answers)
       const rows = await Promise.race([
-        open().then((db) => db.getAll("commands")),
+        reading,
         wait(STORE_MS).then(() => null),
       ])
       if (rows === null) throw tooLate()
@@ -191,7 +198,10 @@ function databaseOf() {
           throw error
         }
       }
-      const writing = run().finally(() => (answered = true))
+      const writing = run().finally(() => {
+        answered = true
+        answers()
+      })
       writing.catch(() => undefined)
       const limit = wait(STORE_MS).then(() => {
         // A refusal is an answer too, so the next call asks again.

@@ -3,7 +3,12 @@ import { expect, test } from "bun:test"
 
 import { type Command, type Draft, type SendHow } from "../../protocol"
 import { memoryStorage } from "../threads"
-import { openOutbox, type OutboxBody, type OutboxRow } from "./outbox"
+import {
+  openOutbox,
+  type Outbox,
+  type OutboxBody,
+  type OutboxRow,
+} from "./outbox"
 
 import type { ThreadCreate } from "../new-thread"
 
@@ -290,6 +295,9 @@ test("I reloaded right after Send, and my message was gone", async () => {
   after.close()
 })
 
+/** So long, a page with no database waits for one before it sends. */
+const UNREAD = 8000
+
 /** A browser that opens no database, or one whose disk is full. */
 const databases = { works: null, blocked: "open", full: "write" } as const
 
@@ -323,14 +331,19 @@ for (const [name, broken] of Object.entries(databases)) {
     const mac = machineOf(`retry-${name}`)
     const storage = memoryStorage()
     let time = Date.now()
-    const open = () => openOutbox({ ...mac, storage, now: () => time })
-    const refused = async (page: ReturnType<typeof open>) => {
+    const open = async () => {
+      const page = openOutbox({ ...mac, storage, now: () => time })
+      await page.ready
+      time += UNREAD
+      return page
+    }
+    const refused = async (page: Outbox) => {
       time += 11_000
       page.wake()
       await until(() => page.snapshot().rows[0]?.state === "refused")
       return page.snapshot().rows[0]?.id ?? ""
     }
-    let page = open()
+    let page = await open()
     mac.cut = 1
     await page.send(message("only once", "one", "interrupt"), mac.id)
     const id = await refused(page)
@@ -338,8 +351,7 @@ for (const [name, broken] of Object.entries(databases)) {
     // The Retry, and the send after the next reload: both get cut too.
     for (const cut of [1, 1, 0]) {
       page.close()
-      page = open()
-      await page.ready
+      page = await open()
       const [row] = page.snapshot().rows
       expect(row?.id).toBe(id)
       mac.cut = cut
@@ -359,22 +371,27 @@ for (const [name, broken] of Object.entries(databases)) {
     using _ = breakDatabase(broken)
     const mac = machineOf(`refused-${name}`)
     const storage = memoryStorage()
+    let time = Date.now()
+    const open = async () => {
+      const page = openOutbox({ ...mac, storage, now: () => time })
+      await page.ready
+      time += UNREAD
+      return page
+    }
     mac.refuses = "No."
-    const page = openOutbox({ ...mac, storage })
+    const page = await open()
     for (const text of ["keep me", "drop me"]) {
       const sent = await page.send(message(text, "one"), mac.id)
       expect(sent.state).toBe("refused")
     }
     page.close()
 
-    const next = openOutbox({ ...mac, storage })
-    await next.ready
+    const next = await open()
     expect(next.snapshot().rows).toHaveLength(2)
     expect(await next.remove(idOf(next.snapshot().rows, "drop me"))).toBe(true)
     next.close()
 
-    const last = openOutbox({ ...mac, storage })
-    await last.ready
+    const last = await open()
     const { rows } = last.snapshot()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({
@@ -413,6 +430,48 @@ test("a message in a full browser went twice, or before an older one", async () 
   expect(mac.turns).toEqual(["second", "third"])
   for (const one of pages) one.close()
 })
+
+/** The request answers only after `when`. */
+function answerLate<T extends IDBRequest>(request: T, when: Promise<unknown>) {
+  const { addEventListener } = request
+  request.addEventListener = (
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+  ) =>
+    addEventListener.call(request, type, (event) => {
+      const tell = () =>
+        typeof listener === "function"
+          ? listener(event)
+          : listener.handleEvent(event)
+      if (type === "success") void when.then(tell)
+      else tell()
+    })
+  return request
+}
+
+test("one slow read hid my message, and a newer one went first", async () => {
+  const mac = machineOf("slow")
+  const storage = memoryStorage()
+  mac.on = false
+  const before = openOutbox({ ...mac, storage })
+  await before.send(message("first", "one"), mac.id)
+  before.close()
+
+  const { getAll } = IDBObjectStore.prototype
+  IDBObjectStore.prototype.getAll = function (...args) {
+    IDBObjectStore.prototype.getAll = getAll
+    const late = new Promise((resolve) => setTimeout(resolve, 3300))
+    return answerLate(getAll.apply(this, args), late)
+  }
+  const page = openOutbox({ ...mac, storage })
+  await page.ready
+  expect(page.snapshot().rows).toHaveLength(0)
+  mac.on = true
+  await page.send(message("second", "one"), mac.id)
+  await until(() => mac.turns.length === 2)
+  expect(mac.turns).toEqual(["first", "second"])
+  page.close()
+}, 15_000)
 
 test("the app said that a message was safe, and no storage had it", async () => {
   const mac = machineOf("nowhere")

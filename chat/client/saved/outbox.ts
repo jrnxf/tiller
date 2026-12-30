@@ -55,6 +55,12 @@ const MOST_RETRY_MS = 30_000
 const MOST_FAILURES = 5
 /** "Send now" says now. After this time, the message goes as any other. */
 const NOW_MS = 10_000
+/**
+ * While the device cannot be read, older messages can be there, so nothing
+ * goes for this long. A browser with no database must still send. It is under
+ * `NOW_MS`: a "Send now" that waits for this still means now.
+ */
+const UNREAD_MS = 8000
 
 export type QueuedCommand = Command & {
   type: "message.send" | "thread.create"
@@ -241,8 +247,8 @@ export function openOutbox(options: OutboxOptions): Outbox {
   let started = false
   let running = false
   let again = false
-  /** The reads that failed in a row. The snapshot can miss commands then. */
-  let unread = 0
+  /** Since when no read worked. The snapshot can miss commands then. */
+  let unreadSince: number | null = null
   let retryMs = RETRY_MS
   let timer: ReturnType<typeof setTimeout> | null = null
   /** The machine that answered last, and when. */
@@ -292,9 +298,19 @@ export function openOutbox(options: OutboxOptions): Outbox {
     for (const listener of listeners) listener()
   }
 
+  async function read() {
+    const since = unreadSince ?? now()
+    unreadSince = (await store.read()) ? null : since
+  }
+  /** The rest of the time that nothing goes. A clock can go back. */
+  const unreadMs = () =>
+    unreadSince === null
+      ? 0
+      : Math.max(0, UNREAD_MS - Math.abs(now() - unreadSince))
+
   /** Reads the store, for the snapshot of this page. */
   async function reload(ended?: [string, OutboxEnd]) {
-    unread = (await store.read()) ? 0 : unread + 1
+    await read()
     if (!closed) show(ended)
   }
 
@@ -426,9 +442,8 @@ export function openOutbox(options: OutboxOptions): Outbox {
   async function sendNext(
     held: ReadonlySet<string>,
   ): Promise<"none" | "went" | "away" | { blocked: string }> {
-    // Older commands can be there, so one failure is no answer.
-    unread = (await store.read()) ? 0 : unread + 1
-    if (unread === 1) return "away"
+    await read()
+    if (unreadMs() > 0) return "away"
     const first = store
       .now()
       .find((row) => row.state === "waiting" && !held.has(row.lane))
@@ -529,13 +544,13 @@ export function openOutbox(options: OutboxOptions): Outbox {
   function later() {
     if (!started || closed || running || timer !== null) return
     if (
-      unread === 0 &&
+      unreadSince === null &&
       !store.waits() &&
       !snapshot.rows.some((row) => row.state === "waiting")
     ) {
       return
     }
-    timer = setTimeout(drain, retryMs)
+    timer = setTimeout(drain, Math.min(retryMs, unreadMs() || retryMs))
     ;(timer as { unref?: () => void }).unref?.()
     retryMs = Math.min(retryMs * 2, MOST_RETRY_MS)
   }
