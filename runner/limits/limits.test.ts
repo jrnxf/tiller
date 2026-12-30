@@ -1,10 +1,11 @@
+import { Database } from "bun:sqlite"
 import { expect, spyOn, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { claudeWindow, codexWindows, makeLimits, type Limits } from "."
-import { openStore } from "../store/store"
+import { openStore, STORE_FILE } from "../store/store"
 
 import type { PlanLimitStatus } from "@jrnxf/tiller/chat/protocol"
 
@@ -226,5 +227,49 @@ test("a store that takes no write keeps the limits of the turn in memory", () =>
     ])
   } finally {
     logged.mockRestore()
+  }
+})
+
+// The bug: one damaged row of the plan limits stopped the start of the runner.
+test("a damaged row stops neither the start nor the limits of another provider", () => {
+  const folder = mkdtempSync(join(tmpdir(), "runner-limits-"))
+  const week = {
+    window: "seven_day",
+    label: "Week",
+    utilization: 0.3,
+    resetsAt: 900_000,
+    status: "allowed" as const,
+  }
+  const logged = spyOn(console, "error").mockImplementation(() => {})
+  try {
+    runOn(
+      folder,
+      () => 1_000_000,
+      (limits) => {
+        limits.update("claude", [week], "A")
+        limits.update("codex", [week], "A")
+      },
+    )
+    for (const damaged of ["not-json", '[{"window":"seven_day"}]']) {
+      const side = new Database(join(folder, STORE_FILE))
+      side.run("UPDATE plan_limits SET windows = ? WHERE provider = 'codex'", [
+        damaged,
+      ])
+      side.close()
+      const kept = runOn(
+        folder,
+        () => 1_000_000,
+        (limits) => limits.list(),
+      )
+      expect(kept.map(({ provider }) => provider)).toEqual(["claude"])
+    }
+    // The error of a JSON parse holds a part of the row, so it stays out.
+    expect(logged.mock.calls).toEqual([
+      ["A row of the plan limits is damaged. The runner starts without it."],
+      ["A row of the plan limits is damaged. The runner starts without it."],
+    ])
+  } finally {
+    logged.mockRestore()
+    rmSync(folder, { recursive: true })
   }
 })
