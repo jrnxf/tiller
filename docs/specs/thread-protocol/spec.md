@@ -439,6 +439,7 @@ Each source serves the same paths. An app has one client code and a base URL for
 | `GET /v1/threads/:thread/events` | The stream of a thread | Yes | Yes, from the copy |
 | `GET /v1/threads/:thread/history` | A page of older entries | Yes | Yes, from the copy |
 | `GET /v1/threads/:thread/files?q=` | The files of the thread's folder for the @ list (section 5.25) | Yes | No (phone PR) |
+| `GET /v1/threads/:thread/diff?view=&path=` | The diff of one changed file (section 5.32) | Yes | No |
 | `GET /v1/folder-files?folder=&q=`, `GET /v1/folder-commands?provider=&folder=` | The @ list and the slash commands of a folder with no thread yet (section 5.27) | Yes, on the socket only | No |
 | `GET /v1/runners/:id/new-thread` | What a new thread on a runner can take (section 5.28) | No | Yes, asks the runner |
 | `GET /v1/threads/:thread/home` | The own folder of a thread with no folder (section 5.26) | Yes | Yes, asks the runner |
@@ -462,7 +463,9 @@ Each source serves the same paths. An app has one client code and a base URL for
   | `path_unknown` | 404 | No such path |
   | `thread_unknown` | 404 | The source holds no such thread |
   | `cursor_invalid` | 400 | The cursor is not a cursor of a log |
-  | `query_invalid` | 400 | A query parameter has a value that the path does not take: `tail` (section 5.13), `turns` (section 5.14), `archived` (section 5.21) or `q` (section 5.22) |
+  | `query_invalid` | 400 | A query parameter has a value that the path does not take: `tail` (section 5.13), `turns` (section 5.14), `archived` (section 5.21), `q` (section 5.22), or `view` or `path` (section 5.32) |
+  | `file_unknown` | 404 | The list of the view does not hold the file (section 5.32) |
+  | `diff_failed` | 503 | git failed or took too long (section 5.32). `message` is the reason |
   | `body_invalid` | 400 | The body of a command is not JSON |
   | `thread_mismatch` | 400 | The thread of the body is not the thread of the path |
   | `command_invalid` | 400 | The body does not pass `commandSchema` |
@@ -840,6 +843,34 @@ Reversible: one new path, with no new version ([desktop shell issue 24](../deskt
 - In a container, the load and the memory are what `/proc` says there. In LXC with lxcfs, that is the memory of the container and the load of the host. In Docker, both are those of the host. The ARC of ZFS counts as used.
 - The answer holds no path, no user name and no process name. The door serves it to a paired device, as it serves the limits.
 - An older runner answers 404. The app then shows no numbers.
+
+### 5.32 The diff of a changed file
+
+Reversible: one new path, with no new version ([review screen issue 01](../review-screen/issues/01-diff-of-a-changed-file.md)). The `changes` of a session hold the list of the changed files and no diff text. `GET /v1/threads/:thread/diff?view=uncommitted|branch&path=<path>` gives the diff of one file of that list. The schema is `fileDiffSchema` in `chat/protocol/schema.ts`:
+
+```json
+{
+  "path": "src/a.ts",
+  "state": "text",
+  "diff": "@@ -1,2 +1,2 @@\n one\n-two\n+2\n",
+  "key": "650d55255d8086fc",
+  "commit": "9c55e2d3521c0b6f3f2b7a1f5f0a9e4f6d1c2b3a",
+  "head": "9c55e2d3521c0b6f3f2b7a1f5f0a9e4f6d1c2b3a",
+  "cut": false
+}
+```
+
+- `path` is the path as the list writes it, also for a name that git quotes. A path that the list of the view does not hold answers 404 `file_unknown`. The runner compares it as text with the list, so another path never reaches git or the disk. Another `view` or an empty `path` answers 400 `query_invalid`.
+- The diff is what the list counts. `uncommitted` is the work tree against `HEAD`, and a file that git does not track is all added. `branch` is the work tree against the merge-base with the base branch.
+- `diff` starts at the first `@@` line, with three lines of context and no `diff --git`, `---` or `+++` line. It is empty for a change with no line: a new empty file, a new mode, or in `branch` a commit that the work tree undoes.
+- `state` is `text`, `binary`, `too_large` or `unreadable`. Only `text` has a `diff`. `too_large` is a file over 8MB on one side, a change that is too long to compare, or a change whose first changed line does not fit in the limit of `cut`. The list gives the first two no counts (`uncounted`).
+- `cut` is true when the diff is over 20,000 rows or 1 MiB. It then ends at a whole row, and the last `@@` line counts only the rows that show. So the text is still a valid diff.
+- `key` is a short hash. Two reads with the same `key` show the same change. For `text` it covers the diff and the modes, for `binary` the bytes, and for the other two the size and the times of the file.
+- `commit` is the commit that the view compares against. `head` is `HEAD` at the read. Before the first commit, both are the id of the empty tree.
+- git never compares a file on disk, because a filter of the agent could run (the top of `runner/thread/change-files.ts`). The runner reads both sides and makes the hunks. The counts are those of the list. git has a rule that moves a repeated line by its indent, and the runner has not. So the mark of such a line can stand at another place than in `git diff`.
+- The runner reads at most two files at one time, and the others wait in one queue. The time limit of a changes read starts when a read gets its place. A dropped request leaves the queue. A git failure answers 503 `diff_failed` with one sentence.
+- An app asks for at most 4 files at one time. The door serves the path to a paired device.
+- An older runner answers 404 with another code. The app then says that this source shows no diffs.
 
 ## 6. The owner's decisions
 
