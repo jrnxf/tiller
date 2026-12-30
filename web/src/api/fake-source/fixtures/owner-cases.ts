@@ -53,7 +53,7 @@ function check(
   }
 }
 
-/** The next 18:00 in the local time zone, in Unix seconds. */
+/** The next 6:00 PM in the local time zone, in Unix seconds. */
 function nextSix(): number {
   const at = new Date()
   at.setHours(18, 0, 0, 0)
@@ -76,7 +76,7 @@ export const waitsNoCard: FakeFixture = {
   lines: waitsLines,
 }
 
-/** A 5h limit stopped the turn: "5h limit · resets 18:00". */
+/** A 5h limit stopped the turn: "5h limit · resets 6:00 PM". */
 export const limitStop: FakeFixture = {
   id: "5e2b9c40-1d83-4a6f-b7e5-8c3f0a9d2e61",
   start: start("Group the results by club", "feat/club-groups"),

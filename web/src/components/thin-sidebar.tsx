@@ -1905,7 +1905,7 @@ export function ThinSidebar({
       <MoveStatus sayToRef={sayToRef} />
       <div
         data-slot="sidebar-foot"
-        className="flex shrink-0 flex-col gap-0.5 px-1.5 pt-1 pb-2"
+        className="@container/sidebar-foot flex shrink-0 flex-col gap-0.5 px-1.5 pt-1 pb-2"
       >
         {strip.length > 0 && (
           <div data-slot="sidebar-strip" className="flex items-center">
@@ -2022,7 +2022,10 @@ export function ThinSidebar({
           >
             <Settings2Icon aria-hidden />
           </FootButton>
-          <div className="ml-auto flex min-w-0 items-center">{slots.quota}</div>
+          {/* The room that the icons leave, and at least that of "100% used". */}
+          <div className="flex min-w-19 flex-1 items-center justify-end">
+            {slots.quota}
+          </div>
         </div>
       </div>
     </div>

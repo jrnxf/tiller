@@ -1,6 +1,9 @@
-import { clockTime, localDay, shortDay } from "@/lib/message-time"
-
-import type { ReminderLine } from "@jrnxf/tiller/chat/client"
+import {
+  clockTime,
+  localDay,
+  shortDay,
+  type ReminderLine,
+} from "@jrnxf/tiller/chat/client"
 
 /** "9:00 AM", with its day when that is not the day of `near`. */
 function timeNear(at: Date, near: Date): string {
