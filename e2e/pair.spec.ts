@@ -114,7 +114,7 @@ test("a pairing link signs in the browser and works a second time", async ({
   const second = await other.newPage()
   await second.goto(link)
   await expect(second.locator('[data-slot="sign-in-error"]')).toHaveText(
-    "This code does not work. It may be used or ended. Ask for a new one.",
+    "This code does not work. It may be used or ended. Get a new one.",
   )
   expect(second.url()).toBe(`${runner.url}/pair`)
   expect(await other.cookies()).toEqual([])

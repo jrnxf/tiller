@@ -228,6 +228,19 @@ function createOf(
   return body.success ? body.data : null
 }
 
+/** What the owner must add when no trigger is there. */
+const startGapLine = (event: GitHubEventName | null): string =>
+  event === null
+    ? "Add a time, for example every day at 9:00."
+    : NO_EVENT_REPOSITORY_LINE
+
+/** When and where it starts, or what the owner must add first. */
+export const saidOf = ({
+  summary,
+  event,
+}: Pick<DraftPreview, "summary" | "event">): string =>
+  summary ?? startGapLine(event)
+
 function notesOf(
   draft: AutomationDraft,
   kind: "reminder" | "run",
@@ -267,10 +280,7 @@ function notesOf(
     notes.push({
       key: "missing-trigger",
       kind: "missing",
-      text:
-        fields.event === undefined
-          ? "No time or event was read."
-          : NO_EVENT_REPOSITORY_LINE,
+      text: startGapLine(fields.event?.event ?? null),
       field: "trigger",
     })
   }
@@ -278,26 +288,20 @@ function notesOf(
     notes.push({
       key: "missing-prompt",
       kind: "missing",
-      text: "No task was read.",
+      text:
+        kind === "reminder"
+          ? "Add what to remind you of."
+          : "Add what the agent must do.",
       field: "prompt",
     })
   }
   // A run in no repository is allowed, and never in silence.
   if (kind === "run" && fields.place === undefined) {
     const place = repositoryLabel(defaults.place)
-    // The words of an event name a repository, so one was read there. An event
-    // with none has its own line about it.
-    const read =
-      fields.trigger?.kind === "event" || fields.event !== undefined
-        ? ""
-        : "No repository was read. "
     notes.push({
       key: "place",
       kind: "place",
-      text:
-        place === null
-          ? `${read}The agent works in no repository.`
-          : `${read}The agent works in ${place}.`,
+      text: place === null ? "Works in no repository." : `Works in ${place}.`,
       field: "place",
     })
   }

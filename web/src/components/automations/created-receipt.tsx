@@ -40,7 +40,7 @@ import {
   zoneOf,
 } from "@/api/receipt-view"
 import { Button } from "@/components/ui/button"
-import { useMinute } from "@/hooks/use-minute"
+import { useNearClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
@@ -73,7 +73,7 @@ export function CreatedReceipt({
   onDismiss: () => void
 }) {
   const { id, name, state, place } = automation
-  const now = useMinute()
+  const now = useNearClock(automation.next)
   const reminder = automation.kind === "reminder"
   const paused = state === "paused"
   const next = nextTimes(automation.next, zoneOf(automation), now)
@@ -120,8 +120,9 @@ export function CreatedReceipt({
     },
   })
   return (
+    // The page says "Created" in a live element of its own: the count in here
+    // moves each second, and a live card would be read again each time.
     <div
-      role="status"
       data-panel="created-automation"
       className="@container/receipt animate-in duration-200 ease-out-strong fade-in-0"
     >

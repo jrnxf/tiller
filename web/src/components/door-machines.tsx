@@ -230,7 +230,7 @@ function AddMachine({ home }: { home: string }) {
         }
       >
         {error ??
-          `First add the machine in the tiller app on ${home}. Then run “tiller-runner pair” on the machine and paste its link here.`}
+          `First add the machine in the tiller app on ${home}. Then run “./tiller-runner pair” on the machine, in “~/.tiller/runner/versions/<version>/”, and paste its link here.`}
       </p>
     </form>
   )
