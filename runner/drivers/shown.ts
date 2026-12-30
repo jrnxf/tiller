@@ -94,6 +94,13 @@ export function partsOf(text: string, lines = false): TextPart[] {
   }
   let from = 0
   for (const found of text.matchAll(hidden)) {
+    // A piece takes a byte or more of the entry, so no card reaches the rest:
+    // it stays in one piece, for the count of the cut. Without this, 30 MB of
+    // hidden characters block the runner for 7s.
+    if (parts.length > ENTRY_MAX_BYTES) {
+      parts.push(text.slice(from))
+      return parts
+    }
     const char = found[0]
     if (lines && (char === "\n" || char === "\t")) continue
     if (found.index > from) add(text.slice(from, found.index), from === 0)
