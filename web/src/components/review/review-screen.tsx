@@ -218,6 +218,8 @@ export function ReviewScreen({
       aria-label="Review of the changes"
       data-panel="review"
       data-slot="review"
+      // In the render: an effect of the rail runs before this box has its ref.
+      style={{ "--rail-width": `${railWidth}px` } as React.CSSProperties}
       className="absolute inset-0 z-10 flex flex-col overflow-hidden bg-background"
     >
       <ReviewHeader
@@ -442,8 +444,7 @@ function Rail({
   }
   React.useLayoutEffect(() => {
     live.current = width
-    root.current?.style.setProperty("--rail-width", `${width}px`)
-  }, [width, root])
+  }, [width])
   const keep = (next: number) => {
     show(next)
     onWidth(next)
