@@ -513,7 +513,7 @@ test("a reminder that the system refused reached nobody, until it shows", async 
 // "My computer was offline, and the history said that my reminder was sent."
 test("a reminder is not sent while its only push waits for the network", async () => {
   const h = await setup()
-  await h.phone("phone")
+  const phone = await h.phone("phone")
   await h.phone("laptop")
   const offline = { state: "failed", message: "offline", again: true } as const
   h.answers.set("phone", offline)
@@ -525,6 +525,13 @@ test("a reminder is not sent while its only push waits for the network", async (
   h.answers.delete("phone")
   h.core().clock.tellAgain()
   await waitFor(async () => (await outcome()) === "ran", "the first push")
+  // The phone had it, also when it then turns its notifications off.
+  expect((await phone.push("DELETE")).ok).toBe(true)
+  h.sent.length = 0
+  h.core().clock.tellAgain()
+  await waitFor(() => h.sent.length > 0, "a try with no phone")
+  await ended(h)
+  expect(await outcome()).toBe("ran")
   h.sent.length = 0
   h.answers.delete("laptop")
   h.core().clock.tellAgain()

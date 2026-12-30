@@ -472,14 +472,20 @@ export function startPush(options: PushOptions): Push {
     let again = false
     const keyOf = (device: string) => `reminder:${run}:${device}`
     if (over) {
-      const seen = [...core.push.list().map(({ device }) => device), "app"]
+      const seen = [
+        ...core.push.list().map(({ device }) => device),
+        "app",
+        "seen",
+      ]
       return seen.some((one) => core.push.settled(keyOf(one)) === true)
         ? undefined
         : "nobody"
     }
     const app = await remindApps(news)
     if (app === "front") return undefined
-    let out = app === "shown"
+    // Somebody saw it, also when their device is no target any more.
+    const seen = keyOf("seen")
+    let out = app === "shown" || core.push.settled(seen) === true
     await Promise.all(
       targets().map(async (row) => {
         const key = keyOf(row.device)
@@ -505,6 +511,7 @@ export function startPush(options: PushOptions): Push {
       }),
     )
     if (!out) return "nobody"
+    if (!stopped) core.push.settle(seen, true, now())
     return again ? "again" : undefined
   }
 
