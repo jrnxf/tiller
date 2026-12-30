@@ -13,7 +13,10 @@ export function dropSettleSettings(side: Database) {
   }
 }
 
-/** Takes the columns of the thread sections (versions 26 and 27) out. */
+/**
+ * Takes the columns of the thread sections (versions 26 and 27) out, and the
+ * written title (version 30) of the same table.
+ */
 export function dropSectionColumns(side: Database) {
   for (const column of [
     "settled_at",
@@ -22,6 +25,7 @@ export function dropSectionColumns(side: Database) {
     "kept_seq",
     "snoozed_until",
     "snoozed_at",
+    "written_title",
   ]) {
     side.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
   }

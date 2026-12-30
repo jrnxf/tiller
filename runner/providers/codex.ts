@@ -253,6 +253,15 @@ export function codexModels(): ProviderInfo["models"] {
 }
 
 /**
+ * The newest small model of the account, for a short question, or null. Codex
+ * marks no model as small. Its small ones share a name (`gpt-6-luna`), and
+ * `model/list` gives the newest model first.
+ */
+export function smallCodexModel(): string | null {
+  return lastModels.find(({ value }) => value.endsWith("-luna"))?.value ?? null
+}
+
+/**
  * Waits until `codexModels` holds the models, for the create of a Codex
  * thread. With no ready probe yet, it waits for the probe that runs (at the
  * start of the runner), or starts one in place of a probe that failed. The

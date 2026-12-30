@@ -147,6 +147,7 @@ import {
 import { endIfSame, type ProcessTable } from "./process"
 import { cleanCommands } from "./slash-commands"
 import { trackOpen } from "./snapshot"
+import { cleanTitle } from "./title"
 
 import type { AttachmentCopies } from "../attachments/copies"
 import type { AttachmentStore } from "../attachments/store"
@@ -357,6 +358,11 @@ export type ThreadHost = {
    */
   endSnooze(): void
   /**
+   * Gives the thread the title that the agent wrote after the first turn. A
+   * thread with a name keeps it. A write calls `onChange`.
+   */
+  writeTitle(title: string): void
+  /**
    * Fills the repository of the place of a thread that was made with none,
    * as `owner/name`. A name that the place holds stays.
    */
@@ -516,6 +522,11 @@ export type HostOptions = {
    */
   onTurnEnded?: (turn: string, result: ResultEvent) => void
   /**
+   * The first turn of the thread ended, and the thread has no name and no
+   * title of its agent (thread screens spec 5.2). It comes one time at most.
+   */
+  onUntitled?: (turn: string) => void
+  /**
    * The threads that work, or start to, in the checkout of a folder now
    * (`place_moved`). With none, no thread counts.
    */
@@ -662,6 +673,11 @@ const OWNER_WAITS: ReadonlySet<string> = new Set([
   RESTART_SUBTYPE.setting,
 ])
 
+/** Each `result` that the restart rule writes for a turn that it cut. */
+const CUT_SUBTYPES: ReadonlySet<string> = new Set(
+  Object.values(RESTART_SUBTYPE),
+)
+
 /** The facts of the log that the host needs, kept up to date at each commit. */
 type Facts = {
   provider: string
@@ -672,6 +688,13 @@ type Facts = {
    * none (thread screens spec 5.2). Empty when that message has no words.
    */
   firstLine?: string
+  /** The title that the agent wrote (spec 5.2), or null. */
+  written: string | null
+  /**
+   * The count of turns that ended. A turn that a restart of the runner cut
+   * does not count: the agent did not end it.
+   */
+  turnsEnded: number
   archived: boolean
   /** The time of the entry that archived the thread. Null: not archived. */
   archivedAt: number | null
@@ -789,6 +812,8 @@ function emptyFacts(): Facts {
   return {
     provider: "",
     place: {},
+    written: null,
+    turnsEnded: 0,
     archived: false,
     archivedAt: null,
     firstAt: null,
@@ -930,6 +955,7 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       return
     case "result":
       endSteers(facts, turn)
+      if (!CUT_SUBTYPES.has(event.subtype)) facts.turnsEnded += 1
       if (
         facts.turnOptions?.turn === turn &&
         event.subtype !== RESTART_SUBTYPE.resume
@@ -1045,16 +1071,24 @@ function ownerPicks(facts: Facts, event: TurnOptions) {
 }
 
 /**
+ * The thread has a name: a title in its log, from the owner, an agent or the
+ * create. The name wins over each other title.
+ */
+function hasName(facts: Facts): boolean {
+  return facts.title !== undefined && facts.title.trim() !== ""
+}
+
+/**
  * The title of a summary: the newest title of `thread.start` and
- * `thread.update`, else the first line of the first message, as the header
- * of the thread shows it (thread screens spec 5.2). A thread made in the app
- * has no title in its log. None when the thread has neither.
+ * `thread.update`, else the title that the agent wrote, else the first line
+ * of the first message, as the header of the thread shows it (thread screens
+ * spec 5.2). A thread made in the app has no title in its log. None when the
+ * thread has none of them.
  */
 function titleOf(facts: Facts): { title?: string } {
-  if (facts.title !== undefined && facts.title.trim() !== "") {
-    return { title: facts.title }
-  }
-  return facts.firstLine ? { title: facts.firstLine } : {}
+  if (hasName(facts)) return { title: facts.title }
+  const title = facts.written ?? facts.firstLine
+  return title ? { title } : {}
 }
 
 /** The turn has an entry in the log. */
@@ -1517,6 +1551,14 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           facts: readLog(log.entries),
         }
   facts.seenSeq = store.seenSeq(thread) ?? 0
+  facts.written = store.writtenTitle(thread)
+  /** The last title that the agent gave its session in the first turn. */
+  let sessionTitle: string | null = null
+  /**
+   * The first turn ended in this run of the runner, so a title can still
+   * come. False for a thread from before: it keeps its title.
+   */
+  let titleOpen = false
   facts.section = store.sectionMarks(thread)
   /** The state name and the time it began (protocol 5.17). */
   let stateMark: StateMark | null = store.stateMark(thread)
@@ -1641,6 +1683,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     modelChanged(model) {
       if (closed) return
       void serial(async () => followAgentModel(model)).catch(() => undefined)
+    },
+    titled(text) {
+      if (closed) return
+      const title = cleanTitle(text)
+      if (title === null) return
+      if (facts.turnsEnded === 0) sessionTitle = title
+      else writeTitle(title)
     },
     commands(list) {
       if (closed) return
@@ -3019,6 +3068,24 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     changes.turnEnded()
     readWorktreeChanges()
     options.onTurnEnded?.(turn, ended)
+    if (facts.turnsEnded !== 1) return
+    titleOpen = true
+    if (sessionTitle !== null) writeTitle(sessionTitle)
+    if (!hasName(facts) && facts.written === null) options.onUntitled?.(turn)
+  }
+
+  /**
+   * Writes the title of the agent, one for a thread. Not an entry and not a
+   * job of the lane, as the seen mark: it is no news, and it moves nothing.
+   * The check is here, at the write, as a name can come while the agent
+   * writes.
+   */
+  function writeTitle(title: string) {
+    if (closed || deleting || !titleOpen) return
+    if (hasName(facts) || facts.written !== null) return
+    store.writeTitle(thread, title)
+    facts.written = title
+    options.onChange?.()
   }
 
   /**
@@ -4474,6 +4541,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       options.onChange?.()
       return stored
     },
+    writeTitle,
     // Not a job of the lane, as the seen mark.
     endSnooze() {
       if (deleting || facts.section.snooze === null) return
