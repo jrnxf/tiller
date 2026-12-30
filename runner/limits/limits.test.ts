@@ -152,6 +152,9 @@ test("the last Claude limits are there after a restart, each with its own age", 
         windows: [{ ...week, at: 1_000 }],
       },
     ])
+    // The clock went back before the first reading, so its age is not known.
+    nowMs = 990_000
+    expect(run((limits) => limits.list()[0]?.at)).toBe(90)
   } finally {
     rmSync(folder, { recursive: true })
   }

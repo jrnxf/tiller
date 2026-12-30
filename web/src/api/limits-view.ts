@@ -78,16 +78,22 @@ export function newestLimits(
  */
 const OLD_READING_MS = 15 * 60_000
 
+/** A reading of another machine can be this far ahead: two clocks differ. */
+const CLOCK_SLACK_MS = 60_000
+
 /**
  * "3h ago" for a window that is not live: its machine is offline, or gave no
- * new reading of it for a while. Null for a live one.
+ * new reading of it for a while. Null for a live one. A reading of a later
+ * time than now comes from a clock that went back. Its age is not known, so it
+ * gets the least age of an old one.
  */
 function readingAge(
   reading: LimitsReading,
   window: ReadingWindow,
   nowMs: number,
 ): string | null {
-  const age = Math.max(0, nowMs - (window.at ?? reading.at) * 1000)
+  const passed = nowMs - (window.at ?? reading.at) * 1000
+  const age = passed < -CLOCK_SLACK_MS ? OLD_READING_MS : Math.max(0, passed)
   if (window.online !== false && age < OLD_READING_MS) return null
   return `${shortAge(age)} ago`
 }

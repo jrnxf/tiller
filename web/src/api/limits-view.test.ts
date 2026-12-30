@@ -127,6 +127,12 @@ test("a window of this machine says its own age once it is not live", () => {
   ]
   expect(limitMeters(kept, now).map(({ age }) => age)).toEqual(["3h ago", null])
   expect(quotaOfLimits(kept, now)?.age).toBe("3h ago")
+  // The clock went back an hour after the reading, so its age is not known.
+  // Two machines can also be some seconds apart, and that reading is live.
+  const ahead = (minutes: number) =>
+    limitMeters([mac(true, "claude", 0.09, -minutes)], now)[0]?.age
+  expect(ahead(60)).toBe("15m ago")
+  expect(ahead(0.5)).toBeNull()
 })
 
 // The bugs: "the phone shows the last number of a Mac that is off as a live

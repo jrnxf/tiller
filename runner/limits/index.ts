@@ -145,6 +145,12 @@ export type Limits = {
   keepIn(rows: PlanLimitRows): () => void
 }
 
+/**
+ * The age that a stored reading of a later time than now gets: the clock went
+ * back since, so the age is not known. The app shows it as old (15m).
+ */
+const UNKNOWN_AGE_S = 15 * 60
+
 type Kept = {
   account: string | undefined
   windows: Map<string, ReadWindow>
@@ -235,7 +241,15 @@ export function makeLimits(now: () => number = Date.now): Limits {
       for (const { provider, account, windows } of rows.list()) {
         const held = kept.get(provider)
         if (held !== undefined && held.account !== account) continue
-        const next = new Map(windows.map((window) => [window.window, window]))
+        const seconds = Math.floor(now() / 1000)
+        const next = new Map(
+          windows.map((window) => [
+            window.window,
+            window.at > seconds
+              ? { ...window, at: seconds - UNKNOWN_AGE_S }
+              : window,
+          ]),
+        )
         const unsure = new Set(next.keys())
         for (const [name, window] of held?.windows ?? []) {
           if (window.at < (next.get(name)?.at ?? 0)) continue
