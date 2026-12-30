@@ -116,9 +116,13 @@ function Lightbox({
   close: () => void
 }) {
   const save = useSaveFile()
+  const popup = React.useRef<HTMLDivElement>(null)
   const closeButton = React.useRef<HTMLButtonElement>(null)
   const many = files.length > 1
-  const step = (by: number) => go((index + by + files.length) % files.length)
+  const step = (by: number) => {
+    popup.current?.scrollTo({ top: 0 })
+    go((index + by + files.length) % files.length)
+  }
   const arrow = (by: number, label: string, icon: React.ReactNode) => (
     <div
       className={cn(
@@ -142,11 +146,14 @@ function Lightbox({
         className={cn("fixed inset-0 z-50 bg-black/90", MOTION)}
       />
       <DialogPrimitive.Popup
+        ref={popup}
         data-slot="file-lightbox"
         initialFocus={closeButton}
         className={cn(
+          // A long caption at a zoom of 200% is taller than half of the window.
+          // The image keeps the other half, and the rest scrolls.
           // oxlint-disable-next-line shadcn/no-arbitrary-values -- the safe areas of the phone, which no scale step holds
-          "fixed inset-0 z-50 flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-white outline-none",
+          "fixed inset-0 z-50 flex scrollbar-thin scrollbar-thumb-white/40 scrollbar-track-transparent flex-col overflow-y-auto pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-white outline-none",
           MOTION,
         )}
         onKeyDown={(event) => {
@@ -197,7 +204,7 @@ function Lightbox({
             <XIcon />
           </DialogPrimitive.Close>
         </div>
-        <div className="relative min-h-0 flex-1">
+        <div className="relative min-h-1/2 flex-1">
           <Stage
             // The same bytes can be in a message twice.
             key={`${index} ${file.key}`}
