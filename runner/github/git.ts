@@ -2,8 +2,9 @@
 // after a check. Read the origin and branch once, then push a fixed commit
 // from a fresh bare repository. Copy only loose objects and packs, never
 // the source repository's alternates, config, hooks, refs or promisor
-// remotes during network calls. The owner's global config still supplies
-// credentials and transport settings.
+// remotes during network calls. The bare repository reads no global and no
+// system config either, as an agent can write those too: a push goes to
+// GitHub over https, and signs in with the `gh` login (`networkEnv`).
 //
 // Disable hooks and lazy fetches even for local reads. Never force a push.
 // Git output may contain credentials, so return only the runner's errors.
@@ -23,13 +24,14 @@ import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, sep } from "node:path"
 
 import { MissingTool, ownerTool, trustedPath } from "../system/tools"
-import { repositoryOfRemote } from "./client"
+import { GithubError, repositoryOfRemote } from "./client"
 import {
   RunAborted,
   runLimited,
   TimeLimitReached,
   type LimitedRun,
 } from "./limited"
+import { githubUrl, networkEnv } from "./network-env"
 
 /** The time limit of a local git call, in ms. */
 const LOCAL_LIMIT_MS = 10_000
@@ -270,8 +272,8 @@ export function hookNames() {
  * An agent that adds a hook in that gap can still run it: a review won the
  * race on the old upstream ref write 40 of 40 times at a 300-700µs delay.
  * So `setUpstream` writes config keys, not a ref, and fires no hook event.
- * The `init` and `fetch` of the temporary bare repo still write refs, so a
- * hook that an agent adds to the global config in the gap still runs.
+ * The `init` and `fetch` of a temporary bare repo write refs, but they read
+ * no config that holds such a hook (`networkEnv`).
  */
 export function hooksOff(
   names: ReadonlySet<string>,
@@ -306,7 +308,8 @@ export async function git(
   more: {
     limitMs?: number
     signal?: AbortSignal
-    env?: Record<string, string>
+    /** More environment keys. Undefined takes a key out. */
+    env?: Record<string, string | undefined>
     /** Text or bytes for the stdin of git, such as a commit message. */
     input?: string | Uint8Array
     /**
@@ -419,17 +422,17 @@ export async function currentBranch(folder: string): Promise<string | null> {
   return branch
 }
 
-/** Read the raw URL, before any rewrites. Never forward embedded credentials. */
+/**
+ * The GitHub repository of `origin`, from the raw URL, before any rewrite. The
+ * `url` is the https one, for an ssh remote too, and holds no credentials.
+ */
 export async function originOf(
   folder: string,
 ): Promise<{ url: string; repository: RepositoryName } | null> {
   const done = await git(folder, ["config", "--get", "remote.origin.url"])
   if (done.code !== 0) return null
-  const url = done.out
-    .trim()
-    .replace(/^https:\/\/[^@/]+@github\.com\//, "https://github.com/")
-  const repository = repositoryOfRemote(url)
-  return repository === null ? null : { url, repository }
+  const repository = repositoryOfRemote(done.out)
+  return repository === null ? null : { url: githubUrl(repository), repository }
 }
 
 // Keep refusing explicit local redirects so the owner isn't surprised by a
@@ -483,8 +486,18 @@ export class HeadMoved extends GitError {
 
 type Bare = {
   dir: string
-  env: Record<string, string>
+  env: Record<string, string | undefined>
   signal?: AbortSignal
+}
+
+/** `networkEnv` for GitHub, with a `GitError` when no trusted `gh` is there. */
+function githubEnv(dir: string) {
+  try {
+    return networkEnv(dir, "github")
+  } catch (error) {
+    if (error instanceof MissingTool) throw new GitError(error.message)
+    throw error
+  }
 }
 
 async function network(bare: Bare, args: string[]) {
@@ -493,6 +506,18 @@ async function network(bare: Bare, args: string[]) {
     signal: bare.signal,
     limitMs: PUSH_LIMIT_MS,
   })
+}
+
+/**
+ * The error of a network call that failed: how to sign in when git got no
+ * login, or one that GitHub refused, else `sentence`.
+ */
+function networkError(said: string, sentence: string): GitError {
+  const signIn =
+    /could not read (Username|Password)|Authentication failed|returned error: 401/i
+  return new GitError(
+    signIn.test(said) ? new GithubError("signed_out").message : sentence,
+  )
 }
 
 async function hasChanges(
@@ -510,7 +535,8 @@ async function hasChanges(
     `refs/heads/${base}`,
   ])
   if (fetched.code !== 0) {
-    throw new GitError(
+    throw networkError(
+      fetched.err,
       `git could not fetch the branch ${base} from origin. Check that it exists and that the machine that runs the agents can reach the remote.`,
     )
   }
@@ -546,8 +572,9 @@ async function checkRemoteBranch(
     ref,
   ])
   if (listed.code !== 0) {
-    throw new GitError(
-      "git could not list the branches of origin. Check that the machine that runs the agents can reach the remote.",
+    throw networkError(
+      listed.err,
+      "git could not list the branches of origin. Check that the machine that runs the agents can reach the remote, and that its `gh` login can see the repository.",
     )
   }
   const lines = listed.out.split("\n")
@@ -588,6 +615,12 @@ async function push(bare: Bare, { url, branch }: Push, sha: string) {
   ])
   if (done.code === 0) return
   const said = `${done.err}\n${done.out}`
+  // The default scopes of `gh auth login` can lack this one.
+  if (/without `?workflow`? scope/i.test(said)) {
+    throw new GitError(
+      "The `gh` login of the machine that runs the agents cannot push a change of a workflow file. Run `gh auth refresh -h github.com -s workflow` there, then try again.",
+    )
+  }
   if (
     /\[rejected\]|non-fast-forward|fetch first|\[remote rejected\]/i.test(said)
   ) {
@@ -595,8 +628,9 @@ async function push(bare: Bare, { url, branch }: Push, sha: string) {
       `The remote refused the push of ${branch}: it has commits that this branch lacks, or a rule of the repository blocks it. Pull or rebase, then try again. The runner never forces a push.`,
     )
   }
-  throw new GitError(
-    "git push failed. Check that the machine that runs the agents can push to origin with its own git credentials.",
+  throw networkError(
+    said,
+    "git push failed. Check that the `gh` login of the machine that runs the agents can push to the repository. `gh auth login` signs in with another account.",
   )
 }
 
@@ -755,7 +789,7 @@ export async function pushBranch(request: Push) {
   const dir = await mkdtemp(join(tmpdir(), "pr-open-"))
   let base: string
   try {
-    const bare = { dir, signal, env: { GIT_DIR: dir } }
+    const bare = { dir, signal, env: githubEnv(dir) }
     const init = await git(dir, ["init", "--bare", "--template="], bare)
     if (init.code !== 0) {
       throw new GitError("git could not prepare a repository for the push.")

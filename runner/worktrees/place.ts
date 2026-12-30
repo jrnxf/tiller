@@ -9,6 +9,7 @@ import { REFUSAL, type Refusal } from "@jrnxf/tiller/chat/protocol"
 import { existsSync, mkdirSync } from "node:fs"
 import { basename, dirname, join, relative } from "node:path"
 
+import { fetchOrigin } from "../github/fetch"
 import { realFolder, realHome } from "../repositories/path"
 import { countLines, FETCH_LIMIT_MS, lastLine, read, run } from "./git"
 import { lockReason, lockWorktree } from "./lock"
@@ -123,35 +124,13 @@ async function defaultBranch(main: string): Promise<string | null> {
 async function defaultBase(main: string): Promise<string | null> {
   const branch = await defaultBranch(main)
   if (branch === null) return commitOf(main, "HEAD")
-  if (await fetchBranch(main, branch)) {
+  if (await fetchOrigin(main, branch, FETCH_LIMIT_MS)) {
     const remote = await commitOf(main, `refs/remotes/origin/${branch}`)
     if (remote !== null) return remote
   }
   return (
     (await commitOf(main, `refs/heads/${branch}`)) ?? commitOf(main, "HEAD")
   )
-}
-
-/**
- * Fetches `branch` of `origin` into its remote ref, with a limit of 30s.
- * False with no `origin`, when the fetch fails, or when origin has no such
- * branch.
- */
-async function fetchBranch(main: string, branch: string): Promise<boolean> {
-  const origin = await read(main, ["config", "--get", "remote.origin.url"])
-  if (origin === null) return false
-  const fetched = await run(
-    main,
-    [
-      "fetch",
-      "--quiet",
-      "--no-tags",
-      "origin",
-      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
-    ],
-    { limitMs: FETCH_LIMIT_MS },
-  )
-  return fetched.code === 0
 }
 
 /** True when a worktree of the repository has `branch` checked out. */
@@ -231,7 +210,7 @@ export async function planWorktree(input: {
     }
     // A branch that a teammate pushed since the last fetch is checked out
     // as it is, not started again from the base.
-    await fetchBranch(main, branch)
+    await fetchOrigin(main, branch, FETCH_LIMIT_MS)
     const existing = await existingBranch(main, branch)
     if (existing !== null) {
       base = existing.commit

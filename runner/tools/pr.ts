@@ -321,7 +321,7 @@ const numberInput = z
 export const prOpen = defineTool({
   name: "open",
   description:
-    "Pushes the branch of your folder to origin, with the git credentials of this machine, and opens a pull request of it on GitHub. It links the pull request to this thread. Commit your work on a branch first: it refuses the default branch, and a branch with no commit ahead of the base. It never forces a push.",
+    "Pushes the branch of your folder to origin, with the `gh` login of this machine, and opens a pull request of it on GitHub. It links the pull request to this thread. Commit your work on a branch first: it refuses the default branch, and a branch with no commit ahead of the base. It never forces a push.",
   input: z.object({
     title: z.string().trim().min(1).max(256),
     body: z.string().max(MAX_BODY).default(""),

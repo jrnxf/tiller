@@ -256,6 +256,34 @@ test("a worktree thread runs its hooks from the branch, not from the main checko
   expect(sh(main, "branch", "--show-current")).toBe("main")
 })
 
+// Runner issue 31: the runner fetched in the checkout, whose config an agent
+// can write, and git ran the program of `uploadpack` outside the sandbox.
+test("the fetch of a worktree base runs a program of the git config", async () => {
+  const { main, origin } = repository()
+  const other = tempFolder("worktree-other-")
+  sh(other, "clone", "--quiet", origin, "app")
+  const fetched = commit(join(other, "app"), "CHANGELOG.md", "one\n")
+  sh(join(other, "app"), "push", "--quiet", "origin", "main")
+  const mark = join(other, "program-ran")
+  sh(
+    main,
+    "config",
+    "remote.origin.uploadpack",
+    `touch ${JSON.stringify(mark)}; git-upload-pack`,
+  )
+
+  const planned = await planWorktree({
+    folder: main,
+    ask: {},
+    text: "Fix login",
+    root: tempFolder("worktree-root-"),
+  })
+
+  expect(existsSync(mark)).toBe(false)
+  expect(planned).toMatchObject({ plan: { base: fetched } })
+  expect(sh(main, "rev-parse", "refs/remotes/origin/main")).toBe(fetched)
+})
+
 test("a worktree of a repository that the owner never trusted starts", async () => {
   const { main } = repository()
   const h = harness()

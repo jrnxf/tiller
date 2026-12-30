@@ -1,6 +1,6 @@
 # A push or a fetch of the runner runs commands from the global git config
 
-Status: not built. A follow-up of the git config guard of the change counts, which keeps each read of the changes away from the filter drivers of every config scope.
+Status: built in PR NNN. A follow-up of the git config guard of the change counts, which keeps each read of the changes away from the filter drivers of every config scope.
 
 The runner pushes a thread's branch and fetches its base through `network()` in `runner/github/git.ts`. The header of that file says: "The owner's global config still supplies credentials and transport settings." Two keys there run a command at each push and each fetch:
 
@@ -20,9 +20,21 @@ Severity: high. A push runs each time the owner opens or updates a PR from a thr
    - The remote as `https://github.com/<owner>/<repo>.git`, built from `repositoryOfRemote` (`runner/github/client.ts:77`). A `git@github.com:` or `ssh://git@github.com/` remote goes over https too.
    - One credential helper: `credential.helper=` (an empty value resets the list, see gitcredentials(7)), then `credential.helper=!'<gh>' auth git-credential`, where `<gh>` is `ownerTool("gh")`. This is the helper that `gh auth setup-git` writes.
    - The values go in `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, after any such entries of the runner's own environment.
-2. **Sign-in changes. This is the owner's choice.** A push signs in with the gh login of the runner user, not with ssh keys, the macOS keychain helper (`osxkeychain`, set in the system file of Apple's git) or the Git Credential Manager. An owner who pushes over ssh today must run `gh auth login` once. The runner says so in the error of a failed push. Keys such as `http.proxy` and `http.sslCAInfo` of the global config stop too. Git still reads `HTTPS_PROXY` from the environment.
+2. **Sign-in changes. This was the owner's choice, and the owner said yes on 2026-12-30.** A push signs in with the gh login of the runner user, not with ssh keys, the macOS keychain helper (`osxkeychain`, set in the system file of Apple's git) or the Git Credential Manager. An owner who pushes over ssh today must run `gh auth login` once. The runner says so in the error of a failed push. Keys such as `http.proxy` and `http.sslCAInfo` of the global config stop too. Git still reads `HTTPS_PROXY` from the environment.
 3. **Change the test transport** (`runner/tools/pr.test.ts:104-133`). The harness now writes a global gitconfig with `core.sshCommand`, `ssh.variant = simple` and `url "git@github.com:" insteadOf = https://github.com/`, and sets `GIT_CONFIG_GLOBAL` to it. Step 1 ignores that file. Move the transport keys into `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` of the test process. The runner keeps such entries of its own environment, as step 1 says. An agent cannot set the environment of the runner process. The ssh script and `onFirstSsh` (`pr.test.ts:485-495`) stay as they are. The user and `commit.gpgsign` keys stay in the file, for the test's own commits.
 4. Update the header of `runner/github/git.ts` and the spec of the runner.
+
+### Changed from the plan
+
+- **The worktree base is fetched the same way.** `runner/worktrees/place.ts` ran `git fetch origin` in the main checkout, without `network()`. So it also ran the programs of the checkout's own config, such as `remote.origin.uploadpack`. The fetch is now in `runner/github/fetch.ts`: a fresh bare repository, with the objects written into the store of the checkout.
+- **Remotes on other hosts** occur only in that fetch. They get no credential helper, and ssh runs as `ssh -F /dev/null`, because `~/.ssh/config` can name a command too. When the fetch fails, the base is the local default branch, as before.
+- **More sources are off:** askpass programs (`GIT_ASKPASS` is empty), `~/.netrc` (git gets another home folder, and `gh` gets the real one back), and remote helpers of a `<name>::` URL (`GIT_ALLOW_PROTOCOL`).
+- **A push of a workflow file** needs the `workflow` scope of the `gh` login, which an ssh key does not need. The error names `gh auth refresh -h github.com -s workflow`.
+- **The test transport** is as planned. The new test uses `GIT_SSH` for its fake ssh, because `core.sshCommand` in the environment would hide the one of the global config.
+
+### Left open
+
+The bare repository is in the temp folder. An agent that can write the temp folder can change the config of that repository while a push or a fetch runs. This needs a race, and it was there before. A folder under the data folder of the runner would close it for an agent that cannot write there (issue 24).
 
 ### Rejected: a check of the config values
 
@@ -57,6 +69,7 @@ GitHub Desktop is the closest match: it resets the user's helpers and uses one h
 ## Tests
 
 1. "a push and a fetch run no command of the global git config": a global gitconfig with a marker helper and a marker `core.sshCommand`, then a push and a fetch. No marker may appear.
+2. "the fetch of a worktree base runs a program of the git config": an `uploadpack` of the checkout's config with a marker, then the plan of a worktree. No marker may appear, and the base is the fetched commit.
 
 ## Dependencies
 
