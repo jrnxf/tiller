@@ -7,6 +7,7 @@ import { RadioGroup } from "@base-ui/react/radio-group"
 // `thread.create`, after the trust step for a folder that the owner has not
 // trusted, and opens the new thread with its first message as pending.
 import {
+  branchChipLabel,
   branchPickOf,
   CHECKOUT,
   MESSAGE_FILE,
@@ -1428,10 +1429,10 @@ function NewThreadPage({
   /**
    * Where the thread of a send works. A trusted folder waits for the read of
    * its branch, as another thread can work in the checkout. Null: the read
-   * failed, and the line under the field says why. "This checkout" needs no
-   * read once the owner picked it. A machine that is off answers no read, and
-   * its message waits with the pick that shows.
-   * `trustedNow`: the owner trusted the folder in this send.
+   * failed, or it gave another place than the chip showed, and the line under
+   * the field says so. "This checkout" needs no read once the owner picked it.
+   * A machine that is off answers no read, and its message waits with the pick
+   * that shows. `trustedNow`: the owner trusted the folder in this send.
    */
   async function placeForSend(trustedNow = false): Promise<SendPlace | null> {
     const shown = { branch: branch ?? null, pick: branchPick }
@@ -1455,9 +1456,16 @@ function NewThreadPage({
         return reasonOf(failure)
       }
     })
-    return went
-      ? { ...read, pick: branchPickOf(read.branch, ownPick ?? heldPick) }
-      : null
+    if (!went) return null
+    const pick = branchPickOf(read.branch, ownPick ?? heldPick)
+    // The chip showed an old answer, or a pick that the folder cannot have.
+    const chipSaid = Boolean(branch) || ownPick !== null
+    if (chipSaid && pick.worktree !== branchPick.worktree) {
+      const now = branchChipLabel(read.branch, pick)
+      setError(`The place changed to “${now}”. Send it again to start there.`)
+      return null
+    }
+    return { ...read, pick }
   }
 
   async function start(
