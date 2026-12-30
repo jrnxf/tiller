@@ -123,6 +123,8 @@ export function NotePopover({
           sideOffset={6}
           positionMethod={positionMethod}
           collisionPadding={8}
+          // The popover stays in view when its line scrolls away.
+          sticky
           className="isolate z-50"
         >
           <Popover.Popup
@@ -143,7 +145,7 @@ export function NotePopover({
             }}
             finalFocus={returnsFocus ? undefined : false}
             aria-label={mode === "add" ? "Add a note" : "Edit the note"}
-            className="flex w-88 max-w-[calc(100vw-16px)] origin-(--transform-origin) flex-col gap-2 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+            className="flex w-88 max-w-[calc(100vw-16px)] origin-(--transform-origin) flex-col gap-2 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-150 ease-out-strong data-open:animate-in data-open:fade-in-0 data-open:zoom-in-97 motion-reduce:data-open:zoom-in-100"
           >
             {header}
             {blocked !== null && (
