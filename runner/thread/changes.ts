@@ -790,6 +790,43 @@ export async function refsOf(
 }
 
 /**
+ * The files of a git folder that say what git is in the middle of, and its
+ * name. The first that is there counts: a rebase that stops on a conflict
+ * can leave a file of a cherry-pick or a merge too.
+ */
+const OPERATIONS = [
+  ["rebase-merge", "rebase"],
+  // `git am`, and not `git rebase --apply`, makes `applying`.
+  ["rebase-apply/applying", "git am"],
+  ["rebase-apply", "rebase"],
+  ["MERGE_HEAD", "merge"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+] as const
+
+/** Their names in the git folder itself, for its watcher. */
+const OPERATION_FILES: ReadonlySet<string> = new Set(
+  OPERATIONS.map(([file]) => file),
+)
+
+/**
+ * The operation that git is in the middle of in a work tree, such as a merge
+ * with conflicts, or null. Until it ends, `git switch` refuses, and a commit
+ * of the runner would lose the other side of a merge.
+ */
+export async function operationOf(gitDir: string): Promise<string | null> {
+  const found = await Promise.all(
+    OPERATIONS.map(([file]) =>
+      lstat(join(gitDir, file)).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  )
+  return OPERATIONS[found.indexOf(true)]?.[1] ?? null
+}
+
+/**
  * The `origin` remote of a place is missing or not on github.com, so no
  * push and no pull request of the app can work (`originOf` of git.ts).
  */
@@ -1017,22 +1054,24 @@ async function readWith(
   const { from, born, mergeBase } = await comparedCommits(top, base, signal)
   const own = born && ownBranch(base, current)
   const run = bytesGit(top, signal)
-  const [{ head: uncommitted, branch, filtered }, ahead] = await Promise.all([
-    changedFiles(
-      top,
-      known.place.gitDir,
-      from,
-      mergeBase,
-      run,
-      memo.counts,
-      signal,
-    ),
-    own
-      ? aheadSince(known, mergeBase, signal).then((since) =>
-          aheadOf(top, since, signal),
-        )
-      : null,
-  ])
+  const [{ head: uncommitted, branch, filtered }, ahead, operation] =
+    await Promise.all([
+      changedFiles(
+        top,
+        known.place.gitDir,
+        from,
+        mergeBase,
+        run,
+        memo.counts,
+        signal,
+      ),
+      own
+        ? aheadSince(known, mergeBase, signal).then((since) =>
+            aheadOf(top, since, signal),
+          )
+        : null,
+      operationOf(known.place.gitDir),
+    ])
   if (signal.aborted) throw new ChangesTimeout()
   return {
     uncommitted: listOf(uncommitted),
@@ -1048,6 +1087,7 @@ async function readWith(
     ...(own && ahead !== null
       ? { head: from, ahead: Number(ok(ahead, "rev-list").trim()) }
       : {}),
+    ...(operation === null ? {} : { operation }),
     ...(born ? {} : { unborn: true as const }),
     ...(known.offGithub ? { offGithub: true as const } : {}),
   }
@@ -1519,11 +1559,14 @@ export function makeChangesWatch(options: {
       })
       tree.on("error", ignoreError)
       watchers.push(tree)
-      // `HEAD` and the index of this work tree, and `packed-refs` and the
-      // config (a new `origin`) when the git folder is the shared one.
+      // `HEAD`, the index and the operation of this work tree, and
+      // `packed-refs` and the config (a new `origin`) when the git folder is
+      // the shared one.
       const data = watch(gitDir, (_event, name) => {
         const file = name === null ? null : String(name)
-        if (file === "index") changedPath(top, null)
+        // A rebase removes its folder after the last move of `HEAD`.
+        if (file === "index" || (file !== null && OPERATION_FILES.has(file)))
+          changedPath(top, null)
         if (file === null || file === "HEAD" || SHARED_FILES.has(file)) {
           refsMoved(top)
         }
