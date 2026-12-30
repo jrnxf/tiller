@@ -159,9 +159,15 @@ test("Esc in the field closes its list first, then stops one turn", async ({
   await expect.poll(() => story(thread)).toContain("step 2")
   await page.keyboard.press("Escape")
   // The runner has the next message, so it had that Esc too. The turn of the
-  // queued message runs on.
+  // queued message runs on. The field empties before the runner answers, and a
+  // reload would then stop the send.
+  const sent = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/commands") &&
+      response.request().postData()?.includes("Ask @hel") === true,
+  )
   await page.keyboard.press("ControlOrMeta+Enter")
-  await expect(field).toHaveText("")
+  await sent
   await page.reload()
   await expect(view.getByText("1 queued for the next turn")).toBeVisible()
   expect(await story(thread)).toEqual([
