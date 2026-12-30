@@ -149,6 +149,13 @@ function stringify(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value)
 }
 
+/** The raw output of a call with no content, as text. */
+function rawText(raw: unknown): string {
+  // A command of OpenCode that printed nothing says so in here. Its JSON is
+  // not what the command printed.
+  return isObject(raw) && raw.output === "" ? "" : stringify(raw)
+}
+
 /**
  * The name and the input of a call, from its ACP kind and title. The input
  * keeps the raw input of the agent, and adds the field that the client reads
@@ -357,7 +364,7 @@ export function makeAcpMap(options: {
     tools.delete(call.toolCallId)
     const code = exitOf(tool.call)
     const isError = status === "failed" || code !== null
-    const output = tool.output || stringify(call.rawOutput)
+    const output = tool.output || rawText(call.rawOutput)
     out.push(
       {
         kind: "event",

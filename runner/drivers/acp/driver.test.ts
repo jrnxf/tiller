@@ -534,6 +534,21 @@ test("a failed OpenCode command shows its command and its exit code", async () =
           ],
           rawOutput: { output: "1 fail\n", metadata: { exit: 3 } },
         }),
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-4",
+          title: "false",
+          kind: "execute",
+          status: "pending",
+          rawInput: { command: "false" },
+        }),
+        update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-4",
+          status: "completed",
+          content: [{ type: "content", content: { type: "text", text: "" } }],
+          rawOutput: { output: "", metadata: { exit: 1 } },
+        }),
         say("Done."),
       ]),
     ],
@@ -544,9 +559,12 @@ test("a failed OpenCode command shows its command and its exit code", async () =
   const events = record.eventsOf("turn-1")
   expect(events.filter((one) => one.type === "tool.input")).toMatchObject([
     { input: { command: "bun test" } },
+    { input: { command: "false" } },
   ])
   expect(events.filter((one) => one.type === "tool.result")).toMatchObject([
     { isError: true, output: "1 fail\nExit code 3" },
+    // This one printed nothing: its JSON is no output.
+    { isError: true, output: "\nExit code 1" },
   ])
 })
 
