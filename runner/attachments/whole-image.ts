@@ -3,6 +3,7 @@
 // blocks of the format to its real end, so a header with other content after
 // it is no image, and bytes after the end are not part of the copy.
 import { sniff, type ImageType } from "@jrnxf/tiller/chat/server"
+import { crc32 } from "node:zlib"
 
 /**
  * The most pixels of an image. The page decodes an image to 4 bytes a pixel,
@@ -81,6 +82,14 @@ function name(bytes: Uint8Array, at: number): string {
   return String.fromCharCode(...bytes.subarray(at, at + 4))
 }
 
+/**
+ * The chunks of a PNG that a browser draws from. With a wrong byte in one,
+ * Chromium shows no image or wrong pixels, and it gives no error for the
+ * pixels. It draws an image with a wrong checksum in gAMA, tEXt or IEND
+ * (measured in Chromium 161).
+ */
+const CHECKED = new Set(["IHDR", "PLTE", "IDAT"])
+
 /** The chunks (length, name, data, CRC) up to IEND, with some pixels. */
 function pngEnd(bytes: Uint8Array, view: DataView): End {
   let pixels = false
@@ -90,6 +99,11 @@ function pngEnd(bytes: Uint8Array, view: DataView): End {
     const chunk = name(bytes, at + 4)
     const next = at + 12 + view.getUint32(at)
     if (next > bytes.byteLength) return null
+    if (CHECKED.has(chunk)) {
+      // The checksum is of the name and the data.
+      const sum = crc32(bytes.subarray(at + 4, next - 4))
+      if (sum !== view.getUint32(next - 4)) return null
+    }
     if (chunk === "IDAT") pixels = true
     // The control of one frame of an animated PNG.
     if (chunk === "fcTL") frames += 1

@@ -83,6 +83,7 @@ No page read gives the size of Mermaid in a bundle. The diagram issue measures i
 | A secret file named by mistake | The first bytes must be an image before the runner reads or stores more |
 | SVG or HTML, which can hold a script | Refused by content, whatever the name says |
 | An image header with other content after it | The runner walks the format to its end. A cut image is refused, and bytes after the end are not copied |
+| A damaged image, which a browser shows blank or with wrong pixels | The runner checks the checksum of the size, the palette and the pixels of a PNG, and the agent reads "Save it again". Damage in a JPEG, GIF or WebP is not found |
 | Few bytes with very many pixels | At most 50 million pixels, read from the header |
 | An animation of very many empty frames, or a file of very many empty blocks, which holds up the runner | At most 3,000 frames, and 50,000 blocks in all: the chunks of a PNG or WebP, the segments of a JPEG, the frames and extensions of a GIF |
 | A large file, or many | 10 MiB for an image, 20 images for a turn, 100 MiB for a thread |
