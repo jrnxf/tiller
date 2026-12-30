@@ -258,7 +258,7 @@ export function codexModels(): ProviderInfo["models"] {
  * `model/list` gives the newest model first.
  */
 export function smallCodexModel(): string | null {
-  return lastModels.find(({ value }) => /-luna$/.test(value))?.value ?? null
+  return lastModels.find(({ value }) => value.endsWith("-luna"))?.value ?? null
 }
 
 /**
