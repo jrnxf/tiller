@@ -139,7 +139,10 @@ export async function checkClaudeStatus(options: {
   const auth = await ask(["auth", "status"], left)
   if (auth === "late") return { ...facts, ...late }
   const signedIn = auth === null ? undefined : signedInOf(auth.text)
-  if (signedIn === undefined) return facts
+  if (signedIn === undefined) {
+    // The row shows the version alone. With no version, it has nothing to show.
+    return version === undefined ? { problem: "Gave no version." } : facts
+  }
   if (signedIn) return { ...facts, signedIn }
   return {
     ...facts,

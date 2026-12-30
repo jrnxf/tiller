@@ -109,9 +109,30 @@ function CommandText({ command }: { command: string }) {
   )
 }
 
+/** What the row says of an agent with no problem. Null: nothing is known. */
+function goodState({ kind, status }: ProviderInfo) {
+  if (status?.signedIn === true)
+    return <span className="text-pass">Signed in</span>
+  // Claude always needs a sign-in, so with no answer about it, "Ready" is a
+  // guess. A Codex with no sign-in needs none, and ACP has no question for it.
+  return kind === "claude" && status !== undefined ? null : "Ready"
+}
+
 /** The version, then the sign-in or the problem with its fix. */
-function StatusLine({ status }: { status: AgentStatus }) {
-  const { version, signedIn, problem, command, toSee } = status
+function StatusLine({
+  provider,
+  status,
+}: {
+  provider: ProviderInfo
+  status: AgentStatus
+}) {
+  const { version, problem, command, toSee } = status
+  const state =
+    problem === undefined ? (
+      goodState(provider)
+    ) : (
+      <span className="text-attn">{problem}</span>
+    )
   return (
     <span
       data-slot="agent-state"
@@ -121,16 +142,9 @@ function StatusLine({ status }: { status: AgentStatus }) {
         command === undefined ? "line-clamp-4" : "block",
       )}
     >
-      {version !== undefined && `${version} · `}
-      {problem === undefined ? (
-        signedIn === true ? (
-          <span className="text-pass">Signed in</span>
-        ) : (
-          "Ready"
-        )
-      ) : (
-        <span className="text-attn">{problem}</span>
-      )}
+      {version}
+      {version !== undefined && state !== null && " · "}
+      {state}
       {command !== undefined && (
         <>
           {" Run "}
@@ -212,7 +226,7 @@ function AgentRow({ provider }: { provider: ProviderInfo }) {
       description={
         <>
           {status.checked ? (
-            <StatusLine status={status} />
+            <StatusLine provider={provider} status={status} />
           ) : (
             <LineSkeleton className="h-3 w-40" />
           )}
