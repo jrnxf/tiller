@@ -1,6 +1,6 @@
 # A push or a fetch of the runner runs commands from the global git config
 
-Status: built in PR NNN. A follow-up of the git config guard of the change counts, which keeps each read of the changes away from the filter drivers of every config scope.
+Status: built in PR 1203. A follow-up of the git config guard of the change counts, which keeps each read of the changes away from the filter drivers of every config scope.
 
 The runner pushes a thread's branch and fetches its base through `network()` in `runner/github/git.ts`. The header of that file says: "The owner's global config still supplies credentials and transport settings." Two keys there run a command at each push and each fetch:
 
