@@ -1,0 +1,116 @@
+import { afterEach, expect, test } from "bun:test"
+import { spawnSync } from "node:child_process"
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { join } from "node:path"
+
+import { markableTempdir } from "../repositories/markable-temp"
+import { readFolderBranch } from "./folder-branch"
+
+import type { ThreadSummary } from "@jrnxf/tiller/chat/protocol"
+
+const folders: string[] = []
+
+afterEach(() => {
+  for (const folder of folders.splice(0)) {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+function sh(folder: string, ...args: string[]): string {
+  const done = spawnSync("git", args, {
+    cwd: folder,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+    },
+  })
+  if (done.status !== 0) throw new Error(`git ${args[0]}: ${done.stderr}`)
+  return done.stdout.trim()
+}
+
+function repository(): string {
+  const folder = realpathSync(
+    mkdtempSync(join(markableTempdir(), "folder-branch-")),
+  )
+  folders.push(folder)
+  const main = join(folder, "app")
+  mkdirSync(main)
+  sh(main, "init", "--quiet", "--initial-branch=main")
+  return main
+}
+
+function commit(folder: string) {
+  writeFileSync(join(folder, "a.txt"), "a\n")
+  sh(folder, "add", "a.txt")
+  sh(folder, "commit", "--quiet", "-m", "Add a")
+}
+
+const thread = (
+  folder: string,
+  more: Partial<ThreadSummary> = {},
+): ThreadSummary =>
+  ({
+    id: crypto.randomUUID(),
+    state: "running",
+    archived: false,
+    place: { folder },
+    ...more,
+  }) as ThreadSummary
+
+// The risk: a thread in a worktree or a nested repository counts for the
+// checkout, or one in a subfolder does not. The page then preselects the
+// wrong place.
+test("only the threads that work in the same checkout count", async () => {
+  const main = repository()
+  commit(main)
+  const sub = join(main, "src")
+  const nested = join(main, "vendor")
+  mkdirSync(sub)
+  mkdirSync(nested)
+  sh(nested, "init", "--quiet", "--initial-branch=main")
+  const tree = join(main, "..", "tree")
+  sh(main, "worktree", "add", "--quiet", "-b", "side", tree)
+  const threads = [
+    thread(main),
+    thread(sub, { state: "waiting" }),
+    thread(main, { state: "idle" }),
+    thread(main, { archived: true }),
+    thread(nested),
+    thread(tree),
+  ]
+  const [atMain, atSub, atTree] = await Promise.all(
+    [main, sub, tree].map((folder) => readFolderBranch(folder, threads)),
+  )
+  expect(atMain).toMatchObject({ current: "main", base: "main", working: 2 })
+  expect(atSub).toMatchObject({ current: "main", working: 2 })
+  expect(atTree).toMatchObject({ current: "side", base: "main", working: 1 })
+})
+
+// The risk: the page offers a worktree that git refuses, or shows no word
+// for a head with no branch.
+test("an unborn branch, a detached head and a folder with no git each say so", async () => {
+  const main = repository()
+  expect(await readFolderBranch(main, [])).toMatchObject({
+    current: "main",
+    unborn: true,
+    noWorktree: "commit",
+  })
+  commit(main)
+  sh(main, "checkout", "--quiet", "--detach")
+  const detached = await readFolderBranch(main, [])
+  expect(detached?.current).toBeUndefined()
+  expect(detached?.commit).toBe(sh(main, "rev-parse", "--short", "HEAD"))
+  expect(detached?.noWorktree).toBeUndefined()
+  expect(await readFolderBranch(join(main, ".."), [])).toBeNull()
+})

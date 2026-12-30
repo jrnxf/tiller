@@ -61,6 +61,7 @@ import {
 } from "../repositories/list"
 import { openTerminals, type Terminals } from "../terminal/terminals"
 import { readFileDiff } from "../thread/file-diff"
+import { readFolderBranch } from "../worktrees/folder-branch"
 import { accessPaths } from "./access-paths"
 import { automationPaths } from "./automation-paths"
 import { doorSettingsPath, openDoor } from "./door"
@@ -640,23 +641,32 @@ export function startServer(options: ServerOptions): RunnerServer {
 
   /**
    * What the composer of the new thread page needs of a folder before a
-   * thread runs in it (thread protocol 5.27): the files of the @ list and
-   * the slash commands. On the socket only. A folder that the owner does not
-   * trust gives none, as no thread can run there.
+   * thread runs in it (thread protocol 5.27): the files of the @ list, the
+   * slash commands and the branch. The door serves the branch only. A folder
+   * that the owner does not trust gives none, as no thread can run there.
    */
   async function folderPaths(
     request: Request,
     url: URL,
   ): Promise<Response | null> {
     const files = url.pathname === "/v1/folder-files"
-    if (!files && url.pathname !== "/v1/folder-commands") return null
+    const branch = url.pathname === "/v1/folder-branch"
+    if (!files && !branch && url.pathname !== "/v1/folder-commands") return null
     if (request.method !== "GET") return null
     const asked = url.searchParams.get("folder")
-    if (asked === "" || (files && asked === null)) {
+    if (asked === "" || ((files || branch) && asked === null)) {
       return problem(400, "query_invalid", "folder must not be empty.")
     }
     const trust = asked === null ? null : core.repositories.trusted(asked)
     const folder = trust?.kind === "trusted" ? trust.folder : null
+    if (branch) {
+      return Response.json({
+        branch:
+          folder === null
+            ? null
+            : await readFolderBranch(folder, core.threads()),
+      })
+    }
     if (files) {
       const found = await fileLists.findIn(folder, url.searchParams.get("q"))
       if (found.kind !== "list") {

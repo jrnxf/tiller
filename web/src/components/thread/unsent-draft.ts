@@ -84,6 +84,9 @@ const sends = new Map<string, Promise<SendEnd>>()
  */
 const retries = new Map<string, ThreadCreate>()
 
+/** True: a send of the draft runs in this window. */
+export const sendRuns = (id: string) => sends.has(id)
+
 /** Tells the other windows which draft a window sends. */
 const SEND_CHANNEL = "tiller-unsent-send"
 
@@ -166,7 +169,11 @@ function mergedFields(
   const parts = [
     ({ text }: UnsentFields) => ({ text }),
     ({ files }: UnsentFields) => ({ files }),
-    ({ machine, folder }: UnsentFields) => ({ machine, folder }),
+    ({ machine, folder, branch }: UnsentFields) => ({
+      machine,
+      folder,
+      branch,
+    }),
     ({ provider, model, effort, mode }: UnsentFields) => ({
       provider,
       model,
@@ -371,8 +378,6 @@ export function useUnsentWrites(
   }, [wanted, at, path, router])
 
   return {
-    /** True: the page opened during a send of its draft. */
-    opensSending: running !== undefined,
     /** The command of the last send, when it can have reached the runner. */
     retry: () => retries.get(id) ?? null,
     /** False: the owner left the page, or is on the way to another one. */

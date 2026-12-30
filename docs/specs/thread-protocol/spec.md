@@ -442,6 +442,7 @@ Each source serves the same paths. An app has one client code and a base URL for
 | `GET /v1/threads/:thread/files?q=` | The files of the thread's folder for the @ list (section 5.25) | Yes | No (phone PR) |
 | `GET /v1/threads/:thread/diff?view=&path=` | The diff of one changed file (section 5.32) | Yes | No |
 | `GET /v1/folder-files?folder=&q=`, `GET /v1/folder-commands?provider=&folder=` | The @ list and the slash commands of a folder with no thread yet (section 5.27) | Yes, on the socket only | No |
+| `GET /v1/folder-branch?folder=` | The branch of a folder with no thread yet (section 5.27) | Yes | No |
 | `GET /v1/runners/:id/new-thread` | What a new thread on a runner can take (section 5.28) | No | Yes, asks the runner |
 | `GET /v1/threads/:thread/home` | The own folder of a thread with no folder (section 5.26) | Yes | Yes, asks the runner |
 | `POST /v1/threads/:thread/commands` | A command | Answers with the receipt | Answers with `waiting` |
@@ -780,13 +781,14 @@ Reversible: a new path ([threads with no folder](../no-folder-threads/spec.md), 
 
 ### 5.27 The composer of a thread that does not exist yet
 
-Reversible: two new paths and one optional field. The new thread page has no `session` frame, so it reads here what a thread reads from its state.
+Reversible: three new paths and one optional field. The new thread page has no `session` frame, so it reads here what a thread reads from its state.
 
 - `attachments` of an entry of `GET /v1/providers` has the shape of `can.attachments`: the files that a thread of the provider takes, or `false`. An older runner leaves it out. The app then takes each file, and the runner checks it.
 - `GET /v1/folder-files?folder=&q=` answers as section 5.25, for a folder. An empty or missing `folder` answers 400 `query_invalid`.
 - `GET /v1/folder-commands?provider=&folder=` answers `{ commands }`: the last slash commands of the provider in the folder, from the memory of the runner. The list is empty until a thread of the provider ran there after the start of the runner. With no `folder`, it is the list of a thread with no folder.
-- A folder that the owner does not trust gives an empty list on both paths.
-- A source that does not know a path answers 404. The app then shows no file rows and no slash menu.
+- `GET /v1/folder-branch?folder=` answers `{ branch }`: the branch of the checkout, the base of a new worktree, the branches that it can start from, why no worktree can start, and `working`, the count of the threads that work in the checkout now. A thread works while a turn runs or waits for the owner, or while a background task runs. An idle or archived thread does not count, and neither does a thread in another worktree or in a repository inside this one. The runner runs local git reads only, with no fetch. An empty or missing `folder` answers 400 `query_invalid`. The door serves this path too, so the page of another machine has it.
+- A folder that the owner does not trust gives an empty list, and a `branch` of null. A folder with no git has a `branch` of null too.
+- A source that does not know a path answers 404. The app then shows no file rows, no slash menu and no branch chip.
 
 ### 5.28 A new thread through the hub
 

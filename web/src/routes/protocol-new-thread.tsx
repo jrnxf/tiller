@@ -7,6 +7,8 @@ import { RadioGroup } from "@base-ui/react/radio-group"
 // `thread.create`, after the trust step for a folder that the owner has not
 // trusted, and opens the new thread with its first message as pending.
 import {
+  branchPickOf,
+  CHECKOUT,
   MESSAGE_FILE,
   NO_FOLDER,
   draftOf,
@@ -33,6 +35,7 @@ import {
   startersOf,
   trustedFolders,
   trustFolder,
+  type BranchPick,
   type RepositoryItem,
   type SettingsPort,
   type Starter,
@@ -62,6 +65,7 @@ import {
 import * as React from "react"
 
 import { isMedia } from "@/api/attachments"
+import { useFolderBranch } from "@/api/folder-branch"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import {
@@ -104,6 +108,7 @@ import {
   useFileViewer,
 } from "@/components/thread/file-viewer"
 import {
+  BranchChip,
   NoFolderMark,
   PlaceChip,
   RepositoryChip,
@@ -128,6 +133,7 @@ import {
   unsentFiles,
   useNewThreadEntry,
   useUnsentSession,
+  sendRuns,
   useUnsentWrites,
   type NewThreadPath,
   type UnsentSession,
@@ -143,6 +149,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { InputGroupButton } from "@/components/ui/input-group"
 import { Kbd } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useIsPhone } from "@/hooks/use-media-query"
@@ -270,7 +277,8 @@ function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
             },
             (summary) =>
               item.repository === undefined
-                ? summary.place.folder === item.folder
+                ? (summary.place.worktree?.main ?? summary.place.folder) ===
+                  item.folder
                 : summary.place.repository === item.repository,
           ),
     [item, snapshot.threads, snapshot.marks, snapshot.openCards, minute],
@@ -303,13 +311,16 @@ function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
   )
 }
 
-/** The keys of the field. They show while the field has the focus. */
+/**
+ * The keys of the field. They show while the field has the focus. The chips
+ * take their room first: a key that does not fit wraps out of view.
+ */
 function KeyHints({ files }: { files: boolean }) {
   return (
     <p
       aria-hidden
       data-slot="new-thread-keys"
-      className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-has-[[data-slot=composer]:focus-within]/lift:opacity-100 max-md:hidden"
+      className="flex h-5 min-w-0 flex-1 flex-wrap items-center justify-end gap-3 overflow-hidden text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-has-[[data-slot=composer]:focus-within]/lift:opacity-100 max-md:hidden"
     >
       <span className="flex items-center gap-1">
         <Kbd>⏎</Kbd> send
@@ -492,6 +503,12 @@ const MAC_CHIPS = "flex flex-wrap gap-1.5"
 const PICK_CHIP = cn(
   CHIP_BOX,
   "outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-foreground data-checked:bg-muted data-disabled:opacity-50",
+)
+
+/** The branch chip of the phone page. */
+const PHONE_BRANCH = cn(
+  CHIP_BOX,
+  "min-w-0 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:bg-muted [&>svg:first-child]:size-4 [&>svg:first-child]:shrink-0",
 )
 
 /** The "Trust it on the Mac first" row, and its skeleton. */
@@ -721,6 +738,9 @@ const NO_ANSWER = "It does not answer."
 
 const NO_PROVIDERS: never[] = []
 
+/** A pick of the branch chip, for one folder of one machine. */
+type BranchAt = { at: string; pick: BranchPick }
+
 /** What the Mac must do first, or that it is off. */
 type MacLine = { slot: string; text: string; Icon: typeof WifiOffIcon }
 
@@ -731,8 +751,9 @@ function macLineOf(
   setup: { setup: RepositorySetup } | null,
   /** The key of its source. */
   machine: string,
+  pick: BranchPick,
 ): MacLine | null {
-  const step = sendStep(item, trusted, setup)
+  const step = sendStep(item, trusted, setup, pick)
   if (step === "start") return null
   return step === "trust"
     ? {
@@ -983,11 +1004,59 @@ function NewThreadPage({
       ? picked
       : (listed.find((i) => i.folder === picked.folder) ?? picked)
   const [providerId, setProviderId] = React.useState(draft?.provider ?? null)
-  // The settings of the folder can name another default model.
+  const field = React.useRef<HTMLDivElement>(null)
+  const folder = item === null || item.none === true ? null : item.folder
+  const untrusted = folder !== null && needsTrust(folder, trusted)
+  // The checkout or a new worktree. The pick of the owner is for one folder
+  // of one machine. An open menu holds what it opened with.
+  const branch = useFolderBranch({
+    client,
+    machine,
+    folder: untrusted ? null : folder,
+    away,
+  })
+  const branchAt = `${machine} ${folder ?? ""}`
+  const [branchPicked, setBranchPicked] = React.useState<BranchAt | null>(() =>
+    draft?.branch && draft.folder !== null
+      ? {
+          at: `${draft.machine} ${draft.folder.folder}`,
+          pick: draft.branch,
+        }
+      : null,
+  )
+  const [branchHeld, setBranchHeld] = React.useState<BranchAt | null>(null)
+  const ownPick = branchPicked?.at === branchAt ? branchPicked.pick : null
+  const heldPick = branchHeld?.at === branchAt ? branchHeld.pick : null
+  const branchPick = branchPickOf(branch, ownPick ?? heldPick)
+  const pickBranch = (pick: BranchPick) =>
+    setBranchPicked({ at: branchAt, pick })
+  const branchChip = (
+    trigger: React.ComponentProps<typeof BranchChip>["trigger"],
+  ) =>
+    branch === null || (branch === undefined && ownPick === null) ? null : (
+      <BranchChip
+        key={branchAt}
+        branch={branch ?? null}
+        pick={branchPick}
+        trigger={trigger}
+        field={field}
+        onOpenChange={(open) =>
+          setBranchHeld(open ? { at: branchAt, pick: branchPick } : null)
+        }
+        onPick={pickBranch}
+      />
+    )
+  // The settings of the folder can name another default model. A worktree
+  // takes the settings of the main checkout.
+  const worktreeDefaults = branchPick.worktree ? branch?.defaults : undefined
   const providers = React.useMemo(() => {
     const place = item === null ? null : placeOf(item)
-    return listedProviders.map((one) => providerIn(one, place, rows))
-  }, [listedProviders, item, rows])
+    const named =
+      worktreeDefaults === undefined || !place?.folder
+        ? rows
+        : [{ folder: place.folder, defaults: worktreeDefaults }]
+    return listedProviders.map((one) => providerIn(one, place, named))
+  }, [listedProviders, item, rows, worktreeDefaults])
   const provider = providers.find((p) => p.id === providerId) ?? providers[0]
   const [wantedMode, setPickedMode] = React.useState(draft?.mode ?? null)
   // A draft can name a mode or a provider that is no longer in the list. An
@@ -1102,10 +1171,8 @@ function NewThreadPage({
   const [approving, setApproving] = React.useState(false)
   const setup =
     item === null || item.none === true ? null : setupOf(rows, item.folder)
-  const untrusted =
-    item !== null && item.none !== true && needsTrust(item.folder, trusted)
   const macLine =
-    item === null ? null : macLineOf(item, trusted, setup, machine)
+    item === null ? null : macLineOf(item, trusted, setup, machine, branchPick)
   // Nothing keeps a message for the machine.
   const keepsNone = isOther(machine) && outboxAt(machine) === null
   const awayLine: MacLine | null =
@@ -1138,7 +1205,6 @@ function NewThreadPage({
     text: string
   } | null>(null)
   const [reviewing, setReviewing] = React.useState(false)
-  const field = React.useRef<HTMLDivElement>(null)
   // A second ⌘N or ⌥⌘N on an empty page puts the focus back in the field, as the
   // first one does (`autoFocus`). The first entry keeps the focus where the
   // field put it.
@@ -1162,6 +1228,8 @@ function NewThreadPage({
   const viewFile = useFileViewer()
   const addFiles = (picked: File[]) =>
     editor.current?.insertFiles(draftFiles.add(picked))
+  // The page can open during a send of its draft.
+  const [sending, setSending] = React.useState(() => sendRuns(session.id))
   const page = useUnsentWrites(
     session,
     path,
@@ -1172,7 +1240,6 @@ function NewThreadPage({
       setError(reason)
     },
   )
-  const [sending, setSending] = React.useState(page.opensSending)
   // A provider that takes no files, picked after the files.
   const filesOff =
     files.length > 0 && provider !== undefined && fileLimits === false
@@ -1216,6 +1283,7 @@ function NewThreadPage({
       })),
       machine,
       folder: item,
+      branch: ownPick,
       provider: providerId ?? id,
       model: lost ? wanted : model,
       effort: lost
@@ -1315,6 +1383,7 @@ function NewThreadPage({
     const command = createOrRetry(page.retry(), {
       runner,
       place: placeOf(item),
+      pick: branchPick,
       provider,
       model: chosenModel ?? provider.defaultModel,
       ...(modelPick?.effort?.value ? { effort: modelPick.effort.value } : {}),
@@ -1323,6 +1392,9 @@ function NewThreadPage({
       attachments: message.attachments ?? [],
     })
     if (command === null) return
+    // After a failure, the next Send must be the same thread. The first one
+    // can have started, and it then works in the checkout.
+    if (branch) pickBranch(branchPick)
     for (const { ref, file } of draftFiles.filesNow()) {
       if (ref !== null && file !== null)
         keepSentFile(queries, command.thread, ref.id, file)
@@ -1430,7 +1502,7 @@ function NewThreadPage({
       if (!untrusted) void start(up)
       return
     }
-    const step = sendStep(item, trusted, setup)
+    const step = sendStep(item, trusted, setup, branchPick)
     if (step === "trust") {
       setTrustError(null)
       setAsking(true)
@@ -1509,7 +1581,13 @@ function NewThreadPage({
     // them, get the setup dialog, so the owner reads them first.
     const approvedNow =
       shown !== null && !shown.approved && shown.hash === now?.hash
-    if (row !== null && now !== null && !now.approved && !approvedNow) {
+    if (
+      branchPick.worktree &&
+      row !== null &&
+      now !== null &&
+      !now.approved &&
+      !approvedNow
+    ) {
       setSetupError(null)
       setSettingUp({ id: row.id, setup: now })
       return
@@ -1557,14 +1635,12 @@ function NewThreadPage({
   // trust dialog: a new folder and its trust start on the Mac.
   const first = listed[0]
   // A runner that is down says nothing of the list, so the last shape stays.
-  // The row under the chips: the trust line, or the setup line of a folder
-  // with a setup script that the Mac has not approved. The skeleton keeps
-  // the row, so the chips do not jump.
+  // The trust line under the chips. The skeleton keeps the row, so the chips
+  // do not jump.
   const firstLine =
     first === undefined
       ? (folderLine?.text ?? null)
-      : (macLineOf(first, trusted, setupOf(rows, first.folder), machine)
-          ?.text ?? null)
+      : (macLineOf(first, trusted, null, machine, CHECKOUT)?.text ?? null)
   // A plan limit of the provider that is close or reached.
   const planLimits = usePlanLimits()
   const minute = useMinute()
@@ -1664,7 +1740,6 @@ function NewThreadPage({
   const plusButton = React.useRef<HTMLButtonElement>(null)
   // The slash commands and the files of the picked folder, which a thread
   // gets from its own state (thread protocol 5.27).
-  const folder = item === null || item.none === true ? null : item.folder
   const providerKey = provider?.id
   const { data: commands } = useQuery({
     queryKey: [
@@ -1729,6 +1804,7 @@ function NewThreadPage({
     // The machine can still name folders that no thread ran in.
     const settled = facts.problem === null && !missing
     const choices = [NO_FOLDER, ...listed]
+    const phoneBranch = branchChip({ className: PHONE_BRANCH })
     return (
       <div data-screen="new-thread" className="flex h-full min-h-0 flex-col">
         <PhoneHeader
@@ -1823,6 +1899,12 @@ function NewThreadPage({
                   </Radio.Root>
                 ))}
               </RadioGroup>
+              {phoneBranch !== null && (
+                <>
+                  <h2 className={cn(SECTION, "mt-2")}>Branch</h2>
+                  <div className="flex">{phoneBranch}</div>
+                </>
+              )}
               {phoneLine !== null && <MacRow line={phoneLine} />}
             </>
           )}
@@ -1965,6 +2047,9 @@ function NewThreadPage({
                   onPick={() => undefined}
                 />
               )}
+              {branchChip({
+                render: <InputGroupButton size="pick" className="min-w-0" />,
+              })}
               <KeyHints files={!remote} />
             </div>
             {/* It hangs under the column, so the box stays where the skeleton

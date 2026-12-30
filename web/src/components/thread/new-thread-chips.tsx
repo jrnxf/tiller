@@ -1,11 +1,21 @@
-import { NO_FOLDER } from "@jrnxf/tiller/chat/client"
-// The two chips under the field of the new thread page (thread screens spec
+import {
+  branchChipLabel,
+  CHECKOUT,
+  checkoutLine,
+  NEW_WORKTREE,
+  NO_FOLDER,
+  worktreeLine,
+} from "@jrnxf/tiller/chat/client"
+// The three chips under the field of the new thread page (thread screens spec
 // 5.13): the repository, a menu with "No project" first (no-folder threads
-// spec 4.1), the folders with a search, and "Choose a folder" last, and the
-// place, where the thread runs.
+// spec 4.1), the folders with a search, and "Choose a folder" last, the
+// place, where the thread runs, and the branch, with a new worktree.
 import {
   ChevronDownIcon,
+  FolderGit2Icon,
   FolderOpenIcon,
+  GitBranchIcon,
+  GitBranchPlusIcon,
   LaptopIcon,
   SquareDashedIcon,
 } from "lucide-react"
@@ -27,15 +37,22 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
 import { usePickFocus } from "@/lib/pick-focus"
 
-import type { RepositoryItem } from "@jrnxf/tiller/chat/client"
+import type {
+  BranchPick,
+  BranchRef,
+  RepositoryItem,
+} from "@jrnxf/tiller/chat/client"
+import type { FolderBranch } from "@jrnxf/tiller/chat/protocol"
 
 /** The chevron of a chip, as the picks of the composer draw it. */
 function Chevron() {
@@ -370,3 +387,202 @@ export function PlaceChip({
     </DropdownMenu>
   )
 }
+
+/** An item of the branch chip: its icon, its name and a small line. */
+function BranchRow({
+  icon,
+  name,
+  line,
+}: {
+  icon: React.ReactNode
+  name: string
+  line: string | null
+}) {
+  return (
+    <>
+      <span className="flex h-5 items-center text-muted-foreground">
+        {icon}
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span>{name}</span>
+        {line !== null && (
+          <span className="text-xs wrap-anywhere text-muted-foreground">
+            {line}
+          </span>
+        )}
+      </span>
+    </>
+  )
+}
+
+/**
+ * The branch chip: the branch of the checkout, or a new worktree. `branch` is
+ * null while the machine does not say, and the chip then shows the pick alone.
+ */
+export function BranchChip({
+  branch,
+  pick,
+  trigger,
+  field,
+  onOpenChange,
+  onPick,
+}: {
+  branch: FolderBranch | null
+  pick: BranchPick
+  /** The look of the chip. */
+  trigger: Pick<
+    React.ComponentProps<typeof DropdownMenuTrigger>,
+    "className" | "render"
+  >
+  /** The text field, which gets the focus after a pick. */
+  field: React.RefObject<HTMLElement | null>
+  /** The menu, or the list of branches, opened or closed. */
+  onOpenChange: (open: boolean) => void
+  onPick: (pick: BranchPick) => void
+}) {
+  const [open, setOpen] = React.useState<"menu" | "branches" | null>(null)
+  const show = (next: typeof open) => {
+    setOpen(next)
+    onOpenChange(next !== null)
+  }
+  const focus = usePickFocus(field)
+  const listFocus = usePickFocus(field)
+  const chip = React.useRef<HTMLButtonElement>(null)
+  const toBranches = React.useRef(false)
+  const noWorktree = branch?.noWorktree !== undefined
+  const label = branchChipLabel(branch, pick)
+  return (
+    <>
+      <DropdownMenu
+        open={open === "menu"}
+        onOpenChange={(next) => {
+          if (next) show("menu")
+          // The item that opens the branches closed this menu.
+          else if (!toBranches.current) show(null)
+        }}
+      >
+        <DropdownMenuTrigger
+          ref={chip}
+          title={label}
+          data-slot="new-thread-branch"
+          {...trigger}
+        >
+          <GitBranchIcon aria-hidden />
+          <span className="truncate">{label}</span>
+          <Chevron />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          side="bottom"
+          align="start"
+          ref={focus.menu}
+          finalFocus={(closeType) => {
+            if (!toBranches.current) return focus.finalFocus(closeType)
+            toBranches.current = false
+            return false
+          }}
+          className="w-82.5 max-w-(--available-width)"
+        >
+          <DropdownMenuRadioGroup
+            aria-label="Works in"
+            value={pick.worktree ? "worktree" : "checkout"}
+            onValueChange={(next: string) =>
+              onPick(next === "worktree" ? NEW_WORKTREE : CHECKOUT)
+            }
+          >
+            <DropdownMenuRadioItem
+              value="worktree"
+              disabled={noWorktree}
+              closeOnClick
+              onClick={focus.picked}
+              className="items-start"
+            >
+              <BranchRow
+                icon={<GitBranchPlusIcon aria-hidden />}
+                name="New worktree"
+                line={worktreeLine(branch, pick)}
+              />
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem
+              value="checkout"
+              closeOnClick
+              onClick={focus.picked}
+              className="items-start"
+            >
+              <BranchRow
+                icon={<FolderGit2Icon aria-hidden />}
+                name="This checkout"
+                line={checkoutLine(branch)}
+              />
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+          {branch !== null && !noWorktree && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                data-slot="new-thread-other-branch"
+                onClick={() => {
+                  toBranches.current = true
+                  show("branches")
+                }}
+              >
+                <GitBranchIcon aria-hidden className="text-muted-foreground" />
+                Start from another branch…
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Combobox<BranchRef>
+        items={branch?.branches ?? NO_BRANCHES}
+        value={pick.worktree ? (pick.from ?? null) : null}
+        open={open === "branches"}
+        onOpenChange={(next) => show(next ? "branches" : null)}
+        onValueChange={(from) => {
+          if (from === null) return
+          listFocus.picked()
+          // The machine fetches the default branch when the pick names none.
+          onPick(
+            from.ref === `refs/heads/${branch?.base ?? ""}`
+              ? NEW_WORKTREE
+              : { worktree: true, from: { name: from.name, ref: from.ref } },
+          )
+        }}
+        itemToStringLabel={({ name }) => name}
+        isItemEqualToValue={(a, b) => a.ref === b.ref}
+        autoHighlight={HIGHLIGHT_ON_OPEN}
+      >
+        <ComboboxPopup
+          ref={listFocus.menu}
+          anchor={chip}
+          side="bottom"
+          align="start"
+          sideOffset={8}
+          finalFocus={(closeType) => {
+            const to = listFocus.finalFocus(closeType)
+            return to === true ? chip.current : to
+          }}
+          className="w-82.5"
+        >
+          <ComboboxSearch
+            placeholder="Search branches"
+            aria-label="Search branches"
+          />
+          <ComboboxEmpty>No branch has this name.</ComboboxEmpty>
+          <ComboboxList>
+            {(item: BranchRef) => (
+              <ComboboxItem key={item.ref} value={item} title={item.name}>
+                <GitBranchIcon
+                  aria-hidden
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+                <span className="truncate">{item.name}</span>
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxPopup>
+      </Combobox>
+    </>
+  )
+}
+
+const NO_BRANCHES: BranchRef[] = []
