@@ -17,6 +17,12 @@ import type { ThreadWorkRows, WorkFacts } from "../store/thread-work"
 /** The time between two looks at the work that can still get lost. */
 export const WORK_SWEEP_MS = 60_000
 
+/**
+ * The longest time between two looks at a folder that git cannot read. Each
+ * failure doubles the wait, so a folder that is gone costs little.
+ */
+const RETRY_MOST_MS = 60 * 60_000
+
 /** How long an ended turn counts for the overlap with a later read, in ms. */
 const TURNS_KEPT_MS = 24 * 60 * 60_000
 
@@ -85,6 +91,10 @@ export function makeWork(options: WorkOptions): Work {
   const readAt = new Map<string, number>()
   /** The folders in a read now, and whether to read again after it. */
   const busy = new Map<string, { again: boolean; done: Promise<void> }>()
+  /** The folders whose last read failed, and when to try again. */
+  const failures = new Map<string, { count: number; until: number }>()
+  /** The threads whose last read failed. */
+  const failed = new Set<string>()
   const sweepMs = options.sweepMs ?? WORK_SWEEP_MS
   let stopped = false
   let sweeping = false
@@ -174,11 +184,17 @@ export function makeWork(options: WorkOptions): Work {
           entry.again = false
           await readOnce(folder)
         } while (entry.again && !stopped)
+        failures.delete(folder)
       } catch (error) {
         // The threads whose turn it was to read stay unknown, and the sweep
         // tries again. The error can name a path, so the log says less.
         const name = error instanceof Error ? error.name : "Error"
-        if (!stopped) console.error(`A read of the work failed: ${name}.`)
+        const count = (failures.get(folder)?.count ?? 0) + 1
+        const wait = Math.min(sweepMs * 2 ** count, RETRY_MOST_MS)
+        failures.set(folder, { count, until: now() + wait })
+        if (!stopped && count === 1) {
+          console.error(`A read of the work failed: ${name}.`)
+        }
       } finally {
         busy.delete(folder)
       }
@@ -203,6 +219,7 @@ export function makeWork(options: WorkOptions): Work {
         mergedHeads: options.merged(),
       })
       if (stopped) return
+      for (const id of ids) failed.delete(id)
       for (const [id, facts] of next) {
         // A turn that started during the read makes it old.
         if (all.get(id) !== before.get(id)) continue
@@ -216,6 +233,9 @@ export function makeWork(options: WorkOptions): Work {
             JSON.stringify(old)
         if (!same) save(id, { ...facts, readAt: begun })
       }
+    } catch (error) {
+      for (const id of ids) failed.add(id)
+      throw error
     } finally {
       if (!stopped) {
         for (const id of ids) {
@@ -273,7 +293,9 @@ export function makeWork(options: WorkOptions): Work {
             ? // A worktree says it all, also of a thread from before this.
               first && one.worktree
             : facts.since !== null || canChange(facts)
-        if (wants && one.folder) folders.add(one.folder)
+        if (!wants || !one.folder) continue
+        const wait = failures.get(one.folder)?.until ?? 0
+        if (wait <= now()) folders.add(one.folder)
       }
       for (const folder of folders) {
         if (stopped) return
@@ -331,7 +353,7 @@ export function makeWork(options: WorkOptions): Work {
       return {
         state: reading.has(thread)
           ? "reading"
-          : facts.since !== null && !live
+          : failed.has(thread) || (facts.since !== null && !live)
             ? "unknown"
             : facts.git
               ? "known"
@@ -349,6 +371,7 @@ export function makeWork(options: WorkOptions): Work {
       all.delete(thread)
       spans.delete(thread)
       reading.delete(thread)
+      failed.delete(thread)
       readAt.delete(thread)
       running.delete(thread)
       if (!stopped) options.rows.remove(thread)
