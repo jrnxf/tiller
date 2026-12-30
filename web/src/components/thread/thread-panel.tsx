@@ -1959,7 +1959,7 @@ function noPullRequestWhy(
     case "waiting":
       return "Waits for you in the thread."
     case "working":
-      return "It opens one when the work is done."
+      return "The agent opens one when the work is done."
     default:
       return shipWhy(step)
   }
