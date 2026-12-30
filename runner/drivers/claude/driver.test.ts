@@ -2037,6 +2037,27 @@ describe("the Claude driver", () => {
     )
   })
 
+  // Bug: Claude Code runs no hook when `/model default` switches nothing, so a
+  // thread with today's default as its own model kept that model.
+  test("/model default with no switch lets go of the model of the thread", async () => {
+    const record = recordingSink()
+    const fake = fakeQuery([{ messages: taskTurn }])
+    const driver = makeClaudeDriver({
+      sink: record.sink,
+      cwd: join(FAKE_HOME, "project"),
+      projectSettings: () => true,
+      dataFolder: join(FAKE_HOME, "data"),
+      options: () => ({ model: "claude-opus-5-5" }),
+      query: fake.query,
+      now: () => 0,
+      exitGraceMs: 20,
+    })
+    await driver.start("turn-1", { id: "d1", text: "/model default" })
+    await record.ended("turn-1")
+    const changed = record.calls.filter((c) => c.kind === "modelChanged")
+    expect(changed.map(({ model }) => model)).toEqual([""])
+  })
+
   // Bug: a task turn ended the live query, with the tasks of the owner, for
   // a change that waits for a new process or for a model that Claude Code
   // refused (review of PR 600). Neither makes the turn unsafe.

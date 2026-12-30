@@ -270,6 +270,9 @@ type EndCause = Omit<TasksEnded, "tasks">
 /** A user message of a turn: the prompt, a resume note or a steer. */
 type Message = { id: string; content: string | UserContent }
 
+const isDefaultCommand = (content: Message["content"] | undefined): boolean =>
+  typeof content === "string" && /^\s*\/model\s+default\s*$/i.test(content)
+
 /** A turn of the thread, in the query that runs it. */
 type Turn = {
   id: string
@@ -308,6 +311,8 @@ type Turn = {
   answered: boolean
   /** A model call of the main agent came since the last result. */
   called: boolean
+  /** The owner sent `/model default`, and no result came since. */
+  toDefault: boolean
   /**
    * Resolves when the message of the turn went into the live query, or null
    * when it went at once. It waits for the tools of the turn, and a steer
@@ -1080,6 +1085,20 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     q.changes = link.catch(() => undefined)
   }
 
+  /**
+   * `/model default` on a thread whose own model is the default of the
+   * account switches nothing, so Claude Code tells no hook. The thread lets
+   * go of that model all the same.
+   */
+  function followDefault(q: Live) {
+    const { model } = q.options
+    if (model === undefined) return
+    q.options = { ...q.options, model: undefined }
+    keepOwnModel()
+    toFolderDefault(q, model)
+    sink.modelChanged("")
+  }
+
   /** Marks that the session ran a model of the owner (`ownModel`). */
   function keepOwnModel() {
     if (session === null || session.ownModel === true) return
@@ -1582,6 +1601,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     const kept: ResultEvent | null = turn.result
     for (const event of mapper.map(message)) take(turn, event)
     if (message.type !== "result") return
+    if (turn.toDefault) {
+      turn.toDefault = false
+      followDefault(turn.live)
+    }
     const noQueue = (message.queued_turn_count ?? 0) === 0
     // Leave stdin open for a late steer, but never wait forever for an idle
     // CLI. Another notice must not extend the deadline.
@@ -2140,6 +2163,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       final: false,
       answered: false,
       called: false,
+      toDefault: isDefaultCommand(message?.content),
       sent: null,
       ended,
       end,
@@ -2411,6 +2435,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       // A fresh uuid for each user message: its read-back names it.
       const uuid: UUID = randomUUID()
       turn.unread.set(uuid, message.id)
+      turn.toDefault ||= isDefaultCommand(content)
       q.input.push(userMessage(content, { uuid, priority: "next" }))
     },
     // It resolves when the turn has ended, also for a second stop of a turn
