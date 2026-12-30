@@ -84,7 +84,7 @@ The counts that the picks use:
 
 ### 3.2 The layout
 
-Three layouts go to hi-fi mocks before the screen is built ([issue 03](issues/03-mocks-and-pick.md)). The coordinator picks one and records why.
+Three layouts went to hi-fi mocks before the screen was built ([issue 03](issues/03-mocks-and-pick.md)). **Layout 1 is the pick** (section 6.1, item 2). Section 3.2.1 holds the details that the mocks settled.
 
 1. **A rail and one scroll.** A file rail on the left. Each file of the view in one scroll on the right, each under a header that sticks. **The planner's pick**: 7 of 10 products use it (section 2.2), and the chunked rows of `diff-window.tsx` already carry a long scroll.
 2. **One file at a time.** The same rail. The right side holds one file, with previous and next in its header. Claude Code desktop reads this way. It draws the least, so it is the fallback if layout 1 cannot hold a frame under 50ms on a large diff.
@@ -96,6 +96,25 @@ The parts, in any layout:
 - **The rail:** a filter field, then the files as a tree by folder. A folder with one child folder joins it in one row (`web/src/components`). A file row shows its name, its marks (`new`, `deleted`), its counts and its viewed mark. The rail has a drag edge and keeps its width in the browser. Under 900px of main area it starts closed.
 - **A file:** a header with the path (folder dimmed), the marks, the counts, "Viewed", "Open in editor" where the panel has it, and a fold control. Then the rows of `DiffRows`.
 - **The note dock:** at the bottom of the review, the draft of the thread: the note tray and the composer field, folded to one line ("3 notes · Send") until it has a note or focus. Cmd+Enter sends. A send keeps the review open.
+
+#### 3.2.1 What the mocks settled
+
+Where this list and the text above differ, this list wins.
+
+1. **The dock** is one row, folded: the count of the notes, a chip for each note, "Add a message" and "Send". A press on the row or focus in its field opens the composer. With no note, the row shows "Add a message" only.
+2. **The rail has a button in the header.** The key alone would hide it from the pointer. The rail is 260px at the start. "Hide viewed" is an icon button beside the filter.
+3. **The files run edge to edge**, not as cards: more width for the code, and one clean line for a header that sticks.
+4. **The view switch** has the order of the thread panel: Branch, then Uncommitted. The base branch is in the tooltip.
+5. **The split view needs 700px of diff width.** Under it the rows show unified, and the choice of the owner stays. Lines wrap by default in the split view and do not in the unified view, until the owner presses the wrap toggle. At 924px each side holds 55 characters.
+6. **A narrow header** (under about 780px of review width) drops the counts first, then the viewed count. "Open PR" then becomes "PR".
+7. **A note in the split view** marks its own side only.
+8. **A note is linked to its lines** by a badge with a count on the first line of its range. A chip shortens the file name and always keeps the line range.
+9. **The "Updated" mark** is a dot in the rail, and a mark in the file header that fades 2.5s after the owner reaches the file.
+10. **Refresh with no change** shows a check mark for 1.2s.
+11. **"Viewed" with one file on the screen** (the phone) marks the file and opens the next file that is not viewed.
+12. **The phone has one column of line numbers**, not two.
+13. **A diff with no changed line** (the state `no_lines` of the view model) says "No line changed in this file."
+14. **An `uncounted` file asks for its diff** like any other. The runner also uses the mark for a file that it had no time to count, so only the answer says "Too large to show here."
 
 ### 3.3 The data
 
@@ -288,7 +307,7 @@ The owner's rule of 2026-12-30: a reversible choice takes the recommended option
 | # | Pick | Options that lost | Reason |
 |---|---|---|---|
 | 1 | A route, not a dialog | The dialog of `diff-surface.tsx`, made larger. A second window | Back, Forward, a link to a file and the phone stack come with a route. The owner settled "a full screen" in round 11 |
-| 2 | Layout 1, a rail and one scroll, on the desktop | Layouts 2 and 3 (section 3.2) | 7 of 10 products. The mocks of issue 03 can change it |
+| 2 | Layout 1, a rail and one scroll, on the desktop. Picked by the coordinator from the mocks of issue 03 on 2026-12-30 | Layout 2, one file at a time: no scroll from a function to its test, and a press for each file. Layout 3, beside the conversation: 564px for the diff with the rail open, too narrow for the split view | 7 of 10 products. In the mocks it keeps 924px (117 characters) for the diff at 1440px with the rail and the sidebar open |
 | 3 | One file for each request | One answer with each file | A bounded answer, and one bad file fails alone |
 | 4 | Two scopes: uncommitted and branch | "Last turn", each turn, commits | The list has these two views today. A turn view needs a snapshot for each turn, which the runner does not keep |
 | 5 | Notes only. No accept, reject, stage or revert | The hunk actions of Codex, Warp and Zed | Claude Code desktop has none. The owner commits with the git steps of the panel |

@@ -1,6 +1,6 @@
 # Mocks of the three layouts, and the pick
 
-Status: not built.
+Status: done on 2026-12-30. Layout 1 is the pick (spec section 6.1, item 2). The mocks also settled the details of spec section 3.2.1.
 
 Wave 1. Spec: [the review screen](../spec.md), section 3.2. Depends on: nothing.
 
