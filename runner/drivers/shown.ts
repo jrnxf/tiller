@@ -328,31 +328,48 @@ const charsOf = (parts: readonly TextPart[]) =>
 
 const counted = (count: number) => count.toLocaleString("en-US")
 
-/** The input within `max` bytes of JSON. Each cut has its mark. */
+/**
+ * The input within `max` bytes of JSON. The short values stay whole, such as
+ * the `description` that the thread shows after the answer, and the long ones
+ * share the rest. Each cut has its mark.
+ */
 function inputWithin(input: JsonObject, max: number): JsonObject {
   if (jsonBytes(input) <= max) return input
-  const kept: [string, JsonObject[string]][] = []
+  const kept = new Map<string, JsonObject[string]>()
+  const sized = Object.entries(input)
+    .map(([key, value]) => {
+      // The key, its colon and its comma.
+      const name = jsonBytes(key) + 2
+      return { key, value, name, size: name + jsonBytes(value) }
+    })
+    .toSorted((one, other) => one.size - other.size)
   let room = max - 2
-  for (const [key, value] of Object.entries(input)) {
-    // The key, its colon and its comma.
-    room -= jsonBytes(key) + 2
-    const size = jsonBytes(value)
-    if (size <= room) {
-      kept.push([key, value])
+  for (const [index, { key, value, name, size }] of sized.entries()) {
+    const share = Math.floor(room / (sized.length - index))
+    if (size <= share) {
+      kept.set(key, value)
       room -= size
       continue
     }
     const text = typeof value === "string" ? value : JSON.stringify(value)
-    const start = textLeft(text, room - 2)
-    if (start !== null) kept.push([key, start])
-    break
+    const start = textLeft(text, share - name - 2)
+    // With many keys a share holds nothing, so the shortest values go first.
+    const left = start ?? (size <= room ? value : null)
+    if (left === null) continue
+    kept.set(key, left)
+    room -= name + jsonBytes(left)
   }
-  return Object.fromEntries(kept)
+  return Object.fromEntries(
+    Object.keys(input).flatMap((key) => {
+      const value = kept.get(key)
+      return value === undefined ? [] : [[key, value]]
+    }),
+  )
 }
 
 /** The start of a text in `room` bytes of JSON, or null with no room. */
 function textLeft(text: string, room: number): string | null {
-  if (room < CUT.length) return null
+  if (room <= CUT.length) return null
   const [start] = capped([text], room, (part) =>
     typeof part === "string" ? innerBytes(part) : 0,
   )

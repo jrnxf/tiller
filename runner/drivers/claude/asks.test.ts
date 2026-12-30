@@ -273,6 +273,20 @@ test("a long value of a Claude call hides the command", () => {
   })
 })
 
+// Bug: the thread says "Approved: run the migration" from the `description` of
+// the input, and a long command before it took the description away.
+test("a long Claude command loses the words of the agent", () => {
+  const { input } = claudeCard(
+    "Bash",
+    { command: "x".repeat(70_000), description: "Run the migration" },
+    {},
+  )
+  expect(input).toEqual({
+    command: expect.stringMatching(/^x{1000,} \(cut\)$/),
+    description: "Run the migration",
+  })
+})
+
 // Bug: a call with 6,000 small keys made an event of 250 KB, because the host
 // cuts only a long string. The same keys pushed the command out of the card.
 test("a Claude call with many keys goes over the limit of an entry", () => {
