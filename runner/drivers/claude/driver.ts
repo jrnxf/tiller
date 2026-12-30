@@ -83,6 +83,7 @@ import { resolve as resolvePath } from "node:path"
 import { claudeWindow, planLimits } from "../../limits"
 import { redactedSink } from "../../mcp/redact"
 import { AskRefused, stoppedResult } from "../../queue/types"
+import { unwritableCall, writable } from "../../thread/cut"
 import { callerRank } from "../../tools/modes"
 import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { scrubSecrets } from "../scrub"
@@ -631,6 +632,40 @@ function toJsonObject(value: Record<string, unknown>): JsonObject {
     : {}
 }
 
+/**
+ * The approval of a call. A call that the runner cannot show throws
+ * `AskRefused`. The check reads the raw input first, because the card cuts a
+ * long one, and the host then sees no depth in it.
+ */
+function approvalAsk(
+  toolName: string,
+  input: Record<string, unknown>,
+  options: Parameters<CanUseTool>[2],
+  step: number | null,
+): ApprovalAsk {
+  // As a field, so the levels count as in the event that the host stores.
+  if (!writable({ input })) throw new AskRefused(unwritableCall(toolName))
+  try {
+    return {
+      step,
+      toolName,
+      toolUseId: options.toolUseID,
+      // The card shows it whole, when it says more than that Claude asks.
+      reason:
+        options.decisionReason === undefined
+          ? null
+          : textOf(short(options.decisionReason)),
+      ...claudeCard(toolName, toJsonObject(input), options),
+      body: null,
+      calls: 1,
+    }
+  } catch {
+    throw new AskRefused(
+      `The runner denied this ${toolName} call, and the owner did not see it: the runner could not make its card.`,
+    )
+  }
+}
+
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal) {
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(new Error("The call was aborted."))
@@ -855,20 +890,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           toolUseID: options.toolUseID,
         }
       }
-      const ask: ApprovalAsk = {
-        step: turn.steps.get(options.toolUseID) ?? null,
-        toolName,
-        toolUseId: options.toolUseID,
-        // The card shows it whole, when it says more than that Claude asks.
-        reason:
-          options.decisionReason === undefined
-            ? null
-            : textOf(short(options.decisionReason)),
-        ...claudeCard(toolName, toJsonObject(input), options),
-        body: null,
-        calls: 1,
-      }
       try {
+        const ask = approvalAsk(
+          toolName,
+          input,
+          options,
+          turn.steps.get(options.toolUseID) ?? null,
+        )
         // An interrupt aborts the signal of an open question (measured on
         // claude 2.1.332, `./fake-query.ts`), so an ask that waits in the
         // lane of the thread behind a stop gets a deny at once.

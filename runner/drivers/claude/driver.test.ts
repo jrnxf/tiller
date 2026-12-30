@@ -34,6 +34,7 @@ import {
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { unwritableCall } from "../../thread/cut"
 import { driverContract, recordingSink, type DriverScenario } from "../contract"
 import { turnTools } from "../fake-tool-server"
 import { claudeModels, claudeModes } from "./choices"
@@ -400,6 +401,41 @@ describe("the Claude driver", () => {
     abort.abort()
     expect(await waiting).toMatchObject({ behavior: "deny", toolUseID })
     expect(answers).toHaveLength(2)
+    fake.release()
+    await record.ended("turn-1")
+  })
+
+  // Bug: a call with a deep input froze the runner for seconds while it made
+  // the card, and then the call failed with no reason and no card.
+  test("a deep input of a tool call freezes the runner", async () => {
+    const record = recordingSink()
+    const { fake, driver } = make([heldTool], record.sink)
+    await driver.start("turn-1", { id: "d1", text: "Read the note." })
+    await fake.held()
+    const canUseTool = fake.calls[0]?.options.canUseTool
+    if (canUseTool === undefined)
+      throw new Error("The query has no canUseTool.")
+    const levels = 20_000
+    const deep: unknown = JSON.parse(
+      '{"a":'.repeat(levels) + "1" + "}".repeat(levels),
+    )
+
+    expect(
+      await canUseTool(
+        toolName,
+        { deep },
+        {
+          signal: new AbortController().signal,
+          toolUseID,
+          requestId: "request-1",
+        },
+      ),
+    ).toEqual({
+      behavior: "deny",
+      message: unwritableCall(toolName),
+      toolUseID,
+    })
+    expect(record.calls.some((call) => call.kind === "approval")).toBe(false)
     fake.release()
     await record.ended("turn-1")
   })

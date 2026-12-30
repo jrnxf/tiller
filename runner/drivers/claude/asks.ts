@@ -4,6 +4,7 @@
 // input itself always shows.
 import { EXIT_PLAN_TOOL, quotedName } from "@jrnxf/tiller/chat/protocol"
 
+import { tooDeep } from "../../thread/cut"
 import { flat, line, lines, partsOf, shownCall, textOf } from "../shown"
 
 import type { JsonObject, TextPart } from "@jrnxf/tiller/chat/protocol"
@@ -100,11 +101,18 @@ function rawField(key: string, value: unknown, mark = ""): Field {
   return { label: `${name}${mark}`, value: valueOf(value), raw: true }
 }
 
+/**
+ * The most levels of a value that shows with indentation. Below them, the
+ * spaces grow with the square of the depth: 70 KB of JSON takes gigabytes.
+ */
+const INDENTED_LEVELS = 16
+
 /** A value of the input. An empty text shows as `""`, not as nothing. */
 function valueOf(value: unknown): TextPart[] {
   if (value === "") return ['""']
   if (isText(value)) return partsOf(value, true)
-  return partsOf(JSON.stringify(value, null, 2) ?? String(value), true)
+  const indent = tooDeep(value, INDENTED_LEVELS) ? 0 : 2
+  return partsOf(JSON.stringify(value, null, indent) ?? String(value), true)
 }
 
 /** A path, a URL or a list of hosts: a line break in one shows as a chip. */

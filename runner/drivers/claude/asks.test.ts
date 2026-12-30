@@ -179,6 +179,18 @@ test("a long run of nothing hides the end of a Claude command", () => {
   expect(command(code)).toBe(`ls${code}rm -rf ~/work`)
 })
 
+// Bug: a long command with many runs of spaces, or a long list of hosts, made
+// the card fail with a stack overflow, so the call got no card.
+test.each([
+  ["Bash", { command: `a${" ".repeat(65)}`.repeat(500_000) }],
+  [
+    "WebSearch",
+    { allowed_domains: Array.from({ length: 500_000 }, () => "a") },
+  ],
+])("a %s call with many pieces gets no card", (tool, input) => {
+  expect(claudeCard(tool, input, {}).fields[0]?.label).toBe("Cut")
+})
+
 // Bug: a write through a symlink lands outside the project, and the card names
 // only the path inside it. Claude Code says so in its reason.
 test("a Claude call through a symlink hides where it writes", () => {
@@ -238,7 +250,7 @@ test.each([
 test("a long value of a Claude call hides the command", () => {
   const card = claudeCard(
     "Bash",
-    { command: "rm -rf ~/work", note: "x".repeat(200_000) },
+    { command: "rm -rf ~/work", note: "x".repeat(500_000) },
     {},
   )
   expect(card.fields[0]?.label).toBe("Cut")

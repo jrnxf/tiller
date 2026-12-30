@@ -74,7 +74,8 @@ function withBlanks(text: string, first: boolean): TextPart[] {
     )
     from = found.index + found[0].length
   }
-  return join(...parts, text.slice(from))
+  parts.push(text.slice(from))
+  return joined(parts)
 }
 
 /**
@@ -84,19 +85,19 @@ function withBlanks(text: string, first: boolean): TextPart[] {
  */
 export function partsOf(text: string, lines = false): TextPart[] {
   const parts: TextPart[] = []
+  // One at a time: a spread of a long list into a call overflows the stack.
+  const add = (piece: string, first: boolean) => {
+    for (const part of withBlanks(piece, first)) parts.push(part)
+  }
   let from = 0
   for (const found of text.matchAll(hidden)) {
     const char = found[0]
     if (lines && (char === "\n" || char === "\t")) continue
-    if (found.index > from) {
-      parts.push(...withBlanks(text.slice(from, found.index), from === 0))
-    }
+    if (found.index > from) add(text.slice(from, found.index), from === 0)
     parts.push({ hidden: char.codePointAt(0) ?? 0 })
     from = found.index + char.length
   }
-  if (from < text.length) {
-    parts.push(...withBlanks(text.slice(from), from === 0))
-  }
+  if (from < text.length) add(text.slice(from), from === 0)
   return parts
 }
 
@@ -132,18 +133,23 @@ function escaped(parts: readonly TextPart[]): boolean {
   return parts.some((part) => typeof part !== "string" || opener.test(part))
 }
 
-/** The pieces after one another, with the runs of text joined. */
-export function join(...items: (string | readonly TextPart[])[]): TextPart[] {
+/** The pieces of each item after one another, with the runs of text joined. */
+function joined(items: readonly (string | readonly TextPart[])[]): TextPart[] {
   const parts: TextPart[] = []
-  for (const part of items.flatMap((item) =>
-    typeof item === "string" ? [item] : item,
-  )) {
-    const last = parts.at(-1)
-    if (typeof part === "string" && typeof last === "string") {
-      parts[parts.length - 1] = last + part
-    } else if (part !== "") parts.push(part)
+  for (const item of items) {
+    for (const part of typeof item === "string" ? [item] : item) {
+      const last = parts.at(-1)
+      if (typeof part === "string" && typeof last === "string") {
+        parts[parts.length - 1] = last + part
+      } else if (part !== "") parts.push(part)
+    }
   }
   return parts
+}
+
+/** `joined` for a few items. A long list goes to `lines` or `joined`. */
+export function join(...items: (string | readonly TextPart[])[]): TextPart[] {
+  return joined(items)
 }
 
 const CUT = " (cut)"
@@ -203,8 +209,8 @@ export const short = (text: string) => capped(partsOf(text), SHORT_MAX)
 
 /** The lines of an effect, with a newline between two. */
 export function lines(items: (readonly TextPart[] | null)[]): TextPart[] {
-  return join(
-    ...items
+  return joined(
+    items
       .filter((item) => item !== null)
       .flatMap((item, index) => (index === 0 ? [item] : ["\n", item])),
   )
