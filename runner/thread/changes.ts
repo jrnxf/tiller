@@ -887,17 +887,21 @@ const listOf = (files: PlaceFile[]) => ({
   more: Math.max(0, files.length - PLACE_FILES_CAP),
 })
 
-/** Git supplies object IDs and attributes. All work-tree comparisons run here. */
+/**
+ * Git supplies object IDs and attributes. All work-tree comparisons run here.
+ * A `signal` of the caller ends the read, in the place of `limitMs`.
+ */
 export async function readChanges(
   folder: string,
   {
     limitMs = CHANGES_LIMIT_MS,
     memo,
-  }: { limitMs?: number; memo?: ChangesMemo } = {},
+    signal = AbortSignal.timeout(limitMs),
+  }: { limitMs?: number; memo?: ChangesMemo; signal?: AbortSignal } = {},
 ): Promise<PlaceChanges | null> {
   const held = memo ?? newChangesMemo()
   try {
-    return await readWith(folder, limitMs, held)
+    return await readWith(folder, signal, held)
   } catch (error) {
     if (error instanceof DOMException && error.name === "TimeoutError")
       throw new ChangesTimeout()
@@ -961,10 +965,9 @@ export function bytesGit(
 
 async function readWith(
   folder: string,
-  limitMs: number,
+  signal: AbortSignal,
   memo: ChangesMemo,
 ): Promise<PlaceChanges | null> {
-  const signal = AbortSignal.timeout(limitMs)
   const epoch = memo.epoch
   let known = memo.keepRefs && memo.refs?.folder === folder ? memo.refs : null
   if (known === null) {

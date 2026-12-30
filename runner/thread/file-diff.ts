@@ -25,7 +25,8 @@ import {
   inspect,
   LIMIT,
   listCandidates,
-  matchLines,
+  matchSteps,
+  pause,
   stamp,
   workFile,
 } from "./change-files"
@@ -54,6 +55,45 @@ const HEADER_BYTES = 64
 
 /** The reads of a file that changes while the runner reads it. */
 const TRIES = 3
+
+/**
+ * The reads at one time in the whole runner. The others wait: each read holds
+ * both sides of a file in memory, and compares them on the one thread that
+ * also serves every request.
+ */
+const READS = 2
+
+let reading = 0
+/** Each read that waits, the first one first. */
+const waiting: (() => void)[] = []
+
+/** Waits for a place among the reads. A dropped request leaves the queue. */
+function takePlace(signal: AbortSignal | undefined): Promise<void> {
+  signal?.throwIfAborted()
+  if (reading < READS) {
+    reading++
+    return Promise.resolve()
+  }
+  return new Promise((resolve, reject) => {
+    const enter = () => {
+      signal?.removeEventListener("abort", leave)
+      resolve()
+    }
+    const leave = () => {
+      waiting.splice(waiting.indexOf(enter), 1)
+      reject(new ChangesTimeout())
+    }
+    waiting.push(enter)
+    signal?.addEventListener("abort", leave, { once: true })
+  })
+}
+
+/** Gives the place to the next read, or back. */
+function leavePlace() {
+  const next = waiting.shift()
+  if (next === undefined) reading--
+  else next()
+}
 
 /** A name is no pattern. An inherited setting of another kind fails git. */
 const LITERAL = {
@@ -135,6 +175,17 @@ function slide(lines: string[], gaps: number[], other: number[]) {
   }
 }
 
+/** `matchSteps` with a pause between two steps. */
+async function matched(before: Buffer, after: Buffer, signal: AbortSignal) {
+  const steps = matchSteps(before, after)
+  let step = steps.next()
+  while (!step.done) {
+    await pause(signal)
+    step = steps.next()
+  }
+  return step.value
+}
+
 /** The start and the count of one side in an `@@` line, as git writes them. */
 function range(at: number, count: number): string {
   // With no line of this side, the number is that of the line before.
@@ -143,16 +194,19 @@ function range(at: number, count: number): string {
 }
 
 /**
- * The hunks between two texts, or null past the limits of the list. A text
- * is one char for each byte, so a line that is not UTF-8 compares by its
- * bytes. A cut diff stops at a whole row, and its last `@@` line counts only
- * the rows that show.
+ * The hunks between two texts, or null past the limits of the list, and for
+ * a diff that is cut before its first changed row. A text is one char for
+ * each byte, so a line that is not UTF-8 compares by its bytes. A cut diff
+ * stops at a whole row, and its last `@@` line counts only the rows that
+ * show.
  */
-export function hunksOf(
+async function hunksOf(
   before: Buffer,
   after: Buffer,
-): { text: string; cut: boolean } | null {
-  if (before.equals(after)) return { text: "", cut: false }
+  signal: AbortSignal,
+): Promise<{ bytes: Buffer; cut: boolean } | null> {
+  if (before.equals(after)) return { bytes: EMPTY, cut: false }
+  await pause(signal)
   // One side has no lines: the first rows say all that can show.
   const oneSide = before.length === 0 || after.length === 0
   const match = oneSide
@@ -163,13 +217,15 @@ export function hunksOf(
         nextKept: new Uint8Array(0),
         common: 0,
       }
-    : matchLines(before, after)
+    : await matched(before, after, signal)
   if (match === null) return null
+  await pause(signal)
   const { old, next, common } = match
   const removed = oneSide ? [old.length] : gapsOf(match.oldKept, common)
   const added = oneSide ? [next.length] : gapsOf(match.nextKept, common)
   slide(old, removed, added)
   slide(next, added, removed)
+  await pause(signal)
 
   const parts: string[] = []
   let rows = 0
@@ -191,6 +247,8 @@ export function hunksOf(
     gap = start
     const from = { a, b }
     const body: string[] = []
+    /** The hunk shows a changed row, not its context alone. */
+    let shows = false
     rows++
     bytes += HEADER_BYTES
     const put = (mark: string, line: string) => {
@@ -204,6 +262,7 @@ export function hunksOf(
       rows += height
       bytes += row.length
       body.push(row)
+      if (mark !== " ") shows = true
       return true
     }
     /** The gap after the last change of the hunk so far. */
@@ -240,19 +299,20 @@ export function hunksOf(
       b++
       gap++
     }
-    if (body.length > 0) {
+    if (shows) {
       parts.push(
         `@@ -${range(from.a, a - from.a)} +${range(from.b, b - from.b)} @@\n`,
         ...body,
       )
     }
-    if (full) return { text: textOf(parts), cut: true }
+    if (full && parts.length === 0) return null
+    if (full) return { bytes: bytesOf(parts), cut: true }
   }
-  return { text: textOf(parts), cut: false }
+  return { bytes: bytesOf(parts), cut: false }
 }
 
-function textOf(parts: string[]): string {
-  return Buffer.from(parts.join(""), "latin1").toString("utf8")
+function bytesOf(parts: string[]): Buffer {
+  return Buffer.from(parts.join(""), "latin1")
 }
 
 function keyOf(...parts: (string | Buffer | undefined)[]): string {
@@ -353,16 +413,17 @@ async function readDiff(
     const link = old?.mode === GITLINK || work?.mode === GITLINK
     if (!link && binaryDiff(before, after, attr, settings))
       return noText("binary", after)
-    const hunks = hunksOf(before, after)
+    const hunks = await hunksOf(before, after, signal)
     if (hunks === null) return noText("too_large", seen)
     return {
       ...said,
       state: "text",
-      diff: hunks.text,
+      diff: hunks.bytes.toString("utf8"),
       key: keyOf(
         old?.mode,
         work?.mode,
-        hunks.text,
+        // Not the text: two bytes that are not UTF-8 can read the same.
+        hunks.bytes,
         ...(hunks.cut ? [old?.id, after] : []),
       ),
       cut: hunks.cut,
@@ -372,31 +433,46 @@ async function readDiff(
 
 /**
  * Reads the diff of `path` in a view of the changes of `folder`. `list` is
- * the list of the live watch, or null to read one now. It never throws.
+ * the list of the live watch, or null to read one now. The time limit starts
+ * when the read gets its place in the queue. `signal` is that of the
+ * request: a dropped one leaves the queue, and a read of it stops at its
+ * next step. It never throws.
  */
 export async function readFileDiff(
   folder: string,
   view: ChangesView,
   path: string,
   list: PlaceChanges | null,
-  { limitMs = CHANGES_LIMIT_MS }: { limitMs?: number } = {},
+  {
+    limitMs = CHANGES_LIMIT_MS,
+    signal: dropped,
+  }: { limitMs?: number; signal?: AbortSignal | undefined } = {},
 ): Promise<FileDiffResult> {
+  let placed = false
   try {
-    const changes = list ?? (await readChanges(folder, { limitMs }))
+    await takePlace(dropped)
+    placed = true
+    const limit = AbortSignal.timeout(limitMs)
+    const signal =
+      dropped === undefined ? limit : AbortSignal.any([limit, dropped])
+    const changes = list ?? (await readChanges(folder, { signal }))
     if (!changes?.[view]?.files.some((file) => file.path === path))
       return { kind: "gone" }
-    const signal = AbortSignal.timeout(limitMs)
     const diff = await readDiff(folder, view, path, signal)
     return diff === null ? { kind: "gone" } : { kind: "diff", diff }
   } catch (error) {
-    const late = error instanceof DOMException && error.name === "TimeoutError"
+    const ended =
+      error instanceof DOMException &&
+      (error.name === "TimeoutError" || error.name === "AbortError")
     const real = await realpath(folder).catch(() => folder)
     return {
       kind: "failed",
       reason: readFailure(
-        late ? new ChangesTimeout() : error,
+        ended ? new ChangesTimeout() : error,
         runnerRoots([folder, real]),
       ),
     }
+  } finally {
+    if (placed) leavePlace()
   }
 }

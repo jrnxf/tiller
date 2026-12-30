@@ -489,11 +489,30 @@ export function binaryDiff(
   )
 }
 
+/** A file over this size takes a few ms to compare, so the list pauses first. */
+const PAUSE_SIZE = 256 * 1024
+
+let lastTurn = Promise.resolve()
+
+/**
+ * Lets the runner serve its other requests before a heavy step. Two reads
+ * never get the same turn of the event loop.
+ */
+export async function pause(signal: AbortSignal) {
+  lastTurn = lastTurn.then(
+    () => new Promise<void>((resolve) => setImmediate(resolve)),
+  )
+  await lastTurn
+  signal.throwIfAborted()
+}
+
 /**
  * The lines of both sides, with the ones that a shortest edit script keeps.
- * The nth kept old line is the nth kept new line. Null past a limit.
+ * The nth kept old line is the nth kept new line. Null past a limit. It
+ * yields between its heavy steps, so a caller can let the runner answer
+ * another request there.
  */
-export function matchLines(before: Buffer, after: Buffer) {
+export function* matchSteps(before: Buffer, after: Buffer) {
   // A file of just newlines can otherwise allocate millions of tokens.
   // Keep the newline on its line, including the distinction at EOF.
   if (lines(before) + lines(after) > 400_000) return null
@@ -507,6 +526,7 @@ export function matchLines(before: Buffer, after: Buffer) {
     return id
   })
   const seen = new Uint8Array(ids.size)
+  yield
   const next = tokens(after)
   const b: number[] = []
   const bAt: number[] = []
@@ -527,6 +547,7 @@ export function matchLines(before: Buffer, after: Buffer) {
   const oldKept = new Uint8Array(old.length)
   const nextKept = new Uint8Array(next.length)
   let common = 0
+  yield
   let left = 2_000_000
   const limit = new Error("Too many line comparisons.")
   try {
@@ -550,6 +571,14 @@ export function matchLines(before: Buffer, after: Buffer) {
     throw error
   }
   return { old, next, oldKept, nextKept, common }
+}
+
+/** `matchSteps` with no stop. */
+function matchLines(before: Buffer, after: Buffer) {
+  const steps = matchSteps(before, after)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
 }
 
 function count(
@@ -872,6 +901,8 @@ async function readFiles(
         signal,
       )
       signal.throwIfAborted()
+      if (plan === "count" && (info?.size ?? 0) > PAUSE_SIZE)
+        await pause(signal)
       const result = results(file, work, data, attr, settings)
       rows.set(path, result)
       // Save each completed comparison before the next deadline. Retry

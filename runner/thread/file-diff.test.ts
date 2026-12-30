@@ -133,9 +133,56 @@ test("a huge file gives a diff with no limit", async () => {
   expect(wide.diff?.length).toBeLessThanOrEqual(DIFF_BYTES)
   expect(wide.diff?.length).toBeGreaterThan(DIFF_BYTES - 2000)
 
+  // One line over the limit: a cut diff of it has no row, and the page
+  // showed an empty box. Its context alone says no change either.
+  writeFileSync(join(folder, "min.js"), "x".repeat(DIFF_BYTES + 1))
+  const min = await diffOf(folder, "min.js")
+  expect(min).toMatchObject({ state: "too_large", cut: false })
+  expect(min.diff).toBeUndefined()
+  writeFileSync(join(folder, "a.txt"), `one\n${"x".repeat(DIFF_BYTES + 1)}\n`)
+  expect((await diffOf(folder, "a.txt")).state).toBe("too_large")
+
   const huge = await diffOf(folder, "huge.txt")
   expect(huge.state).toBe("too_large")
   expect(huge.diff).toBeUndefined()
+})
+
+// The bug: a file in Latin-1 goes from "é" to "è" and stays "viewed", because
+// both bytes read as the same sign in UTF-8.
+test("another change of a file that is not UTF-8 keeps the key", async () => {
+  const folder = repository({ "a.txt": "one\n" })
+  const keyWith = async (byte: number) => {
+    writeFileSync(join(folder, "a.txt"), Buffer.from([byte, 10]))
+    return (await diffOf(folder, "a.txt")).key
+  }
+  expect(await keyWith(0xe9)).not.toBe(await keyWith(0xe8))
+})
+
+// The bug: the owner scrolls past 40 files, and the reads of the requests
+// that the page dropped still hold the runner.
+test("a dropped request keeps its place in the queue", async () => {
+  const folder = repository({ "a.txt": "one\n" })
+  writeFileSync(join(folder, "a.txt"), "two\n")
+  const list = await readChanges(folder)
+  const read = (signal?: AbortSignal) =>
+    readFileDiff(folder, "uncommitted", "a.txt", list, { signal })
+
+  const ended: string[] = []
+  const drop = new AbortController()
+  const running = [read(), read()].map((each) =>
+    each.then(() => ended.push("running")),
+  )
+  const dropped = read(drop.signal).then((result) => {
+    ended.push("dropped")
+    return result
+  })
+  const last = read()
+  drop.abort()
+  expect((await dropped).kind).toBe("failed")
+  expect(ended).toEqual(["dropped"])
+  await Promise.all(running)
+  // The place goes to the next read that still waits.
+  expect((await last).kind).toBe("diff")
 })
 
 // The bug: a git that hangs holds the review, or its end stops the runner.
