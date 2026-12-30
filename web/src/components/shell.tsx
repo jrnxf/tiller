@@ -68,6 +68,7 @@ import {
   menuKeys,
   type KeyRow,
 } from "@/lib/keys"
+import { ChatTakesLetters } from "@/lib/new-thread-key"
 import { reviewFocus, useThreadChanged } from "@/lib/review-entry"
 import { useReviewRoute } from "@/lib/review-route"
 import { atDoor, shell } from "@/lib/shell"
@@ -939,8 +940,14 @@ function ShellBody() {
       </SidebarSheetContext.Provider>
     </OpenGroupContext.Provider>
   )
+  // The review and the full list cover the chat, and Tree and Timeline take
+  // its place.
+  const chatTakesLetters =
+    openId !== undefined && threadView === "chat" && !reviewing && !fullListOpen
   return (
-    <RowKeysContext.Provider value={rowKeys}>{body}</RowKeysContext.Provider>
+    <ChatTakesLetters.Provider value={chatTakesLetters}>
+      <RowKeysContext.Provider value={rowKeys}>{body}</RowKeysContext.Provider>
+    </ChatTakesLetters.Provider>
   )
 }
 

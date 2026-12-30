@@ -495,7 +495,7 @@ The new routes are `/agents`, `/machines` and `/repositories`, one for each Work
 | Esc | Close the top layer: dialog, menu, palette, full list, the "Needs you" filter, Workspace screen, in that order | Anywhere | All |
 
 - One-key keys (j, k, S) work only outside a text field and with no layer open (`isShortcut` of today).
-- In the chat of an open thread, a letter moves the focus to the field and types there (the owner's pick, 2026-12-30). A dead key, an input method and ⌘V do too. So the one-key V and N type a letter in the chat. V still works from Tree and Timeline, and N on each other screen. An open layer, another field, the terminal, a question card and the review keep their keys. A selection with its "Add note" button is no layer, but the open note form is. Space still scrolls the page or presses a button.
+- In the chat of an open thread, a letter moves the focus to the field and types there (the owner's pick, 2026-12-30). A dead key, an input method and ⌘V do too. So the one-key V and N type a letter in the chat, and New thread shows no N there. V still works from Tree and Timeline, and N on each other screen. An open layer, another field, the terminal, a question card and the review keep their keys. A selection with its "Add note" button is no layer, but the open note form is. Space still scrolls the page or presses a button.
 - The composer keys (Enter to send) are the spec of the thread screens.
 - One table in `web/` holds the map. The menus, the key list (⌘/) and the palette read it.
 
