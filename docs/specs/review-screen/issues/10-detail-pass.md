@@ -1,6 +1,6 @@
 # The detail pass
 
-Status: part 1 built. The rest waits for the drawer answer and for the speed of large diffs. See "What is left".
+Status: part 1 built, and the small faults of the list, the header and the shared parts built (2026-12-30). The rest waits for the drawer answer and for the speed of large diffs. See "What is left".
 
 Wave 5. Spec: [the review screen](../spec.md), sections 3.10, 3.11 and 7. Depends on: issues 05 to 09.
 
@@ -37,6 +37,20 @@ Each fix that is not part of the review screen goes in a commit of its own.
 - A thread with no git repository says so. A first read that fails shows no empty rail and does not announce "0 files changed".
 - One whole run in WebKit on Linux gave the same results as Chromium.
 
+## Built in part 2: the list, the header and the shared parts
+
+- The list of changes names each renamed file with its counts (`moved`), so the rows are right before any diff comes. The layout shift with 1.5s for each diff went from 0.11 to 0 at 1440px, and from 0.03 to 0 at 390px. The runner waits at most 250ms for the pairs of a view. A list that has no pair in time is still sent, and the diff then tells of the rename, as before.
+- The header has a divider only when something comes after the title.
+- The popover of a note stays inside the scroll box of the review, so it covers no part of the header.
+- At 390px, a long file name in the row of a waiting note goes to a line of its own before it shortens.
+- On a touch screen, a file with a quoted name says what that means over its diff.
+- In the rail, a name keeps the width of nine letters. A mark that does not fit goes away, the last one first.
+- The page does not scroll while the shell shows. The sign-in page still scrolls.
+- The full view of an image keeps room for the longest title up to half of the view.
+- The destructive item of a menu has a solid fill while focused: 4.55 or more in each theme.
+- The destructive button has a thin border in the dark themes. Its fill alone had 1.07 to 1.16 against the footer of a dialog. The border has 1.9 or more.
+- Not a fault: the hover color of `ICON_BUTTON` after a tap. Tailwind puts each `hover:` class in `@media (hover: hover)`, and the background stayed clear after a tap.
+
 ## What is left
 
 For the scroll and anchor code:
@@ -51,22 +65,6 @@ For the scroll and anchor code:
 For the drawing of a diff:
 
 7. Right-to-left text in a line of code changes the order of the tokens on screen: `"שלום" // تعليق`. Fix: isolate each token (`unicode-bidi`), and show a mark for a bidi control character.
-
-For the list, the header and the dock:
-
-8. On a slow network (1.5s for each diff), the pairs that form after the first diffs move the rows: a layout shift of 0.11 at 1440px and 0.03 at 390px. Fix: the runner sends `from` in the list.
-9. The header keeps a divider after its title when nothing comes after it (no git repository, or a failed first read).
-10. A note popover that stays in view covers a part of the header title. Fix: keep it below the header.
-11. At 390px, the row of a waiting note cuts the file name before its words.
-12. On a touch screen, the meaning of "quoted name" shows nowhere. Fix: say it in one line in the opened file.
-13. At a rail of 200px, the marks cut a name to one letter. Fix: give the name a least width, and drop the mark first.
-
-For the app:
-
-14. Point 10: the document can scroll through an absolute popover.
-15. `ICON_BUTTON` has a hover color with no media query, so a tap on a touch screen can leave it on. Not measured.
-16. The full view of an image (`file-viewer.tsx`): keep room for the longest title only while it fits in half of the view, and put the count line in the hidden copies.
-17. The destructive item of a menu has the old see-through fill while focused: about 4.1 in the Smoke theme by calculation. Fix: the fill of the destructive button.
 
 For the scroll and anchor code, found in issue 11. Both faults are older than it, and their causes are not measured:
 
