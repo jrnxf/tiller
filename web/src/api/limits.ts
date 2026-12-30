@@ -26,6 +26,7 @@ import {
   protocolProvidersQuery,
 } from "./protocol-source"
 import { useMachineKey } from "@/app/machine"
+import { useMinute } from "@/hooks/use-minute"
 
 import type { RunnerView } from "@jrnxf/tiller/chat/client"
 import type { PlanLimits, ProviderInfo } from "@jrnxf/tiller/chat/protocol"
@@ -161,10 +162,11 @@ function useOtherLimits(): readonly LimitsReading[] {
 export function usePlanUsageRead(): PlanLimitsRead {
   const home = usePlanLimitsRead()
   const others = useOtherLimits()
+  const now = useMinute()
   if (others.length === 0) return home
   // A home that is silent or off does not hide what another machine gave.
   return {
-    limits: newestLimits([...(home.limits ?? NO_LIMITS), ...others]),
+    limits: newestLimits([...(home.limits ?? NO_LIMITS), ...others], now),
     failed: false,
   }
 }
