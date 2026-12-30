@@ -719,9 +719,10 @@ declare module "@tanstack/history" {
     noFolder?: boolean
     /**
      * "New thread in" of a project: the new thread page opens fresh, on its
-     * machine and with its folder picked.
+     * machine and with its folder picked. The key of the press makes a second
+     * press open it again.
      */
-    startIn?: GroupStart
+    startIn?: GroupStart & { key: string }
     /**
      * The entry that the thread page opens at: the `seq` of a hit of the
      * log search of the palette (thread protocol 5.22), and a key of the

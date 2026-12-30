@@ -91,7 +91,7 @@ import {
   type FullList,
 } from "@/components/full-list"
 import { LostCommands } from "@/components/lost-commands"
-import { newThreadTo, screens } from "@/components/nav"
+import { newThreadIn, newThreadTo, screens } from "@/components/nav"
 import { PlaceMark } from "@/components/repo-mark"
 import {
   ProjectName,
@@ -1246,14 +1246,14 @@ export function ThinSidebar({
   /** The group with its snoozed and settled threads too. */
   const wholeOf = (group: ThreadGroup) =>
     snapshot.groups.find(({ key }) => key === group.key) ?? group
-  const newThreadIn = (group: ThreadGroup) => {
+  const newThreadOf = (group: ThreadGroup) => {
     const startIn = groupStartOf(wholeOf(group))
     if (startIn === null) return null
     return () => {
       onRowNavigate()
       void navigate({
         to: newThreadTo(isPhoneNow()),
-        state: { startFocus: true, startIn },
+        state: newThreadIn(startIn),
       })
     }
   }
@@ -1917,7 +1917,7 @@ export function ThinSidebar({
                           const from = shownKeys.indexOf(item.group.key)
                           moveGroupTo(item.group.key, from + by, false)
                         }}
-                        onNewThread={newThreadIn(item.group)}
+                        onNewThread={newThreadOf(item.group)}
                         folderThread={folderThreadOf(wholeOf(item.group))}
                       />
                     ) : item.kind === "heading" ? (

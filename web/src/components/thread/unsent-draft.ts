@@ -28,7 +28,7 @@ export type UnsentSession = {
   kept: UnsentThread | null
   /** The draft that the address names now. */
   at: string | undefined
-  /** The entry of the "New thread in" that opened it, if one did. */
+  /** The key of the "New thread in" that opened it, if one did. */
   press: string | undefined
 }
 
@@ -63,9 +63,9 @@ export function useNewThreadEntry(path: NewThreadPath) {
  */
 export function useUnsentSession({
   draft,
-  state: { key, startIn },
+  state: { startIn },
 }: ReturnType<typeof useNewThreadEntry>): UnsentSession {
-  const press = startIn === undefined ? undefined : key
+  const press = startIn?.key
   const [session, setSession] = React.useState(() => openSession(draft, press))
   if (press !== undefined && press !== session.press) {
     setSession(openSession(draft, press))

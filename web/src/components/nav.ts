@@ -13,6 +13,9 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import type { GroupStart } from "@jrnxf/tiller/chat/client"
+import type { HistoryState } from "@tanstack/react-router"
+
 /**
  * The screens that the "Go to" group of the palette lists (spec 5.11), by
  * id. The palette reads them from here, so the app keeps one list of
@@ -65,6 +68,17 @@ export const newThreadPage = {
 /** The path of the new thread page, for a phone or a wide window. */
 export function newThreadTo(phone: boolean): "/" | "/threads/new" {
   return phone ? newThreadPage.phoneTo : newThreadPage.to
+}
+
+/**
+ * The state of one press of "New thread in" of a project. The router drops a
+ * navigation to the same address with an equal state, so each press has a key.
+ */
+export function newThreadIn(start: GroupStart) {
+  return {
+    startFocus: true,
+    startIn: { ...start, key: crypto.randomUUID() },
+  } satisfies HistoryState
 }
 
 /** The settings page: ⌘, and the palette open it. */
