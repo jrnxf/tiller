@@ -826,6 +826,9 @@ export function createEventMapper(options: {
       case "rate_limit_event":
         onRateLimit(message)
         break
+      case "conversation_reset":
+        emit({ type: "context.clear" })
+        break
     }
     return out
   }

@@ -26,6 +26,7 @@ import type {
   ChangeSummary,
   ChatShowEvent,
   CommandDeltaEvent,
+  ContextClearEvent,
   CostEvent,
   Cut,
   DeltaEvent,
@@ -397,6 +398,10 @@ export const mirrorErrorEventSchema = z.looseObject({
   sessionId: z.string(),
 })
 
+export const contextClearEventSchema = z.looseObject({
+  type: z.literal("context.clear"),
+})
+
 export const steerEventSchema = z.looseObject({
   type: z.literal("steer"),
   id: z.string(),
@@ -666,6 +671,7 @@ export const storedEventSchemas = {
   result: resultEventSchema,
   "background.agents": backgroundAgentsEventSchema,
   mirror_error: mirrorErrorEventSchema,
+  "context.clear": contextClearEventSchema,
   steer: steerEventSchema,
   "steer.read": steerReadEventSchema,
   "steer.remove": steerRemoveEventSchema,
@@ -699,6 +705,7 @@ export const storedEventBodySchema = z.union([
   resultEventSchema,
   backgroundAgentsEventSchema,
   mirrorErrorEventSchema,
+  contextClearEventSchema,
   steerEventSchema,
   steerReadEventSchema,
   steerRemoveEventSchema,
@@ -1439,6 +1446,7 @@ export type SchemaProofs = [
   Expect<Proof<BackgroundAgentsEvent, typeof backgroundAgentsEventSchema>>,
   Expect<Proof<MirrorErrorEvent, typeof mirrorErrorEventSchema>>,
   Expect<Proof<SteerEvent, typeof steerEventSchema>>,
+  Expect<Proof<ContextClearEvent, typeof contextClearEventSchema>>,
   Expect<Proof<SteerReadEvent, typeof steerReadEventSchema>>,
   Expect<Proof<SteerRemoveEvent, typeof steerRemoveEventSchema>>,
   Expect<Proof<SteerDropEvent, typeof steerDropEventSchema>>,

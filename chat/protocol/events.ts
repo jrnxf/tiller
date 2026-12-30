@@ -235,6 +235,14 @@ export type MirrorErrorEvent = {
 }
 
 /**
+ * The agent dropped the conversation (`/clear`): it knows nothing from before
+ * this entry. The log keeps the entries before it.
+ */
+export type ContextClearEvent = {
+  type: "context.clear"
+}
+
+/**
  * A message that the owner sent into the live run (spec 5.8). The runner
  * records it when the message goes into the queue of the CLI. It is not in
  * the context yet: steer.read marks that, steer.remove and steer.drop end it
@@ -668,6 +676,7 @@ export type StoredEventBody =
   | ResultEvent
   | BackgroundAgentsEvent
   | MirrorErrorEvent
+  | ContextClearEvent
   | SteerEvent
   | SteerReadEvent
   | SteerRemoveEvent

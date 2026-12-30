@@ -65,7 +65,13 @@ import { LINKS_OVER_AREAS, MessageFoot } from "./message-foot"
 import { NoticeRow, useSummaries } from "./notice-row"
 import { PullRequestRow } from "./pull-request-row"
 import { AnsweredQuestionCard } from "./question-card"
-import { QuietChevron, QuietRow, QuietTime, quietButton } from "./quiet-row"
+import {
+  QuietChevron,
+  QuietRow,
+  QuietTime,
+  TimeText,
+  quietButton,
+} from "./quiet-row"
 import { ReminderRow } from "./reminder-row"
 import { ChildCard } from "./thread-cards"
 import { ShownFiles, ThreadFiles } from "./thread-files"
@@ -77,6 +83,7 @@ import { Shimmer } from "@/components/ai/shimmer"
 import { Receipts } from "@/components/automations/receipt-card"
 import { Leaf } from "@/components/brand"
 import { CodeSpans } from "@/components/chat/code-spans"
+import { MarkerRow } from "@/components/chat/markers"
 import { TerminalBlock } from "@/components/chat/terminal-block"
 import { NoteTarget } from "@/components/notes/add-note-button"
 import { NoteList } from "@/components/notes/note-list"
@@ -214,6 +221,8 @@ function Fold({
   earlier,
   steps,
   holding,
+  inOrder,
+  onOpen,
 }: {
   turn: ThreadTurn
   /** Null for a turn of text alone, whose line only opens `earlier`. */
@@ -223,6 +232,9 @@ function Fold({
   steps: readonly ThreadStep[]
   /** The live row holds its label: the line says "Working" until it goes. */
   holding: boolean
+  /** The open fold shows the texts too, between the steps. */
+  inOrder: boolean
+  onOpen: (open: boolean) => void
 }) {
   const live = fold?.live ?? false
   const before = earlierWords(earlier)
@@ -236,7 +248,11 @@ function Fold({
   if (waiting && !waited) setWaited(true)
   const said = waiting ? "Waiting for you" : waited && live ? "Working" : ""
   return (
-    <Collapsible className="-my-0.5 flex flex-col" disabled={empty}>
+    <Collapsible
+      className="-my-0.5 flex flex-col"
+      disabled={empty}
+      onOpenChange={onOpen}
+    >
       <CollapsibleTrigger
         data-slot="thread-fold"
         render={
@@ -339,7 +355,11 @@ function Fold({
         {earlier.map((each) => (
           <EarlierTurn key={each.id} turn={each} />
         ))}
-        {steps.length > 0 && <FoldSteps turn={turn} steps={steps} />}
+        {inOrder ? (
+          <FoldInOrder turn={turn} />
+        ) : (
+          steps.length > 0 && <FoldSteps turn={turn} steps={steps} />
+        )}
       </CollapsibleContent>
       <span role="status" className="sr-only">
         {said}
@@ -379,13 +399,17 @@ function earlierWords(earlier: readonly ThreadTurn[]): string | null {
   return null
 }
 
-/** A turn before the last one of a child chat: its steps and its texts. */
+/** A turn before the last one of a child chat: its steps and texts, in order. */
 function EarlierTurn({ turn }: { turn: ThreadTurn }) {
-  return (
-    <>
-      {turn.steps.length > 0 && <FoldSteps turn={turn} steps={turn.steps} />}
-      {textsOf(turn).map(({ step, text, answer }) => (
-        <div key={step} className="flex gap-3 pt-0.75 pb-1.25 pl-5.5">
+  const rows = [
+    ...turn.steps.map((step) => ({
+      step: step.step.step,
+      row: <FoldStep turn={turn} step={step} />,
+    })),
+    ...textsOf(turn).map(({ step, text, answer }) => ({
+      step,
+      row: (
+        <div className="flex gap-3 pt-0.75 pb-1.25 pl-5.5">
           <div className="min-w-0 flex-1">
             <ReplyText
               entry={turn.stepEnds.get(step)}
@@ -397,8 +421,15 @@ function EarlierTurn({ turn }: { turn: ThreadTurn }) {
           </div>
           <NoteAge at={turn.stepEnds.get(step)?.at ?? null} />
         </div>
+      ),
+    })),
+  ].toSorted((a, b) => a.step - b.step)
+  return (
+    <div className="flex flex-col pt-1">
+      {rows.map(({ step, row }) => (
+        <React.Fragment key={step}>{row}</React.Fragment>
       ))}
-    </>
+    </div>
   )
 }
 
@@ -407,6 +438,58 @@ function NoteAge({ at }: { at: number | null }) {
   const age = useClockValue((now) => (at === null ? null : shortAge(now - at)))
   return age === null ? null : (
     <time className="meta-size text-muted-foreground num">{age}</time>
+  )
+}
+
+/** One row of an open fold: a step of the turn. */
+function FoldStep({ turn, step }: { turn: ThreadTurn; step: ThreadStep }) {
+  const row = stepRow(step)
+  const words = stepWords(step)
+  // The diff first, since the call detail also matches an Edit or a Write.
+  const diff = stepDiff(step.step)
+  if (diff !== null) {
+    return <StepDiff step={step.step} diff={diff} row={row} words={words} />
+  }
+  if (opensDetail(step)) {
+    return (
+      <QuietRow
+        {...row}
+        // What the call sent and got, as Codex and Claude Code open a
+        // tool call: the whole output of a cut shows there (protocol
+        // issue 15).
+        detail={<ThreadCallDetail step={step.step} foot={ranFor(step)} />}
+      >
+        {words}
+      </QuietRow>
+    )
+  }
+  const thought =
+    step.step.kind === "thinking"
+      ? thoughtSource(turn.stepEnds.get(step.step.step), step.argument)
+      : null
+  return thought === null ? (
+    <QuietRow {...row} oneLine>
+      {words}
+    </QuietRow>
+  ) : (
+    <NoteTarget seq={thought.seq} source={thought.text}>
+      <QuietRow {...row} oneLine>
+        {step.verb}{" "}
+        {thought.pieces.map((piece, index) =>
+          piece.start === null ? (
+            <React.Fragment key={index}>{piece.text}</React.Fragment>
+          ) : (
+            <span
+              key={index}
+              data-src-start={piece.start}
+              data-src-end={piece.start + piece.text.length}
+            >
+              {piece.text}
+            </span>
+          ),
+        )}
+      </QuietRow>
+    </NoteTarget>
   )
 }
 
@@ -423,69 +506,66 @@ function FoldSteps({
 }) {
   return (
     <div className="flex flex-col pt-1">
-      {steps.map((step) => {
-        const row = stepRow(step)
-        const words = stepWords(step)
-        // The diff first, since the call detail also matches an Edit or a Write.
-        const diff = stepDiff(step.step)
-        if (diff !== null) {
+      {steps.map((step) => (
+        <FoldStep key={step.step.step} turn={turn} step={step} />
+      ))}
+    </div>
+  )
+}
+
+/**
+ * The steps of an ended turn with its texts between them, as they came. A
+ * file that the agent showed and a message that the owner sent stand where
+ * they came too. What comes after the answer stays under it.
+ */
+function FoldInOrder({ turn }: { turn: ThreadTurn }) {
+  const { steps, notes, answerStep } = turn
+  const inFold = (one: { after: number | null }) =>
+    one.after === null || one.after !== answerStep
+  const shown = turn.shown.filter(inFold)
+  const steers = turn.steers.filter(inFold)
+  const clears = turn.clears.filter(inFold)
+  const after = (step: number | null) => {
+    const files = shown.filter((one) => one.afterStep === step)
+    const sent = steers.filter((one) => one.afterStep === step)
+    const cleared = clears.filter((one) => one.afterStep === step)
+    return files.length + sent.length + cleared.length === 0 ? null : (
+      <div className="flex flex-col gap-2 py-1.5">
+        {files.length > 0 && <ShownFiles shown={files} />}
+        <Between steers={sent} clears={cleared} />
+      </div>
+    )
+  }
+  // A step can have no row, such as a call that a card shows.
+  const places = new Set([
+    ...steps.map(({ step }) => step.step),
+    ...notes.map(({ step }) => step),
+    ...[...shown, ...steers, ...clears].flatMap(
+      ({ afterStep }) => afterStep ?? [],
+    ),
+  ])
+  const rows = new Map(steps.map((step) => [step.step.step, step]))
+  const texts = new Map(notes.map((note) => [note.step, note]))
+  return (
+    <div className="flex flex-col pt-1">
+      {after(null)}
+      {[...places]
+        .toSorted((a, b) => a - b)
+        .map((place) => {
+          const step = rows.get(place)
+          const note = texts.get(place)
           return (
-            <StepDiff
-              key={step.step.step}
-              step={step.step}
-              diff={diff}
-              row={row}
-              words={words}
-            />
-          )
-        }
-        if (opensDetail(step)) {
-          return (
-            <QuietRow
-              key={step.step.step}
-              {...row}
-              // What the call sent and got, as Codex and Claude Code open a
-              // tool call: the whole output of a cut shows there (protocol
-              // issue 15).
-              detail={<ThreadCallDetail step={step.step} foot={ranFor(step)} />}
-            >
-              {words}
-            </QuietRow>
-          )
-        }
-        const thought =
-          step.step.kind === "thinking"
-            ? thoughtSource(turn.stepEnds.get(step.step.step), step.argument)
-            : null
-        return thought === null ? (
-          <QuietRow key={step.step.step} {...row} oneLine>
-            {words}
-          </QuietRow>
-        ) : (
-          <NoteTarget
-            key={step.step.step}
-            seq={thought.seq}
-            source={thought.text}
-          >
-            <QuietRow {...row} oneLine>
-              {step.verb}{" "}
-              {thought.pieces.map((piece, index) =>
-                piece.start === null ? (
-                  <React.Fragment key={index}>{piece.text}</React.Fragment>
-                ) : (
-                  <span
-                    key={index}
-                    data-src-start={piece.start}
-                    data-src-end={piece.start + piece.text.length}
-                  >
-                    {piece.text}
-                  </span>
-                ),
+            <React.Fragment key={place}>
+              {step !== undefined && <FoldStep turn={turn} step={step} />}
+              {note !== undefined && (
+                <div className="py-1.5">
+                  <NoteText turn={turn} note={note} />
+                </div>
               )}
-            </QuietRow>
-          </NoteTarget>
-        )
-      })}
+              {after(place)}
+            </React.Fragment>
+          )
+        })}
     </div>
   )
 }
@@ -1124,18 +1204,68 @@ function OwnerMessage({
   )
 }
 
-/** The messages that the owner sent into the turn, after one of its texts. */
-function Steers({ turn, after }: { turn: ThreadTurn; after: number | null }) {
-  return turn.steers
-    .filter((steer) => steer.after === after)
-    .map((steer) => (
-      <OwnerMessage
-        key={steer.id}
-        message={steer.message}
-        at={steer.at}
-        waiting={steer.waiting}
-      />
-    ))
+/** "Context cleared · 5:02 AM": the agent does not know what is above it. */
+function ClearLine({ at }: { at: number | null }) {
+  return (
+    <div data-slot="thread-clear" className="py-1">
+      <MarkerRow>
+        Context cleared
+        {at !== null && (
+          <>
+            {" · "}
+            <TimeText at={at} className="" />
+          </>
+        )}
+      </MarkerRow>
+    </div>
+  )
+}
+
+/** What came into the turn at one place: messages of the owner and clears. */
+function Between({
+  steers,
+  clears,
+}: {
+  steers: ThreadTurn["steers"]
+  clears: ThreadTurn["clears"]
+}) {
+  return [
+    ...steers.map((steer) => ({
+      place: steer.place,
+      row: (
+        <OwnerMessage
+          key={steer.id}
+          message={steer.message}
+          at={steer.at}
+          waiting={steer.waiting}
+        />
+      ),
+    })),
+    ...clears.map(({ place, at }) => ({
+      place,
+      row: <ClearLine key={place} at={at} />,
+    })),
+  ]
+    .toSorted((a, b) => (a.place < b.place ? -1 : a.place > b.place ? 1 : 0))
+    .map(({ row }) => row)
+}
+
+/** A text of the turn before its answer. */
+function NoteText({
+  turn,
+  note,
+}: {
+  turn: ThreadTurn
+  note: ThreadTurn["notes"][number]
+}) {
+  return (
+    <ReplyText
+      entry={turn.stepEnds.get(note.step)}
+      answer={false}
+      text={note.text}
+      streaming={false}
+    />
+  )
 }
 
 /** What stands after one text of the turn, or before each text at null. */
@@ -1144,7 +1274,10 @@ function After({ turn, step }: { turn: ThreadTurn; step: number | null }) {
   return (
     <>
       {shown.length > 0 && <ShownFiles shown={shown} />}
-      <Steers turn={turn} after={step} />
+      <Between
+        steers={turn.steers.filter((one) => one.after === step)}
+        clears={turn.clears.filter((one) => one.after === step)}
+      />
     </>
   )
 }
@@ -1171,6 +1304,10 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
   close?: boolean
 }) {
   const summaries = useSummaries()
+  // An open fold of an ended turn holds the texts, in order. One that opened
+  // while the turn ran keeps them under it, so nothing moves at the end.
+  const [openedAtEnd, setOpenedAtEnd] = React.useState(false)
+  const inOrder = openedAtEnd && !turn.running && turn.steps.length > 0
   const earlier = child?.earlier ?? NONE
   const live = useLiveRow(turn)
   // A label that holds past the end of the turn keeps the turn live: the
@@ -1248,6 +1385,8 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           }
           steps={turn.steps}
           holding={holding}
+          inOrder={inOrder}
+          onOpen={(open) => setOpenedAtEnd(open && !turn.running && !holding)}
         />
       )}
       <ChildSteps steps={turn.steps} summaries={summaries} />
@@ -1262,19 +1401,19 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           <SystemLine key={index} line={line} />
         ),
       )}
-      <After turn={turn} step={null} />
-      {/* The texts before the answer stay in view, while the turn runs and after it ends. */}
-      {turn.notes.map((note) => (
-        <React.Fragment key={note.step}>
-          <ReplyText
-            entry={turn.stepEnds.get(note.step)}
-            answer={false}
-            text={note.text}
-            streaming={false}
-          />
-          <After turn={turn} step={note.step} />
-        </React.Fragment>
-      ))}
+      {/* The texts before the answer stay in view, while the turn runs and
+          after it ends. An open fold has them between the steps. */}
+      {!inOrder && (
+        <>
+          <After turn={turn} step={null} />
+          {turn.notes.map((note) => (
+            <React.Fragment key={note.step}>
+              <NoteText turn={turn} note={note} />
+              <After turn={turn} step={note.step} />
+            </React.Fragment>
+          ))}
+        </>
+      )}
       {turn.answer !== null && (
         <div className="group/message isolate flex flex-col">
           {/* The answer has no style of its own, as in the products of the
