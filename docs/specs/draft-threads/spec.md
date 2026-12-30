@@ -102,7 +102,7 @@ Rules:
 - Storage holds the truth. Each write reads the newest copy first, so a second window keeps its drafts. A write of another window reaches the listeners (the `storage` event).
 - An entry that does not parse drops alone. An entry that storage refuses stays in memory.
 - A discard is a mark with a time in the entry. A mark older than 1 minute goes for good, with its bytes, at the next start. So a crash during the undo loses nothing.
-- A `remove` leaves a mark for 1 day. No write of a second window makes the draft again. When that window wrote over the mark before it saw it, the window that sent puts the mark in again.
+- A `remove` leaves a mark for 1 day. No write of a second window makes the draft again. When that window wrote over the mark before it saw it, the window that sent puts the mark in again. A draft that the window emptied and then wrote again has new words, and stays.
 - A change that storage refused goes when another window changes the same draft after it.
 - Bytes with no draft go at a start, only when they are older than 1 day. A second window can be between its two writes.
 - A file that a draft names no more goes the same way, at a start and after 1 day.

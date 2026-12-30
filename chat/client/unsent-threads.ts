@@ -205,8 +205,8 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
     entries: new Map(),
   }
   let listed: readonly UnsentThread[] = []
-  /** The drafts that this page removed: their threads started. */
-  const started = new Set<string>()
+  /** The drafts that this page removed, with their `createdAt`. */
+  const started = new Map<string, number>()
   /** The machine removed this device: this page keeps nothing any more. */
   let closed = false
 
@@ -308,10 +308,13 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
 
   /**
    * Another window wrote. It can have written over the mark of a sent draft
-   * before it saw the mark, so the mark goes in again.
+   * before it saw the mark, so the mark goes in again. A draft that it made
+   * new under the same id has new words, and stays.
    */
   function changedElsewhere() {
-    if (!closed) for (const id of started) markSent(id)
+    for (const [id, createdAt] of started) {
+      if (entriesNow().get(id)?.thread.createdAt === createdAt) markSent(id)
+    }
     notify()
   }
 
@@ -455,7 +458,8 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
     },
     remove(id) {
       if (closed) return
-      started.add(id)
+      const entry = entriesNow().get(id)
+      if (entry !== undefined) started.set(id, entry.thread.createdAt)
       markSent(id)
       // Bytes that stay have no draft, so a later start drops them.
       bytes.drop(({ draft }) => draft === id).catch(() => undefined)
