@@ -12,6 +12,9 @@ import type { ReviewFile } from "@/api/review"
 /** The counts of a file row: in the meta size and the UI font (round 12). */
 export const COUNTS = "shrink-0 gap-1.25 font-sans meta-size"
 
+/** The color of a mark that says a fact, not a state: "quoted name". */
+export const QUIET_MARK = "bg-muted text-muted-foreground"
+
 /** "+12 −3": the lines that a change added and removed. */
 export function Counts({
   added,
@@ -154,7 +157,10 @@ export function FileMarks({ file }: Pick<Facts, "file">) {
       {file.unreadable && (
         <span
           title="Git quotes this name"
-          className="inline-flex h-4 shrink-0 items-center rounded bg-muted px-1 meta-size text-muted-foreground"
+          className={cn(
+            "inline-flex h-4 shrink-0 items-center rounded px-1 meta-size",
+            QUIET_MARK,
+          )}
         >
           quoted name
         </span>
@@ -163,7 +169,10 @@ export function FileMarks({ file }: Pick<Facts, "file">) {
       {file.from !== undefined && (
         <span
           title={`Renamed from ${file.from}`}
-          className="inline-flex h-4 shrink-0 items-center rounded bg-muted px-1 meta-size text-muted-foreground"
+          className={cn(
+            "inline-flex h-4 shrink-0 items-center rounded px-1 meta-size",
+            QUIET_MARK,
+          )}
         >
           renamed
         </span>

@@ -82,7 +82,13 @@ import { PanelPlaceContext, useThreadView } from "./thread-context"
 import { HOME } from "@/api/other-machines"
 import { ownMachine, useOwnMachine } from "@/api/own-machine"
 import { useMachineKey } from "@/app/machine"
-import { COUNTS, Counts, FileMark } from "@/components/review/parts"
+import {
+  COUNTS,
+  Counts,
+  FileCounts,
+  FileMark,
+  QUIET_MARK,
+} from "@/components/review/parts"
 import { ChoiceControl } from "@/components/settings-row"
 import {
   filesText,
@@ -757,7 +763,8 @@ function QuotedMark({
       >
         <span
           className={cn(
-            "h-4 rounded bg-fail-soft px-1 meta-size leading-4 whitespace-nowrap text-fail group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            "h-4 rounded px-1 meta-size leading-4 whitespace-nowrap group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            QUIET_MARK,
             room.text,
           )}
         >
@@ -766,7 +773,8 @@ function QuotedMark({
         <span
           aria-hidden
           className={cn(
-            "hidden h-4 w-6 items-center justify-center rounded bg-fail-soft text-fail group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            "hidden h-4 w-6 items-center justify-center rounded group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            QUIET_MARK,
             room.icon,
           )}
         >
@@ -878,26 +886,14 @@ function FileRow({
           <span className="ml-1.5 grow basis-7 truncate">{folder}</span>
         </span>
       )}
-      {file.binary || file.uncounted ? (
-        <span
-          data-slot={
-            file.unsearchable ? "thread-panel-unsearchable" : undefined
-          }
-          className="ml-auto shrink-0 meta-size text-muted-foreground"
-        >
-          {file.binary
-            ? "binary"
-            : file.unsearchable
-              ? "folder not readable"
-              : "not counted"}
-        </span>
-      ) : (
-        <Counts
-          added={file.added}
-          removed={file.removed}
-          className={cn(COUNTS, "ml-auto")}
-        />
-      )}
+      {/* It stands with nothing in it too, so the button after it keeps its
+          place at the end of the row. */}
+      <span
+        data-slot={file.unsearchable ? "thread-panel-unsearchable" : undefined}
+        className="ml-auto flex shrink-0 items-center"
+      >
+        <FileCounts says file={file} />
+      </span>
       {openPath !== null &&
         (shut ? (
           <span aria-hidden className="size-6 shrink-0" />
