@@ -33,6 +33,7 @@ import {
   type Command,
   type Refusal,
 } from "../../protocol"
+import { movedCreate } from "../branch-chip"
 import { readInfo, SourceError, type Fetch, type StoragePort } from "../threads"
 
 const NAME = "tiller-outbox"
@@ -317,7 +318,15 @@ export function openOutbox(options: OutboxOptions): Outbox {
   let probed: { id: string; at: number } | null = null
   const listeners = new Set<() => void>()
   /** Who waits for an answer. `kept`: the store has the command. */
-  type Caller = { tell: (answer: OutboxAnswer) => void; kept: boolean }
+  /**
+   * `kept`: the command is in the store. `hasText`: the caller of `send` has
+   * the text of a command that is no message. The caller of `retry` has none.
+   */
+  type Caller = {
+    tell: (answer: OutboxAnswer) => void
+    kept: boolean
+    hasText: boolean
+  }
   const callers = new Map<string, Caller>()
 
   const channel =
@@ -587,9 +596,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
     if (row === null) return "went"
     await publish()
     if (row.state === "refused") {
-      if (row.reason !== null) {
-        tell(row.id, { state: "refused", reason: row.reason })
-      }
+      if (row.reason !== null) await refuse(row, row.reason, row.starts)
       return "went"
     }
 
@@ -642,13 +649,13 @@ export function openOutbox(options: OutboxOptions): Outbox {
   }
 
   /**
-   * A refusal stays on its message, so a reload does not lose the text. A
-   * caller that shows a refusal itself keeps its own text. `starts`: the
+   * A refusal stays on its row, so a reload does not lose the text. The row
+   * goes only when a caller of `send` has the text and hears why. `starts`: the
    * sends that can still have had an effect. An answer of the machine leaves
    * none, because it is the answer to each send of the id.
    */
   async function refuse(row: OutboxRow, reason: Refusal, starts = 0) {
-    const drop = callers.has(row.id) && !isMessage(row.body)
+    const drop = callers.get(row.id)?.hasText === true && !isMessage(row.body)
     tell(row.id, { state: "refused", reason })
     await change(row.id, (one) =>
       drop ? "drop" : { ...one, state: "refused", reason, starts },
@@ -715,8 +722,9 @@ export function openOutbox(options: OutboxOptions): Outbox {
   async function follow(
     id: string,
     keep: () => Promise<unknown>,
+    hasText: boolean,
   ): Promise<OutboxAnswer> {
-    const caller: Caller = { tell: () => undefined, kept: false }
+    const caller: Caller = { tell: () => undefined, kept: false, hasText }
     const answer = new Promise<OutboxAnswer>((resolve) => {
       caller.tell = resolve
     })
@@ -851,10 +859,14 @@ export function openOutbox(options: OutboxOptions): Outbox {
       if (isMessage(body)) handover.put(row)
       const held = () => handover.drop((one) => one.id === id)
       try {
-        return await follow(id, async () => {
-          await write((store) => addOnce(store, row))
-          held()
-        })
+        return await follow(
+          id,
+          async () => {
+            await write((store) => addOnce(store, row))
+            held()
+          },
+          true,
+        )
       } catch {
         return await direct(id, body, machine).finally(held)
       }
@@ -875,32 +887,38 @@ export function openOutbox(options: OutboxOptions): Outbox {
       const next = unsure ? id : crypto.randomUUID()
       // Another machine can answer since the last look.
       probed = null
-      return follow(next, () =>
-        write(async (store) => {
-          const row = await store.get(old.order)
-          // Another page sent it again, or dropped it.
-          if (row?.state !== "refused") throw new Error("It is not refused.")
-          const { order, first, ...rest } = row
-          // A late retry must not cut the turn that runs now.
-          const body = lateBody(row, now())
-          const was = first ?? (body === row.body ? undefined : row.body)
-          await store.delete(order)
-          await store.add({
-            ...rest,
-            id: next,
-            // The owner looked at it, so it is for the machine of now.
-            machine: null,
-            failures: 0,
-            state: "waiting",
-            reason: null,
-            at: now(),
-            body:
-              body.kind === "command"
-                ? { ...body, command: { ...body.command, id: next } }
-                : body,
-            ...(unsure && was !== undefined && { first: was }),
-          } as NewRow as OutboxRow)
-        }),
+      return follow(
+        next,
+        () =>
+          write(async (store) => {
+            const row = await store.get(old.order)
+            // Another page sent it again, or dropped it.
+            if (row?.state !== "refused") throw new Error("It is not refused.")
+            const { order, first, ...rest } = row
+            // A late retry must not cut the turn that runs now.
+            const body = lateBody(row, now())
+            const was = first ?? (body === row.body ? undefined : row.body)
+            await store.delete(order)
+            await store.add({
+              ...rest,
+              id: next,
+              // The owner looked at it, so it is for the machine of now.
+              machine: null,
+              failures: 0,
+              state: "waiting",
+              reason: null,
+              at: now(),
+              body:
+                body.kind === "command"
+                  ? {
+                      ...body,
+                      command: { ...atPlace(body.command, row), id: next },
+                    }
+                  : body,
+              ...(unsure && was !== undefined && { first: was }),
+            } as NewRow as OutboxRow)
+          }),
+        false,
       )
     },
     async remove(id) {
@@ -977,6 +995,16 @@ function lateBody(row: OutboxRow, now: number): OutboxBody {
     body.command.type === "message.send"
     ? { ...body, command: { ...body.command, how: "auto" } }
     : body
+}
+
+/**
+ * A new thread whose place moved starts at the new one: the owner read its name
+ * in the refusal.
+ */
+function atPlace(command: QueuedCommand, { reason }: OutboxRow): QueuedCommand {
+  return command.type === "thread.create" && reason?.branch !== undefined
+    ? (movedCreate(command, reason.branch)?.command ?? command)
+    : command
 }
 
 /** The reason in an error body: of a thread path, or of an automation path. */

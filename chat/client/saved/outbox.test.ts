@@ -5,6 +5,8 @@ import { type Command, type Draft, type SendHow } from "../../protocol"
 import { memoryStorage } from "../threads"
 import { openOutbox, type OutboxBody, type OutboxRow } from "./outbox"
 
+import type { ThreadCreate } from "../new-thread"
+
 const until = async (what: () => boolean) => {
   while (!what()) await new Promise((resolve) => setTimeout(resolve, 5))
 }
@@ -29,6 +31,8 @@ function machineOf(name: string) {
     cut: 0,
     /** The next commands that the machine fails on. */
     broken: 0,
+    /** Why it refuses each new command, or null. */
+    refuses: null as string | null,
     /** Holds each command at the door until it resolves. */
     door: Promise.resolve(),
     async fetch(input: string, init?: RequestInit): Promise<Response> {
@@ -57,7 +61,11 @@ function machineOf(name: string) {
         const reason = { code: "id_reused", message: "Another body." }
         return Response.json({ command: command.id, state: "refused", reason })
       }
-      if (first === undefined) {
+      if (first === undefined && machine.refuses !== null) {
+        const reason = { code: "place_moved", message: machine.refuses }
+        const receipt = { command: command.id, state: "refused", reason }
+        answers.set(command.id, { body, receipt })
+      } else if (first === undefined) {
         machine.turns.push(command.draft.text)
         machine.hows.push(command.how)
         const receipt = { command: command.id, state: "accepted" }
@@ -268,4 +276,53 @@ test("I reloaded right after Send, and my message was gone", async () => {
   expect(last.snapshot().rows).toEqual([])
   expect(mac.turns).toEqual(["keep me"])
   last.close()
+
+  // No page has its words any more, so a refusal stays on its row too.
+  indexedDB.open = () => new EventTarget() as IDBOpenDBRequest
+  const gone = openOutbox({ ...mac, fetch: never, storage })
+  void gone.send(message("not now", "one"), "reload")
+  indexedDB.open = open
+  mac.refuses = "No."
+  const after = openOutbox({ ...mac, fetch: mac.fetch, storage })
+  after.wake()
+  await until(() => after.snapshot().rows[0]?.state === "refused")
+  expect(after.snapshot().rows[0]?.reason?.message).toBe("No.")
+  after.close()
+})
+
+// I pressed Retry on a new thread that waited. The machine refused it again,
+// and my words were gone.
+test("a retry that is refused again deleted my message", async () => {
+  const mac = machineOf("again")
+  const page = openOutbox(mac)
+  const create = {
+    type: "thread.create",
+    id: crypto.randomUUID(),
+    thread: "one",
+    message: { id: crypto.randomUUID(), text: "fix it" },
+  } as unknown as ThreadCreate
+  const send = () => page.send({ kind: "command", command: create }, "again")
+
+  // The page that sends has the words in its field, so no row stays.
+  mac.refuses = "First."
+  expect((await send()).state).toBe("refused")
+  await until(() => page.snapshot().rows.length === 0)
+
+  // It waits, and the machine refuses it when no page has the words.
+  mac.on = false
+  create.id = crypto.randomUUID()
+  expect((await send()).state).toBe("waiting")
+  mac.on = true
+  page.wake()
+  await until(() => page.snapshot().rows[0]?.state === "refused")
+
+  for (const why of ["Second.", "Third."]) {
+    mac.refuses = why
+    const [row] = page.snapshot().rows
+    expect((await page.retry(row?.id ?? "")).state).toBe("refused")
+    await until(() => page.snapshot().rows[0]?.reason?.message === why)
+  }
+  const [kept] = page.snapshot().rows
+  expect(kept?.body).toMatchObject({ command: { message: { text: "fix it" } } })
+  page.close()
 })

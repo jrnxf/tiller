@@ -109,7 +109,7 @@ import {
   modelRowOf,
   reportDefaultModel,
 } from "./default-model"
-import { isReadBack, makeInput, userContent, type Input } from "./input"
+import { makeInput, readMessageOf, userContent, type Input } from "./input"
 import { denyLaterRun, readCheckoutDeny } from "./later-run"
 import {
   endProcessGroup,
@@ -1785,7 +1785,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   function onMessage(turn: Turn, message: SDKMessage) {
     const mapper = turn.mapper
     if (mapper === null) return
-    const uuid = isReadBack(message) ? message.uuid : undefined
+    const uuid = readMessageOf(message)
     const draft = uuid === undefined ? undefined : turn.unread.get(uuid)
     if (uuid !== undefined && draft !== undefined) {
       turn.unread.delete(uuid)

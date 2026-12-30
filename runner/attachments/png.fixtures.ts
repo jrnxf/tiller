@@ -1,8 +1,12 @@
+import { crc32 } from "node:zlib"
+
 function chunk(name: string, data: Uint8Array): Uint8Array {
   const length = Buffer.alloc(4)
   length.writeUInt32BE(data.byteLength)
-  // The last 4 bytes are the checksum, which only a decoder reads.
-  return Buffer.concat([length, Buffer.from(name), data, Buffer.alloc(4)])
+  const named = Buffer.concat([Buffer.from(name), data])
+  const sum = Buffer.alloc(4)
+  sum.writeUInt32BE(crc32(named))
+  return Buffer.concat([length, named, sum])
 }
 
 /**

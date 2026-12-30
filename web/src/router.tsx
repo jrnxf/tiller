@@ -42,7 +42,9 @@ import { loadSavedAutomations, savedAutomations } from "@/api/saved-automations"
 import { savedList, savedThreads, savedThreadsAt } from "@/api/saved-threads"
 import { shellMachines } from "@/api/shell-machines"
 import { unsentStore } from "@/api/unsent-threads"
+import { DiagramContext } from "@/components/ai/markdown"
 import { AutomationsSkeleton } from "@/components/automations/page-frame"
+import { Diagram } from "@/components/diagram/diagram"
 import { newThreadPage } from "@/components/nav"
 import { PageHeader, ScreenError } from "@/components/page"
 import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
@@ -64,6 +66,8 @@ import {
 import { ProtocolThreadPage, ThreadPending } from "@/routes/protocol-thread"
 import { RemovedScreen } from "@/routes/removed"
 import { PAIR_PATH, SignInPage } from "@/routes/sign-in"
+
+import type { GroupStart } from "@jrnxf/tiller/chat/client"
 
 import type { AutomationFormStart } from "@/api/automation-form-start"
 import type { MachineFacts } from "@/api/other-machines"
@@ -716,6 +720,12 @@ declare module "@tanstack/history" {
      */
     noFolder?: boolean
     /**
+     * "New thread in" of a project: the new thread page opens fresh, on its
+     * machine and with its folder picked. The key of the press makes a second
+     * press open it again.
+     */
+    startIn?: GroupStart & { key: string }
+    /**
      * The entry that the thread page opens at: the `seq` of a hit of the
      * log search of the palette (thread protocol 5.22), and a key of the
      * pick, so a second hit of the open thread jumps again.
@@ -743,10 +753,18 @@ declare module "@tanstack/history" {
   }
 }
 
+const drawDiagram = (code: string, block: React.ReactNode) => (
+  <Diagram key={code} code={code}>
+    {block}
+  </Diagram>
+)
+
 export function AppRouter() {
   return (
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <DiagramContext value={drawDiagram}>
+        <RouterProvider router={router} />
+      </DiagramContext>
     </QueryClientProvider>
   )
 }

@@ -52,6 +52,7 @@ export * from "./question-card"
 // before a thread exists, `thread.create`, the trust marks and the settings
 // port of the app.
 export * from "./new-thread"
+export * from "./branch-chip"
 export * from "./settings"
 export * from "./trust"
 // The repository list of the runner and its trust marks (thread screens

@@ -236,7 +236,7 @@ export function useRunnerFacts({
                 source === HOME ? [summary] : [],
               ),
           )
-        : (threads.data ?? NO_SUMMARIES),
+        : atHome(threads.data ?? NO_SUMMARIES),
     [fromList, list, threads.data],
   )
   const self = info.data ?? kept

@@ -50,6 +50,12 @@ export default defineConfig({
       "@shared": resolve(import.meta.dirname, "../shared"),
     },
   },
+  // One file for each worker. The policy of the diagram worker lets it load
+  // no other script.
+  worker: { format: "iife" },
+  // Only a worker imports it, so the dev server finds it late, and then it
+  // loads the whole page again.
+  optimizeDeps: { include: ["mermaid"] },
   build: {
     outDir: "dist",
     emptyOutDir: true,
