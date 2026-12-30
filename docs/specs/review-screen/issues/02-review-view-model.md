@@ -1,6 +1,6 @@
 # The view model of the review
 
-Status: built on 2026-12-30.
+Status: built on 2026-12-30 in PR 1207.
 
 Wave 1. Spec: [the review screen](../spec.md), sections 3.2, 3.4, 3.5, 3.7 and 3.8. Depends on: nothing. It codes against the answer of spec section 3.3, as a type of its own until issue 01 lands.
 
