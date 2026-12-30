@@ -2,10 +2,11 @@
 // colors, cursor moves, titles, and progress bars that write one line again
 // and again.
 
-// The color and cursor sequences of a terminal (CSI), and its titles (OSC).
+// The color and cursor sequences of a terminal (CSI), and its titles (OSC). A
+// title ends at its line: one with no end must not hide the lines after it.
 const sequences =
   // oxlint-disable-next-line no-control-regex -- these are the characters to remove
-  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[@-Z\\^_])/g
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b\r\n]*(?:\u0007|\u001b\\)?|[@-Z\\^_])/g
 // oxlint-disable-next-line no-control-regex -- these are the characters to remove
 const controls = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 
@@ -13,7 +14,7 @@ const controls = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 // did not come: only that character says if the line starts again.
 const unfinished =
   // oxlint-disable-next-line no-control-regex -- these are the characters to find
-  /(?:\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]*\u001b?)?|\r+)$/
+  /(?:\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b\r\n]*\u001b?)?|\r+)$/
 
 // A title with no end must not hold back the output after it.
 const unfinishedMax = 1024
