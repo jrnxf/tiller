@@ -6,7 +6,7 @@ Spec: [the runner](../spec.md), section 5.3, the driver.
 
 ## What happens
 
-In a thread in plan mode whose turn no owner started (an automation, or another agent), the Claude driver denies each `ExitPlanMode` call. In a turn of the owner, a card opens instead. The deny text tells the agent to stay in plan mode and not call `ExitPlanMode` again (`runner/drivers/claude/driver.ts:686-693`). The driver does not count these denies. An agent that calls it again gets the same deny each time, in the same turn.
+In a thread in plan mode whose turn no owner started or steered (it is of an automation, or of another agent), the Claude driver denies each `ExitPlanMode` call. In a turn of the owner, a card opens instead. The deny text tells the agent to stay in plan mode and not call `ExitPlanMode` again (`runner/drivers/claude/driver.ts:1013-1023`). The driver does not count these denies. An agent that calls it again gets the same deny each time, in the same turn.
 
 No recorded run shows a second deny in one turn. So this issue waits.
 

@@ -8,7 +8,7 @@ The bug: "an owner plan mode does not reach the driver from the runner start". S
 
 - The risk is one line of wiring: the `ownerMode` option that `runner/main.ts` passes to `makeClaudeDriver`. A rename of the `ownerMode` field of the settings already fails typecheck. Only a deletion of the line, or a wrong constant, goes past it.
 - A test at the level that proves it needs one of two things. The first is an export of the driver options of `main.ts` that only the test uses: production code that exists for a test. The second is a full runner start with a fake Claude Code that calls `ExitPlanMode` in a plan-mode thread. That test costs seconds per run and adds the timing of a process start.
-- The driver rule itself has its test: the driver refuses `ExitPlanMode` when `ownerMode` gives the plan mode (`runner/mcp/server.test.ts`).
+- The driver rule itself has its test: the driver refuses `ExitPlanMode` when `ownerMode` gives the plan mode and `ownerAsks` says that no owner asks (`runner/mcp/server.test.ts`).
 
 A cheaper guard is open, if the owner wants one: make `ownerMode` a required field of the Claude driver config. Then a deletion of the line fails typecheck. Each `makeClaudeDriver` call in the tests must then pass it.
 
@@ -16,9 +16,9 @@ Spec: [the runner](../spec.md), section 5.3, the driver.
 
 ## What happens
 
-`runner/main.ts:308` passes the owner mode to the Claude driver: `ownerMode: () => settings().ownerMode ?? ""`. The driver reads it to refuse `ExitPlanMode` in a thread that the owner set to plan mode (`runner/drivers/claude/driver.ts:686`).
+`runner/main.ts:394` passes the owner mode to the Claude driver: `ownerMode: () => settings().ownerMode ?? ""`. The driver reads it to refuse `ExitPlanMode` in a thread that the owner set to plan mode, but only when no owner asks: no message of the owner started or steered the turn (`ownerAsks`). In a turn of the owner, a plan card opens (`runner/drivers/claude/driver.ts:1013-1023`).
 
-No test runs this line of `main.ts`. `runner/mcp/server.test.ts:736` has a copy of the same line in its own setup, so a break in `main.ts` does not fail it.
+No test runs this line of `main.ts`. `runner/mcp/server.test.ts:824` has a copy of the same line in its own setup, so a break in `main.ts` does not fail it.
 
 ## Why
 
