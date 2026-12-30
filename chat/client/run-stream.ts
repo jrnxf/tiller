@@ -90,6 +90,8 @@ export type StreamStep = {
   liveOutput: string | null
   /** True once the live output went over the cap: its start is gone. */
   liveCut: boolean
+  /** True when the agent sends no more live output, though the call runs. */
+  liveLast?: boolean
   /** The time limit of the call in seconds. Null when its tool states none. */
   limitSec: number | null
   isError: boolean
@@ -983,6 +985,7 @@ function applyToolOutput(view: RunView, frame: ApiToolOutput): RunView {
       ? text.slice(-LIVE_OUTPUT_CHARS).replace(/^[^\n]*\n(?=[^])/, "")
       : text,
     liveCut: cut,
+    liveLast: frame.last === true,
   })
 }
 

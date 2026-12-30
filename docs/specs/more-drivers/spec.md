@@ -240,7 +240,7 @@ The map of Codex:
 | `item/agentMessage/delta` | `text.delta` live, then the text of a model step at `item/completed` |
 | `item/reasoning/summaryTextDelta` | `thinking.delta` live, then a thinking step at `item/completed` |
 | `item/reasoning/textDelta` | Skipped. The summary is the text that Codex shows the user |
-| `commandExecution` | A tool step named `Bash` with the command as input. `item/commandExecution/outputDelta` goes out as `tool.output` live. `item/completed` gives `tool.result` with the output and the exit code |
+| `commandExecution` | A tool step named `Bash` with the command as input. `item/commandExecution/outputDelta` goes out as `tool.output` live. Codex 0.172.0 sends 10,000 of them for a command at most: the last one goes out with `last`, and the page says that the live output ends there. `item/completed` gives `tool.result` with the output and the exit code |
 | `fileChange` | A tool step named `Edit` (one path) or `MultiEdit` (more), with the list of `{path, kind, diff}` as input. `item/completed` gives `tool.result` |
 | `mcpToolCall`, `dynamicToolCall` | A tool step with the server and tool name, its input and its result |
 | `webSearch` | A tool step named `WebSearch` with the query |

@@ -64,6 +64,8 @@ export type TerminalView = {
   /** The part after the cut of a result. */
   tail: string | null
   cut: TerminalCut | null
+  /** True when the output stands still, though the command runs. */
+  stands?: boolean
   /** The output as the model got it, for the copy button. */
   text: string
 }
@@ -152,6 +154,7 @@ export function terminalView(step: StreamStep): TerminalView {
       head: withoutLineEnd(text),
       tail: null,
       cut: step.liveCut ? { at: "start" } : null,
+      stands: step.status === "running" && step.liveLast === true,
       text,
     }
   }

@@ -809,6 +809,8 @@ export type OpenToolOutput = {
   text: string
   /** True when the start of the output is gone. */
   cut: boolean
+  /** True when no more output comes while the call runs. */
+  last?: true
 }
 
 /** What is open now: the partial block, and the output of each running call. */
@@ -870,6 +872,8 @@ export type SessionFrame<E extends { type: string } = SessionEvent> =
       cut?: true
       /** The text is the whole output so far: it replaces what the page has. */
       replace?: true
+      /** No more output comes while the call runs. */
+      last?: true
       segment?: string
     }
   | {

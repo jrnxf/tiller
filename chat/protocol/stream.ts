@@ -84,6 +84,9 @@ export type ApiToolOutput = {
   // True on a delta that is the whole output so far, as when a progress bar
   // writes its line again. It replaces what the client has, with no cut.
   replace?: true
+  // True when no more output comes while the call runs. The result holds the
+  // rest.
+  last?: true
 }
 
 // The command of a Bash call while the model writes it (spec live run

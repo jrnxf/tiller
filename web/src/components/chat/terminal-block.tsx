@@ -146,6 +146,7 @@ function useFollowEnd(
   ref: React.RefObject<HTMLElement | null>,
   text: string,
   live: boolean,
+  stands: boolean,
 ): React.UIEventHandler<HTMLElement> {
   const atEnd = React.useRef(true)
   React.useLayoutEffect(() => {
@@ -153,8 +154,8 @@ function useFollowEnd(
     if (live && element !== null && atEnd.current) {
       element.scrollTop = element.scrollHeight
     }
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- new text scrolls to the end again
-  }, [ref, text, live])
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- new text or a new line at the end scrolls there again
+  }, [ref, text, live, stands])
   return React.useCallback((event) => {
     const element = event.currentTarget
     atEnd.current =
@@ -236,7 +237,7 @@ export function TerminalBlock({
   /** One line under the output, as "Ran for 2s". */
   foot?: string
 }) {
-  const { command, end, head, tail, cut } = view
+  const { command, end, head, tail, cut, stands = false } = view
   const [open, setOpen] = React.useState(false)
   const [wrap, setWrap] = React.useState(false)
   const title = React.useRef<HTMLDivElement>(null)
@@ -244,7 +245,7 @@ export function TerminalBlock({
   const overflows = useOverflows(title, firstLine)
   const live = end.kind === "running"
   const content = React.useRef<HTMLPreElement>(null)
-  const onScroll = useFollowEnd(content, head, live)
+  const onScroll = useFollowEnd(content, head, live, stands)
   // An open command has no cut text, so it keeps its arrow.
   const folds = open || overflows || command.includes("\n")
   return (
@@ -310,6 +311,11 @@ export function TerminalBlock({
           </CodeBlockLine>
         ) : (
           <CodeBlockLine>{head}</CodeBlockLine>
+        )}
+        {stands && (
+          <CutLine className="mt-1.5">
+            The live output ends here. The rest shows when the command ends.
+          </CutLine>
         )}
         {cut?.at === "end" && (
           <CutLine className="mt-1.5">

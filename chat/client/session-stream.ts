@@ -454,6 +454,7 @@ function reduceFrame(
               text: frame.text,
               ...(frame.cut ? { cut: true as const } : {}),
               ...(frame.replace ? { replace: true as const } : {}),
+              ...(frame.last ? { last: true as const } : {}),
             }
           : frame.kind === "command"
             ? {
@@ -495,6 +496,7 @@ function reduceFrame(
             text: output.text,
             snapshot: true,
             ...(output.cut ? { cut: true as const } : {}),
+            ...(output.last ? { last: true as const } : {}),
           }
           next = runFrame(next, { event: data.type, data })
         }
@@ -598,6 +600,7 @@ export function parseSseFrame(
         text: output.text,
         ...(output.cut ? { cut: true as const } : {}),
         ...(output.replace ? { replace: true as const } : {}),
+        ...(output.last ? { last: true as const } : {}),
       }
     }
     case "command.delta": {

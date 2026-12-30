@@ -57,6 +57,7 @@ type Call = {
   /** What the page has. */
   shown: string
   shownCut: boolean
+  shownLast: boolean
   /** The pause after an update. */
   pause: unknown
   /** True when output came in the pause. */
@@ -96,6 +97,7 @@ export function liveOutputSink(
         cut: false,
         shown: "",
         shownCut: false,
+        shownLast: false,
         pause: null,
         waits: false,
       }
@@ -127,11 +129,13 @@ export function liveOutputSink(
     // A cut can leave no text that is safe to show. The old text stays.
     if (text === "") return
     const adds = call.cut === call.shownCut && text.startsWith(call.shown)
-    if (adds && text.length === call.shown.length) return
+    const last = call.delta.last === true
+    if (adds && text === call.shown && last === call.shownLast) return
     const { cut: _cut, replace: _replace, ...delta } = call.delta
     const sent = adds ? text.slice(call.shown.length) : text
     call.shown = text
     call.shownCut = call.cut
+    call.shownLast = last
     call.pause = timers.set(
       () => {
         call.pause = null

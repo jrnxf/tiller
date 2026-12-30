@@ -723,6 +723,11 @@ export type ToolOutputEvent = {
    * it: a progress bar wrote its line again.
    */
   replace?: true
+  /**
+   * The agent sends no more output of this call while it runs, though the
+   * command goes on. The result holds the rest.
+   */
+  last?: true
   stored: false
 }
 

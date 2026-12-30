@@ -112,6 +112,7 @@ export function trackOpen(): OpenTracker {
             toolUseId: delta.toolUseId,
             text: over ? text.slice(-TOOL_OUTPUT_CHARS) : text,
             cut: over || delta.cut === true || (adds && (open?.cut ?? false)),
+            ...(delta.last ? { last: true } : {}),
           })
           return
         }
@@ -130,12 +131,7 @@ export function trackOpen(): OpenTracker {
             : { step: block.step, kind: block.kind, text: block.text },
         toolOutputs: [...outputs.values()]
           .toSorted((a, b) => a.step - b.step)
-          .map(({ step, toolUseId, text, cut }) => ({
-            step,
-            toolUseId,
-            text,
-            cut,
-          })),
+          .map(({ turn: _turn, ...output }) => output),
       }
     },
     clear,
