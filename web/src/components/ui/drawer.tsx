@@ -47,6 +47,9 @@ function DrawerContent({
           data-slot="drawer-content"
           className={cn(
             "pointer-events-auto relative flex max-h-[85dvh] w-full [transform:translateY(var(--drawer-swipe-movement-y,0px))] flex-col rounded-t-[14px] bg-background text-sm text-foreground shadow-[0_-10px_30px_-10px_rgb(0_0_0/0.3)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] outline-none data-ending-style:[transform:translateY(100%)] data-ending-style:duration-[calc(var(--drawer-swipe-strength,1)*300ms)] data-starting-style:[transform:translateY(100%)] data-swiping:duration-0",
+            // With reduced motion the sheet fades in its place. It still
+            // follows the finger.
+            "motion-reduce:transition-opacity motion-reduce:data-ending-style:[transform:translateY(var(--drawer-swipe-movement-y,0px))] motion-reduce:data-ending-style:opacity-0 motion-reduce:data-starting-style:[transform:none] motion-reduce:data-starting-style:opacity-0",
             className,
           )}
           {...props}
