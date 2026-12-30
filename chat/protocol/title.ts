@@ -3,13 +3,31 @@
 // 5.2). The runner gives it to the summary of a thread that has no title,
 // and the header of a thread shows the same words.
 
+import { z } from "zod"
+
 import { messageParts, nameOf } from "./thread-reference"
 
 /**
- * The longest title: the first line of a message, and a name that a person
- * types in Rename.
+ * The longest title, as `titleLength` counts it: the first line of a message,
+ * and a name that a person types in Rename or an agent gives.
  */
 export const TITLE_MAX = 120
+
+/** The length of a title in code points, so an emoji counts as one. */
+export function titleLength(title: string): number {
+  let length = 0
+  for (const _ of title) length++
+  return length
+}
+
+/** The name of a rename: the dialog, the runner and the agent tool share it. */
+export const titleSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((title) => titleLength(title) <= TITLE_MAX, {
+    message: `A title has at most ${TITLE_MAX} characters.`,
+  })
 
 /**
  * The mark at the start of a line that `firstLine` drops: a heading, a list
@@ -60,5 +78,9 @@ export function firstLine(text: string): string {
       .split("\n")
       .map((l) => plainLine(l.replace(LINE_MARK, "")))
       .find((l) => l !== "") ?? ""
-  return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1)}…` : line
+  // A line of this many code units has no more code points.
+  if (line.length <= TITLE_MAX || titleLength(line) <= TITLE_MAX) return line
+  // A code point has at most two code units, so the head holds the cut.
+  const head = Array.from(line.slice(0, TITLE_MAX * 2))
+  return `${head.slice(0, TITLE_MAX - 1).join("")}…`
 }

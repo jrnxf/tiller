@@ -283,7 +283,7 @@ A command is `{ id, thread, type, ... }`. The sender makes the id, a UUID. An ap
 | `approval.answer` | The id of the approval, the answer or an option id, and a note | `answerApproval` |
 | `question.answer` | The id of the question, and `skip` or `{ answers }` with one reply for each question (`{ labels }`, `{ text }` or `{ skipped: true }`) | New |
 | `option.set` | The id of an option and its value | `setOption` |
-| `thread.update` | A title, or the archived mark | New |
+| `thread.update` | A title of at most 120 characters (`titleSchema`, which counts code points), or the archived mark | New |
 | `thread.delete` | Nothing | New |
 | `task.stop` | `task`, the id of a live task of the thread. A task that the list no longer holds gets an accepted receipt with no effect | New (runner spec 5.13) |
 | `pr.merge` | `repository`, `number` and `when`: `now`, `green` (merge when the checks pass) or `off` (take back "merge when green"). Optional: `head`, the head commit that the owner saw. The runner then merges only that commit | New (tools for threads spec 5.9) |

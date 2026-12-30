@@ -14,6 +14,7 @@ import {
   isSettled,
   isSnoozeHeld,
   TITLE_MAX,
+  titleLength,
   type ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 import { useNavigate } from "@tanstack/react-router"
@@ -669,7 +670,8 @@ export function RenameDialog({
   const next = text.trim()
   // A name that is too long stays whole in the field: a field that cuts it
   // lost the end of the name with no word.
-  const long = next.length > TITLE_MAX
+  const length = titleLength(next)
+  const long = length > TITLE_MAX
   const valid = next !== "" && !long
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -687,7 +689,7 @@ export function RenameDialog({
             <DialogTitle>Rename the thread</DialogTitle>
             <DialogDescription id={helpId} aria-live="polite">
               {long
-                ? `Use ${TITLE_MAX} characters or fewer. This name has ${next.length}.`
+                ? `Use ${TITLE_MAX} characters or fewer. This name has ${length}.`
                 : "The name shows in the list and on the thread page."}
             </DialogDescription>
           </DialogHeader>
