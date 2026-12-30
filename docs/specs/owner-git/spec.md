@@ -134,7 +134,7 @@ With no `origin` remote on github.com, "Push" and "Create PR" can never work, so
 - The caps are those of T3 Code (section 2.2). No other product states a cap.
 - The runner makes one Agent SDK call with Haiku 5.5 (`claude-haiku-5-5`), no tools, no setting sources, no saved session, a JSON answer, `maxTurns` 3, a private folder in the data folder as its working folder, and a 15s limit.
 - The answer goes to the session field `gitDraft`, not to the log: "choice 1 = session field". Each device of the thread sees it.
-- The dialog says what the model read: "Drafted by Haiku 5.5 from the 4 ticked files." When text was cut, it adds which file was cut. A "Draft again" button sends `git.draft` again.
+- The dialog says what the model read: "Drafted by Haiku 5.5 from the 4 ticked files." When text was cut, it adds which file was cut. A "Rewrite" button sends `git.draft` again.
 - A failed or late draft leaves an empty message box and a line that says the draft failed. The owner can still write the message.
 
 ### 5.5 During a turn
@@ -170,7 +170,7 @@ The owner took the recommended option of each choice on 2026-12-23, after a revi
 
 1. **Owner commits are not signed.** `gpg.program` and `gpg.ssh.program` in a git config that an agent can write would run agent code. The dialog says "This commit is not signed." This part ships in no release until the owner confirms it.
 2. **A path with a clean filter refuses the commit.** A clean filter runs a program at `git add`. The Changes head shows the reason in place of the button: "A changed file uses a git filter, so commit it from a terminal." Git LFS repositories lose the button until the follow-up of section 10.
-3. **The draft lives in memory.** No store table and no migration. A restart of the runner drops a draft, and the owner presses "Draft again".
+3. **The draft lives in memory.** No store table and no migration. A restart of the runner drops a draft, and the owner presses "Rewrite".
 
 ## 7. Questions
 

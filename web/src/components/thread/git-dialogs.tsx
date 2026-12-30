@@ -100,7 +100,7 @@ export type Ask = { id: string; end: "running" | "refused" | "late" }
 
 /**
  * Ends the ask `id` as `end`. An answer of an earlier ask changes nothing:
- * its fetch can end after "Draft again" sent the next one.
+ * its fetch can end after "Rewrite" sent the next one.
  */
 export function endAsk(
   ask: Ask | null,
@@ -127,9 +127,8 @@ export function draftState(
 }
 
 /**
- * Sends `git.draft` once when the dialog opens, and again on "Draft
- * again". The ref keeps a second effect run (React strict mode) from a
- * second ask.
+ * Sends `git.draft` once when the dialog opens, and again on "Rewrite".
+ * The ref keeps a second effect run (React strict mode) from a second ask.
  */
 function useAsk(
   thread: string,
@@ -222,7 +221,7 @@ function DraftNote({
     modelLabelOf,
   )
   return (
-    // Under 10rem of room the line takes the whole width and "Draft again"
+    // Under 10rem of room the line takes the whole width and "Rewrite"
     // goes under it, at the right: beside it, the line was one word wide.
     <div className="flex min-h-7 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
       <p
@@ -245,7 +244,7 @@ function DraftNote({
         onClick={onAgain}
         disabled={!canAgain || state === "drafting"}
       >
-        Draft again
+        Rewrite
       </Button>
     </div>
   )
