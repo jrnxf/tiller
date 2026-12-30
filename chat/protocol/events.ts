@@ -589,79 +589,10 @@ export type ModelRefusalEvent = {
 }
 
 /**
- * The spend of a sandbox run so far, from its model proxy (M4 6.11). The
- * service writes it from the host each time a figure changes, so the run
- * page shows it live. The run row holds the cost of the written records.
- */
-export type ModelSpendEvent = {
-  type: "model.spend"
-  /**
-   * The figure of the spend cap: `spentUsd` plus `heldUsd`. A line of an
-   * older log has only this figure.
-   */
-  usd: number
-  /** The cost of the replies that ended. It never goes down. */
-  spentUsd?: number
-  /**
-   * The worst cost of the requests that are open, held against the cap. It
-   * is 0 between two requests.
-   */
-  heldUsd?: number
-}
-
-/**
- * The runner saw the container of the run change state (interactive
- * session spec 5.7). `starting`: an open of the workspace began, at the
- * first stream or at the start after a wait. `running`: `claude` is
- * attached to the container. `stopped`: the run waits, and its container
- * stopped. The runner writes it from the host, never from the stream of
- * `claude`, so code in the sandbox cannot forge it.
- * After the end of the run, `ApiRun.workspace` gives the state.
- */
-export type SandboxEvent = {
-  type: "sandbox"
-  state: SandboxState
-}
-
-export type SandboxState = "starting" | "running" | "stopped"
-
-/**
- * What a process in the sandbox reaches through the egress proxy (M4 6.8).
- * The type lives here, as the protocol imports nothing from outside chat/.
- */
-export type NetworkLevel = "none" | "limited" | "full"
-
-/**
- * A start of the sandbox at another network level than the start before it
- * (M4 6.15): the owner lowered the level of the repository while the run
- * waited. A raise applies only to a new run, so a resume never goes up. The
- * service writes it from the host, as `sandbox`.
- */
-export type SandboxNetworkEvent = {
-  type: "sandbox.network"
-  from: NetworkLevel
-  to: NetworkLevel
-}
-
-/**
- * What a new run says about the run profile of its repository (run profile
- * spec 3.7), at its first start. `none`: the default branch has no profile,
- * so the run gets the platform defaults. `waiting`: the default branch has a
- * profile with no approval, so the run gets the defaults. `changed`: the
- * default branch holds other content than the approved profile, which the
- * run gets. `building`: the start builds the image of the profile (3.6),
- * at any start. The runner writes it from the host, as `sandbox`.
- */
-export type SandboxProfileEvent = {
-  type: "sandbox.profile"
-  notice: "none" | "waiting" | "changed" | "building"
-}
-
-/**
- * The agent showed a file of its sandbox to the owner with chat.show. The
- * service stored the bytes as an attachment, and writes this from the host,
- * as `sandbox`. It keeps the reference, never the bytes. The transcript
- * shows the file at the call `toolUseId`.
+ * The agent showed a file to the owner with chat.show. The runner stored the
+ * bytes as an attachment, and writes this event itself. It keeps the
+ * reference, never the bytes. The transcript shows the file at the call
+ * `toolUseId`.
  */
 export type ChatShowEvent = {
   type: "chat.show"
@@ -669,43 +600,6 @@ export type ChatShowEvent = {
   file: AttachmentRef
   /** The caption of the call, or null for none. */
   caption: string | null
-}
-
-/**
- * How one step of a check ended (run profile spec 3.5). `memory_kill`: the
- * kernel killed a process of the step for memory. `not_run`: an earlier step
- * failed, so this one did not run.
- */
-export type CheckStepState =
-  | "pass"
-  | "fail"
-  | "timeout"
-  | "memory_kill"
-  | "not_run"
-
-/** One step of a check block. */
-export type CheckStepRecord = {
-  name: string
-  state: CheckStepState
-  /** The time of the step in ms. Null for a step that did not run. */
-  durationMs: number | null
-  /** The exit code. Null for a pass, a step that did not run, or a lost one. */
-  exitCode: number | null
-  /** The memory peak of the sandbox at a memory kill, in bytes, or null. */
-  peakBytes: number | null
-}
-
-/**
- * One run of the check of the repository (run profile spec 3.5): from the
- * tool check.run, or from the gate of pr.open. The runner writes it from the
- * host, as `chat.show`. The transcript shows it at the call `toolUseId`.
- */
-export type CheckEvent = {
-  type: "check"
-  toolUseId: string
-  source: "check.run" | "pr.open"
-  passed: boolean
-  steps: CheckStepRecord[]
 }
 
 /**
@@ -730,11 +624,8 @@ export type PlanEvent = {
 /** A line that the runner writes into the stream of a live run. */
 export type ServiceLineEvent =
   | ChatShowEvent
-  | CheckEvent
   | ModelRefusalEvent
-  | ModelSpendEvent
   | RateLimitSampleEvent
-  | SandboxEvent
 
 export type StoredEventBody =
   | RunStartEvent
@@ -761,12 +652,7 @@ export type StoredEventBody =
   | NoteEvent
   | RunCancelEvent
   | ModelRefusalEvent
-  | ModelSpendEvent
-  | SandboxEvent
-  | SandboxNetworkEvent
-  | SandboxProfileEvent
   | ChatShowEvent
-  | CheckEvent
   | PlanEvent
 
 /** An event for the event log, with its sequence number in the run. */
