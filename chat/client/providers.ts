@@ -73,6 +73,38 @@ export function modelLabelOf(id: string): string {
   )
 }
 
+type ModelRow = { value: string; label: string }
+
+/**
+ * The row that names the same model as the default row (""), or undefined. A
+ * runner that knows the default gives its row the name of that model.
+ */
+function twinOf<T extends ModelRow>(rows: readonly T[]): T | undefined {
+  const first = rows.find((row) => row.value === "")
+  return first && rows.find((r) => r.value !== "" && r.label === first.label)
+}
+
+/**
+ * The rows of a model menu, with one row for the default model. The row that
+ * follows the default stays. Only when the owner fixed that model by its id
+ * does the row of the id stay, so the menu never says that such a thread
+ * follows the default.
+ */
+export function modelRows<T extends ModelRow>(
+  rows: readonly T[],
+  shown: string,
+): readonly T[] {
+  const twin = twinOf(rows)
+  if (twin === undefined) return rows
+  const out = shown === twin.value ? "" : twin.value
+  return rows.filter((row) => row.value !== out)
+}
+
+/** The id of the model that `value` runs: "" is the default of the agent. */
+export function modelIdOf(rows: readonly ModelRow[], value: string): string {
+  return value === "" ? (twinOf(rows)?.value ?? "") : value
+}
+
 /**
  * The name of a provider by its id, for a summary that holds only the id:
  * "Claude". A provider that the app does not know shows its id with a

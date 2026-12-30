@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test"
 
-import { modelLabel, modelLabelOf, readProviders } from "./providers"
+import {
+  modelIdOf,
+  modelLabel,
+  modelLabelOf,
+  modelRows,
+  readProviders,
+} from "./providers"
 
 describe("modelLabel", () => {
   // The bug: a dated id shows its date as the version, "Opus 5.20260101".
@@ -40,4 +46,23 @@ test("a reason that the app does not know still gives the provider list", async 
   const providers = await readProviders(async () => Response.json(body))
 
   expect(providers.map((p) => p.notReady)).toEqual(["signed_out", undefined])
+})
+
+// The risk: the one row of the default model turns a thread that follows the
+// default into a thread with a fixed model, or the other way, with no pick.
+test("the default model has one row, which keeps what the thread does", () => {
+  const rows = [
+    { value: "", label: "Opus 5.5" },
+    { value: "claude-opus-5-5", label: "Opus 5.5" },
+    { value: "claude-haiku-5-5", label: "Haiku 5.5" },
+  ]
+  const values = (shown: string) => modelRows(rows, shown).map((r) => r.value)
+  expect(values("")).toEqual(["", "claude-haiku-5-5"])
+  expect(values("claude-haiku-5-5")).toEqual(["", "claude-haiku-5-5"])
+  expect(values("claude-opus-5-5")).toEqual([
+    "claude-opus-5-5",
+    "claude-haiku-5-5",
+  ])
+  expect(modelIdOf(rows, "")).toBe("claude-opus-5-5")
+  expect(modelRows([{ value: "", label: "Default" }], "")).toHaveLength(1)
 })

@@ -10,7 +10,7 @@ import {
   messageFits,
   notesProblem,
 } from "../protocol"
-import { CLAUDE_PROVIDER, modeName, modelLabelOf } from "./providers"
+import { CLAUDE_PROVIDER, modeName, modelLabelOf, modelRows } from "./providers"
 import { isSentDraft } from "./session-stream"
 import { deviceZone } from "./time-zone"
 
@@ -204,7 +204,7 @@ export function modelPick(
       option: option.id,
       value: option.value,
       label,
-      choices,
+      choices: modelRows(choices, sent ?? option.value),
       waiting: waitingFor(sent, option.value),
     },
     effort,
