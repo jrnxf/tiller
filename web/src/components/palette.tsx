@@ -59,11 +59,14 @@ const PaletteSentence = React.lazy(() =>
 /**
  * The handlers of the "Go to" items that are not a route. A handler that
  * opens a layer or shows a row returns the element that takes the focus
- * when the palette closes. With none, the focus goes back where it was.
+ * when the palette closes, or false when that layer takes it by itself. With
+ * none, the focus goes back where it was.
  */
 export type PaletteActions = Partial<
-  Record<PaletteAction, () => (() => HTMLElement | null) | void>
+  Record<PaletteAction, (from: HTMLElement | null) => FocusAfter | false | void>
 >
+/** `from` had the focus when the palette opened. */
+type FocusAfter = (from: HTMLElement | null) => HTMLElement | null
 
 /** The wait after the last key press before the log search asks. */
 const LOG_SEARCH_WAIT_MS = 150
@@ -168,11 +171,12 @@ function MoreRow({ children }: { children: React.ReactNode }) {
 
 function ItemBody({ item }: { item: PaletteItem }) {
   let lead: React.ReactNode
-  let hint = item.hint
+  const { hint } = item
+  let key: string | null = null
   if (item.kind === "go") {
     lead = <item.goTo.icon aria-hidden />
-    if (hint === null && item.goTo.key !== undefined) {
-      hint = keyLabel(keyRow(item.goTo.key).chord)
+    if (item.goTo.key !== undefined) {
+      key = keyLabel(keyRow(item.goTo.key).chord)
     }
   } else if (item.kind === "thread" || item.kind === "hit") {
     lead = (
@@ -194,9 +198,10 @@ function ItemBody({ item }: { item: PaletteItem }) {
       <span data-slot="palette-label" className="min-w-0 truncate">
         {item.label}
       </span>
-      {hint !== null && (
-        <span className="ml-auto max-w-60 shrink-0 truncate text-xs text-muted-foreground">
-          {hint}
+      {(hint !== null || key !== null) && (
+        <span className="ml-auto flex max-w-60 shrink-0 gap-2.5 text-xs text-muted-foreground">
+          {hint !== null && <span className="truncate">{hint}</span>}
+          {key !== null && <span>{key}</span>}
         </span>
       )}
     </>
@@ -425,7 +430,7 @@ export function Palette({
   // action that opens a layer or shows a row names the element instead.
   const from = React.useRef<HTMLElement | null>(null)
   const picked = React.useRef(false)
-  const focusTo = React.useRef<(() => HTMLElement | null) | null>(null)
+  const focusTo = React.useRef<FocusAfter | null>(null)
   React.useLayoutEffect(() => {
     if (open && document.activeElement instanceof HTMLElement) {
       from.current = document.activeElement
@@ -478,7 +483,9 @@ export function Palette({
         state: { openAt: { seq: item.seq, key: crypto.randomUUID() } },
       })
     } else if ("action" in item.goTo) {
-      focusTo.current = actions[item.goTo.action]?.() ?? null
+      const focus = actions[item.goTo.action]?.(from.current)
+      if (focus === false) picked.current = true
+      else focusTo.current = focus ?? null
     } else if (item.goTo.to === newThreadPage.to) {
       // The phone opens the new thread above its home list (issue 09).
       const to = newThreadTo(isPhoneNow())
@@ -491,7 +498,7 @@ export function Palette({
   }
 
   const finalFocus = () => {
-    const named = focusTo.current?.()
+    const named = focusTo.current?.(from.current)
     if (named) return named
     if (picked.current) return false
     return from.current?.isConnected && from.current !== document.body

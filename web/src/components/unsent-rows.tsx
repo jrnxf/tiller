@@ -4,12 +4,12 @@
 import {
   placeLabel,
   providerLabelOf,
-  shortAge,
+  restAge,
   shortNameIn,
   type ThreadGroup,
   type UnsentThread,
 } from "@jrnxf/tiller/chat/client"
-import { plainLinks } from "@jrnxf/tiller/chat/protocol"
+import { plainLinks, plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router"
 import { SquarePenIcon, XIcon } from "lucide-react"
 import * as React from "react"
@@ -53,7 +53,8 @@ function titleOf({ text, files }: UnsentThread): string {
   const line = plainLinks(text.trimStart().split("\n", 1)[0] ?? "")
     .trim()
     .slice(0, 300)
-  if (line) return line
+  const title = plainTitle(line)
+  if (title !== null) return title
   const [file] = files
   return files.length === 1 && file !== undefined
     ? file.name
@@ -169,7 +170,7 @@ function Row({
 }) {
   const titleId = React.useId()
   const row = React.useRef<HTMLDivElement>(null)
-  const age = useClockValue((now) => shortAge(now - draft.createdAt))
+  const age = useClockValue((now) => restAge(now - draft.createdAt))
   const { folder, provider } = draft
   const place = {
     folder: folder?.folder || undefined,

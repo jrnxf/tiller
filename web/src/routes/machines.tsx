@@ -3,7 +3,7 @@
 // with its live threads or the state of its connection. "Add over SSH" adds
 // a machine (spec 5.26). No runner gives the numbers of its machine (load,
 // memory, disk), so no card shows them.
-import { type ListThread } from "@jrnxf/tiller/chat/client"
+import { type ListThread, titleOf } from "@jrnxf/tiller/chat/client"
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
@@ -248,7 +248,7 @@ export function ThisMacCard() {
               <RunLine
                 key={thread.summary.id}
                 thread={thread.summary.id}
-                title={thread.summary.title ?? "New thread"}
+                title={titleOf(thread.summary)}
                 machine={thread.source}
                 mark={
                   label === ""

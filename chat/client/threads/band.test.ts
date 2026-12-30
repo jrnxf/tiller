@@ -22,6 +22,8 @@ test("the band model gives the status and the label of each state name", () => {
     ["waiting", 22 * MINUTE, "Waiting 22m", "Waiting 22m"],
     ["failed", 26 * 60 * MINUTE, "Failed", "Failed 1d"],
     ["idle", 3 * 60 * MINUTE, "3h", "Done 3h"],
+    // Bug: a turn that just ended said "0s".
+    ["idle", 0, "now", "Done now"],
     ["ended", 2 * 24 * 60 * MINUTE, null, "Ended 2d"],
   ]
   for (const [state, ago, status, label] of rows) {

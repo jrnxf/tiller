@@ -4,6 +4,8 @@
 // key anywhere else. The main process cannot import this file, so the shell
 // sends it the menu keys (`menuKeys`, through `setMenuKeys`).
 
+import { shell } from "./shell"
+
 import type { MenuCommand, MenuKeys } from "../../../desktop/contract"
 
 const isMac =
@@ -331,6 +333,9 @@ export function keyRow(id: KeyId): KeyRow {
   if (row === undefined) throw new Error(`No key ${id}.`)
   return row
 }
+
+/** The key of New thread here: a browser keeps ⌘N for its own window. */
+export const newThreadKey: KeyId = shell ? "new-thread" : "new-thread-key"
 
 const NAMES: Record<string, string> = {
   ",": ",",

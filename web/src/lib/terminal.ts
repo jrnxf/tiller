@@ -12,10 +12,11 @@ import * as React from "react"
 /** The threads whose drawer shows. */
 const open = new Set<string>()
 /**
- * The drawers on the page, by thread, each with what it does on an open:
- * only a thread with one can open.
+ * The drawers on the page, by thread: only a thread with one can open.
+ * `opened` runs on an open, and `field` is the composer beside the drawer.
  */
-const hosts = new Map<string, Set<() => void>>()
+type Host = { opened: () => void; field: () => HTMLElement | null }
+const hosts = new Map<string, Set<Host>>()
 const listeners = new Set<() => void>()
 
 function emit() {
@@ -37,9 +38,32 @@ export function toggleTerminal(thread: string) {
     open.delete(thread)
   } else {
     open.add(thread)
-    for (const opened of drawers) opened()
+    for (const { opened } of drawers) opened()
   }
   emit()
+}
+
+/** True while the page has a drawer for the thread, shown or not. */
+export function useHasTerminal(thread: string | undefined): boolean {
+  return React.useSyncExternalStore(
+    subscribe,
+    () => thread !== undefined && hosts.has(thread),
+    () => false,
+  )
+}
+
+/** True while the drawer of the thread shows. */
+export function terminalShows(thread: string): boolean {
+  return open.has(thread)
+}
+
+/** The composer beside the drawer of a thread: it takes the focus on a hide. */
+export function terminalField(thread: string): HTMLElement | null {
+  for (const { field } of hosts.get(thread) ?? []) {
+    const element = field()
+    if (element !== null) return element
+  }
+  return null
 }
 
 /** Hides the drawer of a thread. */
@@ -62,7 +86,11 @@ export function useTerminalOpen(thread: string): boolean {
  * host that mounts on a thread whose drawer shows, such as on a return to
  * the thread, runs `onOpen` before the first paint.
  */
-export function useTerminalHost(thread: string, onOpen: () => void) {
+export function useTerminalHost(
+  thread: string,
+  onOpen: () => void,
+  field: React.RefObject<HTMLElement | null> | undefined,
+) {
   const latest = React.useRef(onOpen)
   React.useLayoutEffect(() => {
     latest.current = onOpen
@@ -73,16 +101,19 @@ export function useTerminalHost(thread: string, onOpen: () => void) {
   React.useLayoutEffect(() => {
     const opened = () => latest.current()
     const drawers = hosts.get(thread) ?? new Set()
-    drawers.add(opened)
+    const host: Host = { opened, field: () => field?.current ?? null }
+    drawers.add(host)
     hosts.set(thread, drawers)
+    if (drawers.size === 1) emit()
     if (open.has(thread)) opened()
     return () => {
-      drawers.delete(opened)
+      drawers.delete(host)
       if (drawers.size === 0 && hosts.get(thread) === drawers) {
         hosts.delete(thread)
+        emit()
       }
     }
-  }, [thread])
+  }, [thread, field])
 }
 
 /** The height limits of the drawer, as T3 Code has them. */

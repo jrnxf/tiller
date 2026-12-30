@@ -6,7 +6,9 @@
 // stopped turn writes its end after the message of the next turn. No React
 // and no DOM, so `bun test` covers it.
 import {
+  askedWords,
   causeOf,
+  descriptionOf,
   foldTurn,
   fromSdkName,
   prLinkEventSchema,
@@ -34,6 +36,7 @@ import {
   type ThreadStartEvent,
   type TurnFold,
   type UserMessageEvent,
+  plainTitle,
 } from "../protocol"
 import {
   automationReceiptOf,
@@ -49,7 +52,13 @@ import {
   openCardOf,
   type OpenCard,
 } from "./open-card"
-import { classifyCall, shortPath, workFolder } from "./outline"
+import {
+  classifyCall,
+  shortPath,
+  workFolder,
+  type CalledTool,
+  type CallKind,
+} from "./outline"
 import { limitHolds, limitWindowName } from "./owner-label"
 import { closedQuestionOf, type AnsweredQuestion } from "./question-card"
 import { noticeFromOf, type NoticeFrom } from "./sender"
@@ -106,12 +115,14 @@ export type ThreadStep = {
 }
 
 /**
- * The live row: "Run `bun test`", or "Thinking", with the time of the turn.
+ * The live row: "Run `bun test`", or "Thinking", with the time of its step.
  * `key` names what the row shows (`step:<n>` for a call, `thinking`), so a
- * row whose clock or argument changes stays the same row.
+ * row whose clock or argument changes stays the same row. Two thoughts in a
+ * row share a key, and `step` tells whose time `ms` is.
  */
 export type LiveRow = {
   key: string
+  step: number
   verb: string
   argument: string
   ms: number
@@ -394,7 +405,7 @@ function isUserMessage(event: SessionEvent): event is UserMessageEvent {
 }
 
 /** The name of a tool as its definition names it: `thread.start`. */
-function toolNameOf(name: string | null): string | null {
+export function toolNameOf(name: string | null): string | null {
   if (name === null || !name.startsWith("mcp__")) return name
   try {
     return fromSdkName(name)
@@ -486,28 +497,36 @@ function approvalWaits(entries: readonly ThreadEntry[]): Wait[] {
 function verbOf(step: StreamStep, folder: string | null): string {
   if (step.kind === "thinking") return "Thought"
   if (step.kind === "text") return "Said"
-  const child = childStepOf(step)
-  if (child !== null) return child.kind === "start" ? "Start" : "Wait"
-  switch (classifyCall(step, folder).kind) {
-    case "read":
-      return "Read"
-    case "search":
-      return "Search"
-    case "list":
-      return "List"
-    case "edit":
-      return "Edit"
-    case "delete":
-      return "Delete"
-    case "run":
-      return "Run"
-    case "task":
-      return "Plan"
-    case "skill":
-      return "Skill"
-    case "other":
-      return toolNameOf(step.toolName) ?? "Call"
-  }
+  return callVerb(step, folder)
+}
+
+/**
+ * The verb of a call. The row of a thread reads it too (./latest-line), so a
+ * call has one name in the list and in the thread.
+ */
+export function callVerb(step: CalledTool, folder: string | null): string {
+  const name = toolNameOf(step.toolName)
+  if (name === "thread.start") return "Start"
+  if (name === "thread.wait") return "Wait"
+  return kindVerb(classifyCall(step, folder).kind) ?? name ?? "Call"
+}
+
+/** The verb of what a call does. Null: the name of the tool says it. */
+const KIND_VERBS: Readonly<Record<CallKind, string | null>> = {
+  read: "Read",
+  search: "Search",
+  list: "List",
+  edit: "Edit",
+  delete: "Delete",
+  run: "Run",
+  task: "Plan",
+  skill: "Skill",
+  other: null,
+}
+
+/** The verb of a kind, or null for a kind with none or one not known. */
+export function kindVerb(kind: string): string | null {
+  return Object.hasOwn(KIND_VERBS, kind) ? KIND_VERBS[kind as CallKind] : null
 }
 
 function argumentOf(step: StreamStep, folder: string | null): string {
@@ -581,7 +600,8 @@ function threadStep(
 const TEXT = "text"
 
 /**
- * The live row of a running turn, with the time of the turn. A call shows
+ * The live row of a running turn, with the time of its own step from the
+ * start of the step: the header has the time of the turn. A call shows
  * its verb and argument. A thinking step that streams says "Thinking".
  * Nothing else says "Thinking": not the wait from the start to the first
  * step, not a gap between two steps, and not a call that writes its input,
@@ -598,24 +618,27 @@ function liveStepOf(
   folder: string | null,
   waits: readonly Wait[],
   now: number,
-  workMs: number,
 ): LiveRow | typeof TEXT | null {
   const call = steps.findLast(
     (s) => s.kind === "tool" && s.status === "running" && s.input !== null,
   )
   if (call !== undefined) {
-    const { verb, argument } = threadStep(call, folder, waits, now)
-    return { key: `step:${call.step}`, verb, argument, ms: workMs }
+    const { verb, argument, ms } = threadStep(call, folder, waits, now)
+    return { key: `step:${call.step}`, step: call.step, verb, argument, ms }
   }
   const open = steps.findLast((s) => s.status === "running")
-  if (open?.kind === "thinking") return thinkingRow(workMs)
+  if (open?.kind === "thinking") {
+    const { ms } = threadStep(open, folder, waits, now)
+    return {
+      key: "thinking",
+      step: open.step,
+      verb: "Thinking",
+      argument: "",
+      ms,
+    }
+  }
   if (open?.kind === "text" && open.text.trim() !== "") return TEXT
   return null
-}
-
-/** The "Thinking" row, with the work time of the turn. */
-export function thinkingRow(ms: number): LiveRow {
-  return { key: "thinking", verb: "Thinking", argument: "", ms }
 }
 
 /** The key of the newest call that runs with no input yet, or null. */
@@ -794,9 +817,6 @@ function lastingLabel(
   return option.kind === kind ? option.label : null
 }
 
-/** The tools whose `description` is the label that the agent gave the call. */
-const labelledTools: ReadonlySet<string> = new Set(["Bash", "Agent", "Task"])
-
 /**
  * What the owner answered: "run the database migration". The words of the
  * agent come first, then the question of the card, then the row of the call.
@@ -806,17 +826,34 @@ function askedStep(
   step: StreamStep | undefined,
   folder: string | null,
 ): string {
-  // Another tool can take a long text as its `description`, such as the body
-  // of an issue.
-  const words = labelledTools.has(event.toolName)
-    ? descriptionOf(event.input)
-    : null
+  const words = askedWords(event)
   if (words !== null) return afterVerb(words)
-  const question = (event.question ?? "").trim()
-  if (question.endsWith("?")) return afterVerb(question.slice(0, -1))
   if (step === undefined) return toolNameOf(event.toolName) ?? "a call"
   const { verb, argument } = stepLabel(step, folder)
+  return askedCall(verb, argument)
+}
+
+/** A call in the line of its answer: "delete rm -rf build". */
+export function askedCall(verb: string, argument: string): string {
   return argument === "" ? verb : `${afterVerb(verb)} ${argument}`
+}
+
+/**
+ * The start of the line of an answered approval. The row of a thread reads it
+ * too (./latest-line). Null for a state that this app does not know.
+ */
+export function answerHead(state: string): string | null {
+  switch (state) {
+    case "approved":
+    case "not_used":
+      return "Approved"
+    case "denied":
+      return "Denied"
+    case "cancelled":
+      return "Closed before you answered"
+    default:
+      return null
+  }
 }
 
 /** The line of each answered approval and closed question of a turn. */
@@ -851,9 +888,10 @@ function answerLines(
     // after its session grant.
     const label = lastingLabel(event, answer)
     const lasting = label === null ? "" : ` with “${label}”`
+    const head = answerHead(answer.state)
+    if (head === null) return []
     const line = (
       kind: ThreadLine["kind"],
-      head: string,
       ...facts: (string | null)[]
     ): ThreadLine[] => {
       const foot = [
@@ -880,13 +918,13 @@ function answerLines(
     }
     switch (answer.state) {
       case "approved":
-        return line("approved", "Approved")
+        return line("approved")
       case "not_used":
-        return line("approved", "Approved", "The agent did not use it")
+        return line("approved", "The agent did not use it")
       case "denied":
-        return line("denied", "Denied", "Never ran")
+        return line("denied", "Never ran")
       case "cancelled":
-        return line("unanswered", "Closed before you answered", "Never ran")
+        return line("unanswered", "Never ran")
       default:
         return []
     }
@@ -1053,25 +1091,18 @@ function isTaskStart(event: { type: string }): boolean {
   return event.type === "run.start" && field(event, "origin") === "task"
 }
 
+export { descriptionOf }
+
 /** A name of a task or a step as one line. */
 function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim()
-}
-
-/** The words that the agent gave a call: "Run the full import". */
-export function descriptionOf(input: unknown): string | null {
-  if (typeof input !== "object" || input === null) return null
-  const words = (input as { description?: unknown }).description
-  return typeof words === "string" && words.trim() !== ""
-    ? oneLine(words)
-    : null
 }
 
 /**
  * The text after "Finished: ": a sentence starts with a small letter there.
  * A first word with another capital or a digit (`API`, `README.md`) stays.
  */
-function afterVerb(text: string): string {
+export function afterVerb(text: string): string {
   const line = oneLine(text)
   return /^[A-Z][a-z]+(?:\s|$)/.test(line)
     ? line.slice(0, 1).toLowerCase() + line.slice(1)
@@ -1560,7 +1591,7 @@ export function threadTurns(
         ),
     )
     const live =
-      running && !waiting ? liveStepOf(own, folder, waits, now, workMs) : null
+      running && !waiting ? liveStepOf(own, folder, waits, now) : null
     // While its approval waits, the gated call is no step after the text:
     // the card shows the call, so the text before it shows as for a
     // question. The call stays a step of the fold.
@@ -1886,7 +1917,7 @@ export function threadStartOf(
  * The title of a thread: the newest `title` of `thread.start` and
  * `thread.update`. When it is empty, the first line of the first message of
  * the owner: the runner writes no title for a thread that the app makes
- * (spec 5.2). Null when the thread has neither.
+ * (spec 5.2). As plain text (`plainTitle`). Null when the thread has neither.
  */
 export function threadTitle(entries: readonly ThreadEntry[]): string | null {
   let title: string | null = null
@@ -1895,13 +1926,13 @@ export function threadTitle(entries: readonly ThreadEntry[]): string | null {
       continue
     }
     const value = field(event, "title")
-    if (typeof value === "string") title = value.trim() === "" ? null : value
+    if (typeof value === "string") title = plainTitle(value)
   }
   if (title !== null) return title
   const first = entries.find((e) => isUserMessage(e.event))?.event
   const line =
     first !== undefined && isUserMessage(first) ? firstLine(first.text) : ""
-  return line === "" ? null : line
+  return plainTitle(line)
 }
 
 /**
