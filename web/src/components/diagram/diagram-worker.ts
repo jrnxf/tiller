@@ -105,13 +105,41 @@ function configOf(colors: DiagramColors): MermaidConfig {
   } as MermaidConfig
 }
 
+const TICK = 14
+// The mean width of a letter of a date for its size, with some room.
+const LETTER = 0.6
+const TICK_GAP = 8
+
+/**
+ * The dates of a Gantt chart at the size of its other text. Mermaid fixes them
+ * at 10px, which is 8px in a drawing at its smallest scale. A date that has no
+ * room next to the one before it goes, and its line stays.
+ */
+function readableDates(svg: string): string {
+  let end = -Infinity
+  let last = -Infinity
+  return svg.replace(
+    /(<g class="tick"[^>]*><line [^>]*\/>)(<text x="([\d.]+)"[^>]*? font-size=")10("[^>]*>([^<]*)<\/text>)/g,
+    (_, line: string, open: string, x: string, close: string, text: string) => {
+      const at = Number(x)
+      const half = (text.length * TICK * LETTER) / 2
+      // A second axis starts at the left again.
+      if (at <= last) end = -Infinity
+      last = at
+      if (at - half < end) return line
+      end = at + half + TICK_GAP
+      return `${line}${open}${TICK}${close}`
+    },
+  )
+}
+
 const answer = (message: DiagramAnswer) => postMessage(message)
 
 async function draw({ id, code, colors }: DiagramRequest) {
   try {
     mermaid.initialize(configOf(colors))
     const { svg, width, height } = await mermaid.render("diagram", code)
-    answer({ type: "drawn", id, svg, width, height })
+    answer({ type: "drawn", id, svg: readableDates(svg), width, height })
   } catch (error) {
     const large = (error as { code?: unknown } | null)?.code === "LIMIT"
     answer({ type: "failed", id, fault: large ? "large" : "invalid" })
