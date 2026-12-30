@@ -295,17 +295,18 @@ export async function writeSeen(
 }
 
 /**
- * `GET /v1/search`: the threads whose log text holds `q`, with the best
- * entry of each (protocol 5.22). Null from a source that has no such path:
- * a runner of before the path answers 404 `path_unknown`. The palette then
- * searches only the summaries. A hit that does not pass the schema is left out.
+ * `GET /v1/search`: the threads whose messages hold `q`, with the newest
+ * entry of each, and the archived threads that it finds (protocol 5.22). Null
+ * from a source that has no such path: a runner of before the path answers
+ * 404 `path_unknown`. The palette then searches only the summaries. An item
+ * that does not pass its schema is left out.
  */
 export async function searchLog(
   fetch: Fetch,
   base: string,
   q: string,
   signal?: AbortSignal,
-): Promise<SearchAnswer | null> {
+): Promise<Required<SearchAnswer> | null> {
   let body: unknown
   try {
     body = await getJson(
@@ -318,14 +319,20 @@ export async function searchLog(
     throw error
   }
   if (typeof body !== "object" || body === null) {
-    return { hits: [], more: false }
+    return { hits: [], more: false, archived: [] }
   }
   const items = "hits" in body && Array.isArray(body.hits) ? body.hits : []
   const hits = items.flatMap((item: unknown) => {
     const hit = searchHitSchema.safeParse(item)
     return hit.success ? [hit.data] : []
   })
-  return { hits, more: "more" in body && body.more === true }
+  const rows =
+    "archived" in body && Array.isArray(body.archived) ? body.archived : []
+  const archived = rows.flatMap((item: unknown) => {
+    const row = threadSummarySchema.safeParse(item)
+    return row.success ? [row.data] : []
+  })
+  return { hits, more: "more" in body && body.more === true, archived }
 }
 
 /** A thread command of the row menu, with no `id` and no `thread` yet. */

@@ -185,11 +185,17 @@ export type ThreadList = {
   /** Deletes a thread: `thread.delete`. */
   remove(thread: string): Promise<void>
   /**
-   * Searches the log text of each protocol source (`GET /v1/search`,
-   * protocol 5.22). Null when no source serves the path: the palette then
-   * searches only the summaries. A source that fails gives no hits.
+   * Searches the messages and the archived threads of each protocol source
+   * (`GET /v1/search`, protocol 5.22). Null when no source serves the path:
+   * the palette then searches only the summaries. A source that fails gives
+   * no hits. `onPart` gets what the sources gave so far, at each answer
+   * before the last one, so a slow machine does not hold the others.
    */
-  searchLog(q: string, signal: AbortSignal): Promise<LogSearch | null>
+  searchLog(
+    q: string,
+    signal: AbortSignal,
+    onPart?: (part: LogSearch) => void,
+  ): Promise<LogSearch | null>
   /**
    * Settles a thread with its children (thread sections spec 4.2):
    * `thread.settle`. The row moves at once, and goes back on a refusal.
@@ -204,10 +210,15 @@ export type LogHit = SearchHit & { source: string }
 
 /**
  * The log search of the protocol sources (protocol 5.22): the hits of each
- * source in the order of the sources, each thread once. `more` is true when
- * a source has more than it gave.
+ * source in the order of the answers, each thread once. `more` is true when
+ * a source has more than it gave. `archived` holds the archived threads that
+ * the words find, or that a hit names: the list has none of them.
  */
-export type LogSearch = { hits: LogHit[]; more: boolean }
+export type LogSearch = {
+  hits: LogHit[]
+  more: boolean
+  archived: ListThread[]
+}
 
 /** The band of a row of a snapshot, at a time. */
 export function bandIn(
@@ -372,10 +383,16 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     return kept
   }
 
+  /** The id of the runner of this Mac, or null. */
+  function ownRunnerId(): string | null {
+    const sources = [...states.values()]
+    return runnerSourceOf({ sources })?.info?.id ?? null
+  }
+
   function build(): ThreadListSnapshot {
     const at = now()
     const sources = [...states.values()]
-    const ownRunner = runnerSourceOf({ sources })?.info?.id ?? null
+    const ownRunner = ownRunnerId()
     const joined = joinLists(
       sources.map((state) => ({
         source: state.config.key,
@@ -1218,8 +1235,11 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       }
     },
 
-    async searchLog(q, signal) {
-      const answers = await Promise.all(
+    async searchLog(q, signal, onPart) {
+      const seen = new Set<string>()
+      const parts: LogSearch[] = []
+      let left = configs.length
+      await Promise.all(
         configs.map(async (config) => {
           const answer = await searchLog(
             fetch,
@@ -1228,22 +1248,37 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
             within(SEARCH_MS, signal),
           )
             // A source that is down gives no hits, and the others still show.
-            .catch(() => ({ hits: [], more: false }))
-          return answer === null ? null : { source: config.key, answer }
+            .catch(() => ({ hits: [], more: false, archived: [] }))
+          left -= 1
+          if (answer === null) return
+          const last = parts.at(-1)
+          const hits = answer.hits
+            .filter((hit) => !seen.has(hit.thread))
+            .map((hit) => ({ ...hit, source: config.key }))
+          for (const hit of hits) seen.add(hit.thread)
+          const found: LogSearch = {
+            hits: [...(last?.hits ?? []), ...hits],
+            more: last?.more === true || answer.more,
+            // A thread lives on one runner: the first source keeps it.
+            archived: joinLists(
+              [
+                ...(last?.archived ?? []).map((thread) => ({
+                  source: thread.source,
+                  summaries: [thread.summary],
+                })),
+                { source: config.key, summaries: answer.archived },
+              ],
+              ownRunnerId(),
+            ),
+          }
+          parts.push(found)
+          // A source with nothing says nothing: "No match." waits for the rest.
+          if (left > 0 && hits.length + answer.archived.length > 0) {
+            onPart?.(found)
+          }
         }),
       )
-      const served = answers.filter((one) => one !== null)
-      if (served.length === 0) return null
-      const seen = new Set<string>()
-      const hits: LogHit[] = []
-      for (const { source, answer } of served) {
-        for (const hit of answer.hits) {
-          if (seen.has(hit.thread)) continue
-          seen.add(hit.thread)
-          hits.push({ ...hit, source })
-        }
-      }
-      return { hits, more: served.some(({ answer }) => answer.more) }
+      return parts.at(-1) ?? null
     },
 
     followArchived() {
