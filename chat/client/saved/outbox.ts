@@ -854,25 +854,31 @@ export function openOutbox(options: OutboxOptions): Outbox {
 
   /** Sends the messages of an earlier page that this device cannot keep. */
   async function sendHeld(rows: readonly NewRow[]) {
-    for (const held of rows) {
-      // No answer: they stay for the next wake or the next page.
-      if (closed) return
-      let row = held
-      if (row.state === "waiting") {
-        const sent = await direct(row, (to) => {
-          row = to(row)
-          return handover.change(row.id, () => row)
-        })
-        if (sent?.state === "accepted") {
-          handover.drop(({ id }) => id === row.id)
-          continue
+    for (const { id } of rows) {
+      // One page at a time, as from the store. No answer: they stay for the
+      // next wake or the next page.
+      await alone(async () => {
+        // The owner can have removed it since, here or in another page.
+        let row = handover.of(base).find((one) => one.id === id)
+        if (closed || row === undefined) return
+        if (row.state === "waiting") {
+          const sent = await direct(row, (to) => {
+            const next = handover.change(id, to)
+            row = next ?? row
+            return next
+          })
+          if (sent === null) return
+          if (sent.state === "accepted") {
+            handover.drop((one) => one.id === id)
+            return
+          }
         }
-      }
-      // Nothing else has its words, so it stays, and this page shows why.
-      show([
-        ...snapshot.rows.filter(({ id }) => id !== row.id),
-        { ...row, order: LOOSE },
-      ])
+        // Nothing else has its words, so it stays, and this page shows why.
+        show([
+          ...snapshot.rows.filter((one) => one.id !== id),
+          { ...row, order: LOOSE },
+        ])
+      })
     }
   }
 

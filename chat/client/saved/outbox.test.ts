@@ -376,6 +376,41 @@ test("with no database, an old Send now cut another turn", async () => {
   page.close()
 })
 
+// I removed a message while the one before it was on its way, and it went out.
+test("with no database, a removed message went out", async () => {
+  using _ = noDatabase()
+  const mac = machineOf("bare-remove")
+  const storage = memoryStorage()
+  const [first, second] = [message("first", "one"), message("second", "one")]
+  await leave(mac, storage, first)
+  await leave(mac, storage, second)
+  const id = (body: OutboxBody) =>
+    body.kind === "command" ? body.command.id : ""
+
+  // Both leave while the first is at the door, and the machine refuses it.
+  const door = Promise.withResolvers<void>()
+  let atDoor = 0
+  mac.refuses = "No."
+  const page = openOutbox({
+    ...mac,
+    storage,
+    fetch: async (input, init) => {
+      if (input.endsWith("/v1/info")) return mac.fetch(input, init)
+      atDoor += 1
+      await door.promise
+      return mac.fetch(input, init)
+    },
+  })
+  await until(() => atDoor === 1)
+  await page.remove(id(second))
+  await page.remove(id(first))
+  door.resolve()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(atDoor).toBe(1)
+  expect(page.snapshot().rows).toEqual([])
+  page.close()
+})
+
 // I pressed Retry on a new thread that waited. The machine refused it again,
 // and my words were gone.
 test("a retry that is refused again deleted my message", async () => {
