@@ -1197,9 +1197,13 @@ function EndInFrame({
  * stays. A view that the owner scrolled up takes only the room that it needs
  * to keep its place.
  *
- * Only a change of the dock or that close sets the room. The turns then keep
- * a least height, and the room part at their end grows into what they do not
- * fill.
+ * The room is no part of the thread, so a scroll up ends it: what left the
+ * view at the bottom goes, and a scroll down does not bring it back. It is
+ * under the view, so nothing in the view moves.
+ *
+ * Only a change of the dock or that close adds to the room. The turns then
+ * keep a least height, and the room part at their end grows into what they do
+ * not fill.
  * So a turn that grows takes from the room in the same layout, to the
  * fraction of a pixel, with no scroll: a scroll offset is whole pixels, and
  * a room that a scroll kept moved the turns by up to 1px while a live row
@@ -1248,6 +1252,19 @@ function DockRoom({
     let end = atEnd()
     let left = fromEnd()
     let top = view.scrollTop
+    // Draws a room of a height, or none at 0, under turns of a height.
+    const draw = (turns: number, next: number) => {
+      if (next === 0) {
+        part.hidden = true
+        node.style.minHeight = ""
+        return
+      }
+      part.hidden = false
+      // The room takes back the gap before it, so it adds its own size.
+      const gap = Number.parseFloat(getComputedStyle(node).rowGap) || 0
+      part.style.cssText = `flex: 1 0 0; margin-top: ${-gap}px`
+      node.style.minHeight = `${turns + next}px`
+    }
     const onScroll = () => {
       // The scroll of a view that grew, before the observer sees the
       // growth: the browser cut the place to the new end. The place of the
@@ -1256,6 +1273,13 @@ function DockRoom({
       // The same for an output that closed: the browser cut the place to the
       // end of the shorter turns.
       if (closed.current) return
+      const under = Math.floor(fromEnd())
+      if (under > 0 && !part.hidden) {
+        const { held, turns } = sizes()
+        const next = Math.max(0, held - under)
+        draw(turns, next)
+        last = { held: next, turns }
+      }
       end = atEnd()
       left = fromEnd()
       top = view.scrollTop
@@ -1305,19 +1329,7 @@ function DockRoom({
               ? 0
               : by
         let next = wrapped ? 0 : Math.max(0, last.held + kept - grew)
-        const show = () => {
-          if (next === 0) {
-            part.hidden = true
-            node.style.minHeight = ""
-            return
-          }
-          part.hidden = false
-          // The room takes back the gap before it, so it adds its own size.
-          const gap = Number.parseFloat(getComputedStyle(node).rowGap) || 0
-          part.style.cssText = `flex: 1 0 0; margin-top: ${-gap}px`
-          node.style.minHeight = `${now.turns + next}px`
-        }
-        show()
+        draw(now.turns, next)
         if (gave > 0 && !was) {
           view.scrollTop = top
         } else if (was && next > 0) {
@@ -1327,7 +1339,7 @@ function DockRoom({
           const off = view.scrollHeight - view.clientHeight - top
           if (off !== 0 && next - off > 0) {
             next -= off
-            show()
+            draw(now.turns, next)
           }
           view.scrollTop = top
         } else if (was) {
