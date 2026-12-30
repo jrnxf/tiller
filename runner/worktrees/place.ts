@@ -83,7 +83,7 @@ function failed(message: string): { refusal: Refusal } {
 }
 
 /** The commit that a name of `folder` names, or null. */
-function commitOf(folder: string, name: string): Promise<string | null> {
+export function commitOf(folder: string, name: string): Promise<string | null> {
   return read(folder, [
     "rev-parse",
     "--verify",
@@ -98,7 +98,7 @@ function commitOf(folder: string, name: string): Promise<string | null> {
  * fetch saw it, else `main` or `master` when one exists, else the branch of
  * the main checkout. Null on a detached head with none of those.
  */
-async function defaultBranch(main: string): Promise<string | null> {
+export async function defaultBranch(main: string): Promise<string | null> {
   const head = await read(main, [
     "symbolic-ref",
     "--quiet",
@@ -302,8 +302,10 @@ async function baseOf(
       : { commit }
   }
   const commit = base.startsWith("-") ? null : await commitOf(folder, base)
+  // The new thread page sends the full name of a ref.
+  const name = base.replace(/^refs\/(?:heads|remotes)\//, "")
   return commit === null
-    ? failed(`${base} is not a commit of this repository.`)
+    ? failed(`${name} is not a branch or a commit of this repository.`)
     : { commit }
 }
 

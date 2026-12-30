@@ -20,6 +20,8 @@ import {
   ICON_MAX_BYTES,
   iconTypeOf,
   receiptSchema,
+  folderBranchAnswerSchema,
+  type FolderBranch,
   folderCommandsAnswerSchema,
   fileAnswerSchema,
   fileDiffSchema,
@@ -203,6 +205,15 @@ export type ProtocolClient = {
     folder: string | null,
     signal?: AbortSignal,
   ): Promise<SlashCommand[]>
+  /**
+   * The branch of a folder with no thread yet (`GET /v1/folder-branch`,
+   * thread protocol 5.27). Null: a folder with no git or no trust, or a
+   * source with no such path.
+   */
+  folderBranch(
+    folder: string,
+    signal?: AbortSignal,
+  ): Promise<FolderBranch | null>
   /**
    * The own folder of a thread with no folder, with its count of files
    * (`GET /v1/threads/:thread/home`, no-folder threads spec 4.3). Null for a
@@ -495,6 +506,15 @@ export function makeProtocolClient(
       if (response.status === 404) return []
       if (!response.ok) throw await failure(response)
       return folderCommandsAnswerSchema.parse(await response.json()).commands
+    },
+    async folderBranch(folder, signal) {
+      const response = await request(
+        `/v1/folder-branch?${new URLSearchParams({ folder }).toString()}`,
+        signal === undefined ? {} : { signal },
+      )
+      if (response.status === 404) return null
+      if (!response.ok) throw await failure(response)
+      return folderBranchAnswerSchema.parse(await response.json()).branch
     },
     async threadHome(thread, signal) {
       const response = await request(

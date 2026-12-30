@@ -1,6 +1,7 @@
 import {
   query as sdkQuery,
   type PostModelSwitchHookInput,
+  type SDKConversationResetMessage,
   type SDKMessage,
   type SDKUserMessage,
   type SpawnOptions,
@@ -1280,6 +1281,41 @@ describe("the Claude driver", () => {
 
     expect(outcome.result.text).toBe("Goodbye!")
     expect(fake.calls[0]?.interrupts).toBe(0)
+  })
+
+  // Bug: Claude Code clears before it reads the "/clear" back, so the log
+  // held the clear above its own message (measured on claude 2.1.332).
+  test("a /clear sent into a turn is read before it clears", async () => {
+    const late = load("steer-late")
+    const sentAt = late.findIndex((m) => m.type === "assistant") + 1
+    const readAt = late.findLastIndex(isReadBack)
+    const reset: SDKConversationResetMessage = {
+      type: "conversation_reset",
+      new_conversation_id: crypto.randomUUID(),
+      uuid: crypto.randomUUID(),
+      session_id: "s1",
+      trigger: "clear",
+    }
+    const messages = late.toSpliced(readAt, 0, reset)
+    const record = recordingSink()
+    const { fake, driver } = make([{ messages, holdAt: sentAt }], record.sink)
+    await driver.start("turn-1", { id: "d1", text: "Write about the sea." })
+    await fake.held()
+    await driver.steer("turn-1", { id: "d2", text: "/clear" })
+    // The fake reads the message off the input a tick later.
+    await tick()
+    reset.user_message_uuid = fake.calls[0]?.prompts[1]?.uuid
+    expect(reset.user_message_uuid).toBeString()
+    fake.release()
+    await record.ended("turn-1")
+
+    const order = record.calls.flatMap((c) =>
+      c.kind === "event" &&
+      (c.event.type === "steer.read" || c.event.type === "context.clear")
+        ? [c.event.type]
+        : [],
+    )
+    expect(order).toEqual(["steer.read", "context.clear"])
   })
 
   // Bug: the deadline for reading a steer cut off a slow answer even

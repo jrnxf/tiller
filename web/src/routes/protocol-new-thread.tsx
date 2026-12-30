@@ -7,6 +7,9 @@ import { RadioGroup } from "@base-ui/react/radio-group"
 // `thread.create`, after the trust step for a folder that the owner has not
 // trusted, and opens the new thread with its first message as pending.
 import {
+  branchPickOf,
+  chipPlace,
+  CHECKOUT,
   MESSAGE_FILE,
   NO_FOLDER,
   draftOf,
@@ -34,7 +37,9 @@ import {
   startersOf,
   trustedFolders,
   trustFolder,
+  type BranchPick,
   type RepositoryItem,
+  type SendPlace,
   type SettingsPort,
   type Starter,
   type UnsentFields,
@@ -46,6 +51,7 @@ import {
   REFUSAL,
   type AttachmentRef,
   type Draft,
+  type ProviderInfo,
   type Repository,
   type RepositorySetup,
 } from "@jrnxf/tiller/chat/protocol"
@@ -63,6 +69,7 @@ import {
 import * as React from "react"
 
 import { isMedia } from "@/api/attachments"
+import { showFolderBranch, useFolderBranch } from "@/api/folder-branch"
 import { usePlanLimitsRead } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import {
@@ -94,7 +101,6 @@ import {
   draftViewFile,
   openingText,
   LargeDraftError,
-  type DraftFile,
   PUT_AGAIN_AFTER_MS,
   PlanLimitLine,
   useDraftFiles,
@@ -105,6 +111,7 @@ import {
   useFileViewer,
 } from "@/components/thread/file-viewer"
 import {
+  BranchChip,
   NoFolderMark,
   PlaceChip,
   RepositoryChip,
@@ -129,7 +136,10 @@ import {
   unsentFiles,
   useNewThreadEntry,
   useUnsentSession,
+  sendRuns,
+  sentPlace,
   useUnsentWrites,
+  type BranchAt,
   type NewThreadPath,
   type UnsentSession,
 } from "@/components/thread/unsent-draft"
@@ -144,6 +154,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { InputGroupButton } from "@/components/ui/input-group"
 import { Kbd } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useIsPhone } from "@/hooks/use-media-query"
@@ -165,12 +176,27 @@ const UNKNOWN_FILES = {
   maxBytes: Number.POSITIVE_INFINITY,
 }
 
-/** An upload that ends changes a file, and the message stays the same. */
-const sameFiles = (a: readonly DraftFile[], b: readonly DraftFile[]) =>
-  a.length === b.length && a.every(({ key }, at) => key === b[at]?.key)
-
 /** The words of a message over the entry limit, up at the runner as a file. */
 type WordsFile = { text: string; ref: AttachmentRef; at: number }
+
+/** Puts the words up as a text file. */
+async function wordsFile(
+  client: ProtocolClient,
+  message: string,
+  signal: AbortSignal,
+): Promise<WordsFile> {
+  try {
+    const file = new File([plainFiles(message)], MESSAGE_FILE, {
+      type: "text/plain",
+    })
+    const ref = await client.upload(file, MESSAGE_FILE, signal)
+    return { text: message, ref, at: Date.now() }
+  } catch (failure) {
+    throw new Error(`${MESSAGE_FILE}: ${reasonOf(failure)}`, {
+      cause: failure,
+    })
+  }
+}
 
 const composerColumn =
   "mx-auto flex w-full max-w-2xl flex-col gap-2 px-5 pb-4.5"
@@ -270,7 +296,8 @@ function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
             },
             (summary) =>
               item.repository === undefined
-                ? summary.place.folder === item.folder
+                ? (summary.place.worktree?.main ?? summary.place.folder) ===
+                  item.folder
                 : summary.place.repository === item.repository,
           ),
     [item, snapshot.threads, snapshot.marks, snapshot.openCards, minute],
@@ -303,13 +330,16 @@ function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
   )
 }
 
-/** The keys of the field. They show while the field has the focus. */
+/**
+ * The keys of the field. They show while the field has the focus. The chips
+ * take their room first: a key that does not fit wraps out of view.
+ */
 function KeyHints({ files }: { files: boolean }) {
   return (
     <p
       aria-hidden
       data-slot="new-thread-keys"
-      className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-has-[[data-slot=composer]:focus-within]/lift:opacity-100 max-md:hidden"
+      className="flex h-5 min-w-0 flex-1 flex-wrap items-center justify-end gap-3 overflow-hidden text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-has-[[data-slot=composer]:focus-within]/lift:opacity-100 max-md:hidden"
     >
       <span className="flex items-center gap-1">
         <Kbd>⏎</Kbd> send
@@ -492,6 +522,12 @@ const MAC_CHIPS = "flex flex-wrap gap-1.5"
 const PICK_CHIP = cn(
   CHIP_BOX,
   "outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-foreground data-checked:bg-muted data-disabled:opacity-50",
+)
+
+/** The branch chip of the phone page. */
+const PHONE_BRANCH = cn(
+  CHIP_BOX,
+  "min-w-0 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:bg-muted [&>svg:first-child]:size-4 [&>svg:first-child]:shrink-0",
 )
 
 /** The "Trust it on the Mac first" row, and its skeleton. */
@@ -713,6 +749,9 @@ function reasonOf(error: unknown): string {
  */
 const waitsFor = (name: string) => `The message waits for ${name}.`
 
+/** The machine never said its branch, so no chip names the checkout. */
+const IN_CHECKOUT = "It starts in the checkout."
+
 /**
  * The app keeps no message for a machine that the owner added over SSH, so Send
  * is off. The chip above the line has the name.
@@ -720,6 +759,30 @@ const waitsFor = (name: string) => `The message waits for ${name}.`
 const NO_ANSWER = "It does not answer."
 
 const NO_PROVIDERS: never[] = []
+
+/** The setup steps of a folder, and the id of its repository. */
+type Steps = { id: string; setup: RepositorySetup }
+
+/** The owner trusts the folder of a send. `steps`: what the send asks next. */
+type Trusted = { steps: Steps | null }
+
+/**
+ * The providers for a folder. Its settings can name another default model, and
+ * a worktree takes the settings of the main checkout.
+ */
+function providersAt(
+  listed: readonly ProviderInfo[],
+  item: RepositoryItem | null,
+  rows: readonly Repository[] | null | undefined,
+  defaults: Repository["defaults"],
+): ProviderInfo[] {
+  const place = item === null ? null : placeOf(item)
+  const named =
+    defaults === undefined || !place?.folder
+      ? rows
+      : [{ folder: place.folder, defaults }]
+  return listed.map((one) => providerIn(one, place, named))
+}
 
 /** What the Mac must do first, or that it is off. */
 type MacLine = { slot: string; text: string; Icon: typeof WifiOffIcon }
@@ -731,8 +794,9 @@ function macLineOf(
   setup: { setup: RepositorySetup } | null,
   /** The key of its source. */
   machine: string,
+  pick: BranchPick,
 ): MacLine | null {
-  const step = sendStep(item, trusted, setup)
+  const step = sendStep(item, trusted, setup, pick)
   if (step === "start") return null
   return step === "trust"
     ? {
@@ -998,11 +1062,69 @@ function NewThreadPage({
       ? picked
       : (listed.find((i) => i.folder === picked.folder) ?? picked)
   const [providerId, setProviderId] = React.useState(draft?.provider ?? null)
-  // The settings of the folder can name another default model.
-  const providers = React.useMemo(() => {
-    const place = item === null ? null : placeOf(item)
-    return listedProviders.map((one) => providerIn(one, place, rows))
-  }, [listedProviders, item, rows])
+  const field = React.useRef<HTMLDivElement>(null)
+  const folder = item === null || item.none === true ? null : item.folder
+  const untrusted = folder !== null && needsTrust(folder, trusted)
+  // The checkout or a new worktree. The pick of the owner is for one folder
+  // of one machine. An open menu holds what it opened with.
+  const branchAt = `${machine} ${folder ?? ""}`
+  const {
+    branch,
+    known: branchKnown,
+    failed: branchFailed,
+    read: readBranch,
+  } = useFolderBranch({
+    client,
+    machine,
+    folder: untrusted ? null : folder,
+    away,
+  })
+  const [branchPicked, setBranchPicked] = React.useState<BranchAt | null>(() =>
+    draft?.branch && draft.folder !== null
+      ? {
+          at: `${draft.machine} ${draft.folder.folder}`,
+          pick: draft.branch,
+        }
+      : null,
+  )
+  const [branchHeld, setBranchHeld] = React.useState<BranchAt | null>(null)
+  // The place of a send that runs, or that got no answer. Its thread can work
+  // in the checkout, and the chip must not move for it. It is no pick of the
+  // owner, so the runner still checks it as a default.
+  const [branchSent, setBranchSent] = React.useState(() =>
+    sentPlace(session.id),
+  )
+  const ownPick = branchPicked?.at === branchAt ? branchPicked.pick : null
+  const heldPick =
+    [branchSent, branchHeld].find((held) => held?.at === branchAt)?.pick ?? null
+  const branchPick = branchPickOf(branch, ownPick ?? heldPick)
+  const pickBranch = (pick: BranchPick) =>
+    setBranchPicked({ at: branchAt, pick })
+  // After a failed read, the chip gives the owner a way to start the thread.
+  const chipShows =
+    branch !== null &&
+    (branch !== undefined || ownPick !== null || branchFailed)
+  const branchChip = (
+    trigger: React.ComponentProps<typeof BranchChip>["trigger"],
+  ) =>
+    !chipShows ? null : (
+      <BranchChip
+        key={branchAt}
+        branch={branch ?? null}
+        pick={branchPick}
+        trigger={trigger}
+        field={field}
+        onOpenChange={(open) =>
+          setBranchHeld(open ? { at: branchAt, pick: branchPick } : null)
+        }
+        onPick={pickBranch}
+      />
+    )
+  const worktreeDefaults = branchPick.worktree ? branch?.defaults : undefined
+  const providers = React.useMemo(
+    () => providersAt(listedProviders, item, rows, worktreeDefaults),
+    [listedProviders, item, rows, worktreeDefaults],
+  )
   const provider = providers.find((p) => p.id === providerId) ?? providers[0]
   const [wantedMode, setPickedMode] = React.useState(draft?.mode ?? null)
   // A draft can name a mode or a provider that is no longer in the list. An
@@ -1102,32 +1224,40 @@ function NewThreadPage({
   const noProviders =
     facts.providers?.length === 0 ? "This runner has no providers." : null
 
-  const [asking, setAsking] = React.useState(false)
+  // The trust dialog of a send, which waits for the answer. Null: no trust.
+  const [asking, setAsking] = React.useState<{
+    answer: (trusted: Trusted | null) => void
+  } | null>(null)
   // The trust step: the `POST` of the mark, and the line of a refusal that
   // keeps the dialog open.
   const [trusting, setTrusting] = React.useState(false)
   const [trustError, setTrustError] = React.useState<string | null>(null)
   // The setup step (runner issue 30): "Run this setup script?" before a
   // thread in a folder whose setup script the owner has not approved.
-  const [settingUp, setSettingUp] = React.useState<{
-    id: string
-    setup: RepositorySetup
-  } | null>(null)
+  const [settingUp, setSettingUp] = React.useState<
+    (Steps & { answer: (start: boolean) => void }) | null
+  >(null)
   const [setupError, setSetupError] = React.useState<string | null>(null)
   const [approving, setApproving] = React.useState(false)
   const setup =
     item === null || item.none === true ? null : setupOf(rows, item.folder)
-  const untrusted =
-    item !== null && item.none !== true && needsTrust(item.folder, trusted)
   const macLine =
-    item === null ? null : macLineOf(item, trusted, setup, machine)
+    item === null ? null : macLineOf(item, trusted, setup, machine, branchPick)
   // Nothing keeps a message for the machine.
   const keepsNone = isOther(machine) && outboxAt(machine) === null
+  const awayText =
+    facts.runner === null
+      ? null
+      : keepsNone
+        ? NO_ANSWER
+        : branch === undefined && !branchPick.worktree
+          ? `${waitsFor(facts.runner.name)} ${IN_CHECKOUT}`
+          : waitsFor(facts.runner.name)
   const awayLine: MacLine | null =
-    away && facts.runner !== null
+    away && awayText !== null
       ? {
           slot: "new-thread-mac-off",
-          text: keepsNone ? NO_ANSWER : waitsFor(facts.runner.name),
+          text: awayText,
           Icon: WifiOffIcon,
         }
       : null
@@ -1153,7 +1283,6 @@ function NewThreadPage({
     text: string
   } | null>(null)
   const [reviewing, setReviewing] = React.useState(false)
-  const field = React.useRef<HTMLDivElement>(null)
   // A second ⌘N or ⌥⌘N on an empty page puts the focus back in the field, as the
   // first one does (`autoFocus`). The first entry keeps the focus where the
   // field put it.
@@ -1177,17 +1306,19 @@ function NewThreadPage({
   const viewFile = useFileViewer()
   const addFiles = (picked: File[]) =>
     editor.current?.insertFiles(draftFiles.add(picked))
+  // The page can open during a send of its draft.
+  const [sending, setSending] = React.useState(() => sendRuns(session.id))
   const page = useUnsentWrites(
     session,
     path,
     fieldsNow(),
     () => setSending(true),
     (reason) => {
+      setBranchSent(sentPlace(session.id))
       setSending(false)
       setError(reason)
     },
   )
-  const [sending, setSending] = React.useState(page.opensSending)
   // A provider that takes no files, picked after the files.
   const filesOff =
     files.length > 0 && provider !== undefined && fileLimits === false
@@ -1196,12 +1327,20 @@ function NewThreadPage({
   // The words that "Send as a file" put up. They stay for the steps between
   // Send and the start (the trust and the setup dialog), and for a retry.
   const [words, setWords] = React.useState<WordsFile | null>(null)
-  // An upload before a send takes time, and an edit in that time must not
-  // go lost. A page that closes stops it.
-  const draftNow = React.useRef({ text, files })
-  React.useEffect(() => {
-    draftNow.current = { text, files }
-  }, [text, files])
+  // What the owner wrote and picked. A default is not in it: one that loads
+  // during a send is no change of the owner.
+  const written = JSON.stringify([
+    text,
+    files.map(({ key }) => key),
+    machine,
+    folder,
+    ownPick,
+    providerId,
+    wantedMode,
+    picks.lastModels,
+    picks.lastEfforts,
+  ])
+  // A page that closes stops the upload or the read of its send.
   const upload = React.useRef<AbortController | null>(null)
   React.useEffect(() => () => upload.current?.abort(), [])
 
@@ -1231,6 +1370,7 @@ function NewThreadPage({
       })),
       machine,
       folder: item,
+      branch: ownPick,
       provider: providerId ?? id,
       model: lost ? wanted : model,
       effort: lost
@@ -1244,7 +1384,7 @@ function NewThreadPage({
   /** The first message of now. Its long words are a file, once one is up. */
   function firstMessage(up: WordsFile | null): Draft {
     const message = draftOf({
-      text: draftFiles.message(text),
+      text: draftFiles.message(latest.current.text),
       attachments: draftFiles.refsNow(),
       notes: [],
     })
@@ -1263,54 +1403,6 @@ function NewThreadPage({
     return over !== null
   }
 
-  /**
-   * Runs an upload before a send, with Send in its sending state. False: it
-   * failed, the draft changed meanwhile, or the page closed.
-   */
-  async function putFirst(
-    put: (signal: AbortSignal) => Promise<string | null>,
-  ): Promise<boolean> {
-    const abort = new AbortController()
-    upload.current = abort
-    const before = draftNow.current
-    setSending(true)
-    setError(null)
-    const failed = await put(abort.signal)
-    if (abort.signal.aborted) return false
-    setSending(false)
-    const after = draftNow.current
-    const reason =
-      failed ??
-      (after.text !== before.text || !sameFiles(after.files, before.files)
-        ? "The message changed during the upload. Send it again."
-        : null)
-    if (reason !== null) setError(reason)
-    return reason === null
-  }
-
-  /** "Send as a file": the words go up as a text file, then the send. */
-  async function sendAsFile() {
-    if (sending) return
-    const message = firstMessage(null)
-    const made: { words: WordsFile | null } = { words: null }
-    setLarge(null)
-    const went = await putFirst(async (signal) => {
-      try {
-        const file = new File([plainFiles(message.text)], MESSAGE_FILE, {
-          type: "text/plain",
-        })
-        const ref = await client.upload(file, MESSAGE_FILE, signal)
-        made.words = { text: message.text, ref, at: Date.now() }
-        return null
-      } catch (failure) {
-        return `${MESSAGE_FILE}: ${reasonOf(failure)}`
-      }
-    })
-    if (!went) return
-    setWords(made.words)
-    submit(made.words)
-  }
-
   const empty = text.trim() === "" && files.length === 0
   const ready =
     item !== null &&
@@ -1321,23 +1413,169 @@ function NewThreadPage({
     filesOff === null &&
     !sending
 
-  async function start(up: WordsFile | null = words) {
-    if (item === null || runner === null || !provider || empty || sending)
+  // The page as it shows now, for a send that waits.
+  const view = {
+    text,
+    written,
+    // What the chip shows. The runner checks it before it makes the thread.
+    place: chipShows ? chipPlace(branch, branchPick, ownPick !== null) : null,
+    ready: ready && !empty,
+    client,
+    machine,
+    item,
+    runner,
+    folder,
+    branchAt,
+    untrusted,
+    setup,
+    words,
+    branch,
+    readBranch,
+    // The runner says nothing of a folder with no trust. "This checkout" needs
+    // no read once the owner picked it, and a machine that is off answers none.
+    needsBranch:
+      (untrusted || !branchKnown) && !away && ownPick?.worktree !== false,
+    wants: ownPick ?? heldPick,
+    provider,
+    listedProviders,
+    rows,
+    picks,
+    chosenModel,
+    mode,
+  }
+  const latest = React.useRef(view)
+  React.useLayoutEffect(() => {
+    latest.current = view
+  })
+
+  /** Opens the trust dialog. Null: the owner said no, or the trust failed. */
+  function askTrust(): Promise<Trusted | null> {
+    setTrustError(null)
+    setSending(false)
+    return new Promise((answer) => setAsking({ answer }))
+  }
+
+  /** Opens the setup dialog. False: no thread starts. */
+  function askSetup(steps: Steps): Promise<boolean> {
+    setSetupError(null)
+    setSending(false)
+    return new Promise((answer) => setSettingUp({ ...steps, answer }))
+  }
+
+  /**
+   * Each send of the page. It does all its waits: the trust, the uploads, the
+   * branch when no chip shows, and the setup. After the last wait, it compares
+   * the message with the one at the press, and it starts the thread or says why
+   * not. A new wait goes before that compare. `trusted`: the owner answered the
+   * trust dialog already.
+   */
+  async function send({
+    asFile = false,
+    trusted: answered,
+  }: { asFile?: boolean; trusted?: Trusted } = {}) {
+    const press = latest.current
+    const { client, folder: at } = press
+    const asksTrust = press.untrusted && answered === undefined
+    if (!press.ready || (asksTrust && noDialogs)) return
+    let up = press.words
+    // Before the dialogs, so none asks for a message that cannot go.
+    if (asFile) setLarge(null)
+    else if (tooLarge(firstMessage(up))) return
+    setError(null)
+    const trust = asksTrust ? await askTrust() : answered
+    if (trust === null || !page.here()) return
+
+    const abort = new AbortController()
+    upload.current = abort
+    setSending(true)
+    // A send that stops anyway reads nothing and asks nothing.
+    const changed = () => latest.current.written !== press.written
+    let { place } = press
+    let failed: string | null = null
+    try {
+      failed = await draftFiles.putAgain(abort.signal)
+      if (failed === null && asFile) {
+        up = await wordsFile(client, firstMessage(null).text, abort.signal)
+        setWords(up)
+      }
+      if (failed === null && place === null && !changed()) {
+        const { needsBranch, readBranch, branch, wants } = latest.current
+        const there =
+          at !== null && needsBranch
+            ? await readBranch(at, abort.signal)
+            : (branch ?? null)
+        place = { branch: there, pick: branchPickOf(there, wants) }
+      }
+    } catch (failure) {
+      failed = reasonOf(failure)
+    }
+    // The setup step is for a worktree, so the place comes first.
+    const steps = trust === undefined ? latest.current.setup : trust.steps
+    if (
+      failed === null &&
+      page.here() &&
+      !noDialogs &&
+      steps?.setup.approved === false &&
+      place?.pick.worktree === true &&
+      !changed() &&
+      !(await askSetup(steps))
+    )
       return
-    if (draftFiles.old() && !(await putFirst(draftFiles.putAgain))) return
+    setSending(false)
+    // The page closed during a wait: the draft stays.
+    if (!page.here()) return
+    // A change comes before a failure: the next Send can need no read.
+    if (changed())
+      setError("The message changed before it went. Send it again.")
+    else if (failed !== null || place === null) setError(failed)
+    else await start(place, up)
+  }
+
+  /** Starts the thread with the values of now. No wait comes before the command. */
+  async function start(place: SendPlace, up: WordsFile | null) {
+    const {
+      client,
+      machine,
+      item,
+      runner,
+      provider,
+      listedProviders,
+      rows,
+      picks,
+      chosenModel,
+      mode,
+    } = latest.current
+    if (item === null || runner === null || provider === undefined) return
     const message = firstMessage(up)
     if (tooLarge(message)) return
+    // The read can give another place than the page had at the press, and the
+    // default effort is a setting of the place.
+    const [there = provider] = providersAt(
+      [listedProviders.find(({ id }) => id === provider.id) ?? provider],
+      item,
+      rows,
+      place.pick.worktree ? place.branch?.defaults : undefined,
+    )
+    const effort = newThreadModelPick(
+      there,
+      chosenModel,
+      chosenModel === null ? undefined : picks.lastEfforts[provider.id],
+    ).effort?.value
     const command = createOrRetry(page.retry(), {
       runner,
       place: placeOf(item),
-      provider,
-      model: chosenModel ?? provider.defaultModel,
-      ...(modelPick?.effort?.value ? { effort: modelPick.effort.value } : {}),
+      pick: place.pick,
+      expects: place.expects,
+      provider: there,
+      model: chosenModel ?? there.defaultModel,
+      ...(effort ? { effort } : {}),
       mode,
       text: message.text,
       attachments: message.attachments ?? [],
     })
     if (command === null) return
+    const held = { at: latest.current.branchAt, pick: place.pick }
+    setBranchSent(held)
     for (const { ref, file } of draftFiles.filesNow()) {
       if (ref !== null && file !== null)
         keepSentFile(queries, command.thread, ref.id, file)
@@ -1361,13 +1599,17 @@ function NewThreadPage({
           : { thread: command.thread, search: at },
       )
       if (receipt.state === "refused") {
+        setBranchSent(null)
+        const { branch: there } = receipt.reason
+        if (there !== undefined && item.none !== true)
+          await showFolderBranch(queries, machine, item.folder, there)
         setSending(false)
         // The mark is gone, or the runner read another path than the page.
         // The Mac asks again. The phone has no dialog: it shows the reason.
         if (receipt.reason.code === REFUSAL.folderUntrusted && !noDialogs) {
           facts.readAgain(queries)
-          setTrustError(null)
-          setAsking(true)
+          const trusted = await askTrust()
+          if (trusted !== null) await send({ trusted })
           return
         }
         if (
@@ -1380,7 +1622,11 @@ function NewThreadPage({
         return
       }
     } catch (failure) {
-      sent({ error: reasonOf(failure) }, command)
+      // The next Send must be the same thread, because this one can have
+      // started. With no branch known, the page has no place to hold.
+      const known = place.branch === null ? null : held
+      setBranchSent(known)
+      sent({ error: reasonOf(failure) }, { command, place: known })
       setError(reasonOf(failure))
       setSending(false)
       return
@@ -1414,10 +1660,10 @@ function NewThreadPage({
     if (!page.here()) return
     if (primed !== null) handOffPrimedLog(command.thread, primed)
     setSending(false)
-    const held = heldMessageOf(command)
-    if (held !== null) {
+    const first = heldMessageOf(command)
+    if (first !== null) {
       handOffFirstMessage(command.thread, {
-        command: held,
+        command: first,
         state: waits ? "held" : "accepted",
         reason: null,
         place: "turn",
@@ -1437,30 +1683,11 @@ function NewThreadPage({
     })
   }
 
-  function submit(up: WordsFile | null = words) {
-    if (item === null || empty || !ready) return
-    // Before the dialogs, so none asks for a message that cannot go.
-    if (tooLarge(firstMessage(up))) return
-    if (remote) {
-      if (!untrusted) void start(up)
-      return
-    }
-    const step = sendStep(item, trusted, setup)
-    if (step === "trust") {
-      setTrustError(null)
-      setAsking(true)
-      return
-    }
-    if (step === "setup" && setup !== null) {
-      setSetupError(null)
-      setSettingUp(setup)
-      return
-    }
-    void start(up)
-  }
-
-  /** "Approve and start": the hash that the dialog showed, then the thread. */
-  async function approveAndStart(id: string, hash: string) {
+  /** "Approve and start": the hash that the dialog showed. */
+  async function approveSetup(
+    { id, answer }: NonNullable<typeof settingUp>,
+    hash: string,
+  ) {
     if (approving) return
     setApproving(true)
     setSetupError(null)
@@ -1475,19 +1702,16 @@ function NewThreadPage({
     if (outcome.kind === "close") {
       setError(outcome.message)
       field.current?.focus()
-      return
     }
-    // The page closed during the answer: the draft stays, as in `putFirst`.
-    if (page.here()) void start()
+    answer(outcome.kind === "start")
   }
 
   /**
-   * "Trust and start": the mark on the runner first, with the setup steps
-   * that the dialog showed, then the thread. A folder whose steps the
-   * dialog did not show gets the setup dialog next, so the owner reads them
-   * first.
+   * "Trust and start": the mark on the runner, with the setup steps that the
+   * dialog showed. Steps that it did not show, or that changed after it, get
+   * the setup dialog, so the owner reads them first.
    */
-  async function trustAndStart(folder: string, shown: RepositorySetup | null) {
+  async function trustNow(folder: string, shown: RepositorySetup | null) {
     if (trusting) return
     setTrusting(true)
     setTrustError(null)
@@ -1496,13 +1720,9 @@ function NewThreadPage({
       answer.row = await client.addRepository(path, true)
     })
     const { row } = answer
-    const now = row?.setup ?? null
-    if (
-      outcome.kind === "start" &&
-      row !== null &&
-      shown !== null &&
-      !shown.approved
-    ) {
+    const setup = row?.setup ?? null
+    const approves = shown !== null && !shown.approved
+    if (outcome.kind === "start" && row !== null && approves) {
       const { id } = row
       outcome = await approveSetupHash(() =>
         client.approveSetup(id, shown.hash),
@@ -1514,23 +1734,20 @@ function NewThreadPage({
       setTrustError(outcome.message)
       return
     }
-    setAsking(false)
+    setAsking(null)
     if (outcome.kind === "close") {
       setError(outcome.message)
       field.current?.focus()
+      asking?.answer(null)
       return
     }
-    // Steps that the dialog did not show, or that changed after it showed
-    // them, get the setup dialog, so the owner reads them first.
-    const approvedNow =
-      shown !== null && !shown.approved && shown.hash === now?.hash
-    if (row !== null && now !== null && !now.approved && !approvedNow) {
-      setSetupError(null)
-      setSettingUp({ id: row.id, setup: now })
-      return
-    }
-    // The page closed during the answer: the draft stays, as in `putFirst`.
-    if (page.here()) void start()
+    const approved = approves && shown.hash === setup?.hash
+    asking?.answer({
+      steps:
+        row === null || setup === null || approved
+          ? null
+          : { id: row.id, setup },
+    })
   }
 
   /** Another Mac: the draft stays on the same repository, if it is there. */
@@ -1572,14 +1789,12 @@ function NewThreadPage({
   // trust dialog: a new folder and its trust start on the Mac.
   const first = listed[0]
   // A runner that is down says nothing of the list, so the last shape stays.
-  // The row under the chips: the trust line, or the setup line of a folder
-  // with a setup script that the Mac has not approved. The skeleton keeps
-  // the row, so the chips do not jump.
+  // The trust line under the chips. The skeleton keeps the row, so the chips
+  // do not jump.
   const firstLine =
     first === undefined
       ? (folderLine?.text ?? null)
-      : (macLineOf(first, trusted, setupOf(rows, first.folder), machine)
-          ?.text ?? null)
+      : (macLineOf(first, trusted, null, machine, CHECKOUT)?.text ?? null)
   // A plan limit of the provider that is close or reached.
   const { limits: planLimits, now: limitsNow } = usePlanLimitsRead()
   const limit =
@@ -1587,7 +1802,7 @@ function NewThreadPage({
       ? null
       : limitLine(planLimits, provider.id, limitsNow)
   const limitText = limit?.text ?? null
-  const awayText = awayLine?.text ?? null
+  const awayLineText = awayLine?.text ?? null
   const macs = facts.runners
     .map(({ name, state }) => (state === "offline" ? `${name} Offline` : name))
     .join("\n")
@@ -1598,12 +1813,12 @@ function NewThreadPage({
         ? null
         : {
             macs: macs.includes("\n") ? macs.split("\n") : [],
-            away: awayText,
+            away: awayLineText,
             chips: [NO_FOLDER, ...listed].map((one) => one.label),
             line: firstLine,
             limit: limitText,
           },
-    [phone, missing, draft, macs, awayText, listed, firstLine, limitText],
+    [phone, missing, draft, macs, awayLineText, listed, firstLine, limitText],
   )
   useSavedPhoneShape(phoneShape)
   const composerSlot = React.useRef<HTMLDivElement>(null)
@@ -1623,7 +1838,7 @@ function NewThreadPage({
       <LargeDraftError
         large={large}
         pending={sending}
-        onSendAsFile={() => void sendAsFile()}
+        onSendAsFile={() => void send({ asFile: true })}
       />
     ) : null) ??
     (error !== null && canReview ? (
@@ -1678,7 +1893,6 @@ function NewThreadPage({
   const plusButton = React.useRef<HTMLButtonElement>(null)
   // The slash commands and the files of the picked folder, which a thread
   // gets from its own state (thread protocol 5.27).
-  const folder = item === null || item.none === true ? null : item.folder
   const providerKey = provider?.id
   const { data: commands } = useQuery({
     queryKey: [
@@ -1743,6 +1957,7 @@ function NewThreadPage({
     // The machine can still name folders that no thread ran in.
     const settled = facts.problem === null && !missing
     const choices = [NO_FOLDER, ...listed]
+    const phoneBranch = branchChip({ className: PHONE_BRANCH })
     return (
       <div data-screen="new-thread" className="flex h-full min-h-0 flex-col">
         <PhoneHeader
@@ -1837,6 +2052,12 @@ function NewThreadPage({
                   </Radio.Root>
                 ))}
               </RadioGroup>
+              {phoneBranch !== null && (
+                <>
+                  <h2 className={cn(SECTION, "mt-2")}>Branch</h2>
+                  <div className="flex">{phoneBranch}</div>
+                </>
+              )}
               {phoneLine !== null && <MacRow line={phoneLine} />}
             </>
           )}
@@ -1848,9 +2069,7 @@ function NewThreadPage({
         >
           <ComposerShell
             field={renderField}
-            onSubmit={() => {
-              if (!untrusted) void start()
-            }}
+            onSubmit={() => void send()}
             placeholder="What should the agent do?"
             label="Task"
             empty={empty}
@@ -1893,7 +2112,7 @@ function NewThreadPage({
           <div ref={composerSlot} data-slot="new-thread-composer">
             <ComposerShell
               field={renderField}
-              onSubmit={() => submit()}
+              onSubmit={() => void send()}
               placeholder="Describe the task"
               label="Task"
               empty={empty}
@@ -1979,6 +2198,11 @@ function NewThreadPage({
                   onPick={() => undefined}
                 />
               )}
+              {branchChip({
+                render: (
+                  <InputGroupButton size="pick" className="min-w-0 shrink" />
+                ),
+              })}
               <KeyHints files={!remote} />
             </div>
             {/* It hangs under the column, so the box stays where the skeleton
@@ -1994,17 +2218,18 @@ function NewThreadPage({
         </div>
       </div>
       <TrustDialog
-        folder={asking ? (item?.folder ?? null) : null}
+        folder={asking === null ? null : (item?.folder ?? null)}
         setup={setup?.setup ?? null}
         action="Trust and start"
         slot="new-thread-trust"
         pending={trusting}
         error={trustError}
         onCancel={() => {
-          setAsking(false)
+          setAsking(null)
           field.current?.focus()
+          asking?.answer(null)
         }}
-        onTrust={(folder, shown) => void trustAndStart(folder, shown)}
+        onTrust={(folder, shown) => void trustNow(folder, shown)}
       />
       <GitCommandApproval
         client={client}
@@ -2022,7 +2247,8 @@ function NewThreadPage({
         }
         onApproved={() => {
           setReviewing(false)
-          void start()
+          // This send went, so its dialogs have their answers.
+          void send({ trusted: { steps: null } })
         }}
         onCancel={() => {
           setReviewing(false)
@@ -2036,13 +2262,14 @@ function NewThreadPage({
         onCancel={() => {
           setSettingUp(null)
           field.current?.focus()
+          settingUp?.answer(false)
         }}
         onApprove={(hash) => {
-          if (settingUp !== null) void approveAndStart(settingUp.id, hash)
+          if (settingUp !== null) void approveSetup(settingUp, hash)
         }}
         onSkip={() => {
           setSettingUp(null)
-          void start()
+          settingUp?.answer(true)
         }}
       />
     </div>

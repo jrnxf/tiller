@@ -149,7 +149,7 @@ It answers one file:
 |---|---|
 | The list is `reading` | A skeleton in the shape of the screen: rail rows, one file header, bars for lines. No "Loading..." text |
 | The list has no file | "No changes yet." in the middle, and the rail stays closed |
-| The list read failed (`changesError`) | The reason and the retry time, as the panel shows them. The last good list stays below it. With no list, the reason is in the middle, with no skeleton |
+| The list read failed (`changesError`) | The reason and the retry time, as the panel shows them. The last good list stays below it. With no list, the reason is in the middle, with no skeleton and no rail |
 | A file waits for its diff | The header at once, from the list. Bars for its lines, up to 40, in a box with the height that its counts give (the changed lines and 6 lines of context), so the page holds its place when the diff comes |
 | A file's diff failed | In its box: one sentence with the reason, and "Try again". The other files are not touched |
 | `binary` | "Binary file. No text diff." and "Open in editor" where the shell has it |
@@ -162,7 +162,7 @@ It answers one file:
 | `unreadable` in the list (a quoted name) | The row and the header show the mark of the panel. The box waits for its diff as each other file |
 | 404 `file_unknown` | The file leaves the page at the next list. Until then its box says "This file has no change now." |
 | More than 200 files | The rail ends with "and n more files, not listed". The list has a limit of 200 |
-| The thread has no place folder | No entry, and the route shows the "no changes" state |
+| The thread has no place folder, or no git repository | No entry. The route says "This thread has no git repository." and the rail stays closed |
 
 ### 3.5 Live changes
 

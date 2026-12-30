@@ -120,7 +120,7 @@ const RailRow = React.memo(
       >
         <span className="min-w-0 truncate font-mono">{row.name}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          <FileFacts file={row.file} />
+          <FileFacts says file={row.file} />
           {/* Each row holds the room, so a mark moves no counts. */}
           <span className="-mr-0.5 flex size-3.5 items-center">
             {viewed && (

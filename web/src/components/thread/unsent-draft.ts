@@ -8,6 +8,7 @@ import * as React from "react"
 import { unsentStore } from "@/api/unsent-threads"
 
 import type {
+  BranchPick,
   ThreadCreate,
   UnsentFields,
   UnsentThread,
@@ -91,10 +92,22 @@ export type SendEnd =
 const sends = new Map<string, Promise<SendEnd>>()
 
 /**
- * The `thread.create` of a send that failed, by draft. It may have reached the
+ * The `thread.create` of each send that failed, by draft. It may have reached the
  * runner, so a Send of the same draft sends it again, also from a later page.
  */
-const retries = new Map<string, ThreadCreate>()
+const retries = new Map<string, Retry>()
+
+/** A pick of the branch chip, for one folder of one machine. */
+export type BranchAt = { at: string; pick: BranchPick }
+
+/** `place`: where the chip said that the thread starts, if the page knew it. */
+type Retry = { command: ThreadCreate; place: BranchAt | null }
+
+/** The place of a send of the draft that failed, also from an earlier page. */
+export const sentPlace = (id: string) => retries.get(id)?.place ?? null
+
+/** True: a send of the draft runs in this window. */
+export const sendRuns = (id: string) => sends.has(id)
 
 /** Tells the other windows which draft a window sends. */
 const SEND_CHANNEL = "tiller-unsent-send"
@@ -178,7 +191,11 @@ function mergedFields(
   const parts = [
     ({ text }: UnsentFields) => ({ text }),
     ({ files }: UnsentFields) => ({ files }),
-    ({ machine, folder }: UnsentFields) => ({ machine, folder }),
+    ({ machine, folder, branch }: UnsentFields) => ({
+      machine,
+      folder,
+      branch,
+    }),
     ({ provider, model, effort, mode }: UnsentFields) => ({
       provider,
       model,
@@ -388,10 +405,8 @@ export function useUnsentWrites(
   }, [wanted, at, path, router])
 
   return {
-    /** True: the page opened during a send of its draft. */
-    opensSending: running !== undefined,
     /** The command of the last send, when it can have reached the runner. */
-    retry: () => retries.get(id) ?? null,
+    retry: () => retries.get(id)?.command ?? null,
     /** False: the owner left the page, or is on the way to another one. */
     here: () => mounted.current && router.history.location.pathname === path,
     /**
@@ -416,7 +431,7 @@ export function useUnsentWrites(
         return null
       }
       tellSend(id)
-      return (end: SendEnd, retry?: ThreadCreate) => {
+      return (end: SendEnd, retry?: Retry) => {
         if (retry === undefined) retries.delete(id)
         else retries.set(id, retry)
         if ("thread" in end) {
