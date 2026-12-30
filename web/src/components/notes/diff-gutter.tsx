@@ -18,6 +18,8 @@ import { flushSync } from "react-dom"
 import {
   diffAnchorOf,
   isCodeLine,
+  movedRows,
+  nearestRow,
   noteMarks,
   rowsOfAnchor,
   type CodeLine,
@@ -35,6 +37,7 @@ import {
 } from "./diff-window"
 import { NotePopover } from "./note-popover"
 import { useDraftNotes } from "./note-tray"
+import { createOpenNotes, type OpenNotes } from "./open-note"
 import { appDrafts } from "@/api/thread-drafts"
 import { useThreadActions } from "@/components/thread/thread-actions"
 import { useIsPhone } from "@/hooks/use-media-query"
@@ -65,6 +68,11 @@ export type DiffRowsProps = {
    * the focus goes back to the line.
    */
   afterAdd?: (send: boolean) => void
+  /**
+   * The open field that these rows share with other rows. With none, they have
+   * one of their own.
+   */
+  held?: OpenNotes
   /** The lines to show. `onTarget` gets their first row, or null with none. */
   target?: DiffAnchor | null
   onTarget?: (row: HTMLElement | null) => void
@@ -183,6 +191,9 @@ function movePick(
   return step === 1 ? { a: rest, b: to } : { a: to, b: rest }
 }
 
+/** In the field of a note whose lines the diff does not have now. */
+const GONE = "These lines are not in the diff now. Pick a line for the note."
+
 /** Whether the line at `index` has a gutter cell on `side`. */
 function hasCell(
   lines: readonly DiffLine[],
@@ -275,6 +286,7 @@ function NotedRows({
   layout,
   place,
   afterAdd,
+  held,
   windowed,
   scroller,
   target = null,
@@ -287,14 +299,63 @@ function NotedRows({
   // opens the field, so the next key writes the comment. In a step a press
   // picks alone.
   const writes = afterAdd !== undefined
-  const [pick, setPick] = React.useState<Pick | null>(null)
+  // The open field and its lines. It holds the rows that the owner picked
+  // from: a later diff has the same lines at another place, or not at all.
+  const [own] = React.useState(createOpenNotes)
+  const field = held ?? own
+  const mine = () => {
+    const now = field.read()
+    return now === null || now.parked || now.file !== place.file ? null : now
+  }
+  const note = React.useSyncExternalStore(field.subscribe, mine)
+  const open = note !== null
+  // A field that is open from the start comes back: it takes no focus.
+  const [first] = React.useState(note)
+  const range = React.useMemo(
+    () =>
+      note === null
+        ? null
+        : movedRows(
+            note.lines,
+            [Math.min(note.a, note.b), Math.max(note.a, note.b)],
+            lines,
+          ),
+    [note, lines],
+  )
+  const gone = open && range === null
+  // The picked rows while no field is open.
+  const [bare, setBare] = React.useState<Pick | null>(null)
+  const pick = React.useMemo(() => {
+    if (note === null) return bare
+    if (range === null) return null
+    const [from, to] = range
+    return note.a <= note.b ? { a: from, b: to } : { a: to, b: from }
+  }, [note, range, bare])
   // The pointer handlers read the pick of this event, not of the last render.
   const pickRef = React.useRef<Pick | null>(null)
-  const choose = React.useCallback((next: Pick | null) => {
+  React.useLayoutEffect(() => {
+    pickRef.current = pick
+  }, [pick])
+  /** Opens the field on the picked rows, or moves it there with its words. */
+  function openOn(next: Pick | null) {
+    if (next === null) return
+    const on = diffAnchorOf(lines, next.a, next.b, place)
+    if (on === null) return
+    field.set({ file: place.file, lines, ...next, on, parked: false })
+  }
+  function choose(next: Pick | null) {
     pickRef.current = next
-    setPick(next)
-  }, [])
-  const [open, setOpen] = React.useState(false)
+    if (next !== null && mine() !== null) openOn(next)
+    else setBare(next)
+  }
+  /** Closes the field and drops its words. The rows stay picked. */
+  function close() {
+    setBare(pickRef.current)
+    field.set(null)
+  }
+  const comment = React.useRef<HTMLTextAreaElement>(null)
+  /** The field has words, and they go with the next pick. */
+  const keepsWords = () => writes || field.words().trim() !== ""
   const [dragging, setDragging] = React.useState(false)
   // The cell of the last press or arrow key: it holds the Tab stop.
   const [active, setActive] = React.useState<Cell | null>(null)
@@ -330,12 +391,10 @@ function NotedRows({
   )
   const rows = React.useMemo(() => splitRows(lines), [lines])
 
-  // A new layout draws new cells: a picked range stays, but the popover
-  // closes, as its row is gone.
+  // A new layout draws new cells. A picked range and its field stay.
   const [drawn, setDrawn] = React.useState(layout)
   if (drawn !== layout) {
     setDrawn(layout)
-    setOpen(false)
     setActive(null)
   }
 
@@ -371,8 +430,13 @@ function NotedRows({
 
   // The first row of the lines to show. It draws with this render, also in a
   // long diff, as a pinned line.
+  const near = note === null || !gone ? -1 : nearestRow(lines, note.on)
   const targetAt =
-    target === null ? null : (rowsOfAnchor(lines, target)?.[0] ?? -1)
+    target === null
+      ? null
+      : target === note?.on
+        ? (range?.[0] ?? near)
+        : (rowsOfAnchor(lines, target)?.[0] ?? -1)
   React.useLayoutEffect(() => {
     if (targetAt === null) return
     onTarget?.(cells.current.get(`lead:${targetAt}`) ?? null)
@@ -384,7 +448,7 @@ function NotedRows({
   const picking = pick !== null
   // On a phone the pick shows in a sheet, and a press in the sheet keeps it.
   const sheet = React.useRef<HTMLDivElement | null>(null)
-  const sheetOpen = phone && pick !== null && !dragging
+  const sheetOpen = phone && (pick !== null || gone) && !dragging
   // While the sheet is open, the last rows can rise above it. The room stays
   // as the pick steps, so the rows do not jump.
   React.useEffect(() => {
@@ -432,7 +496,7 @@ function NotedRows({
       // The range goes before the dialog or the review around it closes.
       event.preventDefault()
       event.stopPropagation()
-      choose(null)
+      setBare(null)
     }
     function onPress(event: PointerEvent) {
       const target = event.target
@@ -441,7 +505,7 @@ function NotedRows({
       for (const element of cells.current.values()) {
         if (element.contains(target)) return
       }
-      choose(null)
+      setBare(null)
     }
     // The body comes before the document, where the dialogs and the review
     // listen, and after the parts of the app.
@@ -451,7 +515,7 @@ function NotedRows({
       document.body.removeEventListener("keydown", onKey)
       document.removeEventListener("pointerdown", onPress, true)
     }
-  }, [picking, open, choose])
+  }, [picking, open])
 
   // The column under the pointer: a drag in a split view crosses from the
   // old file to the new one, as a range from a removed to an added line.
@@ -490,20 +554,21 @@ function NotedRows({
     dragging,
     phone,
     tabCell: tab === null ? null : `${tab.side}:${tab.index}`,
-    pinned: [pick?.a, pick?.b, tab?.index, targetAt].filter(
-      (index) => typeof index === "number",
+    pinned: [pick?.a, pick?.b, tab?.index, targetAt, near].filter(
+      (index): index is number => typeof index === "number" && index !== -1,
     ),
     plusSide: active?.side === "l" ? "l" : "r",
     cellRef,
     onPointerDown(event, index, side) {
       if (event.button !== 0) return
       // The field of the phone sheet is open: the pick and its comment stay.
-      if (phone && open) return
+      if (phone && open && !gone) return
       // No text selection: the press picks lines. It stops the focus move
       // too, so the focus goes to the gutter by hand, for Escape.
       event.preventDefault()
       // An open field that goes with the press keeps the focus.
-      if (!writes || !open) {
+      const goes = open && keepsWords()
+      if (!goes) {
         event.currentTarget.focus({ preventScroll: true, focusVisible: false })
       }
       setActive({ side, index })
@@ -513,16 +578,16 @@ function NotedRows({
       const now = pickRef.current
       if (event.shiftKey && now !== null) {
         choose({ a: now.a, b: index })
-        if (plus || open || (writes && !phone)) setOpen(true)
+        if (plus || open || (writes && !phone)) openOn(pickRef.current)
         return
       }
       const keep = plus && within(now, index) ? now : null
       const again = !plus && now !== null && now.a === index && now.b === index
       drag.current = { plus, side, keep, again }
       if (keep === null) {
-        choose({ a: index, b: index })
         // Words in an open field go with the press to its new line.
-        if (!writes) setOpen(false)
+        if (open && !goes) close()
+        choose({ a: index, b: index })
       }
       setDragging(true)
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -535,8 +600,8 @@ function NotedRows({
       if (now.keep !== null) {
         const end = Math.max(now.keep.a, now.keep.b)
         if (index === now.keep.b || index === end) return
+        if (open && !keepsWords()) close()
         choose({ a: end, b: index })
-        setOpen(false)
         now.keep = null
         return
       }
@@ -557,7 +622,9 @@ function NotedRows({
         current !== null &&
         (writes || now.plus || now.again || current.a !== current.b)
       ) {
-        setOpen(true)
+        openOn(current)
+        // A field that came back by itself has no focus until this press.
+        comment.current?.focus({ preventScroll: true })
       }
     },
     onRowPointerDown(event) {
@@ -570,7 +637,7 @@ function NotedRows({
       const start = tap.current
       tap.current = null
       // The field of the sheet is open: a tap on a row keeps the pick.
-      if (start === null || open) return
+      if (start === null || (open && !gone)) return
       // The gutter picks by itself, a move is a scroll, and a long press
       // selects text.
       const target = event.target
@@ -589,15 +656,17 @@ function NotedRows({
       if (event.shiftKey && now !== null) choose({ a: now.a, b: index })
       else if (!within(now, index)) choose({ a: index, b: index })
       setActive({ side, index })
-      setOpen(true)
+      openOn(pickRef.current)
     },
     onKeyDown(event, index, side) {
       const now = pickRef.current
       if (event.key === "Escape" && now !== null) {
         // The range goes before the dialog around it closes.
         event.stopPropagation()
-        if (open) setOpen(false)
-        else choose(null)
+        // The field is not the target of this key: its words wait.
+        if (!open) choose(null)
+        else if (held === undefined) close()
+        else held.park()
         return
       }
       if (event.altKey || event.ctrlKey || event.metaKey) return
@@ -650,35 +719,60 @@ function NotedRows({
   )
   const sheetPick = React.useMemo(
     () =>
-      pick === null || anchor === null || hi === -1
-        ? null
-        : {
-            id: `${anchor.file}:${lo}-${hi}`,
-            name: rangeName(lines, lo, hi, anchor),
-            file: anchor.file,
-            quote: quoteOf(lines, lo, hi),
-            can: {
-              up: movePick(lines, pick, -1) !== null,
-              down: movePick(lines, pick, 1) !== null,
-              next: nextCodeLine(lines, hi, 1) !== hi,
+      gone
+        ? {
+            id: "gone",
+            name: "New note",
+            file: place.file,
+            quote: "",
+            can: { up: false, down: false, next: false },
+          }
+        : pick === null || anchor === null || hi === -1
+          ? null
+          : {
+              id: `${anchor.file}:${lo}-${hi}`,
+              name: rangeName(lines, lo, hi, anchor),
+              file: anchor.file,
+              quote: quoteOf(lines, lo, hi),
+              can: {
+                up: movePick(lines, pick, -1) !== null,
+                down: movePick(lines, pick, 1) !== null,
+                next: nextCodeLine(lines, hi, 1) !== hi,
+              },
             },
-          },
-    [pick, anchor, lines, lo, hi],
+    [gone, place, pick, anchor, lines, lo, hi],
   )
   // The popover opens under the last picked row, 4px in from the block.
   // The anchor reads the cell when the popover places itself, after the
-  // cells of the pick exist.
-  const popoverAnchor = React.useCallback(() => {
-    const element = cells.current.get(`lead:${hi}`)
-    if (element === undefined) return null
+  // cells of the pick exist. Another row, layout or diff is another anchor:
+  // the popover places itself again for a new object alone.
+  const under = gone ? near : hi
+  const popoverAnchor = React.useMemo(() => {
+    const row = () => cells.current.get(`lead:${under}`)
     return {
-      contextElement: element,
+      drawn: { layout, lines },
+      get contextElement() {
+        return row()
+      },
       getBoundingClientRect: () => {
-        const box = element.getBoundingClientRect()
-        return new DOMRect(box.x + 3, box.y, box.width - 3, box.height - 2)
+        const box = row()?.getBoundingClientRect() ?? new DOMRect()
+        // A field with no lines asks for a press on a number, so it stands
+        // beside the numbers.
+        const numbers = gone
+          ? ["button:r:", "button:u:", "button:l:"]
+              .map((key) => cells.current.get(`${key}${under}`))
+              .find((cell) => cell !== undefined)
+          : undefined
+        const from = numbers?.getBoundingClientRect().right ?? box.x
+        return new DOMRect(
+          from + 3,
+          box.y,
+          Math.max(box.right - from - 3, 0),
+          box.height - 2,
+        )
       },
     }
-  }, [hi])
+  }, [under, layout, lines, gone])
 
   function add(text: string, send: boolean) {
     if (anchor === null) return
@@ -686,17 +780,17 @@ function NotedRows({
     // the note before the form sends, so the note goes with the message.
     flushSync(() => {
       addDraftNote(appDrafts, threadId, { text, on: anchor })
-      choose(null)
-      setOpen(false)
+      field.set(null)
+      setBare(null)
     })
     if (afterAdd !== undefined) {
       if (tab !== null) focusCell(tab)
       afterAdd(send)
       return
     }
-    const field = actions?.field.current
-    if (send) field?.closest("form")?.requestSubmit()
-    field?.focus()
+    const message = actions?.field.current
+    if (send) message?.closest("form")?.requestSubmit()
+    message?.focus()
   }
 
   return (
@@ -723,33 +817,49 @@ function NotedRows({
           onNext={() => {
             if (pick !== null) choose({ a: lo, b: nextCodeLine(lines, hi, 1) })
           }}
-          onCompose={setOpen}
+          words={field.words}
+          onWords={field.say}
+          blocked={gone ? GONE : null}
+          onCompose={(composing, text) => {
+            if (composing) {
+              openOn(pickRef.current)
+              field.say(text)
+            } else close()
+          }}
           onClear={() => {
-            choose(null)
-            setOpen(false)
+            field.set(null)
+            setBare(null)
           }}
           onAdd={(text) => add(text, false)}
           sheetRef={sheet}
         />
       )}
-      {!phone && open && anchor !== null && hi !== -1 && (
+      {!phone && note !== null && (
         <NotePopover
           anchor={popoverAnchor}
           header={
             <div className="flex min-w-0 items-baseline gap-2 text-xs">
               <b className="font-semibold whitespace-nowrap">
-                {rangeName(lines, lo, hi, anchor)}
+                {anchor === null
+                  ? "New note"
+                  : rangeName(lines, lo, hi, anchor)}
               </b>
               <span className="min-w-0 truncate font-mono meta-size text-muted-foreground">
-                {anchor.file}
+                {note.on.file}
               </span>
             </div>
           }
-          copy={quoteOf(lines, lo, hi)}
+          copy={gone ? "" : quoteOf(lines, lo, hi)}
           mode="add"
+          text={field.words()}
+          onText={field.say}
+          blocked={gone ? GONE : null}
+          takesFocus={note !== first}
+          fieldRef={comment}
           onSubmit={add}
           keepsFor={writes ? onGutter : undefined}
-          onClose={() => setOpen(false)}
+          onClose={close}
+          {...(held === undefined ? {} : { onAway: held.park })}
         />
       )}
     </>

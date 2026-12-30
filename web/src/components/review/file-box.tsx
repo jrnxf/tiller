@@ -21,6 +21,7 @@ import type { DiffAnchor } from "@jrnxf/tiller/chat/protocol"
 import type { FileContent, FileRead } from "@/api/review"
 import type { DiffPlace } from "@/components/notes/diff-anchor"
 import type { DiffLayout } from "@/components/notes/diff-layout"
+import type { OpenNotes } from "@/components/notes/open-note"
 
 /** A taller box folds at once: a long slide is slow and costs layout. */
 const SLIDE_MOST = 600
@@ -47,6 +48,8 @@ export type FileBoxProps = {
   onOpen: ((path: string) => void) | null
   /** A note on the file was added. With `send`, the message goes too. */
   onNoted: (send: boolean) => void
+  /** The one open field of the review. */
+  held: OpenNotes
   /** The lines of a pressed note, once the rows are here. */
   target: DiffAnchor | null
   /** The lines show, or the owner went on before the rows came. */
@@ -90,6 +93,7 @@ export const FileBox = React.memo(function FileBox({
   onAgain,
   onOpen,
   onNoted,
+  held,
   target,
   onTargetDone,
 }: FileBoxProps) {
@@ -261,6 +265,7 @@ export const FileBox = React.memo(function FileBox({
                 onOpen={reader}
                 place={place}
                 onNoted={onNoted}
+                held={held}
                 target={target}
                 onTarget={onTarget}
               />
@@ -296,6 +301,7 @@ function FileBody({
   onOpen: (() => void) | null
   place: DiffPlace | null
   onNoted: (send: boolean) => void
+  held: OpenNotes
   target: DiffAnchor | null
   onTarget: (row: HTMLElement | null) => void
 }) {
@@ -348,6 +354,7 @@ function FileBody({
             layout={layout}
             place={notes.place}
             afterAdd={notes.onNoted}
+            held={notes.held}
             target={notes.target}
             onTarget={notes.onTarget}
             windowed

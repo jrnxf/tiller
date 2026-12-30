@@ -28,6 +28,9 @@ import { cn } from "@/lib/utils"
 /** How long the row says that a message went. */
 const SENT_MS = 2500
 
+/** A receipt that comes sooner shows no "Sending…". */
+const SENDING_AFTER_MS = 300
+
 /** From this width the fold button stands beside the composer. */
 const ROOMY_FROM = 880
 
@@ -37,8 +40,8 @@ export type ReviewDockProps = {
   onOpen: (open: boolean) => void
   /** The width of the review. */
   width: number
-  /** The chips have room in the row. */
-  beside: boolean
+  /** The row has room for no chips, and its parts are for a thumb. */
+  phone: boolean
   /** Takes the focus when the part of the dock that had it goes. */
   rest: HTMLElement | null
   /** Goes back to the thread, where a question of the agent shows. */
@@ -73,7 +76,7 @@ export function ReviewDock(props: ReviewDockProps) {
     >
       {/* The thread is on its way: the row has its height already. */}
       {dock === null ? (
-        <Row beside={props.beside} />
+        <Row phone={props.phone} />
       ) : (
         <Dock {...props} dock={dock} box={ref} />
       )}
@@ -88,7 +91,7 @@ function Dock({
   open,
   onOpen,
   width,
-  beside,
+  phone,
   rest,
   onThread,
 }: ReviewDockProps & {
@@ -138,24 +141,59 @@ function Dock({
   }, [open, box, onOpen, rest])
 
   // --- The send ---------------------------------------------------------------
+  // What the row says of the newest send. Empty while a receipt can still come
+  // at once. Null when there is nothing to say.
   const [sent, setSent] = React.useState<string | null>(null)
-  React.useEffect(() => {
-    if (sent === null) return
-    const timer = setTimeout(() => setSent(null), SENT_MS)
-    return () => clearTimeout(timer)
-  }, [sent])
+  const newest = React.useRef(0)
+  const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
+  /** Says a word now, and the next one after a time. */
+  const say = React.useCallback(
+    (now: string | null, next?: { word: string | null; after: number }) => {
+      clearTimeout(timer.current)
+      setSent(now)
+      if (next === undefined) return
+      timer.current = setTimeout(() => setSent(next.word), next.after)
+    },
+    [],
+  )
+  React.useEffect(
+    () => () => {
+      newest.current += 1
+      clearTimeout(timer.current)
+    },
+    [],
+  )
+  /** The reason and what to do about it are in the composer. */
+  const showTrouble = React.useCallback(() => {
+    box.current?.toggleAttribute("data-slides", false)
+    onOpen(true)
+  }, [box, onOpen])
   React.useEffect(
     () =>
-      dock.onSent((place) => {
-        // Whether the machine has it already is not known here.
-        setSent(place === "queue" ? "Queued for the next turn." : "Sent.")
+      dock.onSent((end) => {
+        const own = ++newest.current
+        say("", { word: "Sending…", after: SENDING_AFTER_MS })
+        void end.then((how) => {
+          if (own !== newest.current) return
+          if (how === "taken" || how === "queued") {
+            say(how === "queued" ? "Queued for the next turn." : "Sent.", {
+              word: null,
+              after: SENT_MS,
+            })
+            return
+          }
+          // A message that waits for the machine has its own word in the row.
+          say(null)
+          // The reason can be the same as last time, so it is no new trouble.
+          if (how === "refused") showTrouble()
+        })
         onOpen(false)
         if (box.current?.contains(document.activeElement) === true) {
           rest?.focus({ preventScroll: true })
         }
         keepFocus()
       }),
-    [dock, onOpen, box, rest, keepFocus],
+    [dock, onOpen, box, rest, keepFocus, say, showTrouble],
   )
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -169,31 +207,31 @@ function Dock({
     return () => document.removeEventListener("keydown", onKey)
   }, [dock])
 
-  // A message that did not go opens the dock: its reason and what to do about
-  // it are in the composer. The focus stays where it is.
+  // A message that did not go opens the dock. The focus stays where it is.
   const { trouble } = state
   const known = React.useRef(trouble)
   React.useEffect(() => {
     if (known.current === trouble) return
     known.current = trouble
     if (trouble === null) return
-    box.current?.toggleAttribute("data-slides", false)
-    onOpen(true)
-  }, [trouble, onOpen, box])
+    // oxlint-disable-next-line react/set-state-in-effect -- the composer tells of a refusal by its state alone, and it ends the word of an older send
+    say(null)
+    showTrouble()
+  }, [trouble, say, showTrouble])
 
   const composes = open && !state.question
   return (
     <>
       <span role="status" className="sr-only">
-        {sent}
+        {sent ?? waitsWord(state)}
       </span>
       {state.question ? (
-        <Row beside={beside}>
+        <Row phone={phone}>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
             The agent asks a question.
           </span>
           <Button
-            size={beside ? "sm" : "touch"}
+            size={phone ? "touch" : "sm"}
             variant="outline"
             onClick={onThread}
           >
@@ -206,7 +244,7 @@ function Dock({
             dock={dock}
             state={state}
             threadId={threadId}
-            beside={beside}
+            phone={phone}
             sent={sent}
             onOpen={show}
             keepFocus={keepFocus}
@@ -243,18 +281,18 @@ function Dock({
 
 /** A row of the folded dock, over the home bar of a phone. */
 function Row({
-  beside,
+  phone,
   children,
 }: {
-  beside: boolean
+  phone: boolean
   children?: React.ReactNode
 }) {
   return (
-    <div data-slot="review-dock-row" data-narrow={beside ? undefined : ""}>
+    <div data-slot="review-dock-row" data-narrow={phone ? "" : undefined}>
       <div
         className={cn(
           "relative flex items-center gap-2 pr-3 pl-4",
-          beside ? "h-12" : "h-14",
+          phone ? "h-14" : "h-12",
         )}
       >
         {children}
@@ -263,10 +301,18 @@ function Row({
   )
 }
 
-/** The text of the row: what waits for the owner, or what the draft holds. */
+function waitsWord({ waiting }: ComposerState): string {
+  if (waiting === 0) return ""
+  return `${waiting} ${waiting === 1 ? "message waits" : "messages wait"} to send`
+}
+
+/**
+ * The text of the row: how the newest send goes, what waits for the owner, or
+ * what the draft holds. An older refusal shows again after the word of a send.
+ */
 function wordOf(state: ComposerState, sent: string | null): string {
+  if (sent !== null) return sent
   if (state.trouble !== null) return state.trouble
-  if (sent !== null && state.waiting === 0) return sent
   if (state.off !== null && state.off !== "") return state.off
   const files =
     state.files === 0
@@ -276,10 +322,7 @@ function wordOf(state: ComposerState, sent: string | null): string {
   if (text !== "" || files !== "") {
     return [text, files].filter((part) => part !== "").join(" · ")
   }
-  if (state.waiting > 0) {
-    return `${state.waiting} ${state.waiting === 1 ? "message waits" : "messages wait"} to send`
-  }
-  return "Add a message"
+  return waitsWord(state) || "Add a message"
 }
 
 /** The folded dock. A press on any free part of it opens the composer. */
@@ -287,7 +330,7 @@ function DockRow({
   dock,
   state,
   threadId,
-  beside,
+  phone,
   sent,
   onOpen,
   keepFocus,
@@ -295,7 +338,7 @@ function DockRow({
   dock: ComposerDock
   state: ComposerState
   threadId: string
-  beside: boolean
+  phone: boolean
   sent: string | null
   onOpen: (pointer: boolean) => void
   keepFocus: () => void
@@ -307,8 +350,8 @@ function DockRow({
   const count = notes.length
   const holds = count > 0 || state.files > 0 || state.text.trim() !== ""
   return (
-    <Row beside={beside}>
-      {!beside && (
+    <Row phone={phone}>
+      {phone && (
         <MessageSquareIcon
           aria-hidden
           className="size-4 shrink-0 text-muted-foreground"
@@ -318,13 +361,13 @@ function DockRow({
         <span
           className={cn(
             "shrink-0 num",
-            beside ? "text-xs text-muted-foreground" : "text-sm",
+            phone ? "text-sm" : "text-xs text-muted-foreground",
           )}
         >
           {count} {count === 1 ? "note" : "notes"}
         </span>
       )}
-      {beside && (
+      {!phone && (
         <NoteTray
           compact
           notes={notes}
@@ -341,20 +384,23 @@ function DockRow({
         type="button"
         data-slot="review-dock-open"
         aria-expanded={false}
-        onClick={(event) => onOpen(event.detail > 0)}
+        onClick={(event) => {
+          // The second press of a double press on Send lands here.
+          if (event.detail < 2) onOpen(event.detail > 0)
+        }}
         onFocus={(event) => {
           // A Tab to it opens it. A press does so on its click.
           if (event.currentTarget.matches(":focus-visible")) onOpen(false)
         }}
         className={cn(
           "h-7 min-w-24 flex-1 rounded-lg px-2 text-left text-muted-foreground outline-none after:absolute after:inset-0 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
-          beside ? "text-xs" : "text-sm",
+          phone ? "text-sm" : "text-xs",
         )}
       >
         <span
           className={cn(
             "block truncate",
-            state.trouble !== null && "text-destructive",
+            sent === null && state.trouble !== null && "text-destructive",
           )}
         >
           {wordOf(state, sent)}
@@ -362,7 +408,7 @@ function DockRow({
       </button>
       {holds && state.send !== null && (
         <Button
-          size={beside ? "sm" : "touch"}
+          size={phone ? "touch" : "sm"}
           disabled={!state.ready}
           aria-keyshortcuts={keyAria(key)}
           className="relative z-10"
@@ -370,7 +416,7 @@ function DockRow({
         >
           {state.pending && <Spinner className="size-3" />}
           {state.send}
-          {beside && (
+          {!phone && (
             <span aria-hidden className="opacity-60">
               {keyLabel(key)}
             </span>

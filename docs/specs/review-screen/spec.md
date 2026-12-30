@@ -170,7 +170,7 @@ It answers one file:
 - The review compares the `key` of each answer with the last one. The request does not carry it. An answer with the same `key` changes nothing on the screen.
 - **The page never moves under the owner.** The review keeps the first row in view at its place when a file above or below it changes its height.
 - A file whose `key` changed gets a quiet "Updated" mark on its header until the owner scrolls to it, and its viewed mark goes.
-- An open note popover, a picked range and a typed note stay. When the lines of a picked range are gone, the range drops and the note text stays in the popover.
+- An open note popover, a picked range and a typed note stay. When the lines of a picked range are gone, the range drops and the note text stays in the popover, which says so. When the file is gone, the text waits in a row over the dock.
 - A note that is already in the draft keeps its copy of the lines (notes spec, rule 1), so a change of the file does not harm it.
 
 ### 3.6 Notes on lines

@@ -6,7 +6,6 @@
 // then stands in the dock, with its files and its caret.
 import * as React from "react"
 
-import type { Outgoing } from "@jrnxf/tiller/chat/client"
 import type { Note } from "@jrnxf/tiller/chat/protocol"
 
 /** What the folded dock shows of the composer. */
@@ -29,6 +28,12 @@ export type ComposerState = {
   /** The messages that wait on this device for the machine. */
   waiting: number
 }
+
+/**
+ * How a send ended: the machine took it as the next turn or in its queue, it
+ * waits on this device for the machine, or it did not go.
+ */
+export type SendEnd = "taken" | "queued" | "held" | "refused"
 
 /** What the dock asks of the composer. */
 type ComposerActs = {
@@ -67,7 +72,7 @@ export function createComposerDock() {
   let acts: ComposerActs | null = null
   let shows: ((note: Note) => void) | null = null
   const readers = new Set<() => void>()
-  const sends = new Set<(place: Outgoing["place"]) => void>()
+  const sends = new Set<(end: Promise<SendEnd>) => void>()
   const tell = () => {
     for (const read of readers) read()
   }
@@ -122,11 +127,11 @@ export function createComposerDock() {
     },
     submit: () => acts?.submit(),
     removeNote: (note: Note) => acts?.removeNote(note),
-    /** The composer sent its draft, and where the message goes. */
-    sent: (place: Outgoing["place"]) => {
-      for (const told of sends) told(place)
+    /** The draft left the composer. `end` comes with the receipt. */
+    sent: (end: Promise<SendEnd>) => {
+      for (const told of sends) told(end)
     },
-    onSent: (told: (place: Outgoing["place"]) => void) => {
+    onSent: (told: (end: Promise<SendEnd>) => void) => {
       sends.add(told)
       return () => {
         sends.delete(told)

@@ -46,7 +46,7 @@ import { REFUSAL, type Draft } from "@jrnxf/tiller/chat/protocol"
 import { ChevronDownIcon, ShieldIcon } from "lucide-react"
 import * as React from "react"
 
-import { useComposerDock, useIsLent } from "./composer-dock"
+import { type SendEnd, useComposerDock, useIsLent } from "./composer-dock"
 import {
   COMPOSER_COLUMN,
   DESKTOP_BOX,
@@ -412,8 +412,14 @@ export function ThreadComposer({
     return answer === "held" || answer === null ? null : answer.reason
   }
 
-  /** `again`: the outbox has the message, and sends it once more. */
-  async function dispatch(sentMessage: Outgoing, again?: OutboxRow) {
+  /**
+   * `again`: the outbox has the message, and sends it once more. It gives how
+   * the send ended, once the receipt is here.
+   */
+  async function dispatch(
+    sentMessage: Outgoing,
+    again?: OutboxRow,
+  ): Promise<SendEnd> {
     const message = {
       ...sentMessage,
       // A message for a machine that is away waits over the composer.
@@ -438,7 +444,7 @@ export function ThreadComposer({
     ) {
       putBack(message)
       setError(reason.reason)
-      return
+      return "refused"
     }
     // The stream can return the message before its receipt. Then it left
     // the list already, and an accepted receipt must not bring it back.
@@ -460,6 +466,9 @@ export function ThreadComposer({
                 ],
       ),
     )
+    if (reason === "held") return "held"
+    if (reason !== null) return "refused"
+    return message.place === "queue" ? "queued" : "taken"
   }
 
   // A draft with notes and no text can send (notes spec 5.7).
@@ -502,6 +511,8 @@ export function ThreadComposer({
   }
 
   function submit(how: SendHow) {
+    // The question hides the composer: the owner does not see what would go.
+    if (question) return
     if (empty || uploading || filingNow.current !== null) return
     if (controls.off || off) return
     if (putAgainFirst(how, submit)) return
@@ -591,7 +602,7 @@ export function ThreadComposer({
     appDrafts.write(threadId, { text: "", notes: [] })
     draftFiles.clear()
     setError(null)
-    void dispatch({
+    const end = dispatch({
       command: sendCommand(threadId, draft, how),
       state: "sending",
       reason: null,
@@ -600,7 +611,7 @@ export function ThreadComposer({
     toEnd()
     field.current?.focus()
     // Last, as the dock folds and takes the focus with it.
-    dock?.sent(away ? undefined : sendPlace(viewState, how))
+    dock?.sent(end)
   }
 
   /** The message leaves, and its text comes back to the field. */

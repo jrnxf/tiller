@@ -9,6 +9,7 @@
 // - `use-review-scroll.ts`: the file at the top, and the place that stays.
 // - `use-folds.ts`: which files are open.
 // - `skeleton.tsx`: the shape before the data.
+// - `waiting-note.tsx`: the words of a note whose field has no place.
 // - `dock.tsx`: the notes and the message, as the last part of the column.
 import { knownAnchor } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
@@ -21,12 +22,15 @@ import { FilesSkeleton, RailSkeleton } from "./skeleton"
 import { useFolds } from "./use-folds"
 import { useReviewReads } from "./use-review-reads"
 import { useReviewScroll } from "./use-review-scroll"
-import { keepFiles, reviewOrder, reviewTree } from "@/api/review"
+import { WaitingNote } from "./waiting-note"
+import { fileContent, keepFiles, reviewOrder, reviewTree } from "@/api/review"
 import { useDiffLayout } from "@/components/notes/diff-layout"
 import { reviewPlaceOf } from "@/components/notes/note-list"
+import { openNotesOf } from "@/components/notes/open-note"
 import { useComposerDock } from "@/components/thread/composer-dock"
 import { useThreadView } from "@/components/thread/thread-context"
 import { WidthEdge } from "@/components/width-edge"
+import { useIsPhone } from "@/hooks/use-media-query"
 import { OpenPathContext } from "@/lib/editor"
 import { isKey } from "@/lib/keys"
 import { setReviewFocus } from "@/lib/review-entry"
@@ -175,6 +179,7 @@ export function ReviewScreen({
   )
 
   // --- The notes --------------------------------------------------------------
+  const phone = useIsPhone()
   const composer = useComposerDock()
   const changes = useThreadView()?.log.state?.changes
   const [dockOpen, setDockOpen] = React.useState(false)
@@ -184,10 +189,13 @@ export function ReviewScreen({
     },
     [composer],
   )
+  const held = openNotesOf(threadId)
   // The lines of a pressed note, until their file shows them.
   const [target, setTarget] = React.useState<DiffAnchor | null>(null)
   const onTargetDone = React.useCallback(() => setTarget(null), [])
   const showNote = (note: Note) => {
+    // The editor of the pressed note is the open field now.
+    held.park()
     const on = knownAnchor(note.on)
     if (on?.kind !== "diff" || !("commit" in on.source)) return
     if (order.some(({ path }) => path === on.file)) go(on.file)
@@ -200,6 +208,47 @@ export function ReviewScreen({
     setTarget(on)
   }
   React.useEffect(() => composer?.onShow(showNote))
+
+  // --- The open field ---------------------------------------------------------
+  // `held` has the words of a new note above the files: each file can go.
+  const note = React.useSyncExternalStore(held.subscribe, held.read)
+  const noted = order.find(({ path }) => path === note?.file)
+  const notedRead = noted && reads.get(noted.path)
+  const hasRows = React.useMemo(() => {
+    if (noted === undefined) return false
+    const content = fileContent(noted, notedRead)
+    return (
+      content.kind === "waiting" ||
+      content.kind === "text" ||
+      (content.kind === "failed" && content.last?.kind === "text")
+    )
+  }, [noted, notedRead])
+  /** Opens the field at its lines again. False before its box is here. */
+  const bringBack = () => {
+    if (note === null || !hasRows || !jump(note.file)) return false
+    fold(note.file, true)
+    held.set({ ...note, parked: false })
+    setTarget(note.on)
+    return true
+  }
+  // The list that the field was placed in: a new one, or the review that
+  // opens again, brings it back, unless the owner asked for another file.
+  const placedIn = React.useRef<string | null>(null)
+  React.useLayoutEffect(() => {
+    if (panel.reading || scroller === null) return
+    const isNew = placedIn.current !== scope
+    placedIn.current = scope
+    if (note === null) return
+    if (isNew) {
+      if (held.words().trim() === "") held.set(null)
+      // oxlint-disable-next-line react/set-state-in-effect -- the lines go to the file box once for each new list, after the boxes stand
+      else if ((file !== undefined && file !== note.file) || !bringBack()) {
+        held.park()
+      }
+      return
+    }
+    if (!note.parked && (!hasRows || (noted && !isOpen(noted)))) held.park()
+  })
 
   // --- The focus and Escape ---------------------------------------------------
   React.useEffect(() => {
@@ -356,6 +405,7 @@ export function ReviewScreen({
                       onAgain={onAgain}
                       onOpen={onOpen}
                       onNoted={onNoted}
+                      held={held}
                       target={target?.file === one.path ? target : null}
                       onTargetDone={onTargetDone}
                     />
@@ -372,12 +422,32 @@ export function ReviewScreen({
           />
         </div>
       </div>
+      {note?.parked === true && (
+        <WaitingNote
+          threadId={threadId}
+          note={note}
+          words={held.words()}
+          onShow={
+            hasRows
+              ? () => {
+                  // The button goes. The field takes the focus when it can.
+                  scroller?.focus({ preventScroll: true })
+                  bringBack()
+                }
+              : null
+          }
+          onDone={() => {
+            held.set(null)
+            scroller?.focus({ preventScroll: true })
+          }}
+        />
+      )}
       <ReviewDock
         threadId={threadId}
         open={dockOpen}
         onOpen={setDockOpen}
         width={width}
-        beside={beside}
+        phone={phone}
         rest={scroller}
         onThread={onClose}
       />

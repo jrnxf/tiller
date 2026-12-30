@@ -53,7 +53,7 @@ export type NoteTrayProps = {
   onRemove: (note: Note) => void
   /** A press on a chip also shows the target of its note. */
   onShow?: (note: Note) => void
-  /** One row that scrolls to the side, with chips of a place alone. */
+  /** One row that scrolls to the side. */
   compact?: boolean
   className?: string
 }
@@ -147,6 +147,22 @@ function NoteChip({
   const actions = useThreadActions()
   // The chip that opened the popover, while it is open.
   const [editing, setEditing] = React.useState<HTMLElement | null>(null)
+  // The words of the open editor. The chip can go with its row, as when the
+  // dock opens or the review closes: the change is saved then.
+  const threadId = actions?.threadId
+  const changed = React.useRef<string | null>(null)
+  React.useEffect(
+    () => () => {
+      if (changed.current === null || threadId === undefined) return
+      editDraftNote(appDrafts, threadId, note.id, changed.current)
+      changed.current = null
+    },
+    [threadId, note.id],
+  )
+  const close = () => {
+    changed.current = null
+    setEditing(null)
+  }
   return (
     <li
       data-slot="note-chip"
@@ -175,7 +191,7 @@ function NoteChip({
           place={place}
           nameClass={kind === "diff" ? "max-w-36" : "max-w-40"}
         />
-        {gist !== "" && !compact && (
+        {gist !== "" && (
           <span className="max-w-48 min-w-0 shrink-[999] truncate text-muted-foreground">
             {gist}
           </span>
@@ -197,16 +213,19 @@ function NoteChip({
           copy={copyOf(note)}
           mode="edit"
           text={note.text}
+          onText={(text) => {
+            changed.current = text
+          }}
           onSubmit={(text, send) => {
             // The composer reads the store: flushSync renders it with the
             // new comment before the form sends.
             flushSync(() =>
               editDraftNote(appDrafts, actions.threadId, note.id, text),
             )
-            setEditing(null)
+            close()
             if (send) actions.field.current?.closest("form")?.requestSubmit()
           }}
-          onClose={() => setEditing(null)}
+          onClose={close}
         />
       )}
     </li>
