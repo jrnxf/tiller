@@ -535,26 +535,6 @@ export type LoadHistory = (
 /** True for the page that holds the place that a view opens at. */
 export type HoldsPlace = (page: HistoryPage) => boolean
 
-/**
- * The turns from the cursor back to the page that `holds` a place, or to the
- * start of the log, as one page. The view then draws once. A view that drew
- * after each page of 5 turns took 9s to a hit 300 turns back.
- */
-async function readBackTo(
-  history: LoadHistory,
-  from: Cursor,
-  holds: HoldsPlace,
-  signal: AbortSignal,
-): Promise<HistoryPage> {
-  let page = await history(from, signal, PAGE_TURNS_MAX)
-  const parts = [page.entries]
-  while (page.before !== null && !holds(page)) {
-    page = await history(page.before, signal, PAGE_TURNS_MAX)
-    parts.push(page.entries)
-  }
-  return { ...page, entries: parts.toReversed().flat() }
-}
-
 /** The turns before the first entry of a tail, and their load. */
 export type EarlierTurns = {
   /** The count of turns before the first entry, from the gap or a page. */
@@ -565,9 +545,12 @@ export type EarlierTurns = {
   failed: boolean
   /**
    * Loads the next page, once: a second call while it loads does nothing.
-   * With `holds`, it loads each page back to the one that holds the place.
+   * With `holds`, it loads each page back to the one that holds the place. A
+   * call with no `holds` takes the place of such a long load.
    */
   load(holds?: HoldsPlace): void
+  /** Ends a load with `holds`. The pages that came go into the log. */
+  stop(): void
 }
 
 /**
@@ -714,28 +697,54 @@ export function useThreadLog(
     const { from, holds } = asked
     const controller = new AbortController()
     const { signal } = controller
-    const read =
-      holds === undefined
-        ? history(from, signal)
-        : readBackTo(history, from, holds, signal)
-    read.then(
-      (page) => dispatch({ type: "page", from, page }),
-      () => {
+    // The pages that came and are not in the log yet, as one page. The view
+    // then draws once. A view that drew after each page of 5 turns took 9s to
+    // a hit 300 turns back.
+    let read: HistoryPage | null = null
+    const land = () => {
+      if (read !== null) dispatch({ type: "page", from, page: read })
+      read = null
+    }
+    const readBack = async () => {
+      const turns = holds === undefined ? undefined : PAGE_TURNS_MAX
+      let next: Cursor | null = from
+      while (next !== null) {
+        const page: HistoryPage = await history(next, signal, turns)
         if (signal.aborted) return
-        setFailed(from)
-        setAsked(null)
-      },
-    )
-    return () => controller.abort()
+        const later: readonly Entry[] = read?.entries ?? []
+        read = { ...page, entries: [...page.entries, ...later] }
+        next = holds === undefined || holds(page) ? null : page.before
+      }
+      land()
+    }
+    readBack().catch(() => {
+      if (signal.aborted) return
+      read = null
+      setFailed(from)
+      setAsked(null)
+    })
+    return () => {
+      controller.abort()
+      // A long load that stops part-way keeps what came.
+      land()
+    }
   }, [asked, history])
   const { before } = log
   const load = React.useCallback(
     (holds?: HoldsPlace) => {
       if (before === null) return
       setFailed(null)
-      setAsked((now) => (now?.from === before ? now : { from: before, holds }))
+      setAsked((now) =>
+        now?.from === before && (now.holds === undefined || holds !== undefined)
+          ? now
+          : { from: before, holds },
+      )
     },
     [before],
+  )
+  const stop = React.useCallback(
+    () => setAsked((now) => (now?.holds === undefined ? now : null)),
+    [],
   )
   const earlier = React.useMemo(
     () =>
@@ -746,8 +755,9 @@ export function useThreadLog(
             loading: asked?.from === before,
             failed: failed === before,
             load,
+            stop,
           },
-    [history, before, log.earlier, asked, failed, load],
+    [history, before, log.earlier, asked, failed, load, stop],
   )
   const inStepAt = log.live && inStep ? null : lastInStep
   return { log, connection, earlier, inStepAt, sureAt }

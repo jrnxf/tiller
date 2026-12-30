@@ -677,7 +677,7 @@ test("a thumb drag while the first page waits cancels the restore", async () => 
   await page.addStyleTag({
     content: `${selector}{scrollbar-width:auto!important;scrollbar-color:auto!important}${selector}::-webkit-scrollbar{width:14px}${selector}::-webkit-scrollbar-thumb{background:#888}`,
   })
-  // The owner reads turn 15, in the first page before the tail.
+  // The owner reads turn 18, in the first page before the tail.
   await expect(async () => {
     await view.evaluate((element) => {
       element.scrollTop = 0
@@ -687,7 +687,7 @@ test("a thumb drag while the first page waits cancels the restore", async () => 
     })
   }).toPass()
   await view.evaluate(async (element) => {
-    const item = element.querySelector<HTMLElement>('[data-message-id="t15"]')
+    const item = element.querySelector<HTMLElement>('[data-message-id="t18"]')
     if (item === null) return
     const scrolled = new Promise((resolve) => {
       element.addEventListener("scroll", resolve, { once: true })
@@ -696,9 +696,9 @@ test("a thumb drag while the first page waits cancels the restore", async () => 
       item.getBoundingClientRect().top - element.getBoundingClientRect().top
     await scrolled
   })
-  await expect.poll(topMessage).toBe("t15")
+  await expect.poll(topMessage).toBe("t18")
 
-  // The view opens again at turn 15, and the first page waits.
+  // The view opens again at turn 18, and the first page waits.
   holdPages(1)
   await awayAndBack()
   await expect.poll(() => hold?.count ?? 0).toBeGreaterThanOrEqual(1)
@@ -745,24 +745,27 @@ test("a thumb drag while the first page waits cancels the restore", async () => 
     await page.mouse.up()
   }
 
-  // The first page lands with turn 15 in it. With no cancel, the jump to
-  // turn 15 comes in the frame of that page.
+  // The first page lands with turn 18 in it. With no cancel, the jump to
+  // turn 18 comes in the frame of that page. The long read back to turn 18
+  // stops too, so a page of the scroll lands: 5 turns, and not 20. A read
+  // that goes on draws all of a long thread, and freezes the scroll.
   openHold()
-  await expect(view.locator('[data-message-id="t15"]')).toBeAttached()
+  await expect(view.locator("[data-message-id]")).toHaveCount(7)
+  await expect(view.locator('[data-message-id="t18"]')).toBeAttached()
   await page.evaluate(
     () =>
       new Promise((done) =>
         requestAnimationFrame(() => requestAnimationFrame(done)),
       ),
   )
-  expect(await topMessage()).not.toBe("t15")
+  expect(await topMessage()).not.toBe("t18")
   hold = null
 })
 
 // Value 66: a send while the first page waits ends the restore. The owner
 // sends from the composer before the jump to the kept message comes. With
 // no end of the restore, the page lands and the jump takes the view back to
-// turn 15, more than 2000px above the new message (the review measured it).
+// turn 18, more than 2000px above the new message (the review measured it).
 // Only a real layout, a held page and a send prove it. It runs last: its
 // send stays in the composer, because this runner writes no entry for it.
 test("a send while the first page waits keeps the view at the end", async () => {
@@ -770,7 +773,7 @@ test("a send while the first page waits keeps the view at the end", async () => 
   await page.goto(`app://app/threads/${ID}`)
   const view = page.locator('[data-slot="thread-view"] [aria-label="Thread"]')
   const messages = view.locator("[data-message-id]")
-  // The owner reads turn 15, in the first page before the tail.
+  // The owner reads turn 18, in the first page before the tail.
   await expect(async () => {
     await view.evaluate((element) => {
       element.scrollTop = 0
@@ -778,7 +781,7 @@ test("a send while the first page waits keeps the view at the end", async () => 
     await expect(messages).toHaveCount(TURNS, { timeout: 500 })
   }).toPass()
   await view.evaluate(async (element) => {
-    const item = element.querySelector<HTMLElement>('[data-message-id="t15"]')
+    const item = element.querySelector<HTMLElement>('[data-message-id="t18"]')
     if (item === null) return
     const scrolled = new Promise((resolve) => {
       element.addEventListener("scroll", resolve, { once: true })
@@ -787,9 +790,9 @@ test("a send while the first page waits keeps the view at the end", async () => 
       item.getBoundingClientRect().top - element.getBoundingClientRect().top
     await scrolled
   })
-  await expect.poll(topMessage).toBe("t15")
+  await expect.poll(topMessage).toBe("t18")
 
-  // The view opens again at turn 15, and the first page waits.
+  // The view opens again at turn 18, and the first page waits.
   holdPages(1)
   await awayAndBack()
   await expect.poll(() => hold?.count ?? 0).toBeGreaterThanOrEqual(1)
@@ -809,8 +812,8 @@ test("a send while the first page waits keeps the view at the end", async () => 
     )
     .toBe(true)
 
-  // The first page lands with turn 15 in it. With the restore still on, the
-  // jump to turn 15 comes in the frame of that page.
+  // The first page lands with turn 18 in it. With the restore still on, the
+  // jump to turn 18 comes in the frame of that page.
   const gap = () =>
     view.evaluate((element) =>
       Math.round(
@@ -818,7 +821,7 @@ test("a send while the first page waits keeps the view at the end", async () => 
       ),
     )
   openHold()
-  await expect(view.locator('[data-message-id="t15"]')).toBeAttached()
+  await expect(view.locator('[data-message-id="t18"]')).toBeAttached()
   await page.evaluate(
     () =>
       new Promise((done) =>

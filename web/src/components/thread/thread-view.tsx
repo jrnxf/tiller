@@ -1519,11 +1519,14 @@ function Turns({
     restoringNow.current = false
     uncover()
   }, [uncover])
+  const stopLoad = earlier?.stop
   const restored = React.useCallback(() => {
     restoringNow.current = false
     uncover()
     setRestoring(false)
-  }, [uncover])
+    // The owner who scrolls or sends does not wait for the kept place.
+    stopLoad?.()
+  }, [uncover, stopLoad])
   // An owner who scrolls before the jump keeps that place: the jump does
   // not come, as in the history restore of Chromium.
   React.useEffect(() => {
