@@ -357,6 +357,8 @@ function NotedRows({
     field.set(null)
   }
   const comment = React.useRef<HTMLTextAreaElement>(null)
+  /** The line of the note takes the focus from the popover. */
+  const [toLine, setToLine] = React.useState(false)
   /** The field has words, and they go with the next pick. */
   const keepsWords = () => writes || field.words().trim() !== ""
   const [dragging, setDragging] = React.useState(false)
@@ -782,12 +784,16 @@ function NotedRows({
 
   function add(text: string, send: boolean) {
     if (anchor === null) return
+    // The popover gives the focus back as it closes, to where it was before.
+    // It hears first that it must not.
+    if (afterAdd !== undefined) flushSync(() => setToLine(true))
     // The tray and the composer read the store: flushSync renders them with
     // the note before the form sends, so the note goes with the message.
     flushSync(() => {
       addDraftNote(appDrafts, threadId, { text, on: anchor })
       field.set(null)
       setBare(null)
+      setToLine(false)
     })
     if (afterAdd !== undefined) {
       // A field that came back has no last press, so its own line takes the
@@ -867,6 +873,7 @@ function NotedRows({
           blocked={gone ? GONE : null}
           takesFocus={note !== first}
           fieldRef={comment}
+          returnsFocus={!toLine}
           onSubmit={add}
           keepsFor={writes ? onGutter : undefined}
           onClose={close}
