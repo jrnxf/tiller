@@ -1053,25 +1053,31 @@ export function ThreadComposer({
               />
             )
           }
+          sends={
+            ((steers && !empty) || sendNow) && (
+              <>
+                {steers && !empty && (
+                  <SendOption
+                    label="Queue"
+                    hint="Wait for the next turn"
+                    chord={keyRow("queue-message").chord}
+                    off={off}
+                    run={() => submit("auto")}
+                  />
+                )}
+                {sendNow && (
+                  <SendOption
+                    label="Send now"
+                    hint="Stop the turn and send"
+                    off={off}
+                    run={() => submit("interrupt")}
+                  />
+                )}
+              </>
+            )
+          }
           options={
             <>
-              {steers && !empty && (
-                <SendOption
-                  label="Queue"
-                  hint="Wait for the next turn"
-                  chord={keyRow("queue-message").chord}
-                  off={off}
-                  run={() => submit("auto")}
-                />
-              )}
-              {sendNow && (
-                <SendOption
-                  label="Send now"
-                  hint="Stop the turn and send"
-                  off={off}
-                  run={() => submit("interrupt")}
-                />
-              )}
               {mode !== null && (
                 <PickHere
                   pick={mode}
