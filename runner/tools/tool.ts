@@ -118,6 +118,8 @@ export type ThreadMode = {
 export type PullRequestAccess = {
   /** The GitHub client of the runner: `gh` with the owner's sign-in. */
   github: GithubClient
+  /** The data folder of the runner, for the bare repository of a push. */
+  data: string
   /** The sign-in of the last check, or undefined before the first one. */
   signIn(): GithubSignIn | undefined
   /** The pull request rows of a thread, oldest link first. */

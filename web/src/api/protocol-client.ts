@@ -22,6 +22,7 @@ import {
   receiptSchema,
   folderCommandsAnswerSchema,
   fileAnswerSchema,
+  fileDiffSchema,
   SessionGoneError,
   automationDraftAnswerSchema,
   sourceInfoSchema,
@@ -37,7 +38,9 @@ import {
   COMMANDS_HEADER,
   COMMANDS_ON_CHANGE,
   type Cursor,
+  type ChangesView,
   type FileAnswer,
+  type FileDiff,
   type GitCommand,
   type GitCommandApproval,
   type GitCommandList,
@@ -170,6 +173,17 @@ export type ProtocolClient = {
    * no such path gives no files.
    */
   files(thread: string, q: string, signal?: AbortSignal): Promise<FileAnswer>
+  /**
+   * The diff of one changed file (`GET /v1/threads/:thread/diff`, thread
+   * protocol 5.32). `path` is a path of the list of the view. `"gone"`: the
+   * file left the view. Null: a source with no such path, or no such thread.
+   */
+  fileDiff(
+    thread: string,
+    view: ChangesView,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<FileDiff | "gone" | null>
   /**
    * The same list for a folder that has no thread yet, for the new thread
    * page (`GET /v1/folder-files`, thread protocol 5.27).
@@ -451,6 +465,19 @@ export function makeProtocolClient(
         `/v1/threads/${encodeURIComponent(thread)}/files?q=${encodeURIComponent(q)}`,
         signal,
       ),
+    async fileDiff(thread, view, path, signal) {
+      const query = new URLSearchParams({ view, path })
+      const response = await request(
+        `/v1/threads/${encodeURIComponent(thread)}/diff?${query.toString()}`,
+        signal === undefined ? {} : { signal },
+      )
+      if (!response.ok) {
+        const error = await failure(response)
+        if (error.status !== 404) throw error
+        return error.code === "file_unknown" ? "gone" : null
+      }
+      return fileDiffSchema.parse(await response.json())
+    },
     folderFiles: (folder, q, signal) =>
       fileList(
         `/v1/folder-files?${new URLSearchParams({ folder, q }).toString()}`,

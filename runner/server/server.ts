@@ -6,6 +6,7 @@
 import {
   AUTOMATIONS_VERSION_HEADER,
   automationDraftRequestSchema,
+  changesViewSchema,
   COMMANDS_HEADER,
   COMMANDS_ON_CHANGE,
   commandsOnChange,
@@ -59,6 +60,7 @@ import {
   SetupChanged,
 } from "../repositories/list"
 import { openTerminals, type Terminals } from "../terminal/terminals"
+import { readFileDiff } from "../thread/file-diff"
 import { accessPaths } from "./access-paths"
 import { automationPaths } from "./automation-paths"
 import { doorSettingsPath, openDoor } from "./door"
@@ -341,12 +343,16 @@ function cursorOf(request: Request, url: URL): string | null {
 const INFO_WAIT_MS = 3_000
 
 const THREAD_PATH =
-  /^\/v1\/threads\/([^/]+)\/(events|commands|history|files|home)$/
+  /^\/v1\/threads\/([^/]+)\/(events|commands|history|files|diff|home)$/
 const REPOSITORY_PATH = /^\/v1\/repositories\/([^/]+)$/
 const COMMAND_PATH = /^\/v1\/repository-commands\/([^/]+)$/
 
 function repositoryMissing(): Response {
   return problem(404, "repository_unknown", "The list holds no such folder.")
+}
+
+function changeMissing(): Response {
+  return problem(404, "file_unknown", "This file has no change in this view.")
 }
 
 /** The JSON of a body, or undefined when it is not JSON. */
@@ -671,6 +677,41 @@ export function startServer(options: ServerOptions): RunnerServer {
     return Response.json({ commands })
   }
 
+  /** The diff of one changed file of a thread (thread protocol 5.32). */
+  async function fileDiff(
+    request: Request,
+    url: URL,
+    thread: string,
+  ): Promise<Response> {
+    const summary = core.thread(thread)
+    if (summary === null) {
+      return problem(404, "thread_unknown", "This runner holds no such thread.")
+    }
+    const view = changesViewSchema.safeParse(url.searchParams.get("view"))
+    if (!view.success) {
+      return problem(400, "query_invalid", "view is uncommitted or branch.")
+    }
+    const path = url.searchParams.get("path")
+    if (path === null || path === "") {
+      return problem(400, "query_invalid", "path must not be empty.")
+    }
+    const place = summary.place.folder
+    if (place === undefined || place === "") return changeMissing()
+    const live = core.state(thread)?.changes
+    const found = await readFileDiff(
+      place,
+      view.data,
+      path,
+      typeof live === "object" ? live : null,
+      { signal: request.signal },
+    )
+    if (found.kind === "gone") return changeMissing()
+    if (found.kind === "failed") {
+      return problem(503, "diff_failed", found.reason)
+    }
+    return Response.json(found.diff)
+  }
+
   /** The own folder of a thread (no-folder threads spec 4.3). */
   async function home(thread: string): Promise<Response> {
     const summary = core.thread(thread)
@@ -953,6 +994,10 @@ export function startServer(options: ServerOptions): RunnerServer {
     if (url.pathname === "/v1/limits" && method === "GET") {
       return Response.json({ limits: await readLimits() })
     }
+    // The load, the memory and the disk (thread protocol spec 5.31).
+    if (url.pathname === "/v1/machine" && method === "GET") {
+      return Response.json(await core.machine())
+    }
     // The settings of the runner (tools for threads spec 5.11).
     if (url.pathname === "/v1/settings" && method === "GET") {
       return Response.json(core.settings())
@@ -1058,6 +1103,9 @@ export function startServer(options: ServerOptions): RunnerServer {
       }
       if (match[2] === "files" && method === "GET") {
         return files(url, thread)
+      }
+      if (match[2] === "diff" && method === "GET") {
+        return fileDiff(request, url, thread)
       }
       if (match[2] === "home" && method === "GET") {
         return home(thread)
