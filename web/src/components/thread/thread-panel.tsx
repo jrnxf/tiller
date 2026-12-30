@@ -1298,7 +1298,10 @@ function Changes({
                   target="_blank"
                   rel="noreferrer"
                   data-slot="thread-panel-review"
-                  className="-mr-1.5 inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 font-medium whitespace-nowrap text-foreground hover:bg-muted"
+                  className={cn(
+                    HEAD_TOUCH_AREA,
+                    "-mr-1.5 inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 font-medium whitespace-nowrap text-foreground hover:bg-muted",
+                  )}
                 >
                   Open PR
                   <ExternalLinkIcon className="size-3" />
