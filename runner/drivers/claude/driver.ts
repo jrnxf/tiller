@@ -46,6 +46,7 @@
 // agent never saw.
 
 import {
+  type AccountInfo,
   query as sdkQuery,
   type CanUseTool,
   type EffortLevel,
@@ -80,15 +81,25 @@ import { randomUUID, type UUID } from "node:crypto"
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
 import { resolve as resolvePath } from "node:path"
 
-import { claudeWindow, planLimits } from "../../limits"
+import { accountKey, claudeWindow, planLimits } from "../../limits"
 import { redactedSink } from "../../mcp/redact"
 import { AskRefused, stoppedResult } from "../../queue/types"
+import { unwritableCall, writable } from "../../thread/cut"
 import { callerRank } from "../../tools/modes"
 import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { scrubSecrets } from "../scrub"
+import { short, textOf } from "../shown"
+import { claudeCard } from "./asks"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
-import { claudeModelChoices, reportDefaultModel } from "./default-model"
+import {
+  claudeDefault,
+  claudeModelChoices,
+  defaultKey,
+  defaultModelName,
+  modelRowOf,
+  reportDefaultModel,
+} from "./default-model"
 import { isReadBack, makeInput, userContent, type Input } from "./input"
 import { denyLaterRun, readCheckoutDeny } from "./later-run"
 import {
@@ -150,6 +161,11 @@ export type ClaudeData = {
   sessionId: string
   /** The number of the next step, so the steps of a thread do not repeat. */
   nextStep: number
+  /**
+   * The session ran a model that the owner picked. A resume that names no
+   * model goes on with that model, so it must name the default by itself.
+   */
+  ownModel?: true
 }
 
 export type ClaudeDriverOptions = {
@@ -256,6 +272,9 @@ type EndCause = Omit<TasksEnded, "tasks">
 /** A user message of a turn: the prompt, a resume note or a steer. */
 type Message = { id: string; content: string | UserContent }
 
+const isDefaultCommand = (content: Message["content"] | undefined): boolean =>
+  typeof content === "string" && /^\s*\/model\s+default\s*$/i.test(content)
+
 /** A turn of the thread, in the query that runs it. */
 type Turn = {
   id: string
@@ -294,6 +313,8 @@ type Turn = {
   answered: boolean
   /** A model call of the main agent came since the last result. */
   called: boolean
+  /** The owner sent `/model default`, and no result came since. */
+  toDefault: boolean
   /**
    * Resolves when the message of the turn went into the live query, or null
    * when it went at once. It waits for the tools of the turn, and a steer
@@ -316,6 +337,11 @@ type Live = {
   options: ClaudeThreadOptions
   /** The query started in the mode bypassPermissions, with its flag. */
   bypass: boolean
+  /**
+   * Set while the next init frame names the model of the default of the
+   * folder: the `defaultKey` from the start of the query.
+   */
+  asksDefault: string | null
   /**
    * The permission mode that Claude Code reported last, in the init of a
    * turn or in a status message, or null before the first. It can differ
@@ -629,6 +655,40 @@ function toJsonObject(value: Record<string, unknown>): JsonObject {
     : {}
 }
 
+/**
+ * The approval of a call. A call that the runner cannot show throws
+ * `AskRefused`. The check reads the raw input first, because the card cuts a
+ * long one, and the host then sees no depth in it.
+ */
+function approvalAsk(
+  toolName: string,
+  input: Record<string, unknown>,
+  options: Parameters<CanUseTool>[2],
+  step: number | null,
+): ApprovalAsk {
+  // As a field, so the levels count as in the event that the host stores.
+  if (!writable({ input })) throw new AskRefused(unwritableCall(toolName))
+  try {
+    return {
+      step,
+      toolName,
+      toolUseId: options.toolUseID,
+      // The card shows it whole, when it says more than that Claude asks.
+      reason:
+        options.decisionReason === undefined
+          ? null
+          : textOf(short(options.decisionReason)),
+      ...claudeCard(toolName, toJsonObject(input), options),
+      body: null,
+      calls: 1,
+    }
+  } catch {
+    throw new AskRefused(
+      `The runner denied this ${toolName} call, and the owner did not see it: the runner could not make its card.`,
+    )
+  }
+}
+
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal) {
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(new Error("The call was aborted."))
@@ -714,6 +774,17 @@ function questionResult(
 let commandsFailed = false
 
 /**
+ * The key of the account that Claude Code runs with. Undefined when it names
+ * none: a long-lived token gives no email and no organization, so two of them
+ * look the same.
+ */
+function claudeAccount(info: AccountInfo | undefined): string | undefined {
+  const { email, organization } = info ?? {}
+  if (email === undefined && organization === undefined) return undefined
+  return accountKey([email, organization])
+}
+
+/**
  * The reads of the checkout rules that run now, by folder. The drivers of
  * one folder whose first queries start together share one read, as when a
  * restart of the runner resumes many cut turns. A read leaves the map as it
@@ -731,6 +802,23 @@ function sharedCheckoutDeny(cwd: string): Promise<string[]> {
   return read
 }
 
+/**
+ * Stops the turn that runs. A plain interrupt leaves an unread steer in the
+ * queue of Claude Code, which then runs it as a turn of its own after the
+ * stop (measured on claude 2.1.332). So with an unread steer, the stop
+ * empties that queue, and the thread queues the steer again. It also drops
+ * the waiting notices of tasks, so a stop with no steer does not ask for it.
+ * The SDK takes the option, and its types leave it out.
+ */
+async function interrupt(query: Query, cancelQueued: boolean) {
+  const running = query as {
+    interrupt(options?: { cancelQueued: true }): Promise<unknown>
+  }
+  await (cancelQueued
+    ? running.interrupt({ cancelQueued: true })
+    : running.interrupt())
+}
+
 export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   const { threadTools } = config
   // Scrub before the sink can persist SDK text, including tool inputs,
@@ -745,11 +833,14 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   const readBackGraceMs = config.readBackGraceMs ?? defaultReadBackGraceMs
   const turns = new Map<string, Turn>()
   let session: ClaudeData | null = config.data ?? null
+  /** The key of the account of the query, for its plan limits. */
+  let account: string | undefined
   // The turn that takes a steer: the last one that started and was not
   // stopped. A stopped turn can still end while the next one waits.
   let steerable: Turn | null = null
   // The last query that started. A next message goes into it while its
   // input is open.
+  let models = claudeModelChoices(claudeDefault(settingsFolder()))
   let current: Live | null = null
   // The end of the last query. A new query waits for it, so two Claude Code
   // processes never write one session.
@@ -784,6 +875,28 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         q,
         input.agent_id === undefined ? mode : narrowest(q.mode, mode),
       )
+      return {}
+    }
+
+  /**
+   * Follows `/model` of the owner. Claude Code tells the new model only to
+   * this hook. The options of the query take it at once, so the next message
+   * sends no change back to the old model. A change of the runner itself
+   * (`sdk`) and a fallback of Claude Code (`auto`) are no pick.
+   */
+  const modelHook =
+    (q: Live): HookCallback =>
+    async (input) => {
+      if (input.hook_event_name !== "PostModelSwitch") return {}
+      if (input.source !== "command") return {}
+      const model =
+        input.requested_model === null
+          ? undefined
+          : (modelRowOf(input.to_model) ?? input.to_model)
+      q.options = { ...q.options, model }
+      keepOwnModel()
+      if (model === undefined) toFolderDefault(q, input.to_model)
+      sink.modelChanged(model ?? "")
       return {}
     }
 
@@ -836,19 +949,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           toolUseID: options.toolUseID,
         }
       }
-      const ask: ApprovalAsk = {
-        step: turn.steps.get(options.toolUseID) ?? null,
-        toolName,
-        toolUseId: options.toolUseID,
-        input: toJsonObject(input),
-        reason: options.decisionReason ?? null,
-        question: options.title ?? `Claude wants to use ${toolName}.`,
-        effect: options.description ?? "",
-        fields: [],
-        body: null,
-        calls: 1,
-      }
       try {
+        const ask = approvalAsk(
+          toolName,
+          input,
+          options,
+          turn.steps.get(options.toolUseID) ?? null,
+        )
         // An interrupt aborts the signal of an open question (measured on
         // claude 2.1.332, `./fake-query.ts`), so an ask that waits in the
         // lane of the thread behind a stop gets a deny at once.
@@ -936,7 +1043,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // The plan limits of the runner keep the windows of the stream.
     if (body.type === "rate_limit.sample") {
       const window = claudeWindow(body)
-      if (window !== null) planLimits.update("claude", [window])
+      if (window !== null) planLimits.update("claude", [window], account)
     }
     if (body.type === "result") {
       turn.result = body
@@ -958,6 +1065,72 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     }
   }
 
+  /**
+   * The folder whose settings the next session loads, or null when it loads
+   * the user settings only.
+   */
+  function settingsFolder(): string | null {
+    if (!config.projectSettings()) return null
+    return config.projectConfigRoot ?? config.cwd
+  }
+
+  /** Names the default row for the model that the settings of now give. */
+  function readModels() {
+    models = claudeModelChoices(claudeDefault(settingsFolder()))
+  }
+
+  /**
+   * The model of a session that follows the default. The default that the
+   * settings name goes to each resume, as they can name a new one since the
+   * last turn. With no name, only a session that left the default needs one.
+   */
+  function resumedDefault(resume: string | null): { model?: string } {
+    if (resume === null) return {}
+    const name = defaultModelName(settingsFolder())
+    if (name !== undefined) return { model: name }
+    return session?.ownModel === true ? { model: "default" } : {}
+  }
+
+  /**
+   * `/model default` takes the default of the account, also where the
+   * settings of the folder name another model (measured on claude 2.1.332).
+   * The thread follows the default of its folder, so the process goes there.
+   */
+  function toFolderDefault(q: Live, model: string) {
+    const name = defaultModelName(settingsFolder())
+    if (name === undefined || modelRowOf(name) === modelRowOf(model)) return
+    const link = q.changes.then(() => q.query?.setModel(name))
+    q.changes = link.catch(() => undefined)
+  }
+
+  /**
+   * `/model default` on a thread whose own model is the default of the
+   * account switches nothing, so Claude Code tells no hook. The thread lets
+   * go of that model all the same.
+   */
+  function followDefault(q: Live) {
+    const { model } = q.options
+    if (model === undefined) return
+    q.options = { ...q.options, model: undefined }
+    keepOwnModel()
+    toFolderDefault(q, model)
+    sink.modelChanged("")
+  }
+
+  /** Marks that the session ran a model of the owner (`ownModel`). */
+  function keepOwnModel() {
+    if (session === null || session.ownModel === true) return
+    session = { ...session, ownModel: true }
+    sink.saved({ ...session })
+  }
+
+  /** The draft ids of the steers that Claude Code has not read. */
+  function unreadSteers(turn: Turn): string[] {
+    return Array.from(turn.unread).flatMap(([uuid, id]) =>
+      uuid === turn.prompt ? [] : [id],
+    )
+  }
+
   function finish(turn: Turn, result: ResultEvent) {
     if (turn.finished) return
     turn.finished = true
@@ -965,7 +1138,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     clearTimeout(turn.readTimer)
     turns.delete(turn.id)
     if (steerable === turn) steerable = null
-    sink.ended(turn.id, { result })
+    const unread = unreadSteers(turn)
+    sink.ended(turn.id, { result, ...(unread.length > 0 ? { unread } : {}) })
     turn.end()
     const q = turn.live
     if (q.turn === turn) {
@@ -1418,7 +1592,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   function onMessage(turn: Turn, message: SDKMessage) {
     const mapper = turn.mapper
     if (mapper === null) return
-    if (isReadBack(message) && turn.unread.delete(message.uuid)) {
+    const uuid = isReadBack(message) ? message.uuid : undefined
+    const draft = uuid === undefined ? undefined : turn.unread.get(uuid)
+    if (uuid !== undefined && draft !== undefined) {
+      turn.unread.delete(uuid)
+      if (uuid !== turn.prompt) {
+        sink.event(turn.id, { type: "steer.read", id: draft })
+      }
       // A new turn took the message. Its answer can take as long as it
       // needs, and an earlier result cannot stand in for it on exit.
       clearTimeout(turn.readTimer)
@@ -1430,19 +1610,35 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       session = {
         sessionId: message.session_id,
         nextStep: mapper.state().nextStep,
+        ...(session?.ownModel === true || turn.live.options.model !== undefined
+          ? { ownModel: true }
+          : {}),
       }
       sink.saved({ ...session })
     }
     const kept: ResultEvent | null = turn.result
     for (const event of mapper.map(message)) take(turn, event)
     if (message.type !== "result") return
+    if (turn.toDefault) {
+      turn.toDefault = false
+      followDefault(turn.live)
+    }
     const noQueue = (message.queued_turn_count ?? 0) === 0
     // Leave stdin open for a late steer, but never wait forever for an idle
     // CLI. Another notice must not extend the deadline.
     if (noQueue && turn.unread.size > 0 && turn.readTimer === undefined) {
       turn.readTimer = setTimeout(() => {
         settle(turn)
-        unanswered(turn, null)
+        const answer: ResultEvent | null = turn.result
+        if (turn.unread.has(turn.prompt) || !turn.final || answer === null) {
+          unanswered(turn, null)
+          return
+        }
+        // Only steers wait: the turn has its answer, and the queue sends
+        // them again. A Claude Code that did not read them is stuck, so the
+        // next message starts a new one.
+        finish(turn, answer)
+        if (!turn.live.over) end(turn.live)
       }, readBackGraceMs)
     }
     const reason = message.terminal_reason ?? message.stop_reason
@@ -1523,7 +1719,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     const result: ResultEvent | null = turn.result
     if (result !== null && turn.stopped) {
       finish(turn, stoppedResult(result))
-    } else if (!turn.stopped && turn.unread.size > 0) {
+    } else if (!turn.stopped && turn.unread.has(turn.prompt)) {
       unanswered(turn, failure)
     } else if (result !== null && turn.final) {
       finish(turn, result)
@@ -1705,6 +1901,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           { matcher: TOOL_MATCHER, hooks: [modeHook(q)] },
           { matcher: RUN_MATCHER, hooks: [runHook(q)] },
         ],
+        PostModelSwitch: [{ hooks: [modelHook(q)] }],
       },
       spawnClaudeCodeProcess: spawnInGroup(
         (group) => {
@@ -1719,7 +1916,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         : {}),
       // Claude Code keeps no effort in a session, so each query sends it.
       ...(thread.effort === undefined ? {} : { effort: thread.effort }),
-      ...(thread.model === undefined ? {} : { model: thread.model }),
+      // With no model, Claude Code picks its default for a new session, and
+      // goes on with the last model of a session that it resumes (measured on
+      // claude 2.1.332), so `resumedDefault` names the default then.
+      ...(thread.model === undefined
+        ? resumedDefault(resume)
+        : { model: thread.model }),
       ...(resume === null ? {} : { resume }),
       ...(config.pathToClaudeCodeExecutable === undefined
         ? {}
@@ -1818,19 +2020,32 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       q.options = options
       q.bypass = options.mode === "bypassPermissions"
       quietExpectedShadow()
-      const running = query({
-        prompt: q.input.iterable,
-        options: queryOptions(q, session?.sessionId || null, files, deny),
-      })
+      const resume = session?.sessionId || null
+      const started = queryOptions(q, resume, files, deny)
+      // A resumed session with no name goes on with its last model, which
+      // can be an older default.
+      q.asksDefault =
+        options.model === undefined &&
+        (resume === null || started.model !== undefined)
+          ? defaultKey(settingsFolder())
+          : null
+      readModels()
+      const running = query({ prompt: q.input.iterable, options: started })
       q.query = running
       // The rows of the slash menu come from the start of the query, and
       // their tags from its `init` message (commands.ts).
       const commandList = makeCommandList(config.folder, (list) =>
         sink.commands(list),
       )
+      account = undefined
       running
         .initializationResult()
-        .then((result) => commandList.rows(result.commands))
+        .then((result) => {
+          // It comes before the first message of the turn.
+          account = claudeAccount(result.account)
+          planLimits.signedIn("claude", account)
+          return commandList.rows(result.commands)
+        })
         .catch((error: unknown) => {
           if (q.abort.signal.aborted || commandsFailed) return
           commandsFailed = true
@@ -1906,7 +2121,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         }
         if (message.type === "system" && message.subtype === "init") {
           // A turn that names no model runs the default of Claude Code.
-          if (q.options.model === undefined) reportDefaultModel(message.model)
+          if (q.asksDefault !== null) {
+            reportDefaultModel(q.asksDefault, message.model)
+          }
+          // Only the first turn: Claude Code can fall back to another model.
+          q.asksDefault = null
+          readModels()
           commandList.tags({
             skills: message.skills,
             terminal: message.terminal_slash_commands ?? [],
@@ -1971,6 +2191,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       final: false,
       answered: false,
       called: false,
+      toDefault: isDefaultCommand(message?.content),
       sent: null,
       ended,
       end,
@@ -2026,6 +2247,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     if (options.model !== q.options.model) {
       await running.setModel(options.model)
       q.options = { ...q.options, model: options.model }
+      keepOwnModel()
     }
     if (options.mode !== q.options.mode) {
       const asked = options.mode ?? "default"
@@ -2158,6 +2380,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       first: id,
       options,
       bypass: options.mode === "bypassPermissions",
+      asksDefault: null,
       mode: null,
       files: null,
       run: null,
@@ -2202,8 +2425,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   return {
     modes: claudeModes,
     // The default row names the model that Claude Code runs, as "Opus 5.5".
-    models: claudeModelChoices(),
+    get models() {
+      return models
+    },
     attachments: true,
+    steers: true,
     async start(turn, message: DriverDraft, setup) {
       const content = await userContent(message)
       // The query goes on in the session of the turn before, which may
@@ -2221,7 +2447,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       await begin(
         turn,
         { id: turn, content: note },
-        { sessionId: data.sessionId, nextStep: data.nextStep },
+        {
+          sessionId: data.sessionId,
+          nextStep: data.nextStep,
+          ...(data.ownModel === true ? { ownModel: true } : {}),
+        },
       )
     },
     async steer(id, message: DriverDraft) {
@@ -2233,6 +2463,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       // A fresh uuid for each user message: its read-back names it.
       const uuid: UUID = randomUUID()
       turn.unread.set(uuid, message.id)
+      turn.toDefault ||= isDefaultCommand(content)
       q.input.push(userMessage(content, { uuid, priority: "next" }))
     },
     // It resolves when the turn has ended, also for a second stop of a turn
@@ -2286,7 +2517,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
               q.input.close()
             }
           }
-          void running.interrupt().then(after, after)
+          void interrupt(running, unreadSteers(turn).length > 0).then(
+            after,
+            after,
+          )
         }
       }
       await turn.ended

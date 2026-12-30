@@ -3,8 +3,8 @@
 // answer passes through `keepRead`, so an answer that says the same draws
 // nothing again.
 //
-// The live changes (issue 07) add to this file: `readAgain` takes the paths
-// that `staleFiles` gives.
+// A change of the files marks the diffs that can be old (`changed`). Those
+// near the view read again at once, and the others when they come near.
 import * as React from "react"
 
 import { createReadQueue } from "./read-queue"
@@ -13,6 +13,8 @@ import {
   type FileRead,
   type FileReads,
   keepRead,
+  type ReviewEvent,
+  staleFiles,
   wasUpdated,
 } from "@/api/review"
 
@@ -42,7 +44,8 @@ const keyOf = ({ machine, threadId, view }: Source, path: string) => [
 /**
  * What a refresh found in the diffs near the view. `failed`: one of them was
  * not read, so nothing says that the review is up to date. `left`: the view
- * changed first, so the answer is about files that no longer show.
+ * changed first, or one of the files scrolled away, folded or left the list,
+ * so its answer may never come.
  */
 export type Refreshed = "same" | "changed" | "failed" | "left"
 
@@ -52,6 +55,8 @@ type Render = Source & {
   reads: FileReads
   /** Whether the box of a file shows no diff, so it needs none. */
   closed: (path: string) => boolean
+  /** The files with a viewed mark: they need an answer, also a closed one. */
+  marked: ReadonlySet<string>
   onRead: (scope: string, path: string, read: FileRead) => void
 }
 
@@ -59,7 +64,20 @@ function createReads(first: Render) {
   let now = first
   /** The files whose answer can be old. */
   let again = new Set(first.reads.keys())
-  const waits = new Map<string, ((found: Refreshed) => void)[]>()
+  /** The reads that run, each with its own signal. */
+  const asking = new Map<string, AbortSignal>()
+  /** Who waits for the last answer of a file, and if one before it differed. */
+  const waits = new Map<
+    string,
+    { changed: boolean; done: ((found: Refreshed) => void)[] }
+  >()
+  const settle = (path: string, found: Refreshed) => {
+    const wait = waits.get(path)
+    if (wait === undefined) return
+    waits.delete(path)
+    const word = found === "same" && wait.changed ? "changed" : found
+    for (const done of wait.done) done(word)
+  }
 
   const ask = async (path: string, signal: AbortSignal) => {
     const { client, threadId, view, scope } = now
@@ -69,6 +87,10 @@ function createReads(first: Render) {
       void queryClient.cancelQueries({ queryKey, exact: true })
     }
     signal.addEventListener("abort", stop)
+    // A change that lands from here on is not in this answer, so its mark
+    // stays and the file reads once more.
+    const old = again.delete(path)
+    asking.set(path, signal)
     const next: FileRead = await queryClient
       .fetchQuery({
         queryKey,
@@ -82,38 +104,54 @@ function createReads(first: Render) {
       }))
     signal.removeEventListener("abort", stop)
     // The file went out of range, or the view changed: this is no answer.
-    if (signal.aborted || now.scope !== scope) return
+    if (now.scope !== scope) return
+    if (asking.get(path) === signal) asking.delete(path)
+    if (signal.aborted) {
+      if (old) again.add(path)
+      return
+    }
     const before = now.reads.get(path)
     const kept = keepRead(before, next)
-    again.delete(path)
     const changed =
       before === undefined || (kept !== before && wasUpdated(before, kept))
     const failed = next !== null && typeof next === "object" && "failed" in next
     const found = failed ? "failed" : changed ? "changed" : "same"
-    for (const done of waits.get(path) ?? []) done(found)
-    waits.delete(path)
+    const wait = waits.get(path)
+    if (again.has(path) && wait !== undefined) wait.changed ||= changed
+    else settle(path, found)
     if (kept === before) return
     // The queue looks again before the next render.
     now = { ...now, reads: new Map(now.reads).set(path, kept) }
     now.onRead(scope, path, kept)
   }
 
+  /** The review needs the answer: it shows the diff, or checks a mark. */
+  const needs = (path: string) => now.marked.has(path) || !now.closed(path)
+
   const queue = createReadQueue({
     ask,
+    checks: () => [...now.marked].filter(now.closed),
     wants: (path) =>
       now.client !== null &&
-      !now.closed(path) &&
+      needs(path) &&
       (now.reads.get(path) === undefined || again.has(path)),
+    onLeave: (path) => settle(path, "left"),
   })
 
   const readAgain = (paths: readonly string[]) => {
     for (const path of paths) again.add(path)
     queue.pump()
   }
+  const held = () => new Set([...now.reads.keys(), ...asking.keys()])
 
   return {
     ...queue,
     readAgain,
+    /** Marks the diffs that a change of the files can make old. */
+    changed(event: ReviewEvent) {
+      const stale = staleFiles(event, held())
+      if (stale.size > 0) readAgain([...stale])
+    },
     /** Takes the values of a render, and asks for what it needs now. */
     update(render: Render) {
       const moved = render.scope !== now.scope
@@ -121,9 +159,10 @@ function createReads(first: Render) {
       if (moved) {
         queue.stop()
         again = new Set(render.reads.keys())
-        for (const done of [...waits.values()].flat()) done("left")
-        waits.clear()
+        asking.clear()
       }
+      for (const path of waits.keys())
+        if (moved || now.client === null || !needs(path)) settle(path, "left")
       queue.pump()
     },
     /**
@@ -132,14 +171,17 @@ function createReads(first: Render) {
      * read too: before that one, nothing is known to be up to date.
      */
     async refresh(): Promise<Refreshed> {
-      const near = queue.near().filter((path) => !now.closed(path))
+      if (now.client === null) return "left"
+      const near = queue.near().filter(needs)
       const answers = near.map(
         (path) =>
           new Promise<Refreshed>((resolve) => {
-            waits.set(path, [...(waits.get(path) ?? []), resolve])
+            const wait = waits.get(path) ?? { changed: false, done: [] }
+            wait.done.push(resolve)
+            waits.set(path, wait)
           }),
       )
-      readAgain([...now.reads.keys()])
+      readAgain([...held()])
       const found = await Promise.all(answers)
       if (found.includes("left")) return "left"
       if (found.includes("failed")) return "failed"
@@ -148,7 +190,15 @@ function createReads(first: Render) {
   }
 }
 
-type Held = { scope: string; reads: FileReads }
+type Held = {
+  scope: string
+  reads: FileReads
+  /**
+   * The files with new content that the owner has not looked at yet, each
+   * with the count of its changes.
+   */
+  updated: ReadonlyMap<string, number>
+}
 
 export function useReviewReads({
   client,
@@ -166,6 +216,7 @@ export function useReviewReads({
   // A diff that the review showed a short time ago draws in the first frame.
   const fromCache = (): Held => ({
     scope,
+    updated: new Map(),
     reads: new Map(
       files.flatMap(({ path }) => {
         const read = queryClient.getQueryData<FileRead>(keyOf(source, path))
@@ -174,24 +225,49 @@ export function useReviewReads({
     ),
   })
   const [held, setHeld] = React.useState(fromCache)
-  let { reads } = held
+  let { reads, updated } = held
   if (held.scope !== scope) {
     const next = fromCache()
-    ;({ reads } = next)
+    ;({ reads, updated } = next)
     setHeld(next)
   }
   const onRead = React.useCallback(
     (of: string, path: string, read: FileRead) =>
-      setHeld((before) =>
-        before.scope === of
-          ? { scope: of, reads: new Map(before.reads).set(path, read) }
-          : before,
-      ),
+      setHeld((before) => {
+        if (before.scope !== of) return before
+        const reads = new Map(before.reads).set(path, read)
+        if (!wasUpdated(before.reads.get(path), read))
+          return { ...before, reads }
+        const count = (before.updated.get(path) ?? 0) + 1
+        return {
+          ...before,
+          reads,
+          updated: new Map(before.updated).set(path, count),
+        }
+      }),
+    [],
+  )
+  /** The owner looked at a file, so its "Updated" mark goes. */
+  const onSeen = React.useCallback(
+    (path: string) =>
+      setHeld((before) => {
+        if (!before.updated.has(path)) return before
+        const updated = new Map(before.updated)
+        updated.delete(path)
+        return { ...before, updated }
+      }),
     [],
   )
 
   const [store] = React.useState(() =>
-    createReads({ ...source, scope, reads, onRead, closed: () => false }),
+    createReads({
+      ...source,
+      scope,
+      reads,
+      onRead,
+      closed: () => false,
+      marked: new Set(),
+    }),
   )
   React.useEffect(
     () => (scroller === null ? undefined : store.start(scroller)),
@@ -201,11 +277,16 @@ export function useReviewReads({
    * Call it in an effect after each render, with the files that show no
    * diff: a file that opens, or a new one of the list, asks for its own.
    */
-  const update = (closed: (path: string) => boolean) =>
-    store.update({ ...source, scope, reads, onRead, closed })
+  const update = (
+    closed: (path: string) => boolean,
+    marked: ReadonlySet<string>,
+  ) => store.update({ ...source, scope, reads, onRead, closed, marked })
   return {
     reads,
+    updated,
+    onSeen,
     update,
+    changed: store.changed,
     /** Watches the box of a file, or stops with null. */
     watch: store.watch,
     readAgain: store.readAgain,

@@ -25,6 +25,7 @@ import {
   runningTurnStart,
   isQuiet,
   restedAt,
+  restAge,
   shortAge,
   splitPath,
   spentText,
@@ -44,13 +45,16 @@ import {
   type ThreadLog,
   type ThreadRow,
   type ThreadTurn,
-  modelLabelOf,
+  modelIdOf,
+  modelNameIn,
   type TonedPart,
+  titleOf,
 } from "@jrnxf/tiller/chat/client"
 import {
   githubSignInOf,
   TASK_STOP_WAIT_MS,
   taskStoppedEventSchema,
+  type GithubSignIn,
   type ThreadSpent,
 } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
@@ -574,7 +578,8 @@ function PullRequests({
   onCommand: (command: PanelCommand) => void
   canStop: boolean
   pending: boolean
-  why: string
+  /** Null while the first read of the changes runs. */
+  why: string | null
 }) {
   if (panel.count === 0) {
     return (
@@ -583,7 +588,13 @@ function PullRequests({
         className="flex flex-col gap-1 rounded-lg border px-3.25 py-3"
       >
         <p className="text-ui font-medium">No pull request yet</p>
-        <p className="text-xs text-muted-foreground">{why}</p>
+        <p className="text-xs text-muted-foreground">
+          {why ?? (
+            <Skeleton render={<span />} className="box-decoration-clone">
+              <span className="invisible">{shipWhy({ kind: "none" })}</span>
+            </Skeleton>
+          )}
+        </p>
       </section>
     )
   }
@@ -1195,7 +1206,7 @@ function Changes({
   const sum = list === null ? null : changesSum(list)
   const hasFiles = list !== null && list.files.length > 0
   const shown = step.kind === "step" ? step : null
-  const line = step.kind === "filtered" ? step.line : (shown?.waits ?? null)
+  const line = step.kind === "blocked" ? step.line : (shown?.waits ?? null)
   const section = React.useRef<HTMLElement>(null)
   // Runs while the cause is still in the page, so focus never falls to the
   // body, and no focus trap moves it elsewhere first.
@@ -1359,6 +1370,7 @@ function GitChanges({
   threadId,
   session,
   openPullRequest,
+  github,
   mergedHeads,
   branch,
   offsetMs,
@@ -1368,6 +1380,8 @@ function GitChanges({
   threadId: string
   session: ThreadLog["state"]
   openPullRequest: boolean
+  /** The sign-in of `gh` on the machine of the thread. */
+  github: GithubSignIn | "unknown"
   mergedHeads: readonly string[]
   branch: string | null
   /** The clock of the runner less the clock of the page, in ms. */
@@ -1377,7 +1391,12 @@ function GitChanges({
   // null until the first session frame, undefined for a non-git folder.
   const changes = session === null ? null : session.changes
   const busy = session?.state === "running" || session?.state === "waiting"
-  const found = gitStep(changes, { busy, openPullRequest, mergedHeads })
+  const found = gitStep(changes, {
+    busy,
+    openPullRequest,
+    github,
+    mergedHeads,
+  })
   const foundAt = found.kind === "step" ? `${found.id} ${found.head}` : null
   // The step that went: it stays off until the next changes frame moves the
   // step or the head, so a second press sends nothing stale.
@@ -1495,7 +1514,8 @@ function childAge(child: ThreadRow, now: number): string {
   if (isQuiet(child)) return "Quiet"
   const works = child.state === "running" || child.state === "waiting"
   const at = (works ? child.stateSince : undefined) ?? restedAt(child)
-  return at === null ? "" : shortAge(now - at)
+  if (at === null) return ""
+  return works ? shortAge(now - at) : restAge(now - at)
 }
 
 /**
@@ -1507,12 +1527,15 @@ function childAge(child: ThreadRow, now: number): string {
 function ChildThreads({
   threads,
   model,
+  models,
   now,
   onStop,
   stopping,
 }: {
   threads: readonly ThreadRow[]
   model: string | null
+  /** The models of the agent of this thread, with their names. */
+  models: ModelChoices
   now: number
   onStop: (child: ThreadRow, turn: string) => void
   /** The id of the child whose stop is on its way, or null. */
@@ -1540,7 +1563,7 @@ function ChildThreads({
                 <ChildMark state={child.state} />
               </span>
               <span className="min-w-0 flex-1 truncate">
-                {child.title ?? "New thread"}
+                {titleOf(child)}
                 <span className="sr-only">
                   , {childStateWords[child.state]}
                 </span>
@@ -1554,7 +1577,12 @@ function ChildThreads({
               >
                 {child.model !== model && (
                   <span className="rounded bg-muted px-1 text-muted-foreground">
-                    {modelLabelOf(child.model)}
+                    {/* The default of a child can differ: its own folder
+                        and its own agent decide it. */}
+                    {modelNameIn(
+                      child.model === "" ? NO_MODELS : models,
+                      child.model,
+                    )}
                   </span>
                 )}
                 {childAge(child, now)}
@@ -1565,7 +1593,7 @@ function ChildThreads({
                 variant="ghost"
                 size="xs"
                 className="mr-0.5 shrink-0"
-                aria-label={`Stop ${child.title ?? "New thread"}`}
+                aria-label={`Stop ${titleOf(child)}`}
                 disabled={stopping !== null}
                 onClick={() => onStop(child, turn)}
               >
@@ -1804,12 +1832,17 @@ function Detail({
   )
 }
 
+type ModelChoices = readonly { value: string; label: string }[]
+
+const NO_MODELS: ModelChoices = []
+
 function Details({
   log,
   spentOfSummary,
   place,
   branch,
   model,
+  models,
   folder,
 }: {
   log: ThreadLog
@@ -1818,6 +1851,8 @@ function Details({
   place: string
   branch: string | undefined
   model: string | null
+  /** The models of the agent, with the names that the composer shows. */
+  models: ModelChoices
   /** The "Show folder" of a thread with no folder, or null. */
   folder: React.ReactNode
 }) {
@@ -1827,8 +1862,9 @@ function Details({
     [spentOfSummary, log.entries, tail],
   )
   const context = React.useMemo(
-    () => contextUse(log.entries, model),
-    [log.entries, model],
+    () =>
+      contextUse(log.entries, model === null ? null : modelIdOf(models, model)),
+    [log.entries, model, models],
   )
   return (
     <section
@@ -1844,7 +1880,9 @@ function Details({
             {branch}
           </Detail>
         )}
-        {model !== null && <Detail label="Model">{modelLabelOf(model)}</Detail>}
+        {model !== null && (
+          <Detail label="Model">{modelNameIn(models, model)}</Detail>
+        )}
         {/* A tail (thread protocol 5.13) holds only the last turns. With
             no `spent` in the summary, the row waits for the page that
             reaches `seq` 1. */}
@@ -1936,17 +1974,21 @@ function FolderDetail({
 // --- The panel ----------------------------------------------------------------
 
 /**
- * Why a thread has no pull request yet: the GitHub sign-in of the runner
- * first (tools for threads spec 5.9), then its open card and its state.
+ * Why a thread has no pull request yet: a repository that can never have
+ * one, then the GitHub sign-in of the runner (tools for threads spec 5.9),
+ * then its open card and its state.
  */
 function noPullRequestWhy(
   log: ThreadLog,
   turns: readonly ThreadTurn[],
   info: SourceInfo | null,
-  hasGitStep: boolean,
+  github: GithubSignIn | "unknown",
+  step: GitStep,
   machineKey: string,
-) {
-  const github = info === null ? "unknown" : githubSignInOf(info)
+): string | null {
+  const changes = log.state?.changes
+  if (typeof changes === "object" && changes.offGithub === true)
+    return "Pull requests need an origin remote on github.com, such as git@github.com:owner/name.git."
   const machine = ownMachine(info?.name, machineKey).inline
   if (github === "signed_out")
     return `Sign in to GitHub with gh auth login on ${machine}.`
@@ -1959,12 +2001,39 @@ function noPullRequestWhy(
     case "waiting":
       return "Waits for you in the thread."
     case "working":
-      return "It opens one when the work is done."
+      return "The agent opens one when the work is done."
     default:
-      // The owner's git step of the Changes head leads to one.
-      return hasGitStep
-        ? "Commit, push and open one under Changes."
-        : "Nothing to ship."
+      // Before the first read, nobody knows what is left to ship.
+      if (log.state === null || changes === "reading")
+        return log.state?.changesError === undefined
+          ? null
+          : "Could not read the changes."
+      return shipWhy(step)
+  }
+}
+
+/** The way from the owner's git step of the Changes head to a pull request. */
+function shipWhy(step: GitStep): string {
+  if (step.kind === "none") return "Nothing to ship."
+  if (step.kind === "step") {
+    switch (step.id) {
+      case "git-commit":
+        return "Commit, push and open one under Changes."
+      case "git-push":
+        return "Push and open one under Changes."
+      case "pr-create":
+        return "Open one under Changes."
+    }
+  }
+  switch (step.by) {
+    case "operation":
+      return "Finish the work in progress from a terminal first."
+    case "filtered":
+      return "Commit from a terminal, then push and open one under Changes."
+    case "unborn":
+      return "This branch has no commit yet."
+    default:
+      return "Make a branch for the work first."
   }
 }
 
@@ -2020,6 +2089,7 @@ export function ThreadPanelSide({
         side="right"
         width={width}
         min={PANEL.min}
+        maxAt={() => PANEL.max}
         measure={() => box.current?.offsetWidth ?? width}
         onDrag={(next) => {
           const row = box.current?.parentElement?.clientWidth ?? 0
@@ -2339,6 +2409,7 @@ export function ThreadPanel({
     typeof optionModel?.value === "string"
       ? optionModel.value
       : (start?.model ?? summary?.model ?? null)
+  const models = optionModel?.choices ?? NO_MODELS
   const runner = start?.runner ?? summary?.runner
   const place =
     runner !== undefined && info !== null && runner === info.id
@@ -2350,6 +2421,18 @@ export function ThreadPanel({
     reviewPr === null
       ? null
       : pullRequestUrl(reviewPr.pr.repository ?? repository, reviewPr.pr.number)
+
+  const github = info === null ? "unknown" : githubSignInOf(info)
+  // A thread in no repository has nothing to ship. Before the first frame,
+  // a place with no folder is one already, so nothing shows and then goes.
+  const threadPlace = start?.place ?? summary?.place
+  const noGit =
+    threadPlace !== undefined &&
+    threadPlace.repository === undefined &&
+    (log.state === null
+      ? threadPlace.folder === undefined
+      : log.state.changes === undefined)
+  const showsGit = !noGit || panel.count > 0
 
   return (
     <aside
@@ -2366,45 +2449,53 @@ export function ThreadPanel({
           "-mx-4 -mt-1 w-auto overflow-visible border-l-0 bg-transparent pb-0 text-sm",
       )}
     >
-      <PullRequests
-        panel={panel}
-        onPick={setPicked}
-        repository={repository}
-        now={now}
-        onCommand={send}
-        canStop={turn !== null && log.state?.can.cancel === true}
-        pending={pending}
-        why={noPullRequestWhy(
-          log,
-          turns,
-          info,
-          gitStep(log.state?.changes, {
-            busy: false,
-            openPullRequest: panel.items.length > 0,
-            mergedHeads,
-          }).kind === "step",
-          machineKey,
-        )}
-      />
+      {showsGit && (
+        <PullRequests
+          panel={panel}
+          onPick={setPicked}
+          repository={repository}
+          now={now}
+          onCommand={send}
+          canStop={turn !== null && log.state?.can.cancel === true}
+          pending={pending}
+          why={noPullRequestWhy(
+            log,
+            turns,
+            info,
+            github,
+            gitStep(log.state?.changes, {
+              busy: false,
+              openPullRequest: panel.items.length > 0,
+              github,
+              mergedHeads,
+            }),
+            machineKey,
+          )}
+        />
+      )}
       {failure !== null && (
         <p role="alert" className="-mt-3 text-xs wrap-anywhere text-fail">
           {failure}
         </p>
       )}
-      <GitChanges
-        key={threadId}
-        client={client}
-        threadId={threadId}
-        session={log.state}
-        openPullRequest={panel.items.length > 0}
-        mergedHeads={mergedHeads}
-        branch={start?.place.branch ?? summary?.place.branch ?? null}
-        offsetMs={log.clockOffsetMs}
-        reviewUrl={reviewUrl}
-      />
+      {showsGit && (
+        <GitChanges
+          key={threadId}
+          client={client}
+          threadId={threadId}
+          session={log.state}
+          openPullRequest={panel.items.length > 0}
+          github={github}
+          mergedHeads={mergedHeads}
+          branch={start?.place.branch ?? summary?.place.branch ?? null}
+          offsetMs={log.clockOffsetMs}
+          reviewUrl={reviewUrl}
+        />
+      )}
       <ChildThreads
         threads={children}
         model={model}
+        models={models}
         now={now}
         onStop={stopChild}
         stopping={stopping}
@@ -2438,6 +2529,7 @@ export function ThreadPanel({
         place={place}
         branch={start?.place.branch ?? summary?.place.branch}
         model={model}
+        models={models}
         folder={
           <FolderDetail
             client={client}

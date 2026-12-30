@@ -223,11 +223,11 @@ describe("threadTurns", () => {
     expect(turn?.fold).toMatchObject({ live: true, steps: 1 })
     expect(turn?.notes).toEqual([{ step: 1, text: "I will run the tests." }])
     expect(turn?.answer).toBeNull()
-    // The live row counts the time of the turn, as Codex and Claude Code do.
+    // Bug: the live row showed the time of the turn, so each step said 12s.
     expect(turn?.liveStep).toMatchObject({
       verb: "Run",
       argument: "bun test split-timer",
-      ms: turn?.workMs,
+      ms: 8 * s,
     })
   })
 
@@ -1011,12 +1011,12 @@ describe("threadTurns", () => {
       {
         kind: "limit",
         at: 2 * s,
-        text: "You hit the 5h limit. It resets at 18:00.",
+        text: "You hit the 5h limit. It resets 18:00.",
       },
     ])
   })
 
-  // Bug: at 16:44 the turn still said "It resets at 16:00.", and the Retry
+  // Bug: at 16:44 the turn still said "It resets 16:00.", and the Retry
   // of its cut line stayed under that false line.
   test("the limit line goes at the reset time, and the cut line ends the turn", () => {
     const resetsAt = Date.UTC(2026, 11, 20, 16, 0) / 1000
@@ -1055,7 +1055,7 @@ describe("threadTurns", () => {
         {
           at: 2 * s,
           kind: "limit",
-          text: "You hit the 5h limit. It resets at 16:00.",
+          text: "You hit the 5h limit. It resets 16:00.",
         },
       ],
       "retry",

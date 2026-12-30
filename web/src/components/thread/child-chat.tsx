@@ -9,6 +9,7 @@ import {
   type ChildChatMessage,
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
 import { ArrowUpRightIcon, ChevronDownIcon, GitForkIcon } from "lucide-react"
 import * as React from "react"
@@ -41,7 +42,7 @@ export function ChildChatCard({
   const [open, setOpen] = React.useState(false)
   const last = chat.messages.at(-1)
   if (last === undefined) return null
-  const title = summary?.title ?? chat.title ?? "A child thread"
+  const title = plainTitle(summary?.title ?? chat.title) ?? "A child thread"
   // Only the newest chat of a child says that it works: an older card holds
   // what was said then.
   const live =

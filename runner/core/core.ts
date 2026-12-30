@@ -33,6 +33,7 @@ import { removeThreadHome } from "../drivers/claude/thread-home"
 import { draftGit } from "../github/draft"
 import { clearScratch } from "../github/scratch"
 import { EXIT_TIMEOUT_S } from "../launchd/plist"
+import { planLimits } from "../limits"
 import { providerModes } from "../providers"
 import {
   makeAcpAgents,
@@ -496,6 +497,7 @@ export function startRunner(options: RunnerOptions): Runner {
     folder: options.folder,
     ...(options.now ? { now: options.now } : {}),
   })
+  const releaseLimits = planLimits.keepIn(store.planLimits)
   clearScratch(options.folder)
   const repositories = makeRepositories(store, {
     // Claude Code reads the trust of a folder at the start of a session, so
@@ -1137,7 +1139,7 @@ export function startRunner(options: RunnerOptions): Runner {
       : {
           github,
           data: options.folder,
-          signIn: () => watch?.github(),
+          signIn: async () => watch?.signInNow(),
           rows: (thread) => (stopped ? [] : store.pullRequests(thread)),
           async link(thread, event, read) {
             const linked = await linkPullRequest(thread, event, read)
@@ -1510,6 +1512,7 @@ export function startRunner(options: RunnerOptions): Runner {
   // log of the thread (automations spec 5.12).
   const automations: AutomationAccess = {
     api: automationClock.api,
+    reaches: automationClock.reaches,
     async record(thread, turn, event) {
       const host = hosts.get(thread)
       if (host === undefined || host.closed || host.deleting) return false
@@ -1715,6 +1718,7 @@ export function startRunner(options: RunnerOptions): Runner {
           keepAwake.stop()
           // A sweep in flight reads the store.
           await sweeping
+          releaseLimits()
           store.close()
         }
       })()

@@ -10,33 +10,48 @@ import { useMinute } from "@/hooks/use-minute"
 import { cn } from "@/lib/utils"
 
 /**
- * The quota of the plan week (spec 5.12): the weekly window with the highest
- * use, from the machines of the page (more drivers spec 5.8). Null with no
- * current reading.
+ * The quota of the plan week (spec 5.12): the weekly window of `provider`, or
+ * the one with the highest use, from the machines of the page (more drivers
+ * spec 5.8). Null with no current reading.
  */
-export function useQuota(): Quota | null {
+export function useQuota(provider?: string): Quota | null {
   const { limits } = usePlanUsageRead()
   const now = useMinute()
-  return limits === undefined ? null : quotaOfLimits(limits, now)
+  return limits === undefined ? null : quotaOfLimits(limits, now, provider)
 }
 
+/** Hides a part in a sidebar foot with no room for it. */
+const wideFoot = "@max-[18rem]/sidebar-foot:hidden"
+
 /**
- * The bar and "41%" of the quota, beside Settings in the sidebar foot and in
- * the phone bottom bar. The foot has no room for the provider and the week,
- * so they are in the title. A number that is not live shows its age in place
- * of the bar: "41% · 3h ago".
+ * A part of the quota text with a dot after it. The text cuts the dot of the
+ * last part of each line, so a dot shows only between two parts.
+ */
+const dotted =
+  "whitespace-nowrap after:inline-block after:w-2 after:text-center after:content-['·']"
+
+/**
+ * The bar and "41% used" of the quota, beside Settings in the sidebar foot and
+ * in the phone bottom bar. The foot has no room for the provider and the week,
+ * so they are in the title. A number that is not live shows its age in place of
+ * the bar: "41% used · 3h ago". A narrow foot has no bar, and an old number has
+ * no "used": "41% · 3h ago". An age that does not fit goes on a second line in
+ * the height of the row, so no icon moves.
  */
 export function QuotaMeta({ quota }: { quota: Quota }) {
   return (
     <span
       data-slot="workspace-quota"
       title={quota.title}
-      className="flex shrink-0 items-center gap-1.5 meta-size whitespace-nowrap text-muted-foreground num"
+      className="flex min-w-0 items-center gap-1.5 meta-size leading-3.5 text-muted-foreground num"
     >
       {quota.age === null && (
         <span
           aria-hidden
-          className="relative h-1 w-8 overflow-hidden rounded-full bg-fg7"
+          className={cn(
+            "relative h-1 w-8 shrink-0 overflow-hidden rounded-full bg-fg7",
+            wideFoot,
+          )}
         >
           <span
             className={cn(
@@ -51,7 +66,18 @@ export function QuotaMeta({ quota }: { quota: Quota }) {
           />
         </span>
       )}
-      {quota.percent}%{quota.age !== null && ` · ${quota.age}`}
+      {quota.age === null ? (
+        <span className="whitespace-nowrap">{quota.percent}% used</span>
+      ) : (
+        <span className="min-w-0 overflow-hidden">
+          <span className="-mr-2 flex flex-wrap justify-end">
+            <span className={dotted}>
+              {quota.percent}%<span className={wideFoot}> used</span>
+            </span>
+            <span className={dotted}>{quota.age}</span>
+          </span>
+        </span>
+      )}
     </span>
   )
 }
@@ -59,11 +85,18 @@ export function QuotaMeta({ quota }: { quota: Quota }) {
 /**
  * The quota beside Settings in the sidebar foot: a click opens Usage in the
  * settings dialog (settings dialog spec 5.2). Nothing with no sample.
- * `onOpen` runs first: the sheet closes.
+ * `provider` is the agent of the open thread. `onOpen` runs first: the sheet
+ * closes.
  */
-export function QuotaButton({ onOpen }: { onOpen?: () => void }) {
+export function QuotaButton({
+  provider,
+  onOpen,
+}: {
+  provider: string | undefined
+  onOpen?: () => void
+}) {
   const settings = useSettings()
-  const quota = useQuota()
+  const quota = useQuota(provider)
   if (quota === null) return null
   return (
     <button
@@ -74,7 +107,7 @@ export function QuotaButton({ onOpen }: { onOpen?: () => void }) {
         onOpen?.()
         settings.open("usage")
       }}
-      className="flex h-8 shrink-0 items-center rounded-md px-2 outline-none hover:bg-sidebar-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="flex h-8 min-w-0 items-center rounded-md px-2 outline-none hover:bg-sidebar-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50 @max-[18rem]/sidebar-foot:px-1"
     >
       <QuotaMeta quota={quota} />
     </button>

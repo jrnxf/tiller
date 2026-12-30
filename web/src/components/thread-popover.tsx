@@ -9,7 +9,6 @@
 import { PreviewCard } from "@base-ui/react/preview-card"
 import {
   latestLineOf,
-  modelLabelOf,
   repositoryLabel,
   rowAgeOf,
   rowChangesOf,
@@ -25,6 +24,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { useThreadModel } from "@/api/thread-model"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { AgentMark } from "@/components/agent-mark"
 import { PlaceLabel } from "@/components/place-chip"
@@ -64,6 +64,7 @@ function Facts({ thread }: { thread: ListThread }) {
   const more = pullRequests.length - PULL_REQUESTS_MAX
   const latest = latestLineOf(summary.latestEvent).trim()
   const age = useClockValue((now) => rowAgeOf(summary, now))
+  const model = useThreadModel(thread)
   return (
     <div className="p-3">
       <div className="mb-1.5 leading-snug font-medium text-pretty wrap-anywhere">
@@ -113,7 +114,7 @@ function Facts({ thread }: { thread: ListThread }) {
         )}
         <div className={line}>
           <AgentMark provider={summary.provider} className="size-3.5" />
-          <span className="truncate">{modelLabelOf(summary.model)}</span>
+          <span className="truncate">{model}</span>
         </div>
         <div className={cn(line, "text-muted-foreground")}>
           <ClockIcon aria-hidden />

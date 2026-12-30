@@ -2,8 +2,10 @@
 // queued messages, the messages that a Send now cut, and the notes for an
 // answer. The host gives its actions and the label of its queue. A missing
 // action hides its button.
+import { filesOutOfText, plainLinks } from "@jrnxf/tiller/chat/protocol"
 import {
   CornerDownLeftIcon,
+  CornerDownRightIcon,
   PencilIcon,
   RotateCcwIcon,
   ScissorsIcon,
@@ -48,6 +50,8 @@ export type QueueEntry = {
   status?: React.ReactNode
   /** The host does not have the message yet, so its controls wait. */
   waiting?: boolean
+  /** The turn that runs can take the message (`steer`). */
+  steers?: boolean
 }
 
 /** An action on one message of the queue, by its id. */
@@ -90,6 +94,7 @@ export function ComposerQueue({
   notes = NONE,
   outgoing = null,
   sendNow,
+  steer,
   remove,
   inFlow = false,
 }: {
@@ -107,6 +112,8 @@ export function ComposerQueue({
    * queued message has no Send now, as no turn runs to cut.
    */
   sendNow?: QueueAction & { can: boolean }
+  /** Sends a queued message into the turn that runs. Unset: no Steer. */
+  steer?: QueueAction
   /** Takes back a queued message. Unset: no remove button. */
   remove?: QueueAction
   /**
@@ -155,6 +162,12 @@ export function ComposerQueue({
                       : undefined
                   }
                   sending={sendNow?.pending === item.id}
+                  onSteer={
+                    steer !== undefined && item.steers === true
+                      ? () => steer.run(item.id)
+                      : undefined
+                  }
+                  steering={steer?.pending === item.id}
                   removing={remove?.pending === item.id}
                   waiting={item.waiting === true}
                   onRemove={
@@ -244,11 +257,11 @@ export function ComposerQueue({
                 <QueueItem key={item.id} data-slot="queued-note">
                   <QueueItemIndicator />
                   <QueueItemContent>
-                    {item.text || (
+                    {plainLinks(item.text) || (
                       <span className="text-muted-foreground">Files only</span>
                     )}
                   </QueueItemContent>
-                  {item.attachments?.map((f) => (
+                  {filesOutOfText(item.text, item.attachments).map((f) => (
                     <QueueItemFile key={f.id}>{f.name}</QueueItemFile>
                   ))}
                 </QueueItem>
@@ -397,7 +410,7 @@ function SteerText({ item }: { item: { text: string; notes?: number } }) {
   if (notes > 0) {
     return (
       <>
-        {item.text}
+        {plainLinks(item.text)}
         <span
           data-slot="queued-notes"
           className={cn("text-muted-foreground", item.text !== "" && "ml-1.5")}
@@ -407,7 +420,7 @@ function SteerText({ item }: { item: { text: string; notes?: number } }) {
       </>
     )
   }
-  if (item.text !== "") return <>{item.text}</>
+  if (item.text !== "") return <>{plainLinks(item.text)}</>
   return <span className="text-muted-foreground">Files only</span>
 }
 
@@ -415,6 +428,8 @@ function QueuedSteer({
   item,
   onSendNow,
   sending,
+  onSteer,
+  steering = false,
   onRemove,
   removing,
   waiting = false,
@@ -423,6 +438,9 @@ function QueuedSteer({
   /** Set for the first queued steer of a working run. */
   onSendNow: (() => void) | undefined
   sending: boolean
+  /** Unset: the turn that runs cannot take the message. */
+  onSteer?: (() => void) | undefined
+  steering?: boolean
   /** Unset: the host cannot take back a message. */
   onRemove: (() => void) | undefined
   removing: boolean
@@ -438,7 +456,7 @@ function QueuedSteer({
       <QueueItemContent>
         <SteerText item={item} />
       </QueueItemContent>
-      {item.attachments?.map((f) => (
+      {filesOutOfText(item.text, item.attachments).map((f) => (
         <QueueItemFile key={f.id}>{f.name}</QueueItemFile>
       ))}
       {item.status}
@@ -456,13 +474,29 @@ function QueuedSteer({
             Send now
           </Button>
         )}
+        {onSteer !== undefined && (
+          <Button
+            size="xs"
+            variant="outline"
+            title="Send it into the turn that runs"
+            disabled={steering || waiting}
+            onClick={onSteer}
+          >
+            {steering ? (
+              <Spinner className="size-3" />
+            ) : (
+              <CornerDownRightIcon />
+            )}
+            Steer
+          </Button>
+        )}
         {onRemove !== undefined && (
           <QueueItemAction
             aria-label="Remove the queued message"
             title="Remove the queued message"
-            aria-disabled={removing || waiting}
+            aria-disabled={removing || steering || waiting}
             className="aria-disabled:pointer-events-none aria-disabled:opacity-40"
-            onClick={removing || waiting ? undefined : onRemove}
+            onClick={removing || steering || waiting ? undefined : onRemove}
           >
             <XIcon />
           </QueueItemAction>

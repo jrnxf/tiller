@@ -22,6 +22,8 @@ test("the band model gives the status and the label of each state name", () => {
     ["waiting", 22 * MINUTE, "Waiting 22m", "Waiting 22m"],
     ["failed", 26 * 60 * MINUTE, "Failed", "Failed 1d"],
     ["idle", 3 * 60 * MINUTE, "3h", "Done 3h"],
+    // Bug: a turn that just ended said "0s".
+    ["idle", 0, "now", "Done now"],
     ["ended", 2 * 24 * 60 * MINUTE, null, "Ended 2d"],
   ]
   for (const [state, ago, status, label] of rows) {
@@ -204,7 +206,7 @@ test("part 2 sums two or more pull requests and gives a chip each", () => {
   ])
 })
 
-// Bug: after a limit reset, the row still said "5h limit · resets 18:00",
+// Bug: after a limit reset, the row still said "5h limit · resets 6:00 PM",
 // counted as needs you, and its status said the turn was done.
 test("a limit that stopped the turn holds until its reset time", () => {
   const resetsAt = NOW + 6 * 60 * MINUTE
@@ -231,13 +233,25 @@ test("a limit that stopped the turn holds until its reset time", () => {
       needsYou.has(limited.id),
     ]
   }
-  expect(at(resetsAt - 1)).toEqual([
-    "6h",
-    "Done 6h",
-    "5h limit · resets 18:00",
-    true,
-  ])
-  expect(at(resetsAt)).toEqual(["Failed", "Failed 7h", "The run failed", false])
+  const machine = process.env.TZ
+  process.env.TZ = "UTC"
+  try {
+    expect(at(resetsAt - 1)).toEqual([
+      "6h",
+      "Done 6h",
+      "5h limit · resets 6:00 PM",
+      true,
+    ])
+    expect(at(resetsAt)).toEqual([
+      "Failed",
+      "Failed 7h",
+      "The run failed",
+      false,
+    ])
+  } finally {
+    if (machine === undefined) delete process.env.TZ
+    else process.env.TZ = machine
+  }
 })
 
 // Bug: a turn that the owner stopped, a quiet run of an automation or a

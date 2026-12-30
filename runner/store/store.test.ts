@@ -752,6 +752,24 @@ describe("the store", () => {
       ])
     })
 
+    test("a message that a turn gave back to the queue shows two times", () => {
+      const made = store(folder())
+      create(made)
+      const lane = made.lane(THREAD)
+      lane.append("t1", { type: "steer", id: "d1", text: "Read the logs" })
+      lane.commit()
+      const next = made.lane(THREAD)
+      next.append("t1", { type: "steer.drop", id: "d1" })
+      const { seq } = next.append("t2", {
+        type: "user.message",
+        text: "Read the logs",
+      })
+      next.commit()
+
+      const { hits } = made.search({ q: "the logs", archived: "exclude" })
+      expect(hits.map((hit) => hit.seq)).toEqual([seq])
+    })
+
     test("a deleted thread leaves the search at once, and all its rows leave the index after the delete, also across a reopen", async () => {
       const at = folder()
       const made = store(at)

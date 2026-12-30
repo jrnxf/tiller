@@ -86,6 +86,8 @@ type Setup = {
   /** A folder outside the place, for marks that a test looks for. */
   root: string
   tokens: Map<string, string>
+  /** The owner signs in to the fake `gh`. */
+  signIn(): void
 }
 
 /**
@@ -94,7 +96,7 @@ type Setup = {
  * rewrites it to ssh, and its fake ssh serves the bare repositories of
  * `serve/`.
  */
-function setup(): Setup {
+function setup(auth: FakeGhState["auth"] = "signed_in"): Setup {
   const root = mkdtempSync(join(markableTempdir(), "pr-tools-"))
   cleanups.push(() => rmSync(root, { recursive: true, force: true }))
   const serve = join(root, "serve")
@@ -148,8 +150,8 @@ function setup(): Setup {
   git(work, "push", "-q", "-u", "origin", "main")
   git(work, "push", "-q", "origin", "main:develop")
 
-  const gh = makeFakeGh(root, {
-    auth: "signed_in",
+  const state: FakeGhState = {
+    auth,
     defaultBranch: "main",
     createUrl: CREATED_URL,
     pulls: {
@@ -166,7 +168,8 @@ function setup(): Setup {
         isDraft: false,
       },
     },
-  })
+  }
+  const gh = makeFakeGh(root, state)
   const registry = makeTokenRegistry()
   const server = startToolServer({ registry, tools: threadTools, log() {} })
   const tokens = new Map<string, string>()
@@ -192,7 +195,8 @@ function setup(): Setup {
     await server.stop()
     await runner.stop()
   })
-  return { runner, server, gh, remote, elsewhere, work, root, tokens }
+  const signIn = () => gh.set({ ...state, auth: "signed_in" })
+  return { runner, server, gh, remote, elsewhere, work, root, tokens, signIn }
 }
 
 /** A branch `feature` of the folder, one commit ahead of `main`. */
@@ -298,6 +302,24 @@ test("pr.open on the default branch pushes to it", async () => {
   expect(opened.error).toContain("Make a branch")
   expect(tip(s.remote, "main")).toBe(before)
   expect(created(s)).toBe(false)
+})
+
+// Bug: after the owner ran `gh auth login`, each push and pull request still
+// said "Sign in to GitHub" for up to 10m, the time to the next check.
+test("a new sign-in does not count before the next check of the watch", async () => {
+  const s = setup("signed_out")
+  await s.runner.githubChecked()
+  const id = await thread(s)
+  feature(s)
+
+  const out = await call(s, id, "open", { title: "Fix the widgets" })
+  expect(out.error).toContain("gh auth login")
+  s.signIn()
+  const opened = await call(s, id, "open", { title: "Fix the widgets" })
+
+  expect(opened.error).toBeNull()
+  expect(created(s)).toBe(true)
+  expect(s.runner.github()).toBe("signed_in")
 })
 
 test("pr.open pushes to another repository through a pushurl of the folder", async () => {

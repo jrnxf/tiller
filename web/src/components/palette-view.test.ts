@@ -86,6 +86,17 @@ describe("palette", () => {
     ])
   })
 
+  // Bug: "terminal" found nothing. And a word that finds the Archived view must
+  // not put a command that archives the open thread under Enter.
+  test("the palette does not find the terminal, or Enter on archive takes the open thread away", () => {
+    const go = (query: string) =>
+      groups(query, [], ["terminal", "archived", "archive-thread"])[0]
+        ?.items.filter((item) => item.kind === "go")
+        .map((item) => item.goTo.id)
+    expect(go("terminal")).toEqual(["terminal"])
+    expect(go("archive")).toEqual(["archived", "archive-thread"])
+  })
+
   // The bug: the owner looks for a thread and presses Enter, and tiller pauses
   // each automation, or reads the title as a sentence with a model turn.
   test("the words of a thread act on an automation", () => {

@@ -2,16 +2,22 @@
 // at the top, and the place that stays when the page changes round it.
 //
 // - After a jump the file stays at the top until the owner scrolls, so a
-//   diff above it that comes later does not move it.
-// - After that, the browser keeps the row at the top of the view (scroll
-//   anchoring). The live changes (issue 07) lean on the same rule.
+//   diff above it that comes later does not move it. An edit that puts lines
+//   above the line at the top ends this too.
+// - After that, the line at the top of the view stays. When the files
+//   change, `hold` finds the line in the new rows (`keep-line.tsx`). When a
+//   box only takes another height, the browser keeps it (scroll anchoring).
 // - Another layout, another wrap or another width keeps the place in the
 //   file.
 import * as React from "react"
 
-import { nearestFile } from "@/api/review"
+import { type FileRead, fileContent, nearestFile } from "@/api/review"
+import { nearestRow } from "@/components/notes/diff-move"
+import { lineBelow, lineTop } from "@/components/notes/diff-place"
 
-import type { ChangedFile } from "@jrnxf/tiller/chat/client"
+import type { ChangedFile, DiffLine } from "@jrnxf/tiller/chat/client"
+
+import type { Shown } from "./keep-line"
 
 /** A box is at a part of a px, and the scroll is not. */
 const SAME_PX = 2
@@ -19,9 +25,27 @@ const SAME_PX = 2
 /** The place in a file: how far down, as a part of it and in px. */
 type Place = { path: string; part: number; px: number }
 
+/** The place before the filter. `held`: a jump held the file at the top. */
+type Home = { path: string; px: number; held: boolean }
+
 /** A jump is instant (spec 3.10). */
 export function moveTo(scroller: HTMLElement, top: number): void {
   scroller.scrollTo({ top, behavior: "instant" })
+}
+
+const NO_LINES: readonly DiffLine[] = []
+
+/** The lines that a file shows, also those from before a failed read. */
+function linesOf(
+  { order }: Shown,
+  path: string,
+  read: FileRead,
+): readonly DiffLine[] {
+  const file = order.find((one) => one.path === path)
+  if (file === undefined) return NO_LINES
+  const content = fileContent(file, read)
+  const shown = content.kind === "failed" ? content.last : content
+  return shown?.kind === "text" ? shown.hunks.lines : NO_LINES
 }
 
 export type ReviewScroll = {
@@ -31,19 +55,29 @@ export type ReviewScroll = {
   jump: (path: string) => boolean
   /** Goes back to the first file. */
   toStart: () => void
+  /**
+   * Call it before the page takes new files or diffs. Gives what puts the
+   * line at the top back after, or null when nothing has to stay.
+   */
+  hold: (before: Shown, after: Shown) => (() => void) | null
   /** The box of a file, or null when it leaves. */
   place: (path: string, box: HTMLElement | null) => void
+  /** The box of a file, or null for a file that does not show. */
+  boxOf: (path: string) => HTMLElement | null
 }
 
 export function useReviewScroll({
   scroller,
   order,
+  filtered,
   layout,
   landed,
 }: {
   scroller: HTMLElement | null
   /** The files in the order of the page. */
   order: readonly ChangedFile[]
+  /** The rail has a filter. */
+  filtered: boolean
   /** Changes when the rows take another shape: the layout, wrap, width. */
   layout: string
   /** A jump ended. */
@@ -52,7 +86,8 @@ export function useReviewScroll({
   const [current, setCurrent] = React.useState<string | null>(null)
   const [known, setKnown] = React.useState(order)
   let shown = current
-  if (known !== order || (shown === null && order.length > 0)) {
+  // A filter with no hit leaves an empty page. The place holds until then.
+  if (order.length > 0 && (known !== order || shown === null)) {
     // A file that left gives its place to the nearest one that stays.
     shown = nearestFile(known, order, current ?? "")
     setKnown(order)
@@ -63,37 +98,81 @@ export function useReviewScroll({
   /** The file of the last jump, until the owner scrolls. */
   const pin = React.useRef<string | null>(null)
   const at = React.useRef<Place | null>(null)
+  /** Where the filter took the owner from, until they go somewhere. */
+  const home = React.useRef<Home | null>(null)
   const files = React.useRef(order)
-  React.useLayoutEffect(() => {
-    files.current = order
-  })
 
   /** Reads the file at the top of the view, and the place in it. */
-  const look = React.useCallback(() => {
-    if (scroller === null) return
-    const top = scroller.scrollTop
-    // The boxes go down the page in this order, so a few reads find it.
-    let low = 0
-    let high = files.current.length - 1
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2)
-      const box = boxes.current.get(files.current[middle]?.path ?? "")
-      if (box === undefined || box.offsetTop > top + 1) high = middle - 1
-      else low = middle
+  const look = React.useCallback(
+    (order = files.current) => {
+      if (scroller === null) return
+      const top = scroller.scrollTop
+      // The boxes go down the page in this order, so a few reads find it.
+      let low = 0
+      let high = order.length - 1
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2)
+        const box = boxes.current.get(order[middle]?.path ?? "")
+        if (box === undefined || box.offsetTop > top + 1) high = middle - 1
+        else low = middle
+      }
+      const path = order[low]?.path
+      const box = path === undefined ? undefined : boxes.current.get(path)
+      if (path === undefined || box === undefined) return
+      const px = top - box.offsetTop
+      at.current = { path, px, part: px / Math.max(1, box.offsetHeight) }
+      if (pin.current === null) setCurrent(path)
+    },
+    [scroller],
+  )
+
+  // The list has other files now: a filter, or "Hide viewed". The file at the
+  // top keeps its place. When it left, the header of the nearest one goes to
+  // the top, not a line in its middle. A filter goes to its first hit then,
+  // and back when the file shows again.
+  React.useLayoutEffect(() => {
+    const was = files.current
+    files.current = order
+    const place = at.current
+    if (scroller === null || shown === null || was === order || place === null)
+      return
+    const go = ({ path, px, held }: Home) => {
+      const box = boxes.current.get(path)
+      if (box === undefined) return
+      pin.current = held ? path : null
+      setCurrent(path)
+      moveTo(scroller, box.offsetTop + (held ? 0 : px))
+      look()
     }
-    const path = files.current[low]?.path
-    const box = path === undefined ? undefined : boxes.current.get(path)
-    if (path === undefined || box === undefined) return
-    const px = top - box.offsetTop
-    at.current = { path, px, part: px / Math.max(1, box.offsetHeight) }
-    if (pin.current === null) setCurrent(path)
-  }, [scroller])
+    const here: Home =
+      pin.current === null
+        ? { path: place.path, px: place.px, held: false }
+        : { path: pin.current, px: 0, held: true }
+    const has = (path: string) => order.some((file) => file.path === path)
+    const back = home.current
+    if (back !== null && has(back.path)) {
+      home.current = null
+      go(back)
+    } else if (filtered && (back !== null || !has(here.path))) {
+      home.current ??= here
+      const [hit] = order
+      if (hit !== undefined) go({ path: hit.path, px: 0, held: true })
+    } else {
+      home.current = null
+      go(
+        was.length > 0 && has(here.path)
+          ? here
+          : { path: shown, px: 0, held: true },
+      )
+    }
+  }, [order, filtered, shown, scroller, look])
 
   const jump = React.useCallback(
     (path: string) => {
       const box = boxes.current.get(path)
       if (scroller === null || box === undefined) return false
       pin.current = path
+      home.current = null
       setCurrent(path)
       moveTo(scroller, box.offsetTop)
       look()
@@ -106,6 +185,7 @@ export function useReviewScroll({
   const toStart = React.useCallback(() => {
     if (scroller === null) return
     pin.current = null
+    home.current = null
     moveTo(scroller, 0)
     look()
     landed()
@@ -117,12 +197,16 @@ export function useReviewScroll({
     // another place means that the owner scrolled: with the wheel, a finger,
     // a key, the scrollbar, or a Tab to a control further down.
     const onScroll = () => {
+      // A filter with no hit empties the page, and that is no scroll.
+      if (files.current.length === 0) return
       const pinned = boxes.current.get(pin.current ?? "")
       if (
         pinned === undefined ||
         Math.abs(scroller.scrollTop - pinned.offsetTop) > SAME_PX
-      )
+      ) {
         pin.current = null
+        home.current = null
+      }
       look()
     }
     const anchors = CSS.supports("overflow-anchor", "auto")
@@ -162,10 +246,85 @@ export function useReviewScroll({
     look()
   }, [layout, scroller, look])
 
+  const hold = React.useCallback(
+    (before: Shown, after: Shown) => {
+      // At the start of the page there is no line above the view.
+      if (scroller === null || scroller.scrollTop <= 0) return null
+      // The owner filters or marks: the effect on `order` finds the place.
+      if (
+        before.order !== after.order &&
+        before.reads === after.reads &&
+        before.all === after.all
+      )
+        return null
+      const top = scroller.getBoundingClientRect().top
+      // The line under the header that sticks. Its file can be the next one.
+      let path: string | undefined
+      let edge = top
+      for (const { path: one } of before.order) {
+        const rect = boxes.current.get(one)?.getBoundingClientRect()
+        const head = boxes.current.get(one)?.firstElementChild
+        if (rect === undefined || rect.bottom <= top + 1) continue
+        edge = top + (head?.getBoundingClientRect().height ?? 0)
+        path = one
+        if (rect.bottom > edge + 1) break
+      }
+      const box = boxes.current.get(path ?? "")
+      if (path === undefined || box === undefined) return null
+      const lines = linesOf(before, path, before.reads.get(path))
+      const line = lineBelow(box, edge)
+      const to = line === null ? null : nearestLine(line)
+      const from = to === null ? null : lineTop(box, to.from)
+      const start = box.getBoundingClientRect().top
+      const next = nearestFile(before.order, after.order, path)
+      // How far the view is from the file of the last jump. Null with none.
+      const past = () => {
+        const pinned = boxes.current.get(pin.current ?? "")
+        return pinned === undefined
+          ? null
+          : scroller.scrollTop - pinned.offsetTop
+      }
+      const was = past()
+      return () => {
+        if (next === null) return
+        const now = boxes.current.get(next)
+        if (now === undefined) return
+        const line = to === null ? null : lineTop(now, to.to)
+        const moved =
+          next !== path
+            ? now.getBoundingClientRect().top - top
+            : line !== null && from !== null
+              ? line - from
+              : now.getBoundingClientRect().top - start
+        if (Math.abs(moved) >= 0.5) moveTo(scroller, scroller.scrollTop + moved)
+        // The line went away from the header that the jump holds, or that file
+        // left. The line is what the owner reads, so the jump ends here.
+        const is = past()
+        if (is === null || was === null || Math.abs(is - was) > SAME_PX)
+          pin.current = null
+        // The effect on `order` runs after this, and finds the page in place.
+        look(after.order)
+      }
+
+      function nearestLine(index: number) {
+        const next = path === undefined ? undefined : after.reads.get(path)
+        const now = linesOf(after, path ?? "", next)
+        if (now === lines) return { from: index, to: index }
+        return nearestRow(lines, now, index)
+      }
+    },
+    [scroller, look],
+  )
+
   const place = React.useCallback((path: string, box: HTMLElement | null) => {
     if (box === null) boxes.current.delete(path)
     else boxes.current.set(path, box)
   }, [])
 
-  return { current: shown, jump, toStart, place }
+  const boxOf = React.useCallback(
+    (path: string) => boxes.current.get(path) ?? null,
+    [],
+  )
+
+  return { current: shown, jump, toStart, hold, place, boxOf }
 }

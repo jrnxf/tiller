@@ -138,6 +138,7 @@ export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "thread.create",
   "message.send",
   "queue.remove",
+  "queue.steer",
   "approval.answer",
   "question.answer",
   "turn.cancel",

@@ -1,6 +1,7 @@
 // The refused commands with no other place on the screen (no server spec
 // 5.5): a message for a thread that is gone, or a change of an automation
 // that is gone. Each other refused one shows on its thread or automation.
+import { plainFiles, plainLinks } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 
 import { useAutomations } from "@/api/automations"
@@ -57,9 +58,9 @@ function useLostMessages(): Lost[] {
     .map(({ machine, row, command: { draft } }) => ({
       id: row.id,
       machine,
-      title: draft.text.trim() || "A message with no text",
+      title: plainLinks(draft.text).trim() || "A message with no text",
       why: row.reason?.message ?? "The machine refused it.",
-      text: draft.text,
+      text: plainFiles(draft.text),
     }))
 }
 

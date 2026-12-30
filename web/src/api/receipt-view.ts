@@ -13,6 +13,7 @@ import {
 } from "@jrnxf/tiller/chat/client"
 import {
   automationTriggerSchema,
+  effortName,
   zoneWords,
   type Automation,
   type AutomationFields,
@@ -349,7 +350,8 @@ const FACTS: readonly FactRow[] = [
   {
     key: "effort",
     label: "Effort",
-    read: ({ effort }) => effort ?? "The default of the model",
+    read: ({ effort }) =>
+      effort === null ? "The default of the model" : effortName(effort),
   },
   {
     key: "quiet",

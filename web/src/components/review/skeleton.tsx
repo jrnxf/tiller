@@ -27,8 +27,10 @@ export function LineBars({
         rows === 0 ? "py-3.5" : "py-2",
       )}
     >
+      {/* The browser skips the bars out of view. Their pulse ran on the main
+          thread, so 200 waiting files made each scroll frame slow. */}
       <div
-        className="h-(--rows) overflow-hidden"
+        className="h-(--rows) overflow-hidden [content-visibility:auto]"
         style={{ "--rows": `${Math.max(1, rows)}lh` } as React.CSSProperties}
       >
         {Array.from({ length: count }, (_, at) => (
@@ -62,7 +64,7 @@ const ROWS = [
 
 export function RailSkeleton() {
   return (
-    <div aria-hidden className="px-2 pt-2.5">
+    <div aria-hidden className="px-2">
       {ROWS.map(([depth, width], at) => (
         <div
           key={at}

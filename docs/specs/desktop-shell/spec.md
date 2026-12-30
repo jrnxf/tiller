@@ -142,7 +142,7 @@ The terms of the protocol spec (section 3) and the runner spec (section 3) hold.
 | `version()` | Reads the version of the app | 01 |
 | `openExternal(url)` | Opens an `https:` or `mailto:` link in the browser. Each other scheme is refused | 01 |
 | `setTheme(theme)` | Writes the theme to the copy of the main process (section 5.20) | 01 |
-| `notify({ thread, title, line })` | Shows an alert (section 5.18) | 12 |
+| `notify({ thread, title, line })` | Shows an alert (section 5.18). The target is a thread, a section or an automation. The answer says whether the system showed it | 12 |
 | `setNeedsYou({ count, threads })` | Sets the count and the threads that need you (at most 5). The main process draws the Dock badge, the Dock menu and the menu bar item from it | 12. Issues 11 and 16 read it |
 | `onGo(callback)` | The main process tells the window to open a path: from an alert, the Dock menu, the menu bar item, a link or the global shortcut | 12. Issues 10, 11, 13 and 16 send it |
 | `onMenu(callback)` | The main process sends a menu command that the web UI does | 11 |
@@ -181,7 +181,7 @@ The window cannot open a Unix socket. So the main process serves the paths of th
 5. The handler strips `/runner` from the path and opens `http.request({ socketPath })` to the socket of the runner. It sends the method, the path, the headers and the body. It passes the answer back as a stream, with no buffer, so an SSE frame reaches the window when the runner writes it.
 6. Each `/runner/` answer gets the headers `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`. So an HTML answer, such as an attachment, has an opaque origin even if it loads.
 7. Each answer outside `/runner/` (the pages and files of the web build) gets a Content Security Policy from the protocol handler, so no `<meta>` tag is needed:
-   `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'`.
+   `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'`.
    - `script-src 'self'` runs only scripts of the app origin. The runner path is on that origin too, so item 4 refuses a runner path as a script. Thus only the script files of the build run. No inline script, no `eval` and no script of another origin runs. So a script that a rendered message or a bad dependency injects does not run, and it cannot send a runner command through the origin check of item 3. The theme script of today (`web/index.html`) is a file, `/theme.js`, so it runs.
    - `connect-src 'self'` covers the runner path and the hub path (`app://app/hub/`), and nothing else. No hub origin joins `connect-src` or `img-src` (section 5.4).
    - `img-src` adds `blob:` for the image previews of an upload (`URL.createObjectURL` in `web/src/hooks/use-uploads.ts`). The attachments of the runner come from the app origin, through the bridge. The repository marks come from the host API (needs-you sidebar spec, issue 06): `web/src/components/repo-mark.tsx` reads `GET /api/repository-marks` and loads each image from `/api/repositories/:owner/:name/mark`. With no hub, those paths resolve to `app://app/api/…`, which names no file of the build, so the mark shows its two letters (section 5.24).
@@ -320,7 +320,7 @@ It shows facts only, with no button and no link. While it is open, it follows th
 | `running` | A ring and the age: "4m" | "Working 4m" |
 | `waiting` | "Approval 22m" with an approval card, "Question 4m" with a question card, "Waiting 22m" with no card known | "Waiting 22m" |
 | `failed` | "Failed" | "Failed 1d" |
-| `idle` | The age of the last entry: "3h" | "Done 3h" |
+| `idle` | The age of the last entry: "3h", and "now" in the first minute | "Done 3h", "Done now" |
 | `ended` | The row leaves the list | "Ended 2d", where the thread shows: in the palette, and from a link |
 
 The runner sets `failed` for a failed turn, and no `ended` (section 2). A stopped turn and a cut turn that waits show as `idle`: "3h" and "Done 3h". A cut turn that waits did not fail, so it never shows the row `failed`. The row `ended` does no harm: no runner thread reaches it today, so no row leaves the list for it. An `idle` thread whose last turn reads as failed (a limit that reset, thread screens spec 5.8) shows as `failed`: "Failed" and "Failed 9h".
@@ -523,6 +523,7 @@ The menus are web menus (Base UI `Menu`) inside the window, except the app menu 
 - A click on an alert opens the window on that thread.
 - The Dock badge is the needs-you count. No badge at 0.
 - The window decides when to alert, from the summary stream of the shared core. It asks the main process to show it through the preload (`notify`). The main process shows it with the Electron `Notification`. A closed window is hidden, not gone, so it still decides (section 5.2).
+- A reminder alerts too, while the switch "Alert on this Mac when a thread needs you" is on. The runner sends it on a stream, and the window answers with whether the alert showed (no-server spec 5.8). A click opens the thread of the reminder, or its automation.
 - With the app quit, no Mac alert shows. Push to the phone is the hub's (the spec of the hub copy).
 
 ### 5.19 Links into a thread

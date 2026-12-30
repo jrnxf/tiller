@@ -1,6 +1,9 @@
 import { z } from "zod"
 
+import { claudeModeNames, codexModeNames } from "../protocol/modes"
 import { providerInfoSchema, type ProviderInfo } from "../protocol/providers"
+
+import type { Repository, ThreadPlace } from "../protocol"
 
 const listSchema = z.looseObject({ providers: z.array(providerInfoSchema) })
 
@@ -14,22 +17,18 @@ export async function readProviders(
   return listSchema.parse(await response.json()).providers
 }
 
-/**
- * The names of the modes (spec 5.6): the mode selector of Claude desktop
- * names five of them. No source names `dontAsk`.
- */
+// Two providers that share the id of a mode give it the same name.
 const MODE_NAMES: Readonly<Record<string, string>> = {
-  default: "Ask",
-  acceptEdits: "Accept edits",
-  plan: "Plan",
-  auto: "Auto",
-  dontAsk: "Don't ask",
-  bypassPermissions: "Bypass permissions",
+  ...codexModeNames,
+  ...claudeModeNames,
 }
 
-/** The name of a mode. A mode that the table does not know shows as is. */
-export function modeName(mode: string): string {
-  return MODE_NAMES[mode] ?? mode
+/**
+ * The name of a mode (spec 5.6). A mode that no table knows, as one of an ACP
+ * agent, shows the name that its agent gave, else its id.
+ */
+export function modeName(mode: string, given = mode): string {
+  return MODE_NAMES[mode] ?? given
 }
 
 /** The four explicit models of the older runner, with Opus selected first. */
@@ -45,7 +44,10 @@ export const CLAUDE_PROVIDER: ProviderInfo = {
     { value: "claude-haiku-5-5", label: "Haiku 5.5", efforts: [] },
   ],
   defaultModel: "claude-opus-5-5",
-  modes: Object.entries(MODE_NAMES).map(([value, label]) => ({ value, label })),
+  modes: Object.entries(claudeModeNames).map(([value, label]) => ({
+    value,
+    label,
+  })),
   defaultMode: "auto",
 }
 
@@ -71,6 +73,83 @@ export function modelLabelOf(id: string): string {
   return (
     CLAUDE_PROVIDER.models.find((m) => m.value === id)?.label ?? modelLabel(id)
   )
+}
+
+/**
+ * The provider as it is in a folder. The settings of the folder can name
+ * another default model than `GET /v1/providers`, which knows no folder. So
+ * the default row takes the model that the runner names for the folder, and
+ * is only "Default" when the runner names none.
+ */
+export function providerIn(
+  provider: ProviderInfo,
+  place: ThreadPlace | null,
+  rows: readonly Repository[] | null | undefined,
+): ProviderInfo {
+  const folder = place?.worktree?.main ?? place?.folder
+  // Only the settings of Claude Code differ by folder.
+  if (provider.kind !== "claude" || !folder) return provider
+  const known = rows?.find((row) => row.folder === folder)?.defaults?.[
+    provider.id
+  ]
+  const named = provider.models.find(({ value }) => value === known?.model)
+  return {
+    ...provider,
+    models: provider.models.map(({ defaultEffort, ...row }) =>
+      row.value === ""
+        ? {
+            ...row,
+            label: named?.label ?? modelLabelOf(""),
+            ...(known?.effort === undefined
+              ? {}
+              : { defaultEffort: known.effort }),
+          }
+        : { ...row, ...(defaultEffort === undefined ? {} : { defaultEffort }) },
+    ),
+  }
+}
+
+type ModelRow = { value: string; label: string }
+
+/**
+ * The row that names the same model as the default row (""), or undefined. A
+ * runner that knows the default gives its row the name of that model.
+ */
+function twinOf<T extends ModelRow>(rows: readonly T[]): T | undefined {
+  const first = rows.find((row) => row.value === "")
+  return first && rows.find((r) => r.value !== "" && r.label === first.label)
+}
+
+/**
+ * The rows of a model menu, with one row for the default model. The row that
+ * follows the default stays. Only when the owner fixed that model by its id
+ * does the row of the id stay, so the menu never says that such a thread
+ * follows the default.
+ */
+export function modelRows<T extends ModelRow>(
+  rows: readonly T[],
+  shown: string,
+): readonly T[] {
+  const twin = twinOf(rows)
+  const out = shown === twin?.value ? "" : twin?.value
+  return rows
+    .filter((row) => row.value !== out)
+    .map((row) => ({ ...row, label: modelNameIn(rows, row.value) }))
+}
+
+/**
+ * The name of a model in the list of its agent. A runner gives a model that
+ * is not in its list the id as its label, as after `/model claude-opus-5-6`:
+ * that is no name, so the name comes from the id.
+ */
+export function modelNameIn(rows: readonly ModelRow[], id: string): string {
+  const label = rows.find(({ value }) => value === id)?.label
+  return label && label !== id ? label : modelLabelOf(id)
+}
+
+/** The id of the model that `value` runs: "" is the default of the agent. */
+export function modelIdOf(rows: readonly ModelRow[], value: string): string {
+  return value === "" ? (twinOf(rows)?.value ?? "") : value
 }
 
 /**

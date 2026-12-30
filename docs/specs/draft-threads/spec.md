@@ -68,8 +68,8 @@ export type UnsentStore = {
   /**
    * Makes or changes a draft. A draft with no text and no files goes from
    * the store, and a later write with the same id makes it again. So does a
-   * write of other fields after a discard or a `remove`: a page stops its
-   * writes before it calls one of them.
+   * write of other fields after a discard: a page stops its writes before it
+   * calls one. After a `remove` no write makes it again.
    */
   write(id: string, fields: UnsentFields): void
   /**
@@ -102,7 +102,7 @@ Rules:
 - Storage holds the truth. Each write reads the newest copy first, so a second window keeps its drafts. A write of another window reaches the listeners (the `storage` event).
 - An entry that does not parse drops alone. An entry that storage refuses stays in memory.
 - A discard is a mark with a time in the entry. A mark older than 1 minute goes for good, with its bytes, at the next start. So a crash during the undo loses nothing.
-- A `remove` leaves a mark for 1 day. A second window that has the sent draft open and closes writes the same fields, and the draft stays gone. Other fields make it again, so no new word is lost.
+- A `remove` leaves a mark for 1 day. No write of a second window makes the draft again. When that window wrote over the mark before it saw it, the window that sent puts the mark in again. A draft that the window emptied and then wrote again has new words, and stays.
 - A change that storage refused goes when another window changes the same draft after it.
 - Bytes with no draft go at a start, only when they are older than 1 day. A second window can be between its two writes.
 - A file that a draft names no more goes the same way, at a start and after 1 day.
@@ -110,23 +110,23 @@ Rules:
 
 ## 5. The page
 
-1. Each change of the text, the files or a pick writes the draft, at most 300ms later. Leaving the page, `pagehide` and a hidden page write at once.
+1. Each change of the text, the files or a pick writes the draft, at most 300ms later. Leaving the page, `pagehide` and a hidden page write at once. A page writes only what it changed (the text, the files, the place, the picks), so a second window keeps its own changes.
 2. Content is text that is not only spaces, or a file.
 3. Opening a draft gives back each field of 4. A machine that this device no longer follows gives the home machine and its default folder, and the words and the files stay. A model, a mode or a provider that is no longer in the list gives its default.
 4. A file with no kept bytes shows by its name with the reason "This file is not on this device any more.", and Send stays off until the owner removes it.
 5. The send removes the draft when the machine accepted the thread, or when the message waits on this device. A refusal or an error keeps it. A send that ends after the owner left the page still removes the draft, and does not navigate.
-6. From the send to its end, the draft and its thread never show at the same time.
-7. "Take back" on a waiting thread makes a draft from the words and the picks of the command, and opens it.
+6. From the send to its end, the draft and its thread never show at the same time. A page that opens the draft during its send shows the send, and then opens the thread. One window at a time sends a draft (a lock of the browser). A second window shows the send, and goes to a fresh page when the thread starts. A page that closes before the answer of the trust or the setup dialog starts nothing, and the draft stays.
+7. "Take back" on a waiting thread makes a draft from the words and the picks of the command, and opens it. The device gave the files to the machine, so they show by their names, as in 5.4.
 8. An id in the address with no draft shows a fresh page, and the parameter goes.
 
 ## 6. The rows
 
-1. A group over the thread list, under the group "Waiting" and over the threads, with a thin divider under it. It has no heading. With no draft, it takes no space.
+1. A group over the thread list, under the groups "Waiting" and "Failed" and over the threads, with a thin divider under it. It has no heading. With no draft, it takes no space.
 2. The row has the layout of a thread row. Line 1: an amber pencil-in-square icon, the icon and the name of the project, and at the right the age. Line 2: the title. Line 3: the machine and the icon of the provider.
 3. The title is the first line of the text that has words. With no text: the name of the one file, or "3 files".
 4. On hover and on focus, an X takes the place of the age, with no move of the other parts. Its label is "Discard draft". The row menu (right press) has "Discard draft" too. The open row always shows the X.
 5. The open draft has the surface of the open thread. The others are quiet.
-6. The phone list has the same rows, with the X always there and a target of 44px.
+6. The phone list has the same rows, with the X always there and a target of 44px. The X has its own column at the right, so the age stays.
 7. A discard of the open draft opens a fresh new thread. The undo opens the draft again.
 8. The groups of "Needs you" and of a search do not show drafts.
 

@@ -64,20 +64,21 @@ const INSTALL = refusedReason("The GitHub CLI (`gh`)")
 export class PrRefusal extends Error {}
 
 /** The GitHub access of the runner, or a refusal with the sentence. */
-function pullsOf(context: ToolContext): PullRequestAccess {
+function pullsOf(context: ToolContext): Promise<PullRequestAccess> {
   return checkedPulls(context.runner.pulls)
 }
 
 /**
  * The GitHub access of the runner when `gh` is there and signed in, else a
- * refusal with the sentence. The owner's `git.push` and `pr.create` check
- * it too.
+ * refusal with the sentence. It refuses only after a check of now: the owner
+ * can have signed in since the last one. The owner's `git.push` and
+ * `pr.create` check it too.
  */
-export function checkedPulls(
+export async function checkedPulls(
   pulls: PullRequestAccess | null,
-): PullRequestAccess {
+): Promise<PullRequestAccess> {
   if (pulls === null) throw new PrRefusal(INSTALL)
-  const signIn = pulls.signIn()
+  const signIn = await pulls.signIn()
   if (signIn === "missing") throw new PrRefusal(INSTALL)
   if (signIn === "signed_out") throw new PrRefusal(SIGN_IN)
   return pulls
@@ -106,7 +107,7 @@ async function repositoryOf(place: ThreadPlace): Promise<RepositoryName> {
     folder === undefined || folder === "" ? null : await originOf(folder)
   if (origin === null) {
     throw new PrRefusal(
-      "The place of this thread has no GitHub repository: its folder has no `origin` remote on github.com.",
+      "The place of this thread has no GitHub repository: its folder has no `origin` remote on github.com, such as git@github.com:owner/name.git.",
     )
   }
   return origin.repository
@@ -222,7 +223,9 @@ export async function pushPlace(request: PlacePush) {
   }
   const origin = await originOf(folder)
   if (origin === null) {
-    throw new PrRefusal("The folder needs an origin remote on github.com.")
+    throw new PrRefusal(
+      "The folder needs an origin remote on github.com, such as git@github.com:owner/name.git.",
+    )
   }
   const repository =
     place.repository === undefined
@@ -336,7 +339,7 @@ export const prOpen = defineTool({
   handler(input, context) {
     return guarded(async () => {
       const opened = await openPullRequest({
-        pulls: pullsOf(context),
+        pulls: await pullsOf(context),
         thread: context.caller.thread,
         place: placeOf(context),
         title: input.title,
@@ -369,7 +372,7 @@ export const prLink = defineTool({
   changes: true,
   handler(input, context) {
     return guarded(async () => {
-      const pulls = pullsOf(context)
+      const pulls = await pullsOf(context)
       const repository = await repositoryOf(placeOf(context))
       let number = input.number
       if (input.url !== undefined) {
@@ -407,7 +410,7 @@ export const prRead = defineTool({
   changes: false,
   handler(input, context) {
     return guarded(async () => {
-      const pulls = pullsOf(context)
+      const pulls = await pullsOf(context)
       const repository = await repositoryOf(placeOf(context))
       const number = numberOf(
         pulls,
@@ -438,7 +441,7 @@ export const prCheckLog = defineTool({
   changes: false,
   handler(input, context) {
     return guarded(async () => {
-      const pulls = pullsOf(context)
+      const pulls = await pullsOf(context)
       const repository = await repositoryOf(placeOf(context))
       const number = numberOf(
         pulls,
@@ -610,7 +613,7 @@ export const prComments = defineTool({
   changes: false,
   handler(input, context) {
     return guarded(async () => {
-      const pulls = pullsOf(context)
+      const pulls = await pullsOf(context)
       const repository = await repositoryOf(placeOf(context))
       const number = numberOf(
         pulls,
@@ -825,7 +828,7 @@ function postReplies(
 ): Promise<ToolResult> {
   return guarded(async () => {
     const { runner, caller, toolUseId, signal } = context
-    const pulls = pullsOf(context)
+    const pulls = await pullsOf(context)
     const repository = await repositoryOf(placeOf(context))
     const thread = caller.thread
     const number = numberOf(pulls, thread, repository, input.number)
@@ -976,7 +979,7 @@ export const prResolve = defineTool({
   handler(input, context) {
     return guarded(async () => {
       const { caller, signal } = context
-      const pulls = pullsOf(context)
+      const pulls = await pullsOf(context)
       const repository = await repositoryOf(placeOf(context))
       const number = numberOf(pulls, caller.thread, repository, input.number)
       const ids = [...new Set(input.threads)]
@@ -1048,7 +1051,7 @@ export const prRerun = defineTool({
   handler(input, context) {
     return guarded(async () => {
       const { runner, caller, toolUseId, signal } = context
-      const pulls = pullsOf(context)
+      const pulls = await pullsOf(context)
       const repository = await repositoryOf(placeOf(context))
       const thread = caller.thread
       const number = numberOf(pulls, thread, repository, input.number)
@@ -1188,7 +1191,7 @@ export const prUpdate = defineTool({
   changes: true,
   handler(input, context) {
     return guarded(async () => {
-      const pulls = pullsOf(context)
+      const pulls = await pullsOf(context)
       const repository = await repositoryOf(placeOf(context))
       const number = numberOf(
         pulls,
@@ -1231,7 +1234,7 @@ export const prWatch = defineTool({
   handler(input, context) {
     return guarded(async () => {
       const { runner, caller, toolUseId } = context
-      const pulls = pullsOf(context)
+      const pulls = await pullsOf(context)
       const repository = await repositoryOf(placeOf(context))
       const thread = caller.thread
       const number = numberOf(pulls, thread, repository, input.number)
@@ -1280,7 +1283,7 @@ export const prMerge = defineTool({
   handler(input, context) {
     return guarded(async () => {
       const { runner, caller, toolUseId, signal } = context
-      const pulls = pullsOf(context)
+      const pulls = await pullsOf(context)
       const repository = await repositoryOf(placeOf(context))
       const thread = caller.thread
       const number = numberOf(pulls, thread, repository, input.number)

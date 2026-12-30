@@ -236,6 +236,7 @@ export const approvalStateSchema = z.enum([
 export const approvalFieldSchema = z.looseObject({
   label: z.string(),
   value: z.string(),
+  raw: z.boolean().optional(),
 })
 
 export const approvalPullRequestSchema = z.looseObject({
@@ -402,6 +403,7 @@ export const steerEventSchema = z.looseObject({
   attachments: z.array(attachmentRefSchema).optional(),
   notes: z.array(noteSchema).optional(),
   timeZone: deviceTimeZone,
+  from: z.lazy(() => messageFromSchema).optional(),
   lines: z.array(z.string()).optional(),
 })
 
@@ -458,6 +460,10 @@ export const runCancelEventSchema = z.looseObject({
 export const textPartSchema = z.union([
   z.string(),
   z.looseObject({ hidden: z.number().int().min(0).max(0x10ffff) }),
+  z.looseObject({
+    blank: z.enum(["lines", "spaces"]),
+    count: z.number().int().min(1),
+  }),
 ])
 
 const textPartsSchema = z.array(textPartSchema)
@@ -919,6 +925,9 @@ export const placeChangesSchema = z.looseObject({
   filtered: z.array(z.string()).optional(),
   head: commitShaSchema.optional(),
   current: z.string().optional(),
+  operation: z.string().optional(),
+  unborn: z.literal(true).optional(),
+  offGithub: z.literal(true).optional(),
 })
 
 export const changesErrorSchema = z.looseObject({

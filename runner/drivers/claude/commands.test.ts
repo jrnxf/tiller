@@ -40,6 +40,29 @@ function sdk(name: string, extra: Partial<SdkCommand> = {}): SdkCommand {
   return { name, description: `About ${name}.`, argumentHint: "", ...extra }
 }
 
+test("the menu hides an old name of Claude Code, but not a command of the owner", () => {
+  const rows = slashCommands(
+    [
+      sdk("extra-usage", {
+        builtin: true,
+        description: "Renamed to /usage-credits",
+      }),
+      sdk("agents", {
+        builtin: true,
+        description: "(removed) Ask Claude to create/manage subagents",
+      }),
+      sdk("rename", {
+        builtin: true,
+        description: "Rename the current conversation",
+      }),
+      sdk("mine", { description: "Renamed to /ship" }),
+    ],
+    { skills: [], terminal: [] },
+    undefined,
+  )
+  expect(rows.map(({ name }) => name)).toEqual(["rename", "mine"])
+})
+
 test("the menu hides the commands of the terminal and tags each source", () => {
   const folder = repository()
   const rows = slashCommands(

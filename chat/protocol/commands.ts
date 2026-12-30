@@ -16,6 +16,7 @@ import {
   turnOptionsSchema,
 } from "./schema"
 import { PLACE_FILES_CAP } from "./session"
+import { titleSchema } from "./title"
 
 // A reader keeps the fields it does not know (rule 7), so a store that
 // keeps a parsed command keeps a newer optional field. Each schema of a
@@ -112,6 +113,17 @@ export const queueRemoveSchema = z.looseObject({
   queued: z.string(),
 })
 
+/**
+ * Sends a queued message into the turn that runs, in place of the wait for
+ * its end. Only a thread whose `can.send` says `whileBusy: "steer"` takes it.
+ */
+export const queueSteerSchema = z.looseObject({
+  ...base,
+  type: z.literal("queue.steer"),
+  /** The id of the queued message. */
+  queued: z.string(),
+})
+
 export const turnCancelSchema = z.looseObject({
   ...base,
   type: z.literal("turn.cancel"),
@@ -170,7 +182,7 @@ export const threadUpdateSchema = z
   .looseObject({
     ...base,
     type: z.literal("thread.update"),
-    title: z.string().trim().min(1).optional(),
+    title: titleSchema.optional(),
     archived: z.boolean().optional(),
   })
   .refine((c) => c.title !== undefined || c.archived !== undefined, {
@@ -344,6 +356,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   threadCreateSchema,
   messageSendSchema,
   queueRemoveSchema,
+  queueSteerSchema,
   turnCancelSchema,
   turnRetrySchema,
   approvalAnswerSchema,

@@ -5,6 +5,7 @@ import {
   type ThreadNotice,
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
 import {
   ClockIcon,
@@ -64,7 +65,7 @@ function threadTitle(
   thread: string,
   summaries: ReadonlyMap<string, ThreadRow>,
 ): string {
-  return summaries.get(thread)?.title ?? "a thread"
+  return plainTitle(summaries.get(thread)?.title) ?? "a thread"
 }
 
 /** The sender of a queued message that the owner did not write. */

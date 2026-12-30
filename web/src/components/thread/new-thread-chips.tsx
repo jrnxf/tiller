@@ -21,6 +21,7 @@ import {
   ComboboxPrimitive,
   ComboboxSearch,
   ComboboxTrigger,
+  HIGHLIGHT_ON_OPEN,
 } from "@/components/ui/combobox"
 import {
   DropdownMenu,
@@ -32,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
+import { usePickFocus } from "@/lib/pick-focus"
 
 import type { RepositoryItem } from "@jrnxf/tiller/chat/client"
 
@@ -59,7 +61,7 @@ export function NoFolderMark() {
   return <SquareDashedIcon aria-hidden className="size-4 shrink-0" />
 }
 
-const CHOOSE: MenuItem = { folder: "", label: "Choose a folder", choose: true }
+const CHOOSE: MenuItem = { folder: "", label: "Choose a folder…", choose: true }
 
 const CHOOSE_GROUP: MenuGroup = { value: "choose", items: [CHOOSE] }
 
@@ -132,12 +134,19 @@ export function clashHints(
 export function RepositoryChip({
   items,
   value,
+  open,
+  onOpenChange,
+  field,
   onPick,
   onChoose,
   noFolderOff,
 }: {
   items: readonly RepositoryItem[]
   value: RepositoryItem | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** The text field, which gets the focus after a pick. */
+  field: React.RefObject<HTMLElement | null>
   onPick: (item: RepositoryItem) => void
   /** Opens the folder dialog. Null: the window has no dialog. */
   onChoose: (() => void) | null
@@ -145,22 +154,29 @@ export function RepositoryChip({
   noFolderOff: string | null
 }) {
   // "No project", the folders, then "Choose a folder", each in a group of
-  // its own: a listbox holds options and groups only, so no separator.
+  // its own: a listbox holds options and groups only, so no separator. The
+  // first row is on when the list opens, so "No project" is not the first
+  // while it is off.
   const groups = React.useMemo<MenuGroup[]>(
     () => [
-      NONE_GROUP,
+      ...(noFolderOff === null ? [NONE_GROUP] : []),
       { value: "folders", items: [...items] },
+      ...(noFolderOff === null ? [] : [NONE_GROUP]),
       ...(onChoose === null ? [] : [CHOOSE_GROUP]),
     ],
-    [items, onChoose],
+    [items, onChoose, noFolderOff],
   )
   const hints = React.useMemo(() => clashHints(items), [items])
+  const focus = usePickFocus(field)
   return (
     <Combobox<MenuItem>
       items={groups}
       value={value}
+      open={open}
+      onOpenChange={(next) => onOpenChange(next)}
       onValueChange={(item) => {
         if (item === null) return
+        focus.picked()
         if (item.choose === true) onChoose?.()
         else onPick(item)
       }}
@@ -169,7 +185,7 @@ export function RepositoryChip({
       isItemEqualToValue={(a, b) =>
         a.folder === b.folder && a.choose === b.choose && a.none === b.none
       }
-      autoHighlight
+      autoHighlight={HIGHLIGHT_ON_OPEN}
     >
       <ComboboxTrigger
         data-slot="new-thread-repository"
@@ -196,6 +212,8 @@ export function RepositoryChip({
         side="bottom"
         align="start"
         sideOffset={8}
+        ref={focus.menu}
+        finalFocus={focus.finalFocus}
         className="w-80"
       >
         <ComboboxSearch
@@ -241,7 +259,7 @@ export function RepositoryChip({
                         aria-hidden
                         className="size-4 text-muted-foreground"
                       />
-                      Choose a folder
+                      Choose a folder…
                     </ComboboxItem>
                   ) : (
                     <ComboboxItem
@@ -291,12 +309,16 @@ export const THIS_MAC: PlaceChoice = {
 export function PlaceChip({
   value,
   choices,
+  field,
   onPick,
 }: {
   value: string | null
   choices: readonly PlaceChoice[]
+  /** The text field, which gets the focus after a pick. */
+  field: React.RefObject<HTMLElement | null>
   onPick: (value: string) => void
 }) {
+  const focus = usePickFocus(field)
   const place = choices.find((choice) => choice.value === value)
   if (place === undefined) return null
   return (
@@ -315,7 +337,13 @@ export function PlaceChip({
         <span className="truncate">{place.label}</span>
         <Chevron />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="bottom" align="start" className="w-48">
+      <DropdownMenuContent
+        side="bottom"
+        align="start"
+        ref={focus.menu}
+        finalFocus={focus.finalFocus}
+        className="w-48"
+      >
         <DropdownMenuGroup>
           <DropdownMenuLabel>Runs on</DropdownMenuLabel>
           <DropdownMenuRadioGroup
@@ -327,6 +355,7 @@ export function PlaceChip({
                 key={choice.value}
                 value={choice.value}
                 closeOnClick
+                onClick={focus.picked}
               >
                 {choice.icon}
                 <span className="truncate">{choice.label}</span>

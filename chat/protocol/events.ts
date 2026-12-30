@@ -19,7 +19,7 @@
 //   message_delta.
 // - A live cost during a query. Cost arrives with each result.
 
-import type { Note } from "./session"
+import type { MessageFrom, Note } from "./session"
 
 export type Json =
   | null
@@ -262,6 +262,8 @@ export type SteerEvent = {
   notes?: Note[]
   /** The time zone of the device that sent it (`Draft`). */
   timeZone?: string
+  /** The device of the owner that sent it, as on a `user.message`. */
+  from?: MessageFrom
   /**
    * The `Attached:` lines of its files in the sandbox. A Send now after a
    * restart sends them again (spec 5.3).
@@ -370,7 +372,17 @@ export type ApprovalState =
   /** The run ended before the owner answered. */
   | "cancelled"
 
-export type ApprovalField = { label: string; value: string }
+export type ApprovalField = {
+  label: string
+  value: string
+  /**
+   * True when the label is a name out of the call, such as a key of an MCP
+   * input, and not a word of the card. The model or a server writes it, so
+   * the app draws it as code: a key `Sandbox` must not look like the
+   * "Sandbox" row of the card.
+   */
+  raw?: boolean
+}
 
 /** The pull request that a card of `pr.open` opens or adds a commit to. */
 export type ApprovalPullRequest = {
@@ -408,12 +420,19 @@ export type ApprovalOption = {
 export type ChangeSummary = { files: number; added: number; removed: number }
 
 /**
- * A piece of a text of a card: a run of plain text, or one hidden
- * character (a control, a bidi or a zero-width character) that the app
- * draws as a chip with its code point. Model text is always a string
- * piece, so it cannot make a chip.
+ * A long run of nothing in a text of a card: empty lines, or spaces inside
+ * one line. `count` is the number of lines or of characters.
  */
-export type TextPart = string | { hidden: number }
+export type BlankRun = { blank: "lines" | "spaces"; count: number }
+
+/**
+ * A piece of a text of a card: a run of plain text, one hidden character
+ * (a control, a bidi or a zero-width character) that the app draws as a
+ * chip with its code point, or a long run of nothing that the app draws as
+ * a chip with its size. Model text is always a string piece, so it cannot
+ * make a chip.
+ */
+export type TextPart = string | { hidden: number } | BlankRun
 
 /**
  * The texts of an approval in pieces, for a card that shows hidden

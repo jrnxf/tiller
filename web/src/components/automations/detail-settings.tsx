@@ -3,6 +3,7 @@
 // with its label, the prompt, and the note that a run leaves for the next.
 import { modeName, repositoryLabel } from "@jrnxf/tiller/chat/client"
 import {
+  effortName,
   zoneWords,
   type Automation,
   type AutomationRun,
@@ -280,7 +281,9 @@ export function SettingsList({ facts }: { facts: DetailFacts }) {
           <Setting
             label="Model"
             sub={
-              effort === null || effort === "" ? undefined : `Effort: ${effort}`
+              effort === null || effort === ""
+                ? undefined
+                : `Effort: ${effortName(effort)}`
             }
           >
             {value("model")}

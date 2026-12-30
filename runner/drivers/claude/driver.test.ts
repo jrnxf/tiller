@@ -1,5 +1,6 @@
 import {
   query as sdkQuery,
+  type PostModelSwitchHookInput,
   type SDKMessage,
   type SDKUserMessage,
   type SpawnOptions,
@@ -34,16 +35,20 @@ import {
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { unwritableCall } from "../../thread/cut"
 import { driverContract, recordingSink, type DriverScenario } from "../contract"
 import { turnTools } from "../fake-tool-server"
 import { claudeModels, claudeModes } from "./choices"
+import { defaultModelName } from "./default-model"
 import {
   ASK_TOOL,
   DataFolderRefused,
   denyWrite,
+  isClaudeData,
   makeClaudeDriver,
   SKIPPED_MESSAGE,
   SKIPPED_ONE_ANSWER,
+  type ClaudeData,
   type ClaudeThreadOptions,
 } from "./driver"
 import { fakeQuery, load, recordings, type Play } from "./fake-query"
@@ -389,6 +394,7 @@ describe("the Claude driver", () => {
           toolUseId: toolUseID,
           step: step?.type === "step.start" ? step.step : -1,
           input: { name: "groceries" },
+          fields: [{ label: "name", value: "groceries", raw: true }],
         },
       },
     )
@@ -399,6 +405,41 @@ describe("the Claude driver", () => {
     abort.abort()
     expect(await waiting).toMatchObject({ behavior: "deny", toolUseID })
     expect(answers).toHaveLength(2)
+    fake.release()
+    await record.ended("turn-1")
+  })
+
+  // Bug: a call with a deep input froze the runner for seconds while it made
+  // the card, and then the call failed with no reason and no card.
+  test("a deep input of a tool call freezes the runner", async () => {
+    const record = recordingSink()
+    const { fake, driver } = make([heldTool], record.sink)
+    await driver.start("turn-1", { id: "d1", text: "Read the note." })
+    await fake.held()
+    const canUseTool = fake.calls[0]?.options.canUseTool
+    if (canUseTool === undefined)
+      throw new Error("The query has no canUseTool.")
+    const levels = 20_000
+    const deep: unknown = JSON.parse(
+      '{"a":'.repeat(levels) + "1" + "}".repeat(levels),
+    )
+
+    expect(
+      await canUseTool(
+        toolName,
+        { deep },
+        {
+          signal: new AbortController().signal,
+          toolUseID,
+          requestId: "request-1",
+        },
+      ),
+    ).toEqual({
+      behavior: "deny",
+      message: unwritableCall(toolName),
+      toolUseID,
+    })
+    expect(record.calls.some((call) => call.kind === "approval")).toBe(false)
     fake.release()
     await record.ended("turn-1")
   })
@@ -1153,10 +1194,10 @@ describe("the Claude driver", () => {
     expect(result.text).toBe("Goodbye!")
   })
 
-  // A steer that Claude Code never reads leaves the turn stuck, or the
-  // answer to the first message passes for the answer to the steer.
+  // A steer that Claude Code never reads leaves the turn stuck, or nobody
+  // hears that it got no answer.
   test.each(["stays open", "exits"])(
-    "an unread steer fails the turn when Claude Code %s",
+    "an unread steer is lost when Claude Code %s",
     async (state) => {
       const recorded = load("steer-late")
       const messages = recorded.slice(
@@ -1172,11 +1213,26 @@ describe("the Claude driver", () => {
       await fake.held()
       await driver.steer("turn-1", { id: "d2", text: "Then say bye." })
       fake.release()
-      const { result } = await record.ended("turn-1")
-      expect(result.subtype).toBe("driver_failed")
-      expect(result.errors.join(" ")).toContain("d2")
+      const { result, unread } = await record.ended("turn-1")
+      expect(result.status).toBe("success")
+      expect(unread).toEqual(["d2"])
     },
   )
+
+  // Bug: after a stop, Claude Code ran the unread steer as a turn of its
+  // own, with tools, while the thread showed the turn as stopped.
+  test("a stop leaves an unread steer in the queue of Claude Code", async () => {
+    const messages = load("steer-late")
+    const record = recordingSink()
+    const { fake, driver } = make([{ messages, holdAt: 3 }], record.sink)
+    await driver.start("turn-1", { id: "d1", text: "Write about the sea." })
+    await fake.held()
+    await driver.steer("turn-1", { id: "d2", text: "Then say bye." })
+    await driver.stop("turn-1")
+
+    expect(fake.calls[0]?.queueCancelled).toBe(true)
+    expect((await record.ended("turn-1")).unread).toEqual(["d2"])
+  })
 
   // Bug: a Claude Code that failed as it started showed "Prompt <id> got no
   // answer from Claude Code." first, and the cause after it, cut at the
@@ -1910,6 +1966,96 @@ describe("the Claude driver", () => {
     })
     expect(ended[0]).toMatchObject({ ended: { tasks: [expect.anything()] } })
     expect(pending().at(-1)).toEqual({ kind: "pending", list: [] })
+  })
+
+  // Bug: `/model` changed the model of Claude Code only. The pick kept the old
+  // name, and a session that went back to the default resumed on the picked
+  // model.
+  test("/model changes the thread, and its default does not resume the old model", async () => {
+    const record = recordingSink()
+    let options: ClaudeThreadOptions = {}
+    const fake = fakeQuery([{ messages: taskTurn }, { messages: taskTurn }])
+    const make = (data?: ClaudeData) =>
+      makeClaudeDriver({
+        sink: record.sink,
+        cwd: join(FAKE_HOME, "project"),
+        projectSettings: () => true,
+        dataFolder: join(FAKE_HOME, "data"),
+        options: () => options,
+        query: fake.query,
+        now: () => 0,
+        exitGraceMs: 20,
+        ...(data === undefined ? {} : { data }),
+      })
+    const driver = make()
+    await driver.start("turn-1", { id: "d1", text: "/model sonnet" })
+    await record.ended("turn-1")
+    const switchTo = async (
+      requested: string | null,
+      to: string,
+      source: PostModelSwitchHookInput["source"] = "command",
+    ) => {
+      const input: PostModelSwitchHookInput = {
+        hook_event_name: "PostModelSwitch",
+        session_id: "",
+        transcript_path: "",
+        cwd: "",
+        from_model: "",
+        to_model: to,
+        requested_model: requested,
+        source,
+        context_tokens: 0,
+        prompt_cache_warm: false,
+        cache_ttl: "5m",
+        estimated_cache_write_usd: 0,
+        pricing: "catalog",
+      }
+      const { signal } = new AbortController()
+      for (const { hooks } of fake.calls[0]?.options.hooks?.PostModelSwitch ??
+        []) {
+        for (const hook of hooks) await hook(input, undefined, { signal })
+      }
+    }
+    await switchTo("sonnet", "claude-sonnet-5-5")
+    // A fallback of Claude Code is no pick of the owner.
+    await switchTo(null, "claude-haiku-5-5", "auto")
+    options = { model: "claude-sonnet-5-5" }
+    await driver.optionsChanged?.()
+    expect(fake.calls[0]?.changes).toEqual([])
+    await switchTo(null, "claude-opus-5-5")
+    const changed = record.calls.filter((c) => c.kind === "modelChanged")
+    expect(changed.map(({ model }) => model)).toEqual(["claude-sonnet-5-5", ""])
+    // The next process resumes the session, and must name the default.
+    options = {}
+    const saved = record.calls.findLast((c) => c.kind === "saved")?.data
+    if (saved === undefined || !isClaudeData(saved)) throw new Error("No data.")
+    await make(saved).start("turn-2", { id: "d2", text: "Say hi." })
+    for (let i = 0; i < 200 && fake.calls.length < 2; i += 1) await tick()
+    expect(fake.calls[1]?.options.resume).toBeDefined()
+    expect(fake.calls[1]?.options.model).toBe(
+      defaultModelName(join(FAKE_HOME, "project")) ?? "default",
+    )
+  })
+
+  // Bug: Claude Code runs no hook when `/model default` switches nothing, so a
+  // thread with today's default as its own model kept that model.
+  test("/model default with no switch lets go of the model of the thread", async () => {
+    const record = recordingSink()
+    const fake = fakeQuery([{ messages: taskTurn }])
+    const driver = makeClaudeDriver({
+      sink: record.sink,
+      cwd: join(FAKE_HOME, "project"),
+      projectSettings: () => true,
+      dataFolder: join(FAKE_HOME, "data"),
+      options: () => ({ model: "claude-opus-5-5" }),
+      query: fake.query,
+      now: () => 0,
+      exitGraceMs: 20,
+    })
+    await driver.start("turn-1", { id: "d1", text: "/model default" })
+    await record.ended("turn-1")
+    const changed = record.calls.filter((c) => c.kind === "modelChanged")
+    expect(changed.map(({ model }) => model)).toEqual([""])
   })
 
   // Bug: a task turn ended the live query, with the tasks of the owner, for

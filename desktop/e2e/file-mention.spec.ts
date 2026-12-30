@@ -59,14 +59,13 @@ test("a file pick puts the path in the sent message", async () => {
   await page.goto(`app://app/threads/${FAKE_THREAD}`)
   const field = page.getByRole("textbox", { name: "Message" })
   await field.fill("Look at @que")
-  const list = page.getByRole("listbox", { name: "Threads and files" })
-  // The thread rows come first, then the file rows in the runner's order.
+  const list = page.getByRole("listbox", { name: "Files and threads" })
+  // The file rows come first in the runner's order, then the thread rows.
   await expect(list.getByRole("option")).toHaveText([
-    "Queue cleanup",
     "queuerunner",
     "types.tsrunner/queue",
+    "Queue cleanup",
   ])
-  await field.press("ArrowDown")
   await field.press("ArrowDown")
   await field.press("Enter")
   await expect(field).toHaveText("Look at @runner/queue/types.ts")

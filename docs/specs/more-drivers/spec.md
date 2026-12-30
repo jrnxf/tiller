@@ -191,9 +191,9 @@ The modes are the three presets of Codex:
 
 | Value | Label | Sandbox | Approval policy |
 |---|---|---|---|
-| `read-only` | Read Only | `read-only` | `on-request` |
-| `auto` | Default | `workspace-write` | `on-request` |
-| `full-access` | Full Access | `danger-full-access` | `never` |
+| `read-only` | Read only | `read-only` | `on-request` |
+| `auto` | Auto | `workspace-write` | `on-request` |
+| `full-access` | Full access | `danger-full-access` | `never` |
 
 **A thread with no folder.** It runs in the home folder, so the `auto` mode gives it the `read-only` sandbox in place of `workspace-write` (runner issue 29, case 2). The workspace-write sandbox would let its agent write each file in the home folder but the `.git`, `.codex` and `.agents` at its top: the git config and hooks of each repository there, the shell startup files and `.ssh/authorized_keys`. Such a thread writes no file, not even in its temp folder. It can still ask the owner to approve a command or a file change, once or for the rest of the session. The `read-only` and `full-access` modes do not change.
 
@@ -224,7 +224,7 @@ A turn:
 
 The process stays while the thread has turns. It ends 2m after the last turn when the agent can load a session, and 30m after when it cannot. These are the values of T3 Code (section 2.5). No measure of this Mac backs them. An agent that cannot load a session loses its context when its process ends.
 
-A stop sends `session/cancel` and waits for the prompt to answer `cancelled`. A stop with no answer in 5s ends the process group. ACP v1 has no message into a running prompt, so `steer` rejects, and the session frame gives `can.send.whileBusy: "queue"` as it does now.
+A stop sends `session/cancel` and waits for the prompt to answer `cancelled`. A stop with no answer in 5s ends the process group. ACP v1 has no message into a running prompt, so `steer` rejects, and the session frame gives `can.send.whileBusy: "queue"`.
 
 A stop reason maps to the result: `end_turn` is `success`. `cancelled` is `error` with the stop of the owner. `max_tokens`, `max_turn_requests` and `refusal` are `error` with that reason as the subtype.
 
@@ -323,33 +323,38 @@ The new thread screen reads the providers when it opens, and keeps the last answ
 
 ### 5.8 The plan limits
 
-The runner keeps the latest plan limits of each provider in memory, and serves them at `GET /v1/limits` (section 7.4):
+The runner keeps the latest plan limits of each provider in memory and in its store, so they are there after a restart. It serves them at `GET /v1/limits` (section 7.4):
 
 ```ts
 type PlanLimits = {
   provider: string
+  account?: string       // a hash of the account
   windows: {
     window: "five_hour" | "seven_day" | string
     label: string        // "5h" or "Week"
     utilization: number  // 0 to 1
     resetsAt: number     // unix seconds
     status: "allowed" | "allowed_warning" | "rejected"
+    at?: number          // unix seconds of the reading of this window
   }[]
-  at: number             // unix seconds of the last reading
+  at: number             // unix seconds of the newest reading
 }
 ```
 
 - **Codex.** The runner reads `account/rateLimits/read` with the provider list (section 5.7), and each Codex process pushes `account/rateLimits/updated`. The primary window of 300 minutes is `five_hour`. The secondary window of 10080 minutes is `seven_day`. `usedPercent` divided by 100 is the utilization. Codex gives no status, so the runner sets one: `rejected` at 100% or more, `allowed_warning` at 90% or more, else `allowed`. 90% is the point where Codex CLI offers a switch to another model (section 2.2). A window of another length gets `window` as its length in minutes, such as `"1440m"`, and that string is its label.
-- **Claude.** Each Claude turn gives its windows and its status in the stream, and the runner keeps them. With no turn since the start of the runner, the runner has no Claude limits. The runner does not call the experimental usage call, for the reason in section 2.1. T3 Code does call it.
+- **Claude.** Each Claude turn gives its windows and its status in the stream, and the runner keeps them. A turn can name only some of the windows, so each window keeps the time of its own reading. Before the first Claude turn on a new store, the runner has no Claude limits. The runner does not call the experimental usage call, for the reason in section 2.1. T3 Code does call it.
 - **ACP.** ACP has no plan limits. The provider gives no windows.
+- **The account.** The windows are of an account, so the runner keeps a hash of the account with them, and never its name. Claude Code names its account at the start of each process, and Codex answers `account/read`. When the account differs, the windows of the old one go. A signed-out Codex, or one with an API key, has no windows. A Codex that does not answer keeps its last ones. After a restart, a stored `rejected` window shows as `allowed_warning` until the agent names the same account: a stored number does not say that the limit stops a turn.
+- **Two machines.** The app joins the readings of its machines. Those of one account give the newest reading of each window. The windows of two accounts never mix: the app shows the account with the newest reading. A machine that does not name its account counts as an account of its own.
 
 Each Codex turn also writes `rate_limit.sample` into the thread log, as Claude turns do now. So the limit line of a thread works for both.
 
 Where the app shows them:
 
-- The quota bar of the sidebar foot (desktop shell spec section 5.12) shows the weekly window of the provider with the highest use, for example "41%" with the title "Codex weekly limit: 41% used." The bar has room for one number, and the weekly window stops work for longer than the 5h window. No product was found that does this, so it is a pick of this spec. The shell reads `GET /v1/limits`. A browser or a phone reads the last limits that each Mac sent to the hub (thread protocol spec 5.30).
-- The Usage section of the settings dialog shows each window of each provider and its reset time ("Resets in 3h"): under "This Mac" in the shell, and under "Plan limits" in a browser. T3 Code shows the same windows on a usage screen and in Settings.
-- The composer shows a line only when a window has the status `allowed_warning` or `rejected`: "Codex: 5h limit at 92%. Resets in 42m." or "Codex: 5h limit reached. Resets in 42m." Thread screens spec section 6.3, item 4, set "only when it is close". For Claude, the server decides `allowed_warning`. For Codex, the 90% above decides it. The draft of this spec had a flat 90% with no source.
+- The quota bar of the sidebar foot (desktop shell spec section 5.12) shows the weekly window of the agent of the open thread, or nothing when that agent has no reading. With no thread open, it shows the provider with the highest use, for example "41% used", with a bar where the foot has the room, and with the title "Codex weekly limit: 41% used." The bar has room for one number, and the weekly window stops work for longer than the 5h window. No product was found that does this, so it is a pick of this spec. The shell reads `GET /v1/limits`. A browser or a phone reads the last limits that each Mac sent to the hub (thread protocol spec 5.30).
+- The Usage section of the settings dialog shows each window of each provider with its use ("41% used") and its reset time ("Resets in 3h"): under "This Mac" in the shell, and under "Plan limits" in a browser. T3 Code shows the same windows on a usage screen and in Settings.
+- A number is live for 15m after its reading. From then on, each of these places says its age ("3h ago"). A narrow foot says "41% · 3h ago", and an age with no room goes on a second line of the same row. A reading of a later time than now comes from a clock that went back, and it shows as 15m old. A window past its reset time does not show: its number is of the last window.
+- The composer shows a line only when a window has the status `allowed_warning` or `rejected`: "Codex: 5h limit 92% used. Resets in 42m." or "Codex: 5h limit reached. Resets in 42m." Thread screens spec section 6.3, item 4, set "only when it is close". For Claude, the server decides `allowed_warning`. For Codex, the 90% above decides it. The draft of this spec had a flat 90% with no source.
 
 ### 5.9 The agent's plan
 
@@ -453,7 +458,7 @@ The owner picked each of these on 2026-12-21. Each is costly to change: a wire s
 
 | Option | Who does this | The data |
 |---|---|---|
-| **Picked: a runner path `GET /v1/limits` with the latest windows of each provider** | T3 Code reads the limits on its server and shows them in the composer, on a usage screen and in Settings | One read for the Workspace row and Usage. Codex gives its limits with no turn. Claude has no limits until its first turn after a start of the runner |
+| **Picked: a runner path `GET /v1/limits` with the latest windows of each provider** | T3 Code reads the limits on its server and shows them in the composer, on a usage screen and in Settings | One read for the Workspace row and Usage. Codex gives its limits with no turn. Claude has no limits until its first turn. After it, the runner keeps the last ones |
 | The app takes the last `rate_limit.sample` of each provider from the thread logs | None found | The app must read each thread log. The samples are old when no thread ran. Codex limits with no turn are lost |
 | No account view, only the limit line of a thread | None found | The quota bar of the Workspace row stays empty on a Mac with no hub |
 

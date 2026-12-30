@@ -2,13 +2,13 @@
 // the order of the scroll. The tree is one Tab stop, and the arrow keys move
 // in it (spec 3.11).
 //
-// The filter and "Hide viewed" (issue 06) go in a row above the tree, and
-// its list then holds `shownFiles`. The check mark of a viewed file goes at
-// the end of its row, as does the "Updated" dot (issue 07).
-import { ChevronDownIcon } from "lucide-react"
+// The filter and "Hide viewed" are in the row above it (`rail-filter.tsx`).
+// The check mark of a viewed file is at the end of its row. The "Updated"
+// dot is left of the name, so it moves nothing.
+import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import * as React from "react"
 
-import { FileFacts } from "./parts"
+import { Fading, FileFacts } from "./parts"
 import { cn } from "@/lib/utils"
 
 import type { ChangedFile } from "@jrnxf/tiller/chat/client"
@@ -49,6 +49,8 @@ function rowsOf(
   return rows
 }
 
+const NONE: ReadonlySet<string> = new Set()
+
 /** The room that stays above and below the row of the current file. */
 const MARGIN = 28
 
@@ -59,11 +61,16 @@ const RailRow = React.memo(
   function RailRow({
     row,
     current,
+    updated,
+    viewed,
     tab,
     onPick,
   }: {
     row: Row
     current: boolean
+    /** The diff changed, and the owner has not looked at it yet. */
+    updated: boolean
+    viewed: boolean
     /** The one row that Tab reaches. */
     tab: boolean
     onPick: (row: Row) => void
@@ -105,19 +112,44 @@ const RailRow = React.memo(
         title={row.file.path}
         className={cn(
           ROW,
-          "gap-2 text-soft-foreground aria-[current=true]:bg-sidebar-accent aria-[current=true]:text-foreground",
+          "relative gap-2 aria-[current=true]:bg-sidebar-accent aria-[current=true]:text-foreground",
+          viewed ? "text-muted-foreground" : "text-soft-foreground",
         )}
       >
         <span className="min-w-0 truncate font-mono">{row.name}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           <FileFacts file={row.file} />
+          {/* Each row holds the room, so a mark moves no counts. */}
+          <span className="-mr-0.5 flex size-3.5 items-center">
+            {viewed && (
+              <CheckIcon
+                role="img"
+                aria-label="viewed"
+                className="size-3.5 text-muted-foreground"
+              />
+            )}
+          </span>
         </span>
+        {/* Under the chevron of the folder, where a file has free room. */}
+        <Fading
+          on={updated}
+          className="absolute left-[max(1px,calc(var(--indent)-9px))]"
+        >
+          <span
+            role="img"
+            aria-label="updated"
+            title="Updated"
+            className="size-1.5 rounded-full bg-live-dot"
+          />
+        </Fading>
       </button>
     )
   },
   // The nodes of the tree are new objects on each list.
   (a, b) =>
     a.current === b.current &&
+    a.updated === b.updated &&
+    a.viewed === b.viewed &&
     a.tab === b.tab &&
     a.onPick === b.onPick &&
     a.row.id === b.row.id &&
@@ -132,15 +164,31 @@ export function RailTree({
   tree,
   more,
   current,
+  updated,
+  viewed,
+  filtered,
+  empty,
+  entry,
   onPick,
 }: {
   tree: readonly ReviewNode[]
+  viewed: ReadonlySet<string>
+  filtered: boolean
+  /** What stands for a tree with no row. */
+  empty: string | null
+  /** Takes the way into the tree from the filter. */
+  entry: React.RefObject<(() => void) | null>
   /** The files past the limit of the list. */
   more: number
   current: string | null
+  updated: ReadonlyMap<string, number>
   onPick: (path: string) => void
 }) {
-  const [shut, setShut] = React.useState<ReadonlySet<string>>(new Set())
+  // A filter opens each folder, so no hit hides in a shut one.
+  const [folders, setShut] = React.useState<ReadonlySet<string>>(NONE)
+  const [found, setFound] = React.useState<ReadonlySet<string>>(NONE)
+  if (!filtered && found !== NONE) setFound(NONE)
+  const shut = filtered ? found : folders
   const rows = React.useMemo(() => rowsOf(tree, shut), [tree, shut])
   const box = React.useRef<HTMLDivElement>(null)
   // The row that the arrow keys reached. With no focus in the tree, Tab goes
@@ -152,14 +200,18 @@ export function RailTree({
   )
   const stop = at >= 0 ? at : Math.max(0, now)
 
-  const turn = React.useCallback((id: string, close: boolean) => {
-    setShut((before) => {
-      const next = new Set(before)
-      if (close) next.add(id)
-      else next.delete(id)
-      return next
-    })
-  }, [])
+  const turn = React.useCallback(
+    (id: string, close: boolean) => {
+      const set = filtered ? setFound : setShut
+      set((before) => {
+        const next = new Set(before)
+        if (close) next.add(id)
+        else next.delete(id)
+        return next
+      })
+    },
+    [filtered],
+  )
   const pick = React.useCallback(
     (row: Row) => {
       if (row.kind === "folder") turn(row.id, !row.shut)
@@ -188,6 +240,8 @@ export function RailTree({
     box.current?.querySelectorAll<HTMLElement>("[data-row]")[index]?.focus()
   }
 
+  React.useImperativeHandle(entry, () => () => go(stop))
+
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return
     const row = rows[stop]
@@ -212,7 +266,7 @@ export function RailTree({
   return (
     <div
       ref={box}
-      className="relative min-h-0 flex-1 scrollbar-thin overflow-y-auto px-2 pt-2.5 pb-3"
+      className="relative min-h-0 flex-1 scrollbar-thin overflow-y-auto px-2 pb-3"
     >
       <div
         role="tree"
@@ -234,11 +288,16 @@ export function RailTree({
             key={row.id}
             row={row}
             current={index === now}
+            updated={row.kind === "file" && updated.has(row.file.path)}
+            viewed={row.kind === "file" && viewed.has(row.file.path)}
             tab={index === stop}
             onPick={pick}
           />
         ))}
       </div>
+      {empty !== null && (
+        <p className="px-2 py-3 text-xs text-muted-foreground">{empty}</p>
+      )}
       {more > 0 && (
         <p className="px-2 pt-2 text-xs text-muted-foreground num">
           and {more} more {more === 1 ? "file" : "files"}, not listed

@@ -47,6 +47,8 @@ const policy = (machines: readonly string[]) =>
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
+    // A video of a message plays from an object URL.
+    "media-src 'self' blob:",
     "font-src 'self'",
     ["connect-src 'self'", ...machines].join(" "),
     "worker-src 'self'",

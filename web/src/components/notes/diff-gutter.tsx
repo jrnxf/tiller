@@ -76,6 +76,8 @@ export type DiffRowsProps = {
   /** The lines to show. `onTarget` gets their first row, or null with none. */
   target?: DiffAnchor | null
   onTarget?: (row: HTMLElement | null) => void
+  /** The sheet of a pick opens at the bottom of a phone. */
+  onSheet?: () => void
   /** A long diff draws its rows in chunks (`diff-window`). */
   windowed?: boolean
   /** The scroll box of the rows, for `windowed`. */
@@ -291,6 +293,7 @@ function NotedRows({
   scroller,
   target = null,
   onTarget,
+  onSheet,
   threadId,
 }: DiffRowsProps & { place: DiffPlace; threadId: string }) {
   const actions = useThreadActions()
@@ -354,6 +357,8 @@ function NotedRows({
     field.set(null)
   }
   const comment = React.useRef<HTMLTextAreaElement>(null)
+  /** The line of the note takes the focus from the popover. */
+  const [toLine, setToLine] = React.useState(false)
   /** The field has words, and they go with the next pick. */
   const keepsWords = () => writes || field.words().trim() !== ""
   const [dragging, setDragging] = React.useState(false)
@@ -449,6 +454,9 @@ function NotedRows({
   // On a phone the pick shows in a sheet, and a press in the sheet keeps it.
   const sheet = React.useRef<HTMLDivElement | null>(null)
   const sheetOpen = phone && (pick !== null || gone) && !dragging
+  React.useEffect(() => {
+    if (sheetOpen) onSheet?.()
+  }, [sheetOpen, onSheet])
   // While the sheet is open, the last rows can rise above it. The room stays
   // as the pick steps, so the rows do not jump.
   React.useEffect(() => {
@@ -776,15 +784,24 @@ function NotedRows({
 
   function add(text: string, send: boolean) {
     if (anchor === null) return
+    // The popover gives the focus back as it closes, to where it was before.
+    // It hears first that it must not.
+    if (afterAdd !== undefined) flushSync(() => setToLine(true))
     // The tray and the composer read the store: flushSync renders them with
     // the note before the form sends, so the note goes with the message.
     flushSync(() => {
       addDraftNote(appDrafts, threadId, { text, on: anchor })
       field.set(null)
       setBare(null)
+      setToLine(false)
     })
     if (afterAdd !== undefined) {
-      if (tab !== null) focusCell(tab)
+      // A field that came back has no last press, so its own line takes the
+      // focus. The first line of the file would scroll the view away.
+      const at = pick?.b ?? -1
+      const side = sides.find((one) => hasCell(lines, at, one))
+      const back = active === null && side ? { side, index: at } : tab
+      if (back !== null) focusCell(back)
       afterAdd(send)
       return
     }
@@ -856,6 +873,7 @@ function NotedRows({
           blocked={gone ? GONE : null}
           takesFocus={note !== first}
           fieldRef={comment}
+          returnsFocus={!toLine}
           onSubmit={add}
           keepsFor={writes ? onGutter : undefined}
           onClose={close}
@@ -1175,7 +1193,8 @@ function RowsView({
     chunks: chunks.length,
     scroller: chunked ? (scroller ?? null) : null,
     forced,
-    reset: chunks,
+    rows: count,
+    reset: layout,
   })
   const plain = gutter === null
   const base = React.useMemo(
@@ -1285,6 +1304,7 @@ function RowsView({
         <span
           key={index}
           ref={gutter?.cellRef(`lead:${index}`)}
+          data-line={index}
           className={cn(rowBase, "grid-cols-[auto_auto_1fr]", breakClass)}
         >
           <span
@@ -1315,6 +1335,7 @@ function RowsView({
         data-slot="code-block-line"
         data-variant={line.kind}
         data-side="u"
+        data-line={index}
         onPointerDown={
           gutter === null
             ? undefined
@@ -1385,6 +1406,7 @@ function RowsView({
               }
         }
         data-side={side}
+        data-line={index}
         className={cn(
           "group/row",
           rowBase,
@@ -1429,6 +1451,7 @@ function RowsView({
         <span
           key={`o${row.other}`}
           ref={gutter?.cellRef(`lead:${row.other}`)}
+          data-line={row.other}
           className={cn(rowBase, "col-span-full", breakClass)}
         >
           {breakText(lines[row.other] ?? { kind: "gap" })}

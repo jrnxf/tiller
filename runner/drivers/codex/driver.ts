@@ -174,6 +174,8 @@ type Rpc = ReturnType<typeof startCodex>
 
 type Proc = {
   rpc: Rpc
+  /** The key of its account (`checkCodex`), for its plan limits. */
+  account?: string | undefined
   pid: number
   /** When it started, on the wall clock, for the end of its group. */
   since: number
@@ -222,7 +224,6 @@ type Turn = {
   stopTimer: unknown
   /** The requests of Codex in the turn that wait for the owner. */
   asks: Map<string | number, Ask>
-  adopted: Deferred<string>
   done: Deferred<void>
 }
 
@@ -639,7 +640,6 @@ export function makeCodexDriver(
     turns.delete(turn.id)
     if (live === turn) live = null
     if (turn.codexTurn !== null) endedTurns.add(turn.codexTurn)
-    turn.adopted.reject(new Error(`The turn ${turn.id} ended.`))
     sink.ended(turn.id, { result })
     turn.done.resolve()
     if (live === null && proc !== null && !proc.gone) scheduleIdle()
@@ -677,7 +677,6 @@ export function makeCodexDriver(
   function adopt(turn: Turn, codexTurn: string) {
     if (turn.codexTurn !== null) return
     turn.codexTurn = codexTurn
-    turn.adopted.resolve(codexTurn)
     const early = turn.early
     turn.early = []
     for (const { method, params } of early) onTurn(turn, method, params)
@@ -1015,7 +1014,7 @@ export function makeCodexDriver(
     const one = rateLimitSnapshot.safeParse(params)
     if (!one.success) return false
     // A sparse update: a null window keeps the last value of that window.
-    const windows = recordCodexLimits(one.data.rateLimits, "update")
+    const windows = recordCodexLimits(one.data.rateLimits, "update", p.account)
     const turn = turnOn(p)
     if (turn === null) return true
     for (const { window, utilization, resetsAt, status } of windows) {
@@ -1106,7 +1105,8 @@ export function makeCodexDriver(
     sink.process(turn.id, started.pid)
     const startup = timers.set(() => void rpc.close(), startupMs)
     try {
-      const refused = await checkCodex(rpc)
+      const { refused, account } = await checkCodex(rpc)
+      started.account = account
       if (refused !== null) throw new Error(refused.reason)
       const { model, mode } = turn.options
       const preset = presetOf(mode, config.holdsData?.() === true)
@@ -1246,7 +1246,6 @@ export function makeCodexDriver(
       error: null,
       stopTimer: null,
       asks: new Map(),
-      adopted: deferred(),
       done: deferred(),
     }
     turns.set(id, turn)
@@ -1260,6 +1259,7 @@ export function makeCodexDriver(
     get models() {
       return config.models?.() ?? []
     },
+    steers: true,
     async start(turn, message, setup) {
       begin(turn, message, setup?.session === "fresh" ? "fresh" : "go on")
     },
@@ -1273,24 +1273,36 @@ export function makeCodexDriver(
       }
       begin(turn, { id: turn, text: note }, "resume")
     },
-    // The steer joins the Codex turn that runs (`turn/steer`). A turn
-    // whose id Codex has not given yet takes it once Codex gives it.
+    // The steer joins the Codex turn that runs (`turn/steer`). A turn that
+    // Codex has not started yet takes none: a wait here would hold a stop of
+    // the owner back too. The queue keeps the message then.
     async steer(id, message) {
       const turn = turns.get(id)
       if (turn === undefined || turn.stopped || turn.finished) {
         throw new Error(`The turn ${id} takes no more input.`)
       }
       noAttachments(message)
-      const codexTurn = await turn.adopted.promise
-      const p = turn.proc
-      if (turn.stopped || turn.finished || p === null || p.gone) {
+      const { proc: p, codexTurn } = turn
+      if (codexTurn === null || p === null || p.gone) {
         throw new Error(`The turn ${id} takes no more input.`)
       }
-      await p.rpc.request("turn/steer", {
-        threadId: p.threadId,
-        input: input(message.text),
-        expectedTurnId: codexTurn,
-      })
+      // Codex keeps the message in the history of the thread as it accepts
+      // it, also when a stop comes before the next model call (measured on
+      // codex-cli 0.172.0). So an accepted steer is read, and never goes
+      // back to the queue. The end of the turn can come right behind it.
+      await p.rpc.request(
+        "turn/steer",
+        {
+          threadId: p.threadId,
+          input: input(message.text),
+          expectedTurnId: codexTurn,
+        },
+        () => {
+          if (!turn.finished) {
+            sink.event(turn.id, { type: "steer.read", id: message.id })
+          }
+        },
+      )
     },
     // It resolves when the turn has ended. The process stays for the next
     // turn (spec section 5.6), unless Codex did not stop in time.

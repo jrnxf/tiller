@@ -124,6 +124,7 @@ export type SinkCall =
   | { kind: "process"; turn: string; pid: number }
   | { kind: "mode"; turn: string; mode: string }
   | { kind: "modeChanged"; mode: string }
+  | { kind: "modelChanged"; model: string }
   | { kind: "commands"; list: readonly SlashCommand[] }
   | {
       kind: "exited"
@@ -188,6 +189,7 @@ export function recordingSink(
     taskStopped: (stopped) => calls.push({ kind: "taskStopped", stopped }),
     mode: (turn, mode) => calls.push({ kind: "mode", turn, mode }),
     modeChanged: (mode) => calls.push({ kind: "modeChanged", mode }),
+    modelChanged: (model) => calls.push({ kind: "modelChanged", model }),
     commands: (list) => calls.push({ kind: "commands", list }),
   }
   return {
@@ -411,6 +413,13 @@ export function driverContract(
 
         expect(outcome.result.status).toBe("success")
         expect(record.endsOf("turn-1")).toHaveLength(1)
+        // The agent read it: the queue must not send it again.
+        expect(outcome.unread).toBeUndefined()
+        expect(record.calls).toContainEqual({
+          kind: "event",
+          turn: "turn-1",
+          event: { type: "steer.read", id: "d2" },
+        })
       },
     )
 

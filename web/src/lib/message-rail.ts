@@ -1,6 +1,7 @@
 // The rail of a thread: one dash for each turn that a message of the owner
 // started, as in T3 Code. This file holds what needs no page: which turns get
 // a dash, the size of the rail, and the text of the card.
+import { plainLinks } from "@jrnxf/tiller/chat/protocol"
 import remarkGfm from "remark-gfm"
 import remarkParse from "remark-parse"
 import { unified } from "unified"
@@ -106,7 +107,9 @@ export function railCard({ turn }: RailMessage): {
   ask: string
   reply: string
 } {
-  const text = turn.messages.map((one) => one.text.trim()).find(Boolean)
+  const text = turn.messages
+    .map((one) => plainLinks(one.text).trim())
+    .find(Boolean)
   const files = turn.messages.flatMap((one) => one.attachments ?? []).length
   const notes = turn.messages.some((one) => one.notes !== undefined)
   const ask =

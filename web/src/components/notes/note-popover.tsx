@@ -38,6 +38,8 @@ export type NotePopoverProps = {
   takesFocus?: boolean
   /** The comment, for a part that gives it the focus later. */
   fieldRef?: React.RefObject<HTMLTextAreaElement | null>
+  /** False when another part takes the focus as the popover closes. */
+  returnsFocus?: boolean
   /** Adds or saves the note. With `send`, the message goes too. */
   onSubmit: (text: string, send: boolean) => void
   /** A press outside on such a part keeps the popover. */
@@ -63,6 +65,7 @@ export function NotePopover({
   blocked = null,
   takesFocus = true,
   fieldRef,
+  returnsFocus = true,
   onSubmit,
   keepsFor,
   onClose,
@@ -117,6 +120,7 @@ export function NotePopover({
             {...{ [NOTE_UI]: "" }}
             data-slot="note-popover"
             initialFocus={takesFocus ? field : false}
+            finalFocus={returnsFocus ? undefined : false}
             aria-label={mode === "add" ? "Add a note" : "Edit the note"}
             className="flex w-88 max-w-[calc(100vw-16px)] origin-(--transform-origin) flex-col gap-2 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
           >
