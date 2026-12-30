@@ -3,15 +3,20 @@
 //
 // - After a jump the file stays at the top until the owner scrolls, so a
 //   diff above it that comes later does not move it.
-// - After that, the browser keeps the row at the top of the view (scroll
-//   anchoring). The live changes (issue 07) lean on the same rule.
+// - After that, the line at the top of the view stays. When the files
+//   change, `hold` finds the line in the new rows (`keep-line.tsx`). When a
+//   box only takes another height, the browser keeps it (scroll anchoring).
 // - Another layout, another wrap or another width keeps the place in the
 //   file.
 import * as React from "react"
 
-import { nearestFile } from "@/api/review"
+import { type FileRead, fileContent, nearestFile } from "@/api/review"
+import { nearestRow } from "@/components/notes/diff-move"
+import { lineBelow, lineTop } from "@/components/notes/diff-place"
 
-import type { ChangedFile } from "@jrnxf/tiller/chat/client"
+import type { ChangedFile, DiffLine } from "@jrnxf/tiller/chat/client"
+
+import type { Shown } from "./keep-line"
 
 /** A box is at a part of a px, and the scroll is not. */
 const SAME_PX = 2
@@ -24,6 +29,21 @@ export function moveTo(scroller: HTMLElement, top: number): void {
   scroller.scrollTo({ top, behavior: "instant" })
 }
 
+const NO_LINES: readonly DiffLine[] = []
+
+/** The lines that a file shows, also those from before a failed read. */
+function linesOf(
+  { order }: Shown,
+  path: string,
+  read: FileRead,
+): readonly DiffLine[] {
+  const file = order.find((one) => one.path === path)
+  if (file === undefined) return NO_LINES
+  const content = fileContent(file, read)
+  const shown = content.kind === "failed" ? content.last : content
+  return shown?.kind === "text" ? shown.hunks.lines : NO_LINES
+}
+
 export type ReviewScroll = {
   /** The file at the top of the view. */
   current: string | null
@@ -31,6 +51,11 @@ export type ReviewScroll = {
   jump: (path: string) => boolean
   /** Goes back to the first file. */
   toStart: () => void
+  /**
+   * Call it before the page takes new files or diffs. Gives what puts the
+   * line at the top back after, or null when nothing has to stay.
+   */
+  hold: (before: Shown, after: Shown) => (() => void) | null
   /** The box of a file, or null when it leaves. */
   place: (path: string, box: HTMLElement | null) => void
 }
@@ -162,10 +187,61 @@ export function useReviewScroll({
     look()
   }, [layout, scroller, look])
 
+  const hold = React.useCallback(
+    (before: Shown, after: Shown) => {
+      // After a jump the header of the file holds its place (`sizes`). At
+      // the start of the page, the start stays.
+      if (scroller === null || pin.current !== null || scroller.scrollTop <= 0)
+        return null
+      const top = scroller.getBoundingClientRect().top
+      // The line under the header that sticks. Its file can be the next one.
+      let path: string | undefined
+      let edge = top
+      for (const { path: one } of before.order) {
+        const rect = boxes.current.get(one)?.getBoundingClientRect()
+        const head = boxes.current.get(one)?.firstElementChild
+        if (rect === undefined || rect.bottom <= top + 1) continue
+        edge = top + (head?.getBoundingClientRect().height ?? 0)
+        path = one
+        if (rect.bottom > edge + 1) break
+      }
+      const box = boxes.current.get(path ?? "")
+      if (path === undefined || box === undefined) return null
+      const lines = linesOf(before, path, before.reads.get(path))
+      const line = lineBelow(box, edge)
+      const to = line === null ? null : nearestLine(line)
+      const from = to === null ? null : lineTop(box, to.from)
+      const start = box.getBoundingClientRect().top
+      const next = nearestFile(before.order, after.order, path)
+      return () => {
+        if (next === null) return
+        const now = boxes.current.get(next)
+        if (now === undefined) return
+        const line = to === null ? null : lineTop(now, to.to)
+        const moved =
+          next !== path
+            ? now.getBoundingClientRect().top - top
+            : line !== null && from !== null
+              ? line - from
+              : now.getBoundingClientRect().top - start
+        if (Math.abs(moved) >= 0.5) moveTo(scroller, scroller.scrollTop + moved)
+        look()
+      }
+
+      function nearestLine(index: number) {
+        const next = path === undefined ? undefined : after.reads.get(path)
+        const now = linesOf(after, path ?? "", next)
+        if (now === lines) return { from: index, to: index }
+        return nearestRow(lines, now, index)
+      }
+    },
+    [scroller, look],
+  )
+
   const place = React.useCallback((path: string, box: HTMLElement | null) => {
     if (box === null) boxes.current.delete(path)
     else boxes.current.set(path, box)
   }, [])
 
-  return { current: shown, jump, toStart, place }
+  return { current: shown, jump, toStart, hold, place }
 }

@@ -31,11 +31,14 @@ export type ReadQueue = {
 export function createReadQueue({
   wants,
   ask,
+  onLeave,
 }: {
   /** Whether a file needs an answer now. */
   wants: (path: string) => boolean
   /** Asks for a diff. It ends with the answer, a failure or the signal. */
   ask: (path: string, signal: AbortSignal) => Promise<void>
+  /** A file is no longer near the view, so its read may never come. */
+  onLeave: (path: string) => void
 }): ReadQueue {
   const boxes = new Map<string, HTMLElement>()
   const near = new Set<string>()
@@ -84,6 +87,10 @@ export function createReadQueue({
     }
   }
 
+  const leave = (path: string) => {
+    if (near.delete(path)) onLeave(path)
+  }
+
   /** While the files fly by, nothing new starts. */
   const onScroll = () => {
     if (scroller === null) return
@@ -124,7 +131,7 @@ export function createReadQueue({
       if (before !== undefined) {
         seen?.unobserve(before)
         boxes.delete(path)
-        near.delete(path)
+        leave(path)
       }
       if (box === null) return
       boxes.set(path, box)
@@ -139,7 +146,7 @@ export function createReadQueue({
             const path = (target as HTMLElement).dataset.file
             if (path === undefined || boxes.get(path) !== target) continue
             if (isIntersecting) near.add(path)
-            else near.delete(path)
+            else leave(path)
           }
           pump()
         },
@@ -154,7 +161,7 @@ export function createReadQueue({
         scroller = null
         clearTimeout(settle)
         settle = undefined
-        near.clear()
+        for (const path of near) leave(path)
         stop()
       }
     },

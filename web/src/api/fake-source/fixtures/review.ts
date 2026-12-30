@@ -43,9 +43,26 @@ const states: PlaceFile[] = [
   },
 ]
 
+/**
+ * Files whose diff the runner does not give (`../diff.ts`). They come last in
+ * the list, so a refresh at the start of the review still finds no failure.
+ */
+const refused: PlaceFile[] = [
+  { path: "tools/failed.ts", added: 6, removed: 2 },
+  { path: "tools/gone.ts", added: 2, removed: 2 },
+  { path: "tools/no-source.ts", added: 3, removed: 1 },
+]
+
+/** What the source answers for the files of `refused`. */
+export const REFUSED: Readonly<Record<string, "failed" | "gone" | "none">> = {
+  "tools/failed.ts": "failed",
+  "tools/gone.ts": "gone",
+  "tools/no-source.ts": "none",
+}
+
 /** Small edits that fill the list to its limit. */
 const routine: PlaceFile[] = Array.from(
-  { length: PLACE_FILES_CAP - states.length },
+  { length: PLACE_FILES_CAP - states.length - refused.length },
   (_, at) => ({
     path: `src/stages/stage-${String(at + 1).padStart(3, "0")}.ts`,
     added: 1 + (at % 5),
@@ -53,7 +70,7 @@ const routine: PlaceFile[] = Array.from(
   }),
 )
 
-const files = [...states, ...routine]
+const files = [...states, ...routine, ...refused]
 
 export const review: FakeFixture = {
   id: REVIEW_ID,
@@ -69,7 +86,10 @@ export const review: FakeFixture = {
     uncommitted: { files, more: 14 },
     branch: {
       base: "main",
-      files: states.map((file) => ({ ...file, uncommitted: true as const })),
+      files: [...states, ...refused].map((file) => ({
+        ...file,
+        uncommitted: true as const,
+      })),
       more: 0,
     },
     ahead: 0,

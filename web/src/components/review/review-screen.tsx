@@ -6,7 +6,10 @@
 // - `rail.tsx`: the tree of the files.
 // - `file-box.tsx` and `file-states.tsx`: a file, and what stands for a diff.
 // - `use-review-reads.ts` and `read-queue.ts`: the diffs, and their order.
+// - `use-live-reads.ts`: what makes the diffs read again.
+// - `use-updated.ts`: how long the "Updated" mark of a file stays.
 // - `use-review-scroll.ts`: the file at the top, and the place that stays.
+// - `keep-line.tsx`: the line at the top stays when the files change.
 // - `use-folds.ts`: which files are open.
 // - `skeleton.tsx`: the shape before the data.
 // - `waiting-note.tsx`: the words of a note whose field has no place.
@@ -17,11 +20,14 @@ import * as React from "react"
 import { ReviewDock } from "./dock"
 import { FileBox } from "./file-box"
 import { ReviewHeader } from "./header"
+import { KeepLine } from "./keep-line"
 import { RailTree } from "./rail"
 import { FilesSkeleton, RailSkeleton } from "./skeleton"
 import { useFolds } from "./use-folds"
+import { type Turns, useLiveReads } from "./use-live-reads"
 import { useReviewReads } from "./use-review-reads"
 import { useReviewScroll } from "./use-review-scroll"
+import { useUpdatedMarks } from "./use-updated"
 import { WaitingNote } from "./waiting-note"
 import { fileContent, keepFiles, reviewOrder, reviewTree } from "@/api/review"
 import { useDiffLayout } from "@/components/notes/diff-layout"
@@ -67,6 +73,8 @@ export type ReviewScreenProps = {
   threadId: string
   title: string
   panel: ChangesPanel
+  /** The turns of the thread: their steps change files. */
+  turns: Turns | undefined
   /** The list failed to read: the reason, as the panel shows it. */
   failure: React.ReactNode
   pullRequest: string | null
@@ -81,6 +89,7 @@ export function ReviewScreen({
   threadId,
   title,
   panel,
+  turns,
   failure,
   pullRequest,
   search,
@@ -117,7 +126,17 @@ export function ReviewScreen({
   const wrap = wrapPick ?? layout === "split"
 
   // --- The diffs, the folds and the scroll ------------------------------------
-  const { reads, update, watch, readAgain, refresh, land } = useReviewReads({
+  const {
+    reads,
+    updated,
+    onSeen,
+    update,
+    changed,
+    watch,
+    readAgain,
+    refresh,
+    land,
+  } = useReviewReads({
     client,
     machine,
     threadId,
@@ -130,10 +149,12 @@ export function ReviewScreen({
     order.filter((one) => !isOpen(one)).map(({ path }) => path),
   )
   React.useEffect(() => update((path) => shut.has(path)))
+  useLiveReads({ scope, files: kept, turns, changed })
   const {
     current,
     jump,
     toStart,
+    hold,
     place: placeBox,
   } = useReviewScroll({
     scroller,
@@ -141,6 +162,7 @@ export function ReviewScreen({
     layout: `${layout} ${wrap} ${paneWidth}`,
     landed: land,
   })
+  useUpdatedMarks({ updated, current, onSeen })
   const onBox = React.useCallback(
     (path: string, box: HTMLElement | null) => {
       placeBox(path, box)
@@ -156,12 +178,14 @@ export function ReviewScreen({
   // --- The place in the address -----------------------------------------------
   const asked = React.useRef<string | null>(null)
   const { file } = search
-  const listsFile = order.some(({ path }) => path === file)
   React.useLayoutEffect(() => {
-    if (file === undefined || !listsFile) return
+    if (file === undefined || panel.reading || scroller === null) return
     if (asked.current === `${view} ${file}`) return
-    if (jump(file)) asked.current = `${view} ${file}`
-  }, [file, view, jump, listsFile])
+    // The first list answers it. A file that comes into the list later must
+    // not move the page under the owner.
+    asked.current = `${view} ${file}`
+    jump(file)
+  }, [file, view, jump, panel.reading, scroller])
   // The rail over the files takes the focus with it when it closes, so the
   // diffs get it: the arrow keys scroll them at once.
   const closeDrawer = React.useCallback(() => {
@@ -355,6 +379,7 @@ export function ReviewScreen({
               tree={tree}
               more={panel.list.more}
               current={current}
+              updated={updated}
               onPick={go}
             />
           )}
@@ -388,7 +413,7 @@ export function ReviewScreen({
                   {panel.empty}
                 </p>
               ) : (
-                <>
+                <KeepLine order={order} reads={reads} hold={hold}>
                   {order.map((one, at) => (
                     <FileBox
                       key={`${view} ${one.path}`}
@@ -396,6 +421,7 @@ export function ReviewScreen({
                       read={reads.get(one.path)}
                       open={isOpen(one)}
                       offers={offers(one)}
+                      updated={updated.has(one.path)}
                       last={at === order.length - 1}
                       layout={layout}
                       wrap={wrap}
@@ -411,7 +437,7 @@ export function ReviewScreen({
                     />
                   ))}
                   <End more={panel.list.more} />
-                </>
+                </KeepLine>
               )}
             </div>
           </div>

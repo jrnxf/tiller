@@ -4,11 +4,12 @@
 //
 // The filter and "Hide viewed" (issue 06) go in a row above the tree, and
 // its list then holds `shownFiles`. The check mark of a viewed file goes at
-// the end of its row, as does the "Updated" dot (issue 07).
+// the end of its row. The "Updated" dot stands in the padding after it, so
+// it moves nothing.
 import { ChevronDownIcon } from "lucide-react"
 import * as React from "react"
 
-import { FileFacts } from "./parts"
+import { Fading, FileFacts } from "./parts"
 import { cn } from "@/lib/utils"
 
 import type { ChangedFile } from "@jrnxf/tiller/chat/client"
@@ -59,11 +60,14 @@ const RailRow = React.memo(
   function RailRow({
     row,
     current,
+    updated,
     tab,
     onPick,
   }: {
     row: Row
     current: boolean
+    /** The diff changed, and the owner has not looked at it yet. */
+    updated: boolean
     /** The one row that Tab reaches. */
     tab: boolean
     onPick: (row: Row) => void
@@ -105,19 +109,32 @@ const RailRow = React.memo(
         title={row.file.path}
         className={cn(
           ROW,
-          "gap-2 text-soft-foreground aria-[current=true]:bg-sidebar-accent aria-[current=true]:text-foreground",
+          "relative gap-2 text-soft-foreground aria-[current=true]:bg-sidebar-accent aria-[current=true]:text-foreground",
         )}
       >
         <span className="min-w-0 truncate font-mono">{row.name}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           <FileFacts file={row.file} />
         </span>
+        {/* Under the chevron of the folder, where a file has free room. */}
+        <Fading
+          on={updated}
+          className="absolute left-[max(1px,calc(var(--indent)-9px))]"
+        >
+          <span
+            role="img"
+            aria-label="updated"
+            title="Updated"
+            className="size-1.5 rounded-full bg-live-dot"
+          />
+        </Fading>
       </button>
     )
   },
   // The nodes of the tree are new objects on each list.
   (a, b) =>
     a.current === b.current &&
+    a.updated === b.updated &&
     a.tab === b.tab &&
     a.onPick === b.onPick &&
     a.row.id === b.row.id &&
@@ -132,12 +149,14 @@ export function RailTree({
   tree,
   more,
   current,
+  updated,
   onPick,
 }: {
   tree: readonly ReviewNode[]
   /** The files past the limit of the list. */
   more: number
   current: string | null
+  updated: ReadonlyMap<string, number>
   onPick: (path: string) => void
 }) {
   const [shut, setShut] = React.useState<ReadonlySet<string>>(new Set())
@@ -234,6 +253,7 @@ export function RailTree({
             key={row.id}
             row={row}
             current={index === now}
+            updated={row.kind === "file" && updated.has(row.file.path)}
             tab={index === stop}
             onPick={pick}
           />
