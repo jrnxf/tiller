@@ -73,6 +73,8 @@ function setup(threads: Record<string, Partial<WorkThread>>) {
   const mergedHeads: string[] = []
   /** The threads with a shell in the background. */
   const tasks = new Set<string>()
+  /** Runs one time, when the runner lists the threads. */
+  let atList: (() => void) | null = null
   const saved = new Map<string, WorkFacts>()
   const open = () => {
     const work = makeWork({
@@ -81,7 +83,12 @@ function setup(threads: Record<string, Partial<WorkThread>>) {
         save: (id, facts) => void saved.set(id, facts),
         remove: (id) => void saved.delete(id),
       },
-      threads: () => Object.keys(threads),
+      threads: () => {
+        const run = atList
+        atList = null
+        run?.()
+        return Object.keys(threads)
+      },
       thread: (id) =>
         closed.has(id)
           ? null
@@ -130,6 +137,7 @@ function setup(threads: Record<string, Partial<WorkThread>>) {
     closed,
     mergedHeads,
     tasks,
+    atNextList: (run: () => void) => void (atList = run),
     start,
     end,
     work: () => work,
@@ -410,4 +418,19 @@ test("work in the worktree of an idle thread is of the thread that wrote it", as
     git(side, ["add", "a.txt"])
   })
   await it.until("a", { ...known, pushed: 1, uncommitted: 2 })
+})
+
+test("a turn that starts and ends during a read is not lost", async () => {
+  const folder = clone()
+  const it = setup({ a: { folder } })
+  await scheduler.wait(30)
+  it.start("a")
+  it.end("a")
+  // The read lists the threads again after it looked at the commits.
+  it.atNextList(() => {
+    it.start("a")
+    commit(folder, "b.txt", "b\n")
+    it.end("a")
+  })
+  await it.until("a", { ...known, unpushed: 1 })
 })

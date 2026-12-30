@@ -91,6 +91,8 @@ export function makeWork(options: WorkOptions): Work {
   const all = options.rows.list()
   /** The turns of each thread since this start, for the overlap. */
   const spans = new Map<string, Span[]>()
+  /** How many turns of each thread began since this start. */
+  const begun = new Map<string, number>()
   /** The threads that wait for their first read after a turn. */
   const reading = new Set<string>()
   /** The last read of each thread, in ms. */
@@ -146,6 +148,7 @@ export function makeWork(options: WorkOptions): Work {
   function open(thread: string): Span {
     const facts = all.get(thread) ?? NEW
     covered.delete(thread)
+    begun.set(thread, (begun.get(thread) ?? 0) + 1)
     const from = now()
     const turns = spans.get(thread) ?? []
     const span: Span = { from, to: null }
@@ -223,7 +226,8 @@ export function makeWork(options: WorkOptions): Work {
       return facts.since !== null || canChange(facts)
     })
     if (ids.length === 0) return
-    const begun = now()
+    const at = now()
+    const turns = new Map(ids.map((id) => [id, begun.get(id)]))
     const before = new Map(ids.map((id) => [id, all.get(id)]))
     const hasTasks = (id: string) => options.thread(id)?.tasks === true
     const wrote = new Set(ids.filter(hasTasks))
@@ -235,10 +239,12 @@ export function makeWork(options: WorkOptions): Work {
       if (stopped) return
       for (const id of ids) failed.delete(id)
       for (const [id, facts] of next) {
-        // A turn that started during the read makes it old.
+        // A turn that started during the read makes it old, also when it
+        // ended by now and the facts are the same.
+        if (begun.get(id) !== turns.get(id)) continue
         if (all.get(id) !== before.get(id)) continue
         if (options.thread(id)?.live !== false) continue
-        readAt.set(id, begun)
+        readAt.set(id, at)
         // The time alone is no change to write.
         const old = before.get(id)
         // A task can write after the look of this read, so the next one
@@ -251,7 +257,7 @@ export function makeWork(options: WorkOptions): Work {
           old !== undefined &&
           JSON.stringify({ ...facts, since, readAt: old.readAt }) ===
             JSON.stringify(old)
-        if (!same) save(id, { ...facts, since, readAt: begun })
+        if (!same) save(id, { ...facts, since, readAt: at })
       }
     } catch (error) {
       for (const id of ids) failed.add(id)
@@ -392,6 +398,7 @@ export function makeWork(options: WorkOptions): Work {
       reading.delete(thread)
       failed.delete(thread)
       covered.delete(thread)
+      begun.delete(thread)
       readAt.delete(thread)
       running.delete(thread)
       if (!stopped) options.rows.remove(thread)
