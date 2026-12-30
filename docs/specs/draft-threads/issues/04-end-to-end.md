@@ -1,6 +1,6 @@
 # The end-to-end check of draft threads
 
-Status: open.
+Status: built, in review.
 
 Wave 3. Spec: [draft threads](../spec.md), section 8.
 
