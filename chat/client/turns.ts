@@ -182,8 +182,8 @@ function readInput(step: StreamStep): number {
  * on step.start (`turn`). An older event has none, so two fallbacks:
  * - the first block of a model call holds what the call read, so a step
  *   with input tokens starts a turn;
- * - with no tokens, as for a sandbox run, a step starts a turn when the
- *   turn before it made tool calls and each of them returned first.
+ * - with no tokens, a step starts a turn when the turn before it made tool
+ *   calls and each of them returned first.
  * The steps that a retry reused from the failed run are one turn: they came
  * with no times, and the failed run shows their turns.
  */
@@ -290,9 +290,8 @@ function lastSeen(step: StreamStep): number | null {
   ])
 }
 
-// The model call ends with its usage. A run in the sandbox gives no usage,
-// so then the call ends when its last block ended: the input of a tool call
-// is complete, or a text block stopped.
+// The model call ends with its usage. With no usage, it ends when its last
+// block ended: the input of a tool call is complete, or a text block stopped.
 function modelEnd(steps: StreamStep[]): number | null {
   const usage = maxOf(steps.map((s) => s.usageAt))
   if (usage !== null) return usage
