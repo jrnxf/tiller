@@ -576,6 +576,7 @@ export function movesThread(event: {
   }
   return (
     event.type !== "restart.failed" &&
+    event.type !== "task.ended" &&
     event.type !== "task.stopped" &&
     event.type !== "tasks.ended"
   )

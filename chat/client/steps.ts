@@ -36,6 +36,8 @@ export type TerminalEnd =
 export type TerminalCut =
   /** A live output over the cap of the page: its start is gone. */
   | { at: "start" }
+  /** No output came with the end of the command, so none shows. */
+  | { at: "all" }
   /**
    * A result over the cap of the model: its middle is gone. `log` is the
    * file with the full output. The counts are the characters that the model

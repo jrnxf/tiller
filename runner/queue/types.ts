@@ -22,7 +22,9 @@ import type {
   SteerEvent,
   StoredEventBody,
   EndedTask,
+  TaskEndedEvent,
   TasksEndedEvent,
+  TaskStoppedEvent,
   ThreadTask,
   TurnSetup,
   UserMessageEvent,
@@ -280,6 +282,13 @@ export type DriverSink = {
    */
   pending(list: readonly string[]): void
   /**
+   * A task in the background ended by itself (runner spec 5.13): the thread
+   * host writes one `task.ended` entry. The driver tells it before the
+   * `begin` of the turn that the agent starts for it. Not optional, as
+   * `mode`.
+   */
+  taskEnded(ended: TaskEnded): void
+  /**
    * A stop of the owner took effect (runner spec 5.13): the thread host
    * writes one `task.stopped` entry. The driver tells each stop once. Not
    * optional, as `mode`.
@@ -308,8 +317,22 @@ export type DriverSink = {
   commands(list: readonly SlashCommand[]): void
 }
 
+/** What an entry keeps of the end of a task. */
+export type TaskEndFacts = Pick<
+  TaskEndedEvent,
+  "command" | "durationMs" | "output" | "outputCut"
+>
+
+/** What `taskEnded` tells: the fields of a `task.ended` entry. */
+export type TaskEnded = Pick<
+  TaskEndedEvent,
+  "task" | "kind" | "status" | "description" | "exitCode"
+> &
+  TaskEndFacts
+
 /** What `taskStopped` tells: the fields of a `task.stopped` entry. */
-export type TaskStopped = { task: string; description: string }
+export type TaskStopped = Pick<TaskStoppedEvent, "task" | "description"> &
+  TaskEndFacts
 
 /** What `tasksEnded` tells: the fields of a `tasks.ended` entry. */
 export type TasksEnded = {

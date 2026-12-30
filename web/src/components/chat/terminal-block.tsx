@@ -226,12 +226,15 @@ export function TerminalBlock({
   view,
   startedAt,
   limitSec,
+  foot = "",
 }: {
   view: TerminalView
   /** When the call could start, on the clock of the runner, for the time bar. */
   startedAt: number | null
   /** The time limit of the command in seconds, when the stream gave it. */
   limitSec: number | null
+  /** One line under the output, as "Ran for 2s". */
+  foot?: string
 }) {
   const { command, end, head, tail, cut } = view
   const [open, setOpen] = React.useState(false)
@@ -299,7 +302,11 @@ export function TerminalBlock({
         )}
         {head === "" && tail === null ? (
           <CodeBlockLine className="text-muted-foreground">
-            {live ? "No output yet." : "(no output)"}
+            {live
+              ? "No output yet."
+              : cut?.at === "all"
+                ? "The output was not kept."
+                : "(no output)"}
           </CodeBlockLine>
         ) : (
           <CodeBlockLine>{head}</CodeBlockLine>
@@ -370,6 +377,13 @@ export function TerminalBlock({
           The host stopped during this command. It has no exit code. Its files
           are in the workspace.
         </CodeBlockFooter>
+      )}
+      {foot !== "" && (
+        <div className="border-t pt-2">
+          <CodeBlockFooter>
+            <span className="meta-size leading-4">{foot}</span>
+          </CodeBlockFooter>
+        </div>
       )}
     </CodeBlock>
   )
