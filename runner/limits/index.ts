@@ -97,8 +97,10 @@ export function claudeWindow(
 
 /**
  * A key for an account, from what the agent says of it: the same account
- * gives the same key, and the key does not hold the name. The runner keeps
- * and serves only the key.
+ * gives the same key on each machine, and the key does not hold the name. The
+ * runner keeps and serves only the key. The hash has no secret, so a person who
+ * holds the key can hash an email that they guess and see if it is this one.
+ * So give the key only to a device that is paired.
  */
 export function accountKey(parts: readonly (string | null | undefined)[]) {
   return new Bun.CryptoHasher("sha256")
