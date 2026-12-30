@@ -1086,6 +1086,13 @@ describe("readChanges", () => {
     ] as const) {
       stops(...start)
       expect(await operation()).toBe(name)
+      // Bug: the panel said "No branch checked out" during a rebase.
+      const { current, rebasing } = (await readChanges(folder)) ?? {}
+      expect({ current, rebasing }).toEqual(
+        name === "rebase"
+          ? { current: undefined, rebasing: "main" }
+          : { current: "main", rebasing: undefined },
+      )
       git(folder, name, "--abort")
       expect(await operation()).toBeUndefined()
     }

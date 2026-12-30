@@ -850,6 +850,25 @@ export async function operationOf(gitDir: string): Promise<string | null> {
   return OPERATIONS[found.indexOf(true)]?.[1] ?? sequenced(gitDir)
 }
 
+/** The most bytes of the file with the branch of a rebase. */
+const HEAD_NAME_LIMIT = 4 * 1024
+
+/**
+ * The branch that a rebase moves, such as `feat/x`, or null. `HEAD` is
+ * detached until the rebase ends. A rebase of a detached `HEAD` has none.
+ */
+function rebasedBranch(gitDir: string): string | null {
+  for (const folder of ["rebase-merge", "rebase-apply"]) {
+    const name = readSmallFile(
+      join(gitDir, folder, "head-name"),
+      HEAD_NAME_LIMIT,
+    )?.trim()
+    if (name?.startsWith("refs/heads/") === true)
+      return name.slice("refs/heads/".length)
+  }
+  return null
+}
+
 /**
  * The `origin` remote of a place is missing or not on github.com, so no
  * push and no pull request of the app can work (`originOf` of git.ts).
@@ -1118,6 +1137,8 @@ async function readWith(
       mergeBase === null ? 0 : commitsSince(top, from, mergeBase, memo, signal),
     ])
   if (signal.aborted) throw new ChangesTimeout()
+  const rebasing =
+    current === null && operation === "rebase" ? rebasedBranch(gitDir) : null
   return {
     uncommitted: listOf(uncommitted),
     ...(mergeBase === null || base === null
@@ -1133,6 +1154,7 @@ async function readWith(
       ? { head: from, ahead: Number(ok(ahead, "rev-list").trim()) }
       : {}),
     ...(operation === null ? {} : { operation }),
+    ...(rebasing === null ? {} : { rebasing }),
     ...(born ? {} : { unborn: true as const }),
     ...(known.offGithub ? { offGithub: true as const } : {}),
     ...(gitDir === commonDir ? {} : { linked: true as const }),
