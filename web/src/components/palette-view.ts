@@ -78,6 +78,7 @@ export const goToTable: readonly GoTo[] = [
     id: "full-list",
     label: "Full list of threads",
     icon: Maximize2Icon,
+    key: "full-list",
     action: "full-list",
   },
   {
@@ -111,7 +112,13 @@ export const goToTable: readonly GoTo[] = [
     key: "review",
     action: "review",
   },
-  { id: "needs-you", label: "Needs you", icon: InboxIcon, action: "needs-you" },
+  {
+    id: "needs-you",
+    label: "Needs you",
+    icon: InboxIcon,
+    key: "needs-you",
+    action: "needs-you",
+  },
   { ...screens.automations, key: "automations" },
   screens.board,
   { ...newThreadPage, key: newThreadKey },

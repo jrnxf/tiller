@@ -168,11 +168,12 @@ function MoreRow({ children }: { children: React.ReactNode }) {
 
 function ItemBody({ item }: { item: PaletteItem }) {
   let lead: React.ReactNode
-  let hint = item.hint
+  const { hint } = item
+  let key: string | null = null
   if (item.kind === "go") {
     lead = <item.goTo.icon aria-hidden />
-    if (hint === null && item.goTo.key !== undefined) {
-      hint = keyLabel(keyRow(item.goTo.key).chord)
+    if (item.goTo.key !== undefined) {
+      key = keyLabel(keyRow(item.goTo.key).chord)
     }
   } else if (item.kind === "thread" || item.kind === "hit") {
     lead = (
@@ -194,9 +195,10 @@ function ItemBody({ item }: { item: PaletteItem }) {
       <span data-slot="palette-label" className="min-w-0 truncate">
         {item.label}
       </span>
-      {hint !== null && (
-        <span className="ml-auto max-w-60 shrink-0 truncate text-xs text-muted-foreground">
-          {hint}
+      {(hint !== null || key !== null) && (
+        <span className="ml-auto flex max-w-60 shrink-0 gap-2.5 text-xs text-muted-foreground">
+          {hint !== null && <span className="truncate">{hint}</span>}
+          {key !== null && <span>{key}</span>}
         </span>
       )}
     </>
