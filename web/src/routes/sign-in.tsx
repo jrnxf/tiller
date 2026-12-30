@@ -192,9 +192,14 @@ function SignInForm() {
         <h1 className="text-lg leading-6 font-semibold">Sign in</h1>
         <p className="text-ui leading-5 text-muted-foreground">
           Type or paste a pairing code. The tiller app on your Mac shows one in
-          Settings → Phone, under “Pair a phone”. On a machine with no app, run{" "}
+          Settings → Phone, under “Pair a phone”. On a machine that you added
+          over SSH, run{" "}
           <code className="font-mono whitespace-nowrap text-foreground">
-            tiller-runner pair
+            ./tiller-runner pair
+          </code>{" "}
+          in{" "}
+          <code className="font-mono wrap-anywhere text-foreground">
+            ~/.tiller/runner/versions/&lt;version&gt;/
           </code>
           .
         </p>
