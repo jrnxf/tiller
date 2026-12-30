@@ -10,6 +10,8 @@ import {
   SEARCH_QUERY_MAX,
   SEARCH_QUERY_MIN,
   searchWords,
+  TITLE_MAX,
+  titleSchema,
   type Command,
   type Receipt,
   type ThreadSummary,
@@ -173,13 +175,11 @@ export const threadUpdate = defineTool({
       .max(MAX_BATCH)
       .describe("The ids of the threads."),
     action: z.enum(ACTIONS),
-    title: z
-      .string()
-      .trim()
-      .min(1)
-      .max(200)
+    title: titleSchema
       .optional()
-      .describe("The new title. Only with action rename."),
+      .describe(
+        `The new title, of at most ${TITLE_MAX} characters. Only with action rename.`,
+      ),
     until: z.iso
       .datetime({ offset: true })
       .optional()
@@ -211,7 +211,7 @@ export const threadUpdate = defineTool({
     const refused = refusal(ids, action, context)
     if (refused !== null) return fail(refused)
     const { caller, runner, toolUseId } = context
-    const shown = title === undefined ? undefined : oneLine(title)
+    const shown = title === undefined ? undefined : oneLine(title, title.length)
     const results: Done[] = []
     for (const thread of ids) {
       if (context.signal.aborted) return fail("The calling turn ended.")

@@ -1,11 +1,11 @@
-import { isSettled, pullRequestStatus } from "../../protocol"
+import { isSettled, pullRequestStatus, plainTitle } from "../../protocol"
 // The starters of the new thread page: up to three threads of the picked
 // repository whose next step is the owner's. A failed check that no agent
 // fixes comes first, then a thread that needs you, then a pull request
 // whose checks pass. They read the owner label of each row, as the sidebar
 // does, so a card and its row always agree. A card opens its thread.
 import { ownerOf, countsAsNeedsYou } from "../owner-label"
-import { shortAge } from "./band"
+import { restAge } from "./band"
 import {
   isSnoozed,
   ownerInputOf,
@@ -33,7 +33,7 @@ export const STARTER_LIMIT = 3
 function withAge(text: string, summary: ThreadRow, now: number): string {
   return summary.lastAt == null
     ? text
-    : `${text} · ${shortAge(now - summary.lastAt)}`
+    : `${text} · ${restAge(now - summary.lastAt)}`
 }
 
 /** The starter of one thread, or null when its next step is not the owner's. */
@@ -71,7 +71,7 @@ function starterOf(thread: ListThread, context: ThreadContext): Starter | null {
     return {
       thread: summary.id,
       kind: "you",
-      title: summary.title ?? "Untitled thread",
+      title: plainTitle(summary.title) ?? "Untitled thread",
       line: withAge(owner.text, summary, context.now),
     }
   }

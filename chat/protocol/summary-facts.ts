@@ -3,6 +3,13 @@
 // One fold, so the runner, the saved copy and the screens of the app give the
 // same values.
 import {
+  classifyCall,
+  COMMAND_MAX,
+  commandOf,
+  stripCd,
+  toolArgument,
+} from "./call-class"
+import {
   emptyTurnEnds,
   foldTurnEvent,
   EMPTY_TURN_FOLD,
@@ -30,13 +37,13 @@ import {
   type ThreadSpent,
   type ThreadSubagents,
 } from "./thread"
-import { LINE_MARK } from "./title"
+import { CODE_SPAN, codeText, LINE_MARK } from "./title"
 
 import type {
   ApprovalEvent,
+  ApprovalUpdateEvent,
   BackgroundAgentsEvent,
   CostEvent,
-  Json,
   JsonObject,
   QuestionEvent,
   ResultEvent,
@@ -45,6 +52,7 @@ import type {
   StepStartEvent,
   ToolInputEvent,
 } from "./events"
+import type { ThreadStartEvent } from "./schema"
 import type { UserMessageEvent } from "./session"
 
 /** The facts of the log. Null: the log holds none. */
@@ -112,13 +120,20 @@ type TurnMore = {
 /** The events since the last `result`, for a `result` outside a turn. */
 type Segment = { fold: TurnFold; more: TurnMore }
 
+/** The latest event of an approval card, and its words for its answer. */
+type Ask = { latest: LatestEvent; asked: string | null }
+
 /** The state of the fold of one log. `summaryFacts` changes it in place. */
 export type SummaryFold = {
   facts: SummaryFacts
+  /** The folder of the place of the thread, as its step lines read it. */
+  folder: string | null
   ends: ThreadTurnEnds
   more: Map<string, TurnMore>
   /** The tool of each card of the log, by the id of the card. */
   tools: Map<string, string>
+  /** Each approval card with no answer yet, by its id. */
+  asks: Map<string, Ask>
   /** The events after the last `result`, in any turn or none. */
   segment: Segment
   /**
@@ -147,9 +162,11 @@ export function emptySummaryFold(): SummaryFold {
       background: new Set(),
     },
     facts: NO_SUMMARY_FACTS,
+    folder: null,
     ends: emptyTurnEnds(),
     more: new Map(),
     tools: new Map(),
+    asks: new Map(),
     segment: { fold: EMPTY_TURN_FOLD, more: { resultAt: null } },
     looseEnd: null,
     reply: null,
@@ -186,9 +203,6 @@ function headOf(line: string, max: number): string {
 }
 
 // --- Plain text --------------------------------------------------------------
-
-/** A code span: a run of backticks, its text, and the same run again. */
-const CODE_SPAN = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g
 
 /** The place of a code span while the marks around it go. */
 const HELD_SPAN = /\uE000(\d+)\uE001/g
@@ -242,10 +256,7 @@ export function plainLine(line: string): string {
     .replace(/[\uE000\uE001]/g, "")
     .replace(LINE_MARK, "")
     .replace(CODE_SPAN, (_whole, _ticks: string, text: string) => {
-      // A space at each end pads a code span (CommonMark).
-      const padded =
-        text.length > 2 && text.startsWith(" ") && text.endsWith(" ")
-      spans.push(padded ? text.slice(1, -1) : text)
+      spans.push(codeText(text))
       return `\uE000${spans.length - 1}\uE001`
     })
   return held
@@ -306,17 +317,6 @@ function* linesOutsideCode(text: string): Generator<string> {
 
 // --- The argument of a tool --------------------------------------------------
 
-function isPlain(value: Json | undefined): value is string | number {
-  return typeof value === "string" || typeof value === "number"
-}
-
-/** What a tool line shows after the tool name: the first plain input value. */
-export function toolArgument(input: JsonObject | null): string {
-  if (input === null) return ""
-  const value = Object.values(input).find(isPlain)
-  return value === undefined ? "" : String(value)
-}
-
 /**
  * The fields of the input that the step line of a built-in tool of `claude`
  * shows, by tool: the command, the path, the pattern or the skill.
@@ -365,15 +365,70 @@ export function stepArgument(
   return toolArgument(input)
 }
 
-function argumentOf(toolName: string, input: JsonObject): string | null {
-  const arg = oneLine(stepArgument(toolName, input))
-  return arg === "" ? null : arg
+/**
+ * The values of a call in `latestEvent`. The app words them, and it has only
+ * the first line of a command, so the class of a command comes from here.
+ */
+function callOf(
+  toolName: string,
+  input: JsonObject,
+  folder: string | null,
+): { tool: string; arg: string | null; does?: string } {
+  const tool = oneLine(toolName)
+  if (toolName !== "Bash") {
+    const arg = oneLine(stepArgument(toolName, input))
+    return { tool, arg: arg === "" ? null : arg }
+  }
+  // The `cd` in front can be all of the first line, or most of the cut.
+  const arg = oneLine(stripCd(commandOf(input).slice(0, COMMAND_MAX)))
+  return {
+    tool,
+    arg: arg === "" ? null : arg,
+    does: classifyCall({ toolName, input }, folder).kind,
+  }
+}
+
+/** The tools whose `description` is the label that the agent gave the call. */
+const LABELLED_TOOLS: ReadonlySet<string> = new Set(["Bash", "Agent", "Task"])
+
+/** The words that the agent gave a call, on one line: "Run the full import". */
+export function descriptionOf(input: unknown): string | null {
+  if (typeof input !== "object" || input === null) return null
+  const words = (input as { description?: unknown }).description
+  return typeof words === "string" ? spaced(words) || null : null
+}
+
+/** A text on one line. */
+function spaced(text: string): string {
+  return text.replace(/\s+/g, " ").trim()
+}
+
+/**
+ * What an approval card asked, for the line of its answer: the words of the
+ * agent, else the question of the card with no mark. Null: neither is there,
+ * and the line names the call. The line of the thread and `latestEvent` both
+ * read it.
+ */
+export function askedWords(
+  event: Pick<ApprovalEvent, "toolName" | "input" | "question">,
+): string | null {
+  // Another tool can take a long text as its `description`, such as the body
+  // of an issue.
+  const words = LABELLED_TOOLS.has(event.toolName)
+    ? descriptionOf(event.input)
+    : null
+  if (words !== null) return words
+  const question = spaced(event.question ?? "")
+  return question.endsWith("?") ? question.slice(0, -1) : null
 }
 
 // --- The fold ----------------------------------------------------------------
 
 /** The latest event that one event gives, or null for a type with none. */
-function latestOf(event: { type: string }): LatestEvent | null {
+function latestOf(
+  event: { type: string },
+  folder: string | null,
+): LatestEvent | null {
   switch (event.type) {
     case "user.message":
       return {
@@ -392,16 +447,14 @@ function latestOf(event: { type: string }): LatestEvent | null {
       const { toolName, input } = event as ToolInputEvent
       return {
         kind: "tool",
-        tool: oneLine(toolName),
-        arg: argumentOf(toolName, input),
+        ...callOf(toolName, input, folder),
       }
     }
     case "approval": {
       const { toolName, input } = event as ApprovalEvent
       return {
         kind: "approval",
-        tool: oneLine(toolName),
-        arg: argumentOf(toolName, input),
+        ...callOf(toolName, input, folder),
       }
     }
     case "question": {
@@ -438,6 +491,37 @@ function replyOf(
   return latest.status === "success" && reply !== null && reply.turn === turn
     ? reply.event
     : latest
+}
+
+/**
+ * The latest event after an entry of an approval card, or null when the entry
+ * changes none. A card that got its answer asks for nothing: a row that shows
+ * it goes to the newest card that still waits, else to the call of the card.
+ * A call that the owner denied, or whose card closed, never runs, so the row
+ * says the answer and not the call.
+ */
+function askOf(
+  fold: SummaryFold,
+  event: Entry["event"],
+  latest: LatestEvent | null,
+): LatestEvent | null {
+  if (event.type === "approval" && latest !== null) {
+    const card = event as ApprovalEvent
+    const words = askedWords(card)
+    const asked = words === null ? null : oneLine(words)
+    fold.asks.set(card.id, { latest, asked })
+  }
+  if (event.type !== "approval.update") return null
+  const { id, state } = event as ApprovalUpdateEvent
+  const ask = fold.asks.get(id)
+  fold.asks.delete(id)
+  if (ask === undefined || fold.facts.latestEvent !== ask.latest) return null
+  const waits = [...fold.asks.values()].at(-1)
+  if (waits !== undefined) return waits.latest
+  if (ask.latest.kind !== "approval") return null
+  return state === "approved"
+    ? { ...ask.latest, kind: "tool" }
+    : { ...ask.latest, kind: "answer", state, asked: ask.asked }
 }
 
 function noteMore(more: TurnMore, entry: Entry) {
@@ -667,6 +751,9 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     const { id, toolName } = event as ApprovalEvent
     fold.tools.set(id, toolName)
   }
+  if (event.type === "thread.start") {
+    fold.folder = (event as ThreadStartEvent).place.folder ?? null
+  }
   const { turn } = entry
   if (turn !== undefined) {
     noteTurnEntry(fold.ends, entry)
@@ -684,7 +771,8 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     fold.segment = { fold: EMPTY_TURN_FOLD, more: { resultAt: null } }
   }
   noteSpent(fold.spent, event)
-  const latest = replyOf(fold, turn, latestOf(event))
+  const own = replyOf(fold, turn, latestOf(event, fold.folder))
+  const latest = askOf(fold, event, own) ?? own
   const { usd, steps } = fold.spent
   const spent =
     usd === fold.facts.spent.usd && steps === fold.facts.spent.steps

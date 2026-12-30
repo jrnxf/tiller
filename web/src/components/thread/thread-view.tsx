@@ -31,7 +31,9 @@ import {
   type ThreadLog,
   type ThreadStatus,
   type ThreadTurn,
+  titleOf,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { useQuery } from "@tanstack/react-query"
 import {
   CircleHelpIcon,
@@ -711,7 +713,7 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
     (key === HOME ? loadedInfo : null) ??
     null
   return {
-    title: summary.title ?? "New thread",
+    title: titleOf(summary),
     repository: summary.place.repository,
     label: repositoryLabel(summary.place),
     place: placeOf(summary.runner, info, key),
@@ -1866,7 +1868,7 @@ export function ThreadView({
   // takes a title only from a `thread.update`, never from a message.
   const tail = start === null && log.before !== null
   const title = tail
-    ? (summary?.title ??
+    ? (plainTitle(summary?.title) ??
       threadTitle(log.entries.filter((e) => e.event.type !== "user.message")) ??
       "Thread")
     : (threadTitle(log.entries) ?? (log.live ? "New thread" : ""))

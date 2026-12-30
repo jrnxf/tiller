@@ -16,6 +16,7 @@ import {
   turnOptionsSchema,
 } from "./schema"
 import { PLACE_FILES_CAP } from "./session"
+import { titleSchema } from "./title"
 
 // A reader keeps the fields it does not know (rule 7), so a store that
 // keeps a parsed command keeps a newer optional field. Each schema of a
@@ -181,7 +182,7 @@ export const threadUpdateSchema = z
   .looseObject({
     ...base,
     type: z.literal("thread.update"),
-    title: z.string().trim().min(1).optional(),
+    title: titleSchema.optional(),
     archived: z.boolean().optional(),
   })
   .refine((c) => c.title !== undefined || c.archived !== undefined, {

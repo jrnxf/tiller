@@ -8,6 +8,7 @@ import {
   threadStartOf,
   threadTitle,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 
 import { ReviewScreen } from "@/components/review/review-screen"
@@ -62,7 +63,7 @@ export function ReviewPage({
   }, [entries, prs, summary])
   const title =
     (entries === undefined ? null : threadTitle(entries)) ??
-    summary?.title ??
+    plainTitle(summary?.title) ??
     "Thread"
   const error = session?.changesError ?? null
 

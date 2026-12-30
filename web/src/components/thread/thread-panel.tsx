@@ -25,6 +25,7 @@ import {
   runningTurnStart,
   isQuiet,
   restedAt,
+  restAge,
   shortAge,
   splitPath,
   spentText,
@@ -47,6 +48,7 @@ import {
   modelIdOf,
   modelNameIn,
   type TonedPart,
+  titleOf,
 } from "@jrnxf/tiller/chat/client"
 import {
   githubSignInOf,
@@ -1527,7 +1529,8 @@ function childAge(child: ThreadRow, now: number): string {
   if (isQuiet(child)) return "Quiet"
   const works = child.state === "running" || child.state === "waiting"
   const at = (works ? child.stateSince : undefined) ?? restedAt(child)
-  return at === null ? "" : shortAge(now - at)
+  if (at === null) return ""
+  return works ? shortAge(now - at) : restAge(now - at)
 }
 
 /**
@@ -1575,7 +1578,7 @@ function ChildThreads({
                 <ChildMark state={child.state} />
               </span>
               <span className="min-w-0 flex-1 truncate">
-                {child.title ?? "New thread"}
+                {titleOf(child)}
                 <span className="sr-only">
                   , {childStateWords[child.state]}
                 </span>
@@ -1605,7 +1608,7 @@ function ChildThreads({
                 variant="ghost"
                 size="xs"
                 className="mr-0.5 shrink-0"
-                aria-label={`Stop ${child.title ?? "New thread"}`}
+                aria-label={`Stop ${titleOf(child)}`}
                 disabled={stopping !== null}
                 onClick={() => onStop(child, turn)}
               >
@@ -2101,6 +2104,7 @@ export function ThreadPanelSide({
         side="right"
         width={width}
         min={PANEL.min}
+        maxAt={() => PANEL.max}
         measure={() => box.current?.offsetWidth ?? width}
         onDrag={(next) => {
           const row = box.current?.parentElement?.clientWidth ?? 0
