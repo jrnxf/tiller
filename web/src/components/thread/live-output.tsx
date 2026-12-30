@@ -1,8 +1,10 @@
 // The live row of a thread turn: "Run `bun test` 18s". The row of a command
 // with live output opens its last lines in a terminal. An open row stays
 // where it is when the command ends, now with the final output, until the
-// owner closes it. A command whose agent sends no live output (Claude Code)
-// has a plain row: it never opens an empty block.
+// owner closes it or the turn ends. The fold of the turn holds the output
+// then: under the final reply it would stand out of the order of time. A
+// command whose agent sends no live output (Claude Code) has a plain row: it
+// never opens an empty block.
 import {
   formatLiveDuration,
   type LiveRow,
@@ -103,6 +105,13 @@ export function LiveStepRow({
   )
 }
 
+/**
+ * Set in the commit where the end of a turn closes its open output. The view
+ * reads it to keep the reply above in place, and unsets it.
+ */
+export const OutputClosedContext =
+  React.createContext<React.RefObject<boolean> | null>(null)
+
 /** True for a command that runs and has output to show. */
 function hasOutput({ step }: ThreadStep): boolean {
   return (
@@ -120,6 +129,8 @@ function hasOutput({ step }: ThreadStep): boolean {
 export function useOpenOutput(
   steps: readonly ThreadStep[],
   shown: LiveRow | null,
+  /** The turn ended, and its last label left: no output is open. */
+  over: boolean,
 ) {
   const [open, setOpen] = React.useState<readonly number[]>([])
   // Set by a click only: a row that mounts later must not take the focus
@@ -141,6 +152,13 @@ export function useOpenOutput(
     clicked.current = id === shown?.step
     setOpen((all) => all.filter((one) => one !== id))
   }
+  const drawn = !over && open.length > 0
+  const wasDrawn = React.useRef(false)
+  const closedRef = React.use(OutputClosedContext)
+  React.useLayoutEffect(() => {
+    if (over && wasDrawn.current && closedRef !== null) closedRef.current = true
+    wasDrawn.current = drawn
+  }, [over, drawn, closedRef])
   const id = shown?.step ?? null
   const opens: Opens | undefined =
     id === null || able !== id
@@ -156,7 +174,7 @@ export function useOpenOutput(
   return {
     opens,
     inOpenRow: id !== null && open.includes(id),
-    rows: open.flatMap((one) => {
+    rows: (over ? [] : open).flatMap((one) => {
       const found = steps.find((s) => s.step.step === one)
       return found === undefined
         ? []

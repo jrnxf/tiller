@@ -724,10 +724,13 @@ const LIVE_MOVE_MS = 220
 function LiveStep({
   draw,
   close,
+  over,
   steps,
 }: {
   draw: LiveDraw
   close: boolean
+  /** The turn ended: an open output closes with its last label. */
+  over: boolean
   steps: readonly ThreadStep[]
 }) {
   const { mode, row } = draw
@@ -764,7 +767,7 @@ function LiveStep({
     return () => clearTimeout(timer)
   }, [closing])
   const shown = drawn
-  const output = useOpenOutput(steps, shown)
+  const output = useOpenOutput(steps, shown, over && !up)
   const hidden = (!up && !closing) || shown === null || output.inOpenRow
   const step = hidden ? null : (
     <div
@@ -1480,7 +1483,12 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
       )}
       <Receipts receipts={turn.receipts} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}
-      <LiveStep draw={live} close={!ended} steps={turn.steps} />
+      <LiveStep
+        draw={live}
+        close={!ended}
+        over={!turn.running}
+        steps={turn.steps}
+      />
       {!holding &&
         (turn.cut !== null ||
           turn.lines.length > 0 ||
