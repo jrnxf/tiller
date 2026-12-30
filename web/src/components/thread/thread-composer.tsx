@@ -78,7 +78,7 @@ import { useStopKey } from "./stop-key"
 import { useReportFieldEmpty, useThreadActions } from "./thread-actions"
 import { ThreadEditor, type EditorHandle } from "./thread-editor"
 import { DeliveryLine, type DeliveryAction } from "./thread-lines"
-import { PlusSheet, plusSheetHasRows } from "./thread-phone"
+import { PhonePick } from "./thread-phone"
 import { ThreadMessage } from "./thread-reference"
 import { useThreadView } from "./thread-view"
 import { useTypeToField } from "./type-to-field"
@@ -213,14 +213,11 @@ export function ThreadComposer({
     provider === null || limits === undefined
       ? null
       : limitLine(limits, provider, now)
-  // The phone moves the mode and the model to the sheet of the plus button
-  // (spec 5.12).
+  // On the phone each pick opens its list in a sheet (spec 5.12).
   const phone = useIsPhone()
   // An option change that waits for a new process (issue 13, item 7): the
   // live query and its tasks run on until the next message.
   const waits = pendingLine(pending)
-  const [plusOpen, setPlusOpen] = React.useState(false)
-  const plusButton = React.useRef<HTMLButtonElement>(null)
 
   // The draft stays when the owner leaves the thread and comes back (spec
   // 5.6), and when the phone drops the page (decision 0013).
@@ -897,11 +894,8 @@ export function ThreadComposer({
     })
   }
 
-  // The files row of the plus sheet, off while the composer is off (as
-  // `takesFiles` turns off the menu row of the desktop). A sheet with no row
-  // has no plus button.
-  const phoneFiles = controls.attachments !== false && !controls.off
-  const plusRows = plusSheetHasRows({ mode, model, files: phoneFiles })
+  // On the phone a pick opens its list in a sheet.
+  const PickHere = phone ? PhonePick : Pick
 
   // No answer shows round the dock, so there is no text to select.
   const planWaits = openCard?.kind === "approval" && openCard.plan !== undefined
@@ -1005,12 +999,11 @@ export function ThreadComposer({
               hasKey={!phone && !docked}
             />
           )}
-          {...(controls.attachments === false || (phone && !plusRows)
+          // The phone shows no plus button while the composer is off.
+          {...(controls.attachments === false || (phone && controls.off)
             ? {}
             : { files: { add: addFiles } })}
-          {...(phone && plusRows
-            ? { plus: () => setPlusOpen(true), plusRef: plusButton }
-            : {})}
+          phone={phone}
           // Round 12: a 10px corner and a field of two lines, as in the mock.
           // The phone: a one-line field in a rounder box.
           className={phone ? PHONE_BOX : DESKTOP_BOX}
@@ -1060,27 +1053,33 @@ export function ThreadComposer({
               />
             )
           }
+          sends={
+            ((steers && !empty) || sendNow) && (
+              <>
+                {steers && !empty && (
+                  <SendOption
+                    label="Queue"
+                    hint="Wait for the next turn"
+                    chord={keyRow("queue-message").chord}
+                    off={off}
+                    run={() => submit("auto")}
+                  />
+                )}
+                {sendNow && (
+                  <SendOption
+                    label="Send now"
+                    hint="Stop the turn and send"
+                    off={off}
+                    run={() => submit("interrupt")}
+                  />
+                )}
+              </>
+            )
+          }
           options={
             <>
-              {steers && !empty && (
-                <SendOption
-                  label="Queue"
-                  hint="Wait for the next turn"
-                  chord={keyRow("queue-message").chord}
-                  off={off}
-                  run={() => submit("auto")}
-                />
-              )}
-              {sendNow && (
-                <SendOption
-                  label="Send now"
-                  hint="Stop the turn and send"
-                  off={off}
-                  run={() => submit("interrupt")}
-                />
-              )}
-              {!phone && mode !== null && (
-                <Pick
+              {mode !== null && (
+                <PickHere
                   pick={mode}
                   label="Mode"
                   icon={<ShieldIcon className="size-3.5" />}
@@ -1088,8 +1087,8 @@ export function ThreadComposer({
                   onPick={(value) => void pick(mode.option, value)}
                 />
               )}
-              {!phone && model !== null && (
-                <Pick
+              {model !== null && (
+                <PickHere
                   pick={model}
                   label="Model"
                   field={field}
@@ -1143,17 +1142,6 @@ export function ThreadComposer({
             </>
           }
         />
-        {phone && (
-          <PlusSheet
-            open={plusOpen}
-            onOpenChange={setPlusOpen}
-            mode={mode}
-            model={model}
-            onPick={(option, value) => void pick(option, value)}
-            addFiles={phoneFiles ? addFiles : null}
-            opener={plusButton}
-          />
-        )}
       </div>
     </div>
   )
