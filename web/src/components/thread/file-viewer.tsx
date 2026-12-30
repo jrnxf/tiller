@@ -197,6 +197,11 @@ function Stage({ file, close }: { file: ViewFile; close: () => void }) {
   // The image is larger than its place, so a click shows its full size.
   const [larger, setLarger] = React.useState(false)
   const [full, setFull] = React.useState(false)
+  // A photo of 48 megapixels takes some frames to decode. The checkerboard
+  // comes with the image, so it does not flash in its place. An image that
+  // does not decode gets it too, and `onError` tells of a broken one.
+  const [decoded, setDecoded] = React.useState(false)
+  const showChecker = () => setDecoded(true)
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- Escape and the Close button do the same with the keyboard
     <div
@@ -229,12 +234,13 @@ function Stage({ file, close }: { file: ViewFile; close: () => void }) {
           src={url}
           alt={file.caption ?? file.name}
           onError={() => setBroken(true)}
-          onLoad={({ currentTarget: img }) =>
+          onLoad={({ currentTarget: img }) => {
             setLarger(
               img.naturalWidth > img.clientWidth ||
                 img.naturalHeight > img.clientHeight,
             )
-          }
+            void img.decode().then(showChecker, showChecker)
+          }}
           onClick={() => {
             if (larger) setFull(!full)
           }}
@@ -244,7 +250,7 @@ function Stage({ file, close }: { file: ViewFile; close: () => void }) {
               ? "max-w-none cursor-zoom-out"
               : "max-h-full max-w-full rounded-md",
             // Dark and white lines of an image with no background both show.
-            "bg-checker",
+            decoded && "bg-checker",
             larger && !full && "cursor-zoom-in",
           )}
         />
