@@ -21,6 +21,8 @@ export const attachmentLimits = {
   messageBytes: 80 * MIB,
   /** The distinct files that one thread shows with `chat.show`, in all. */
   chatFileBytes: 100 * MIB,
+  /** The images that one turn shows with `chat.show`. */
+  turnShows: 20,
   /** The longest name, in characters. */
   nameLength: 255,
   /** An upload that no owner holds goes this long after its last upload. */

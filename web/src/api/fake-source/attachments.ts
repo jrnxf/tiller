@@ -14,9 +14,14 @@ type Kept = { name: string; type: string; bytes: ArrayBuffer }
 const files = new Map<string, Kept>()
 
 /** Keeps a text file under a known id: the file of a cut entry of a fixture. */
-export function seedFile(id: string, name: string, text: string) {
+export function seedFile(
+  id: string,
+  name: string,
+  text: string,
+  type = "text/plain",
+) {
   const bytes = new TextEncoder().encode(text)
-  files.set(id, { name, type: "text/plain", bytes: bytes.buffer })
+  files.set(id, { name, type, bytes: bytes.buffer })
 }
 
 async function upload(request: Request, url: URL): Promise<Response> {

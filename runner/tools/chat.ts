@@ -1,11 +1,15 @@
-// chat.show on the runner (runner spec 5.10, issue 11): the agent shows a
-// file of a folder of its thread to the owner. The runner stores the file
-// with the limits of an upload, and writes a `chat.show` entry with its
-// reference at the tool call. The model gets one line back, never the bytes.
+// chat.show on the runner (runner spec 5.10, spec of the images in replies
+// 4.2): the agent shows an image of a folder of its thread, or of a temp
+// folder, to the owner. The runner stores a copy with the limits of an
+// upload, and writes a `chat.show` entry with its reference at the tool
+// call. The model gets one line back, never the bytes. This call is the one
+// way that a file of this machine gets into a reply: no text of a reply
+// becomes a file read.
 //
 // The model picks the path, so the tool reads only a plain file whose real
 // path is inside a folder of the thread (the folder of its place, and its
-// `threads/<thread>/files` when that is a real folder at its own path):
+// `threads/<thread>/files` when that is a real folder at its own path) or
+// inside a temp folder, where agents save their screenshots:
 // 1. The folders and the path go through `realpath`, so `../`, an absolute
 //    path, a link and a link to a folder all end at the real file. A real
 //    path outside each folder is refused. A folder that holds the home
@@ -13,7 +17,8 @@
 //    `/Users`, `/private` too) is no folder of a thread. On macOS neither
 //    is `/System/Volumes/Data`, or any folder in `/var/folders` (the temp
 //    folders and caches of each user), but a folder in the temp folder of
-//    this user is.
+//    this user is. In a temp folder, the file must belong to this user, and
+//    a data folder of the runner in it stays closed.
 // 2. The open of that real path follows no link in any part of it: on macOS
 //    with `O_NOFOLLOW_ANY`. So a folder of the path swapped for a link after
 //    the check fails the open. On Linux, which has no such flag, the kernel
@@ -21,9 +26,13 @@
 //    The open takes `O_NONBLOCK` too, so a FIFO does not hang it.
 // 3. The open file must be a plain file with one link: a hard link can name
 //    a file of another folder, and a FIFO or a device is not a file.
+// 4. The first bytes must be those of an image, before the runner reads the
+//    rest or writes a byte. So a secret file that the agent names by mistake
+//    is not read and not stored. Then the whole file must be one image
+//    (`wholeImage`).
 // The bytes come from the open file only, never from the path again.
 
-import { plainName } from "@jrnxf/tiller/chat/server"
+import { imageTypeOf, MAGIC_BYTES, plainName } from "@jrnxf/tiller/chat/server"
 import { execFile } from "node:child_process"
 import { constants } from "node:fs"
 import { open, readlink, realpath, type FileHandle } from "node:fs/promises"
@@ -34,9 +43,14 @@ import { z } from "zod"
 
 import { attachmentLimits, MIB } from "../attachments/limits"
 import { AttachmentRefused } from "../attachments/store"
+import { IMAGE_PIXELS, wholeImage } from "../attachments/whole-image"
 import { defineTool, fail, ok, type ThreadTool } from "./tool"
 
-import type { ChatShowEvent, Entry } from "@jrnxf/tiller/chat/protocol"
+import type {
+  ChatShowEvent,
+  Entry,
+  ShownImageRef,
+} from "@jrnxf/tiller/chat/protocol"
 
 /** The longest caption, in characters, as on the host. */
 export const CAPTION_LENGTH = 200
@@ -47,13 +61,14 @@ export const CAPTION_LENGTH = 200
  */
 const O_NOFOLLOW_ANY = 0x20000000
 
-export const OUTSIDE = "The file is outside the folder of this thread."
-export const NO_FOLDER =
-  "This thread has no folder, so it can show no file. Start a thread in a folder to show a file."
+export const OUTSIDE =
+  "The file is outside the folder of this thread and outside the temp folder. Save the image in one of them, then show it."
 export const NOT_A_FILE =
   "The path names no file: it is a folder or a special file."
 const HARD_LINK =
   "The file has more than one hard link, so it may be a file of another folder. Copy it into the folder of this thread, then show the copy."
+const NOT_YOURS =
+  "The file in the temp folder belongs to another user of this machine, so it was not shown."
 const NO_SUCH = "No file is at this path."
 const LOOP = "The path has a loop of links, so it names no file."
 export const NO_TEMP =
@@ -63,9 +78,6 @@ export const NO_GUARD =
 const NO_PROC =
   "The runner could not check where the open file is (/proc/self/fd), so it shows no file."
 
-/** The chunk of one read of the file. */
-const CHUNK = 256 * 1024
-
 const input = z.object({
   path: z
     .string()
@@ -73,7 +85,7 @@ const input = z.object({
     .max(4096)
     .refine((path) => !path.includes("\0"), "A path has no NUL character.")
     .describe(
-      "The file to show: a path inside the folder of this thread, relative to the folder where you work or absolute.",
+      "The image file: a path inside the folder of this thread or the temp folder, relative to the folder where you work or absolute.",
     ),
   caption: z
     .string()
@@ -81,7 +93,9 @@ const input = z.object({
     .min(1)
     .max(CAPTION_LENGTH)
     .optional()
-    .describe("One line that the owner reads under the file."),
+    .describe(
+      "One line that the owner reads under the image. It also describes the image to a screen reader.",
+    ),
 })
 
 /** Whether `path` is a real path strictly inside the real folder `root`. */
@@ -209,16 +223,11 @@ export function isGuarded(path: string, guards: Guards): boolean {
   return inUserFolders && !inside(temp, path)
 }
 
-/**
- * The real folders of the thread that exist and are not guarded, or the
- * refusal of `guardsOf`.
- */
+/** The real folders of the thread that exist and are not guarded. */
 async function realFolders(
   folders: readonly string[],
-  data: string,
-): Promise<string[] | string> {
-  const guards = await guardsOf(data)
-  if (typeof guards === "string") return guards
+  guards: Guards,
+): Promise<string[]> {
   const real: string[] = []
   for (const folder of folders) {
     if (!isAbsolute(folder)) continue
@@ -227,6 +236,39 @@ async function realFolders(
     real.push(path)
   }
   return real
+}
+
+/**
+ * The real temp folders, where agents save a screenshot: `tmpdir()`, `/tmp`,
+ * and on macOS the temp folder of this user.
+ */
+async function tempFolders(guards: Guards): Promise<string[]> {
+  const temps = [
+    await realOrNull(tmpdir()),
+    await realOrNull("/tmp"),
+    guards.userTemp,
+  ]
+  return [...new Set(temps.filter((path) => path !== null))]
+}
+
+/** The real folders that a file may be in. */
+type Roots = {
+  /** The folders of the thread. */
+  own: readonly string[]
+  /** The temp folders, which other users and apps write to too. */
+  temp: readonly string[]
+  /** The data folder of the runner, which no temp folder opens. */
+  data: string | null
+}
+
+/** The root that lets the file at the real path `real` show, or null. */
+function rootOf(
+  { own, temp, data }: Roots,
+  real: string,
+): { shared: boolean } | null {
+  if (own.some((one) => inside(one, real))) return { shared: false }
+  if (data !== null && inside(data, real)) return null
+  return temp.some((one) => inside(one, real)) ? { shared: true } : null
 }
 
 type Opened =
@@ -245,15 +287,14 @@ function openNoLink(real: string): Promise<FileHandle> {
 
 /**
  * Opens the file at `path` (relative to `cwd`) when its real path is inside
- * one of `roots`, with the checks of the head of this file. The caller
+ * one of the `roots`, with the checks of the head of this file. The caller
  * closes the handle.
  */
 async function openInside(
-  roots: readonly string[],
+  roots: Roots,
   cwd: string,
   path: string,
 ): Promise<Opened> {
-  if (roots.length === 0) return { ok: false, message: NO_FOLDER }
   let real: string
   try {
     real = await realpath(resolve(cwd, path))
@@ -264,9 +305,10 @@ async function openInside(
     if (message === null) throw error
     return { ok: false, message }
   }
-  if (roots.includes(real)) return { ok: false, message: NOT_A_FILE }
-  const root = roots.find((one) => inside(one, real))
-  if (root === undefined) return { ok: false, message: OUTSIDE }
+  if ([...roots.own, ...roots.temp].includes(real)) {
+    return { ok: false, message: NOT_A_FILE }
+  }
+  if (rootOf(roots, real) === null) return { ok: false, message: OUTSIDE }
   let handle: FileHandle
   try {
     handle = await openNoLink(real)
@@ -280,12 +322,17 @@ async function openInside(
     if (!opened.isFile()) return await closed(handle, NOT_A_FILE)
     if (opened.nlink !== 1) return await closed(handle, HARD_LINK)
     // Linux has no O_NOFOLLOW_ANY: the kernel names the file that is open.
+    let place = rootOf(roots, real)
     if (process.platform === "linux") {
       const named = await readlink(`/proc/self/fd/${handle.fd}`).catch(
         () => null,
       )
       if (named === null) return await closed(handle, NO_PROC)
-      if (!inside(root, named)) return await closed(handle, OUTSIDE)
+      place = rootOf(roots, named)
+    }
+    if (place === null) return await closed(handle, OUTSIDE)
+    if (place.shared && opened.uid !== process.getuid?.()) {
+      return await closed(handle, NOT_YOURS)
     }
     return { ok: true, handle, real, size: opened.size }
   } catch (error) {
@@ -301,148 +348,180 @@ async function closed(handle: FileHandle, message: string): Promise<Opened> {
   return { ok: false, message }
 }
 
-/** The bytes of the distinct files that the thread showed. */
-function shownBytes(log: readonly Entry[] | null): number {
+/** What the thread showed: the bytes of its files, and the shows of `turn`. */
+function shownOf(log: readonly Entry[] | null, turn: string): Shown {
   const files = new Map<string, number>()
+  let count = 0
   for (const entry of log ?? []) {
     const event = entry.event as Partial<ChatShowEvent> & { type: string }
     if (event.type === "chat.show" && event.file !== undefined) {
       files.set(event.file.id, event.file.bytes)
+      if (entry.turn === turn) count += 1
     }
   }
-  let total = 0
-  for (const bytes of files.values()) total += bytes
-  return total
+  let bytes = 0
+  for (const one of files.values()) bytes += one
+  return { bytes, count }
 }
 
-/**
- * The bytes kept for the shows that run now, per thread: two calls at once
- * must not both pass the total. The host locks the chat for the same check.
- */
-const reserved = new Map<string, number>()
+type Shown = { bytes: number; count: number }
 
-/** Keeps `bytes` of the total of `thread` until the release. */
+/**
+ * The shows that run now, per thread: two calls at once must not both pass
+ * a limit. A thread has one turn at a time, so its count is of that turn.
+ */
+const reserved = new Map<string, Shown>()
+
+/** Keeps one show of `bytes` of the limits of `thread` until the release. */
 function reserve(thread: string, bytes: number): () => void {
-  reserved.set(thread, (reserved.get(thread) ?? 0) + bytes)
+  const add = (sign: 1 | -1) => {
+    const now = reserved.get(thread) ?? { bytes: 0, count: 0 }
+    const count = now.count + sign
+    if (count === 0) reserved.delete(thread)
+    else reserved.set(thread, { bytes: now.bytes + sign * bytes, count })
+  }
+  add(1)
   let released = false
   return () => {
     if (released) return
     released = true
-    const left = (reserved.get(thread) ?? 0) - bytes
-    if (left > 0) reserved.set(thread, left)
-    else reserved.delete(thread)
+    add(-1)
   }
 }
 
 /**
- * The bytes of the open file as a stream of at most `size` bytes. A file
- * that grew after the check fails the stream with `AttachmentRefused`, so
- * the put throws and keeps no file and no row. It reads at most one byte
- * past `size`.
+ * Reads up to `length` bytes of the open file from its start. Fewer come
+ * back when the file ends first.
  */
-function streamOf(
+async function readStart(
   handle: FileHandle,
-  size: number,
-): ReadableStream<Uint8Array> {
-  let read = 0
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      // Up to one byte past `size`, so a file that grew shows it.
-      const want = Math.min(CHUNK, size + 1 - read)
-      const buffer = new Uint8Array(want)
-      const { bytesRead } = await handle.read(buffer, 0, want, null)
-      if (bytesRead === 0) {
-        controller.close()
-        return
-      }
-      read += bytesRead
-      if (read > size) {
-        controller.error(
-          new AttachmentRefused(
-            "file_too_large",
-            "it grew while the runner read it.",
-          ),
-        )
-        return
-      }
-      controller.enqueue(buffer.subarray(0, bytesRead))
-    },
-  })
+  length: number,
+): Promise<Uint8Array> {
+  const bytes = new Uint8Array(length)
+  let at = 0
+  while (at < length) {
+    const { bytesRead } = await handle.read(bytes, at, length - at, at)
+    if (bytesRead === 0) break
+    at += bytesRead
+  }
+  return bytes.subarray(0, at)
 }
 
-/**
- * Why a file of this size is not shown, or null. `shown` counts the files
- * that the thread showed and the shows that run now.
- */
-function tooLarge(size: number, name: string, shown: number): string | null {
-  if (size > attachmentLimits.fileBytes) {
-    return `${name} was not shown: a file can be at most ${attachmentLimits.fileBytes / MIB} MiB.`
+const mib = (bytes: number) => `${bytes / MIB} MiB`
+
+/** Why one more image of `size` bytes is not shown, or null. */
+function overLimit(size: number, name: string, shown: Shown): string | null {
+  const { imageBytes, chatFileBytes, turnShows } = attachmentLimits
+  if (size > imageBytes) {
+    return `${name} was not shown: an image can be at most ${mib(imageBytes)}, and this one is ${(size / MIB).toFixed(1)} MiB. Make it smaller, then show it.`
   }
-  const limit = attachmentLimits.chatFileBytes
-  if (shown + size > limit) {
-    return `${name} was not shown: the files that a thread shows can be at most ${limit / MIB} MiB in all, and this thread showed or is showing ${(shown / MIB).toFixed(1)} MiB.`
+  if (shown.count >= turnShows) {
+    return `${name} was not shown: one turn shows at most ${turnShows} images. Put more images into one, or go on in the next turn.`
+  }
+  if (shown.bytes + size > chatFileBytes) {
+    return `${name} was not shown: the files that a thread shows can be at most ${mib(chatFileBytes)} in all, and this thread showed or is showing ${(shown.bytes / MIB).toFixed(1)} MiB.`
   }
   return null
 }
 
+type Image = { bytes: Uint8Array; width: number; height: number }
+
+/** The image in the open file, or why the owner does not see it. */
+async function readImage(
+  handle: FileHandle,
+  size: number,
+  name: string,
+): Promise<Image | string> {
+  // One byte past the size, so a file that grew shows it.
+  const bytes = await readStart(handle, size + 1)
+  if (bytes.byteLength > size) {
+    return `${name} was not shown: it grew while the runner read it.`
+  }
+  const image = wholeImage(bytes)
+  if (image.ok) return image
+  if (image.problem === "pixels") {
+    return `${name} was not shown: it is ${image.width} by ${image.height} pixels, and an image can have at most ${IMAGE_PIXELS / 1e6} million. Make it smaller, then show it.`
+  }
+  return `${name} was not shown: it starts as an image, but it is not a whole one. Save it again, then show it.`
+}
+
 export const chatShow = defineTool({
   name: "show",
-  description: `Show a file of the folder of this thread to the owner in the chat. An image (PNG, JPEG, GIF or WebP, from its bytes) shows inline with the caption, and any other file as a download: an .html file shows as a page. Only the owner sees it: you get one line back, not the file. An image can be at most ${attachmentLimits.imageBytes / MIB} MiB, another file at most ${attachmentLimits.fileBytes / MIB} MiB, and the files that a thread shows at most ${attachmentLimits.chatFileBytes / MIB} MiB in all.`,
+  description: `Show an image to the owner in the chat, at this place of your reply. Use it when the owner asks to see something, or when a picture is the answer: a screenshot, a chart, a design. It is the only way: an image that your text names does not show. It takes a PNG, JPEG, GIF or WebP file of the folder of this thread or the temp folder. It refuses every other file, SVG and HTML too: make a PNG of it first. An image can be at most ${mib(attachmentLimits.imageBytes)}, and a turn shows at most ${attachmentLimits.turnShows}. You get one line back, not the image.`,
   input,
   // The file goes to the owner: into the store of this runner (runner spec
   // 5.9 and 5.10).
   changes: false,
   async handler({ path, caption }, { caller, runner, toolUseId }) {
     const folders = await runner.shows.folders(caller.thread)
-    const roots = await realFolders(folders.roots, folders.data)
-    if (typeof roots === "string") return fail(roots)
+    const guards = await guardsOf(folders.data)
+    if (typeof guards === "string") return fail(guards)
+    const roots = {
+      own: await realFolders(folders.roots, guards),
+      temp: await tempFolders(guards),
+      data: await realOrNull(folders.data),
+    }
     const opened = await openInside(roots, folders.cwd, path)
     if (!opened.ok) return fail(opened.message)
     // The agent picks the name, so the owner sees each character of it
     // (`plainName`, runner spec 5.9).
     const name = plainName(basename(opened.real))
-    const { size } = opened
-    const thread = caller.thread
-    const empty = `${name} is empty, so it has nothing to show.`
+    const { handle, size } = opened
+    const { thread, turn } = caller
     let release: (() => void) | null = null
     try {
       let stored
+      let image
       try {
-        if (size === 0) return fail(empty)
+        if (size === 0) {
+          return fail(`${name} is empty, so it has nothing to show.`)
+        }
+        if (imageTypeOf(await readStart(handle, MAGIC_BYTES)) === null) {
+          return fail(
+            `${name} was not shown: its content is not a PNG, JPEG, GIF or WebP image. To show another file, such as an SVG or a page, save a PNG of it and show that.`,
+          )
+        }
         // No await between the check and the reserve.
-        const busy =
-          shownBytes(runner.log(thread)) + (reserved.get(thread) ?? 0)
-        const over = tooLarge(size, name, busy)
+        const shown = shownOf(runner.log(thread), turn)
+        const running = reserved.get(thread)
+        const over = overLimit(size, name, {
+          bytes: shown.bytes + (running?.bytes ?? 0),
+          count: shown.count + (running?.count ?? 0),
+        })
         if (over !== null) return fail(over)
         release = reserve(thread, size)
-        stored = await runner.shows.put(streamOf(opened.handle, size), name)
+        image = await readImage(handle, size, name)
+        if (typeof image === "string") return fail(image)
+        stored = await runner.shows.put(image.bytes, name)
       } catch (error) {
         if (error instanceof AttachmentRefused) {
           return fail(`${name} was not shown: ${error.message}`)
         }
-        throw error
+        const code = codeOf(error)
+        if (code === undefined) throw error
+        return fail(
+          `${name} was not shown: the runner could not copy it (${code}).`,
+        )
       } finally {
-        await opened.handle.close()
+        await handle.close()
+      }
+      const file: ShownImageRef = {
+        id: stored.id,
+        name: stored.name,
+        kind: stored.kind,
+        bytes: stored.bytes,
+        width: image.width,
+        height: image.height,
       }
       const event: ChatShowEvent = {
         type: "chat.show",
         // Claude Code always sends the id of the call. Another client may not:
         // the entry then has an id of its own, at no call.
         toolUseId: toolUseId ?? `show_${crypto.randomUUID()}`,
-        file: {
-          id: stored.id,
-          name: stored.name,
-          kind: stored.kind,
-          bytes: stored.bytes,
-        },
+        file,
         caption: caption ?? null,
       }
-      const recorded = await runner.shows.record(
-        caller.thread,
-        caller.turn,
-        event,
-      )
-      if (!recorded) {
+      if (!(await runner.shows.record(thread, turn, event))) {
         await runner.shows.discard(stored)
         return fail("The calling turn ended.")
       }

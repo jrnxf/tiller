@@ -43,7 +43,7 @@ export default {
     return [
       check(
         "the chart was shown with chat.show",
-        shows.some((l) => /\.(png|svg|html|jpe?g|webp)"/i.test(l)),
+        shows.some((l) => /\.(png|jpe?g|gif|webp)"/i.test(l)),
         shows[0] ?? "no chat.show call",
       ),
       check(
