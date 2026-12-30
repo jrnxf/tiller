@@ -18,7 +18,7 @@ Wave 3. Spec: [the review screen](../spec.md), sections 3.4, 3.5 and 7. Depends 
 - **The place of the page.** `keep-line.tsx` and `hold` in `use-review-scroll.ts` find the line under the header of the file before each change, and put it back before the frame draws. `diff-move.ts` finds the new row of that line. A line that the diff holds more than once goes to the copy with the same lines round it. When the line is gone, the nearest one that stays keeps its place. At the end of a page that got too short, the page can only go to its end. At the start of the page nothing is held, so a new line shows.
 - **After a jump** (`file=`, `j` or `k`) the header of the file stays at the top while the diffs above it load. An edit that puts lines above the line at the top ends the jump, and the line stays. The review of the pull request found that the line moved here until the owner scrolled.
 - **What reads again.** `use-live-reads.ts` turns a new list, the end of a tool step, the end of a turn and the focus of the window into the events of `staleFiles`. A file near the view reads at once. The others are marked, and read when they come near. A change that lands while a read runs gives one more read.
-- **No flash.** A chunk of rows that was drawn stays drawn through a change (`useDrawnChunks`). Before, a change put the rows back to plain text.
+- **No flash.** A chunk of rows near the view stays drawn through a change (`useDrawnChunks`). Before, a change put the rows back to plain text. Issue 11 lets the changed chunks far from the view go back to it.
 - **The "Updated" mark** goes 2.5s after its file reaches the top, and the time starts again at a new change. The dot in the rail is left of the name, away from the counts.
 - **A refresh always ends.** A file that scrolls away, folds or leaves the list answers `left`, also during its first read. The icon turns after 300ms. With reduced motion it is dimmed and does not turn.
 - **A link to a file** (`file=`) is used up by the first list. Before, a file that came into the list later moved the page by itself.
@@ -48,7 +48,7 @@ Production build with the fake data, 4x CPU slowdown, headless Chromium with no 
 
 ## What is left for speed
 
-This is a follow-up. It does not block the merge. The numbers are from the review of the pull request, and nobody has measured a cause.
+[Issue 11](11-large-diff-speed.md) measured the causes and took this on. The numbers here are from the review of the pull request, before that work.
 
 - An edit of a 10,000-line diff that is open stops the page for about 0.2s with no slowdown, and for 0.8 to 1.2s at 4x. The runs of the build gave less (80 to 96ms, and 300 to 430ms at 4x). Such a diff starts folded.
 - A view of 200 files at 4x shows its first rows after about 1.9s. The runs of the build gave 1.1 to 1.6s.

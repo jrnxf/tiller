@@ -2,6 +2,7 @@
 // thread host for each thread, and runs the restart rule on each one before
 // any command of that thread (rule 6). It tells the keep-awake how many
 // turns run after each change.
+import { matchThreads } from "@jrnxf/tiller/chat/client/threads/search"
 import {
   ENTRY_MAX_BYTES,
   formatCursor,
@@ -14,6 +15,7 @@ import {
   isSettled,
   isSnoozeHeld,
   type HistoryPage,
+  SEARCH_THREADS_MAX,
 } from "@jrnxf/tiller/chat/protocol"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -89,6 +91,7 @@ import type {
   PrLinkEvent,
   Receipt,
   SearchAnswer,
+  SearchHits,
   SearchQuery,
   RunnerSettingsPatch,
   SlashCommand,
@@ -291,7 +294,12 @@ export type Runner = {
    */
   markSeen(thread: string, seq: number): number | null
   /** The search of log text (protocol 5.22), from the index of the store. */
-  search(query: SearchQuery): SearchAnswer
+  search(query: SearchQuery): SearchHits
+  /**
+   * The answer of `GET /v1/search`: the messages that hold the words, and the
+   * archived threads that a hit names or that the words find by the title.
+   */
+  searchAll(q: string): SearchAnswer
   /**
    * The GitHub sign-in of the watch, for `GET /v1/info`, or undefined with
    * no watch or before its first check.
@@ -1732,6 +1740,17 @@ export function startRunner(options: RunnerOptions): Runner {
       return host.seen(seq)
     },
     search: (query) => store.search(query),
+    searchAll(q) {
+      const found = store.search({ q })
+      const rows = list.summaries("only")
+      const named = new Set([
+        ...found.hits.map((hit) => hit.thread),
+        ...matchThreads(rows, q)
+          .slice(0, SEARCH_THREADS_MAX)
+          .map((summary) => summary.id),
+      ])
+      return { ...found, archived: rows.filter(({ id }) => named.has(id)) }
+    },
     github: () => watch?.github(),
     githubChecked: () => watch?.checked ?? Promise.resolve(),
     checkGithub: () => watch?.checkSignIn(),

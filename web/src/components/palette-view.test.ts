@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import {
+  holdPlace,
   paletteGroups,
   type PaletteAction,
   type PaletteLogSearch,
@@ -131,20 +132,27 @@ describe("palette", () => {
   })
 
   // The bug: the palette read the list, which drops ended threads, so an
-  // ended thread had no way in (spec 5.9 state table). Archived ones stay
-  // out: the Archived view lists them.
-  test("an ended thread shows with its age, an archived one does not", () => {
+  // ended thread had no way in (spec 5.9 state table). And an archived thread
+  // was not found by its own title.
+  test("an ended thread shows with its age, and an archived one only for a query", () => {
     const ended = thread("e", "Old fix", "main", {
       state: "ended",
       stateSince: 0,
     })
     const archived = thread("a", "Gone fix", "main", { archived: true })
-    const found = groups("fix", [ended, archived]).find(
-      (group) => group.value === "Threads",
-    )
-    expect(found?.items.map((item) => [item.label, item.hint])).toEqual([
+    const rows = (query: string) =>
+      groups(query, [ended], [], {
+        state: "done",
+        words: query,
+        search: { hits: [], more: false, archived: [archived], silent: [] },
+      })
+        .find((group) => group.value === "Threads")
+        ?.items.map((item) => [item.label, item.hint])
+    expect(rows("fix")).toEqual([
       ["Old fix", "Ended 2d"],
+      ["Gone fix", "acme/web"],
     ])
+    expect(rows("")).toEqual([["Old fix", "Ended 2d"]])
   })
 
   test("the text hits come last, once for each thread, from a little before the match", () => {
@@ -167,10 +175,13 @@ describe("palette", () => {
             9,
             "We spoke of many things first, and then of the agent that sends mail.",
           ),
+          hit("old", 3, "Ask an Agent."),
           // A thread that the list does not hold: no title to show.
           hit("gone", 2, "an agent of a thread that the list lacks"),
         ],
         more: true,
+        archived: [thread("old", "Gone fix", "main", { archived: true })],
+        silent: [],
       },
     })
     expect(found.map((group) => group.value)).toEqual(["Threads", "Messages"])
@@ -178,10 +189,19 @@ describe("palette", () => {
     expect(
       messages?.items.map((item) =>
         item.kind === "hit"
-          ? [item.thread.summary.id, item.seq, item.label]
+          ? [
+              item.thread.summary.id,
+              item.seq,
+              item.line.map(({ text, marked }) =>
+                marked ? `[${text}]` : text,
+              ),
+            ]
           : [],
       ),
-    ).toEqual([["x", 9, "…first, and then of the agent that sends mail."]])
+    ).toEqual([
+      ["x", 9, ["…first, and then of the ", "[agent]", " that sends mail."]],
+      ["old", 3, ["Ask an ", "[Agent]", "."]],
+    ])
     expect(messages?.refine).toBe(true)
   })
 
@@ -199,6 +219,8 @@ describe("palette", () => {
           { source: "runner", thread: "t", seq: 7, snippet: "Run the test." },
         ],
         more: true,
+        archived: [],
+        silent: [],
       },
     }
     function messages(query: string) {
@@ -226,5 +248,38 @@ describe("palette", () => {
       pending: true,
       refine: false,
     })
+  })
+
+  // The bug: a slow machine answers while the owner reaches for Enter, and
+  // another thread stands under the mark.
+  test("a late answer does not move the marked row", () => {
+    const hit = (id: string) => ({
+      source: "runner",
+      thread: id,
+      seq: 1,
+      snippet: "The timer stops.",
+    })
+    const threads = [thread("a", "One", "main"), thread("b", "Two", "main")]
+    const late = thread("c", "The old timer", "main", { archived: true })
+    const answer = (ids: string[], archived: ListThread[]) =>
+      groups("timer", threads, [], {
+        state: "done",
+        words: "timer",
+        search: { hits: ids.map(hit), more: false, archived, silent: [] },
+      })
+    const first = answer(["a", "b"], [])
+    const rows = (marked: string | undefined) =>
+      holdPlace(first, answer(["b", "a"], [late]), marked).map((group) => [
+        group.value,
+        group.items.map((item) => item.value),
+      ])
+    expect(rows("hit:runner:a")).toEqual([
+      ["Messages", ["hit:runner:a", "hit:runner:b"]],
+      ["Threads", ["thread:runner:c"]],
+    ])
+    expect(rows(undefined)).toEqual([
+      ["Threads", ["thread:runner:c"]],
+      ["Messages", ["hit:runner:b", "hit:runner:a"]],
+    ])
   })
 })

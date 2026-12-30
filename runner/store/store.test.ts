@@ -718,6 +718,13 @@ describe("the store", () => {
         status: "done",
         text: "log-search in tool output",
       })
+      tool.append("t1", {
+        type: "step.end",
+        step: "s2",
+        kind: "thinking",
+        status: "done",
+        text: "log-search in a thought",
+      })
       tool.commit()
 
       const { hits, more } = made.search({ q: "LOG-SEA", archived: "exclude" })
@@ -746,10 +753,12 @@ describe("the store", () => {
       })
       renamed.commit()
 
-      expect(made.search({ q: "flaky", archived: "exclude" }).hits).toEqual([])
-      expect(made.search({ q: "sandbox", archived: "exclude" }).hits).toEqual([
+      expect(made.search({ q: "flaky", titles: true }).hits).toEqual([])
+      expect(made.search({ q: "sandbox", titles: true }).hits).toMatchObject([
         { thread: THREAD, seq: entry.seq, snippet: "Speed up the sandbox" },
       ])
+      // The palette finds the title by the summaries.
+      expect(made.search({ q: "sandbox" }).hits).toEqual([])
     })
 
     test("a message that a turn gave back to the queue shows two times", () => {
@@ -840,21 +849,67 @@ describe("the store", () => {
       expect(opens).toBe(1)
     }, 20_000)
 
-    test("a thread with two matches gives one hit, at its better entry", () => {
+    test("a thread with two matches gives one hit, at its newest entry", () => {
       const made = store(folder())
       create(made)
-      const better = say(made, THREAD, "Fix the flaky test, the flaky one.")
-      say(
-        made,
-        THREAD,
-        `${"Some other words of the log. ".repeat(10)}One flaky run.`,
-      )
+      say(made, THREAD, "Fix the flaky test, the flaky one.")
+      const newest = say(made, THREAD, "One flaky run.")
 
       expect(
+        made.search({ q: "flaky" }).hits.map((hit) => [hit.thread, hit.seq]),
+      ).toEqual([[THREAD, newest]])
+    })
+
+    // The bug: two words that do not stand side by side found nothing.
+    test("a message holds each word in any order, and a sign of the query is text", () => {
+      const made = store(folder())
+      create(made)
+      create(made, OTHER)
+      say(made, THREAD, 'Set the "width" to 100% of a_b.')
+      say(made, OTHER, "Set the width to 1000 of acb.")
+      const found = (q: string) =>
         made
-          .search({ q: "flaky", archived: "exclude" })
-          .hits.map((hit) => [hit.thread, hit.seq]),
-      ).toEqual([[THREAD, better]])
+          .search({ q })
+          .hits.map((hit) => hit.thread)
+          .toSorted()
+      const both = [THREAD, OTHER].toSorted()
+      expect(found("width set")).toEqual(both)
+      expect(found("width gone")).toEqual([])
+      // The short words filter with LIKE, and the long ones with MATCH.
+      expect(found("width 0%")).toEqual([THREAD])
+      expect(found("width _b")).toEqual([THREAD])
+      expect(found("a_b")).toEqual([THREAD])
+      expect(found('"width" OR')).toEqual([])
+    })
+
+    // The bug: the search stops at 50,000 entries of a common word, and said
+    // "No match." for an older message that the owner knows of.
+    test("a common word does not hide an old message, and a search that stopped early says so", () => {
+      const at = folder()
+      const made = store(at)
+      create(made)
+      const seq = say(made, THREAD, "Change the qz setting.")
+      create(made, OTHER)
+      say(made, OTHER, "Start.")
+      open.pop()?.close()
+      // Newer entries, more than one search reads. Only the index needs them.
+      const side = new Database(join(at, STORE_FILE))
+      side
+        .query(
+          `WITH RECURSIVE n(i) AS (SELECT 1000 UNION ALL SELECT i + 1 FROM n WHERE i < 52000)
+           INSERT INTO search_rows (id, text)
+           SELECT (search_threads.id << 32) | i, 'the' FROM n, search_threads
+           WHERE thread = ?`,
+        )
+        .run(OTHER)
+      side.close()
+
+      const again = store(at)
+      expect(again.search({ q: "the qz" })).toMatchObject({
+        hits: [{ thread: THREAD, seq }],
+      })
+      // Not side by side: not found, and the answer says that it stopped.
+      expect(again.search({ q: "qz the" })).toEqual({ hits: [], more: true })
     })
 
     test("a search leaves out archived threads unless it asks for only them, and gives at most 50 threads", () => {
@@ -871,7 +926,7 @@ describe("the store", () => {
       expect(live.hits).toHaveLength(50)
       expect(live.more).toBe(true)
       expect(live.hits.map((hit) => hit.thread)).not.toContain(threadId(1))
-      expect(made.search({ q: "Bump", archived: "only" })).toEqual({
+      expect(made.search({ q: "Bump", archived: "only" })).toMatchObject({
         hits: [
           {
             thread: threadId(1),
@@ -895,6 +950,13 @@ describe("the store", () => {
       const said = lane.append("t1", {
         type: "user.message",
         text: "Add the trigram index.",
+      })
+      lane.append("t1", {
+        type: "step.end",
+        step: "s1",
+        kind: "thinking",
+        status: "done",
+        text: "A thought of the agent.",
       })
       const asked = lane.append("t1", {
         type: "question",
@@ -936,7 +998,7 @@ describe("the store", () => {
       const again = store(at)
       function seqs(q: string) {
         return again
-          .search({ q, archived: "exclude" })
+          .search({ q, titles: true })
           .hits.map((hit) => [hit.thread, hit.seq])
       }
       expect(seqs("trigram")).toEqual([[THREAD, said.seq]])
@@ -946,6 +1008,8 @@ describe("the store", () => {
         again.search({ q: "old index", archived: "exclude" }).hits[0]?.snippet,
       ).toBe("Keep the old column? Drop the old index?")
       expect(seqs("Migrate")).toEqual([[THREAD, titled.seq]])
+      // The first index held the thoughts, and a later step takes them out.
+      expect(seqs("thought")).toEqual([])
     })
   })
 })

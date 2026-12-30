@@ -76,6 +76,7 @@ import {
 import { ReminderRow } from "./reminder-row"
 import { useEditMessage } from "./thread-actions"
 import { ChildCard } from "./thread-cards"
+import { usePlaceRef } from "./thread-context"
 import { ShownFiles, ThreadFiles } from "./thread-files"
 import { CutTurnLine, FailedTurnLine } from "./thread-lines"
 import { ThreadMessage } from "./thread-reference"
@@ -1105,10 +1106,9 @@ const ReplyText = React.memo(function ReplyText({
         </div>
       </NoteTarget>
     )
-  return whole.action === null ? (
-    body
-  ) : (
-    <div className="flex flex-col gap-1">
+  const place = usePlaceRef((at) => entry !== undefined && at.seq === entry.seq)
+  return (
+    <div ref={place} className="flex flex-col gap-1">
       {body}
       {whole.action}
     </div>
@@ -1152,11 +1152,14 @@ function EndLine({
 /** A message of the owner: its device, its files and its bubble. */
 function OwnerMessage({
   message,
+  steer = null,
   at,
   editable,
   waiting = false,
 }: {
   message: ThreadTurn["messages"][number]
+  /** The draft id of a message that the owner sent into the turn. */
+  steer?: string | null
   at: number | null
   /** The pencil can put it back in the field. */
   editable: boolean
@@ -1164,8 +1167,9 @@ function OwnerMessage({
   waiting?: boolean
 }) {
   const edit = useEditMessage()
+  const place = usePlaceRef((at) => steer !== null && at.steer === steer)
   return (
-    <div className="group/message isolate flex flex-col gap-2">
+    <div ref={place} className="group/message isolate flex flex-col gap-2">
       <DeviceLine message={message} />
       {message.attachments !== undefined && message.attachments.length > 0 && (
         <ThreadFiles files={message.attachments} />
@@ -1274,6 +1278,7 @@ function Between({
         <OwnerMessage
           key={steer.id}
           message={steer.message}
+          steer={steer.id}
           at={steer.at}
           editable={steer.message === editable}
           waiting={steer.waiting}

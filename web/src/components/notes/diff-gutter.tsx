@@ -31,8 +31,11 @@ import {
   BREAK_HEIGHT,
   CHUNK_FROM,
   CHUNK_ROWS,
+  keepChunks,
   ROW_HEIGHT,
   useDrawnChunks,
+  type Chunks,
+  type ChunkShape,
   type DrawnChunks,
 } from "./diff-window"
 import { NotePopover } from "./note-popover"
@@ -958,6 +961,9 @@ function breakText(line: DiffLine): React.ReactNode {
 /** A number column of a line: its width, its number, and room for the +. */
 type Column = { width: string; number: number | null; plus: boolean }
 
+/** One element for each row: React draws it once and then skips it. */
+const PLUS = <PlusIcon className="size-3" />
+
 /** A number column with its number, and the + when it has room. */
 function columnSpan(column: Column, plus: React.ReactNode, key: number) {
   return (
@@ -1051,9 +1057,6 @@ function textAt(lines: readonly DiffLine[], index: number): string {
   return isCodeLine(line) ? line.text : ""
 }
 
-/** A chunk of rows: its height before it draws, and its range of lines. */
-type ChunkShape = { height: number; lo: number; hi: number }
-
 /** The chunks of a long diff: lines in a unified view, rows in a split one. */
 function chunksOf(
   lines: readonly DiffLine[],
@@ -1063,21 +1066,28 @@ function chunksOf(
   const count = split ? rows.length : lines.length
   const out: ChunkShape[] = []
   for (let from = 0; from < count; from += CHUNK_ROWS) {
-    const shape = { height: 0, lo: Infinity, hi: -1 }
+    const shape = {
+      height: 0,
+      lo: Infinity,
+      hi: -1,
+      rows: new Array<readonly number[]>(),
+    }
     for (let at = from; at < Math.min(from + CHUNK_ROWS, count); at += 1) {
       const row = rows[at]
-      const indexes = split
+      const cells = split
         ? row === undefined
           ? []
           : "other" in row
             ? [row.other]
-            : [row.left, row.right].filter((index) => index !== -1)
+            : [row.left, row.right]
         : [at]
+      shape.rows.push(cells)
       const isBreak = split
         ? row !== undefined && "other" in row
         : !isCodeLine(lines[at])
       shape.height += isBreak ? BREAK_HEIGHT : ROW_HEIGHT
-      for (const index of indexes) {
+      for (const index of cells) {
+        if (index === -1) continue
         shape.lo = Math.min(shape.lo, index)
         shape.hi = Math.max(shape.hi, index)
       }
@@ -1119,7 +1129,8 @@ function chunkSig(
 
 type ChunkProps = {
   chunk: number
-  height: number
+  /** The same object while the chunk shows the same lines. */
+  shape: ChunkShape
   split: boolean
   drawn: boolean
   sig: string
@@ -1133,12 +1144,12 @@ type ChunkProps = {
  * It draws again only when its props other than `render` change.
  */
 const Chunk = React.memo(
-  function Chunk({ chunk, height, split, drawn, observe, render }: ChunkProps) {
+  function Chunk({ chunk, shape, split, drawn, observe, render }: ChunkProps) {
     return (
       <span
         ref={(element) => observe(chunk, element)}
         data-chunk={chunk}
-        style={{ "--chunk-h": `${height}px` } as React.CSSProperties}
+        style={{ "--chunk-h": `${shape.height}px` } as React.CSSProperties}
         className={cn(
           "-mx-2.5 grid px-2.5 [contain-intrinsic-height:auto_var(--chunk-h)] [content-visibility:auto]",
           split
@@ -1152,7 +1163,7 @@ const Chunk = React.memo(
   },
   (a, b) =>
     a.chunk === b.chunk &&
-    a.height === b.height &&
+    a.shape === b.shape &&
     a.split === b.split &&
     a.drawn === b.drawn &&
     a.sig === b.sig &&
@@ -1178,7 +1189,15 @@ function RowsView({
   const unifiedCols = oneNumber
     ? "grid-cols-[auto_1fr]"
     : "grid-cols-[auto_auto_1fr]"
-  const widths = React.useMemo(() => numberWidths(lines), [lines])
+  const { bare, plus: plusWidth } = React.useMemo(
+    () => numberWidths(lines),
+    [lines],
+  )
+  // The same object while the numbers keep their count of digits.
+  const widths = React.useMemo(
+    () => ({ bare, plus: plusWidth }),
+    [bare, plusWidth],
+  )
   const rows = React.useMemo(() => splitRows(lines), [lines])
   const split = layout === "split"
   const rowOf = React.useMemo(
@@ -1195,20 +1214,24 @@ function RowsView({
   // The scroll box comes after the first render: the chunks do not wait
   // for it, or the first render draws each row.
   const chunked = windowed && count >= CHUNK_FROM
-  const chunks = React.useMemo(
-    () => (chunked ? chunksOf(lines, rows, split) : []),
+  const made = React.useMemo<Chunks>(
+    () => ({ shapes: chunked ? chunksOf(lines, rows, split) : [], lines }),
     [chunked, lines, rows, split],
   )
-  const forced = chunked
-    ? (gutter?.pinned ?? []).map((index) =>
-        Math.floor(
-          (rowOf === null ? index : (rowOf.get(index) ?? -CHUNK_ROWS)) /
-            CHUNK_ROWS,
-        ),
-      )
-    : []
+  const [kept, setKept] = React.useState({ made, chunks: made })
+  let { chunks } = kept
+  if (kept.made !== made) {
+    chunks = keepChunks(chunks, made)
+    setKept({ made, chunks })
+  }
+  const chunkOf = (index: number) =>
+    Math.floor(
+      (rowOf === null ? index : (rowOf.get(index) ?? -CHUNK_ROWS)) / CHUNK_ROWS,
+    )
+  const forced = chunked ? (gutter?.pinned ?? []).map(chunkOf) : []
   const drawn = useDrawnChunks({
-    chunks: chunks.length,
+    chunks,
+    chunkOf,
     scroller: chunked ? (scroller ?? null) : null,
     forced,
     rows: count,
@@ -1216,8 +1239,8 @@ function RowsView({
   })
   const plain = gutter === null
   const base = React.useMemo(
-    () => ({ lines, layout, widths, plain }),
-    [lines, layout, widths, plain],
+    () => ({ layout, widths, plain, oneNumber }),
+    [layout, widths, plain, oneNumber],
   )
   const longest = React.useMemo(
     () => (chunked && !split ? longestText(lines) : ""),
@@ -1266,16 +1289,18 @@ function RowsView({
         data-plus
         aria-hidden
         className={cn(
-          "absolute top-px right-0 z-10 flex size-4.5 items-center justify-center rounded-sm bg-primary text-primary-foreground shadow-sm ring-1 ring-background hover:scale-110",
-          showPlus ? "opacity-100" : "pointer-events-none opacity-0",
+          "absolute top-px right-0 z-10 size-4.5 items-center justify-center rounded-sm bg-primary text-primary-foreground shadow-sm ring-1 ring-background hover:scale-110",
+          // A hidden + has no box: with `opacity-0`, each row of a long diff
+          // paid for its layout and its layer in a scroll.
+          showPlus ? "flex" : "hidden",
           // The + shows on the row under the pointer and on the focused
           // line, but not while a drag goes.
           !showPlus &&
             !gutter.dragging &&
-            "group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-visible/cell:opacity-100",
+            "group-hover/row:flex group-focus-visible/cell:flex",
         )}
       >
-        <PlusIcon className="size-3" />
+        {PLUS}
       </span>
     )
     return (
@@ -1299,8 +1324,10 @@ function RowsView({
         onClick={(event) => live.current?.onClick(event, index, side)}
         onKeyDown={(event) => live.current?.onKeyDown(event, index, side)}
         className={cn(
-          "group/cell grid cursor-pointer touch-none rounded-sm tabular-nums outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50",
-          columns.length > 1 && "col-span-2 grid-cols-subgrid",
+          "group/cell flex cursor-pointer touch-none rounded-sm tabular-nums outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          // Each column has its own width, so a flex row gives the same
+          // place as a subgrid and costs less layout.
+          columns.length > 1 && "col-span-2 gap-x-3",
           on
             ? "font-medium text-note-foreground"
             : "text-muted-foreground hover:text-foreground",
@@ -1617,14 +1644,14 @@ function RowsView({
             <span className={cn(textClass, "whitespace-pre")}>{longest}</span>
           </span>
         )}
-        {chunks.map((chunk, at) => {
+        {chunks.shapes.map((chunk, at) => {
           const from = at * CHUNK_ROWS
           const to = Math.min(from + CHUNK_ROWS, count)
           return (
             <Chunk
               key={at}
               chunk={at}
-              height={chunk.height}
+              shape={chunk}
               split={split}
               drawn={drawn.drawn(at)}
               sig={chunkSig(gutter, chunk.lo, chunk.hi, lo, hi, plusAt)}
