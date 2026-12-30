@@ -1,6 +1,6 @@
 # The shape check of the new thread page measures a dev build, which runs each effect twice
 
-Status: built in PR NNN. Found in the shape check work of the UI fine-tune build. Changed from the plan: see "Changed from the plan".
+Status: built in PR 1204. Found in the shape check work of the UI fine-tune build. Changed from the plan: see "Changed from the plan".
 
 Spec: [the desktop shell](../spec.md), section 4, rule 7 (skeleton rows in the shape of the final rows, with no layout shift). The check is `bun run shape`, in `docs/skeleton-shape.md`.
 
