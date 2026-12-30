@@ -30,6 +30,11 @@ export function startCodex(
     /** Return false for a method the driver does not handle. */
     handle?: (message: Message) => boolean
     log?: (line: string) => void
+    /**
+     * The most bytes that Codex prints in the life of the process. Over it, the
+     * process ends. For a check only: a thread has no limit.
+     */
+    maxOutput?: number
   } = {},
 ) {
   // The detached leader owns this group. Signal it no later than the exit
@@ -118,6 +123,7 @@ export function startCodex(
   }
   let parts: Buffer[] = []
   let bytes = 0
+  let printed = 0
   function readLine() {
     const line = Buffer.concat(parts, bytes).toString()
     parts = []
@@ -132,6 +138,15 @@ export function startCodex(
   }
   child.stdout.on("error", close)
   child.stdout.on("data", (chunk: Buffer) => {
+    printed += chunk.length
+    if (options.maxOutput !== undefined && printed > options.maxOutput) {
+      failure = "Printed too much, so the check stopped it."
+      parts = []
+      void close()
+      // A process outside the group can print on after the kill.
+      child.stdout.destroy()
+      return
+    }
     let start = 0
     while (start < chunk.length) {
       const newline = chunk.indexOf(10, start)

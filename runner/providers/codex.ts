@@ -222,13 +222,20 @@ async function inspect(rpc: ReturnType<typeof startCodex>): Promise<Probe> {
   }
 }
 
+/**
+ * The most that Codex prints in a probe. A whole probe of Codex 0.172.0 is
+ * 14 KB, most of it the models. With no limit, a Codex that prints with no end
+ * keeps the event loop busy, and the timer below never runs.
+ */
+const PROBE_MAX_OUTPUT = 1024 * 1024
+
 /** The longest time that a probe of the provider list takes. */
 export const PROBE_TIMEOUT_MS = 5_000
 
 export async function probeCodex(path: string): Promise<Probe> {
   let rpc: ReturnType<typeof startCodex>
   try {
-    rpc = startCodex(path)
+    rpc = startCodex(path, { maxOutput: PROBE_MAX_OUTPUT })
   } catch (error) {
     // A refused interpreter says why (`scriptCommand`).
     const reason = error instanceof Error ? error.message : String(error)
@@ -253,11 +260,15 @@ export async function probeCodex(path: string): Promise<Probe> {
       }
     )
   } catch (error) {
+    const ended = error instanceof CodexEnded ? error.message : null
     return {
       ...unresponsive,
-      fault: "Did not start correctly.",
+      fault:
+        ended === null || ended === CODEX_EXITED
+          ? "Did not start correctly."
+          : ended,
       // The same command then ends in a terminal too, and prints its error.
-      exited: error instanceof CodexEnded && error.message === CODEX_EXITED,
+      exited: ended === CODEX_EXITED,
     }
   } finally {
     clearTimeout(timer)
