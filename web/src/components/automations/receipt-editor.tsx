@@ -364,22 +364,31 @@ export function ReceiptEditor({
             className="relative flex flex-col gap-2.5 rounded-lg border bg-subtle px-3 py-2.5"
           >
             <div
-              aria-live="polite"
               className={cn("flex flex-col gap-2.5", reading && "invisible")}
             >
-              {trigger === null ? (
-                <p className="text-sm leading-5 font-medium">No time yet</p>
-              ) : (
-                <Summary trigger={trigger} now={now} />
-              )}
-              {notes.map((note) => (
-                <p
-                  key={note.key}
-                  className="text-xs text-pretty text-muted-foreground"
-                >
-                  {note.text}
-                </p>
-              ))}
+              {/* The times count seconds, so they stay out of the live parts. */}
+              <p
+                aria-live="polite"
+                className="text-sm leading-5 font-medium text-pretty"
+              >
+                {trigger === null
+                  ? "No time yet"
+                  : describeTrigger(trigger, new Date(now)).words}
+              </p>
+              {trigger !== null && <Times trigger={trigger} now={now} />}
+              <div
+                aria-live="polite"
+                className="flex flex-col gap-2.5 empty:absolute"
+              >
+                {notes.map((note) => (
+                  <p
+                    key={note.key}
+                    className="text-xs text-pretty text-muted-foreground"
+                  >
+                    {note.text}
+                  </p>
+                ))}
+              </div>
             </div>
             {parts !== null && (
               <Controls
@@ -526,45 +535,34 @@ function resultPick(
     : `${where}, fresh session`
 }
 
-/** The rule in words, and its next three times. */
-function Summary({
-  trigger,
-  now,
-}: {
-  trigger: AutomationTrigger
-  now: number
-}) {
-  const { words, next: slots } = describeTrigger(trigger, new Date(now))
-  const times = slots.map(({ at }) => at)
+/** The next three times of a rule. */
+function Times({ trigger, now }: { trigger: AutomationTrigger; now: number }) {
+  const times = describeTrigger(trigger, new Date(now)).next.map(({ at }) => at)
   const clock = useNearClock(times)
   const timeZone = trigger.kind === "time" ? trigger.rule.timeZone : ownZone()
+  if (times.length === 0) return null
   return (
-    <>
-      <p className="text-sm leading-5 font-medium text-pretty">{words}</p>
-      {times.length > 0 && (
-        <ol
-          aria-label={times.length === 1 ? "Next time" : "Next times"}
-          className="flex flex-col gap-0.5 text-ui leading-5 text-muted-foreground num"
-        >
-          {times.map((at, index) => {
-            const next = nextTimes([at], timeZone, clock)
-            return next === null ? null : (
-              <li
-                key={at}
-                className={cn(index === 0 && "font-medium text-foreground")}
-              >
-                <time dateTime={new Date(at).toISOString()}>{next.time}</time>
-                {index === 0 && (
-                  <span className="ml-1.5 font-normal text-muted-foreground">
-                    {next.until}
-                  </span>
-                )}
-              </li>
-            )
-          })}
-        </ol>
-      )}
-    </>
+    <ol
+      aria-label={times.length === 1 ? "Next time" : "Next times"}
+      className="flex flex-col gap-0.5 text-ui leading-5 text-muted-foreground num"
+    >
+      {times.map((at, index) => {
+        const next = nextTimes([at], timeZone, clock)
+        return next === null ? null : (
+          <li
+            key={at}
+            className={cn(index === 0 && "font-medium text-foreground")}
+          >
+            <time dateTime={new Date(at).toISOString()}>{next.time}</time>
+            {index === 0 && (
+              <span className="ml-1.5 font-normal text-muted-foreground">
+                {next.until}
+              </span>
+            )}
+          </li>
+        )
+      })}
+    </ol>
   )
 }
 

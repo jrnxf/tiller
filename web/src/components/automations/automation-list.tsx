@@ -116,10 +116,15 @@ export function AutomationList({
         )}
       </div>
       {away.length > 0 && (
-        <div role="status" className="mt-1 text-xs leading-4.5 text-attn">
-          {away.map((part) => (
-            <p key={part.machine.key}>{awayWords(part, now)}</p>
-          ))}
+        <div className="mt-1 text-xs leading-4.5 text-attn">
+          {away.map((part) => {
+            const { news, rest } = awayWords(part, now)
+            return (
+              <p key={part.machine.key}>
+                <span role="status">{news}</span> {rest}
+              </p>
+            )
+          })}
         </div>
       )}
       {keepers.map(({ machine, away }) => (

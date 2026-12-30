@@ -120,8 +120,9 @@ export function CreatedReceipt({
     },
   })
   return (
+    // The page says "Created" in a live element of its own: the count in here
+    // moves each second, and a live card would be read again each time.
     <div
-      role="status"
       data-panel="created-automation"
       className="@container/receipt animate-in duration-200 ease-out-strong fade-in-0"
     >

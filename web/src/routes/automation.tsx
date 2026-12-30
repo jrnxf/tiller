@@ -205,7 +205,8 @@ type LayoutProps = {
   note: NoteProps
   history: DetailHistoryProps
   /** What the owner must read about an act, or about the machine. */
-  line: { text: string; failed: boolean } | null
+  /** `rest`: words with an age, which a screen reader does not hear move. */
+  line: { text: string; rest?: string; failed: boolean } | null
 }
 
 function Detail({
@@ -330,12 +331,16 @@ function Detail({
       detail.problem !== null
         ? { text: detail.problem, failed: true }
         : away
-          ? {
-              text: keeps
-                ? `${noAnswer}. ${copyWords(detail.inStepAt, now)} A change waits for it.`
-                : `${noAnswer}, so these buttons do not work. This page shows the last state that it gave.`,
-              failed: false,
-            }
+          ? keeps
+            ? {
+                text: `${noAnswer}.`,
+                rest: `${copyWords(detail.inStepAt, now)} A change waits for it.`,
+                failed: false,
+              }
+            : {
+                text: `${noAnswer}, so these buttons do not work. This page shows the last state that it gave.`,
+                failed: false,
+              }
           : detail.late
             ? {
                 text: `The ${reminder ? "push" : "run"} did not start yet. It starts when the machine can start it, and then shows in the history.`,
@@ -419,13 +424,13 @@ function Lines({ layout: { line, detail } }: { layout: LayoutProps }) {
 function Line({ line }: Pick<LayoutProps, "line">) {
   return line === null ? null : (
     <p
-      role={line.failed ? "alert" : "status"}
       className={cn(
         "text-ui leading-5 text-pretty",
         line.failed ? "text-destructive" : "text-muted-foreground",
       )}
     >
-      {line.text}
+      <span role={line.failed ? "alert" : "status"}>{line.text}</span>{" "}
+      {line.rest}
     </p>
   )
 }

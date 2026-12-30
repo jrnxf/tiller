@@ -140,16 +140,29 @@ export function copyWords(inStepAt: number, now: number): string {
   return `This is the copy on this device, last in step ${age} ago.`
 }
 
-/** One line for each machine that gives no list now. */
+/**
+ * One line for each machine that gives no list now. The news goes in a live
+ * element. The rest can hold an age, so it stays out: each step of the age
+ * would be read again.
+ */
 export const awayWords = (
   { machine, automations, inStepAt }: MachineAutomations,
   now: number,
-) =>
+): { news: string; rest: string } =>
   automations === undefined
-    ? `${machine.name} does not answer, so its automations do not show. The page tries again.`
+    ? {
+        news: `${machine.name} does not answer, so its automations do not show. The page tries again.`,
+        rest: "",
+      }
     : machine.keeps
-      ? `${machine.name} does not answer. ${copyWords(inStepAt, now)} A change waits for it.`
-      : `${machine.name} does not answer, so its buttons do not work. The page tries again.`
+      ? {
+          news: `${machine.name} does not answer.`,
+          rest: `${copyWords(inStepAt, now)} A change waits for it.`,
+        }
+      : {
+          news: `${machine.name} does not answer, so its buttons do not work. The page tries again.`,
+          rest: "",
+        }
 
 /** The words of an app that follows no machine. */
 export const NO_MACHINE =
