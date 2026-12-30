@@ -179,6 +179,9 @@ export function ReviewScreen({
   const asked = React.useRef<string | null>(null)
   const { file } = search
   React.useLayoutEffect(() => {
+    // A page that opens again shows its kept list, then reads, then has the
+    // new list. The reading takes the place away, so the next list answers.
+    if (panel.reading) asked.current = null
     if (file === undefined || panel.reading || scroller === null) return
     if (asked.current === `${view} ${file}`) return
     // The first list answers it. A file that comes into the list later must
