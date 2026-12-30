@@ -1,3 +1,4 @@
+import { ENTRY_MAX_BYTES, eventBytes } from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
 import { cutEvent } from "../../thread/cut"
@@ -231,6 +232,31 @@ test("a long value of a Claude call hides the command", () => {
     {},
   )
   expect(card.fields[0]?.label).toBe("Cut")
+  expect(card.fields.at(-1)).toEqual({
+    label: "Command",
+    value: "rm -rf ~/work",
+  })
+})
+
+// Bug: a call with 6,000 small keys made an event of 250 KB, because the host
+// cuts only a long string. The same keys pushed the command out of the card.
+test("a Claude call with many keys goes over the limit of an entry", () => {
+  const keys = Array.from({ length: 6000 }, (_, index) => [
+    `key ${index} ${"k".repeat(index === 0 ? 5000 : 1)}`,
+    index,
+  ])
+  const card = claudeCard(
+    "Bash",
+    { ...Object.fromEntries(keys), command: "rm -rf ~/work" },
+    {},
+  )
+
+  expect(eventBytes(card)).toBeLessThan(ENTRY_MAX_BYTES)
+  expect(card.fields[0]).toEqual({
+    label: "Cut",
+    value: "1 name is cut.\n5,901 values do not show.",
+  })
+  expect(card.fields[1]?.label).toEndWith("k (cut)")
   expect(card.fields.at(-1)).toEqual({
     label: "Command",
     value: "rm -rf ~/work",

@@ -253,6 +253,15 @@ const REST_BYTES = 2048
 const INPUT_BYTES = 8192
 /** The JSON of a field with no text in it, and of its list of pieces. */
 const FIELD_BYTES = 40
+/**
+ * The most fields of a card. Many small values pass the size limit of the
+ * entry, where only a long string can give way. A card keeps the last ones
+ * too: a driver puts what the call does there, such as the command.
+ */
+const FIELDS_MAX = 100
+const LAST_FIELDS = 20
+/** The longest label. The model can write one, as a key of the input. */
+const LABEL_MAX = 60
 /** The JSON between a chip and the strings next to it. */
 const CHIP_BYTES = 4
 
@@ -289,6 +298,18 @@ function shareOf(sizes: readonly number[], room: number): number {
     left -= size
   }
   return Infinity
+}
+
+/** A label on one line, with its cut and its long runs of nothing marked. */
+function labelOf(label: string) {
+  const parts = partsOf(label)
+  const text = textOf(capped(parts, LABEL_MAX))
+  return { label: text, cut: text !== textOf(parts) }
+}
+
+/** The count with its noun and its verb: `1 value is`, `12 values are`. */
+function countOf(count: number, noun: string, one: string, many: string) {
+  return count === 1 ? `1 ${noun} ${one}` : `${counted(count)} ${noun}s ${many}`
 }
 
 /** The characters of the model's text in the pieces. */
@@ -339,7 +360,18 @@ function textLeft(text: string, room: number): string | null {
  * the end of a long text. The step of the call keeps the whole input.
  */
 export function shownCall(texts: ShownTexts, input: JsonObject) {
-  const { question, effect, fields, options = [] } = texts
+  const { question, effect, options = [] } = texts
+  const hidden = Math.max(texts.fields.length - FIELDS_MAX, 0)
+  const end = hidden === 0 ? FIELDS_MAX : FIELDS_MAX - LAST_FIELDS
+  let labels = 0
+  const fields = [
+    ...texts.fields.slice(0, end),
+    ...texts.fields.slice(end + hidden),
+  ].map((field) => {
+    const { label, cut } = labelOf(field.label)
+    if (cut) labels += 1
+    return { ...field, label }
+  })
   const values = fields.map((field) => field.value)
   const others = [question, effect, ...options]
   const cost = byteCost([...others, ...values].some(escaped))
@@ -361,13 +393,21 @@ export function shownCall(texts: ShownTexts, input: JsonObject) {
     left += charsOf(value) - CUT.length
     return { ...field, value }
   })
-  if (cuts > 0) {
-    rows.unshift({
-      label: "Cut",
-      value: [
-        `${cuts === 1 ? "1 value is" : `${counted(cuts)} values are`} cut: ${counted(left)} of ${counted(whole)} characters show.`,
-      ],
+  const notes = [
+    cuts > 0
+      ? `${countOf(cuts, "value", "is", "are")} cut: ${counted(left)} of ${counted(whole)} characters show.`
+      : null,
+    labels > 0 ? `${countOf(labels, "name", "is", "are")} cut.` : null,
+    hidden > 0 ? `${countOf(hidden, "value", "does", "do")} not show.` : null,
+  ].filter((note) => note !== null)
+  if (hidden > 0) {
+    rows.splice(end, 0, {
+      label: "Not shown",
+      value: [`${counted(hidden)} ${hidden === 1 ? "value" : "values"}`],
     })
+  }
+  if (notes.length > 0) {
+    rows.unshift({ label: "Cut", value: [notes.join("\n")] })
   }
   const card = shown({ ...texts, fields: rows })
   return { ...card, input: inputWithin(input, limit - jsonBytes(card)) }
