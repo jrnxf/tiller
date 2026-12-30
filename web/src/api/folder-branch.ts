@@ -65,7 +65,7 @@ export async function readBranchForSend({
  * The branch of `folder`. Undefined: the machine did not say yet. Null: the
  * folder has no branch to show. `known` is false when a send must read it
  * first: no answer came since the page opened the folder, or the last read
- * failed.
+ * failed. A read after a failure has no error yet, and no data.
  */
 export function useFolderBranch({
   client,
@@ -109,5 +109,8 @@ export function useFolderBranch({
   }, [working, folder, away, refetch])
   return folder === null
     ? { branch: null, known: true }
-    : { branch: data, known: isFetchedAfterMount && !isError }
+    : {
+        branch: data,
+        known: isFetchedAfterMount && data !== undefined && !isError,
+      }
 }

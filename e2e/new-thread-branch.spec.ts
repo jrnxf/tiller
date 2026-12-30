@@ -4,8 +4,9 @@
 // before its answer, and the command that the runner gets. The lower
 // tests have the rule of the place, and no send that runs before the read.
 //
-// The bug: I press Send before the branch shows, or while its read fails, and
-// the thread starts in the checkout where another thread works.
+// The bug: I press Send before the branch shows, while its read fails, or while
+// the page reads it again, and the thread starts in the checkout where another
+// thread works.
 import { expect, test } from "@playwright/test"
 import { mkdir } from "node:fs/promises"
 
@@ -68,9 +69,13 @@ test("a send waits for the branch, and stops when its read fails", async ({
   await expect(field).toHaveText("Work beside it")
   expect(created).toEqual([])
 
-  // The next Send reads again. A second press starts no second thread.
+  // A thread that starts there makes the page read again. The next Send does
+  // not start on the failed read. A second press starts no second thread.
   const answer = Promise.withResolvers<boolean>()
   answers = answer.promise
+  const again = page.waitForRequest("**/v1/folder-branch?*")
+  await runner.start("Work here", folder)
+  await again
   await field.press("Enter")
   const sending = page
     .getByRole("button", { name: "Send", exact: true })
