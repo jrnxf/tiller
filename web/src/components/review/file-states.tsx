@@ -13,7 +13,6 @@ const WORDS = {
 } as const
 
 const UNREADABLE = {
-  name: "No diff shows, because the name of this file is not plain text.",
   folder: "No diff shows, because the folder of this file cannot be opened.",
   file: "No diff shows, because this file cannot be read.",
 } as const

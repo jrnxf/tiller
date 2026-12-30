@@ -222,6 +222,12 @@ test("the open file keeps its old diff after the agent edits it", () => {
   expect(staleFiles({ kind: "list", before, after: same }, held).size).toBe(0)
 })
 
+test("a file with a quoted name says it has no diff, and then shows one", () => {
+  const file = changed('"caf\\351.md"', { unreadable: true, added: 3 })
+  expect(fileContent(file, undefined).kind).toBe("waiting")
+  expect(fileContent(file, answer(file.path)).kind).toBe("text")
+})
+
 test("a file that the list did not count shows no diff, or opens a huge one", () => {
   const file = changed("big.ts", { added: 0, removed: 0, uncounted: true })
   expect(fileContent(file, undefined).kind).toBe("waiting")
