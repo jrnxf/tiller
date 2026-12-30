@@ -13,6 +13,7 @@ import {
   formatLiveDuration,
   formatStepDuration,
   isFileId,
+  noticeFromOf,
   shortAge,
   splitAnswer,
   type ChildChats,
@@ -67,6 +68,7 @@ import { PullRequestRow } from "./pull-request-row"
 import { AnsweredQuestionCard } from "./question-card"
 import { QuietChevron, QuietRow, QuietTime, quietButton } from "./quiet-row"
 import { ReminderRow } from "./reminder-row"
+import { useEditMessage } from "./thread-actions"
 import { ChildCard } from "./thread-cards"
 import { ShownFiles, ThreadFiles } from "./thread-files"
 import { CutTurnLine, FailedTurnLine } from "./thread-lines"
@@ -1061,13 +1063,17 @@ function EndLine({
 function OwnerMessage({
   message,
   at,
+  editable,
   waiting = false,
 }: {
   message: ThreadTurn["messages"][number]
   at: number | null
+  /** The pencil can put it back in the field. */
+  editable: boolean
   /** The agent has not read it yet: it is faded, with a clock beside it. */
   waiting?: boolean
 }) {
+  const edit = useEditMessage()
   return (
     <div className="group/message isolate flex flex-col gap-2">
       <DeviceLine message={message} />
@@ -1118,33 +1124,60 @@ function OwnerMessage({
         </div>
       )}
       <div className="-mt-2 flex flex-col">
-        <MessageFoot own text={message.text} at={at} />
+        <MessageFoot
+          own
+          text={message.text}
+          at={at}
+          edit={editable && edit !== null ? () => edit(message) : undefined}
+        />
       </div>
     </div>
   )
 }
 
+/**
+ * The last message of a turn that the owner stopped, for its pencil. Null
+ * when it is not the words of the owner.
+ */
+function stoppedMessage(
+  turn: ThreadTurn,
+): ThreadTurn["messages"][number] | null {
+  if (turn.running || !turn.lines.some((line) => line.kind === "stopped")) {
+    return null
+  }
+  const message = turn.steers.at(-1)?.message ?? turn.messages.at(-1) ?? null
+  return message === null || noticeFromOf(message) !== null ? null : message
+}
+
+type AfterProps = {
+  turn: ThreadTurn
+  step: number | null
+  /** The message with the pencil, or null. */
+  editable: ThreadTurn["messages"][number] | null
+}
+
 /** The messages that the owner sent into the turn, after one of its texts. */
-function Steers({ turn, after }: { turn: ThreadTurn; after: number | null }) {
+function Steers({ turn, step, editable }: AfterProps) {
   return turn.steers
-    .filter((steer) => steer.after === after)
+    .filter((steer) => steer.after === step)
     .map((steer) => (
       <OwnerMessage
         key={steer.id}
         message={steer.message}
         at={steer.at}
+        editable={steer.message === editable}
         waiting={steer.waiting}
       />
     ))
 }
 
 /** What stands after one text of the turn, or before each text at null. */
-function After({ turn, step }: { turn: ThreadTurn; step: number | null }) {
+function After({ turn, step, editable }: AfterProps) {
   const shown = turn.shown.filter((one) => one.after === step)
   return (
     <>
       {shown.length > 0 && <ShownFiles shown={shown} />}
-      <Steers turn={turn} after={step} />
+      <Steers turn={turn} step={step} editable={editable} />
     </>
   )
 }
@@ -1200,6 +1233,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
       ? null
       : answerSource(answerEntry, answerText(turn.answer))
   const reply = source === null ? null : { seq: source.seq, text: source.text }
+  const editable = last ? stoppedMessage(turn) : null
   return (
     // 8px between the blocks of the agent, as T3 Code spaces its rows. The
     // answer of a task stands 8px under the row of the task too: 28px
@@ -1231,6 +1265,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           key={index}
           message={message}
           at={turn.sentAt[index] ?? null}
+          editable={message === editable}
         />
       ))}
       {turn.startLines.map((line, index) => (
@@ -1262,7 +1297,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           <SystemLine key={index} line={line} />
         ),
       )}
-      <After turn={turn} step={null} />
+      <After turn={turn} step={null} editable={editable} />
       {/* The texts before the answer stay in view, while the turn runs and after it ends. */}
       {turn.notes.map((note) => (
         <React.Fragment key={note.step}>
@@ -1272,7 +1307,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             text={note.text}
             streaming={false}
           />
-          <After turn={turn} step={note.step} />
+          <After turn={turn} step={note.step} editable={editable} />
         </React.Fragment>
       ))}
       {turn.answer !== null && (
@@ -1301,7 +1336,9 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           )}
         </div>
       )}
-      {turn.answerStep !== null && <After turn={turn} step={turn.answerStep} />}
+      {turn.answerStep !== null && (
+        <After turn={turn} step={turn.answerStep} editable={editable} />
+      )}
       <Receipts receipts={turn.receipts} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}
       <LiveStep draw={live} close={!ended} />

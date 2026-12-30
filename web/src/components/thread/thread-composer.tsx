@@ -70,11 +70,16 @@ import {
   useDraftFiles,
   type DraftFile,
 } from "./draft-files"
-import { keepSentFile } from "./file-bytes"
+import { fileBytes, keepSentFile } from "./file-bytes"
 import { useFileViewer } from "./file-viewer"
 import { QueueSender } from "./notice-row"
 import { useStopKey } from "./stop-key"
-import { useReportFieldEmpty, useThreadActions } from "./thread-actions"
+import {
+  useReportFieldEmpty,
+  useServeEdit,
+  useThreadActions,
+  type EditMessage,
+} from "./thread-actions"
 import { ThreadEditor, type EditorHandle } from "./thread-editor"
 import { DeliveryLine, type DeliveryAction } from "./thread-lines"
 import { PlusSheet, plusSheetHasRows } from "./thread-phone"
@@ -126,12 +131,28 @@ import { keyAria, keyLabel, keyRow, type KeyChord } from "@/lib/keys"
 import { usePickFocus } from "@/lib/pick-focus"
 import { cn } from "@/lib/utils"
 
-import type { Command, Note, SendHow } from "@jrnxf/tiller/chat/protocol"
+import type {
+  AttachmentRef,
+  Command,
+  Note,
+  QueuedDraft,
+  SendHow,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { ProtocolClient } from "@/api/protocol-client"
 
 /** A message as the field held it. */
 type SentDraft = { text: string; files: readonly DraftFile[] }
+
+/** A queued message on its way back to the field, with its `queue.remove`. */
+type QueueEdit = { message: QueuedDraft; command: Command }
+
+/** The words, the files and the notes of a message that the machine has. */
+type SentWords = {
+  text: string
+  attachments?: readonly AttachmentRef[] | undefined
+  notes?: readonly Note[] | undefined
+}
 
 /**
  * The first message of a thread that the new thread page started, by thread
@@ -399,10 +420,27 @@ export function ThreadComposer({
   }, [stopId, client, threadId])
   const [removing, setRemoving] = React.useState<string | null>(null)
   const [steering, setSteering] = React.useState<string | null>(null)
+  const [editing, setEditing] = React.useState<string | null>(null)
+  // The edits whose remove got no answer: the machine may have done it.
+  const [unsure, setUnsure] = React.useState<readonly QueueEdit[]>([])
+  const queries = useQueryClient()
   const draftFiles = useDraftFiles({
     client,
     limits: controls.attachments,
     onError: setError,
+    readSent: async (ref, bytes) => {
+      if (!bytes) return (await client.attachmentFile(ref.id, false)).blob
+      const { id: key, name, kind, bytes: size } = ref
+      return queries.fetchQuery(
+        fileBytes(client, threadId, {
+          key,
+          name,
+          kind,
+          bytes: size,
+          local: null,
+        }),
+      )
+    },
   })
   const { files, refs, hold } = draftFiles
   const editor = React.useRef<EditorHandle>(null)
@@ -410,7 +448,6 @@ export function ThreadComposer({
   // In the dock of the review, the letters are the keys of the review.
   useTypeToField(field, focusEditor, !docked)
   const view = useFileViewer()
-  const queries = useQueryClient()
   const addFiles = (picked: File[]) =>
     editor.current?.insertFiles(draftFiles.add(picked))
   // The words and the files of each message on its way, by draft id: a
@@ -687,30 +724,148 @@ export function ThreadComposer({
   ) {
     const { draft } = message.command
     setOutgoing((all) => all.filter((o) => o.command.draft.id !== draft.id))
-    // A take back calls this after an await, so the draft is read from the
-    // store, not from the render. The text comes back to the field, unless
-    // the owner wrote there since. The notes come back before the notes of
-    // the tray, so none is lost.
+    intoField({
+      // A message that waited has its words nowhere else.
+      over: outbox !== null,
+      back: () =>
+        draftFiles.restore(sent?.files ?? [], sent?.text ?? draft.text),
+      notes: draft.notes,
+    })
+  }
+
+  /**
+   * Puts the words and the notes of a message in the field. `over`: also
+   * when the owner wrote there since. Then the draft stays, after the words.
+   */
+  function intoField({
+    over,
+    back: words,
+    notes: backNotes = [],
+  }: {
+    over: boolean
+    back: () => string
+    notes: readonly Note[] | undefined
+  }) {
+    // Some callers come after an await, so the draft is read from the store,
+    // not from the render. The notes come back before the notes of the tray,
+    // so none is lost.
     const now = appDrafts.read(threadId)
     // The store has no names of files, so the field gives the text with them.
     const { text: inField } = draftNow.current
     const kept = storedText(inField) === now.text ? inField : now.text
     const blank = kept.trim() === ""
-    // A message that waited has its words nowhere else.
-    if (blank || now.text.trim() === "" || outbox !== null) {
-      const back = draftFiles.restore(
-        sent?.files ?? [],
-        sent?.text ?? draft.text,
+    if (blank || now.text.trim() === "" || over) {
+      const back = words()
+      setText(
+        [back, blank ? "" : kept].filter((part) => part !== "").join("\n\n"),
       )
-      setText(blank ? back : `${back}\n\n${kept}`)
     }
-    if (draft.notes !== undefined && draft.notes.length > 0) {
+    if (backNotes.length > 0) {
       appDrafts.write(threadId, {
-        notes: uniqueNotes([...draft.notes, ...now.notes]),
+        notes: uniqueNotes([...backNotes, ...now.notes]),
       })
     }
     field.current?.focus()
   }
+
+  /**
+   * Puts a message that the machine has in the field, and gives its text
+   * there. `at`: when its files left, or null while the log holds them.
+   */
+  function sentIntoField(message: SentWords, at: number | null): string {
+    let text = ""
+    intoField({
+      over: true,
+      back: () => {
+        text = draftFiles.restoreSent(
+          message.attachments ?? [],
+          message.text,
+          at,
+        )
+        return text
+      },
+      notes: message.notes,
+    })
+    return text
+  }
+
+  /**
+   * The pencil of a queued message. The message comes to the field only when
+   * the machine took it out of the queue, so it never runs and is edited too.
+   */
+  async function editQueued(id: string) {
+    const message = state?.queued.find((q) => q.id === id)
+    if (message === undefined) return
+    // The machine does a command once, so a second press asks the same one.
+    const edit = unsure.find((one) => one.message.id === id) ?? {
+      message,
+      command: removeCommand(threadId, id),
+    }
+    setEditing(id)
+    const answer = await takeQueued(edit)
+    setEditing(null)
+    setError(
+      answer?.code === REFUSAL.queuedUnknown
+        ? "This message left the queue already, so it did not come back to the field."
+        : (answer?.reason ?? null),
+    )
+  }
+
+  async function takeQueued(edit: QueueEdit) {
+    const answer = await run(edit.command)
+    const { message } = edit
+    // No code: the answer did not come, so the message can be out.
+    const open = answer !== null && answer !== "held" && answer.code === null
+    setUnsure((all) => [
+      ...all.filter((one) => one.message.id !== message.id),
+      ...(open ? [edit] : []),
+    ])
+    if (answer === null) sentIntoField(message, message.at ?? null)
+    return answer === "held" ? null : answer
+  }
+
+  // An edit with no answer whose message left the queue: the same command
+  // again tells whether the edit took it out, or the message started.
+  const settling = React.useRef(false)
+  const settle = React.useEffectEvent(async (now: typeof state) => {
+    if (settling.current) return
+    settling.current = true
+    const left = unsure.filter(
+      ({ message }) => now?.queued.some((q) => q.id === message.id) === false,
+    )
+    for (const edit of left) {
+      const answer = await takeQueued(edit)
+      if (answer?.code !== null) setError(null)
+    }
+    settling.current = false
+  })
+  React.useEffect(() => {
+    if (unsure.length === 0 || editing !== null) return
+    // A new state is a sign that the machine answers again.
+    queueMicrotask(() => void settle(state))
+  }, [state, unsure.length, editing])
+
+  // The last stopped message that came back, and its text in the field.
+  const returned = React.useRef<{ text: string; back: string } | null>(null)
+  /** The pencil of a stopped message, which stays in the thread. */
+  const editStopped: EditMessage = (message) => {
+    const { attachments = [], notes: own = [], text: words } = message
+    const now = draftNow.current
+    const last = returned.current
+    // A second press must not put the message there twice.
+    const there =
+      last !== null &&
+      last.text === words &&
+      now.text.includes(last.back) &&
+      attachments.every((ref) => now.files.some((f) => f.ref?.id === ref.id)) &&
+      own.every((note) => now.notes.some(({ id }) => id === note.id))
+    if (there) {
+      field.current?.focus()
+      return
+    }
+    returned.current = { text: words, back: sentIntoField(message, null) }
+  }
+  useServeEdit(editStopped, !controls.off)
 
   /** "Take back" of a message that waits on this device. */
   async function takeBack(message: Outgoing) {
@@ -872,13 +1027,11 @@ export function ThreadComposer({
         : {
             status: <QueueSender from={notice} />,
           }),
-      // Only the words of the owner go into a turn that runs, and a message
-      // with a setup needs a turn of its own.
-      ...(steers &&
-      notice === null &&
-      q.session === undefined &&
-      q.options === undefined
-        ? { steers: true }
+      // Only the words of the owner go into a turn that runs or back to the
+      // field. A message with a setup needs a turn of its own, and the field
+      // cannot hold the setup.
+      ...(notice === null && q.session === undefined && q.options === undefined
+        ? { steers, edits: !controls.off }
         : {}),
     }
   })
@@ -1022,6 +1175,10 @@ export function ThreadComposer({
                 steer={{
                   run: (id) => void steerQueued(id),
                   pending: steering,
+                }}
+                edit={{
+                  run: (id) => void editQueued(id),
+                  pending: editing,
                 }}
                 inFlow={docked}
                 remove={{
