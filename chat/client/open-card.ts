@@ -33,8 +33,8 @@ export type OpenApprovalCard = {
   /** The answers of the approval. Absent: Approve and Deny. */
   options?: ApprovalOption[]
   /**
-   * The fields of the card. A runner approval of a Claude tool has none.
-   * Absent in a card that a source builds by hand.
+   * The fields of the card, such as the command of a Bash call. Absent in a
+   * card that a source builds by hand.
    */
   fields?: ApprovalField[]
   /** The pull request of a `pr.open` card of the host. */

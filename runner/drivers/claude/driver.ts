@@ -86,6 +86,7 @@ import { AskRefused, stoppedResult } from "../../queue/types"
 import { callerRank } from "../../tools/modes"
 import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { scrubSecrets } from "../scrub"
+import { claudeCard } from "./asks"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
 import { claudeModelChoices, reportDefaultModel } from "./default-model"
@@ -859,9 +860,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         toolUseId: options.toolUseID,
         input: toJsonObject(input),
         reason: options.decisionReason ?? null,
-        question: options.title ?? `Claude wants to use ${toolName}.`,
-        effect: options.description ?? "",
-        fields: [],
+        ...claudeCard(toolName, input, options),
         body: null,
         calls: 1,
       }

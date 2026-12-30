@@ -178,7 +178,7 @@ function changesText(changes: {
 /**
  * The facts of an approval: its fields, and for a `pr.open` card the pull
  * request and the size of the changes. Each row shows only when the event
- * fills it, so a runner approval of a Claude tool shows none.
+ * fills it.
  */
 function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
   const fields = card.fields ?? []

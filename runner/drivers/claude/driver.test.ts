@@ -389,6 +389,7 @@ describe("the Claude driver", () => {
           toolUseId: toolUseID,
           step: step?.type === "step.start" ? step.step : -1,
           input: { name: "groceries" },
+          fields: [{ label: "name", value: "groceries" }],
         },
       },
     )
