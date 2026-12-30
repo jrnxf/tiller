@@ -5,7 +5,8 @@
 //
 // A change of the files marks the diffs that can be old (`changed`). Those
 // near the view read again at once, and the others when they come near. A
-// file that can be a renamed one reads also far from the view.
+// file that can be a renamed one reads also far from the view, and so do the
+// files whose answers name the same old path.
 import * as React from "react"
 
 import { createReadQueue } from "./read-queue"
@@ -58,6 +59,8 @@ type Render = Source & {
   closed: (path: string) => boolean
   /** The files that can be renamed ones, each with a stamp. */
   maybe: ReadonlyMap<string, string>
+  /** The files whose answers do not agree, each with a stamp of them. */
+  claims: ReadonlyMap<string, string>
   /** The files with a viewed mark: they need an answer, also a closed one. */
   marked: ReadonlySet<string>
   onRead: (scope: string, path: string, read: FileRead) => void
@@ -69,6 +72,8 @@ function createReads(first: Render) {
   let again = new Set(first.reads.keys())
   /** The stamp of `maybe` at the last read of a file. */
   const stamps = new Map<string, string | undefined>()
+  /** The stamp of `claims` at the last read of a file. */
+  const claimed = new Map<string, string | undefined>()
   /** The reads that run, each with its own signal. */
   const asking = new Map<string, AbortSignal>()
   /** Who waits for the last answer of a file, and if one before it differed. */
@@ -97,6 +102,7 @@ function createReads(first: Render) {
     const old = again.delete(path)
     asking.set(path, signal)
     stamps.set(path, now.maybe.get(path))
+    claimed.set(path, now.claims.get(path))
     const next: FileRead = await queryClient
       .fetchQuery({
         queryKey,
@@ -115,6 +121,7 @@ function createReads(first: Render) {
     if (signal.aborted) {
       if (old) again.add(path)
       stamps.delete(path)
+      claimed.delete(path)
       return
     }
     const before = now.reads.get(path)
@@ -135,8 +142,15 @@ function createReads(first: Render) {
   /** The review needs the answer: it shows the diff, or checks a mark. */
   const needs = (path: string) => now.marked.has(path) || !now.closed(path)
 
+  /** The last answer of the file does not agree with another one. */
+  const argues = (path: string) => {
+    const claim = now.claims.get(path)
+    if (claim === undefined) return false
+    return claim !== claimed.get(path) || again.has(path)
+  }
   /** The file can be a renamed one, and its last read does not know. */
-  const due = (path: string) => now.maybe.get(path) !== stamps.get(path)
+  const due = (path: string) =>
+    argues(path) || now.maybe.get(path) !== stamps.get(path)
 
   const queue = createReadQueue({
     ask,
@@ -145,7 +159,9 @@ function createReads(first: Render) {
       const hides = (path: string) => now.closed(path) || !near.has(path)
       return [
         ...[...now.marked].filter(now.closed),
-        ...[...now.maybe.keys()].filter((path) => due(path) && hides(path)),
+        ...[...new Set([...now.claims.keys(), ...now.maybe.keys()])].filter(
+          (path) => due(path) && hides(path),
+        ),
       ]
     },
     wants: (path) =>
@@ -179,7 +195,11 @@ function createReads(first: Render) {
         again = new Set(render.reads.keys())
         asking.clear()
         stamps.clear()
+        claimed.clear()
       }
+      // The answers agree again, so the next dispute is a new one.
+      for (const path of claimed.keys())
+        if (!now.claims.has(path)) claimed.delete(path)
       for (const path of waits.keys())
         if (moved || now.client === null || !needs(path)) settle(path, "left")
       queue.pump()
@@ -286,6 +306,7 @@ export function useReviewReads({
       onRead,
       closed: () => false,
       maybe: new Map(),
+      claims: new Map(),
       marked: new Set(),
     }),
   )
@@ -300,8 +321,17 @@ export function useReviewReads({
   const update = (
     closed: (path: string) => boolean,
     marked: ReadonlySet<string>,
-    maybe: ReadonlyMap<string, string>,
-  ) => store.update({ ...source, scope, reads, onRead, closed, marked, maybe })
+    renames: Pick<Render, "maybe" | "claims">,
+  ) =>
+    store.update({
+      ...source,
+      scope,
+      reads,
+      onRead,
+      closed,
+      marked,
+      ...renames,
+    })
   return {
     reads,
     updated,

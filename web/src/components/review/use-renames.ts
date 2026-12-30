@@ -29,10 +29,10 @@ export function useRenames(
   const [held, setHeld] = React.useState(pairs.files)
   const kept = keepFiles(held, pairs.files)
   if (kept !== held) setHeld(kept)
-  const { moved } = pairs
+  const { more: left, moved, reads: drawn, claims } = pairs
   const at = React.useCallback(
     (path: string) => moved.get(path) ?? path,
     [moved],
   )
-  return { files: kept, more: pairs.more, moved, at }
+  return { files: kept, more: left, moved, reads: drawn, claims, at }
 }

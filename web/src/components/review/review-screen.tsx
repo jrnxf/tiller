@@ -134,7 +134,7 @@ export function ReviewScreen({
   const kept = keepFiles(files, listed)
   if (kept !== files) setFiles(kept)
   const {
-    reads,
+    reads: answers,
     updated,
     onSeen,
     update,
@@ -152,8 +152,8 @@ export function ReviewScreen({
     scroller,
   })
   const listedMore = panel.reading ? 0 : panel.list.more
-  const paired = useRenames(kept, listedMore, reads)
-  const { at, moved } = paired
+  const paired = useRenames(kept, listedMore, answers)
+  const { at, moved, reads, claims } = paired
   const maybe = React.useMemo(
     () => maybeRenamed({ files: kept, more: listedMore }),
     [kept, listedMore],
@@ -202,7 +202,9 @@ export function ReviewScreen({
   const shut = new Set(
     all.filter((one) => !isOpen(one)).map(({ path }) => path),
   )
-  React.useEffect(() => update((path) => shut.has(path), checks, maybe))
+  React.useEffect(() =>
+    update((path) => shut.has(path), checks, { maybe, claims }),
+  )
   useLiveReads({ scope, files: kept, turns, changed })
 
   // --- The files that show ----------------------------------------------------

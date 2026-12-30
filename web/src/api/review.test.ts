@@ -173,6 +173,44 @@ test("the old path of a renamed file stays away after the rename ends", () => {
   expect(cut.files.length + cut.more).toBe(4)
 })
 
+test("a new file shows the diff of a rename that another file has", () => {
+  const from = "old/zone.ts"
+  const news = ["a/one.ts", "b/two.ts"].map((path) =>
+    changed(path, { isNew: true, added: 9, removed: 0 }),
+  )
+  const files = [...news, changed(from, { isDeleted: true, added: 0 })]
+  const list = { files, more: 0 }
+  // The first answer came before the better match of the old file.
+  const reads = new Map<string, FileRead>([
+    ["a/one.ts", answer("a/one.ts", { from })],
+    ["b/two.ts", answer("b/two.ts", { from })],
+  ])
+  const both = pairRenames(list, reads)
+  expect(both.moved).toEqual(new Map([[from, "a/one.ts"]]))
+  expect(both.reads.has("b/two.ts")).toBe(false)
+  expect([...both.claims.keys()]).toEqual(["a/one.ts", "b/two.ts"])
+  // The same answers ask for no more reads.
+  expect(pairRenames(list, new Map(reads)).claims).toEqual(both.claims)
+
+  // The first file reads again.
+  reads.set("a/one.ts", answer("a/one.ts"))
+  const settled = pairRenames(list, reads)
+  expect(settled.moved).toEqual(new Map([[from, "b/two.ts"]]))
+  expect(settled.reads).toBe(reads)
+  expect(settled.claims.size).toBe(0)
+
+  // Its read fails: the old answer gives way to the good one.
+  reads.set("a/one.ts", {
+    failed: "The read took too long.",
+    last: answer("a/one.ts", { from }),
+  })
+  const failed = pairRenames(list, reads)
+  expect(failed.moved).toEqual(new Map([[from, "b/two.ts"]]))
+  expect(failed.reads.get("a/one.ts")).toEqual({
+    failed: "The read took too long.",
+  })
+})
+
 test("the next file key stops at a folded file", () => {
   const order = ["a.ts", "b.ts", "c.ts", "d.ts"].map((path) => changed(path))
   // b.ts is folded, and the filter or "Hide viewed" took c.ts away.

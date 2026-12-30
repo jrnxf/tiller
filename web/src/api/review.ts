@@ -162,6 +162,17 @@ export type Renames = {
   more: number
   /** The new path of each old path that has no row of its own now. */
   moved: ReadonlyMap<string, string>
+  /**
+   * The reads to draw. A row whose answer names an old path that it does not
+   * have waits: that answer is a diff against a file that the row does not
+   * show.
+   */
+  reads: FileReads
+  /**
+   * The files to read again, because their answers do not agree, each with a
+   * stamp of those answers. The same stamp after a read asks no more.
+   */
+  claims: ReadonlyMap<string, string>
 }
 
 const NONE: ReadonlySet<string> = new Set()
@@ -172,6 +183,12 @@ const NO_PATHS: ReadonlyMap<string, string> = new Map()
  * new file tells of a rename. So the two rows show until it comes, and they
  * come back when a later answer has no `from`. The counts of a renamed file
  * are those of its diff.
+ *
+ * An answer is as old as its read. So two answers can name one old path,
+ * when a better match came after the first one. The runner gives an old path
+ * to one file only, so one of them is wrong. The first file keeps the pair
+ * for now, and each of them reads again. An answer whose last read failed is
+ * the older one, so it gives way.
  */
 export function pairRenames(
   list: { files: readonly ChangedFile[]; more: number },
@@ -179,16 +196,29 @@ export function pairRenames(
 ): Renames {
   const rows = new Map(list.files.map((file) => [file.path, file]))
   const moved = new Map<string, string>()
+  /** The answers that name an old path, by that path. */
+  const named = new Map<string, FileDiff[]>()
+  for (const { path } of list.files) {
+    const answer = answerOf(reads.get(path))
+    if (answer?.from === undefined) continue
+    named.set(answer.from, [...(named.get(answer.from) ?? []), answer])
+  }
+  const refused = new Set<string>()
   let { more } = list
   const paired = list.files.map((file): ReviewFile => {
     const answer = answerOf(reads.get(file.path))
     const from = answer?.from
-    if (!file.isNew || !answer || from === undefined || moved.has(from))
-      return file
+    if (!answer || from === undefined) return file
     // The list is newer than the answer: the old path is a file again. A
     // list over its limit can hold the old path past its end.
     const old = rows.get(from)
-    if (old === undefined ? more === 0 : !old.isDeleted) return file
+    const free = old === undefined ? more > 0 : old.isDeleted
+    const rivals = named.get(from) ?? []
+    const first = rivals.find((one) => reads.get(one.path) === one) ?? rivals[0]
+    if (!file.isNew || first !== answer || !free) {
+      refused.add(file.path)
+      return file
+    }
     if (old === undefined) more -= 1
     moved.set(from, file.path)
     const hunks = answer.state === "text" ? hunksOf(answer) : null
@@ -201,8 +231,28 @@ export function pairRenames(
       uncounted: answer.cut === true || answer.state === "too_large",
     }
   })
-  if (moved.size === 0) return { ...list, moved: NO_PATHS }
-  return { files: paired.filter((file) => !moved.has(file.path)), more, moved }
+  const files =
+    moved.size === 0
+      ? list.files
+      : paired.filter((file) => !moved.has(file.path))
+  if (refused.size === 0) return { files, more, moved, reads, claims: NO_PATHS }
+  const drawn = new Map(reads)
+  for (const path of refused) {
+    const read = reads.get(path)
+    if (typeof read === "object" && read !== null && "failed" in read)
+      drawn.set(path, { failed: read.failed })
+    else drawn.delete(path)
+  }
+  const claims = new Map<string, string>()
+  for (const [from, answers] of named) {
+    if (!answers.some(({ path }) => refused.has(path))) continue
+    const stamp = JSON.stringify([
+      from,
+      answers.map((one) => [one.path, one.key]),
+    ])
+    for (const { path } of answers) claims.set(path, stamp)
+  }
+  return { files, more, moved, reads: drawn, claims }
 }
 
 /**
