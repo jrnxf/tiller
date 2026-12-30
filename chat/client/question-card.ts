@@ -157,11 +157,16 @@ export function closedQuestionOf(
             : `You skipped ${questions.length} questions.`,
       }
     }
-    case "cancelled":
+    case "cancelled": {
+      const [first] = questions
       return {
         kind: "unanswered",
-        text: "The turn ended before you answered.",
+        text:
+          questions.length === 1 && first !== undefined
+            ? `Closed before you answered: ${first.question}`
+            : `Closed before you answered ${questions.length} questions.`,
       }
+    }
     // A close state from a newer runner: the card closed with no answer
     // that this reader can show.
     case "closed":

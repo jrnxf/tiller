@@ -64,9 +64,12 @@ export function inTerminal(step: StreamStep): boolean {
 export function CallDetail({
   step,
   inputAction,
+  foot = "",
 }: {
   step: StreamStep
   inputAction?: React.ReactNode
+  /** One line under the output, as "Ran for 2s". */
+  foot?: string
 }) {
   const withAction = (block: React.ReactNode) =>
     // A plain value that React renders as nothing (undefined, null, a boolean
@@ -82,19 +85,19 @@ export function CallDetail({
         {inputAction}
       </div>
     )
-  // The thread view does not reach this wrap or the diff wrap today: a thread
-  // `step.start` has no format. They stay so a format tag keeps the action.
   if (inTerminal(step)) {
     return withAction(
       <TerminalBlock
         view={callTerminal(step)}
         startedAt={step.callStartedAt}
         limitSec={step.limitSec}
+        foot={foot}
       />,
     )
   }
   const diff = callDiff(step)
-  // The same as the terminal wrap: no thread step reaches it today.
+  // The thread view does not reach this wrap today: a thread `step.start`
+  // has no format. It stays so a format tag keeps the action.
   if (diff !== null && diff.text !== null) {
     return withAction(<DiffBlock view={diff.view} text={diff.text} />)
   }
@@ -112,6 +115,9 @@ export function CallDetail({
           value={step.output}
           destructive={showsError(step)}
         />
+      )}
+      {foot !== "" && (
+        <p className="meta-size leading-4 text-muted-foreground">{foot}</p>
       )}
     </div>
   )

@@ -37,6 +37,7 @@ import type {
   Driver,
   QuestionAnswer,
   QuestionAsk,
+  TaskEnded,
   TaskStopped,
   TasksEnded,
   TurnOutcome,
@@ -134,6 +135,7 @@ export type SinkCall =
   | { kind: "tasks"; list: readonly ThreadTask[] }
   | { kind: "tasksEnded"; ended: TasksEnded }
   | { kind: "pending"; list: readonly string[] }
+  | { kind: "taskEnded"; ended: TaskEnded }
   | { kind: "taskStopped"; stopped: TaskStopped }
 
 /**
@@ -182,6 +184,7 @@ export function recordingSink(
     tasks: (list) => calls.push({ kind: "tasks", list }),
     tasksEnded: (ended) => calls.push({ kind: "tasksEnded", ended }),
     pending: (list) => calls.push({ kind: "pending", list }),
+    taskEnded: (ended) => calls.push({ kind: "taskEnded", ended }),
     taskStopped: (stopped) => calls.push({ kind: "taskStopped", stopped }),
     mode: (turn, mode) => calls.push({ kind: "mode", turn, mode }),
     modeChanged: (mode) => calls.push({ kind: "modeChanged", mode }),

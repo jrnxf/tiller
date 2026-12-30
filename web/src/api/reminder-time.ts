@@ -1,23 +1,11 @@
+import { clockTime, localDay, shortDay } from "@/lib/message-time"
+
 import type { ReminderLine } from "@jrnxf/tiller/chat/client"
-
-const pad = (n: number) => String(n).padStart(2, "0")
-
-/** The calendar day of a time, in the zone of the browser. */
-const localDay = (at: Date) =>
-  `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
-
-const clock = (at: Date) =>
-  at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 
 /** "9:00 AM", with its day when that is not the day of `near`. */
 function timeNear(at: Date, near: Date): string {
-  if (localDay(at) === localDay(near)) return clock(at)
-  const day = at.toLocaleDateString([], {
-    month: "short",
-    day: "numeric",
-    ...(at.getFullYear() === near.getFullYear() ? {} : { year: "numeric" }),
-  })
-  return `${day}, ${clock(at)}`
+  if (localDay(at) === localDay(near)) return clockTime(at)
+  return `${shortDay(at, near)}, ${clockTime(at)}`
 }
 
 /**
@@ -36,6 +24,8 @@ export function reminderTime(
   const shown = new Date(line.shownAt)
   // The day of the due time holds for both when they are on one day.
   const shownText =
-    localDay(shown) === localDay(due) ? clock(shown) : timeNear(shown, today)
+    localDay(shown) === localDay(due)
+      ? clockTime(shown)
+      : timeNear(shown, today)
   return `due ${timeNear(due, today)}, shown ${shownText}`
 }

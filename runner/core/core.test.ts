@@ -4223,6 +4223,10 @@ describe("the summary facts", () => {
     const first = await failedStart()
     expect(first).toHaveLength(1)
     expect(first[0]?.turn).toBeUndefined()
+    // The row of the thread opens the reason.
+    expect(first[0]?.event).toMatchObject({
+      reason: expect.stringMatching(/^The group \d+ still runs\.$/),
+    })
     expect(await failedStart()).toEqual(first)
   })
 

@@ -11,6 +11,7 @@ import {
   createThreadTurnsCache,
   summaryStatus,
   threadStatus,
+  answersRowAbove,
   threadTurns,
 } from "./thread-turns"
 
@@ -667,7 +668,7 @@ describe("threadTurns", () => {
       },
     ])
     expect(threadTurns({ log: stopped, now: 7 * s, clock })[0]?.lines).toEqual([
-      { kind: "stopped", text: "You stopped this turn." },
+      { kind: "stopped", text: "You stopped this turn.", at: 5 * s },
     ])
   })
 
@@ -697,7 +698,7 @@ describe("threadTurns", () => {
       { turn: "a", at: 6 * s, body: result("error") },
     ])
     expect(threadTurns({ log: stopped, now: 7 * s, clock })[0]?.lines).toEqual([
-      { kind: "stopped", text: "You stopped this turn." },
+      { kind: "stopped", text: "You stopped this turn.", at: 5 * s },
     ])
     // A cause that this reader does not know keeps the rule of the next entry.
     const newer = play([
@@ -707,7 +708,7 @@ describe("threadTurns", () => {
       { turn: "a", at: 6 * s, body: result("error") },
     ])
     expect(threadTurns({ log: newer, now: 7 * s, clock })[0]?.lines).toEqual([
-      { kind: "stopped", text: "You stopped this turn." },
+      { kind: "stopped", text: "You stopped this turn.", at: 5 * s },
     ])
   })
 
@@ -740,19 +741,23 @@ describe("threadTurns", () => {
     const line = (state: string) =>
       threadTurns({ log: answered(state), now: 3 * s, clock })[0]?.answers
     expect(line("approved")).toEqual([
-      { kind: "approved", text: "You approved `pr.open`. It runs now." },
+      { kind: "approved", text: "Approved: open a pull request", at: 2 * s },
     ])
-    expect(line("not_used")).toEqual([
+    expect(line("not_used")).toMatchObject([
       {
         kind: "approved",
-        text: "You approved `pr.open`. The agent did not use it.",
+        text: "Approved: open a pull request",
+        detail: { foot: "The agent did not use it" },
       },
     ])
-    expect(line("denied")).toEqual([
-      { kind: "denied", text: "You denied this step." },
+    expect(line("denied")).toMatchObject([
+      { kind: "denied", text: "Denied: open a pull request" },
     ])
-    expect(line("cancelled")).toEqual([
-      { kind: "unanswered", text: "The turn ended before you answered." },
+    expect(line("cancelled")).toMatchObject([
+      {
+        kind: "unanswered",
+        text: "Closed before you answered: open a pull request",
+      },
     ])
   })
 
@@ -800,17 +805,17 @@ describe("threadTurns", () => {
       [
         "approved",
         "session",
-        "You approved `Bash` with “Allow for this session”. It runs now.",
+        "Approved with “Allow for this session”: run bun run migrate",
       ],
-      ["denied", "never", "You denied this step with “Reject always”."],
+      ["denied", "never", "Denied with “Reject always”: run bun run migrate"],
       // A once-option reads as a plain answer.
-      ["approved", "once", "You approved `Bash`. It runs now."],
+      ["approved", "once", "Approved: run bun run migrate"],
       // A kind that does not fit the state.
-      ["denied", "session", "You denied this step."],
-      ["approved", "never", "You approved `Bash`. It runs now."],
+      ["denied", "session", "Denied: run bun run migrate"],
+      ["approved", "never", "Approved: run bun run migrate"],
       // An id that the approval does not offer, and no id.
-      ["approved", "gone", "You approved `Bash`. It runs now."],
-      ["approved", null, "You approved `Bash`. It runs now."],
+      ["approved", "gone", "Approved: run bun run migrate"],
+      ["approved", null, "Approved: run bun run migrate"],
     ]
     for (const [state, option, expected] of cases) {
       expect({ state, option, text: text(state, option) }).toMatchObject({
@@ -819,7 +824,7 @@ describe("threadTurns", () => {
     }
   })
 
-  test("an approved call that ended no longer says it runs now", () => {
+  test("an approval opens the call that it answered", () => {
     const lines: Line[] = [
       { turn: "a", at: 0, body: message("Write the notes") },
       { turn: "a", at: 0, body: runStart() },
@@ -867,17 +872,21 @@ describe("threadTurns", () => {
     expect(runs?.waiting).toBe(false)
     expect(runs?.fold).toMatchObject({ live: true })
     expect(runs?.liveStep?.argument).toContain("bun run notes")
-    expect(runs?.answers).toEqual([
-      { kind: "approved", text: "You approved `Bash`. It runs now." },
+    expect(runs?.answers).toMatchObject([
+      {
+        kind: "approved",
+        text: "Approved: run bun run notes",
+        detail: { kind: "call", step: { status: "running" } },
+      },
     ])
     const ended = play([
       ...lines,
       ...bash("a", 1, "bun run notes", 1 * s, 4 * s).slice(2),
       ...say("a", 2, "Done.", 5 * s),
     ])
-    expect(threadTurns({ log: ended, now: 7 * s, clock })[0]?.answers).toEqual([
-      { kind: "approved", text: "You approved `Bash`." },
-    ])
+    expect(
+      threadTurns({ log: ended, now: 7 * s, clock })[0]?.answers,
+    ).toMatchObject([{ detail: { kind: "call", step: { status: "done" } } }])
   })
 
   test("a stop line ends the turn by the log alone, and a cancelled merge does not", () => {
@@ -999,7 +1008,11 @@ describe("threadTurns", () => {
     ])
     const [turn] = threadTurns({ log, now: 3 * s, clock })
     expect(turn?.lines).toEqual([
-      { kind: "limit", text: "You hit the 5h limit. It resets at 18:00." },
+      {
+        kind: "limit",
+        at: 2 * s,
+        text: "You hit the 5h limit. It resets at 18:00.",
+      },
     ])
   })
 
@@ -1038,7 +1051,13 @@ describe("threadTurns", () => {
       return [turn?.lines, turn?.cut?.action, turn?.lineEnds, pill]
     }
     expect(at(resetsAt * 1000 - 1)).toEqual([
-      [{ kind: "limit", text: "You hit the 5h limit. It resets at 16:00." }],
+      [
+        {
+          at: 2 * s,
+          kind: "limit",
+          text: "You hit the 5h limit. It resets at 16:00.",
+        },
+      ],
       "retry",
       true,
       "done",
@@ -1581,7 +1600,7 @@ describe("the child steps", () => {
       },
     ])
     expect(threadTurns({ log, now: 7 * s, clock })[0]?.lines).toEqual([
-      { kind: "stopped", text: "You stopped the fix of #421." },
+      { kind: "stopped", text: "You stopped the fix of #421.", at: 5 * s },
     ])
   })
 
@@ -1735,6 +1754,62 @@ describe("the task turns", () => {
     const turns = threadTurns({ log, now: 63 * s, clock })
     expect(turns.map((turn) => turn.origin)).toEqual([null, "task"])
     expect(turns[1]?.messages).toEqual([])
+    // Nothing in this log names the task, so the turn shows the old marker.
+    expect(turns.map((turn) => turn.marker)).toEqual([false, true])
+  })
+
+  // Bug: the row said "A background task ended." for each task, and the
+  // owner could not see which task it was, how it ended or what it wrote.
+  test("each task that ended has a row that names it and opens its output", () => {
+    const end = (task: string, more: Record<string, unknown>): Line => ({
+      turn: null,
+      at: 60 * s,
+      body: { type: "task.ended", task, kind: "shell", exitCode: 0, ...more },
+    })
+    const log = play([
+      { turn: "a", at: 0, body: message("Run the import and the tests") },
+      { turn: "a", at: 0, body: runStart() },
+      { turn: "a", at: 2 * s, body: result("success") },
+      end("t1", {
+        status: "completed",
+        description: "Run the full import",
+        command: "bun run import --all",
+        durationMs: 1_540_000,
+        output: "1,204 rows\n",
+      }),
+      end("t2", {
+        status: "failed",
+        description: "bun test",
+        command: "bun test",
+        exitCode: 1,
+        output: null,
+      }),
+      { turn: "b", at: 60 * s, body: { ...runStart(true), origin: "task" } },
+      { turn: "b", at: 62 * s, body: result("success") },
+    ])
+    const turns = threadTurns({ log, now: 63 * s, clock })
+    expect(turns.map((turn) => turn.marker)).toEqual([false, false])
+    expect(turns.map((turn, i) => answersRowAbove(turn, turns[i - 1]))).toEqual(
+      [false, true],
+    )
+    expect(turns.flatMap((turn) => turn.lines)).toMatchObject([
+      {
+        kind: "taskDone",
+        text: "Finished: run the full import",
+        at: 60 * s,
+        detail: {
+          kind: "terminal",
+          foot: "Ran for 25m 40s",
+          view: { end: { kind: "exit", code: 0 }, head: "1,204 rows" },
+        },
+      },
+      {
+        kind: "taskFailed",
+        text: "Failed: bun test",
+        // The output is gone. That is not an empty output.
+        detail: { view: { end: { code: 1 }, cut: { at: "all" } } },
+      },
+    ])
   })
 
   test("a stop of a task, written with no turn, shows on the last turn and names the task", () => {
