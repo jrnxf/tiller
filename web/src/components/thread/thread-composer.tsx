@@ -46,6 +46,7 @@ import { REFUSAL, type Draft } from "@jrnxf/tiller/chat/protocol"
 import { ChevronDownIcon, ShieldIcon } from "lucide-react"
 import * as React from "react"
 
+import { useComposerDock, useIsLent } from "./composer-dock"
 import {
   COMPOSER_COLUMN,
   DESKTOP_BOX,
@@ -102,7 +103,7 @@ import { useIsPhone } from "@/hooks/use-media-query"
 import { useMinute } from "@/hooks/use-minute"
 import { cn } from "@/lib/utils"
 
-import type { Command, SendHow } from "@jrnxf/tiller/chat/protocol"
+import type { Command, Note, SendHow } from "@jrnxf/tiller/chat/protocol"
 
 import type { ProtocolClient } from "@/api/protocol-client"
 
@@ -226,6 +227,9 @@ export function ThreadComposer({
   // The field of the thread page, so a cut turn that waits can focus it.
   const ownField = React.useRef<HTMLDivElement>(null)
   const field = useThreadActions()?.field ?? ownField
+  // The note dock of the review shows this composer while the review is open.
+  const dock = useComposerDock()
+  const docked = useIsLent(dock)
 
   // A question of the agent takes the place of the composer while it waits
   // (spec 5.4). When it closes, the field comes back with the focus.
@@ -595,6 +599,8 @@ export function ThreadComposer({
     // Comparable chats show a sent message at its end, also after a scroll up.
     toEnd()
     field.current?.focus()
+    // Last, as the dock folds and takes the focus with it.
+    dock?.sent(away ? undefined : sendPlace(viewState, how))
   }
 
   /** The message leaves, and its text comes back to the field. */
@@ -689,6 +695,45 @@ export function ThreadComposer({
         : null
   const sendNow = controls.sendNow && controls.send !== null && !empty
 
+  /** The × of a note, in the tray and in the folded dock. */
+  function removeNote(note: Note) {
+    removeDraftNote(appDrafts, threadId, note.id)
+    // A refusal of the limits goes with the note that broke it. Another
+    // error stays.
+    const refusal = notesRefusal.current
+    setError((shown) => (shown === refusal ? null : shown))
+    field.current?.focus()
+  }
+
+  // The folded dock shows what the composer holds, and sends as it does.
+  React.useLayoutEffect(() => {
+    dock?.report({
+      question,
+      text,
+      files: files.length,
+      send: primary?.label ?? null,
+      ready: primary !== null && !uploading && !filing && !off && !controls.off,
+      pending: uploading || filing,
+      off: controls.off
+        ? (controls.reason ?? "")
+        : off
+          ? `${machine} does not answer.`
+          : null,
+      trouble:
+        large?.message ??
+        error ??
+        shown.findLast((o) => o.state === "refused")?.reason ??
+        null,
+      waiting: shown.filter((o) => o.state === "held").length,
+    })
+    return dock?.serve({
+      submit: () => {
+        if (primary !== null) submit(primary.how)
+      },
+      removeNote,
+    })
+  })
+
   const queued: QueueEntry[] = (state?.queued ?? []).map((q) => {
     // A message that the owner did not write names its sender here too.
     const notice = noticeFromOf(q)
@@ -727,6 +772,8 @@ export function ThreadComposer({
     controls.attachments === false || controls.off ? null : draftFiles.add
   const plusRows = plusSheetHasRows({ mode, model, addFiles: phoneFiles })
 
+  // No answer shows round the dock, so there is no text to select.
+  const placeholder = phone || docked ? "Message" : PLACEHOLDER
   const renderField: NonNullable<ComposerShellProps["field"]> = (shell) => (
     <ThreadEditor
       {...shell}
@@ -741,7 +788,7 @@ export function ThreadComposer({
       phone={phone}
       addFiles={draftFiles.add}
       label="Message"
-      placeholder={phone ? "Message" : PLACEHOLDER}
+      placeholder={placeholder}
     />
   )
 
@@ -792,7 +839,7 @@ export function ThreadComposer({
           onSubmit={() => {
             if (primary !== null) submit(primary.how)
           }}
-          placeholder={phone ? "Message" : PLACEHOLDER}
+          placeholder={placeholder}
           label="Message"
           empty={empty}
           send={{
@@ -826,6 +873,7 @@ export function ThreadComposer({
               <ComposerQueue
                 queued={queued}
                 label="queued for the next turn"
+                inFlow={docked}
                 remove={{
                   run: (id) => void remove(id),
                   pending: removing,
@@ -840,14 +888,8 @@ export function ThreadComposer({
                 placeOf={(note) =>
                   notePlace(note, { entries: log.entries, turns })
                 }
-                onRemove={(note) => {
-                  removeDraftNote(appDrafts, threadId, note.id)
-                  // A refusal of the limits goes with the note that broke it.
-                  // Another error stays.
-                  const refusal = notesRefusal.current
-                  setError((shown) => (shown === refusal ? null : shown))
-                  field.current?.focus()
-                }}
+                onRemove={removeNote}
+                {...(docked && dock !== null ? { onShow: dock.show } : {})}
               />
             )
           }

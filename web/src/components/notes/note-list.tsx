@@ -2,7 +2,7 @@
 // the owner's bubble, after the text. Each note shows its number (the `n`
 // of the prompt text), the place, the copy in two lines at most, and the
 // comment. A click on a note scrolls to its target and marks it for 2s.
-// A note whose target is gone shows its full copy in place (rule 1).
+// A click on a note of the review opens the review at its file. A note whose target is gone shows its full copy in place (rule 1).
 import {
   noteCopy,
   noteKind,
@@ -11,9 +11,15 @@ import {
   type ThreadEntry,
   type ThreadTurn,
 } from "@jrnxf/tiller/chat/client"
-import { knownAnchor, type Note } from "@jrnxf/tiller/chat/protocol"
+import {
+  knownAnchor,
+  type Anchor,
+  type Note,
+  type PlaceChanges,
+} from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 
+import { NotePlace } from "./note-place"
 import { KIND_ICON, KIND_NAME } from "./note-tray"
 import {
   markPending,
@@ -22,8 +28,10 @@ import {
   useTextTargetShown,
 } from "./text-anchor"
 import { useConversationScroller } from "@/components/ai/conversation"
+import { useThreadActions } from "@/components/thread/thread-actions"
 import { useThreadView } from "@/components/thread/thread-view"
 import { scrollMotion } from "@/hooks/use-media-query"
+import { type ReviewSearch, useReviewRoute } from "@/lib/review-route"
 import { cn } from "@/lib/utils"
 
 /** A note as the bubble shows it. */
@@ -41,6 +49,30 @@ export type BubbleNote = {
    * app yet (a diff, a page, a kind that this reader does not know).
    */
   target: { seq: number; start: number; end: number } | null
+  /**
+   * The place in the review of a note on its lines. Null when the changes
+   * list its file no more.
+   */
+  review: ReviewSearch | null
+}
+
+/**
+ * Where the review shows the file of a note on a commit: in the branch view
+ * first, as the review opens there. Null with no such file now.
+ */
+export function reviewPlaceOf(
+  anchor: Anchor,
+  changes: PlaceChanges | "reading" | undefined,
+): Required<ReviewSearch> | null {
+  const on = knownAnchor(anchor)
+  if (on?.kind !== "diff" || !("commit" in on.source)) return null
+  if (typeof changes !== "object") return null
+  for (const view of ["branch", "uncommitted"] as const) {
+    if (changes[view]?.files.some(({ path }) => path === on.file)) {
+      return { changes: view, file: on.file }
+    }
+  }
+  return null
 }
 
 /** The notes of a message, with the place and the target of each. */
@@ -48,6 +80,7 @@ export function bubbleNotes(
   notes: readonly Note[],
   entries: readonly ThreadEntry[],
   turns: readonly Pick<ThreadTurn, "id">[],
+  changes?: PlaceChanges | "reading",
 ): BubbleNote[] {
   const loaded = new Set(entries.map((entry) => entry.seq))
   return notes.map((note, index) => {
@@ -63,6 +96,7 @@ export function bubbleNotes(
         on?.kind === "text" && loaded.has(on.seq)
           ? { seq: on.seq, start: on.start, end: on.end }
           : null,
+      review: reviewPlaceOf(note.on, changes),
     }
   })
 }
@@ -168,9 +202,11 @@ export function NoteList({
 }) {
   const { log, turns } = useThreadView()
   const { scrollToMessage } = useConversationScroller()
+  const review = useReviewRoute(useThreadActions()?.threadId)
+  const changes = log.state?.changes
   const rows = React.useMemo(
-    () => bubbleNotes(notes, log.entries, turns),
-    [notes, log.entries, turns],
+    () => bubbleNotes(notes, log.entries, turns, changes),
+    [notes, log.entries, turns, changes],
   )
   if (rows.length === 0) return null
   return (
@@ -183,7 +219,12 @@ export function NoteList({
       )}
     >
       {rows.map((row) => (
-        <NoteRow key={row.id} row={row} scrollToMessage={scrollToMessage} />
+        <NoteRow
+          key={row.id}
+          row={row}
+          scrollToMessage={scrollToMessage}
+          openReview={review.open}
+        />
       ))}
     </ol>
   )
@@ -192,19 +233,29 @@ export function NoteList({
 function NoteRow({
   row,
   scrollToMessage,
+  openReview,
 }: {
   row: BubbleNote
   scrollToMessage: ScrollToMessage
+  openReview: (search: ReviewSearch) => void
 }) {
   const Icon = KIND_ICON[row.kind]
-  const { target } = row
+  const { target, review } = row
   // The page shows the target: not a fold that is closed, not a gone entry.
   const shown = useTextTargetShown(target?.seq ?? null)
   // A click that found no range on the page shows the full copy. The button
   // stays, so the focus stays on it and a later click tries again.
   const [open, setOpen] = React.useState(false)
-  const full = open || target === null || !shown
-  const code = row.kind === "diff" || row.kind === "page"
+  const full = open || (review === null && (target === null || !shown))
+  const press =
+    review !== null
+      ? { title: "Open the file in the review", run: () => openReview(review) }
+      : target !== null && shown
+        ? {
+            title: "Show the place in the thread",
+            run: () => setOpen(!goToTarget(target, scrollToMessage)),
+          }
+        : null
   const body = (
     <>
       <span className="flex min-w-0 items-center gap-1.5">
@@ -213,9 +264,7 @@ function NoteRow({
           {row.number}
         </span>
         <Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-        <span className={cn("min-w-0 truncate", code && "font-mono")}>
-          {row.place}
-        </span>
+        <NotePlace kind={row.kind} place={row.place} />
       </span>
       {row.copy !== "" && (
         <span
@@ -242,11 +291,11 @@ function NoteRow({
     "flex w-full min-w-0 flex-col gap-1 rounded-md border bg-background px-2 py-1.5 text-left"
   return (
     <li data-slot="note-row" data-kind={row.kind}>
-      {target !== null && shown ? (
+      {press !== null ? (
         <button
           type="button"
-          title="Show the place in the thread"
-          onClick={() => setOpen(!goToTarget(target, scrollToMessage))}
+          title={press.title}
+          onClick={press.run}
           className={cn(
             className,
             "outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50",

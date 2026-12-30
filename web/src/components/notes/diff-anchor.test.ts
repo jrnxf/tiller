@@ -1,7 +1,7 @@
 import { parseHunks } from "@jrnxf/tiller/chat/client"
 import { describe, expect, test } from "bun:test"
 
-import { diffAnchorOf } from "./diff-anchor"
+import { diffAnchorOf, noteMarks } from "./diff-anchor"
 
 import type { DiffAnchor } from "@jrnxf/tiller/chat/protocol"
 
@@ -37,5 +37,28 @@ describe("diffAnchorOf", () => {
     expect(diffAnchorOf(lines, 1, 2, place)).toEqual(anchor)
     // A shift click upward gives the same range.
     expect(diffAnchorOf(lines, 2, 1, place)).toEqual(anchor)
+  })
+})
+
+describe("noteMarks", () => {
+  const place = {
+    file: "src/b.ts",
+    oldFile: "src/b.ts",
+    source: { commit: "c0ffee" },
+  }
+  const rows = (added: string) =>
+    parseHunks(["@@ -1,2 +1,2 @@", " const a = 1", "-const b = 2", added])
+      ?.lines ?? []
+
+  // Bug: the agent changes the file, the line numbers stay, and the mark of my
+  // note shows on code that the note is not about.
+  test("a note marks its line on its side, and no line after the text changed", () => {
+    const lines = rows("+const b = 3")
+    const on = diffAnchorOf(lines, 2, 2, place)
+    const notes = [{ id: "n1", text: "Why 3?", on: on ?? { kind: "none" } }]
+    expect([...noteMarks(lines, notes, place)]).toEqual([
+      [2, { left: false, right: true, startsLeft: 0, startsRight: 1 }],
+    ])
+    expect(noteMarks(rows("+const c = 9"), notes, place).size).toBe(0)
   })
 })

@@ -21,6 +21,7 @@ import {
 import * as React from "react"
 import { flushSync } from "react-dom"
 
+import { NotePlace } from "./note-place"
 import { NotePopover } from "./note-popover"
 import { appDrafts } from "@/api/thread-drafts"
 import { useThreadActions } from "@/components/thread/thread-actions"
@@ -50,6 +51,10 @@ export type NoteTrayProps = {
   placeOf: (note: Note) => string
   /** The × of a chip: removes the note from the draft. */
   onRemove: (note: Note) => void
+  /** A press on a chip also shows the target of its note. */
+  onShow?: (note: Note) => void
+  /** One row that scrolls to the side, with chips of a place alone. */
+  compact?: boolean
   className?: string
 }
 
@@ -88,6 +93,8 @@ export function NoteTray({
   notes,
   placeOf,
   onRemove,
+  onShow,
+  compact = false,
   className,
 }: NoteTrayProps) {
   if (notes.length === 0) return null
@@ -97,7 +104,10 @@ export function NoteTray({
       aria-label="Notes"
       // Two rows of chips, then the tray scrolls: 2 × 24px + a 6px gap.
       className={cn(
-        "flex max-h-13.5 basis-full scroll-fade-y flex-wrap gap-1.5 overflow-y-auto",
+        "flex gap-1.5",
+        compact
+          ? "scroll-fade-x overflow-x-auto"
+          : "max-h-13.5 basis-full scroll-fade-y flex-wrap overflow-y-auto",
         className,
       )}
     >
@@ -108,6 +118,8 @@ export function NoteTray({
           number={index + 1}
           place={placeOf(note)}
           onRemove={onRemove}
+          onShow={onShow}
+          compact={compact}
         />
       ))}
     </ul>
@@ -119,11 +131,15 @@ function NoteChip({
   number,
   place,
   onRemove,
+  onShow,
+  compact,
 }: {
   note: Note
   number: number
   place: string
   onRemove: NoteTrayProps["onRemove"]
+  onShow: NoteTrayProps["onShow"]
+  compact: boolean
 }) {
   const kind = noteKind(note)
   const Icon = KIND_ICON[kind]
@@ -135,7 +151,10 @@ function NoteChip({
     <li
       data-slot="note-chip"
       data-kind={kind}
-      className="flex h-6 max-w-full min-w-0 items-center rounded-md border bg-background text-xs"
+      className={cn(
+        "flex h-6 items-center rounded-md border bg-background text-xs",
+        compact ? "shrink-0" : "max-w-full min-w-0",
+      )}
     >
       <button
         type="button"
@@ -143,22 +162,21 @@ function NoteChip({
         aria-label={`${KIND_NAME[kind]} ${number}: ${place}. Edit the note`}
         aria-haspopup="dialog"
         aria-expanded={editing !== null}
-        onClick={(event) => setEditing(event.currentTarget)}
+        onClick={(event) => {
+          setEditing(event.currentTarget)
+          onShow?.(note)
+        }}
         className="flex h-full min-w-0 items-center gap-1.5 rounded-l-md pr-1 pl-1.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         <span className="font-medium text-muted-foreground num">{number}</span>
         <Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-        <span
-          className={cn(
-            "max-w-40 shrink-0 truncate",
-            // A file or a selector shows as code. "Answer, turn 3" is words.
-            (kind === "diff" || kind === "page") && "font-mono",
-          )}
-        >
-          {place}
-        </span>
-        {gist !== "" && (
-          <span className="max-w-48 min-w-0 truncate text-muted-foreground">
+        <NotePlace
+          kind={kind}
+          place={place}
+          nameClass={kind === "diff" ? "max-w-36" : "max-w-40"}
+        />
+        {gist !== "" && !compact && (
+          <span className="max-w-48 min-w-0 shrink-[999] truncate text-muted-foreground">
             {gist}
           </span>
         )}

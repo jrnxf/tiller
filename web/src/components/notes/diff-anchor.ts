@@ -1,4 +1,9 @@
-import { NOTE_LIMITS, type DiffAnchor } from "@jrnxf/tiller/chat/protocol"
+import {
+  knownAnchor,
+  NOTE_LIMITS,
+  type DiffAnchor,
+  type Note,
+} from "@jrnxf/tiller/chat/protocol"
 
 // The diff anchor (notes spec 5.4): a range of lines of a diff, named by
 // true line numbers of the files, with a side for each end, as GitHub
@@ -150,6 +155,77 @@ export function rowsOfAnchor(
   if (first === -1) return null
   const last = lines.findLastIndex((line) => numberOn(line, on.side) === on.end)
   return last < first ? null : [first, last]
+}
+
+/** What the notes of a draft do to a row, on the old and on the new side. */
+export type NoteMark = {
+  left: boolean
+  right: boolean
+  /** The notes that start on the row. */
+  startsLeft: number
+  startsRight: number
+}
+
+/**
+ * True when the rows show what a note is on. A step never changes. A diff
+ * against a commit does, also with the same commit, so the rows must still
+ * read as the copy of the note: another text on the same numbers takes no
+ * mark.
+ */
+function isOn(
+  lines: readonly DiffLine[],
+  [first, last]: readonly [number, number],
+  on: DiffAnchor,
+  place: DiffPlace,
+): boolean {
+  if (on.file !== place.file && on.file !== place.oldFile) return false
+  if ("seq" in on.source && "seq" in place.source) {
+    return on.source.seq === place.source.seq
+  }
+  return (
+    "commit" in on.source &&
+    "commit" in place.source &&
+    capped(lines.slice(first, last + 1).map(diffText)) === on.lines
+  )
+}
+
+/**
+ * The rows that the notes of a draft mark, by index. A note on one file marks
+ * that side alone. A note from one file to the other marks each row on the
+ * sides that it has.
+ */
+export function noteMarks(
+  lines: readonly DiffLine[],
+  notes: readonly Note[],
+  place: DiffPlace,
+): ReadonlyMap<number, NoteMark> {
+  const marks = new Map<number, NoteMark>()
+  for (const note of notes) {
+    const on = knownAnchor(note.on)
+    if (on?.kind !== "diff") continue
+    const range = rowsOfAnchor(lines, on)
+    if (range === null || !isOn(lines, range, on, place)) continue
+    const both = on.startSide !== undefined && on.startSide !== on.side
+    const left = both || on.side === "old"
+    const right = both || on.side === "new"
+    for (let index = range[0]; index <= range[1]; index++) {
+      const mark = marks.get(index) ?? {
+        left: false,
+        right: false,
+        startsLeft: 0,
+        startsRight: 0,
+      }
+      const kind = lines[index]?.kind
+      if (index === range[0]) {
+        if ((on.startSide ?? on.side) === "old") mark.startsLeft += 1
+        else mark.startsRight += 1
+      }
+      mark.left ||= left && kind !== "added"
+      mark.right ||= right && kind !== "removed"
+      marks.set(index, mark)
+    }
+  }
+  return marks
 }
 
 /**

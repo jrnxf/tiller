@@ -9,11 +9,11 @@
 // - `use-review-scroll.ts`: the file at the top, and the place that stays.
 // - `use-folds.ts`: which files are open.
 // - `skeleton.tsx`: the shape before the data.
-//
-// The note dock (issue 05) goes after the row of the rail and the files, as
-// the last part of the column.
+// - `dock.tsx`: the notes and the message, as the last part of the column.
+import { knownAnchor } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 
+import { ReviewDock } from "./dock"
 import { FileBox } from "./file-box"
 import { ReviewHeader } from "./header"
 import { RailTree } from "./rail"
@@ -23,6 +23,9 @@ import { useReviewReads } from "./use-review-reads"
 import { useReviewScroll } from "./use-review-scroll"
 import { keepFiles, reviewOrder, reviewTree } from "@/api/review"
 import { useDiffLayout } from "@/components/notes/diff-layout"
+import { reviewPlaceOf } from "@/components/notes/note-list"
+import { useComposerDock } from "@/components/thread/composer-dock"
+import { useThreadView } from "@/components/thread/thread-context"
 import { WidthEdge } from "@/components/width-edge"
 import { OpenPathContext } from "@/lib/editor"
 import { isKey } from "@/lib/keys"
@@ -32,6 +35,7 @@ import { clampWidth, readWidth, type Side, writeWidth } from "@/lib/side-width"
 import { cn } from "@/lib/utils"
 
 import type { ChangedFile, ChangesPanel } from "@jrnxf/tiller/chat/client"
+import type { DiffAnchor, Note } from "@jrnxf/tiller/chat/protocol"
 
 import type { ProtocolClient } from "@/api/protocol-client"
 import type { ReviewSearch } from "@/lib/review-route"
@@ -170,6 +174,33 @@ export function ReviewScreen({
     [view, jump, onMove, beside, closeDrawer],
   )
 
+  // --- The notes --------------------------------------------------------------
+  const composer = useComposerDock()
+  const changes = useThreadView()?.log.state?.changes
+  const [dockOpen, setDockOpen] = React.useState(false)
+  const onNoted = React.useCallback(
+    (send: boolean) => {
+      if (send) composer?.submit()
+    },
+    [composer],
+  )
+  // The lines of a pressed note, until their file shows them.
+  const [target, setTarget] = React.useState<DiffAnchor | null>(null)
+  const onTargetDone = React.useCallback(() => setTarget(null), [])
+  const showNote = (note: Note) => {
+    const on = knownAnchor(note.on)
+    if (on?.kind !== "diff" || !("commit" in on.source)) return
+    if (order.some(({ path }) => path === on.file)) go(on.file)
+    else {
+      // The other view can list it: it then opens at the file.
+      const place = reviewPlaceOf(on, changes)
+      if (place === null) return
+      onMove(place)
+    }
+    setTarget(on)
+  }
+  React.useEffect(() => composer?.onShow(showNote))
+
   // --- The focus and Escape ---------------------------------------------------
   React.useEffect(() => {
     if (scroller === null) return
@@ -195,12 +226,13 @@ export function ReviewScreen({
       if (!isKey(shortcutKey(event), "escape")) return
       event.preventDefault()
       if (drawer) closeDrawer()
+      else if (dockOpen) setDockOpen(false)
       else onClose()
     }
     // The shell listens on the window, so the review takes the key first.
     document.addEventListener("keydown", onKey)
     return () => document.removeEventListener("keydown", onKey)
-  }, [onClose, drawer, closeDrawer])
+  }, [onClose, drawer, closeDrawer, dockOpen])
 
   const openPath = React.useContext(OpenPathContext)
   const onOpen = React.useMemo(
@@ -323,6 +355,9 @@ export function ReviewScreen({
                       onFold={fold}
                       onAgain={onAgain}
                       onOpen={onOpen}
+                      onNoted={onNoted}
+                      target={target?.file === one.path ? target : null}
+                      onTargetDone={onTargetDone}
                     />
                   ))}
                   <End more={panel.list.more} />
@@ -337,6 +372,15 @@ export function ReviewScreen({
           />
         </div>
       </div>
+      <ReviewDock
+        threadId={threadId}
+        open={dockOpen}
+        onOpen={setDockOpen}
+        width={width}
+        beside={beside}
+        rest={scroller}
+        onThread={onClose}
+      />
     </div>
   )
 }

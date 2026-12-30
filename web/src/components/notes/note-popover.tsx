@@ -32,6 +32,8 @@ export type NotePopoverProps = {
   text?: string
   /** Adds or saves the note. With `send`, the message goes too. */
   onSubmit: (text: string, send: boolean) => void
+  /** A press outside on such a part keeps the popover. */
+  keepsFor?: (target: Node) => boolean
   /** Closes the popover with no change. */
   onClose: () => void
   /** Where the popover opens from the anchor. */
@@ -45,6 +47,7 @@ export function NotePopover({
   mode,
   text: initial = "",
   onSubmit,
+  keepsFor,
   onClose,
   side = "bottom",
 }: NotePopoverProps) {
@@ -63,6 +66,8 @@ export function NotePopover({
         const away =
           details.reason === "outside-press" || details.reason === "focus-out"
         if (away && text.trim() !== "") return
+        const { target } = details.event
+        if (away && target instanceof Node && keepsFor?.(target)) return
         onClose()
       }}
     >
