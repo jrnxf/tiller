@@ -863,7 +863,8 @@ function rebasedBranch(gitDir: string): string | null {
       join(gitDir, folder, "head-name"),
       HEAD_NAME_LIMIT,
     )?.trim()
-    if (name?.startsWith("refs/heads/") === true)
+    // A file cut after the prefix has no name either.
+    if (name?.startsWith("refs/heads/") === true && name !== "refs/heads/")
       return name.slice("refs/heads/".length)
   }
   return null

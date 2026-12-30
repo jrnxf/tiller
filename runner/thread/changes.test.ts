@@ -1093,6 +1093,17 @@ describe("readChanges", () => {
           ? { current: undefined, rebasing: "main" }
           : { current: "main", rebasing: undefined },
       )
+      if (name === "rebase") {
+        // Bug: the panel said "Rebasing" with no name for a cut file.
+        const kind = start[1] === "--apply" ? "rebase-apply" : "rebase-merge"
+        const at = join(folder, ".git", kind, "head-name")
+        const whole = readFileSync(at, "utf8")
+        writeFileSync(at, "refs/heads/")
+        const cut = await readChanges(folder)
+        expect(cut?.operation).toBe("rebase")
+        expect(cut?.rebasing).toBeUndefined()
+        writeFileSync(at, whole)
+      }
       git(folder, name, "--abort")
       expect(await operation()).toBeUndefined()
     }
