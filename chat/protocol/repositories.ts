@@ -45,6 +45,17 @@ export const repositorySchema = z.looseObject({
    * older runner leaves it out.
    */
   setup: repositorySetupSchema.nullable().optional(),
+  /**
+   * The model that the default of a provider runs in this folder, by the id
+   * of the provider: the settings of a folder can name another one. No entry
+   * when the runner does not know it.
+   */
+  defaults: z
+    .record(
+      z.string(),
+      z.looseObject({ model: z.string(), effort: z.string().optional() }),
+    )
+    .optional(),
 })
 export type Repository = z.infer<typeof repositorySchema>
 

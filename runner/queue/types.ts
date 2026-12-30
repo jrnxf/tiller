@@ -328,6 +328,13 @@ export type DriverSink = {
    */
   modeChanged(mode: string): void
   /**
+   * The owner changed the model with a command of the agent itself (`/model`
+   * of Claude Code), "" for its default. The thread setting follows it, so
+   * the model pick and the next turn agree with the agent. Not optional, as
+   * `mode`.
+   */
+  modelChanged(model: string): void
+  /**
    * The commands and skills that the agent takes as `/name` now, for the
    * slash menu. Each list replaces the one before. Not in the store. A
    * driver whose agent lists none never calls it. Not optional, as `mode`.

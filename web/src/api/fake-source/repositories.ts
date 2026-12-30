@@ -50,6 +50,8 @@ function row(
     addedAt: now,
     trustedAt: trust ? now : null,
     exists: true,
+    // The settings of the owner name this model, and no folder has its own.
+    defaults: { claude: { model: "claude-opus-5-5" } },
   }
 }
 

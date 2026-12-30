@@ -3,6 +3,7 @@
 // and the `thread.create` that Send makes. Pure, so `bun test` covers it.
 import { effortOption } from "../protocol"
 import { withEffort } from "./composer"
+import { modelNameIn, modelRows } from "./providers"
 import { repositoryLabel } from "./thread-turns"
 import { deviceZone } from "./time-zone"
 import { needsTrust } from "./trust"
@@ -169,8 +170,8 @@ export function newThreadModelPick(
     {
       option: "model",
       value,
-      label: current?.label ?? value,
-      choices: provider.models,
+      label: modelNameIn(provider.models, value),
+      choices: modelRows(provider.models, value),
       waiting: null,
     },
     effortOption(current, effort),

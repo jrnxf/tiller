@@ -120,7 +120,7 @@ async function showsFirst() {
   await expect(field()).toHaveText(`${FIRST} ${IMAGE.name} ${FILE.name}`)
   await expect(folderChip()).toContainText("harbor-map")
   await expect(pick("Mode")).toHaveText("Plan")
-  await expect(pick("Model")).toHaveText("Haiku 5.5 · low")
+  await expect(pick("Model")).toHaveText("Haiku 5.5 · Low")
   const composer = page.locator('[data-slot="new-thread-composer"]')
   await expect(
     composer.getByRole("button", { name: `Remove ${IMAGE.name}` }),
@@ -160,14 +160,14 @@ test("a draft thread comes back whole after a reload, and its files go with the 
   await page.getByRole("option", { name: "harbor-map" }).click()
   await pick("Mode").click()
   await page.getByRole("menuitemradio", { name: "Plan" }).click()
-  await pickModel("Haiku 5.5", "low")
+  await pickModel("Haiku 5.5", "Low")
 
   // The last pick of the owner is now another model than the one of the first
   // draft, so the first draft has to hold its own.
   await newThread()
   await showsDrafts(FIRST)
   await field().fill(SECOND)
-  await pickModel("Sonnet 5.5", "high")
+  await pickModel("Sonnet 5.5", "High")
   await newThread()
   await showsDrafts(SECOND, FIRST)
 

@@ -1,4 +1,8 @@
-import { codexModeRanks, defaultModeOf } from "@jrnxf/tiller/chat/protocol"
+import {
+  codexModeNames,
+  codexModeRanks,
+  defaultModeOf,
+} from "@jrnxf/tiller/chat/protocol"
 
 import { startCodex } from "../drivers/codex/rpc"
 import {
@@ -18,11 +22,10 @@ import type { z } from "zod"
 import type { DriverModes } from "../queue/types"
 
 export const codexModes: DriverModes = {
-  modes: [
-    { value: "read-only", label: "Read Only" },
-    { value: "auto", label: "Default" },
-    { value: "full-access", label: "Full Access" },
-  ],
+  modes: Object.entries(codexModeNames).map(([value, label]) => ({
+    value,
+    label,
+  })),
   default: defaultModeOf("codex"),
   ranks: codexModeRanks,
 }

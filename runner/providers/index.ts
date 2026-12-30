@@ -1,6 +1,9 @@
 import { attachmentsCan } from "../attachments/limits"
 import { claudeModes } from "../drivers/claude/choices"
-import { claudeModelChoices } from "../drivers/claude/default-model"
+import {
+  claudeDefault,
+  claudeModelChoices,
+} from "../drivers/claude/default-model"
 import { findOwnerTool } from "../system/tools"
 import { codexModes, codexProvider } from "./codex"
 
@@ -51,8 +54,9 @@ export function claudeProvider(noSandbox: string | null = null): ProviderInfo {
         }),
     ...(noSandbox === null ? {} : { noSandbox }),
     attachments: attachmentsCan,
-    // The default row names the model that Claude Code runs, as "Opus 5.5".
-    models: claudeModelChoices(),
+    // The default row names the model of a thread with no folder. A folder can
+    // have another one (`defaults` of its row in `/v1/repositories`).
+    models: claudeModelChoices(claudeDefault(null)),
     defaultModel: "",
     modes: [...claudeModes.modes],
     defaultMode: claudeModes.default,
