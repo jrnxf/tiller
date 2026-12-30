@@ -120,7 +120,8 @@ test("a long command folds at once", () => {
   const command = `python3 -c "${"open(".repeat(200_000)}`
   const start = performance.now()
   summaryFactsOf(call("Bash", { command }))
-  expect(performance.now() - start).toBeLessThan(250)
+  // Over a minute with the bug. A busy machine took 333ms without it.
+  expect(performance.now() - start).toBeLessThan(5_000)
 })
 
 // Bug: the row said "Asks to run Bash bun run deploy" after the approval,
