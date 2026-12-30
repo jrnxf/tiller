@@ -56,7 +56,7 @@ import type { FolderBranch } from "@jrnxf/tiller/chat/protocol"
 
 /** The chevron of a chip, as the picks of the composer draw it. */
 function Chevron() {
-  return <ChevronDownIcon aria-hidden className="size-3 opacity-60" />
+  return <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-60" />
 }
 
 /** An item of the menu: "No project", a folder, or "Choose a folder". */
