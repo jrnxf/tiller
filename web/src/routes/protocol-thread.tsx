@@ -32,8 +32,10 @@ import { ThreadComposer } from "@/components/thread/thread-composer"
 import { ThreadPanel } from "@/components/thread/thread-panel"
 import { ThreadPlanLine } from "@/components/thread/thread-plan-line"
 import { ThreadView, ThreadViewSkeleton } from "@/components/thread/thread-view"
+import { useReviewRoute } from "@/lib/review-route"
 import { atDoor } from "@/lib/shell"
 import { useThreadView } from "@/lib/thread-views"
+import { ReviewPage, ReviewPending } from "@/routes/review"
 
 import type { SavedLog, ThreadRow } from "@jrnxf/tiller/chat/client"
 
@@ -181,7 +183,10 @@ export function ProtocolThreadPage({
   const { view, show } = useThreadView(threadId)
   const hasChildren = familyChildrenOf(summaries, threadId).length > 0
   const listed = listLoaded || (atHome && threadsAtLoad !== undefined)
-  const noFamily = view !== "chat" && !hasChildren && listed
+  const { review } = useReviewRoute(threadId)
+  // The view under the review waits for its close: a step to the chat would
+  // leave the review.
+  const noFamily = view !== "chat" && !hasChildren && listed && review === null
   React.useEffect(() => {
     if (noFamily) show("chat", { replace: true })
   }, [noFamily, show])
@@ -222,6 +227,18 @@ export function ProtocolThreadPage({
         }
       : {}),
     ...(family === undefined ? {} : { family }),
+    ...(review === null
+      ? {}
+      : {
+          review: (
+            <ReviewPage
+              client={client}
+              machine={machine}
+              threadId={threadId}
+              summary={summary}
+            />
+          ),
+        }),
   }
   // A hit of the log search opens the thread at its entry.
   const openAt = useRouterState({ select: (s) => s.location.state.openAt })
@@ -275,6 +292,7 @@ export function ThreadPending({ threadId }: { threadId: string }) {
     enabled: false,
   })
   const { view, show } = useThreadView(threadId)
+  const { review } = useReviewRoute(threadId)
   const known = [
     ...[...snapshot.all, ...snapshot.archived].map((thread) => thread.summary),
     ...(threads ?? []),
@@ -289,8 +307,16 @@ export function ThreadPending({ threadId }: { threadId: string }) {
             : { family: <FamilySkeleton view={view} /> }),
         }
       : {}
-  return known.some((summary) => summary.id === threadId) ? (
-    <ThreadViewSkeleton threadId={threadId} slots={slots} />
+  const found = known.find((summary) => summary.id === threadId)
+  return found !== undefined ? (
+    <ThreadViewSkeleton
+      threadId={threadId}
+      slots={
+        review === null
+          ? slots
+          : { review: <ReviewPending threadId={threadId} summary={found} /> }
+      }
+    />
   ) : (
     <div aria-busy className="h-full" />
   )

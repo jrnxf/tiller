@@ -802,7 +802,7 @@ function columnSpan(column: Column, plus: React.ReactNode, key: number) {
       data-slot="code-block-line-number"
       style={{ "--number-w": column.width } as React.CSSProperties}
       className={cn(
-        "relative flex w-(--number-w) items-center justify-end",
+        "relative flex w-(--number-w) items-start justify-end",
         column.plus && "pr-5.5",
       )}
     >
@@ -1038,7 +1038,7 @@ function RowsView({
           data-slot="code-block-line-number"
           style={{ "--number-w": column.width } as React.CSSProperties}
           className={cn(
-            "flex w-(--number-w) items-center justify-end text-muted-foreground tabular-nums select-none",
+            "flex w-(--number-w) items-start justify-end text-muted-foreground tabular-nums select-none",
             column.plus && "pr-5.5",
           )}
         >
@@ -1061,7 +1061,7 @@ function RowsView({
         data-plus
         aria-hidden
         className={cn(
-          "absolute top-1/2 right-0 z-10 flex size-4.5 -translate-y-1/2 items-center justify-center rounded-sm bg-primary text-primary-foreground shadow-sm ring-1 ring-background hover:scale-110",
+          "absolute top-px right-0 z-10 flex size-4.5 items-center justify-center rounded-sm bg-primary text-primary-foreground shadow-sm ring-1 ring-background hover:scale-110",
           showPlus ? "opacity-100" : "pointer-events-none opacity-0",
           // The + shows on the row under the pointer and on the focused
           // line, but not while a drag goes.

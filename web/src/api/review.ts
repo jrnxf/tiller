@@ -339,8 +339,16 @@ export function nearestFile(
 
 /** What the box of a file shows (review screen spec 3.4). */
 export type FileContent =
-  /** No answer yet: `bars` is the count of skeleton lines. */
-  | { kind: "waiting"; bars: number }
+  /**
+   * No answer yet: `bars` is the count of skeleton lines, and `rows` is the
+   * likely height of the diff in each layout, so the box holds its place.
+   * No rows: one sentence is more likely than a diff.
+   */
+  | {
+      kind: "waiting"
+      bars: number
+      rows: { unified: number; split: number }
+    }
   /** `last`: what the last good answer shows, under the reason. */
   | { kind: "failed"; reason: string; last: FileContent | null }
   /** `cut`: the rows are only the start of the diff. */
@@ -349,20 +357,23 @@ export type FileContent =
   | { kind: "no_lines" }
   | { kind: "binary" }
   | { kind: "too_large" }
-  /** `why`: the quoted name, the closed folder, or the file itself. */
-  | { kind: "unreadable"; why: "name" | "folder" | "file" }
+  /** `why`: the closed folder, or the file itself. */
+  | { kind: "unreadable"; why: "folder" | "file" }
   /** The file has no change now. It leaves the page at the next list. */
   | { kind: "gone" }
   /** The source serves no diffs. */
   | { kind: "no_source" }
 
 const MOST_BARS = 40
+/** The rows round one change: 3 lines before it and 3 after it. */
+const CONTEXT_ROWS = 6
 
 /**
  * The content of a file, from its row and its read. An answer wins over the
  * row, which can be older. A row with `uncounted` waits for its answer: the
  * mark also stands for a file that the runner had no time to count, and only
- * the answer says which files are too large.
+ * the answer says which files are too large. A row with `unreadable` waits
+ * too: the mark is for its quoted name, and the runner still has its diff.
  */
 export function fileContent(file: ChangedFile, read: FileRead): FileContent {
   if (read === null) return { kind: "no_source" }
@@ -374,10 +385,18 @@ export function fileContent(file: ChangedFile, read: FileRead): FileContent {
       last: read.last === undefined ? null : fileContent(file, read.last),
     }
   if (read === undefined) {
-    if (file.unreadable || file.unsearchable) return unreadable(file)
+    if (file.unsearchable) return unreadable(file)
     if (file.binary) return { kind: "binary" }
-    const bars = Math.min(MOST_BARS, Math.max(1, file.added + file.removed))
-    return { kind: "waiting", bars }
+    const { added, removed } = file
+    const whole = file.isNew || file.isDeleted || added + removed === 0
+    const round = whole ? 0 : CONTEXT_ROWS
+    const unified = added + removed + round
+    const split = Math.max(added, removed) + round
+    return {
+      kind: "waiting",
+      bars: Math.min(MOST_BARS, Math.max(1, unified)),
+      rows: { unified, split },
+    }
   }
   if (read.state === "unreadable") return unreadable(file)
   if (read.state !== "text") return { kind: read.state }
@@ -387,8 +406,7 @@ export function fileContent(file: ChangedFile, read: FileRead): FileContent {
 }
 
 function unreadable(file: ChangedFile): FileContent {
-  const why = file.unsearchable ? "folder" : file.unreadable ? "name" : "file"
-  return { kind: "unreadable", why }
+  return { kind: "unreadable", why: file.unsearchable ? "folder" : "file" }
 }
 
 /** A diff with more changed lines than this starts folded. */

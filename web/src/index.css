@@ -1051,6 +1051,39 @@
   padding-left: 88px;
 }
 
+/* The last file of the review fills the view with the end under it (6rem),
+   so its header can reach the top as each other one can. */
+[data-slot="review-files"] {
+  container-type: size;
+}
+[data-slot="review-file"][data-last] {
+  min-height: calc(100cqh - 6rem);
+}
+
+/* The motion of the review (review screen spec 3.10). `data-slides` is on
+   only after a press of the pointer: a key moves nothing. Each one is a
+   transition, so a second press turns it back from where it is. */
+[data-slot="review"][data-slides] [data-slot="review-rail"] {
+  transition:
+    translate 200ms var(--ease-out-strong),
+    opacity 200ms var(--ease-out-strong);
+}
+[data-slot="review-file"][data-slides] [data-slot="review-fold"] {
+  transition: grid-template-rows 200ms var(--ease-out-strong);
+}
+[data-slot="review-file"][data-slides] [data-slot="review-chevron"] {
+  transition: rotate 200ms var(--ease-out-strong);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="review"][data-slides] [data-slot="review-rail"] {
+    transition: opacity 200ms var(--ease-out-strong);
+  }
+  [data-slot="review-file"][data-slides]
+    :is([data-slot="review-fold"], [data-slot="review-chevron"]) {
+    transition: none;
+  }
+}
+
 /* The full list (desktop shell spec 5.8 and 5.9, issue 06). The sidebar of
    a wide window lies over its aside (data-grows), so it can grow over the
    page from the left edge of the shell. data-banded: the bands of the rows
