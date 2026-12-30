@@ -24,3 +24,40 @@ export function pngOf(width: number, height: number, bytes = 0): Uint8Array {
     ]),
   )
 }
+
+const hex = (text: string) => Buffer.from(text, "hex")
+
+/** A whole animation for a test: `frames` empty frames of one pixel. */
+export function animationOf(
+  type: "gif" | "webp" | "png",
+  frames: number,
+): Uint8Array {
+  if (type === "png") {
+    // The control of each frame goes after the signature and IHDR.
+    const png = Buffer.from(pngOf(1, 1))
+    const control = chunk("fcTL", Buffer.alloc(26))
+    const controls = Buffer.alloc(control.byteLength * frames, control)
+    return new Uint8Array(
+      Buffer.concat([png.subarray(0, 33), controls, png.subarray(33)]),
+    )
+  }
+  if (type === "gif") {
+    const frame = hex("2c0000000001000100000200")
+    return new Uint8Array(
+      Buffer.concat([
+        Buffer.from("GIF89a"),
+        hex("01000100000000"),
+        Buffer.alloc(frame.byteLength * frames, frame),
+        hex("3b"),
+      ]),
+    )
+  }
+  const body = Buffer.concat([
+    Buffer.from("WEBPVP8X"),
+    hex("0a00000002000000000000000000"),
+    Buffer.alloc(8 * frames, Buffer.from("ANMF\0\0\0\0")),
+  ])
+  const size = Buffer.alloc(4)
+  size.writeUInt32LE(body.byteLength)
+  return new Uint8Array(Buffer.concat([Buffer.from("RIFF"), size, body]))
+}
