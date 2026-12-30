@@ -150,6 +150,14 @@ test("no part of a secret shows in the live output", () => {
       },
     ],
     [
+      "in a URL that starts in a long terminal title",
+      (call) => {
+        call.print(`\u001b]0;${"t".repeat(2000)}https:`)
+        call.pass(1000)
+        call.print(`//me:${password}@example.com/a\nnext\n`)
+      },
+    ],
+    [
       "in a URL",
       (call) => {
         call.print("clone https://me:pass")

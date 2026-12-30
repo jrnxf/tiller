@@ -14,10 +14,11 @@ const controls = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 // did not come: only that character says if the line starts again.
 const unfinished =
   // oxlint-disable-next-line no-control-regex -- these are the characters to find
-  /(?:\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b\r\n]*\u001b?)?|\r+)$/
-
-// A title with no end must not hold back the output after it.
+  /(?:\u001b(?:\[[0-?]*[ -/]*)?|\r+)$/
 const unfinishedMax = 1024
+
+// oxlint-disable-next-line no-control-regex -- these are the characters to find
+const openTitle = /^\u001b\][^\u0007\u001b\r\n]*\u001b?$/
 
 /** The text as a terminal ends with it: a progress line keeps its last state. */
 export function plainText(raw: string): string {
@@ -37,6 +38,10 @@ export function plainText(raw: string): string {
 
 /** Where a sequence with no end yet starts, or the length of the text. */
 export function unfinishedAt(raw: string): number {
+  // A title waits at any length: the text after a part of it can be the rest
+  // of a URL with a password.
+  const title = raw.lastIndexOf("\u001b]")
+  if (title >= 0 && openTitle.test(raw.slice(title))) return title
   const from = Math.max(0, raw.length - unfinishedMax)
   const found = unfinished.exec(raw.slice(from))
   return found === null ? raw.length : from + found.index
