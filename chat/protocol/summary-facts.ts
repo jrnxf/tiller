@@ -508,7 +508,7 @@ function askOf(
   if (event.type === "approval" && latest !== null) {
     const card = event as ApprovalEvent
     const words = askedWords(card)
-    const asked = words === null ? null : oneLine(words)
+    const asked = words === null ? null : latestText(words)
     fold.asks.set(card.id, { latest, asked })
   }
   if (event.type !== "approval.update") return null

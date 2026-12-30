@@ -178,6 +178,12 @@ test("a row still asks for a call that has its answer", () => {
   expect(line(described, answer(2, "a", "denied"))).toBe(
     "Denied: remove the old build",
   )
+
+  // Bug: the line of the answer kept the backticks of the words.
+  Object.assign((described.event as ApprovalEvent).input, {
+    description: "Remove `build`",
+  })
+  expect(line(described, answer(2, "a", "denied"))).toBe("Denied: remove build")
 })
 
 // Bug: the runner put the whole first line on the summary, so one message
