@@ -110,15 +110,15 @@ It answers one file:
 | Field | What it holds |
 |---|---|
 | `path` | The path that was asked |
-| `diff` | The unified diff of the file as text, with 3 lines of context. Absent for a file with no text diff |
+| `diff` | The unified diff of the file as text, from its first `@@` line, with 3 lines of context. Empty for a change with no line (a new empty file, a new mode). Absent for a file with no text diff |
 | `state` | `text`, `binary`, `too_large` or `unreadable`. A file that left the view answers 404 `file_unknown` |
-| `key` | A short hash of the diff text, or of the size and time of a file with no text. The viewed mark and the stale check compare it |
+| `key` | A short hash of the diff text, of the bytes of a binary file, or of the size and time of another file with no text. The viewed mark and the stale check compare it |
 | `commit` | The full id of the commit that the view compares against: `HEAD` for `uncommitted`, the merge-base for `branch` |
 | `head` | The full id of `HEAD` at the read |
 | `cut` | True when the diff is over the limit and holds only its start |
 
 - **One file for each request.** The review asks for a file when it comes near the view, at most 4 at one time. So an answer has a size limit, a list of 200 files costs nothing until the owner scrolls, and one bad file fails alone. T3 Code loads the files of a long diff on demand the same way.
-- **The limits.** A diff over 1 MiB of text or 20,000 rows comes back `cut` at that point. A file over 8MB on either side is `too_large`, as the list already leaves it `uncounted`. [Issue 01](issues/01-diff-of-a-changed-file.md) measures both numbers and may change them.
+- **The limits.** A diff over 1 MiB of text or 20,000 rows comes back `cut` at that point. A file over 8MB on either side is `too_large`, as the list already leaves it `uncounted`. [Issue 01](issues/01-diff-of-a-changed-file.md) measured the numbers and kept them.
 - **Safety.** The runner serves a diff only for a path that is in the list of that view at the read. Git never compares a file on disk: the runner reads both sides and makes the diff itself. It follows no link. A path that is not in the list answers 404. A read has the time limit of a changes read, and no failure throws (section 2.1).
 - **The door.** The path joins `DOOR_PATHS`, so the phone reads it. It names file contents of the thread's folder, as the events of the thread already do.
 - **Additive.** A 404 with the code `file_unknown` means that the file left the view. Any other 404 means a source with no such path, and the review then says "This source shows no diffs." The protocol only grows (protocol rule 7).
