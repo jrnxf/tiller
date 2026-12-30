@@ -8,6 +8,7 @@ import { RadioGroup } from "@base-ui/react/radio-group"
 // trusted, and opens the new thread with its first message as pending.
 import {
   branchPickOf,
+  chipPlace,
   CHECKOUT,
   MESSAGE_FILE,
   NO_FOLDER,
@@ -29,7 +30,6 @@ import {
   heldMessageOf,
   needsTrust,
   sendStep,
-  sendStop,
   primeThreadLog,
   approveSetupHash,
   setupOf,
@@ -39,7 +39,6 @@ import {
   type BranchPick,
   type RepositoryItem,
   type SendPlace,
-  type SendView,
   type SettingsPort,
   type Starter,
   type UnsentFields,
@@ -69,11 +68,7 @@ import {
 import * as React from "react"
 
 import { isMedia } from "@/api/attachments"
-import {
-  lastFolderBranch,
-  readBranchForSend,
-  useFolderBranch,
-} from "@/api/folder-branch"
+import { showFolderBranch, useFolderBranch } from "@/api/folder-branch"
 import { usePlanLimitsRead } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import {
@@ -1058,18 +1053,16 @@ function NewThreadPage({
   // The checkout or a new worktree. The pick of the owner is for one folder
   // of one machine. An open menu holds what it opened with.
   const branchAt = `${machine} ${folder ?? ""}`
-  // The place whose last read for a send failed.
-  const [sendUnread, setSendUnread] = React.useState<string | null>(null)
   const {
     branch,
     known: branchKnown,
     failed: branchFailed,
+    read: readBranch,
   } = useFolderBranch({
     client,
     machine,
     folder: untrusted ? null : folder,
     away,
-    unread: sendUnread === branchAt,
   })
   const [branchPicked, setBranchPicked] = React.useState<BranchAt | null>(() =>
     draft?.branch && draft.folder !== null
@@ -1311,9 +1304,11 @@ function NewThreadPage({
   // The words that "Send as a file" put up. They stay for the steps between
   // Send and the start (the trust and the setup dialog), and for a retry.
   const [words, setWords] = React.useState<WordsFile | null>(null)
-  // What the owner picked. A default is not in it: one that loads during a send
-  // is no change of the owner.
-  const ownPicks = JSON.stringify([
+  // What the owner wrote and picked. A default is not in it: one that loads
+  // during a send is no change of the owner.
+  const written = JSON.stringify([
+    text,
+    files.map(({ key }) => key),
     machine,
     folder,
     ownPick,
@@ -1366,7 +1361,7 @@ function NewThreadPage({
   /** The first message of now. Its long words are a file, once one is up. */
   function firstMessage(up: WordsFile | null): Draft {
     const message = draftOf({
-      text: draftFiles.message(latest.current.shown.text),
+      text: draftFiles.message(latest.current.text),
       attachments: draftFiles.refsNow(),
       notes: [],
     })
@@ -1397,12 +1392,10 @@ function NewThreadPage({
 
   // The page as it shows now, for a send that waits.
   const view = {
-    shown: {
-      text,
-      files: files.map(({ key }) => key),
-      picks: ownPicks,
-      place: chipShows ? { branch: branch ?? null, pick: branchPick } : null,
-    } satisfies SendView,
+    text,
+    written,
+    // What the chip shows. The runner checks it before it makes the thread.
+    place: chipShows ? chipPlace(branch, branchPick, ownPick !== null) : null,
     ready: ready && !empty,
     client,
     machine,
@@ -1414,6 +1407,7 @@ function NewThreadPage({
     setup,
     words,
     branch,
+    readBranch,
     // The runner says nothing of a folder with no trust. "This checkout" needs
     // no read once the owner picked it, and a machine that is off answers none.
     needsBranch:
@@ -1447,17 +1441,17 @@ function NewThreadPage({
 
   /**
    * Each send of the page. It does all its waits: the trust, the uploads, the
-   * branch and the setup. After the last wait, it compares the page with what
-   * it showed at the press, and it starts the thread or says why not. A new
-   * wait goes before that compare. `trusted`: the owner answered the trust
-   * dialog already.
+   * branch when no chip shows, and the setup. After the last wait, it compares
+   * the message with the one at the press, and it starts the thread or says why
+   * not. A new wait goes before that compare. `trusted`: the owner answered the
+   * trust dialog already.
    */
   async function send({
     asFile = false,
     trusted: answered,
   }: { asFile?: boolean; trusted?: Trusted } = {}) {
     const press = latest.current
-    const { client, machine, folder: at } = press
+    const { client, folder: at } = press
     const asksTrust = press.untrusted && answered === undefined
     if (!press.ready || (asksTrust && noDialogs)) return
     let up = press.words
@@ -1471,19 +1465,9 @@ function NewThreadPage({
     const abort = new AbortController()
     upload.current = abort
     setSending(true)
-    let read = false
-    const now = () => {
-      const { shown, branch: shows, wants } = latest.current
-      // The page shows the answer of a read only after its next render.
-      const there = read ? lastFolderBranch(queries, machine, at) : shows
-      const place: SendPlace = {
-        branch: there ?? null,
-        pick: branchPickOf(there, wants),
-      }
-      return { ...shown, place }
-    }
     // A send that stops anyway reads nothing and asks nothing.
-    const stops = () => sendStop(press.shown, now()) !== null
+    const changed = () => latest.current.written !== press.written
+    let { place } = press
     let failed: string | null = null
     try {
       failed = await draftFiles.putAgain(abort.signal)
@@ -1491,17 +1475,13 @@ function NewThreadPage({
         up = await wordsFile(client, firstMessage(null).text, abort.signal)
         setWords(up)
       }
-      const { needsBranch } = latest.current
-      if (failed === null && at !== null && needsBranch && !stops()) {
-        failed = await readBranchForSend({
-          queries,
-          client,
-          machine,
-          folder: at,
-          signal: abort.signal,
-        })
-        read = failed === null
-        setSendUnread(read ? null : press.branchAt)
+      if (failed === null && place === null && !changed()) {
+        const { needsBranch, readBranch, branch, wants } = latest.current
+        const there =
+          at !== null && needsBranch
+            ? await readBranch(at, abort.signal)
+            : (branch ?? null)
+        place = { branch: there, pick: branchPickOf(there, wants) }
       }
     } catch (failure) {
       failed = reasonOf(failure)
@@ -1513,19 +1493,19 @@ function NewThreadPage({
       page.here() &&
       !noDialogs &&
       steps?.setup.approved === false &&
-      now().place.pick.worktree &&
-      !stops() &&
+      place?.pick.worktree === true &&
+      !changed() &&
       !(await askSetup(steps))
     )
       return
     setSending(false)
     // The page closed during a wait: the draft stays.
     if (!page.here()) return
-    const last = now()
     // A change comes before a failure: the next Send can need no read.
-    const reason = sendStop(press.shown, last) ?? failed
-    if (reason === null) await start(last.place, up)
-    else setError(reason)
+    if (changed())
+      setError("The message changed before it went. Send it again.")
+    else if (failed !== null || place === null) setError(failed)
+    else await start(place, up)
   }
 
   /** Starts the thread with the values of now. No wait comes before the command. */
@@ -1562,6 +1542,7 @@ function NewThreadPage({
       runner,
       place: placeOf(item),
       pick: place.pick,
+      expects: place.expects,
       provider: there,
       model: chosenModel ?? there.defaultModel,
       ...(effort ? { effort } : {}),
@@ -1570,10 +1551,10 @@ function NewThreadPage({
       attachments: message.attachments ?? [],
     })
     if (command === null) return
-    // After a failure, the next Send must be the same thread. The first one
-    // can have started, and it then works in the checkout.
-    if (place.branch !== null)
-      setBranchPicked({ at: latest.current.branchAt, pick: place.pick })
+    // The new thread works in the checkout before the page leaves. The chip
+    // must not move for it.
+    const held = { at: latest.current.branchAt, pick: place.pick }
+    setBranchHeld(held)
     for (const { ref, file } of draftFiles.filesNow()) {
       if (ref !== null && file !== null)
         keepSentFile(queries, command.thread, ref.id, file)
@@ -1597,6 +1578,10 @@ function NewThreadPage({
           : { thread: command.thread, search: at },
       )
       if (receipt.state === "refused") {
+        setBranchHeld(null)
+        const { branch: there } = receipt.reason
+        if (there !== undefined && item.none !== true)
+          await showFolderBranch(queries, machine, item.folder, there)
         setSending(false)
         // The mark is gone, or the runner read another path than the page.
         // The Mac asks again. The phone has no dialog: it shows the reason.
@@ -1616,6 +1601,10 @@ function NewThreadPage({
         return
       }
     } catch (failure) {
+      // The next Send must be the same thread. This one can have started, and
+      // it then works in the checkout.
+      setBranchHeld(null)
+      if (place.branch !== null) setBranchPicked(held)
       sent({ error: reasonOf(failure) }, command)
       setError(reasonOf(failure))
       setSending(false)
@@ -1650,10 +1639,10 @@ function NewThreadPage({
     if (!page.here()) return
     if (primed !== null) handOffPrimedLog(command.thread, primed)
     setSending(false)
-    const held = heldMessageOf(command)
-    if (held !== null) {
+    const first = heldMessageOf(command)
+    if (first !== null) {
       handOffFirstMessage(command.thread, {
-        command: held,
+        command: first,
         state: waits ? "held" : "accepted",
         reason: null,
         place: "turn",

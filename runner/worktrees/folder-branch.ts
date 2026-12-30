@@ -1,5 +1,7 @@
 // The branch of a folder that has no thread yet, for the branch chip of the
 // new thread page (thread protocol 5.27).
+import { movedCreate } from "@jrnxf/tiller/chat/client/branch-chip"
+import { REFUSAL } from "@jrnxf/tiller/chat/protocol"
 import { basename, dirname } from "node:path"
 
 import { GitError, safeGit } from "../github/git"
@@ -10,7 +12,12 @@ import { operationOf } from "../thread/changes"
 import { lastLine, pathBytes, read, readNul, run } from "./git"
 import { commitOf, defaultBranch } from "./place"
 
-import type { FolderBranch, ThreadSummary } from "@jrnxf/tiller/chat/protocol"
+import type {
+  Command,
+  FolderBranch,
+  Refusal,
+  ThreadSummary,
+} from "@jrnxf/tiller/chat/protocol"
 
 /** The most branches of one answer, the current and the default one apart. */
 const BRANCHES_MAX = 1000
@@ -19,15 +26,24 @@ const HEADS = "refs/heads/"
 const REMOTES = "refs/remotes/"
 const ORIGIN = `${REMOTES}origin/`
 
+/** What the count of `working` reads of a thread. */
+export type WorkingThread = Pick<
+  ThreadSummary,
+  "archived" | "state" | "tasks" | "place"
+>
+
 /** A turn runs or waits for the owner, or a background task runs. */
-const works = ({ archived, state, tasks = [] }: ThreadSummary) =>
+const works = ({ archived, state, tasks = [] }: WorkingThread) =>
   !archived && (state === "running" || state === "waiting" || tasks.length > 0)
 
 /**
  * The threads that work in the checkout `top`. A repository or a worktree
  * inside the checkout has files of its own, so its threads do not count.
  */
-function workingIn(top: string, threads: readonly ThreadSummary[]): number {
+export function workingIn(
+  top: string,
+  threads: readonly WorkingThread[],
+): number {
   return threads.filter((thread) => {
     if (!works(thread) || thread.place.folder === undefined) return false
     const folder = realFolder(thread.place.folder)
@@ -106,7 +122,7 @@ function hasGit(): boolean {
  */
 export async function readFolderBranch(
   folder: string,
-  threads: readonly ThreadSummary[],
+  threads: readonly WorkingThread[],
 ): Promise<FolderBranch | null> {
   if (!hasGit()) return null
   const found = await run(folder, [
@@ -154,5 +170,46 @@ export async function readFolderBranch(
     ...(noWorktree === null ? {} : { noWorktree }),
     ...(main === null ? {} : { defaults: defaultsView(main) }),
     working: workingIn(top, threads),
+  }
+}
+
+/** What the owner can do when git gives no branch. */
+const WAY_OUT = "Pick “This checkout” to start there, or send it again."
+
+/**
+ * Reads the folder of a `thread.create` for the check of `expects` (thread
+ * protocol 5.27). Gives the check, which the caller runs with no wait before
+ * it starts the thread: `working` is the count of that moment.
+ */
+export async function placeCheck(
+  folder: string,
+  command: Extract<Command, { type: "thread.create" }>,
+): Promise<(working: number) => Refusal | null> {
+  const { expects, worktree } = command
+  // The owner picked the place, and the chip named no branch.
+  if (expects === undefined || (expects.picked && expects.branch === undefined))
+    return () => null
+  let read: FolderBranch | null
+  try {
+    read = await readFolderBranch(folder, [])
+  } catch (error) {
+    if (!(error instanceof GitError)) throw error
+    if (expects.picked && worktree === undefined) return () => null
+    const refusal = {
+      code: REFUSAL.gitFailed,
+      message: `The branch of this folder did not load. ${WAY_OUT} ${error.message}`,
+    }
+    return () => refusal
+  }
+  return (working) => {
+    const branch = read === null ? null : { ...read, working }
+    const moved = movedCreate(command, branch)
+    return moved === null
+      ? null
+      : {
+          code: REFUSAL.placeMoved,
+          message: `The place changed to “${moved.label}”. Send it again to start there.`,
+          branch,
+        }
   }
 }

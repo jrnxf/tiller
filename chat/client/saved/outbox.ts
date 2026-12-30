@@ -30,6 +30,7 @@ import {
   type Command,
   type Refusal,
 } from "../../protocol"
+import { movedCreate } from "../branch-chip"
 import { readInfo, SourceError, type Fetch } from "../threads"
 
 const NAME = "tiller-outbox"
@@ -813,7 +814,10 @@ export function openOutbox(options: OutboxOptions): Outbox {
             at: now(),
             body:
               body.kind === "command"
-                ? { ...body, command: { ...body.command, id: next } }
+                ? {
+                    ...body,
+                    command: { ...atPlace(body.command, row), id: next },
+                  }
                 : body,
             ...(unsure && was !== undefined && { first: was }),
           } as Omit<OutboxRow, "order"> as OutboxRow)
@@ -894,6 +898,16 @@ function lateBody(row: OutboxRow, now: number): OutboxBody {
     body.command.type === "message.send"
     ? { ...body, command: { ...body.command, how: "auto" } }
     : body
+}
+
+/**
+ * A new thread whose place moved starts at the new one: the owner read its name
+ * in the refusal.
+ */
+function atPlace(command: QueuedCommand, { reason }: OutboxRow): QueuedCommand {
+  return command.type === "thread.create" && reason?.branch !== undefined
+    ? (movedCreate(command, reason.branch)?.command ?? command)
+    : command
 }
 
 /** The reason in an error body: of a thread path, or of an automation path. */

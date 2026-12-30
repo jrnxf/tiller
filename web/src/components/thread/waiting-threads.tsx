@@ -76,7 +76,11 @@ function draftOf({ machine, command }: WaitingThread): UnsentFields {
               repository,
               label: repositoryLabel(place) ?? repository,
             },
-    branch: pickOfWorktree(command.worktree),
+    // A default is no pick: the page finds the place again.
+    branch:
+      command.expects?.picked === false
+        ? null
+        : pickOfWorktree(command.worktree),
     provider: command.provider,
     model: command.model,
     effort: command.effort ?? null,

@@ -58,6 +58,69 @@ const headOf = ({ current, commit }: FolderBranch) =>
 const fromOf = (branch: FolderBranch | null, pick: BranchPick) =>
   (pick.worktree ? pick.from?.name : undefined) ?? branch?.base ?? null
 
+/** Where a send starts its thread. `expects`: what the chip showed of it. */
+export type SendPlace = {
+  branch: FolderBranch | null
+  pick: BranchPick
+  expects?: ThreadCreate["expects"]
+}
+
+/** The place that the chip shows. `picked`: the owner picked it. */
+export const chipPlace = (
+  branch: FolderBranch | null | undefined,
+  pick: BranchPick,
+  picked: boolean,
+): SendPlace => ({
+  branch: branch ?? null,
+  pick,
+  expects: expectsOf(branch ?? null, pick, picked),
+})
+
+/**
+ * What the chip shows, for the check of the runner. A branch that the owner
+ * picked for a worktree is in the command itself.
+ */
+function expectsOf(
+  branch: FolderBranch | null,
+  pick: BranchPick,
+  picked: boolean,
+): NonNullable<ThreadCreate["expects"]> {
+  const name = pick.worktree
+    ? pick.from === undefined
+      ? branch?.base
+      : undefined
+    : (branch?.current ?? branch?.commit)
+  return { picked, ...(name === undefined ? {} : { branch: name }) }
+}
+
+/**
+ * The command at the place of now, or null when it starts where the chip
+ * said. A new worktree that was the default stays one when the checkout is
+ * free again: the thread starts where the chip said.
+ */
+export function movedCreate(
+  command: ThreadCreate,
+  branch: FolderBranch | null,
+): { command: ThreadCreate; label: string } | null {
+  const { worktree, expects, ...rest } = command
+  if (expects === undefined) return null
+  const { picked } = expects
+  const sent = pickOfWorktree(worktree)
+  const pick = branchPickOf(branch, picked ? sent : null)
+  const name = expectsOf(branch, sent, picked).branch
+  const named = expects.branch === undefined || expects.branch === name
+  if (named && (sent.worktree || !pick.worktree)) return null
+  const next = worktreeOf(pick)
+  return {
+    command: {
+      ...rest,
+      ...(next === undefined ? {} : { worktree: next }),
+      expects: expectsOf(branch, pick, picked),
+    },
+    label: branchChipLabel(branch, pick),
+  }
+}
+
 /** The words of the chip. */
 export function branchChipLabel(
   branch: FolderBranch | null,

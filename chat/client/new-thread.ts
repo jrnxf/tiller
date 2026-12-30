@@ -187,6 +187,8 @@ export type NewThreadDraft = {
   place: ThreadPlace
   /** The checkout, or a new worktree. */
   pick: BranchPick
+  /** What the branch chip showed (`expectsOf`). Absent: it did not show. */
+  expects?: ThreadCreate["expects"]
   provider: ProviderInfo
   model: string
   effort?: string
@@ -225,6 +227,7 @@ export function createCommand(
     runner: draft.runner,
     place: draft.place,
     ...(worktree === undefined ? {} : { worktree }),
+    ...(draft.expects === undefined ? {} : { expects: draft.expects }),
     provider: provider.id,
     model: draft.model,
     ...(draft.effort ? { effort: draft.effort } : {}),
@@ -238,7 +241,10 @@ export function createCommand(
   }
 }
 
-/** True when a kept `thread.create` holds the same draft. */
+/**
+ * True when a kept `thread.create` holds the same draft. `expects` is no part
+ * of it: a command id with another body is refused.
+ */
 function sameDraft(kept: ThreadCreate, draft: NewThreadDraft): boolean {
   const { provider, attachments = [] } = draft
   const files = kept.message.attachments ?? []
