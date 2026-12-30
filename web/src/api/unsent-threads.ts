@@ -31,6 +31,13 @@ signinGate.subscribe(() => void unsentStore.clear())
 export const useUnsentThreads = (): readonly UnsentThread[] =>
   React.useSyncExternalStore(unsentStore.subscribe, unsentStore.list)
 
+/** The list has a draft. It renders only when that changes. */
+export const useHasUnsentThreads = (): boolean =>
+  React.useSyncExternalStore(
+    unsentStore.subscribe,
+    () => unsentStore.list().length > 0,
+  )
+
 /** One draft, listed or not. Null: none has this id. */
 export const useUnsentThread = (id: string | null): UnsentThread | null =>
   React.useSyncExternalStore(unsentStore.subscribe, () =>

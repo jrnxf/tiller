@@ -1,6 +1,6 @@
 # The draft rows in the thread list
 
-Status: open.
+Status: built, in review.
 
 Wave 2. Spec: [draft threads](../spec.md), section 6.
 

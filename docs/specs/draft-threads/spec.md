@@ -121,12 +121,12 @@ Rules:
 
 ## 6. The rows
 
-1. A group over the thread list, under the group "Waiting" and over the threads, with a thin divider under it. It has no heading. With no draft, it takes no space.
+1. A group over the thread list, under the groups "Waiting" and "Failed" and over the threads, with a thin divider under it. It has no heading. With no draft, it takes no space.
 2. The row has the layout of a thread row. Line 1: an amber pencil-in-square icon, the icon and the name of the project, and at the right the age. Line 2: the title. Line 3: the machine and the icon of the provider.
 3. The title is the first line of the text that has words. With no text: the name of the one file, or "3 files".
 4. On hover and on focus, an X takes the place of the age, with no move of the other parts. Its label is "Discard draft". The row menu (right press) has "Discard draft" too. The open row always shows the X.
 5. The open draft has the surface of the open thread. The others are quiet.
-6. The phone list has the same rows, with the X always there and a target of 44px.
+6. The phone list has the same rows, with the X always there and a target of 44px. The X has its own column at the right, so the age stays.
 7. A discard of the open draft opens a fresh new thread. The undo opens the draft again.
 8. The groups of "Needs you" and of a search do not show drafts.
 
