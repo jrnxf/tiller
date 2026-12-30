@@ -1,6 +1,6 @@
 # A renamed file as one file
 
-Status: built on 2026-12-30.
+Status: built on 2026-12-30 in PR 1219.
 
 Wave 4. Spec: [the review screen](../spec.md), section 3.4. Depends on: issues 01 and 04.
 
