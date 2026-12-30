@@ -421,6 +421,9 @@ export function ReviewScreen({
     if (note === null || !notedRows) return false
     const path = at(note.file)
     if (!jump(path)) return false
+    // The box opens in one step: a slide of the last press would move the
+    // lines while the scroll measures them.
+    setPressed(null)
     folds.fold(path, true)
     held.set({ ...note, file: path, parked: false })
     setTarget(note.on)
