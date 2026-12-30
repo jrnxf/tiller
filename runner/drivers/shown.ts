@@ -2,9 +2,17 @@
 // surface: a text of the model must not hide a part of itself, so each hidden
 // character comes apart, as a chip of its code point, a long run of nothing
 // comes apart as a chip of its size, and each cut says so.
-import { blankName, HIDDEN_CHAR } from "@jrnxf/tiller/chat/protocol"
+import {
+  blankName,
+  ENTRY_MAX_BYTES,
+  HIDDEN_CHAR,
+} from "@jrnxf/tiller/chat/protocol"
 
-import type { ApprovalParts, TextPart } from "@jrnxf/tiller/chat/protocol"
+import type {
+  ApprovalParts,
+  JsonObject,
+  TextPart,
+} from "@jrnxf/tiller/chat/protocol"
 
 // Each hidden character (`HIDDEN_CHAR`), found one after another. The app
 // refuses a text piece that still holds one, with the same rule.
@@ -140,29 +148,40 @@ export function join(...items: (string | readonly TextPart[])[]): TextPart[] {
 
 const CUT = " (cut)"
 
+/** What a piece, or a part of a string piece, takes of the room of a text. */
+type Cost = (part: TextPart) => number
+
+const textLength: Cost = (part) => pieceText(part).length
+
+function costOf(parts: readonly TextPart[], cost: Cost): number {
+  return parts.reduce<number>((sum, part) => sum + cost(part), 0)
+}
+
 /**
- * The pieces, cut so that their text form holds at most `max` characters
- * with a mark. The cut never splits a chip, an escape or a surrogate pair.
+ * The pieces, cut so that they cost at most `max` with a mark: by default,
+ * so that their text form holds at most `max` characters. The cut never
+ * splits a chip, an escape or a surrogate pair.
  */
-export function capped(parts: readonly TextPart[], max: number): TextPart[] {
-  if (textOf(parts).length <= max) return [...parts]
-  const room = max - CUT.length
+export function capped(
+  parts: readonly TextPart[],
+  max: number,
+  cost: Cost = textLength,
+): TextPart[] {
+  if (costOf(parts, cost) <= max) return [...parts]
+  let room = max - cost(CUT)
   const kept: TextPart[] = []
-  let used = 0
   for (const part of parts) {
     if (typeof part !== "string") {
-      const size = pieceText(part).length
-      if (used + size > room) break
+      room -= cost(part)
+      if (room < 0) break
       kept.push(part)
-      used += size
       continue
     }
     let text = ""
     for (const char of part) {
-      const size = charText(char).length
-      if (used + size > room) break
+      room -= cost(char)
+      if (room < 0) break
       text += char
-      used += size
     }
     if (text !== "") kept.push(text)
     if (text !== part) break
@@ -223,4 +242,133 @@ export function shown({ question, effect, fields, options }: ShownTexts) {
         }
       : {}),
   }
+}
+
+/**
+ * The room of a card for what the host and the driver add to its texts and
+ * its input: the ids, the names, the short reason and the row of the cut.
+ */
+const REST_BYTES = 2048
+/** The input of the call gives way to the texts of the card, down to this. */
+const INPUT_BYTES = 8192
+/** The JSON of a field with no text in it, and of its list of pieces. */
+const FIELD_BYTES = 40
+/** The JSON between a chip and the strings next to it. */
+const CHIP_BYTES = 4
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
+/** The JSON of a string, with no quotes. */
+const innerBytes = (text: string) => jsonBytes(text) - 2
+
+/**
+ * The bytes of a piece in the event: in the text form, and again in the
+ * pieces when the card sends them (`doubled`).
+ */
+function byteCost(doubled: boolean): Cost {
+  return (part) => {
+    const text = innerBytes(pieceText(part))
+    if (!doubled) return text
+    return (
+      text +
+      (typeof part === "string"
+        ? innerBytes(part)
+        : jsonBytes(part) + CHIP_BYTES)
+    )
+  }
+}
+
+/**
+ * The most that one value can take, so that all of them fit the room. A
+ * short value takes what it needs, and the long ones share the rest.
+ */
+function shareOf(sizes: readonly number[], room: number): number {
+  let left = room
+  for (const [index, size] of sizes.toSorted((a, b) => a - b).entries()) {
+    const share = Math.floor(left / (sizes.length - index))
+    if (size > share) return Math.max(share, 0)
+    left -= size
+  }
+  return Infinity
+}
+
+/** The characters of the model's text in the pieces. */
+const charsOf = (parts: readonly TextPart[]) =>
+  costOf(parts, (part) => {
+    if (typeof part === "string") return part.length
+    return "hidden" in part ? 1 : part.count
+  })
+
+const counted = (count: number) => count.toLocaleString("en-US")
+
+/** The input within `max` bytes of JSON. Each cut has its mark. */
+function inputWithin(input: JsonObject, max: number): JsonObject {
+  if (jsonBytes(input) <= max) return input
+  const kept: [string, JsonObject[string]][] = []
+  let room = max - 2
+  for (const [key, value] of Object.entries(input)) {
+    // The key, its colon and its comma.
+    room -= jsonBytes(key) + 2
+    const size = jsonBytes(value)
+    if (size <= room) {
+      kept.push([key, value])
+      room -= size
+      continue
+    }
+    const text = typeof value === "string" ? value : JSON.stringify(value)
+    const start = textLeft(text, room - 2)
+    if (start !== null) kept.push([key, start])
+    break
+  }
+  return Object.fromEntries(kept)
+}
+
+/** The start of a text in `room` bytes of JSON, or null with no room. */
+function textLeft(text: string, room: number): string | null {
+  if (room < CUT.length) return null
+  const [start] = capped([text], room, (part) =>
+    typeof part === "string" ? innerBytes(part) : 0,
+  )
+  return typeof start === "string" ? start : null
+}
+
+/**
+ * The texts of a card and the input of its call, within the size limit of an
+ * entry, so the host never cuts them. The limit counts the bytes of the
+ * JSON, where a text with a chip in it is there two times. When a value does
+ * not fit, the first field says so: the owner must not find a cut only at
+ * the end of a long text. The step of the call keeps the whole input.
+ */
+export function shownCall(texts: ShownTexts, input: JsonObject) {
+  const { question, effect, fields, options = [] } = texts
+  const values = fields.map((field) => field.value)
+  const others = [question, effect, ...options]
+  const cost = byteCost([...others, ...values].some(escaped))
+  const limit = ENTRY_MAX_BYTES - REST_BYTES
+  let room = limit - Math.min(jsonBytes(input), INPUT_BYTES)
+  for (const parts of others) room -= costOf(parts, cost) + FIELD_BYTES
+  for (const { label } of fields) room -= innerBytes(label) + FIELD_BYTES
+  const sizes = values.map((value) => costOf(value, cost))
+  const share = shareOf(sizes, room)
+
+  let cuts = 0
+  let whole = 0
+  let left = 0
+  const rows = fields.map((field, index) => {
+    if ((sizes[index] ?? 0) <= share) return field
+    const value = capped(field.value, share, cost)
+    cuts += 1
+    whole += charsOf(field.value)
+    left += charsOf(value) - CUT.length
+    return { ...field, value }
+  })
+  if (cuts > 0) {
+    rows.unshift({
+      label: "Cut",
+      value: [
+        `${cuts === 1 ? "1 value is" : `${counted(cuts)} values are`} cut: ${counted(left)} of ${counted(whole)} characters show.`,
+      ],
+    })
+  }
+  const card = shown({ ...texts, fields: rows })
+  return { ...card, input: inputWithin(input, limit - jsonBytes(card)) }
 }

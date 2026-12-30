@@ -86,6 +86,7 @@ import { AskRefused, stoppedResult } from "../../queue/types"
 import { callerRank } from "../../tools/modes"
 import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { scrubSecrets } from "../scrub"
+import { short, textOf } from "../shown"
 import { claudeCard } from "./asks"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
@@ -858,9 +859,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         step: turn.steps.get(options.toolUseID) ?? null,
         toolName,
         toolUseId: options.toolUseID,
-        input: toJsonObject(input),
-        reason: options.decisionReason ?? null,
-        ...claudeCard(toolName, input, options),
+        // The card shows it whole, when it says more than that Claude asks.
+        reason:
+          options.decisionReason === undefined
+            ? null
+            : textOf(short(options.decisionReason)),
+        ...claudeCard(toolName, toJsonObject(input), options),
         body: null,
         calls: 1,
       }

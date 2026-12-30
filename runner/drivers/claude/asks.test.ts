@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test"
 
 import { cutEvent } from "../../thread/cut"
-import { claudeCard, FIELDS_MAX } from "./asks"
+import { claudeCard } from "./asks"
+
+import type { JsonObject } from "@jrnxf/tiller/chat/protocol"
 
 const file = "/home/user/tickets/src/export.ts"
 
@@ -114,7 +116,7 @@ test.each([
 ])("the card of a %s call hides what it does", (tool, input, said, facts) => {
   const card = claudeCard(
     tool,
-    input,
+    input as JsonObject,
     said === undefined ? {} : { description: said },
   )
 
@@ -188,22 +190,49 @@ test("a Claude call through a symlink hides where it writes", () => {
   }
 })
 
-// Bug: the size limit of an entry takes the middle out of a long command on
-// the card, and a text over the limit of the card ends with no sign.
-test("a long Claude call loses a part in silence", () => {
-  const command = `echo ${"x".repeat(FIELDS_MAX - 100)} && rm -rf y`
-  const stored = cutEvent({
-    type: "approval",
-    input: { command },
-    ...claudeCard("Bash", { command }, {}),
-  })
-  expect(stored.event.fields[0]?.value).toBe(command)
+// Bug: the size limit of an entry counts bytes of JSON, and a text with a
+// hidden character is there two times. So the host took the middle out of a
+// long command, where the owner did not see that `rm -rf` was gone.
+test.each([
+  ["plain text", "x", "", true],
+  ["a hidden character", "x", "\u200B", false],
+  ["text of two bytes", "é", "", false],
+  ["quotes, spaces of three bytes and a chip", '"\u3000', "\u200B", false],
+])(
+  "a long Claude call of %s loses a part in silence",
+  (_, text, mark, fits) => {
+    const half = text.repeat(17_000 / text.length)
+    const command = `echo ${half}${mark} && rm -rf ~/work ${half}`
+    const card = claudeCard("Bash", { command }, {})
+    const stored = cutEvent({ type: "approval", id: "a".repeat(400), ...card })
 
-  const { fields } = claudeCard(
-    "mcp__notes__send",
-    { text: "x".repeat(FIELDS_MAX * 2), to: "ops", loud: true },
+    // The host cuts nothing more, so what the card says about the cut is true.
+    expect(stored.parts).toEqual([])
+    const shown = card.fields.at(-1)
+    expect(shown?.label).toBe("Command")
+    if (fits) {
+      expect(card.fields).toEqual([{ label: "Command", value: command }])
+      return
+    }
+    expect(card.fields[0]?.label).toBe("Cut")
+    expect(card.fields[0]?.value).toMatch(
+      /^1 value is cut: [\d,]+ of 34,0\d\d characters show\.$/,
+    )
+    expect(shown?.value).toEndWith(" (cut)")
+  },
+)
+
+// Bug: a long value before the command takes all the room of the card, so the
+// owner does not see the command at all.
+test("a long value of a Claude call hides the command", () => {
+  const card = claudeCard(
+    "Bash",
+    { command: "rm -rf ~/work", note: "x".repeat(200_000) },
     {},
   )
-  expect(fields[0]?.value).toEndWith("x (cut)")
-  expect(fields.at(-1)).toEqual({ label: "Not shown", value: "2 more values" })
+  expect(card.fields[0]?.label).toBe("Cut")
+  expect(card.fields.at(-1)).toEqual({
+    label: "Command",
+    value: "rm -rf ~/work",
+  })
 })
