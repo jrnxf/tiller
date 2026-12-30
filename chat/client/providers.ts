@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { claudeModeNames, codexModeNames } from "../protocol/modes"
 import { providerInfoSchema, type ProviderInfo } from "../protocol/providers"
 
 const listSchema = z.looseObject({ providers: z.array(providerInfoSchema) })
@@ -14,22 +15,18 @@ export async function readProviders(
   return listSchema.parse(await response.json()).providers
 }
 
-/**
- * The names of the modes (spec 5.6): the mode selector of Claude desktop
- * names five of them. No source names `dontAsk`.
- */
+// Two providers that share the id of a mode give it the same name.
 const MODE_NAMES: Readonly<Record<string, string>> = {
-  default: "Ask",
-  acceptEdits: "Accept edits",
-  plan: "Plan",
-  auto: "Auto",
-  dontAsk: "Don't ask",
-  bypassPermissions: "Bypass permissions",
+  ...codexModeNames,
+  ...claudeModeNames,
 }
 
-/** The name of a mode. A mode that the table does not know shows as is. */
-export function modeName(mode: string): string {
-  return MODE_NAMES[mode] ?? mode
+/**
+ * The name of a mode (spec 5.6). A mode that no table knows, as one of an ACP
+ * agent, shows the name that its agent gave, else its id.
+ */
+export function modeName(mode: string, given = mode): string {
+  return MODE_NAMES[mode] ?? given
 }
 
 /** The four explicit models of the older runner, with Opus selected first. */
@@ -45,7 +42,10 @@ export const CLAUDE_PROVIDER: ProviderInfo = {
     { value: "claude-haiku-5-5", label: "Haiku 5.5", efforts: [] },
   ],
   defaultModel: "claude-opus-5-5",
-  modes: Object.entries(MODE_NAMES).map(([value, label]) => ({ value, label })),
+  modes: Object.entries(claudeModeNames).map(([value, label]) => ({
+    value,
+    label,
+  })),
   defaultMode: "auto",
 }
 

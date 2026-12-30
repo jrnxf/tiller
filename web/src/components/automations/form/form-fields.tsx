@@ -483,7 +483,7 @@ function wideHint({ values, settings }: FormView): string | null {
   const { provider } = values.model
   const wide = (rankedModesOf(provider) ?? [])
     .filter((mode) => isTooWide(provider, mode, settings))
-    .map(modeName)
+    .map((mode) => modeName(mode))
   if (wide.length === 0) return null
   const [last] = wide.slice(-1)
   const names =

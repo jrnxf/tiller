@@ -191,9 +191,9 @@ The modes are the three presets of Codex:
 
 | Value | Label | Sandbox | Approval policy |
 |---|---|---|---|
-| `read-only` | Read Only | `read-only` | `on-request` |
-| `auto` | Default | `workspace-write` | `on-request` |
-| `full-access` | Full Access | `danger-full-access` | `never` |
+| `read-only` | Read only | `read-only` | `on-request` |
+| `auto` | Auto | `workspace-write` | `on-request` |
+| `full-access` | Full access | `danger-full-access` | `never` |
 
 **A thread with no folder.** It runs in the home folder, so the `auto` mode gives it the `read-only` sandbox in place of `workspace-write` (runner issue 29, case 2). The workspace-write sandbox would let its agent write each file in the home folder but the `.git`, `.codex` and `.agents` at its top: the git config and hooks of each repository there, the shell startup files and `.ssh/authorized_keys`. Such a thread writes no file, not even in its temp folder. It can still ask the owner to approve a command or a file change, once or for the rest of the session. The `read-only` and `full-access` modes do not change.
 

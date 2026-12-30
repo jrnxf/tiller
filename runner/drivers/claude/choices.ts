@@ -3,7 +3,11 @@
 // test or a fake runner shows what the real one shows. This file imports no
 // code of the SDK, so the fake driver reads it with no SDK loaded.
 
-import { claudeModeRanks, defaultModeOf } from "@jrnxf/tiller/chat/protocol"
+import {
+  claudeModeNames,
+  claudeModeRanks,
+  defaultModeOf,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type {
   EffortLevel,
@@ -12,18 +16,9 @@ import type {
 
 import type { DriverChoice, DriverModes } from "../../queue/types"
 
-// Each mode of the pinned SDK, one time, in the order of the pick: the type
-// refuses a missing mode and an unknown one. The names are those of the
-// mode selector of Claude desktop, as the provider list of the app names
-// them (`chat/client/providers.ts`). Claude desktop does not name `dontAsk`.
-const modeLabels: Record<PermissionMode, string> = {
-  default: "Ask",
-  acceptEdits: "Accept edits",
-  plan: "Plan",
-  auto: "Auto",
-  dontAsk: "Don't ask",
-  bypassPermissions: "Bypass permissions",
-}
+// The names of the modes, as the app shows them. The type refuses a mode of
+// the pinned SDK that has no name.
+const modeLabels: Record<PermissionMode, string> = claudeModeNames
 
 // The type refuses a mode of the SDK that has no rank.
 const modeRanks: Record<PermissionMode, number> = claudeModeRanks

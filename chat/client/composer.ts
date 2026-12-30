@@ -131,7 +131,7 @@ function optionOf(
 
 /**
  * The mode pick: the option `permissionMode` of the `session` frame, with
- * the names of the table in `./providers`. Null when the frame has none.
+ * the names of `modeName` in `./providers`. Null when the frame has none.
  */
 export function modePick(
   state: SessionInfo | null,
@@ -139,13 +139,18 @@ export function modePick(
 ): PickView | null {
   const option = optionOf(state, "permissionMode")
   if (option === undefined) return null
-  const values = option.choices.map((choice) => choice.value)
-  if (!values.includes(option.value)) values.unshift(option.value)
+  const choices = option.choices.map(({ value, label }) => ({
+    value,
+    label: modeName(value, label),
+  }))
+  const current = choices.find(({ value }) => value === option.value)
+  const label = current?.label ?? modeName(option.value)
+  if (!current) choices.unshift({ value: option.value, label })
   return {
     option: option.id,
     value: option.value,
-    label: modeName(option.value),
-    choices: values.map((value) => ({ value, label: modeName(value) })),
+    label,
+    choices,
     waiting: waitingFor(sent, option.value),
   }
 }
