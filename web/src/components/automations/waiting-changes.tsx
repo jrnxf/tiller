@@ -4,6 +4,7 @@
 // can still start a run before it gets a pause.
 import {
   lossOf,
+  refusalText,
   type OutboxAnswer,
   type OutboxRow,
   type QueuedChange,
@@ -88,7 +89,8 @@ const UNTIL_THEN: Record<string, string> = {
 /** "Edit did not work.", with the reason. */
 export function refusedChangeWords({ row, change }: WaitingChange): string {
   const what = WHAT[change.does]
-  const why = row.reason?.message ?? "The machine refused it."
+  const why =
+    refusalText(row.reason?.message ?? null, row) ?? "The machine refused it."
   return what === undefined ? why : `${what} did not work. ${why}`
 }
 

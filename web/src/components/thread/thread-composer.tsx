@@ -18,6 +18,7 @@ import {
   CannotWait,
   NoAnswer,
   outboxDelivery,
+  refusalText,
   outboxRowOf,
   MESSAGE_FILE,
   modelPick,
@@ -1160,7 +1161,10 @@ export function ThreadComposer({
           return (
             <PendingMessage
               key={message.command.draft.id}
-              message={message}
+              message={{
+                ...message,
+                reason: refusalText(message.reason, row),
+              }}
               delivery={delivery}
               takeBack={
                 delivery?.kind === "waiting"

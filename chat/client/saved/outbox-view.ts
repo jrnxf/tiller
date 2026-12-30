@@ -108,3 +108,9 @@ export function outboxDelivery(row: OutboxRow, machine: string): Delivery {
 /** What a line about a row that waits adds when no storage took it. */
 export const lossOf = (row: OutboxRow) =>
   row.unsaved === true ? " (a reload of this page loses it)" : ""
+
+/** Why the machine refused a row, and what a reload does to it. */
+export const refusalText = (reason: string | null, row?: OutboxRow) =>
+  row?.unsaved === true
+    ? `${reason ?? "The machine refused it."} A reload of this page loses it.`
+    : reason
