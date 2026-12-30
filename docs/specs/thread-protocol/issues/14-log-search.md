@@ -8,7 +8,7 @@ Wave 6. Spec: [thread protocol](../spec.md), section 5.22. Reversible: a new pat
 
 1. The protocol, in a new file `chat/protocol/search.ts`:
    - The query: `q`, 1 to 200 characters. The search covers archived threads too. The path cuts the white space of each end and counts code points. A `q` of another length, or with a control character such as a NUL, answers 400 `query_invalid`. The check is `\p{Cc}`, so it refuses a tab and a newline too: an API client sends the words on one line. There is no cursor (spec section 5.22).
-   - The answer: `{ hits, archived, more }`. A hit is `{ thread, seq, at, snippet }`. `archived` holds the summaries of the archived threads of the answer: each one that a hit names, and at most 50 that the words find by a title. `snippet` is at most 240 characters. `more` is true when more than 50 threads match.
+   - The answer: `{ hits, archived, more }`. A hit is `{ thread, seq, at, snippet }`. `archived` holds the summaries of the archived threads of the answer: each one that a hit names, and at most 50 that the words find by a title. `snippet` is at most 240 characters. `more` is true when more than 50 threads match, or when the read stopped at its limit. So `more` can come with no hit, and the palette then says "Refine your search" and not "No match."
 2. The index of the runner store:
    - In the next schema version of `runner/store/migrate.ts`: the table `search_rows` holds the text to find, one row for each entry, with the id `(key << 32) | seq`. The key of the thread is in `search_threads`, and `AUTOINCREMENT` never gives a key twice. An FTS5 table with the trigram tokenizer reads its text from `search_rows` (external content), and triggers on `search_rows` keep the index in step. So a delete always gives FTS5 the text that it indexed. The snippet reads the text of each hit from `search_rows`, at most 50 reads.
    - The design needs no SQLite feature after 3.34.0 (the trigram tokenizer). A contentless table with `contentless_delete` (3.43.0) would keep the text out of the store, but macOS 13 gives 3.39.5 (see "SQLite floor").
@@ -16,7 +16,7 @@ Wave 6. Spec: [thread protocol](../spec.md), section 5.22. Reversible: a new pat
    - The store (`runner/store/store.ts`) adds the rows of an entry in the same transaction as the entry. A title change replaces the row of the title.
    - The migration fills the table from the entries that the store holds already.
    - A `thread.delete` takes the key of its thread out of `search_threads` in its transaction, so no search finds the thread from then on. The key goes to `search_trash`. The store then removes the rows of the thread in batches of 100, one batch for each turn of the event loop, each in a short transaction of its own. A failed batch runs again after 1s, up to 5 times in a row. After that, the store logs the error and waits for the next delete or open. A store that closes first goes on at the next open.
-3. The query. The store quotes each word of `q` as an FTS5 string, so a quote mark or an operator in `q` is text. An entry must hold each word, in any order. A word of 1 or 2 characters filters what the longer words found, as plain text. The store reads at most 50,000 matches with no rank, from the thread that started last, keeps the newest hit of each thread, and gives at most 50 threads. The agent tool can filter by `archived` on the `threads` table and finds titles too. The runner cuts the snippet of 240 characters around the match itself. Drizzle cannot write a `MATCH` query, so the query is one `sql` template through `orm.all()`, with each value a bound parameter. The `tiller/no-raw-sql` rule flags only a `.query()` call, so the query carries no disable comment (an unused one fails lint).
+3. The query. The store quotes each word of `q` as an FTS5 string, so a quote mark or an operator in `q` is text. An entry must hold each word, in any order. A word of 1 or 2 characters filters what the longer words found, as plain text. The store reads at most 50,000 matches with no rank, from the thread that started last, keeps the newest hit of each thread, and gives at most 50 threads. When that read stops at 50,000, the store reads `q` a second time as one phrase, which finds the words side by side in older entries too. The agent tool can filter by `archived` on the `threads` table and finds titles too. The runner cuts the snippet of 240 characters around the match itself. Drizzle cannot write a `MATCH` query, so the query is one `sql` template through `orm.all()`, with each value a bound parameter. The `tiller/no-raw-sql` rule flags only a `.query()` call, so the query carries no disable comment (an unused one fails lint).
 4. `GET /v1/search` in `runner/server/server.ts`.
 5. The palette:
    - `chat/client/threads/wire.ts` calls the path. A source that answers `path_unknown` gets only the search of the summaries, as today (`chat/client/threads/search.ts`).
@@ -62,6 +62,7 @@ The name of each test says what it asserts. The bug that it guards is in parenth
 11. `runner/store/store.test.ts`: "a message holds each word in any order, and a sign of the query is text" (two words with text between them find nothing, or a `%` finds each thread).
 12. `runner/server/server.test.ts`: "the answer carries each archived thread that a title or a message finds" (an archived thread is not found by its own title).
 13. `web/src/components/palette-view.test.ts`: "a late answer does not move the marked row" (Enter opens another thread, because an answer came between the look and the key).
+14. `runner/store/store.test.ts`: "a common word does not hide an old message, and a search that stopped early says so" ("the qz" says "No match." for a message that exists, because more than 50,000 newer entries hold "the").
 
 ## Measured cost
 
@@ -82,9 +83,11 @@ The numbers above are from the first design, with a rank. The numbers of today a
 | A rare word | 0.5ms / 1.0ms | 0.5ms / 1.1ms |
 | Two words, one of them of 2 letters | not found | 59ms / 80ms |
 | Six words | not found | 60ms / 94ms |
+| "the qz", a phrase in an entry past the cap | not measured | 35ms / 43ms |
+| "qz the", the same words in another order | not measured | 34ms / 40ms |
 
 - The step that takes the thinking out runs once, for 8.9s on this store. The FTS5 index goes from 166.5MB to 120.1MB, and its text from 50.8MB to 35.5MB. The store file keeps its size and uses the free pages again.
-- The time grows with the matches up to the cap of 50,000. Past the cap, a match in an older thread does not count, and `more` is true.
+- The time grows with the matches up to the cap of 50,000. Past the cap, an older entry counts only when it holds the words side by side, and `more` is true. No cheap read finds the words apart there: the index has to read each entry of the common word.
 
 
 ## SQLite floor

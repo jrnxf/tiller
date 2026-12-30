@@ -882,6 +882,36 @@ describe("the store", () => {
       expect(found('"width" OR')).toEqual([])
     })
 
+    // The bug: the search stops at 50,000 entries of a common word, and said
+    // "No match." for an older message that the owner knows of.
+    test("a common word does not hide an old message, and a search that stopped early says so", () => {
+      const at = folder()
+      const made = store(at)
+      create(made)
+      const seq = say(made, THREAD, "Change the qz setting.")
+      create(made, OTHER)
+      say(made, OTHER, "Start.")
+      open.pop()?.close()
+      // Newer entries, more than one search reads. Only the index needs them.
+      const side = new Database(join(at, STORE_FILE))
+      side
+        .query(
+          `WITH RECURSIVE n(i) AS (SELECT 1000 UNION ALL SELECT i + 1 FROM n WHERE i < 52000)
+           INSERT INTO search_rows (id, text)
+           SELECT (search_threads.id << 32) | i, 'the' FROM n, search_threads
+           WHERE thread = ?`,
+        )
+        .run(OTHER)
+      side.close()
+
+      const again = store(at)
+      expect(again.search({ q: "the qz" })).toMatchObject({
+        hits: [{ thread: THREAD, seq }],
+      })
+      // Not side by side: not found, and the answer says that it stopped.
+      expect(again.search({ q: "qz the" })).toEqual({ hits: [], more: true })
+    })
+
     test("a search leaves out archived threads unless it asks for only them, and gives at most 50 threads", () => {
       const made = store(folder())
       let first = 0
