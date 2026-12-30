@@ -140,7 +140,8 @@ function readSettings(path: string): unknown {
   const text = readSmallFile(path, SETTINGS_BYTES, { follow: true })
   if (text === null) return null
   try {
-    return JSON.parse(text)
+    // Claude Code reads a file with a byte order mark, and JSON.parse not.
+    return JSON.parse(text.replace(/^\uFEFF/, ""))
   } catch {
     // Claude Code cannot read it either.
     return null

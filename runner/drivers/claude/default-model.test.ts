@@ -117,6 +117,17 @@ describe("the default of a folder", () => {
   const modelIn = (folder: string | null) =>
     claudeDefault(folder === null ? null : join(root, folder), env)?.model
 
+  // Bug: Claude Code runs the model of a file that an editor saved with a
+  // byte order mark, and the menu named the one of the user settings.
+  test("comes also from a file with a byte order mark", () => {
+    mkdirSync(join(root, "marked/.claude"), { recursive: true })
+    writeFileSync(
+      join(root, "marked/.claude/settings.json"),
+      '\uFEFF{"model":"haiku"}',
+    )
+    expect(modelIn("marked")).toBe("claude-haiku-5-5")
+  })
+
   test("comes from its own settings, the local file last", () => {
     put("user", "settings.json", {
       model: "claude-opus-5-5",
