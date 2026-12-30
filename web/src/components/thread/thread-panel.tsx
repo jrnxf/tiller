@@ -2375,6 +2375,17 @@ export function ThreadPanel({
       ? null
       : pullRequestUrl(reviewPr.pr.repository ?? repository, reviewPr.pr.number)
 
+  // A thread in no repository has nothing to ship. Before the first frame,
+  // a place with no folder is one already, so nothing shows and then goes.
+  const threadPlace = start?.place ?? summary?.place
+  const noGit =
+    threadPlace !== undefined &&
+    threadPlace.repository === undefined &&
+    (log.state === null
+      ? threadPlace.folder === undefined
+      : log.state.changes === undefined)
+  const showsGit = !noGit || panel.count > 0
+
   return (
     <aside
       ref={asideRef}
@@ -2390,42 +2401,46 @@ export function ThreadPanel({
           "-mx-4 -mt-1 w-auto overflow-visible border-l-0 bg-transparent pb-0 text-sm",
       )}
     >
-      <PullRequests
-        panel={panel}
-        onPick={setPicked}
-        repository={repository}
-        now={now}
-        onCommand={send}
-        canStop={turn !== null && log.state?.can.cancel === true}
-        pending={pending}
-        why={noPullRequestWhy(
-          log,
-          turns,
-          info,
-          gitStep(log.state?.changes, {
-            busy: false,
-            openPullRequest: panel.items.length > 0,
-            mergedHeads,
-          }),
-          machineKey,
-        )}
-      />
+      {showsGit && (
+        <PullRequests
+          panel={panel}
+          onPick={setPicked}
+          repository={repository}
+          now={now}
+          onCommand={send}
+          canStop={turn !== null && log.state?.can.cancel === true}
+          pending={pending}
+          why={noPullRequestWhy(
+            log,
+            turns,
+            info,
+            gitStep(log.state?.changes, {
+              busy: false,
+              openPullRequest: panel.items.length > 0,
+              mergedHeads,
+            }),
+            machineKey,
+          )}
+        />
+      )}
       {failure !== null && (
         <p role="alert" className="-mt-3 text-xs wrap-anywhere text-fail">
           {failure}
         </p>
       )}
-      <GitChanges
-        key={threadId}
-        client={client}
-        threadId={threadId}
-        session={log.state}
-        openPullRequest={panel.items.length > 0}
-        mergedHeads={mergedHeads}
-        branch={start?.place.branch ?? summary?.place.branch ?? null}
-        offsetMs={log.clockOffsetMs}
-        reviewUrl={reviewUrl}
-      />
+      {showsGit && (
+        <GitChanges
+          key={threadId}
+          client={client}
+          threadId={threadId}
+          session={log.state}
+          openPullRequest={panel.items.length > 0}
+          mergedHeads={mergedHeads}
+          branch={start?.place.branch ?? summary?.place.branch ?? null}
+          offsetMs={log.clockOffsetMs}
+          reviewUrl={reviewUrl}
+        />
+      )}
       <ChildThreads
         threads={children}
         model={model}

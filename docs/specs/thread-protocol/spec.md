@@ -152,7 +152,7 @@ The `session` frame of a thread whose place has a folder has an optional `change
 
 | Form | Meaning | What the panel shows |
 |---|---|---|
-| Left out | No list: the place has no folder or no git, or the source does not read changes | "No changes yet." |
+| Left out | No list: the place has no folder or no git, or the source does not read changes | No Changes section for a place in no repository. Else "No changes yet." |
 | `"reading"` | No read has succeeded since the first reader opened the stream | A skeleton of the switch and three rows. With `changesError`, "Can’t read changes.", the reason and "Tries again in 10s" in the same room. With no `changesError` after 15s (a runner from before the field), a notice fills the switch slot and the rows stay in place. |
 | An object | The lists below, possibly empty | The list |
 
