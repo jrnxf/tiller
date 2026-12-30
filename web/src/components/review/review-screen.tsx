@@ -395,6 +395,9 @@ export function ReviewScreen({
   /** Opens the field at its lines again. False before its box is here. */
   const bringBack = () => {
     if (note === null || !notedRows || !jump(note.file)) return false
+    // The box opens in one step: a slide of the last press would move the
+    // lines while the scroll measures them.
+    setPressed(null)
     folds.fold(note.file, true)
     held.set({ ...note, parked: false })
     setTarget(note.on)
