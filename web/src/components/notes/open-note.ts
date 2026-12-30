@@ -19,14 +19,31 @@ export type OpenNote = {
   parked: boolean
 }
 
+/** The start and the end of the selection in the field. */
+export type Caret = readonly [number, number]
+
+function caretOf(field: HTMLTextAreaElement | null): Caret | null {
+  return field !== null && field === document.activeElement
+    ? [field.selectionStart, field.selectionEnd]
+    : null
+}
+
 export type OpenNotes = ReturnType<typeof createOpenNotes>
 
 export function createOpenNotes() {
   let note: OpenNote | null = null
   let words = ""
+  /** The field on the page now. */
+  let shown: (() => HTMLTextAreaElement | null) | null = null
+  /** The caret of a field that left the page with the focus. */
+  let left: Caret | null = null
+  /** The caret of a note that moved by itself. Undefined for another one. */
+  let moved: Caret | null | undefined
   const readers = new Set<() => void>()
   const set = (next: OpenNote | null) => {
     if (next === note) return
+    left = null
+    moved = undefined
     note = next
     if (next === null) words = ""
     for (const read of readers) read()
@@ -40,6 +57,31 @@ export function createOpenNotes() {
     },
     read: () => note,
     set,
+    /**
+     * Another file has the lines now: a rename began or ended. The owner did
+     * not ask for it, so the field takes the focus there only when it has it
+     * here, or had it as its file left the page.
+     */
+    move: (file: string) => {
+      if (note === null) return
+      const none =
+        document.activeElement === null ||
+        document.activeElement === document.body
+      const caret = shown === null ? (none ? left : null) : caretOf(shown())
+      set({ ...note, file })
+      moved = caret
+    },
+    /** The field is on the page. Call what it gives before the field leaves. */
+    show: (field: () => HTMLTextAreaElement | null) => {
+      shown = field
+      return () => {
+        left = caretOf(field())
+        if (shown === field) shown = null
+      }
+    },
+    /** Where the field that opens takes the focus. Null for no focus. */
+    caret: (): Caret | null =>
+      moved === undefined ? [words.length, words.length] : moved,
     /** The words, as they are now. A key press tells no reader. */
     words: () => words,
     say: (next: string) => {

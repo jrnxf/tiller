@@ -37,6 +37,7 @@ The review (`pairRenames` in `web/src/api/review.ts`):
 14. **Only a file that the owner jumped to, or that has the open note, follows its rename in the scroll.** The line under the eye keeps its place with the note. With any other file, the page would move down with the renames while they arrive.
 15. **Two answers can name one old path**, when a better match came after the first answer. The first file keeps the pair, the other one shows as waiting, and both read again. They read again once for each set of answers, so there is no loop. A row never shows a diff against an old file that it does not have.
 16. **An open note stays with the file that has its lines.** When the pair ends, a note on a removed line goes back to the deleted file. That file is folded, so the note waits above the message box, and "Continue" opens it at its line. The pick goes with the note, so on a phone no sheet of the old lines covers it.
+17. **A note that moves to another file takes the focus there only when it had it**, with its caret. The popover of a line has a fixed position. An absolute one made the document as tall as the place of its line, and the window scrolled to it.
 
 Known limits, left for the detail pass:
 
