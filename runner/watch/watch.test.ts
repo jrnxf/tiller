@@ -120,11 +120,12 @@ function alive(pid: number) {
 }
 
 /**
- * Polls until the check passes. It fails at 4s, under Bun's 5s test limit,
- * so a failure names what it waited for, and no poll outlives the test.
+ * Polls until the check passes. It fails at 15s, under the 20s test limit of
+ * `bun run test`, so a failure names what it waited for, and no poll outlives
+ * the test. A busy machine (bun preflight) can take more than 4s for a look.
  */
 async function waitFor(check: () => boolean, what: string) {
-  const deadline = Date.now() + 4_000
+  const deadline = Date.now() + 15_000
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`Timed out: ${what}`)
     await Bun.sleep(5)

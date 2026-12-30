@@ -68,6 +68,8 @@ export function ReviewPage({
 
   return (
     <ReviewScreen
+      // Another thread starts with no filter.
+      key={`${machine} ${threadId}`}
       client={client}
       machine={machine}
       threadId={threadId}

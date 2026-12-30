@@ -1,6 +1,6 @@
 # Live changes and the large diff
 
-Status: built on 2026-12-30.
+Status: Built on 2026-12-30 (PR #1225).
 
 Wave 3. Spec: [the review screen](../spec.md), sections 3.4, 3.5 and 7. Depends on: issue 04.
 
@@ -22,28 +22,30 @@ Wave 3. Spec: [the review screen](../spec.md), sections 3.4, 3.5 and 7. Depends 
 - **A refresh always ends.** A file that scrolls away, folds or leaves the list answers `left`, also during its first read. The icon turns after 300ms. With reduced motion it is dimmed and does not turn.
 - **A link to a file** (`file=`) is used up by the first list. Before, a file that came into the list later moved the page by itself.
 - **No virtual list.** The scroll was slow because the skeletons of 200 waiting files pulsed out of the view. They now pulse only in the view. The rows of each file have `content-visibility: auto`, so the browser skips them out of the view, and its find still reaches each row. A changed file is laid out once before the browser may skip it (`use-skip-out-of-view.ts`). Without that, the page jumped when the owner scrolled back to a file that changed above the view.
+- **The filter and the marks** (issue 06). A filter, "Hide viewed" or a mark moves the page by the rules of issue 06. A change of the agent keeps the line, also when a viewed file above it loses its mark and opens.
 - **Item 4, the popover, the picked range and the note,** is in issue 05, with the note code.
 - **The fake source** edits a file for each path in a message with "fix", "edit" or "change". Three files at the end of the list fail: `tools/failed.ts`, `tools/gone.ts` and `tools/no-source.ts`.
 
 ## The numbers
 
-Production build with the fake data, 4x CPU slowdown, headless Chromium with no GPU, 1440×900. The machine ran other work at the same time, so each cell gives the range of the runs.
+Production build with the fake data, 4x CPU slowdown, headless Chromium with no GPU, 1440×900. "Before" is main with the notes (issue 05). "After" also has the viewed marks (issue 06). The machine ran other work at the same time (load 2 to 20), so each cell gives the range of the runs.
 
 | | Before | After |
 |---|---|---|
-| 200 files: the time to the files | 1235 to 1917ms | 567 to 1115ms |
-| 200 files: the time to the first rows | 1589 to 2281ms | 623 to 1233ms |
-| 200 files, scroll: tasks over 50ms | 365 | 0 to 2 |
-| 200 files, scroll: the longest task | 231 to 246ms | 50 to 57ms, and 126ms in one of six runs |
-| 200 files: memory of the page | 25MB | 25MB |
-| 10,000 lines: from "Show diff" to the rows | 321 to 645ms | 196 to 337ms |
-| 10,000 lines, scroll: tasks over 50ms | 365 | 1 to 5 |
-| 10,000 lines, scroll: the longest task | 231 to 246ms | 50 to 57ms |
-| 10,000 lines: memory of the page | 40MB | 40MB |
+| 200 files: the time to the files | 1931 to 2786ms | 1054 to 1453ms |
+| 200 files: the time to the first rows | 2277 to 3245ms | 1149 to 1615ms |
+| 200 files, scroll: tasks over 50ms | 364 | 7 to 63 |
+| 200 files, scroll: the longest task | 249 to 302ms | 59 to 82ms |
+| 200 files: memory of the page | 31MB | 33MB |
+| 10,000 lines: from "Show diff" to the rows | 332ms (one run) | 184 to 382ms |
+| 10,000 lines, scroll: tasks over 50ms | 366 | 19 to 35 |
+| 10,000 lines, scroll: the longest task | 235 to 260ms | 73 to 155ms |
+| 10,000 lines: memory of the page | 68MB | 73MB |
 
-- The 10,000 lines open in under 1s. The view of 200 files did so in three of four runs. The other one ran while the load of the machine was over 6.
-- **The target "no scroll frame over 50ms" is not fully met.** A few tasks for each scroll go over it, most by less than 10ms.
+- **Both targets are missed at 4x.** The 10,000 lines open in under 1s, but the view of 200 files takes 1.1 to 1.5s. With no slowdown it takes 0.25s. The scroll still has tasks over 50ms.
+- Before the marks and the notes came in, the same change gave 0 to 5 tasks over 50ms in a scroll. Nobody measured which part of the two adds the rest.
 - An edit of a 10,000-line diff that is open takes one task of 80 to 96ms with no slowdown, and 300 to 430ms at 4x. Such a diff starts folded.
+- The notes made the first diff of a large view later: 0.2s with no slowdown, and 0.9s at 4x. The open has two forced layouts of the whole page, and one of them is the `clientWidth` read in `useWidth`. With `content-visibility` each one costs less, so the gap is closed. To read the width before the files mount gave no gain over the noise.
 
 ## Why
 

@@ -18,6 +18,8 @@ function fakeDriver() {
   const calls: Call[] = []
   let held: Promise<void> | null = null
   let failNext: Error | null = null
+  let failSteer = false
+  const unread: string[] = []
   const driver: QueueDriver = {
     modes: {
       modes: [{ value: "ask", label: "Ask" }],
@@ -37,10 +39,13 @@ function fakeDriver() {
       calls.push({ kind: "start", turn, text: message.text })
     },
     steer: async (turn, message) => {
+      if (failSteer) throw new Error("the turn takes no more input")
+      unread.push(message.id)
       calls.push({ kind: "steer", turn, text: message.text })
     },
     stop: async (turn) => {
       calls.push({ kind: "stop", turn })
+      return unread
     },
     // The queue calls no resume until the thread host issue.
     resume: async () => {
@@ -50,6 +55,11 @@ function fakeDriver() {
   return {
     driver,
     calls,
+    /** The steers so far. The agent of this driver reads none. */
+    unread,
+    failSteers() {
+      failSteer = true
+    },
     started: () => calls.filter((c) => c.kind === "start").map((c) => c.text),
     hold() {
       let release = () => {}
@@ -73,6 +83,10 @@ function send(text: string, how: SendHow = "auto"): QueueCommand {
 
 function cancel(turn: string): QueueCommand {
   return { id: crypto.randomUUID(), thread, type: "turn.cancel", turn }
+}
+
+function steerQueued(queued: string): QueueCommand {
+  return { id: crypto.randomUUID(), thread, type: "queue.steer", queued }
 }
 
 function remove(queued: string): QueueCommand {
@@ -225,6 +239,91 @@ describe("the queue of a thread", () => {
     })
     expect(steered.state).toEqual({ turn, queued: [] })
     expect(steered.entries).toMatchObject([{ turn, event: { type: "steer" } }])
+  })
+
+  test("a steer that the agent never read is lost at the end of its turn", async () => {
+    const { queue, unread, started } = setup()
+    const turn = (await queue.take(send("one"))).state.turn ?? ""
+    await queue.take(send("later"))
+    await queue.take(send("look at the logs", "steer"))
+
+    const next = await queue.ended(turn, unread)
+
+    expect(started()).toEqual(["one", "look at the logs"])
+    expect(next.state.queued.map((q) => q.text)).toEqual(["later"])
+  })
+
+  test("a stop loses a steer that the agent never read", async () => {
+    const { queue, unread, started } = setup()
+    const turn = (await queue.take(send("one"))).state.turn ?? ""
+    await queue.take(send("later"))
+    await queue.take(send("look at the logs", "steer"))
+
+    const cut = await queue.take(cancel(turn))
+
+    expect(started()).toEqual(["one", "look at the logs"])
+    expect(cut.state.queued.map((q) => q.text)).toEqual(["later"])
+    // The log of the stopped turn says that the agent never read it.
+    expect(cut.entries.map((e) => e.event)).toMatchObject([
+      { type: "steer.drop", id: unread[0] },
+      { type: "run.cancel" },
+      { type: "user.message", text: "look at the logs" },
+    ])
+  })
+
+  test("Send now starts an unread steer in place of its own message", async () => {
+    const { queue, started } = setup()
+    await queue.take(send("one"))
+    await queue.take(send("look at the logs", "steer"))
+
+    const cut = await queue.take(send("stop, do this", "interrupt"))
+
+    expect(started()).toEqual(["one", "stop, do this"])
+    expect(cut.state.queued.map((q) => q.text)).toEqual(["look at the logs"])
+  })
+
+  test("a steer that comes as the turn ends is refused and lost", async () => {
+    const { queue, failSteers } = setup()
+    await queue.take(send("one"))
+    failSteers()
+
+    const steered = await queue.take(send("look at the logs", "steer"))
+
+    expect(steered.receipt.state).toBe("accepted")
+    expect(steered.state.queued.map((q) => q.text)).toEqual([
+      "look at the logs",
+    ])
+  })
+
+  test("a queued message that steers runs again at the end of the turn", async () => {
+    const { queue, calls, started } = setup()
+    const turn = (await queue.take(send("one"))).state.turn ?? ""
+    const waits = send("look at the logs")
+    await queue.take(waits)
+
+    const steered = await queue.take(steerQueued(waits.id))
+    await queue.ended(turn)
+
+    expect(calls.at(-1)).toEqual({
+      kind: "steer",
+      turn,
+      text: "look at the logs",
+    })
+    expect(steered.state.queued).toEqual([])
+    expect(started()).toEqual(["one"])
+  })
+
+  test("a queued message leaves the queue when its steer fails", async () => {
+    const { queue, failSteers } = setup()
+    await queue.take(send("one"))
+    const waits = send("look at the logs")
+    await queue.take(waits)
+    failSteers()
+
+    const steered = await queue.take(steerQueued(waits.id))
+
+    expect(steered.receipt.state).toBe("refused")
+    expect(steered.state.queued.map((q) => q.id)).toEqual([waits.id])
   })
 
   test("the late end of an interrupted turn ends the turn that replaced it", async () => {
@@ -590,6 +689,19 @@ test("a message of an automation reads as a message of the owner", async () => {
   ])
   // The log keeps the sender, for a screen.
   expect(log.entries[0]?.event).toMatchObject({ type: "user.message", from })
+})
+
+test("the agent gets a link of the app in place of the name of a file", async () => {
+  const { driver, started } = fakeDriver()
+  const log = fakeLog()
+  const queue = makeQueue({ driver, append: log.append })
+  const text = "Compare [a \\[1\\].csv](tiller://files/abc123) with the plan."
+
+  await queue.take(send(text))
+
+  expect(started()).toEqual(['Compare "a [1].csv" with the plan.'])
+  // The log keeps the place of the file, for a screen.
+  expect(log.entries[0]?.event).toMatchObject({ type: "user.message", text })
 })
 
 describe("the reference block of a thread link", () => {

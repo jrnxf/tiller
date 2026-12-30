@@ -58,6 +58,8 @@ type Render = Source & {
   closed: (path: string) => boolean
   /** The files that can be renamed ones, each with a stamp. */
   maybe: ReadonlyMap<string, string>
+  /** The files with a viewed mark: they need an answer, also a closed one. */
+  marked: ReadonlySet<string>
   onRead: (scope: string, path: string, read: FileRead) => void
 }
 
@@ -130,18 +132,27 @@ function createReads(first: Render) {
     now.onRead(scope, path, kept)
   }
 
+  /** The review needs the answer: it shows the diff, or checks a mark. */
+  const needs = (path: string) => now.marked.has(path) || !now.closed(path)
+
+  /** The file can be a renamed one, and its last read does not know. */
+  const due = (path: string) => now.maybe.get(path) !== stamps.get(path)
+
   const queue = createReadQueue({
     ask,
+    checks: () => {
+      const near = new Set(queue.near())
+      const hides = (path: string) => now.closed(path) || !near.has(path)
+      return [
+        ...[...now.marked].filter(now.closed),
+        ...[...now.maybe.keys()].filter((path) => due(path) && hides(path)),
+      ]
+    },
     wants: (path) =>
       now.client !== null &&
-      !now.closed(path) &&
-      (now.reads.get(path) === undefined || again.has(path)),
-    far: () =>
-      now.client === null
-        ? []
-        : [...now.maybe]
-            .filter(([path, stamp]) => stamps.get(path) !== stamp)
-            .map(([path]) => path),
+      (due(path) ||
+        (needs(path) &&
+          (now.reads.get(path) === undefined || again.has(path)))),
     onLeave: (path) => settle(path, "left"),
   })
 
@@ -170,8 +181,7 @@ function createReads(first: Render) {
         stamps.clear()
       }
       for (const path of waits.keys())
-        if (moved || now.client === null || now.closed(path))
-          settle(path, "left")
+        if (moved || now.client === null || !needs(path)) settle(path, "left")
       queue.pump()
     },
     /**
@@ -181,7 +191,7 @@ function createReads(first: Render) {
      */
     async refresh(): Promise<Refreshed> {
       if (now.client === null) return "left"
-      const near = queue.near().filter((path) => !now.closed(path))
+      const near = queue.near().filter(needs)
       const answers = near.map(
         (path) =>
           new Promise<Refreshed>((resolve) => {
@@ -276,6 +286,7 @@ export function useReviewReads({
       onRead,
       closed: () => false,
       maybe: new Map(),
+      marked: new Set(),
     }),
   )
   React.useEffect(
@@ -288,8 +299,9 @@ export function useReviewReads({
    */
   const update = (
     closed: (path: string) => boolean,
+    marked: ReadonlySet<string>,
     maybe: ReadonlyMap<string, string>,
-  ) => store.update({ ...source, scope, reads, onRead, closed, maybe })
+  ) => store.update({ ...source, scope, reads, onRead, closed, marked, maybe })
   return {
     reads,
     updated,

@@ -56,6 +56,7 @@ import {
   type PermissionResult,
   type Query,
   type SDKMessage,
+  type SDKTaskNotificationMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk"
 import {
@@ -103,6 +104,7 @@ import {
   sandboxUnavailable,
 } from "./sandbox-check"
 import { quietExpectedShadow, toolRule } from "./shadow-warning"
+import { readTaskOutput } from "./task-output"
 
 import type {
   ApprovalAsk,
@@ -112,6 +114,7 @@ import type {
   DriverSink,
   Driver,
   QuestionAnswer,
+  TaskEndFacts,
   TasksEnded,
   ToolServerAccess,
 } from "../../queue/types"
@@ -351,6 +354,10 @@ type Live = {
    * of Claude Code or its `stopped` notice, however late.
    */
   stops: Map<string, { description: string; out: number }>
+  /** The command of each open Bash call, by the id of the call. */
+  commands: Map<string, string>
+  /** What the stream told of each task that has not ended, by its id. */
+  known: Map<string, KnownTask>
   /** The tasks whose stop the sink got and that the list still holds. */
   stopped: Set<string>
   /** The total cost of the last result of the query. */
@@ -388,6 +395,20 @@ type Live = {
   before: Live | null
   /** Resolves when run() is over: the stream ended and the process exited. */
   done: Promise<void>
+}
+
+/**
+ * A task from its first message to its end. A command that holds its call
+ * open is a task too, but it never comes in the list (`listed`).
+ */
+type KnownTask = {
+  startedAt: number
+  /** The call that started it. */
+  call: string | null
+  command: string | null
+  /** The file of its output, from the result of its call. */
+  output: string | null
+  listed: Pick<ThreadTask, "kind" | "description"> | null
 }
 
 const defaultStopGraceMs = 10_000
@@ -560,6 +581,28 @@ function later<T>(work: () => Promise<T>): Promise<T> {
   })
 }
 
+/** How the result of a background command names its output file. */
+const OUTPUT_FILE = "Output is being written to: "
+
+/**
+ * The exit code at the end of the notice of a task: "completed (exit code
+ * 0)", "completed (exit code 1: no matches)", "failed with exit code 1" and
+ * "(exit 1)".
+ */
+const EXIT_CODE =
+  /(?:\(exit (?:code )?|with exit code )(-?\d+)(?:: [^)]*)?\)?\.?$/
+
+/** The text of a tool result. */
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content
+    .map((part: { text?: unknown }) =>
+      typeof part.text === "string" ? part.text : "",
+    )
+    .join("\n")
+}
+
 /** The plan mode of Claude Code. */
 const PLAN_MODE = "plan" satisfies PermissionMode
 
@@ -686,6 +729,23 @@ function sharedCheckoutDeny(cwd: string): Promise<string[]> {
   })
   checkoutReads.set(cwd, read)
   return read
+}
+
+/**
+ * Stops the turn that runs. A plain interrupt leaves an unread steer in the
+ * queue of Claude Code, which then runs it as a turn of its own after the
+ * stop (measured on claude 2.1.332). So with an unread steer, the stop
+ * empties that queue, and the thread queues the steer again. It also drops
+ * the waiting notices of tasks, so a stop with no steer does not ask for it.
+ * The SDK takes the option, and its types leave it out.
+ */
+async function interrupt(query: Query, cancelQueued: boolean) {
+  const running = query as {
+    interrupt(options?: { cancelQueued: true }): Promise<unknown>
+  }
+  await (cancelQueued
+    ? running.interrupt({ cancelQueued: true })
+    : running.interrupt())
 }
 
 export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
@@ -915,6 +975,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     }
   }
 
+  /** The draft ids of the steers that Claude Code has not read. */
+  function unreadSteers(turn: Turn): string[] {
+    return Array.from(turn.unread).flatMap(([uuid, id]) =>
+      uuid === turn.prompt ? [] : [id],
+    )
+  }
+
   function finish(turn: Turn, result: ResultEvent) {
     if (turn.finished) return
     turn.finished = true
@@ -922,7 +989,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     clearTimeout(turn.readTimer)
     turns.delete(turn.id)
     if (steerable === turn) steerable = null
-    sink.ended(turn.id, { result })
+    const unread = unreadSteers(turn)
+    sink.ended(turn.id, { result, ...(unread.length > 0 ? { unread } : {}) })
     turn.end()
     const q = turn.live
     if (q.turn === turn) {
@@ -937,6 +1005,21 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
    * last query.
    */
   function setTasks(q: Live, list: readonly ThreadTask[]) {
+    for (const { id, kind, description, startedAt } of list) {
+      const listed = { kind, description }
+      const known = q.known.get(id)
+      if (known !== undefined) known.listed = listed
+      // The thread has the row of a stopped task already.
+      else if (!q.stopped.has(id)) {
+        q.known.set(id, {
+          startedAt,
+          call: null,
+          command: null,
+          output: null,
+          listed,
+        })
+      }
+    }
     const changed = JSON.stringify(list) !== JSON.stringify(q.tasks)
     q.tasks = list
     // A stopped task that left the list can take no second stop.
@@ -1176,13 +1259,110 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // sends the stop again. A query that ends, or that a new one replaced,
   // tells no stop: the end of its tasks has its own `tasks.ended` entry,
   // and a task that left its list may have ended by itself.
-  function tellStopped(q: Live, task: string) {
+  function tellStopped(
+    q: Live,
+    task: string,
+    message?: SDKTaskNotificationMessage,
+  ) {
     const stop = q.stops.get(task)
     if (stop === undefined) return
     q.stops.delete(task)
     if (q.over || q.ending || q !== current || q.stopped.has(task)) return
     if (q.tasks.some((one) => one.id === task)) q.stopped.add(task)
-    sink.taskStopped({ task, description: stop.description })
+    const known = q.known.get(task)
+    q.known.delete(task)
+    sink.taskStopped({
+      task,
+      description: stop.description,
+      ...(known === undefined ? {} : factsOf(task, known, message)),
+    })
+  }
+
+  /** What the thread keeps of the end of a task. */
+  function factsOf(
+    task: string,
+    { startedAt, command, output, listed }: KnownTask,
+    message?: SDKTaskNotificationMessage,
+  ): TaskEndFacts {
+    const facts = {
+      command,
+      durationMs: message?.usage?.duration_ms ?? now() - startedAt,
+    }
+    // The file of an agent is its transcript, so its last words stand in.
+    if (listed?.kind === "agent") {
+      const words = message?.summary.trim() ?? ""
+      return {
+        ...facts,
+        output: words === "" ? null : scrubSecrets(words, process.env),
+      }
+    }
+    // The notice of some ends names no file.
+    const path = message?.output_file || output
+    const read = path === null ? null : readTaskOutput(path, task)
+    return { ...facts, ...(read ?? { output: null }) }
+  }
+
+  /**
+   * A task ended by itself: the row in the thread names it and shows how it
+   * ended. A task that was never in the list held its call open, and the
+   * call shows its end.
+   */
+  function tellTaskEnd(
+    q: Live,
+    message: SDKTaskNotificationMessage,
+    status: "completed" | "failed",
+  ) {
+    const task = message.task_id
+    const known = q.known.get(task)
+    q.known.delete(task)
+    if (known?.listed == null || q !== current || q.ending) return
+    const exit = EXIT_CODE.exec(message.summary.trim())?.[1]
+    sink.taskEnded({
+      task,
+      ...known.listed,
+      status,
+      exitCode: exit === undefined ? null : Number(exit),
+      ...factsOf(task, known, message),
+    })
+  }
+
+  /** Keeps what the stream tells of the tasks before their notices. */
+  function noteTasks(q: Live, message: SDKMessage) {
+    if (message.type === "system" && message.subtype === "task_started") {
+      const { task_id: task, tool_use_id: call = null } = message
+      const before = q.known.get(task)
+      q.known.set(task, {
+        startedAt: before?.startedAt ?? now(),
+        call,
+        command: call === null ? null : (q.commands.get(call) ?? null),
+        output: before?.output ?? null,
+        listed: before?.listed ?? null,
+      })
+      return
+    }
+    if (message.type !== "assistant" && message.type !== "user") return
+    const { content } = message.message
+    if (typeof content === "string") return
+    for (const block of content) {
+      if (block.type === "tool_use" && block.name === "Bash") {
+        const command = toJsonObject(block.input as Record<string, unknown>)[
+          "command"
+        ]
+        if (typeof command === "string") q.commands.set(block.id, command)
+      } else if (block.type === "tool_result") {
+        // The task of the call has its command now.
+        q.commands.delete(block.tool_use_id)
+        const text = resultText(block.content)
+        for (const [task, known] of q.known) {
+          if (known.call !== block.tool_use_id) continue
+          const end = text.indexOf(`${task}.output`)
+          const start = text.lastIndexOf(OUTPUT_FILE, end)
+          if (end === -1 || start === -1) continue
+          known.output =
+            text.slice(start + OUTPUT_FILE.length, end) + `${task}.output`
+        }
+      }
+    }
   }
 
   // The owner sees why a task went away (thread screens issue 13): the
@@ -1263,7 +1443,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   function onMessage(turn: Turn, message: SDKMessage) {
     const mapper = turn.mapper
     if (mapper === null) return
-    if (isReadBack(message) && turn.unread.delete(message.uuid)) {
+    const uuid = isReadBack(message) ? message.uuid : undefined
+    const draft = uuid === undefined ? undefined : turn.unread.get(uuid)
+    if (uuid !== undefined && draft !== undefined) {
+      turn.unread.delete(uuid)
+      if (uuid !== turn.prompt) {
+        sink.event(turn.id, { type: "steer.read", id: draft })
+      }
       // A new turn took the message. Its answer can take as long as it
       // needs, and an earlier result cannot stand in for it on exit.
       clearTimeout(turn.readTimer)
@@ -1287,7 +1473,16 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     if (noQueue && turn.unread.size > 0 && turn.readTimer === undefined) {
       turn.readTimer = setTimeout(() => {
         settle(turn)
-        unanswered(turn, null)
+        const answer: ResultEvent | null = turn.result
+        if (turn.unread.has(turn.prompt) || !turn.final || answer === null) {
+          unanswered(turn, null)
+          return
+        }
+        // Only steers wait: the turn has its answer, and the queue sends
+        // them again. A Claude Code that did not read them is stuck, so the
+        // next message starts a new one.
+        finish(turn, answer)
+        if (!turn.live.over) end(turn.live)
       }, readBackGraceMs)
     }
     const reason = message.terminal_reason ?? message.stop_reason
@@ -1368,7 +1563,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     const result: ResultEvent | null = turn.result
     if (result !== null && turn.stopped) {
       finish(turn, stoppedResult(result))
-    } else if (!turn.stopped && turn.unread.size > 0) {
+    } else if (!turn.stopped && turn.unread.has(turn.prompt)) {
       unanswered(turn, failure)
     } else if (result !== null && turn.final) {
       finish(turn, result)
@@ -1685,6 +1880,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         // A message only narrows the mode. It can come after a newer mode
         // that a hook gave: the SDK queues each message, while it answers
         // a hook at once. The hook before each thread tool widens it again.
+        noteTasks(q, message)
         const mode = permissionModeOf(message)
         if (mode !== null) reportMode(q, narrowest(q.mode, mode))
         // A status message holds a mode that the main agent took by itself.
@@ -1737,8 +1933,16 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           message.type === "system" &&
           message.subtype === "task_notification"
         ) {
-          if (message.status === "stopped") tellStopped(q, message.task_id)
-          else q.stops.delete(message.task_id)
+          const { status, task_id: task } = message
+          if (status === "stopped") {
+            tellStopped(q, task, message)
+            q.known.delete(task)
+          } else {
+            q.stops.delete(task)
+            // The host queues this entry before `begin` of the task turn,
+            // so the row comes above the turn that it starts.
+            tellTaskEnd(q, message, status)
+          }
         }
         if (message.type === "system" && message.subtype === "init") {
           // A turn that names no model runs the default of Claude Code.
@@ -2005,6 +2209,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       groups: [],
       tasks: [],
       stops: new Map(),
+      commands: new Map(),
+      known: new Map(),
       stopped: new Set(),
       costBase: 0,
       turn: null,
@@ -2038,6 +2244,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // The default row names the model that Claude Code runs, as "Opus 5.5".
     models: claudeModelChoices(),
     attachments: true,
+    steers: true,
     async start(turn, message: DriverDraft, setup) {
       const content = await userContent(message)
       // The query goes on in the session of the turn before, which may
@@ -2120,7 +2327,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
               q.input.close()
             }
           }
-          void running.interrupt().then(after, after)
+          void interrupt(running, unreadSteers(turn).length > 0).then(
+            after,
+            after,
+          )
         }
       }
       await turn.ended

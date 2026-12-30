@@ -651,6 +651,51 @@ describe("the Claude driver", () => {
     ])
   })
 
+  // Bug: the thread said "A background task ended." and could not say which
+  // one, as the driver told the host nothing of the notice of the agent.
+  test("a task that ended tells its command and its exit code", async () => {
+    const record = recordingSink()
+    const { driver } = make([{ messages: taskTurn }], record.sink)
+    await driver.start("turn-1", { id: "d1", text: "Run sleep." })
+    await record.ended(await beganTurn(record))
+    expect(record.calls.filter((c) => c.kind === "taskEnded")).toMatchObject([
+      {
+        ended: {
+          task: taskTurnShell,
+          kind: "shell",
+          status: "completed",
+          description: "sleep 3; echo done",
+          command: "sleep 3; echo done",
+          exitCode: 0,
+          output: null,
+        },
+      },
+    ])
+  })
+
+  // Bug: only "(exit code 0)" was read, so a failed task had no exit code.
+  test.each([
+    ["failed", 'Background command "bun test" failed with exit code 1', 1],
+    ["completed", 'Command "grep x" completed (exit code 1: no matches)', 1],
+    ["completed", 'Agent "review" came to rest', null],
+  ])(
+    "the notice of a %s task gives its exit code: %s",
+    async (status, summary, exitCode) => {
+      const record = recordingSink()
+      const messages = taskTurn.map((m) =>
+        m.type === "system" && m.subtype === "task_notification"
+          ? ({ ...m, status, summary } as typeof m)
+          : m,
+      )
+      const { driver } = make([{ messages }], record.sink)
+      await driver.start("turn-1", { id: "d1", text: "Run sleep." })
+      await record.ended(await beganTurn(record))
+      expect(record.calls.filter((c) => c.kind === "taskEnded")).toMatchObject([
+        { ended: { status, exitCode } },
+      ])
+    },
+  )
+
   // Bug: a task turn that runs a tool in a guarded mode got a deny, or ran
   // it before the queue took the turn, with no card for the owner (runner
   // issue 16).
@@ -748,7 +793,14 @@ describe("the Claude driver", () => {
     expect(record.calls.filter((c) => c.kind === "taskStopped")).toEqual([
       {
         kind: "taskStopped",
-        stopped: { task: taskTurnShell, description: "sleep 3; echo done" },
+        stopped: {
+          task: taskTurnShell,
+          description: "sleep 3; echo done",
+          command: "sleep 3; echo done",
+          durationMs: 0,
+          // The file of the recording is gone. That is no empty output.
+          output: null,
+        },
       },
     ])
     fake.release()
@@ -1101,10 +1153,10 @@ describe("the Claude driver", () => {
     expect(result.text).toBe("Goodbye!")
   })
 
-  // A steer that Claude Code never reads leaves the turn stuck, or the
-  // answer to the first message passes for the answer to the steer.
+  // A steer that Claude Code never reads leaves the turn stuck, or nobody
+  // hears that it got no answer.
   test.each(["stays open", "exits"])(
-    "an unread steer fails the turn when Claude Code %s",
+    "an unread steer is lost when Claude Code %s",
     async (state) => {
       const recorded = load("steer-late")
       const messages = recorded.slice(
@@ -1120,11 +1172,26 @@ describe("the Claude driver", () => {
       await fake.held()
       await driver.steer("turn-1", { id: "d2", text: "Then say bye." })
       fake.release()
-      const { result } = await record.ended("turn-1")
-      expect(result.subtype).toBe("driver_failed")
-      expect(result.errors.join(" ")).toContain("d2")
+      const { result, unread } = await record.ended("turn-1")
+      expect(result.status).toBe("success")
+      expect(unread).toEqual(["d2"])
     },
   )
+
+  // Bug: after a stop, Claude Code ran the unread steer as a turn of its
+  // own, with tools, while the thread showed the turn as stopped.
+  test("a stop leaves an unread steer in the queue of Claude Code", async () => {
+    const messages = load("steer-late")
+    const record = recordingSink()
+    const { fake, driver } = make([{ messages, holdAt: 3 }], record.sink)
+    await driver.start("turn-1", { id: "d1", text: "Write about the sea." })
+    await fake.held()
+    await driver.steer("turn-1", { id: "d2", text: "Then say bye." })
+    await driver.stop("turn-1")
+
+    expect(fake.calls[0]?.queueCancelled).toBe(true)
+    expect((await record.ended("turn-1")).unread).toEqual(["d2"])
+  })
 
   // Bug: a Claude Code that failed as it started showed "Prompt <id> got no
   // answer from Claude Code." first, and the cause after it, cut at the

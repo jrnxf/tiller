@@ -568,6 +568,15 @@ export function removeCommand(
   return { type: "queue.remove", id: makeId(), thread, queued }
 }
 
+/** `queue.steer` of a queued message: it goes into the turn that runs. */
+export function steerQueuedCommand(
+  thread: string,
+  queued: string,
+  makeId: MakeId = uuid,
+): Command {
+  return { type: "queue.steer", id: makeId(), thread, queued }
+}
+
 /** A message that the owner sent, until the stream returns it. */
 export type Outgoing = {
   /** The last command that carried it. */
@@ -586,10 +595,11 @@ export type Outgoing = {
    */
   code?: string | null
   /**
-   * Where it shows until the stream returns it: as the next turn, or in the
-   * queue (`sendPlace`). Unset: as pending, over the composer.
+   * Where it shows until the stream returns it: as the next turn, in the
+   * turn that runs, or in the queue (`sendPlace`). Unset: as pending, over
+   * the composer.
    */
-  place?: "turn" | "queue" | undefined
+  place?: "turn" | "steer" | "queue" | undefined
 }
 
 /**

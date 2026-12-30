@@ -6,9 +6,11 @@ import { Button } from "@/components/ui/button"
 export function CopyAction({
   text,
   label = "Copy text",
+  variant = "ghost",
 }: {
   text: string
   label?: string
+  variant?: "ghost" | "quiet"
 }) {
   const [copied, setCopied] = React.useState(false)
   React.useEffect(() => {
@@ -18,7 +20,7 @@ export function CopyAction({
   }, [copied])
   return (
     <Button
-      variant="ghost"
+      variant={variant}
       size="icon-xs"
       aria-label={copied ? "Copied" : label}
       className="text-muted-foreground"

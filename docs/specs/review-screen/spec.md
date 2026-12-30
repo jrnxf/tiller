@@ -188,7 +188,11 @@ It answers one file:
 - "Viewed" on a file header folds the file and marks its rail row. The header counts "n of m viewed".
 - The mark holds the `key` of the diff. A diff with another `key` is not viewed, as on GitHub.
 - The marks live in the browser, for each thread and view. They do not follow the owner to another device. A mark kept by the runner is a later step ([issue 06](issues/06-viewed-keys-and-filter.md) says why).
-- "Hide viewed" in the rail leaves the viewed files out of the rail and the scroll, as Linear's "Hide reviewed".
+- "Hide viewed" in the rail leaves the viewed files out of the rail and the scroll, as Linear's "Hide reviewed". A mark then takes the file off the page at once, and the next file comes up. So `v`, `v`, `v` goes through the files. A toast with "Undo" brings the last one back.
+- A mark counts until the first answer of its file says that the text changed. So a marked file never opens and folds again while the review loads.
+- A file whose diff is not here yet (a deleted file, a lock file) can take a mark: its diff is read first. A file that cannot be read takes no mark, and the review says so.
+- A diff near the view always asks before a folded file with a mark. At most 2 of those ask at one time, and only while no diff near the view loads.
+- The total of "n of m viewed" counts the files past the limit of the list too. The line after the last file says how many files are left.
 
 ### 3.8 The keyboard
 
@@ -199,15 +203,17 @@ Each row gets a stable id in `web/src/lib/keys.ts`, in the form of the ids there
 | `review` | `mod+shift+d` | Open or close the review of the open thread |
 | `review-next-file` | `j` | The next file. With a fold, the next file that is not folded away |
 | `review-previous-file` | `k` | The file before |
-| `review-viewed` | `m` | Mark the file at the top of the view as viewed, or take the mark off |
+| `review-viewed` | `v` | Mark the file at the top of the view as viewed, or take the mark off |
 | `review-filter` | `t` | Focus the filter of the rail, as `T` on GitHub |
 | `review-rail` | `f` | Show or hide the rail, as `F` on Graphite |
 | `review-fold` | `x` | Fold or open the file at the top of the view |
 | `review-send` | `mod+enter` | Send the draft with its notes |
-| `escape` (exists) | Escape | Close a popover, then drop a range, then close the review |
+| `escape` (exists) | Escape | Close a popover, then drop a range, then close the rail that lies over the files, then close the review. In the filter: empty it, and go back to the diffs |
 
 - The gutter keeps its own keys: one Tab stop for each file, the arrows inside it.
-- No source backs `j`, `k`, `m` or `x`: no product read gives a key for these. `j` and `k` are the keys of the full list of this app.
+- No source backs `j`, `k`, `v` or `x`: no product read gives a key for these. `j` and `k` are the keys of the full list of this app.
+- `v` goes to the next view of a thread. In the review it marks the file: the views of the thread are out of sight there.
+- A held key acts once, as in the full list.
 - The key list (`mod+/`) and the palette read the rows from the table.
 
 ### 3.9 The phone
@@ -327,7 +333,7 @@ The owner's rule of 2026-12-30: a reversible choice takes the recommended option
 | 16 | No waiting line for the reads. A free place goes to the nearest file that has no diff, and a file that left the view stops its read | A queue in the order of the scroll | Files that the owner scrolls past do not hold up the one that they stopped at |
 | 17 | One composer. The dock borrows the box that it draws into | A second composer on the same draft. The composer of the thread, lifted over the review with CSS | The draft files and the waiting messages are state of the composer, so a second one would not show them. The thread under the review is inert, and that reaches each child |
 | 18 | A press on a line number opens the note field in the review | A press picks the line, and the + or a second press opens the field, as in a step diff | A letter typed after a bare pick reaches the shortcuts of the app. The notes are why the owner opens the review |
-| 19 | The browser skips the paint of each diff out of the view (`content-visibility`), and keeps the height that it laid out last. A changed diff is laid out once first | A virtual list with `@tanstack/react-virtual` | With it, at most 2 tasks are over 50ms in a scroll of 200 files, from 365. A virtual list takes rows out of the page, so the browser cannot find a word in them |
+| 19 | The browser skips the paint of each diff out of the view (`content-visibility`), and keeps the height that it laid out last. A changed diff is laid out once first | A virtual list with `@tanstack/react-virtual` | With it, 7 to 63 tasks are over 50ms in a scroll of 200 files at 4x CPU slowdown, from 364. A virtual list takes rows out of the page, so the browser cannot find a word in them |
 | 20 | The review looks up the line at the top before each change, and puts it back | The scroll anchor of the browser only | A diff that changes writes its new lines into the rows that are there. The browser keeps the row, and its text is another line |
 
 ### 6.2 Costly to undo, for the owner

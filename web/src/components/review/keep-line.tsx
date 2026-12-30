@@ -11,6 +11,8 @@ import type { FileReads } from "@/api/review"
 
 /** What the page shows. Another value of a part can move the lines. */
 export type Shown = {
+  /** Each file of the view, also one that the filter hides. */
+  all: readonly ChangedFile[]
   order: readonly ChangedFile[]
   reads: FileReads
 }

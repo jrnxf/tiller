@@ -19,6 +19,7 @@ import {
   saveMarks,
   shownFiles,
   staleFiles,
+  hasRows,
   startsFolded,
   stepFile,
   type FileDiff,
@@ -276,4 +277,15 @@ test("a file that the list did not count shows no diff, or opens a huge one", ()
     diff: `@@ -0,0 +1,2001 @@\n${"+x\n".repeat(2001)}`,
   })
   expect(startsFolded(file, huge, false)).toBe(true)
+})
+
+test("a deleted file whose first read failed is open, so Try again reads it", () => {
+  // Bug: it counted as folded behind "Show diff", and a folded file reads
+  // nothing. So the reason stayed, and each control of the box was dead.
+  const file = changed("old.ts", { isDeleted: true, removed: 1 })
+  expect(startsFolded(file, { failed: "no" }, false)).toBe(true)
+  expect(hasRows(fileContent(file, { failed: "no" }))).toBe(false)
+  const last = answer(file.path)
+  expect(hasRows(fileContent(file, last))).toBe(true)
+  expect(hasRows(fileContent(file, { failed: "no", last }))).toBe(true)
 })

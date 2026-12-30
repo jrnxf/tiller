@@ -28,11 +28,13 @@ The runner (`runner/thread/renames.ts`):
 The review (`pairRenames` in `web/src/api/review.ts`):
 
 7. **The pairs come from the answers.** The list stays as it is. The tree, the scroll and the counts read the paired list. The reads and the live changes read the list of the runner.
-8. **A new file that can be a renamed one reads its diff far from the view too**, two at one time, after the files near the view. Without this, the pairs would come one by one in the scroll. It runs only when the view has a deleted file.
+8. **A new file that can be a renamed one reads its diff far from the view too**, in the lane of the folded marked files: two at one time, after the files near the view. Without this, the pairs would come one by one in the scroll. It runs only when the view has a deleted file.
 9. **A link, a chip and an open note of the old path go to the renamed file.** A note on a removed line keeps the old path as its `file`.
 10. **When the pair ends**, the two files come back.
 11. **Both paths stand in the header when they fit.** If not, they stand in full on a line at the top of the file. The mark "renamed" is neutral. A move alone says "Renamed. The content is the same."
 12. The thread panel still counts a rename as two files, because it reads no diff.
+13. **A viewed mark on the old path does not pass to the renamed file**, because the owner did not see that diff.
+14. **Only a file that the owner jumped to follows its rename in the scroll.** Otherwise the page would move down with the renames while they arrive.
 
 The time for the first answer with the table, on a machine under load:
 
@@ -43,7 +45,7 @@ The time for the first answer with the table, on a machine under load:
 | The same, 100 lines each, no file alike | 63ms | 4ms | 0 |
 | The same, 5,000 lines each (over the limit) | 280ms | 16ms | 97 |
 
-Each later diff took about 16ms, and about 13ms before this issue. In the browser, 200 renamed files took 13s to become 200 rows, with no task over 50ms. With 16 renames in the view, the line under the eye moved 0px over 92 frames.
+Each later diff took about 16ms, and about 13ms before this issue. In the browser, 200 renamed files took 13s to 20s to become 200 rows, with one task over 50ms (54ms). With 16 renames in the view, the line under the eye moved 0px over 95 frames.
 
 ## Acceptance check
 
