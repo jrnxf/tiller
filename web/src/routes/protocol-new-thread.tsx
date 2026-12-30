@@ -1132,10 +1132,16 @@ function NewThreadPage({
     keep: unsentFiles(session),
   })
   const { files } = draftFiles
-  const page = useUnsentWrites(session, path, fieldsNow(), (reason) => {
-    setSending(false)
-    setError(reason)
-  })
+  const page = useUnsentWrites(
+    session,
+    path,
+    fieldsNow(),
+    () => setSending(true),
+    (reason) => {
+      setSending(false)
+      setError(reason)
+    },
+  )
   const [sending, setSending] = React.useState(page.opensSending)
   // A provider that takes no files, picked after the files.
   const filesOff =
@@ -1294,7 +1300,8 @@ function NewThreadPage({
     // No list names the new thread yet, so the link names its machine.
     const at = machine === HOME ? {} : { machine: runner }
     let waits = false
-    const sent = page.sending()
+    const sent = await page.sending()
+    if (sent === null) return
     try {
       const receipt = await client.command(command)
       waits = receipt.state === "waiting"
@@ -1418,7 +1425,8 @@ function NewThreadPage({
       field.current?.focus()
       return
     }
-    void start()
+    // The page closed during the answer: the draft stays, as in `putFirst`.
+    if (page.here()) void start()
   }
 
   /**
@@ -1469,7 +1477,8 @@ function NewThreadPage({
       setSettingUp({ id: row.id, setup: now })
       return
     }
-    void start()
+    // The page closed during the answer: the draft stays, as in `putFirst`.
+    if (page.here()) void start()
   }
 
   /** Another Mac: the draft stays on the same repository, if it is there. */

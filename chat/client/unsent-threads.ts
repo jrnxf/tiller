@@ -68,9 +68,9 @@ export type UnsentStore = {
   /**
    * Makes or changes a draft. A draft with no text and no files goes from
    * the store, and a later write with the same id makes it again. So does a
-   * write of other fields after a discard or a `remove`: a page stops its
-   * writes before it calls one of them. A write of the same fields does not,
-   * so a second window that closes brings no sent draft back.
+   * write of other fields after a discard: a page stops its writes before it
+   * calls one. After a `remove` no write makes it again, so a second window
+   * brings no sent draft back.
    */
   write(id: string, fields: UnsentFields): void
   /**
@@ -205,6 +205,8 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
     entries: new Map(),
   }
   let listed: readonly UnsentThread[] = []
+  /** The drafts that this page removed: their threads started. */
+  const started = new Set<string>()
   /** The machine removed this device: this page keeps nothing any more. */
   let closed = false
 
@@ -295,6 +297,24 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
     for (const listener of listeners) listener()
   }
 
+  /** Marks a draft whose thread started. */
+  function markSent(id: string) {
+    const entry = entriesNow().get(id)
+    if (entry === undefined || entry.mark.removedAt !== undefined) return
+    save(id, entryFor(entry.thread, { removedAt: now() }))
+    // A full storage has no room for the mark, but it can drop the draft.
+    if (unsaved.has(id)) save(id, null)
+  }
+
+  /**
+   * Another window wrote. It can have written over the mark of a sent draft
+   * before it saw the mark, so the mark goes in again.
+   */
+  function changedElsewhere() {
+    if (!closed) for (const id of started) markSent(id)
+    notify()
+  }
+
   /** Drops what an earlier page left: old marks, and bytes of no draft. */
   function sweep() {
     const old = new Set<string>()
@@ -343,7 +363,7 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
   }
 
   sweep()
-  options.follow?.(notify)
+  options.follow?.(changedElsewhere)
 
   return {
     list() {
@@ -365,6 +385,7 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
     write(id, fields) {
       if (closed) return
       const before = entriesNow().get(id)
+      if (before?.mark.removedAt !== undefined) return
       if (isEmpty(fields)) {
         if (before !== undefined && isLive(before)) save(id, null)
         return
@@ -434,12 +455,8 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
     },
     remove(id) {
       if (closed) return
-      const entry = entriesNow().get(id)
-      if (entry !== undefined && entry.mark.removedAt === undefined) {
-        save(id, entryFor(entry.thread, { removedAt: now() }))
-        // A full storage has no room for the mark, but it can drop the draft.
-        if (unsaved.has(id)) save(id, null)
-      }
+      started.add(id)
+      markSent(id)
       // Bytes that stay have no draft, so a later start drops them.
       bytes.drop(({ draft }) => draft === id).catch(() => undefined)
     },
