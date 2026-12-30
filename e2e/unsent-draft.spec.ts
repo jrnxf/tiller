@@ -34,12 +34,9 @@ test("a draft that opens again during its send starts one thread", async ({
 }) => {
   await runner.start("Another thread")
   await openDraft(page, "Start once")
-  let answer = () => {}
-  const held = new Promise<void>((resolve) => {
-    answer = resolve
-  })
+  const held = Promise.withResolvers<void>()
   await page.route("**/v1/threads/*/commands", async (route) => {
-    await held
+    await held.promise
     await route.continue()
   })
   const send = page.getByRole("button", { name: "Send", exact: true })
@@ -54,7 +51,7 @@ test("a draft that opens again during its send starts one thread", async ({
   // Send turns while the first send is on its way.
   await expect(send.getByRole("status")).toBeVisible()
   await field(page).press("Enter")
-  answer()
+  held.resolve()
   await expect(page).toHaveURL(/\/threads\/[0-9a-f-]{36}$/)
   await expect(
     page.locator('[data-slot="thread-view"] [data-slot="thread-message"]'),
