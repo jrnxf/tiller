@@ -16,6 +16,7 @@ import {
   threadStartOf,
   threadStatus,
   threadTitle,
+  answersRowAbove,
   threadTurns,
   type SavedLog,
   type SavedThreads,
@@ -1593,6 +1594,7 @@ function Turns({
                   turn={turn}
                   child={child}
                   last={index === items.length - 1}
+                  close={answersRowAbove(turn, items[index - 1]?.turn)}
                 />
               </ConversationItem>
             ))}

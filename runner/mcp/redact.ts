@@ -262,6 +262,7 @@ export function redactedSink(
     tasks: (list) => sink.tasks(cleanStored(list)),
     tasksEnded: (ended) => sink.tasksEnded(cleanStored(ended)),
     pending: (list) => sink.pending(list),
+    taskEnded: (ended) => sink.taskEnded(cleanStored(ended)),
     taskStopped: (stopped) => sink.taskStopped(cleanStored(stopped)),
     process: (turn, pid) => sink.process(turn, pid),
     exited: (turn, pid, end) => sink.exited(turn, pid, end),

@@ -4,3 +4,4 @@
 {"type":"tasks.ended","options":["model"],"tasks":[]}
 {"type":"tasks.ended","reason":"option","options":"model","tasks":[]}
 {"type":"tasks.ended","reason":"option","tasks":[{"id":"bg183bq00","kind":"shell"}]}
+{"type":"task.ended","task":"bg183bq00","kind":"shell","status":"completed","description":"Run the import"}

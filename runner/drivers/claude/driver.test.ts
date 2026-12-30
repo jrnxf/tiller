@@ -651,6 +651,51 @@ describe("the Claude driver", () => {
     ])
   })
 
+  // Bug: the thread said "A background task ended." and could not say which
+  // one, as the driver told the host nothing of the notice of the agent.
+  test("a task that ended tells its command and its exit code", async () => {
+    const record = recordingSink()
+    const { driver } = make([{ messages: taskTurn }], record.sink)
+    await driver.start("turn-1", { id: "d1", text: "Run sleep." })
+    await record.ended(await beganTurn(record))
+    expect(record.calls.filter((c) => c.kind === "taskEnded")).toMatchObject([
+      {
+        ended: {
+          task: taskTurnShell,
+          kind: "shell",
+          status: "completed",
+          description: "sleep 3; echo done",
+          command: "sleep 3; echo done",
+          exitCode: 0,
+          output: null,
+        },
+      },
+    ])
+  })
+
+  // Bug: only "(exit code 0)" was read, so a failed task had no exit code.
+  test.each([
+    ["failed", 'Background command "bun test" failed with exit code 1', 1],
+    ["completed", 'Command "grep x" completed (exit code 1: no matches)', 1],
+    ["completed", 'Agent "review" came to rest', null],
+  ])(
+    "the notice of a %s task gives its exit code: %s",
+    async (status, summary, exitCode) => {
+      const record = recordingSink()
+      const messages = taskTurn.map((m) =>
+        m.type === "system" && m.subtype === "task_notification"
+          ? ({ ...m, status, summary } as typeof m)
+          : m,
+      )
+      const { driver } = make([{ messages }], record.sink)
+      await driver.start("turn-1", { id: "d1", text: "Run sleep." })
+      await record.ended(await beganTurn(record))
+      expect(record.calls.filter((c) => c.kind === "taskEnded")).toMatchObject([
+        { ended: { status, exitCode } },
+      ])
+    },
+  )
+
   // Bug: a task turn that runs a tool in a guarded mode got a deny, or ran
   // it before the queue took the turn, with no card for the owner (runner
   // issue 16).
@@ -748,7 +793,14 @@ describe("the Claude driver", () => {
     expect(record.calls.filter((c) => c.kind === "taskStopped")).toEqual([
       {
         kind: "taskStopped",
-        stopped: { task: taskTurnShell, description: "sleep 3; echo done" },
+        stopped: {
+          task: taskTurnShell,
+          description: "sleep 3; echo done",
+          command: "sleep 3; echo done",
+          durationMs: 0,
+          // The file of the recording is gone. That is no empty output.
+          output: null,
+        },
       },
     ])
     fake.release()
