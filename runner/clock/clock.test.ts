@@ -183,13 +183,13 @@ function setUp(at: string) {
       return id
     },
     /** A reminder each day at 9, with a line in the thread when it has one. */
-    async remind(thread?: string) {
+    async remind(thread?: string, trigger = cron("0 9 * * *")) {
       const made = await h.clock().api.create({
         kind: "reminder",
         name: "Deploy",
         prompt: "Check the deploy.",
         madeBy: { kind: "page" },
-        trigger: cron("0 9 * * *"),
+        trigger,
         ...(thread === undefined
           ? {}
           : { line: { thread, runner: h.runner().id } }),
@@ -582,6 +582,27 @@ test("an event starts one run, and events during a run start one together after 
     ["failed", 1],
     ["ran", 2],
   ])
+})
+
+// "Two issues opened while the app was closed, and I heard only of one."
+test("each event of a reminder that nobody saw still comes", async () => {
+  const h = setUp("2026-12-01T08:00:00Z")
+  await h.start()
+  const id = await h.remind(await h.thread(), onIssue)
+  h.takes = () => "nobody"
+  h.set("2026-12-01T08:05:00Z")
+  h.clock().take("example/app", [opened(1, "2026-12-01T08:04:00Z")])
+  h.clock().take("example/app", [opened(2, "2026-12-01T08:04:10Z")])
+  await waitFor(
+    async () => Bun.deepEquals(await h.rows(id), ["failed 1", "failed 1"]),
+    "nobody saw one of them",
+  )
+  h.takes = () => {}
+  h.tick("2026-12-01T08:06:00Z")
+  await waitFor(
+    async () => Bun.deepEquals(await h.rows(id), ["ran 1", "ran 1"]),
+    "both were seen",
+  )
 })
 
 // "The runner crashed while it read GitHub, and my issue never started a run."

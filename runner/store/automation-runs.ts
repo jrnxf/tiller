@@ -66,8 +66,13 @@ export type AutomationRunRows = {
   unsent(): AutomationRunRow[]
   /** Each reminder whose push nobody took yet, of one automation or of all. */
   untold(automation?: string): AutomationRunRow[]
-  /** Whether the automation of a run started another one after it. */
-  hasNewer(run: Pick<AutomationRunRow, "id" | "automationId">): boolean
+  /**
+   * Whether the automation of a run started another one after it. A run of an
+   * event has none: each event has its own words.
+   */
+  hasNewer(
+    run: Pick<AutomationRunRow, "id" | "automationId" | "events">,
+  ): boolean
   /** The due times of `slots` that no row holds. */
   unfired(automation: string, slots: readonly DueSlot[]): DueSlot[]
   /**
@@ -224,7 +229,8 @@ export function automationRunRows(
 
     // The order of the writes, because two fires can have one time, and the
     // clock can go back.
-    hasNewer: ({ id, automationId }) =>
+    hasNewer: ({ id, automationId, events: ofEvents }) =>
+      ofEvents === null &&
       run(() =>
         orm
           .select({ id: automationRuns.id })
@@ -233,6 +239,7 @@ export function automationRunRows(
             and(
               ofAutomation(automationId),
               isNotNull(automationRuns.startedAt),
+              isNull(automationRuns.events),
               sql`${automationRuns}.rowid > (
                 SELECT one.rowid FROM automation_runs AS one WHERE one.id = ${id}
               )`,

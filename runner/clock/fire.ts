@@ -262,8 +262,6 @@ export function startRun(
   if (acted.kind === "reminds") {
     const { line, tells } = acted
     const late = now.getTime() - due.dueAt.getTime()
-    // The ones that still wait hear that this one takes their place.
-    const older = store.automationRuns.untold(automationId)
     store.automationRuns.add({
       ...row,
       outcome: "ran",
@@ -274,6 +272,10 @@ export function startRun(
       sends: line,
       tells,
     })
+    // The ones that still wait hear that this one takes their place.
+    const older = store.automationRuns
+      .untold(automationId)
+      .filter((one) => store.automationRuns.hasNewer(one))
     work.reminders.push(run, ...older.map(({ id }) => id))
     return run
   }

@@ -1,6 +1,6 @@
 // The push of a reminder on its way to a listener. The row of the reminder
 // holds it (`tells`) until somebody saw it, for at most 24h. So a stop of the
-// runner at any point loses none. Only the newest fire of a reminder waits: an
+// runner at any point loses none. Only the newest fire at a time waits: an
 // app that opens shows one alert, not one for each fire (as the runs, spec 5.5).
 import { automationUrl } from "../../shared/automations/push"
 import { reminderPush } from "../../shared/automations/reminder"
@@ -52,7 +52,7 @@ export function reminderNews(
     thread,
     over:
       now.getTime() - (startedAt ?? dueAt).getTime() >= PUSH_MAX_AGE_MS ||
-      store.automationRuns.hasNewer({ id, automationId }),
+      store.automationRuns.hasNewer({ id, automationId, events: row.events }),
     push: reminderPush({
       ...tells,
       events: eventWords === null ? undefined : { words: eventWords },
