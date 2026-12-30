@@ -2009,7 +2009,7 @@ function shipWhy(step: GitStep): string {
     case "filtered":
       return "Commit from a terminal, then push and open one under Changes."
     case "unborn":
-      return "The repository has no commit yet."
+      return "This branch has no commit yet."
     default:
       return "Make a branch for the work first."
   }

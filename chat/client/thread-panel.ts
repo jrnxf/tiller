@@ -515,7 +515,7 @@ export type GitBlock = "operation" | "filtered" | "base" | "detached" | "unborn"
  *   The line shows in place of the step, and says why and the way out. A
  *   merge or a rebase is in progress (with or without changed files), a
  *   changed path has a git filter (decision 6.2.2), the base branch or no
- *   branch is checked out, or the repository has no commit yet.
+ *   branch is checked out, or the branch has no commit yet.
  * - step: the next step, with the `head` that its command sends back.
  *   `waits` is the line under the step while a turn runs: the step then
  *   shows at half opacity and does not act.
@@ -551,7 +551,7 @@ function headlessStep(changes: PlaceChanges): GitStep {
     return {
       kind: "blocked",
       by: "unborn",
-      line: "This repository has no commit yet. Make the first one from a terminal.",
+      line: "This branch has no commit yet. Make the first one from a terminal.",
     }
   if (current === undefined)
     return {
