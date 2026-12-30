@@ -98,6 +98,8 @@ A place that the runner takes no owner commit from shows no step. When it has ch
 
 A changed file that the commit dialog leaves out (section 5.2) does not keep the step on "Commit": a place whose only changed files are in a closed folder goes on to Push or Create PR, so no dialog opens with 0 files.
 
+With no `origin` remote on github.com, "Push" and "Create PR" can never work, so neither shows, and no draft runs for them. The pull request card says at once: "Pull requests need an origin remote on github.com." "Commit" stays. A new `origin` brings the steps back on the next read.
+
 ### 5.2 The commit
 
 1. The dialog lists each changed file with a ticked checkbox. The title says "Commit 4 files". When the owner unticks one, it says "4 of 5 files". A file whose name is not valid text (`unreadable`) or that sits in a folder git cannot search (`unsearchable`: `git update-index` exits 128, "lstat: Permission denied", and refuses the whole commit) is not in the list. A staged removal in a closed folder (`stagedRemoval`, such as the source of `git mv sub/g.txt g.txt`) is in the list: the runner takes it out of the commit with `git update-index --force-remove`, which needs no stat, as `git commit` and `git commit -- g.txt sub/g.txt` do (git 2.54, measured). Without it, a commit of `g.txt` alone holds half of the rename, as `git commit -- g.txt` does. A note under the list counts each kind: "1 more file is not in this list. Commit it from a terminal." for a name that is not valid text (and for the files past the cap), and "1 more file is not in this list: its folder is not readable." for a file in a closed folder. In a terminal, `git commit` with no paths commits a staged change of such a file. A path commit (`git commit -- <path>`) of a staged edit records a deletion of the file (git 2.54). GitHub Desktop and VS Code offer no path that git cannot stat. The uncommitted view has no row for an unchanged file in a closed folder (thread protocol spec, `unsearchable`), so the note does not count it.
@@ -147,7 +149,7 @@ The phone shows the same panel in its sheet. The dialog footer stacks below 640p
 
 - Four commands in `commandSchema`: `git.draft`, `git.commit`, `git.push` and `pr.create`.
 - The session field `gitDraft`.
-- Five optional fields of `PlaceChanges`: `ahead` (commits that wait for a push), `filtered` (changed paths that have a git filter), `head` (the full id of `HEAD`, which each git command of the owner sends back) `current` (the short name of the current branch, left out on a detached `HEAD`) and `unborn` (the repository has no commit yet). The runner leaves out `ahead` and `head` on the base branch, on a detached `HEAD`, before the first commit, and when it has no owner git. Then the app shows no git step.
+- Six optional fields of `PlaceChanges`: `ahead` (commits that wait for a push), `filtered` (changed paths that have a git filter), `head` (the full id of `HEAD`, which each git command of the owner sends back) `current` (the short name of the current branch, left out on a detached `HEAD`), `unborn` (the repository has no commit yet) and `offGithub` (the `origin` remote is missing or not on github.com). The runner leaves out `ahead` and `head` on the base branch, on a detached `HEAD`, before the first commit, and when it has no owner git. Then the app shows no git step.
 - The refusal codes `turn_running`, `head_moved`, `clean_filter` and `git_failed`.
 
 ## 6. Decisions

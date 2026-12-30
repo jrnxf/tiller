@@ -507,7 +507,9 @@ export type GitBlock = "filtered" | "base" | "detached" | "unborn"
 /**
  * The git step of the Changes head (owner git spec 5.1 and 5.5).
  * - none: no step. The place has no git, has an open pull request (the
- *   "Open PR" link shows), or has nothing to do.
+ *   "Open PR" link shows), has nothing to do, or has only a push or a pull
+ *   request left with no `origin` on github.com. The pull request card then
+ *   says why.
  * - blocked: there is work to ship, and no button of the app can ship it.
  *   The line shows in place of the step, and says why and the way out. A
  *   changed path has a git filter (decision 6.2.2), the base branch or no
@@ -597,7 +599,8 @@ export function gitStep(
     if ((changes.filtered?.length ?? 0) > 0)
       return { kind: "blocked", by: "filtered", line: FILTERED_LINE }
     id = "git-commit"
-  } else if (ahead > 0) id = "git-push"
+  } else if (changes.offGithub === true) return NO_STEP
+  else if (ahead > 0) id = "git-push"
   // With nothing to commit or push, the branch view lists the commits
   // ahead of the base branch.
   else if (

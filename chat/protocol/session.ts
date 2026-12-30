@@ -618,6 +618,9 @@ export type PlaceFileList = { files: PlaceFile[]; more: number }
  * - current: the short name of the current branch, such as `feat/zones`.
  *   Left out on a detached `HEAD`.
  * - unborn: the repository has no commit yet.
+ * - offGithub: the `origin` remote is missing or not on github.com, so the
+ *   runner refuses each push and pull request. A runner from before this
+ *   field leaves it out, and the app then offers both steps.
  *
  * The runner leaves `ahead` and `head` out on the base branch, on a detached
  * `HEAD`, before the first commit, and when it has no owner git. Then the
@@ -631,6 +634,7 @@ export type PlaceChanges = {
   head?: string
   current?: string
   unborn?: true
+  offGithub?: true
 }
 
 /**

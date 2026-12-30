@@ -34,6 +34,7 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { scheduler } from "node:timers/promises"
 
+import { repositoryOfRemote } from "../github/client"
 import {
   GitError,
   HOOK_LIST,
@@ -122,6 +123,7 @@ export type ChangesMemo = {
     base: Base | null
     current: string | null
     remote: { ref: string; sha: string | null } | null
+    offGithub: boolean
   } | null
   counts: FileMemo
 }
@@ -788,6 +790,17 @@ export async function refsOf(
 }
 
 /**
+ * The `origin` remote of a place is missing or not on github.com, so no
+ * push and no pull request of the app can work (`originOf` of git.ts).
+ */
+async function offGithubOf(top: string, signal: AbortSignal) {
+  const found = await git(top, ["config", "--get", "remote.origin.url"], signal)
+  // 1: no such key.
+  if (found.code === 1) return true
+  return repositoryOfRemote(ok(found, "config")) === null
+}
+
+/**
  * A branch that an owner commit may change: a branch is checked out, and
  * it is not the base branch (owner git spec 5.2). A local `main` or
  * `master` always counts as the base.
@@ -992,8 +1005,11 @@ async function readWith(
   if (known === null) {
     const place = await locate(folder, signal)
     if (place === null) return null
-    const { base, current, remote } = await refsOf(place.top, signal)
-    known = { folder, place, base, current, remote }
+    const [{ base, current, remote }, offGithub] = await Promise.all([
+      refsOf(place.top, signal),
+      offGithubOf(place.top, signal),
+    ])
+    known = { folder, place, base, current, remote, offGithub }
     if (memo.keepRefs && memo.epoch === epoch) memo.refs = known
   }
   const { top } = known.place
@@ -1033,6 +1049,7 @@ async function readWith(
       ? { head: from, ahead: Number(ok(ahead, "rev-list").trim()) }
       : {}),
     ...(born ? {} : { unborn: true as const }),
+    ...(known.offGithub ? { offGithub: true as const } : {}),
   }
 }
 
@@ -1115,6 +1132,9 @@ function ignoreError() {
  * 60 within 10ms after it). So each other watch reads again after a close.
  */
 const openWatches = new Set<() => void>()
+
+/** The files of the shared git folder that the kept refs come from. */
+const SHARED_FILES: ReadonlySet<string> = new Set(["packed-refs", "config"])
 
 /** The watches that closed watchers in this tick, while a notice waits. */
 let closing: Set<() => void> | null = null
@@ -1382,7 +1402,7 @@ export function makeChangesWatch(options: {
     longest ??= setTimeout(() => void settle(top), timing.maxWaitMs)
   }
 
-  /** `HEAD`, a ref or `packed-refs` moved: the kept refs are old. */
+  /** `HEAD`, a ref, `packed-refs` or the config moved: the kept refs are old. */
   function refsMoved(top: string) {
     memo.epoch++
     memo.refs = null
@@ -1499,12 +1519,12 @@ export function makeChangesWatch(options: {
       })
       tree.on("error", ignoreError)
       watchers.push(tree)
-      // `HEAD` and the index of this work tree, and `packed-refs` when the
-      // git folder is the shared one.
+      // `HEAD` and the index of this work tree, and `packed-refs` and the
+      // config (a new `origin`) when the git folder is the shared one.
       const data = watch(gitDir, (_event, name) => {
         const file = name === null ? null : String(name)
         if (file === "index") changedPath(top, null)
-        if (file === null || file === "HEAD" || file === "packed-refs") {
+        if (file === null || file === "HEAD" || SHARED_FILES.has(file)) {
           refsMoved(top)
         }
       })
@@ -1518,7 +1538,7 @@ export function makeChangesWatch(options: {
       )
       if (commonDir !== gitDir) {
         const shared = watch(commonDir, (_event, name) => {
-          if (name === null || String(name) === "packed-refs") refsMoved(top)
+          if (name === null || SHARED_FILES.has(String(name))) refsMoved(top)
         })
         shared.on("error", ignoreError)
         watchers.push(shared)

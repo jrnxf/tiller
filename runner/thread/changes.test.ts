@@ -167,6 +167,7 @@ describe("readChanges", () => {
         ],
         more: 0,
       },
+      offGithub: true,
     })
   })
 
@@ -740,6 +741,7 @@ describe("readChanges", () => {
         ],
         more: 0,
       },
+      offGithub: true,
     })
   })
 
@@ -756,6 +758,7 @@ describe("readChanges", () => {
         files: [{ path: "a.txt", added: 0, removed: 1 }],
         more: 0,
       },
+      offGithub: true,
     })
   })
 
@@ -1034,6 +1037,17 @@ describe("readChanges", () => {
       expect(changes?.head).toBeUndefined()
       expect(changes?.ahead).toBeUndefined()
     }
+  })
+
+  // Bug: "Create PR" drafted for 8s in a repository that can have none.
+  test("offGithub shows with no origin and with one that is not on github.com", async () => {
+    const folder = repository()
+    const off = async () => (await readChanges(folder))?.offGithub ?? false
+    expect(await off()).toBe(true)
+    git(folder, "remote", "add", "origin", "https://git.example.com/a/b.git")
+    expect(await off()).toBe(true)
+    git(folder, "remote", "set-url", "origin", "git@github.com:a/b.git")
+    expect(await off()).toBe(false)
   })
 
   test("filtered names more than PLACE_FILES_CAP paths", async () => {
@@ -1412,6 +1426,7 @@ describe("the watch", () => {
     expect(w.watch.current()).toEqual({
       current: "main",
       uncommitted: { files: [], more: 0 },
+      offGithub: true,
     })
     w.watch.leave()
     expect(w.watch.watching).toBe(WATCHERS)

@@ -1936,8 +1936,9 @@ function FolderDetail({
 // --- The panel ----------------------------------------------------------------
 
 /**
- * Why a thread has no pull request yet: the GitHub sign-in of the runner
- * first (tools for threads spec 5.9), then its open card and its state.
+ * Why a thread has no pull request yet: a repository that can never have
+ * one, then the GitHub sign-in of the runner (tools for threads spec 5.9),
+ * then its open card and its state.
  */
 function noPullRequestWhy(
   log: ThreadLog,
@@ -1946,6 +1947,9 @@ function noPullRequestWhy(
   step: GitStep,
   machineKey: string,
 ) {
+  const changes = log.state?.changes
+  if (typeof changes === "object" && changes.offGithub === true)
+    return "Pull requests need an origin remote on github.com."
   const github = info === null ? "unknown" : githubSignInOf(info)
   const machine = ownMachine(info?.name, machineKey).inline
   if (github === "signed_out")
