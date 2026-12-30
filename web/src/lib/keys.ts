@@ -251,6 +251,12 @@ export const keyTable = [
     places: ["thread"],
     shellOnly: true,
   },
+  {
+    id: "review-send",
+    chord: { key: "enter", mod: true },
+    action: "Send the notes of the review",
+    places: ["thread"],
+  },
   // The terminal drawer of a thread of this Mac (thread screens issue 17).
   // VS Code, Cursor and Zed use ⌃` on a Mac too. The browser has no drawer.
   {

@@ -37,6 +37,8 @@ The view model tests of issue 02 carry the rules. This issue adds none, unless a
 - A mark that waits for its diff stays when the owner leaves the review, until the page reloads. The review asks again when it opens.
 - With "Hide viewed" on, a mark shows a toast with "Undo", as a snooze does: the file is off the page, so its header cannot take the mark off. Each mark takes the place of the last toast.
 - A filter that leaves out the file at the top goes to its first hit. The old place comes back when the file shows again, unless the owner went to a file or scrolled.
+- A press on a note chip takes off what hides its file: the filter, or "Hide viewed" for a viewed file. The file opens at the lines and stays viewed.
+- An open note field whose file folds, or leaves the page, waits in the row over the dock with its words. "Continue" brings the file and the field back.
 - A mark or a fold holds the place: a header that sticks at the top stays there. Only a press of the pointer moves something.
 - A viewed file that the owner opens again stays viewed. When its mark goes, it is as it was before, and a file that was folded by hand opens.
 - The filter and "Hide viewed" hold for a change of view. A reload or another thread starts without them.

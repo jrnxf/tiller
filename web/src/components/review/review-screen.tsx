@@ -10,12 +10,13 @@
 // - `use-folds.ts`: which files are open.
 // - `use-viewed.ts`: which files the owner saw.
 // - `skeleton.tsx`: the shape before the data.
-//
-// The note dock (issue 05) goes after the row of the rail and the files, as
-// the last part of the column.
+// - `waiting-note.tsx`: the words of a note whose field has no place.
+// - `dock.tsx`: the notes and the message, as the last part of the column.
+import { knownAnchor } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 import { flushSync } from "react-dom"
 
+import { ReviewDock, ReviewFoot } from "./dock"
 import { FileBox } from "./file-box"
 import { ReviewHeader } from "./header"
 import { RailTree } from "./rail"
@@ -25,7 +26,9 @@ import { holdPlace, type Press, useFolds } from "./use-folds"
 import { useReviewReads } from "./use-review-reads"
 import { useReviewScroll } from "./use-review-scroll"
 import { takesMark, useViewed } from "./use-viewed"
+import { WaitingNote } from "./waiting-note"
 import {
+  fileContent,
   keepFiles,
   reviewOrder,
   reviewTree,
@@ -33,9 +36,14 @@ import {
   stepFile,
 } from "@/api/review"
 import { useDiffLayout } from "@/components/notes/diff-layout"
+import { reviewPlaceOf } from "@/components/notes/note-list"
+import { openNotesOf } from "@/components/notes/open-note"
+import { useComposerDock } from "@/components/thread/composer-dock"
+import { useThreadView } from "@/components/thread/thread-context"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/components/ui/toast"
 import { WidthEdge } from "@/components/width-edge"
+import { useIsPhone } from "@/hooks/use-media-query"
 import { OpenPathContext } from "@/lib/editor"
 import { isKey } from "@/lib/keys"
 import { setReviewFocus } from "@/lib/review-entry"
@@ -44,6 +52,7 @@ import { clampWidth, readWidth, type Side, writeWidth } from "@/lib/side-width"
 import { cn } from "@/lib/utils"
 
 import type { ChangedFile, ChangesPanel } from "@jrnxf/tiller/chat/client"
+import type { DiffAnchor, Note } from "@jrnxf/tiller/chat/protocol"
 
 import type { ProtocolClient } from "@/api/protocol-client"
 import type { ReviewSearch } from "@/lib/review-route"
@@ -160,8 +169,10 @@ export function ReviewScreen({
   // --- The files that show ----------------------------------------------------
   const [filter, setFilter] = React.useState("")
   const [hides, setHides] = React.useState(false)
-  // The field takes each letter at once, and the files follow.
-  const words = React.useDeferredValue(filter)
+  // The field takes each letter at once, and the files follow. A clear shows
+  // each file at once, so a jump to one of them finds its box.
+  const late = React.useDeferredValue(filter)
+  const words = filter === "" ? "" : late
   const hidden = hides ? viewed : undefined
   const order = React.useMemo(
     () => shownFiles(all, { filter: words, hidden }),
@@ -292,6 +303,92 @@ export function ReviewScreen({
     [],
   )
 
+  // --- The notes --------------------------------------------------------------
+  const phone = useIsPhone()
+  const composer = useComposerDock()
+  const changes = useThreadView()?.log.state?.changes
+  const [dockOpen, setDockOpen] = React.useState(false)
+  const onNoted = React.useCallback(
+    (send: boolean) => {
+      if (send) composer?.submit()
+    },
+    [composer],
+  )
+  const held = openNotesOf(threadId)
+  /** Takes off what hides a file: the filter, or "Hide viewed". */
+  const reveal = (path: string) => {
+    if (order.some((one) => one.path === path)) return
+    flushSync(() => {
+      if (!shownFiles(all, { filter: words }).some((one) => one.path === path))
+        setFilter("")
+      if (viewed.has(path)) setHides(false)
+    })
+  }
+  // The lines of a pressed note, until their file shows them.
+  const [target, setTarget] = React.useState<DiffAnchor | null>(null)
+  const onTargetDone = React.useCallback(() => setTarget(null), [])
+  const showNote = (note: Note) => {
+    // The editor of the pressed note is the open field now.
+    held.park()
+    const on = knownAnchor(note.on)
+    if (on?.kind !== "diff" || !("commit" in on.source)) return
+    if (all.some(({ path }) => path === on.file)) {
+      reveal(on.file)
+      go(on.file)
+    } else {
+      // The other view can list it: it then opens at the file.
+      const place = reviewPlaceOf(on, changes)
+      if (place === null) return
+      onMove(place)
+    }
+    setTarget(on)
+  }
+  React.useEffect(() => composer?.onShow(showNote))
+
+  // --- The open field ---------------------------------------------------------
+  // `held` has the words of a new note above the files: each file can go.
+  const note = React.useSyncExternalStore(held.subscribe, held.read)
+  const noted = all.find(({ path }) => path === note?.file)
+  /** The filter and "Hide viewed" leave its file on the page. */
+  const notedShows = noted !== undefined && order.includes(noted)
+  const notedRead = noted && reads.get(noted.path)
+  const hasRows = React.useMemo(() => {
+    if (noted === undefined) return false
+    const content = fileContent(noted, notedRead)
+    return (
+      content.kind === "waiting" ||
+      content.kind === "text" ||
+      (content.kind === "failed" && content.last?.kind === "text")
+    )
+  }, [noted, notedRead])
+  /** Opens the field at its lines again. False before its box is here. */
+  const bringBack = () => {
+    if (note === null || !hasRows || !jump(note.file)) return false
+    folds.fold(note.file, true)
+    held.set({ ...note, parked: false })
+    setTarget(note.on)
+    return true
+  }
+  // The list that the field was placed in: a new one, or the review that
+  // opens again, brings it back, unless the owner asked for another file.
+  const placedIn = React.useRef<string | null>(null)
+  React.useLayoutEffect(() => {
+    if (panel.reading || scroller === null) return
+    const isNew = placedIn.current !== scope
+    placedIn.current = scope
+    if (note === null) return
+    if (isNew) {
+      if (held.words().trim() === "") held.set(null)
+      // oxlint-disable-next-line react/set-state-in-effect -- the lines go to the file box once for each new list, after the boxes stand
+      else if ((file !== undefined && file !== note.file) || !bringBack()) {
+        held.park()
+      }
+      return
+    }
+    if (note.parked) return
+    if (!hasRows || !notedShows || (noted && !isOpen(noted))) held.park()
+  })
+
   // --- The keys (spec 3.8) ----------------------------------------------------
   const field = React.useRef<HTMLInputElement>(null)
   const intoTree = React.useRef<(() => void) | null>(null)
@@ -322,7 +419,9 @@ export function ReviewScreen({
     // The shell closes the review itself, after its own layers.
     if (isKey(key, "escape")) {
       if (drawer) closeDrawer()
-      return drawer
+      else if (dockOpen) setDockOpen(false)
+      else return false
+      return true
     }
     if (empty || panel.reading) return false
     const file = order.find(({ path }) => path === current)
@@ -390,6 +489,8 @@ export function ReviewScreen({
       aria-label="Review of the changes"
       data-panel="review"
       data-slot="review"
+      // In the render: an effect of the rail runs before this box has its ref.
+      style={{ "--rail-width": `${railWidth}px` } as React.CSSProperties}
       className="absolute inset-0 z-10 flex flex-col overflow-hidden bg-background"
     >
       <ReviewHeader
@@ -553,6 +654,10 @@ export function ReviewScreen({
                       onMark={onMark}
                       onAgain={onAgain}
                       onOpen={onOpen}
+                      onNoted={onNoted}
+                      held={held}
+                      target={target?.file === one.path ? target : null}
+                      onTargetDone={onTargetDone}
                     />
                   ))}
                   <End left={all.length - viewed.size} more={panel.list.more} />
@@ -567,6 +672,38 @@ export function ReviewScreen({
           />
         </div>
       </div>
+      <ReviewFoot>
+        {note?.parked === true && (
+          <WaitingNote
+            threadId={threadId}
+            note={note}
+            words={held.words()}
+            onShow={
+              hasRows
+                ? () => {
+                    // The button goes. The field takes the focus when it can.
+                    toDiffs()
+                    reveal(note.file)
+                    bringBack()
+                  }
+                : null
+            }
+            onDone={() => {
+              held.set(null)
+              toDiffs()
+            }}
+          />
+        )}
+        <ReviewDock
+          threadId={threadId}
+          open={dockOpen}
+          onOpen={setDockOpen}
+          width={width}
+          phone={phone}
+          rest={scroller}
+          onThread={onClose}
+        />
+      </ReviewFoot>
     </div>
   )
 }
@@ -708,8 +845,7 @@ function Rail({
   }
   React.useLayoutEffect(() => {
     live.current = width
-    root.current?.style.setProperty("--rail-width", `${width}px`)
-  }, [width, root])
+  }, [width])
   const keep = (next: number) => {
     show(next)
     onWidth(next)
