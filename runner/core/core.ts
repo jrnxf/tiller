@@ -646,6 +646,7 @@ export function startRunner(options: RunnerOptions): Runner {
         parent,
         away: archived || section.settled !== null,
         live: host.turn() !== null,
+        tasks: host.tasks().length > 0,
       }
     },
     merged: () => watch?.mergedHeads() ?? [],

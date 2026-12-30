@@ -71,6 +71,8 @@ function setup(threads: Record<string, Partial<WorkThread>>) {
   /** The threads whose host is closed after a failed step. */
   const closed = new Set<string>()
   const mergedHeads: string[] = []
+  /** The threads with a shell in the background. */
+  const tasks = new Set<string>()
   const saved = new Map<string, WorkFacts>()
   const open = () => {
     const work = makeWork({
@@ -90,6 +92,7 @@ function setup(threads: Record<string, Partial<WorkThread>>) {
               away: false,
               ...threads[id],
               live: live.has(id),
+              tasks: tasks.has(id),
             },
       merged: () => mergedHeads,
       changed: () => {},
@@ -126,6 +129,7 @@ function setup(threads: Record<string, Partial<WorkThread>>) {
     until,
     closed,
     mergedHeads,
+    tasks,
     start,
     end,
     work: () => work,
@@ -369,4 +373,25 @@ test("a folder that git cannot read is unknown and claims nothing", async () => 
   const that = setup({ a: { folder: second } })
   await that.turn("a", () => git(second, ["config", "log.showRoot", "bogus"]))
   await that.until("a", { state: "unknown" })
+})
+
+test("work of a shell in the background is left when the shell ends", async () => {
+  const folder = clone()
+  const it = setup({ a: { folder } })
+  it.work().start()
+  await it.turn("a", () => {
+    commit(folder, "b.txt", "b\n")
+    git(folder, ["push", "-q", "origin", "topic"])
+    it.tasks.add("a")
+  })
+  await it.until("a", { ...known, pushed: 1 })
+  await scheduler.wait(1_000)
+  commit(folder, "c.txt", "c\n")
+  write(folder, "d.txt", "d\n")
+  // While the shell runs, the sweep shows what it wrote.
+  await it.until("a", { ...known, pushed: 1, unpushed: 1, uncommitted: 1 })
+  write(folder, "e.txt", "e\n")
+  it.tasks.delete("a")
+  await it.turn("a", () => {})
+  await it.until("a", { ...known, pushed: 1, unpushed: 1, uncommitted: 2 })
 })

@@ -8,6 +8,10 @@
 // when a thread opens again after a failed step, at the start, and each
 // `WORK_SWEEP_MS` for the threads with work that can still get lost. One
 // read serves each thread of a folder. No row reads git to show.
+//
+// What a background task writes is work of the turn that started it. So while
+// one runs, each sweep looks at all since that turn, and so does the first
+// read after the task ends.
 import { NEW, readFacts, type Asked } from "./facts"
 
 import type { ThreadGitWork } from "@jrnxf/tiller/chat/protocol"
@@ -34,6 +38,8 @@ export type WorkThread = {
   /** The owner put it away: archived or settled. No sweep reads it. */
   away: boolean
   live: boolean
+  /** Work of a turn still runs in the background: a shell or a subagent. */
+  tasks: boolean
 }
 
 export type WorkOptions = {
@@ -95,6 +101,11 @@ export function makeWork(options: WorkOptions): Work {
   const failures = new Map<string, { count: number; until: number }>()
   /** The threads whose last read failed. */
   const failed = new Set<string>()
+  /**
+   * The threads whose turns a read covers, but not yet their background
+   * tasks: the counts are at most one sweep old.
+   */
+  const covered = new Set<string>()
   const sweepMs = options.sweepMs ?? WORK_SWEEP_MS
   let stopped = false
   let sweeping = false
@@ -134,6 +145,7 @@ export function makeWork(options: WorkOptions): Work {
 
   function open(thread: string): Span {
     const facts = all.get(thread) ?? NEW
+    covered.delete(thread)
     const from = now()
     const turns = spans.get(thread) ?? []
     const span: Span = { from, to: null }
@@ -213,6 +225,8 @@ export function makeWork(options: WorkOptions): Work {
     if (ids.length === 0) return
     const begun = now()
     const before = new Map(ids.map((id) => [id, all.get(id)]))
+    const hasTasks = (id: string) => options.thread(id)?.tasks === true
+    const wrote = new Set(ids.filter(hasTasks))
     try {
       const next = await readFacts(folder, asked(ids), {
         others: () => others(folder),
@@ -227,11 +241,17 @@ export function makeWork(options: WorkOptions): Work {
         readAt.set(id, begun)
         // The time alone is no change to write.
         const old = before.get(id)
+        // A task can write after the look of this read, so the next one
+        // covers the same turns again.
+        const since =
+          wrote.has(id) || hasTasks(id) ? (old?.since ?? null) : null
+        if (since === null) covered.delete(id)
+        else covered.add(id)
         const same =
           old !== undefined &&
-          JSON.stringify({ ...facts, readAt: old.readAt }) ===
+          JSON.stringify({ ...facts, since, readAt: old.readAt }) ===
             JSON.stringify(old)
-        if (!same) save(id, { ...facts, readAt: begun })
+        if (!same) save(id, { ...facts, since, readAt: begun })
       }
     } catch (error) {
       for (const id of ids) failed.add(id)
@@ -353,7 +373,8 @@ export function makeWork(options: WorkOptions): Work {
       return {
         state: reading.has(thread)
           ? "reading"
-          : failed.has(thread) || (facts.since !== null && !live)
+          : failed.has(thread) ||
+              (facts.since !== null && !live && !covered.has(thread))
             ? "unknown"
             : facts.git
               ? "known"
@@ -372,6 +393,7 @@ export function makeWork(options: WorkOptions): Work {
       spans.delete(thread)
       reading.delete(thread)
       failed.delete(thread)
+      covered.delete(thread)
       readAt.delete(thread)
       running.delete(thread)
       if (!stopped) options.rows.remove(thread)
