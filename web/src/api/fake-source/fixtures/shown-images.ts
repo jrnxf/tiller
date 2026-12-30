@@ -113,6 +113,13 @@ const TURNS: { ask: string; before: string; after: string; images: Image[] }[] =
           draw: '<path d="M60 20V440H780" fill="none" stroke="#111" stroke-width="4"/><path d="M60 400L200 300L340 340L480 180L620 220L770 60" fill="none" stroke="#1d4ed8" stroke-width="6"/><text x="70" y="480" font-family="sans-serif" font-size="28" fill="#111">Lap</text>',
         },
         {
+          name: "logo.png",
+          width: 640,
+          height: 320,
+          caption: "The logo for a dark page, with white lines",
+          draw: '<circle cx="160" cy="160" r="90" fill="none" stroke="#fff" stroke-width="16"/><path d="M160 105V160L200 185" fill="none" stroke="#fff" stroke-width="14"/><text x="290" y="185" font-family="sans-serif" font-size="72" fill="#fff">Splits</text>',
+        },
+        {
           name: "banner.png",
           width: 3000,
           height: 120,
