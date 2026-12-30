@@ -290,124 +290,155 @@ test("I reloaded right after Send, and my message was gone", async () => {
   after.close()
 })
 
-// The same reload, in a browser that gives no database at all.
-test("with no database, a reload during the send lost my message", async () => {
-  const mac = machineOf("bare")
-  const storage = memoryStorage()
+/** A browser that opens no database, or one whose disk is full. */
+const databases = { works: null, blocked: "open", full: "write" } as const
+
+function breakDatabase(what: "open" | "write" | null): Disposable {
   const { open } = indexedDB
-  indexedDB.open = () => {
-    throw new DOMException("No.", "InvalidStateError")
+  const { transaction } = IDBDatabase.prototype
+  const no = () => {
+    throw new DOMException("No.", "QuotaExceededError")
   }
-  // The reload cuts the request.
-  const cut: typeof mac.fetch = async (input, init) => {
-    if (input.endsWith("/v1/info")) return mac.fetch(input, init)
-    throw new DOMException("The page went.", "AbortError")
+  if (what === "open") indexedDB.open = no
+  if (what === "write") {
+    IDBDatabase.prototype.transaction = function (names, mode, options) {
+      return mode === "readwrite"
+        ? no()
+        : transaction.call(this, names, mode, options)
+    }
   }
-  const sendAndGo = async (text: string) => {
-    const page = openOutbox({ ...mac, fetch: cut, storage })
-    await page.send(message(text, "one"), "bare").catch(() => undefined)
-    page.close()
-  }
-  const held = () => storage.get("tiller.outbox.handover.v1")
-
-  await sendAndGo("keep me")
-  const next = openOutbox({ ...mac, fetch: mac.fetch, storage })
-  await until(() => held() === "{}")
-  expect(mac.turns).toEqual(["keep me"])
-  next.close()
-
-  // No page has the words of a refused one, so its row stays until Remove.
-  await sendAndGo("not now")
-  mac.refuses = "No."
-  const last = openOutbox({ ...mac, fetch: mac.fetch, storage })
-  await until(() => last.snapshot().rows[0]?.reason?.message === "No.")
-  await last.remove(last.snapshot().rows[0]?.id ?? "")
-  expect(last.snapshot().rows).toEqual([])
-  expect(held()).toBe("{}")
-  last.close()
-  indexedDB.open = open
-})
-
-/** What a page with no database left when a reload cut its send. */
-async function leave(
-  mac: ReturnType<typeof machineOf>,
-  storage: ReturnType<typeof memoryStorage>,
-  body: OutboxBody,
-  at?: number,
-) {
-  // The machine answers the probe, and the request does not arrive.
-  mac.cut = 1
-  const page = openOutbox({
-    ...mac,
-    storage,
-    ...(at !== undefined && { now: () => at }),
-  })
-  await page.send(body, mac.id).catch(() => undefined)
-  page.close()
-}
-
-function noDatabase(): Disposable {
-  const { open } = indexedDB
-  indexedDB.open = () => {
-    throw new DOMException("No.", "InvalidStateError")
-  }
-  return { [Symbol.dispose]: () => (indexedDB.open = open) }
-}
-
-// With no database, a "Send now" of this morning cut the turn that ran in the
-// afternoon.
-test("with no database, an old Send now cut another turn", async () => {
-  using _ = noDatabase()
-  const mac = machineOf("bare-late")
-  const storage = memoryStorage()
-  const old = Date.now() - 5 * 60 * 60_000
-  // It can have arrived, so it does not go again by itself.
-  await leave(mac, storage, message("cut it", "one", "interrupt"), old)
-  const page = openOutbox({ ...mac, storage })
-  await until(() => page.snapshot().rows.length === 1)
-  expect(mac.turns).toEqual([])
-  const [row] = page.snapshot().rows
-  expect(row).toMatchObject({ state: "refused", starts: 1 })
-
-  // Retry keeps the id, as the machine can have it, and waits for its turn.
-  expect((await page.retry(row?.id ?? "")).state).toBe("accepted")
-  expect(mac.hows).toEqual(["auto"])
-  expect(page.snapshot().rows).toEqual([])
-  page.close()
-})
-
-// I removed a message while the one before it was on its way, and it went out.
-test("with no database, a removed message went out", async () => {
-  using _ = noDatabase()
-  const mac = machineOf("bare-remove")
-  const storage = memoryStorage()
-  const [first, second] = [message("first", "one"), message("second", "one")]
-  await leave(mac, storage, first)
-  await leave(mac, storage, second)
-  const id = (body: OutboxBody) =>
-    body.kind === "command" ? body.command.id : ""
-
-  // Both leave while the first is at the door, and the machine refuses it.
-  const door = Promise.withResolvers<void>()
-  let atDoor = 0
-  mac.refuses = "No."
-  const page = openOutbox({
-    ...mac,
-    storage,
-    fetch: async (input, init) => {
-      if (input.endsWith("/v1/info")) return mac.fetch(input, init)
-      atDoor += 1
-      await door.promise
-      return mac.fetch(input, init)
+  return {
+    [Symbol.dispose]() {
+      indexedDB.open = open
+      IDBDatabase.prototype.transaction = transaction
     },
+  }
+}
+
+for (const [name, broken] of Object.entries(databases)) {
+  // A "Send now" with no answer, a Retry that also got none, and a reload
+  // after each. The next Retry cut the turn of then, under a new id.
+  test(`${name}: a failed Retry lost track of my message`, async () => {
+    using _ = breakDatabase(broken)
+    const mac = machineOf(`retry-${name}`)
+    const storage = memoryStorage()
+    let time = Date.now()
+    const open = () => openOutbox({ ...mac, storage, now: () => time })
+    const refused = async (page: ReturnType<typeof open>) => {
+      time += 11_000
+      page.wake()
+      await until(() => page.snapshot().rows[0]?.state === "refused")
+      return page.snapshot().rows[0]?.id ?? ""
+    }
+    let page = open()
+    mac.cut = 1
+    await page.send(message("only once", "one", "interrupt"), mac.id)
+    const id = await refused(page)
+
+    // The Retry, and the send after the next reload: both get cut too.
+    for (const cut of [1, 1, 0]) {
+      page.close()
+      page = open()
+      await page.ready
+      const [row] = page.snapshot().rows
+      expect(row?.id).toBe(id)
+      mac.cut = cut
+      if (row?.state === "refused") await page.retry(id)
+      else page.wake()
+      await until(() => mac.cut === 0)
+    }
+    await until(() => page.snapshot().rows.length === 0)
+    expect(mac.turns).toEqual(["only once"])
+    expect(mac.hows).toEqual(["auto"])
+    page.close()
   })
-  await until(() => atDoor === 1)
-  await page.remove(id(second))
-  await page.remove(id(first))
-  door.resolve()
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  expect(atDoor).toBe(1)
-  expect(page.snapshot().rows).toEqual([])
+
+  // The machine refused it, I reloaded, and my words were gone. One that I
+  // removed came back.
+  test(`${name}: a reload lost a refused message`, async () => {
+    using _ = breakDatabase(broken)
+    const mac = machineOf(`refused-${name}`)
+    const storage = memoryStorage()
+    mac.refuses = "No."
+    const page = openOutbox({ ...mac, storage })
+    for (const text of ["keep me", "drop me"]) {
+      const sent = await page.send(message(text, "one"), mac.id)
+      expect(sent.state).toBe("refused")
+    }
+    page.close()
+
+    const next = openOutbox({ ...mac, storage })
+    await next.ready
+    expect(next.snapshot().rows).toHaveLength(2)
+    expect(await next.remove(idOf(next.snapshot().rows, "drop me"))).toBe(true)
+    next.close()
+
+    const last = openOutbox({ ...mac, storage })
+    await last.ready
+    const { rows } = last.snapshot()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      state: "refused",
+      reason: { message: "No." },
+    })
+    mac.refuses = null
+    expect((await last.retry(rows[0]?.id ?? "")).state).toBe("accepted")
+    expect(mac.turns).toEqual(["keep me"])
+    last.close()
+  })
+}
+
+test("a message in a full browser went twice, or before an older one", async () => {
+  const mac = machineOf("moves")
+  const storage = memoryStorage()
+  mac.on = false
+  const page = openOutbox({ ...mac, storage })
+  await page.send(message("first", "one"), mac.id)
+  {
+    using _ = breakDatabase("write")
+    await page.send(message("second", "one"), mac.id)
+    // The database still has this one, so its drop must hold too.
+    await page.send(message("third", "one"), mac.id)
+    expect(await page.takeBack(idOf(page.snapshot().rows, "first"))).toBe(true)
+  }
+  page.close()
+
+  const pages = [0, 1].map(() => openOutbox({ ...mac, storage }))
+  const [next] = pages
+  await Promise.all(pages.map((one) => one.ready))
+  expect(next?.snapshot().rows).toHaveLength(2)
+  mac.on = true
+  for (const one of pages) one.wake()
+  await until(() => next?.snapshot().rows.length === 0)
+  expect(mac.turns).toEqual(["second", "third"])
+  for (const one of pages) one.close()
+})
+
+test("the app said that a message was safe, and no storage had it", async () => {
+  const mac = machineOf("nowhere")
+  const storage = {
+    get: () => null,
+    set: () => {
+      throw new DOMException("No.", "QuotaExceededError")
+    },
+  }
+  mac.on = false
+  const page = openOutbox({ ...mac, storage })
+  await page.send(message("old", "one"), mac.id)
+  {
+    using _ = breakDatabase("write")
+    await page.send(message("new", "one"), mac.id)
+    const { rows } = page.snapshot()
+    expect(rows.map((row) => row.unsaved)).toEqual([undefined, true])
+    // A reload brings this one back, so it is not true that it never goes.
+    const back = page.takeBack(idOf(rows, "old")).catch(() => "no")
+    expect(await back).toBe("no")
+    expect(page.snapshot().rows).toHaveLength(2)
+  }
+  mac.on = true
+  page.wake()
+  await until(() => page.snapshot().rows.length === 0)
+  expect(mac.turns).toEqual(["old", "new"])
   page.close()
 })
 

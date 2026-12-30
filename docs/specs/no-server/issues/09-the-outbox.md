@@ -9,7 +9,8 @@ Status: built in PR 1174. Changed from the plan:
 - A message with "Send now" that is late and has no known result does not go by itself. It can stop a turn that the owner did not mean, and the runner can have it already. The owner decides. "Try again" then keeps the key and stops no turn.
 - A refused command whose thread or automation is gone shows in the list "Failed", beside the threads that wait.
 - What may wait: a message, a new thread and a change of an automation. An approval, an answer, Stop, a retry, a git command and "Run now" do not wait, because they can do harm hours later. They say that the machine does not answer.
-- A browser that cannot keep a message says so, and the text goes back to the composer.
+- A browser can refuse the database, or have no room for a write. The row then waits in the local storage of the page, or in its memory when that refuses too. The rules are the same for each row. It moves to the database as soon as that takes it.
+- A row that is only in memory says that a reload loses it. A Take back or a Remove that no storage can keep fails, because a reload would bring the message back.
 
 Wave 2. Spec: [tiller with no server](../spec.md), section 5.5.
 

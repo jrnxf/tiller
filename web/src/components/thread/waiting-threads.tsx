@@ -284,10 +284,7 @@ export function WaitingThreadPage({
             }
             onRetry={() => void act(async () => outbox?.retry(row.id))}
             onRemove={() =>
-              void drop(async () => {
-                await outbox?.remove(row.id)
-                return true
-              })
+              void drop(async () => (await outbox?.remove(row.id)) === true)
             }
           />
           {error !== null && (

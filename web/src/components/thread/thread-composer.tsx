@@ -937,8 +937,8 @@ export function ThreadComposer({
     const row = outboxRowOf(kept.rows, message)
     const sent = sentDrafts.current.get(message.command.draft.id)
     try {
-      // With no row, the device can still hold it for the next page.
-      await outbox?.remove(row?.id ?? message.command.id)
+      // False: another tab sent it again or removed it, so its line says so.
+      if (row !== undefined && !(await outbox?.remove(row.id))) return
       putBack(message, sent)
     } catch (failure) {
       setError(reasonOf(failure))

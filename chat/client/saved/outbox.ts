@@ -1,29 +1,21 @@
 // The commands of the owner that wait on this device for a machine (no server
 // spec 5.5). A command goes in the store before it goes to the machine, and
-// leaves the store when the machine said what it did with it.
+// leaves the store when the machine accepted it, when the owner removed it, or
+// when its words are back in the field.
 //
-// - It has a database of its own. The saved copy (`./store.ts`) can drop,
-//   trim or delete all that it holds, and no line of it reaches this one.
+// - The store (`./outbox-store.ts`) has a database of its own. The saved copy
+//   (`./store.ts`) can drop, trim or delete all that it holds, and no line of
+//   it reaches this one. A browser with no database keeps the rows beside it.
+//   No rule here asks which of the two has a row.
 // - One effect: a command keeps its id, and the machine answers a repeated id
 //   with its first answer. So a send with no answer goes again.
 // - In order: the oldest command goes first, and the next one goes after its
 //   answer.
 // - A take back is true: it works only for a command that never left. A probe
 //   goes before each send, so a machine that is off costs no command that.
-// - A command that is not in the store never "waits": `send` rejects.
-// - The write to the store takes some milliseconds, and the field is empty by
-//   then. So a message is first in `HANDOVER_KEY`, which a page writes at once,
-//   and the next page takes what is still there.
 // - Only the code `signin_required` says that the machine removed this device,
 //   and ends the outbox. A proxy at the address can answer a plain 401: the
 //   machine is then away, and each command waits.
-import {
-  openDB,
-  type DBSchema,
-  type IDBPDatabase,
-  type IDBPObjectStore,
-} from "idb"
-
 import {
   ACCESS_REFUSAL,
   PROTOCOL_VERSION,
@@ -35,23 +27,18 @@ import {
 } from "../../protocol"
 import { movedCreate } from "../branch-chip"
 import { readInfo, SourceError, type Fetch, type StoragePort } from "../threads"
-
-const NAME = "tiller-outbox"
-
-/** A change of the shape only adds: these records exist nowhere else. */
-const VERSION = 1
-
-/** The place of a row that is not in the store. The store counts from 1. */
-const LOOSE = 0
-
-/** The messages that the store does not have yet, by the id of the command. */
-const HANDOVER_KEY = "tiller.outbox.handover.v1"
+import {
+  alone,
+  NAME,
+  openOutboxStore,
+  STORE_MS,
+  wait,
+  type Edit,
+} from "./outbox-store"
 
 /** The header with the id of a change that is no command of a thread. */
 export const CHANGE_KEY_HEADER = "Idempotency-Key"
 
-/** A browser can leave IndexedDB with no answer. The owner hears it then. */
-const STORE_MS = 3000
 /** A machine that is on answers a probe in this time. */
 const PROBE_MS = 5000
 /** An answer of the machine is as good as a probe for this long. */
@@ -89,7 +76,7 @@ export type OutboxBody =
   | { kind: "change"; change: QueuedChange }
 
 export type OutboxRow = {
-  /** The place in the queue. The database gives it. */
+  /** The place in the queue. */
   order: number
   /** The base URL of the machine. */
   base: string
@@ -101,8 +88,8 @@ export type OutboxRow = {
   lane: string
   body: OutboxBody
   /**
-   * What went under this id before `body`, when a retry changed it (`retry`).
-   * The machine can know the id by this one.
+   * What can have gone under this id before `body`: a late "Send now" waits
+   * for its turn. The machine can know the id by this one.
    */
   first?: OutboxBody
   /** When the owner sent it. */
@@ -116,6 +103,8 @@ export type OutboxRow = {
   failures: number
   state: "waiting" | "refused"
   reason: Refusal | null
+  /** In a snapshot: no storage took it, so a reload of this page loses it. */
+  unsaved?: true
 }
 
 /** What became of a command that left the store. */
@@ -134,20 +123,20 @@ export const OUTBOX_REFUSAL = {
   failed: "outbox_failed",
 } as const
 
-/** The machine does not answer, and this device cannot keep the command. */
+/** This device keeps and sends nothing for the machine any more. */
 export class CannotWait extends Error {
   readonly code = "cannot_wait"
-  constructor(
-    message = "The machine does not answer, and this browser cannot keep this until it does. Try again later.",
-  ) {
-    super(message)
+  constructor() {
+    super(
+      "This device is not connected to the machine any more, so this did not go.",
+    )
     this.name = "CannotWait"
   }
 }
 
 /**
- * A command that this device could not keep went out, and no answer came. A
- * retry must use the same id.
+ * A command went out past the outbox, and no answer came. A retry must use the
+ * same id.
  */
 export class NoAnswer extends Error {
   readonly code = "no_answer"
@@ -158,7 +147,7 @@ export class NoAnswer extends Error {
 }
 
 export type OutboxSnapshot = {
-  /** The commands that the store holds, the oldest first. */
+  /** The commands that wait or were refused, the oldest first. */
   rows: readonly OutboxRow[]
   /** The commands that left it while this page was open. */
   ended: ReadonlyMap<string, OutboxEnd>
@@ -172,15 +161,15 @@ export type Outbox = {
   /**
    * Keeps a command and sends it. It gives the answer of the machine, or
    * `waiting` when none comes soon. It rejects with `CannotWait` when the
-   * command neither went nor waits.
+   * machine removed this device.
    */
   send(body: OutboxBody, machine: string | null): Promise<OutboxAnswer>
   /** True: it never left this device, and now it never does. */
   takeBack(id: string): Promise<boolean>
   /** Sends a refused command again, as the last one. */
   retry(id: string): Promise<OutboxAnswer>
-  /** Drops a refused command. */
-  remove(id: string): Promise<void>
+  /** Drops a refused command. False: it is not refused any more. */
+  remove(id: string): Promise<boolean>
   /**
    * The machine can answer now, so a try goes at once. A page sends nothing
    * before its first call of this or of `send`: the pairing page has no valid
@@ -210,24 +199,6 @@ export type OutboxOptions = {
   storage?: StoragePort | null
 }
 
-/** A command before the database gives it its place. */
-type NewRow = Omit<OutboxRow, "order">
-
-type OutboxSchema = DBSchema & {
-  commands: { key: number; value: OutboxRow; indexes: { base: string } }
-}
-type Db = IDBPDatabase<OutboxSchema>
-type Commands = IDBPObjectStore<
-  OutboxSchema,
-  ["commands"],
-  "commands",
-  "readwrite"
->
-
-const transactionOf = (db: Db) =>
-  // `strict`: the screen says "waiting", so the bytes must be on the disk.
-  db.transaction("commands", "readwrite", { durability: "strict" })
-
 /** What one send came to. */
 type Sent =
   | { kind: "accepted"; answer: unknown }
@@ -237,13 +208,6 @@ type Sent =
   /** It can have had its effect. `answered`: the machine said it failed. */
   | { kind: "unsure"; answered: Refusal | null }
   | { kind: "signed_out" }
-
-const wait = (ms: number) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms)
-    // A test process must not wait for it. A browser has no `unref`.
-    ;(timer as { unref?: () => void }).unref?.()
-  })
 
 const laneOf = (id: string, body: OutboxBody) =>
   body.kind === "command" ? body.command.thread : (body.change.automation ?? id)
@@ -257,91 +221,44 @@ const windowStorage: StoragePort = {
   set: (key, value) => globalThis.localStorage?.setItem(key, value),
 }
 
-/** The messages between the field and the store, of all machines. */
-function handoverOf(storage: StoragePort | null) {
-  const read = (): Record<string, NewRow> => {
-    try {
-      const held: unknown = JSON.parse(storage?.get(HANDOVER_KEY) ?? "{}")
-      return held !== null && typeof held === "object"
-        ? (held as Record<string, NewRow>)
-        : {}
-    } catch {
-      return {}
-    }
-  }
-  const write = (rows: Record<string, NewRow>) => {
-    try {
-      storage?.set(HANDOVER_KEY, JSON.stringify(rows))
-    } catch {
-      // A private window or a full storage: only the store keeps it.
-    }
-  }
-  return {
-    of: (base: string) =>
-      Object.values(read()).filter((row) => row.base === base),
-    put: (row: NewRow) => write({ ...read(), [row.id]: row }),
-    /** Changes a row that is still here, and gives it. Null: it is gone. */
-    change(id: string, to: (row: NewRow) => NewRow): NewRow | null {
-      const rows = read()
-      const row = rows[id]
-      if (row === undefined) return null
-      const next = to(row)
-      write({ ...rows, [id]: next })
-      return next
-    },
-    drop(gone: (row: NewRow) => boolean) {
-      const rows = Object.entries(read())
-      const left = rows.filter(([, row]) => !gone(row))
-      if (left.length < rows.length) write(Object.fromEntries(left))
-    },
-  }
-}
-
-/** Adds a command, once: another page can have added it. */
-async function addOnce(store: Commands, row: NewRow) {
-  const rows = await store.index("base").getAll(row.base)
-  // The database gives the order.
-  if (!rows.some(({ id }) => id === row.id)) await store.add(row as OutboxRow)
-}
-
 export function openOutbox(options: OutboxOptions): Outbox {
   const { base, fetch, now = Date.now } = options
   const locks =
     options.locks === undefined
       ? ((globalThis.navigator as Navigator | undefined)?.locks ?? null)
       : options.locks
-  const handover = handoverOf(
-    options.storage === undefined ? windowStorage : options.storage,
-  )
+  const store = openOutboxStore({
+    base,
+    storage: options.storage === undefined ? windowStorage : options.storage,
+    locks,
+    now,
+  })
 
-  let opening: Promise<Db> | null = null
-  let snapshot: OutboxSnapshot = { rows: [], ended: new Map() }
+  let snapshot: OutboxSnapshot = { rows: store.now(), ended: new Map() }
   /** This page sends nothing any more. */
   let closed = false
   let clearing: Promise<void> | null = null
   let started = false
   let running = false
   let again = false
-  /** The last read failed, so the snapshot can miss commands. */
-  let unread = false
+  /** The reads that failed in a row. The snapshot can miss commands then. */
+  let unread = 0
   let retryMs = RETRY_MS
   let timer: ReturnType<typeof setTimeout> | null = null
   /** The machine that answered last, and when. */
   let probed: { id: string; at: number } | null = null
   const listeners = new Set<() => void>()
-  /** Who waits for an answer. `kept`: the store has the command. */
   /**
-   * `kept`: the command is in the store. `hasText`: the caller of `send` has
-   * the text of a command that is no message. The caller of `retry` has none.
+   * Who waits for an answer. `hasText`: the caller of `send` has the text of a
+   * command that is no message. The caller of `retry` has none.
    */
   type Caller = {
     tell: (answer: OutboxAnswer) => void
-    kept: boolean
     hasText: boolean
+    /** The store has the row. Until then, no look can say that it waits. */
+    kept: boolean
   }
   const callers = new Map<string, Caller>()
-  /** The commands that this page sends now: no take-over needs them. */
-  const sending = new Set<string>()
 
   const channel =
     typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(NAME)
@@ -351,7 +268,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
     if (message.data.base !== base || closed) return
     if (message.data.cleared === true) {
       stop()
-      show([])
+      void clear()
       options.onSignedOut?.()
       return
     }
@@ -363,9 +280,10 @@ export function openOutbox(options: OutboxOptions): Outbox {
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a BroadcastChannel has no target origin
     channel?.postMessage(news)
 
-  function show(rows: readonly OutboxRow[], ended?: [string, OutboxEnd]) {
+  /** Shows the rows of now. */
+  function show(ended?: [string, OutboxEnd]) {
     snapshot = {
-      rows,
+      rows: store.now(),
       ended:
         ended === undefined
           ? snapshot.ended
@@ -374,108 +292,35 @@ export function openOutbox(options: OutboxOptions): Outbox {
     for (const listener of listeners) listener()
   }
 
-  /** The rows of now, in the snapshot of this page. */
+  /** Reads the store, for the snapshot of this page. */
   async function reload(ended?: [string, OutboxEnd]) {
-    unread = true
-    const rows = await read()
-    unread = false
-    if (!closed) show(rows, ended)
+    unread = (await store.read()) ? 0 : unread + 1
+    if (!closed) show(ended)
   }
 
-  /** The rows of now, in the snapshot of each page. */
-  async function publish(ended?: [string, OutboxEnd]) {
+  /** Shows the rows of now in each page. */
+  function publish(ended?: [string, OutboxEnd]) {
     if (closed) return
     announce({ base, ...(ended && { ended }) })
-    await reload(ended).catch(() => undefined)
+    show(ended)
   }
 
-  function open(): Promise<Db> {
-    opening ??= openDB<OutboxSchema>(NAME, VERSION, {
-      upgrade(db) {
-        if (db.objectStoreNames.contains("commands")) return
-        db.createObjectStore("commands", {
-          keyPath: "order",
-          autoIncrement: true,
-        }).createIndex("base", "base")
-      },
-      blocking: (_from, _to, event) => {
-        ;(event.target as IDBDatabase).close()
-        opening = null
-      },
-      terminated: () => (opening = null),
-    })
-    // The next call opens it again.
-    opening.catch(() => (opening = null))
-    return opening
-  }
-
-  async function read(): Promise<OutboxRow[]> {
-    const rows = await Promise.race([
-      open().then((db) => db.getAllFromIndex("commands", "base", base)),
-      wait(STORE_MS).then(() => null),
-    ])
-    if (rows === null) throw new Error("IndexedDB is late.")
-    return rows
-  }
-
-  /**
-   * One write. It resolves only when the write is on the device, and rejects
-   * only when it is not and never will be: a late one is ended first.
-   */
-  async function write<T>(work: (store: Commands) => Promise<T>): Promise<T> {
-    const held: { tx: ReturnType<typeof transactionOf> | null } = { tx: null }
-    let late = false
-    const run = async () => {
-      const db = await open()
-      if (late) throw new Error("IndexedDB is late.")
-      const tx = transactionOf(db)
-      held.tx = tx
-      const done = tx.done
-      done.catch(() => undefined)
-      try {
-        const value = await work(tx.objectStore("commands"))
-        await done
-        return value
-      } catch (error) {
-        try {
-          tx.abort()
-        } catch {
-          // It ended by itself.
-        }
-        throw error
-      }
-    }
-    const writing = run()
-    writing.catch(() => undefined)
-    const limit = wait(STORE_MS).then(() => {
-      late = true
-      try {
-        held.tx?.abort()
-      } catch {
-        // The commit started before the limit, so the write counts.
-        return writing
-      }
-      throw new Error("IndexedDB is late.")
-    })
-    limit.catch(() => undefined)
-    return Promise.race([writing, limit])
-  }
-
-  /** Reads one row of this machine in a write, and changes or drops it. */
-  const change = (
+  /** Changes or drops one row. Null: it is gone, or `to` left it as it is. */
+  async function change(
     id: string,
     to: (row: OutboxRow) => OutboxRow | "drop" | null,
-  ): Promise<OutboxRow | null> =>
-    write(async (store) => {
-      const row = (await store.index("base").getAll(base)).find(
-        (one) => one.id === id,
-      )
+    how?: { sure: boolean },
+  ): Promise<OutboxRow | null> {
+    const found: { row: OutboxRow | null } = { row: null }
+    const done = await store.edit((rows): Edit[] | null => {
+      const row = rows.find((one) => one.id === id)
       const next = row === undefined ? null : to(row)
       if (row === undefined || next === null) return null
-      if (next === "drop") await store.delete(row.order)
-      else await store.put(next)
-      return next === "drop" ? row : next
-    })
+      found.row = next === "drop" ? row : next
+      return next === "drop" ? [{ row, gone: true }] : [{ row: next }]
+    }, how)
+    return done ? found.row : null
+  }
 
   /** The id of the machine that answers, or why none does. */
   async function probe(): Promise<string | "away" | "signed_out"> {
@@ -547,8 +392,8 @@ export function openOutbox(options: OutboxOptions): Outbox {
       : { kind: "unsure", answered: reason }
   }
 
-  /** `post`, for a row that a retry can have changed (`first`). */
-  async function deliver(row: NewRow): Promise<Sent> {
+  /** `post`, for a row whose body changed since its first send (`first`). */
+  async function deliver(row: OutboxRow): Promise<Sent> {
     const sent = await post(row.id, row.body)
     if (
       row.first === undefined ||
@@ -574,25 +419,6 @@ export function openOutbox(options: OutboxOptions): Outbox {
     }
   }
 
-  /** Runs `work` in one page at a time. */
-  async function alone<T>(work: () => Promise<T>): Promise<T> {
-    if (locks === null) return work()
-    const name = `${NAME} ${base}`
-    try {
-      return await locks.request(
-        name,
-        { signal: AbortSignal.timeout(LOCK_MS) },
-        work,
-      )
-    } catch (error) {
-      if (!(error instanceof DOMException)) throw error
-      // A frozen page holds it. Two pages that send at one time are safe: the
-      // machine answers a repeated id one time.
-      if (error.name !== "TimeoutError") throw error
-      return locks.request(name, { steal: true }, work)
-    }
-  }
-
   /**
    * Sends the oldest command that no other one holds back. `blocked`: its
    * lane waits, and the others go on. `away`: nothing goes now.
@@ -600,10 +426,12 @@ export function openOutbox(options: OutboxOptions): Outbox {
   async function sendNext(
     held: ReadonlySet<string>,
   ): Promise<"none" | "went" | "away" | { blocked: string }> {
-    const rows = await read()
-    const first = rows.find(
-      (row) => row.state === "waiting" && !held.has(row.lane),
-    )
+    // Older commands can be there, so one failure is no answer.
+    unread = (await store.read()) ? 0 : unread + 1
+    if (unread === 1) return "away"
+    const first = store
+      .now()
+      .find((row) => row.state === "waiting" && !held.has(row.lane))
     if (first === undefined || closed) return "none"
     const machine = await probe()
     if (machine === "signed_out") return signedOut()
@@ -615,7 +443,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
       one.state === "waiting" ? startOf(one, machine, now()) : null,
     )
     if (row === null) return "went"
-    await publish()
+    publish()
     if (row.state === "refused") {
       if (row.reason !== null) await refuse(row, row.reason, row.starts)
       return "went"
@@ -630,7 +458,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
       case "accepted": {
         tell(row.id, { state: "accepted", answer: sent.answer })
         await change(row.id, () => "drop")
-        await publish([row.id, "accepted"])
+        publish([row.id, "accepted"])
         return "went"
       }
       case "refused":
@@ -638,7 +466,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
         return "went"
       case "not_taken":
         await change(row.id, notTaken)
-        await publish()
+        publish()
         return "away"
       case "unsure": {
         if (sent.answered === null) return "away"
@@ -664,12 +492,16 @@ export function openOutbox(options: OutboxOptions): Outbox {
    * none, because it is the answer to each send of the id.
    */
   async function refuse(row: OutboxRow, reason: Refusal, starts = 0) {
-    const drop = callers.get(row.id)?.hasText === true && !isMessage(row.body)
-    tell(row.id, { state: "refused", reason })
+    const caller = callers.get(row.id)
+    // Nobody else tells it now that the command waits.
+    callers.delete(row.id)
+    const drop = caller?.hasText === true && !isMessage(row.body)
     await change(row.id, (one) =>
       drop ? "drop" : { ...one, state: "refused", reason, starts },
     )
-    await publish(drop ? [row.id, "removed"] : undefined)
+    publish(drop ? [row.id, "removed"] : undefined)
+    // The row is on the screen by then, so a Retry finds it.
+    caller?.tell({ state: "refused", reason })
   }
 
   function signedOut(): "away" {
@@ -681,19 +513,28 @@ export function openOutbox(options: OutboxOptions): Outbox {
   async function pass() {
     const held = new Set<string>()
     for (;;) {
-      const went = await alone(() => sendNext(held)).catch(
-        () => "away" as const,
-      )
+      const went = await alone(locks, `${NAME} ${base}`, LOCK_MS, () =>
+        sendNext(held),
+      ).catch(() => "away" as const)
       if (went === "none" || went === "away") return
       if (went === "went") retryMs = RETRY_MS
       else held.add(went.blocked)
     }
   }
 
-  /** Tries again after a time, while a command waits or can wait. */
+  /**
+   * Tries again after a time, while a command waits or can wait, or while a
+   * row waits for the database.
+   */
   function later() {
     if (!started || closed || running || timer !== null) return
-    if (!unread && !snapshot.rows.some((row) => row.state === "waiting")) return
+    if (
+      unread === 0 &&
+      !store.waits() &&
+      !snapshot.rows.some((row) => row.state === "waiting")
+    ) {
+      return
+    }
     timer = setTimeout(drain, retryMs)
     ;(timer as { unref?: () => void }).unref?.()
     retryMs = Math.min(retryMs * 2, MOST_RETRY_MS)
@@ -718,9 +559,16 @@ export function openOutbox(options: OutboxOptions): Outbox {
         tellWaiting()
       } while (again && !closed)
       running = false
-      await reload().catch(() => undefined)
+      if (store.waits()) await settle()
+      else await reload()
       later()
     })()
+  }
+
+  /** Moves the rows beside the database into it, when it can write again. */
+  async function settle() {
+    await store.edit(() => []).catch(() => false)
+    await reload()
   }
 
   /**
@@ -730,79 +578,35 @@ export function openOutbox(options: OutboxOptions): Outbox {
    */
   async function follow(
     id: string,
-    keep: () => Promise<unknown>,
+    keep: () => Promise<boolean>,
     hasText: boolean,
   ): Promise<OutboxAnswer> {
-    const caller: Caller = { tell: () => undefined, kept: false, hasText }
-    const answer = new Promise<OutboxAnswer>((resolve) => {
-      caller.tell = resolve
-    })
+    const before = callers.get(id)
+    const { promise, resolve } = Promise.withResolvers<OutboxAnswer>()
+    const caller: Caller = {
+      hasText,
+      kept: false,
+      tell(value) {
+        before?.tell(value)
+        resolve(value)
+      },
+    }
     callers.set(id, caller)
-    try {
-      await keep()
-    } catch (error) {
-      callers.delete(id)
-      throw error
-    }
-    caller.kept = true
-    await publish()
     void wait(WAIT_MS).then(() => tell(id, { state: "waiting" }))
+    const kept = await keep()
+    caller.kept = true
+    if (kept) publish()
+    // Another page has it, or this one ends.
+    else tell(id, { state: "waiting" })
     drain()
-    return answer
-  }
-
-  /**
-   * Sends a command that the store could not keep, by the rules of `sendNext`.
-   * `change` changes its row where that is, and gives null when the row is
-   * gone: then nothing goes, or no one waits for the answer.
-   */
-  async function direct(
-    { lane }: NewRow,
-    change: (to: (row: NewRow) => NewRow) => NewRow | null,
-  ): Promise<OutboxAnswer | null> {
-    if (
-      snapshot.rows.some((row) => row.lane === lane && row.state === "waiting")
-    ) {
-      throw new CannotWait(
-        "This browser cannot keep this now, and an earlier one still waits. Try again later.",
-      )
-    }
-    const machine = await probe()
-    if (machine === "signed_out") signedOut()
-    if (machine === "away" || machine === "signed_out") throw new CannotWait()
-    const row = change((one) => startOf(one, machine, now()))
-    if (row === null) return null
-    if (row.reason !== null) return { state: "refused", reason: row.reason }
-    const sent = await deliver(row)
-    switch (sent.kind) {
-      case "accepted":
-        return { state: "accepted", answer: sent.answer }
-      case "refused": {
-        const { reason } = sent
-        const refused = change((one) => ({
-          ...one,
-          state: "refused",
-          reason,
-          starts: 0,
-        }))
-        return refused && { state: "refused", reason }
-      }
-      case "signed_out":
-        signedOut()
-        throw new CannotWait()
-      case "not_taken":
-        change(notTaken)
-        throw new CannotWait()
-      case "unsure":
-        throw new NoAnswer()
-    }
+    return promise
   }
 
   function stop() {
     closed = true
     if (timer !== null) clearTimeout(timer)
     timer = null
-    tellWaiting()
+    for (const id of callers.keys()) tell(id, { state: "waiting" })
   }
 
   function clear(): Promise<void> {
@@ -813,92 +617,20 @@ export function openOutbox(options: OutboxOptions): Outbox {
   async function empty() {
     // No send of this page follows, also when the device refuses the write.
     stop()
-    handover.drop((row) => row.base === base)
-    show([])
-    for (;;) {
-      try {
-        await write(async (store) => {
-          for (const key of await store.index("base").getAllKeys(base)) {
-            await store.delete(key)
-          }
-        })
-        break
-      } catch {
-        // The page still shows that this device was removed. The next page
-        // that the machine refuses clears too.
-        await wait(RETRY_MS)
-      }
-    }
+    const emptied = store.clear()
+    show()
+    await emptied
     announce({ base, cleared: true })
-  }
-
-  /** Takes the messages of a page that ended before its write did. */
-  async function takeOver() {
-    const rows = handover.of(base).filter(({ id }) => !sending.has(id))
-    if (rows.length === 0) return
-    try {
-      await write(async (store) => {
-        // A clear came first, and its delete does not see a later row.
-        if (closed) return
-        for (const row of rows) await addOnce(store, row)
-      })
-    } catch {
-      void sendHeld(rows).catch(() => undefined)
-      return
-    }
-    handover.drop(({ id }) => rows.some((row) => row.id === id))
-    announce({ base })
-    // The look of a wake can be over already.
-    if (started) drain()
-  }
-
-  /** Sends the messages of an earlier page that this device cannot keep. */
-  async function sendHeld(rows: readonly NewRow[]) {
-    for (const { id } of rows) {
-      // One page at a time, as from the store. No answer: they stay for the
-      // next wake or the next page.
-      await alone(async () => {
-        // The owner can have removed it since, here or in another page.
-        let row = handover.of(base).find((one) => one.id === id)
-        if (closed || row === undefined) return
-        if (row.state === "waiting") {
-          const sent = await direct(row, (to) => {
-            const next = handover.change(id, to)
-            row = next ?? row
-            return next
-          })
-          if (sent === null) return
-          if (sent.state === "accepted") {
-            handover.drop((one) => one.id === id)
-            return
-          }
-        }
-        // Nothing else has its words, so it stays, and this page shows why.
-        show([
-          ...snapshot.rows.filter((one) => one.id !== id),
-          { ...row, order: LOOSE },
-        ])
-      })
-    }
-  }
-
-  /** Drops a message that the store does not have. False: it can have it. */
-  function dropHeld(id: string): boolean {
-    const loose =
-      handover.of(base).some((row) => row.id === id) ||
-      snapshot.rows.some((row) => row.id === id && row.order === LOOSE)
-    if (!loose) return false
-    handover.drop((row) => row.id === id)
-    show(snapshot.rows.filter((row) => row.id !== id))
-    return true
   }
 
   async function send(
     body: OutboxBody,
     machine: string | null,
   ): Promise<OutboxAnswer> {
+    if (closed) throw new CannotWait()
     const id = body.kind === "command" ? body.command.id : crypto.randomUUID()
-    return sendRow({
+    const row: OutboxRow = {
+      order: store.place(),
       base,
       machine,
       id,
@@ -909,51 +641,16 @@ export function openOutbox(options: OutboxOptions): Outbox {
       failures: 0,
       state: "waiting",
       reason: null,
-    })
-  }
-
-  async function sendRow(row: NewRow): Promise<OutboxAnswer> {
-    const { id, body } = row
-    if (closed) throw new CannotWait()
-    // Before the first wait: the caller empties the field now. The draft of a
-    // new thread stays in a store of its own until the thread is there.
-    if (isMessage(body)) handover.put(row)
-    sending.add(id)
-    const held = () => handover.drop((one) => one.id === id)
-    try {
-      return await follow(
-        id,
-        async () => {
-          await write((store) => addOnce(store, row))
-          held()
-        },
-        true,
-      )
-    } catch {
-      try {
-        let going = row
-        const sent = await direct(row, (to) => {
-          // The storage can have refused the row, and this page has it.
-          going = to(going)
-          if (isMessage(body)) handover.change(id, () => going)
-          return going
-        })
-        held()
-        return sent ?? { state: "waiting" }
-      } catch (error) {
-        // It can have arrived, or a reload cut it: the next page asks.
-        if (!(error instanceof NoAnswer)) held()
-        throw error
-      }
-    } finally {
-      sending.delete(id)
     }
+    // Before the first wait: the caller empties the field now, and a reload
+    // can come before the database has the row.
+    store.hold(row)
+    show()
+    // An empty step moves it. When another page did that, it adds nothing.
+    return follow(id, () => store.edit(() => []), true)
   }
 
-  const ready = takeOver()
-    .catch(() => undefined)
-    .then(() => reload())
-    .catch(() => undefined)
+  const ready = store.waits() ? settle() : reload()
 
   return {
     snapshot: () => snapshot,
@@ -964,10 +661,12 @@ export function openOutbox(options: OutboxOptions): Outbox {
     ready,
     send,
     async takeBack(id) {
-      const row = await change(id, (one) =>
-        one.starts === 0 && one.state === "waiting" ? "drop" : null,
+      const row = await change(
+        id,
+        (one) => (one.starts === 0 && one.state === "waiting" ? "drop" : null),
+        { sure: true },
       )
-      if (row !== null) await publish([id, "taken_back"])
+      if (row !== null) publish([id, "taken_back"])
       return row !== null
     },
     async retry(id) {
@@ -978,54 +677,57 @@ export function openOutbox(options: OutboxOptions): Outbox {
       const next = old.starts > 0 ? id : crypto.randomUUID()
       // Another machine can answer since the last look.
       probed = null
-      if (dropHeld(id)) return sendRow(againOf(old, next, now()))
       return follow(
         next,
         () =>
-          write(async (store) => {
-            const row = await store.get(old.order)
+          store.edit((rows) => {
+            const row = rows.find((one) => one.id === id)
             // Another page sent it again, or dropped it.
-            if (row?.state !== "refused") throw new Error("It is not refused.")
-            await store.delete(row.order)
-            await store.add(againOf(row, next, now()) as OutboxRow)
+            if (row?.state !== "refused") return null
+            const again = againOf(row, next, store.place(), now())
+            return next === id
+              ? [{ row: again }]
+              : [{ row, gone: true }, { row: again }]
           }),
         false,
       )
     },
     async remove(id) {
-      if (dropHeld(id)) return
-      // A refused message that this device could not keep has no row.
-      if (!snapshot.rows.some((one) => one.id === id)) return
-      const row = await change(id, (one) =>
-        one.state === "refused" ? "drop" : null,
+      const row = await change(
+        id,
+        (one) => (one.state === "refused" ? "drop" : null),
+        { sure: true },
       )
-      if (row !== null) await publish([id, "removed"])
+      if (row !== null) publish([id, "removed"])
+      return row !== null
     },
     wake() {
       probed = null
       retryMs = RETRY_MS
-      void takeOver().catch(() => undefined)
       // The snapshot can miss a command, so the store decides.
       drain()
     },
     async take(from, machine) {
-      await write(async (store) => {
-        // A clear came first, and its delete does not see a later row.
-        if (closed) return
-        for (const row of await store.index("base").getAll(from)) {
-          if (row.machine !== null && row.machine !== machine) continue
-          // The same id and the same place in the queue.
-          await store.put({ ...row, base, machine })
-        }
-      })
-      await publish()
+      await store.edit(
+        (rows) =>
+          rows
+            .filter(
+              (row) =>
+                row.base === from &&
+                (row.machine === null || row.machine === machine),
+            )
+            // The same id and the same place in the queue.
+            .map((row) => ({ row: { ...row, base, machine } })),
+        { sure: true, from },
+      )
+      publish()
       later()
     },
     clear,
     close() {
       stop()
       channel?.close()
-      void opening?.then((db) => db.close()).catch(() => undefined)
+      store.close()
     },
   }
 }
@@ -1034,35 +736,40 @@ export function openOutbox(options: OutboxOptions): Outbox {
  * The row as it goes to the machine that answers now, with one send more, or
  * refused. Each send starts here, so no way out misses a rule.
  */
-function startOf<Row extends NewRow>(
-  row: Row,
-  machine: string,
-  now: number,
-): Row {
+function startOf(row: OutboxRow, machine: string, now: number): OutboxRow {
   const reason = heldBack(row, machine, now)
   if (reason !== null) return { ...row, state: "refused", reason }
+  const body = row.starts === 0 ? lateBody(row, now) : row.body
   return {
     ...row,
     machine,
     starts: row.starts + 1,
-    body: row.starts === 0 ? lateBody(row, now) : row.body,
+    body,
+    // A device that wrote nothing can have lost an earlier start.
+    ...(body !== row.body && { first: row.first ?? row.body }),
   }
 }
 
 /** The row after a send that the machine did not take. */
-const notTaken = <Row extends NewRow>(row: Row): Row => ({
+const notTaken = (row: OutboxRow): OutboxRow => ({
   ...row,
   starts: Math.max(0, row.starts - 1),
 })
 
-/** A refused row as the owner sends it again, under the id `next`. */
-function againOf(row: OutboxRow, next: string, now: number): NewRow {
-  const { order: _, first, ...rest } = row
+/** A refused row as the owner sends it again, last and under the id `next`. */
+function againOf(
+  row: OutboxRow,
+  next: string,
+  order: number,
+  now: number,
+): OutboxRow {
+  const { first, ...rest } = row
   // A late retry must not cut the turn that runs now.
   const body = lateBody(row, now)
   const was = first ?? (body === row.body ? undefined : row.body)
   return {
     ...rest,
+    order,
     id: next,
     // The owner looked at it, so it is for the machine of now.
     machine: null,
@@ -1082,7 +789,7 @@ function againOf(row: OutboxRow, next: string, now: number): NewRow {
 }
 
 /** Why a command does not go to the machine that answers now, or null. */
-function heldBack(row: NewRow, machine: string, now: number) {
+function heldBack(row: OutboxRow, machine: string, now: number) {
   const sent = row.starts > 0
   if (row.machine !== null && row.machine !== machine) {
     return {
@@ -1107,14 +814,14 @@ function heldBack(row: NewRow, machine: string, now: number) {
  * "Send now" and "steer" are about the turn that ran when the owner wrote.
  * Hours later they would stop another one.
  */
-const isLate = ({ body, at }: NewRow, now: number) =>
+const isLate = ({ body, at }: OutboxRow, now: number) =>
   body.kind === "command" &&
   body.command.type === "message.send" &&
   body.command.how !== "auto" &&
   now - at >= NOW_MS
 
 /** The command as it goes now: a late one waits for its turn. */
-function lateBody(row: NewRow, now: number): OutboxBody {
+function lateBody(row: OutboxRow, now: number): OutboxBody {
   const { body } = row
   return isLate(row, now) &&
     body.kind === "command" &&

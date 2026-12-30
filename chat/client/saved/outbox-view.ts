@@ -99,7 +99,12 @@ const refusalOf = (row: OutboxRow) =>
  * one can say that the machine does not have it.
  */
 export function outboxDelivery(row: OutboxRow, machine: string): Delivery {
+  const loss = lossOf(row)
   return row.starts === 0
-    ? { kind: "waiting", text: `Waiting for ${machine}`, since: row.at }
-    : { kind: "sent", text: `Sent to ${machine}, no answer yet` }
+    ? { kind: "waiting", text: `Waiting for ${machine}${loss}`, since: row.at }
+    : { kind: "sent", text: `Sent to ${machine}, no answer yet${loss}` }
 }
+
+/** What a line about a row that waits adds when no storage took it. */
+export const lossOf = (row: OutboxRow) =>
+  row.unsaved === true ? " (a reload of this page loses it)" : ""
