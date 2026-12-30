@@ -23,7 +23,7 @@ import {
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { Readable, Writable } from "node:stream"
+import { Readable, Transform, Writable } from "node:stream"
 
 import { agentCommand, type AcpAgent } from "../drivers/acp/driver"
 import { killGroup } from "../drivers/claude/process"
@@ -44,6 +44,14 @@ import type {
  * that `npx` starts on its first run.
  */
 export const CHECK_TIMEOUT_MS = 15_000
+
+/**
+ * The most that an agent prints before it answers `initialize`, on stdout and
+ * stderr together. The answer is one line of some KB, with room here for one
+ * that holds icons. The parser stops the event loop for about 70ms for 1 MB of
+ * short lines, and an agent that prints with no end grows the memory.
+ */
+const MAX_PRINTED = 1024 * 1024
 
 /** The end of the stderr of the agent that a failed check shows. */
 const stderrKeep = 2048
@@ -100,8 +108,23 @@ export async function checkAcpAgent(
     detached: true,
     stdio: ["pipe", "pipe", "pipe"],
   })
+  const loud = Promise.withResolvers<AcpCheck>()
+  let printed = 0
+  /** False: the agent printed too much, and the check reads no more of it. */
+  const reads = (data: Buffer) => {
+    printed += data.length
+    if (printed <= MAX_PRINTED) return true
+    child.stdout?.destroy()
+    child.stderr?.destroy()
+    loud.resolve({
+      ready: false,
+      reason: `${agent.name} printed more than 1 MB before it answered. ${terminal}`,
+    })
+    return false
+  }
   let stderr = ""
   child.stderr?.on("data", (data: Buffer) => {
+    if (!reads(data)) return
     stderr = (stderr + data.toString("utf8")).slice(-stderrKeep)
   })
   // The tail of the stderr, with no part line at its start. A cut can
@@ -177,16 +200,21 @@ export async function checkAcpAgent(
     const spawned = new Promise<null>((resolve) => {
       child.once("spawn", () => resolve(null))
     })
-    const start = await Promise.race([spawned, failed, late])
+    const start = await Promise.race([spawned, failed, late, loud.promise])
     if (start !== null) return start
     // A write after the exit fails here, not in the stream.
     stdin.on("error", () => undefined)
+    // It counts before the parser reads, as the parser is what takes the time.
+    const counted = new Transform({
+      transform: (data: Buffer, _, done) =>
+        reads(data) ? done(null, data) : done(),
+    })
     const opened = acp
       .client()
       .connect(
         acp.ndJsonStream(
           Writable.toWeb(stdin) as WritableStream<Uint8Array>,
-          Readable.toWeb(stdout) as ReadableStream<Uint8Array>,
+          Readable.toWeb(stdout.pipe(counted)) as ReadableStream<Uint8Array>,
         ),
       )
     connection = opened
@@ -224,12 +252,15 @@ export async function checkAcpAgent(
             }),
           ]),
       )
-    return await Promise.race([answered, failed, late])
+    return await Promise.race([answered, failed, late, loud.promise])
   } finally {
     clearTimeout(timer)
     clearTimeout(exitTimer)
     connection?.close()
     stdin?.end()
+    // A process outside the group can hold the pipes after the kill.
+    stdout?.destroy()
+    child.stderr?.destroy()
     if (child.pid !== undefined && child.pid > 1) killGroup(child.pid)
   }
 }
