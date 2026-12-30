@@ -1565,7 +1565,12 @@ function ChildThreads({
               >
                 {child.model !== model && (
                   <span className="rounded bg-muted px-1 text-muted-foreground">
-                    {modelNameIn(models, child.model)}
+                    {/* The default of a child can differ: its own folder
+                        and its own agent decide it. */}
+                    {modelNameIn(
+                      child.model === "" ? NO_MODELS : models,
+                      child.model,
+                    )}
                   </span>
                 )}
                 {childAge(child, now)}
