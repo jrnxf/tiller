@@ -33,10 +33,9 @@ import {
 import { activeCount, runLabel, runOff } from "@/api/automation-rows"
 import { asksForAutomation } from "@/api/sentence-cue"
 import { newThreadPage, screens, settingsScreen } from "@/components/nav"
+import { newThreadKey, type KeyId } from "@/lib/keys"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
-
-import type { KeyId } from "@/lib/keys"
 
 /** A "Go to" item that is not a route: the shell does it. */
 export type PaletteAction =
@@ -115,7 +114,7 @@ export const goToTable: readonly GoTo[] = [
   { id: "needs-you", label: "Needs you", icon: InboxIcon, action: "needs-you" },
   { ...screens.automations, key: "automations" },
   screens.board,
-  { ...newThreadPage, key: "new-thread" },
+  { ...newThreadPage, key: newThreadKey },
   {
     id: "new-thread-no-folder",
     label: "New thread with no project",
