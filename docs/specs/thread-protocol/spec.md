@@ -468,6 +468,7 @@ Each source serves the same paths. An app has one client code and a base URL for
   | `query_invalid` | 400 | A query parameter has a value that the path does not take: `tail` (section 5.13), `turns` (section 5.14), `archived` (section 5.21), `q` (section 5.22), or `view` or `path` (section 5.32) |
   | `file_unknown` | 404 | The list of the view does not hold the file (section 5.32) |
   | `diff_failed` | 503 | git failed or took too long (section 5.32). `message` is the reason |
+  | `branch_failed` | 503 | git could not read the branch of a folder (section 5.27). `message` is the reason |
   | `body_invalid` | 400 | The body of a command is not JSON |
   | `thread_mismatch` | 400 | The thread of the body is not the thread of the path |
   | `command_invalid` | 400 | The body does not pass `commandSchema` |
@@ -786,7 +787,7 @@ Reversible: three new paths and one optional field. The new thread page has no `
 - `attachments` of an entry of `GET /v1/providers` has the shape of `can.attachments`: the files that a thread of the provider takes, or `false`. An older runner leaves it out. The app then takes each file, and the runner checks it.
 - `GET /v1/folder-files?folder=&q=` answers as section 5.25, for a folder. An empty or missing `folder` answers 400 `query_invalid`.
 - `GET /v1/folder-commands?provider=&folder=` answers `{ commands }`: the last slash commands of the provider in the folder, from the memory of the runner. The list is empty until a thread of the provider ran there after the start of the runner. With no `folder`, it is the list of a thread with no folder.
-- `GET /v1/folder-branch?folder=` answers `{ branch }`: the branch of the checkout, the base of a new worktree, the branches that it can start from, why no worktree can start, and `working`, the count of the threads that work in the checkout now. A thread works while a turn runs or waits for the owner, or while a background task runs. An idle or archived thread does not count, and neither does a thread in another worktree or in a repository inside this one. The runner runs local git reads only, with no fetch. An empty or missing `folder` answers 400 `query_invalid`. The door serves this path too, so the page of another machine has it.
+- `GET /v1/folder-branch?folder=` answers `{ branch }`: the branch of the checkout, the base of a new worktree, the branches that it can start from, why no worktree can start, and `working`, the count of the threads that work in the checkout now. A thread works while a turn runs or waits for the owner, or while a background task runs. An idle or archived thread does not count, and neither does a thread in another worktree or in a repository inside this one. The list has the 1,000 branches with the newest commit, and always the current and the default one. The runner runs local git reads only, with no fetch. A git that fails answers 503 `branch_failed`, never an empty list or a null `branch`. An empty or missing `folder` answers 400 `query_invalid`. The door serves this path too, so the page of another machine has it.
 - A folder that the owner does not trust gives an empty list, and a `branch` of null. A folder with no git has a `branch` of null too.
 - A source that does not know a path answers 404. The app then shows no file rows, no slash menu and no branch chip.
 

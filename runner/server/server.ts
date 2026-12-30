@@ -46,6 +46,7 @@ import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
 import { threadHomeAnswer } from "../drivers/claude/thread-home"
 import { openFileLists } from "../files/file-list"
+import { GitError } from "../github/git"
 import { SOCKET_FILE } from "../launchd/paths"
 import { readLimits } from "../limits/read"
 import { providers } from "../providers"
@@ -660,12 +661,15 @@ export function startServer(options: ServerOptions): RunnerServer {
     const trust = asked === null ? null : core.repositories.trusted(asked)
     const folder = trust?.kind === "trusted" ? trust.folder : null
     if (branch) {
-      return Response.json({
-        branch:
-          folder === null
-            ? null
-            : await readFolderBranch(folder, core.threads()),
-      })
+      if (folder === null) return Response.json({ branch: null })
+      try {
+        return Response.json({
+          branch: await readFolderBranch(folder, core.threads()),
+        })
+      } catch (error) {
+        if (!(error instanceof GitError)) throw error
+        return problem(503, "branch_failed", error.message)
+      }
     }
     if (files) {
       const found = await fileLists.findIn(folder, url.searchParams.get("q"))

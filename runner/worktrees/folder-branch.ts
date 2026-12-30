@@ -2,19 +2,22 @@
 // new thread page (thread protocol 5.27).
 import { basename, dirname } from "node:path"
 
+import { GitError, safeGit } from "../github/git"
 import { checkoutOf, defaultsView } from "../repositories/list"
 import { realFolder } from "../repositories/path"
+import { MissingTool } from "../system/tools"
 import { operationOf } from "../thread/changes"
-import { read } from "./git"
+import { lastLine, pathBytes, read, readNul, run } from "./git"
 import { commitOf, defaultBranch } from "./place"
 
 import type { FolderBranch, ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 
-/** The most branches of one answer. */
+/** The most branches of one answer, the current and the default one apart. */
 const BRANCHES_MAX = 1000
 
 const HEADS = "refs/heads/"
 const REMOTES = "refs/remotes/"
+const ORIGIN = `${REMOTES}origin/`
 
 /** A turn runs or waits for the owner, or a background task runs. */
 const works = ({ archived, state, tasks = [] }: ThreadSummary) =>
@@ -32,48 +35,83 @@ function workingIn(top: string, threads: readonly ThreadSummary[]): number {
   }).length
 }
 
-/** The local branches, and each branch of `origin` that has no local one. */
-async function branchesOf(folder: string): Promise<FolderBranch["branches"]> {
-  const refs = await read(folder, [
+/**
+ * The newest local branches, and each branch of `origin` that has no local
+ * one. The branches with a name of `kept` are always in the list. The output
+ * of git streams, so a repository can have any number of them.
+ */
+async function branchesOf(
+  folder: string,
+  kept: readonly (string | null)[],
+): Promise<FolderBranch["branches"]> {
+  const refs = await readNul(folder, [
     "for-each-ref",
     "--sort=-committerdate",
-    "--format=%(refname)",
+    "--format=%(refname)%00",
     HEADS,
-    `${REMOTES}origin/`,
+    ORIGIN,
   ])
-  const all = (refs ?? "").split("\n").filter((ref) => ref !== "")
+  if (refs === null) throw new GitError("git did not list the branches.")
+  // Each name comes as bytes, after the line end of the one before it.
+  const all = refs
+    .map((ref) => pathBytes(ref).toString("utf8").trim())
+    .filter((ref) => ref !== "")
   const local = new Set(all.filter((ref) => ref.startsWith(HEADS)))
-  const origin = `${REMOTES}origin/`
+  const always = new Set(
+    kept.flatMap((name) =>
+      name === null ? [] : [`${HEADS}${name}`, `${ORIGIN}${name}`],
+    ),
+  )
   return all
     .filter(
       (ref) =>
         local.has(ref) ||
-        (ref !== `${origin}HEAD` &&
-          !local.has(`${HEADS}${ref.slice(origin.length)}`)),
+        (ref !== `${ORIGIN}HEAD` &&
+          !local.has(`${HEADS}${ref.slice(ORIGIN.length)}`)),
     )
-    .slice(0, BRANCHES_MAX)
+    .filter((ref, at) => at < BRANCHES_MAX || always.has(ref))
     .map((ref) => ({
       name: ref.slice(local.has(ref) ? HEADS.length : REMOTES.length),
       ref,
     }))
 }
 
+/** What git says of a folder with no git work tree. */
+const NO_WORK_TREE = /not a git repository|must be run in a work tree/
+
+/** True when the machine has a git that the runner can use. */
+function hasGit(): boolean {
+  try {
+    safeGit()
+    return true
+  } catch (error) {
+    if (error instanceof MissingTool) return false
+    throw error
+  }
+}
+
 /**
  * The branch of the trusted folder `folder`, or null for a folder with no git
- * work tree. It fetches nothing, and writes nothing.
+ * work tree. It fetches nothing, and writes nothing. A git that fails is a
+ * `GitError`: the page must not take it for a folder with no git.
  */
 export async function readFolderBranch(
   folder: string,
   threads: readonly ThreadSummary[],
 ): Promise<FolderBranch | null> {
-  const found = await read(folder, [
+  if (!hasGit()) return null
+  const found = await run(folder, [
     "rev-parse",
     "--path-format=absolute",
     "--show-toplevel",
     "--git-common-dir",
     "--absolute-git-dir",
   ])
-  const [shown, common, gitDir] = found?.split("\n") ?? []
+  if (found.code !== 0) {
+    if (NO_WORK_TREE.test(found.err)) return null
+    throw new GitError(lastLine(found))
+  }
+  const [shown, common, gitDir] = found.out.trim().split("\n")
   if (shown === undefined || common === undefined || gitDir === undefined) {
     return null
   }
@@ -81,15 +119,15 @@ export async function readFolderBranch(
   if (top === null) return null
   // As `planWorktree` finds it. A submodule or a bare repository has none.
   const main = basename(common) === ".git" ? realFolder(dirname(common)) : null
-  const [head, commit, base, branches, operation] = await Promise.all([
+  const [head, commit, base, operation] = await Promise.all([
     read(folder, ["symbolic-ref", "--quiet", "HEAD"]),
     read(folder, ["rev-parse", "--verify", "--quiet", "--short", "HEAD"]),
     defaultBranch(main ?? folder),
-    branchesOf(folder),
     operationOf(gitDir),
   ])
   // The short name of git has more parts when a tag has the same name.
   const current = head?.startsWith(HEADS) ? head.slice(HEADS.length) : null
+  const branches = await branchesOf(folder, [current, base])
   // With no commit of the base, a worktree starts from the head.
   const canStart =
     commit !== null ||

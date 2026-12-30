@@ -23,8 +23,13 @@ afterEach(() => {
 })
 
 function sh(folder: string, ...args: string[]): string {
+  return shWith("", folder, ...args)
+}
+
+function shWith(input: string, folder: string, ...args: string[]): string {
   const done = spawnSync("git", args, {
     cwd: folder,
+    input,
     encoding: "utf8",
     env: {
       ...process.env,
@@ -113,4 +118,45 @@ test("an unborn branch, a detached head and a folder with no git each say so", a
   expect(detached?.commit).toBe(sh(main, "rev-parse", "--short", "HEAD"))
   expect(detached?.noWorktree).toBeUndefined()
   expect(await readFolderBranch(join(main, ".."), [])).toBeNull()
+})
+
+// The bug: with 1,500 branches at `origin`, git said more than the runner
+// keeps of an output, and the page showed an empty list of branches.
+test("a repository with very many branches lists the newest, the current and the default one", async () => {
+  const main = repository()
+  commit(main)
+  sh(main, "checkout", "--quiet", "-b", "old")
+  const tree = sh(main, "rev-parse", "HEAD^{tree}")
+  // Newer than each branch above, which are then past the end of the list.
+  const newer = shWith(
+    "tree " +
+      `${tree}\nauthor T <t@example.com> 4000000000 +0000\n` +
+      "committer T <t@example.com> 4000000000 +0000\n\nNewer\n",
+    main,
+    ..."hash-object -t commit -w --stdin".split(" "),
+  )
+  const names = Array.from(
+    { length: 1500 },
+    (_, at) => `origin/${"x".repeat(40)}-${at}`,
+  )
+  shWith(
+    names.map((name) => `create refs/remotes/${name} ${newer}\n`).join(""),
+    main,
+    "update-ref",
+    "--stdin",
+  )
+  const listed = (await readFolderBranch(main, []))?.branches ?? []
+  expect(listed.length).toBe(1002)
+  expect(listed.map(({ name }) => name)).toEqual(
+    expect.arrayContaining([names[0], "old", "main"]),
+  )
+})
+
+// The bug: a git that fails gave an empty list, or no branch at all, and the
+// page then started the thread in the checkout.
+test("a git that fails is an error, and not a folder with no git", async () => {
+  const main = repository()
+  commit(main)
+  writeFileSync(join(main, ".git", "config"), "[core\n")
+  await expect(readFolderBranch(main, [])).rejects.toThrow()
 })
