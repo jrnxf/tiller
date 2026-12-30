@@ -20,7 +20,6 @@ import {
   type ApprovalState,
   type AttachmentRef,
   type ChangeSummary,
-  type CheckStepRecord,
   type Cut,
   type JsonObject,
   type RunState,
@@ -182,7 +181,7 @@ export type RunResult = {
   subtype: string
   text: string | null
   errors: string[]
-  /** Null for a run in the sandbox: its cost comes from the model proxy. */
+  /** Null when the driver gives no cost. */
   totalCostUsd: number | null
   usage: TokenCounts
 }
@@ -223,19 +222,6 @@ export type RunRefusal = {
   afterStep: number | null
 }
 
-/** A start of the sandbox at another network level than the one before it. */
-export type RunNetworkChange = {
-  from: "none" | "limited" | "full"
-  to: "none" | "limited" | "full"
-  afterStep: number | null
-}
-
-/** What a new run says about the run profile of its repository. */
-export type RunProfileNotice = {
-  notice: "none" | "waiting" | "changed" | "building"
-  afterStep: number | null
-}
-
 /**
  * A file that the agent showed to the owner with chat.show. It shows after
  * the step of its call, or after the newest step when no step has the call.
@@ -244,18 +230,6 @@ export type RunShown = {
   toolUseId: string
   file: AttachmentRef
   caption: string | null
-  afterStep: number | null
-}
-
-/**
- * One run of the check of the repository (run profile spec 3.5), from
- * check.run or from the gate of pr.open. It shows after the step of its call.
- */
-export type RunCheck = {
-  toolUseId: string
-  source: "check.run" | "pr.open"
-  passed: boolean
-  steps: CheckStepRecord[]
   afterStep: number | null
 }
 
@@ -279,40 +253,18 @@ export type RunView = {
   /** The step that gets the deltas now: started and not ended. */
   openStep: number | null
   result: RunResult | null
-  /**
-   * The running total of the session. An estimate. For a sandbox run it is
-   * the spend of the replies that ended, and it never goes down while the
-   * stream plays.
-   */
+  /** The running total of the session. An estimate. */
   totalCostUsd: number
-  /**
-   * The worst cost of the model requests that are open now, which the
-   * proxy holds against the spend cap. 0 between two requests, and for a run
-   * outside the sandbox.
-   */
-  heldUsd: number
   /** The messages that the owner steered in, in order. */
   steers: RunSteer[]
   /** The model requests that the proxy refused, in order. */
   refusals: RunRefusal[]
-  /** The starts of the sandbox at another network level, in order. */
-  networkChanges: RunNetworkChange[]
-  /** The lines about the run profile, in order. */
-  profileNotices: RunProfileNotice[]
   /** The files that the agent showed to the owner, in order. */
   shown: RunShown[]
-  /** The check blocks, in order. */
-  checks: RunCheck[]
   /** The notes for the coming answer, in order. A result takes them. */
   notes: RunNote[]
   /** The step the owner cancelled the run at. Null for none, or no step yet. */
   cancelledAtStep: number | null
-  /**
-   * The state of the container from the last `sandbox` event (interactive
-   * session 5.7). Null before the first one. After the end of the run,
-   * `ApiRun.workspace` gives the state.
-   */
-  container: "starting" | "running" | "stopped" | null
   /** True after the `end` frame. The stream is closed and stays closed. */
   ended: boolean
   /** When the first query began, on the clock of the runner. */
@@ -369,16 +321,11 @@ export function initialRunView(): RunView {
     openStep: null,
     result: null,
     totalCostUsd: 0,
-    heldUsd: 0,
     steers: [],
     refusals: [],
-    networkChanges: [],
-    profileNotices: [],
     shown: [],
-    checks: [],
     notes: [],
     cancelledAtStep: null,
-    container: null,
     ended: false,
     startedAt: null,
     endedAt: null,
@@ -449,13 +396,8 @@ const runEventTypes = new Set<string>([
   "steer.now",
   "note",
   "model.refusal",
-  "model.spend",
   "run.cancel",
-  "sandbox",
-  "sandbox.network",
-  "sandbox.profile",
   "chat.show",
-  "check",
 ] satisfies StoredEvent["type"][])
 
 /**
@@ -860,12 +802,7 @@ function applyStored(
       })
     }
     case "cost": {
-      // The estimate of the SDK can sit under the spend that the model
-      // proxy reported, so the live figure keeps the higher one.
-      let next: RunView = {
-        ...view,
-        totalCostUsd: Math.max(view.totalCostUsd, event.totalCostUsd),
-      }
+      let next: RunView = { ...view, totalCostUsd: event.totalCostUsd }
       for (const part of event.steps) {
         next = patchStep(next, indexOfStep(next.steps, part.step), {
           costUsd: part.costUsd,
@@ -884,10 +821,7 @@ function applyStored(
           totalCostUsd: event.totalCostUsd,
           usage: event.usage,
         },
-        totalCostUsd: Math.max(
-          view.totalCostUsd,
-          event.totalCostUsd ?? view.totalCostUsd,
-        ),
+        totalCostUsd: event.totalCostUsd ?? view.totalCostUsd,
         state: event.status === "deferred" ? "waiting" : view.state,
         ...(at === null
           ? {}
@@ -977,19 +911,6 @@ function applyStored(
       }
       return { ...view, refusals: [...view.refusals, refusal] }
     }
-    case "model.spend":
-      // The cost of a run in the sandbox, from its model proxy. The figure
-      // is the spend of the replies that ended, so it only goes up. The
-      // worst cost of the open requests stays apart: it drops to 0 between
-      // two requests. A line of an older log gives one figure, which stands
-      // as it is.
-      return event.spentUsd === undefined
-        ? { ...view, totalCostUsd: event.usd, heldUsd: 0 }
-        : {
-            ...view,
-            totalCostUsd: Math.max(view.totalCostUsd, event.spentUsd),
-            heldUsd: event.heldUsd ?? 0,
-          }
     case "question":
     case "question.update":
       // A host run writes no question: only a thread of a runner has one.
@@ -997,23 +918,6 @@ function applyStored(
       return view
     case "run.cancel":
       return { ...view, state: "cancelled", cancelledAtStep: event.step }
-    case "sandbox":
-      return { ...view, container: event.state }
-    case "sandbox.network": {
-      const change: RunNetworkChange = {
-        from: event.from,
-        to: event.to,
-        afterStep: lastMainStep(view),
-      }
-      return { ...view, networkChanges: [...view.networkChanges, change] }
-    }
-    case "sandbox.profile": {
-      const notice: RunProfileNotice = {
-        notice: event.notice,
-        afterStep: lastMainStep(view),
-      }
-      return { ...view, profileNotices: [...view.profileNotices, notice] }
-    }
     case "chat.show": {
       // A call of a subagent shows under its Agent call, so its file goes
       // after the newest step of the main loop.
@@ -1027,21 +931,6 @@ function applyStored(
         afterStep: call?.step ?? lastMainStep(view),
       }
       return { ...view, shown: [...view.shown, shown] }
-    }
-    case "check": {
-      // As chat.show: a call of a subagent puts its block after the newest
-      // step of the main loop.
-      const call = view.steps.find(
-        (s) => s.toolUseId === event.toolUseId && s.parentToolUseId === null,
-      )
-      const check: RunCheck = {
-        toolUseId: event.toolUseId,
-        source: event.source,
-        passed: event.passed,
-        steps: event.steps,
-        afterStep: call?.step ?? lastMainStep(view),
-      }
-      return { ...view, checks: [...view.checks, check] }
     }
     case "rate_limit.sample":
     case "mirror_error":
