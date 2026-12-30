@@ -165,12 +165,19 @@ export function Diagram({
           <CodeBlockCopyButton value={code} aria-label="Copy code" />
         </figcaption>
       )}
-      <div className={cn(open && "hidden")}>{children}</div>
+      {/* Out of sight and not `hidden`, so a copy across the diagram has its
+          code. With no scroll of its own, the `pre` is no stop of the Tab key. */}
+      <div
+        aria-hidden={open}
+        className={cn(open && "sr-only [&_pre]:overflow-visible!")}
+      >
+        {children}
+      </div>
       {open && (
         <div
           // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the arrow keys scroll a wide or a tall diagram
           tabIndex={0}
-          className="max-h-[min(70svh,40rem)] scroll-fade-xy scrollbar-thin overflow-auto overscroll-x-contain p-3 pt-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+          className="max-h-[min(70svh,40rem)] scroll-fade-xy scrollbar-thin overflow-auto overscroll-x-contain p-3 pt-1 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
         >
           <div
             // Not on the scroller, where it takes the place of the edge fade.

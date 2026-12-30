@@ -36,6 +36,11 @@ A first build showed the SVG in a frame with an empty sandbox. The review found 
 1. Browser, scored first: "a diagram in a reply asks a remote server for a file". It guards a security rule that no lower level can prove. Under 60, do not add it. Its raw SVG goes into an image on a page with no policy. It cannot see a name lookup: that check needs the network log of a full Chromium with a profile, and it ran by hand.
 2. Unit: "a Mermaid block that is still streaming draws a broken diagram" (the split of open and closed fences).
 
+## Open
+
+- The worker can write the Cache Storage of the app, because it has the same origin. A policy cannot stop that. A worker of another origin could, and it is left for later.
+- A copy across a diagram puts the Mermaid code in the plain text. The rich text has the code too, but with the styles that hide it, so an editor that keeps those styles can hide it.
+
 ## Files
 
 New: `web/src/components/diagram/` and `e2e/diagram.spec.ts`. Changed: `web/src/components/ai/markdown.tsx`, `web/src/router.tsx`, the headers of the door (`runner/server/door-page.ts`) and of the shell (`desktop/main/scheme.ts`), and the build (`web/page-files.ts`, `web/vite.config.ts`).
