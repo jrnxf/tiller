@@ -12,7 +12,7 @@ const THREAD_TOOL_RULES = [
   "mcp__automations__*",
 ]
 
-// The text of the warning in the SDK 0.3.332 (sdk.mjs), with the names.
+// The text of the warning in the SDK (sdk.mjs), with the names.
 function warning(names: readonly string[]): string {
   return `canUseTool will not be invoked for: ${names.join(", ")}. Bare allowedTools entries auto-approve the whole tool before the callback is consulted. To gate every tool call, use a PreToolUse hook; or remove the bare names from allowedTools so they fall through to canUseTool. Allow rules from settings files can also shadow the callback but are not visible here.`
 }

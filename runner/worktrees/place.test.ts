@@ -316,6 +316,33 @@ test("a thread on a teammate's branch starts from an old commit when the fetch f
   })
 })
 
+// The text gives the owner a command to paste. A branch name can hold what a
+// shell reads: with no quotes, the paste runs a part of the name.
+test("the command of a refused branch runs a part of its name", async () => {
+  const { main } = repository()
+  const branch = "it's-$(touch${IFS}ran);fix"
+  const cached = sh(main, "rev-parse", "main")
+  sh(main, "update-ref", `refs/remotes/origin/${branch}`, cached)
+  sh(main, "remote", "set-url", "origin", join(main, "gone.git"))
+  const plan = () =>
+    planWorktree({
+      folder: main,
+      ask: { branch },
+      text: "Fix login",
+      root: tempFolder("worktree-root-"),
+      data: tempFolder("worktree-data-"),
+    })
+
+  const refused = await plan()
+  if (!("refusal" in refused)) throw new Error("The branch was not refused.")
+  const command = /`(git branch .*)`/.exec(refused.refusal.message)?.[1]
+  if (command === undefined) throw new Error("The text names no command.")
+  const pasted = Bun.spawnSync(["sh", "-c", command], { cwd: main })
+  expect(pasted.exitCode).toBe(0)
+  expect(existsSync(join(main, "ran"))).toBe(false)
+  expect(await plan()).toMatchObject({ plan: { branch, base: cached } })
+})
+
 test("a worktree of a repository that the owner never trusted starts", async () => {
   const { main } = repository()
   const h = harness()

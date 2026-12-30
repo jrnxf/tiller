@@ -27,7 +27,7 @@ Severity: high. A push runs each time the owner opens or updates a PR from a thr
 ### Changed from the plan
 
 - **The worktree base is fetched the same way.** `runner/worktrees/place.ts` ran `git fetch origin` in the main checkout, without `network()`. So it also ran the programs of the checkout's own config, such as `remote.origin.uploadpack`. The fetch is now in `runner/github/fetch.ts`: a fresh bare repository, with the objects written into the store of the checkout.
-- **Remotes on other hosts** occur only in that fetch. They get no credential helper, and ssh runs as `ssh -F /dev/null`, because `~/.ssh/config` can name a command too. When the fetch fails, the base is the local default branch, as before.
+- **Remotes on other hosts** occur only in that fetch. They get no credential helper, and ssh runs as `ssh -F /dev/null`, because `~/.ssh/config` can name a command too. When the fetch fails, the base is the local default branch, as before. That holds only with no named branch: a named branch that is not local is refused, as below.
 - **More sources are off:** askpass programs (`GIT_ASKPASS` is empty), `~/.netrc` (git gets another home folder, and `gh` gets the real one back), and remote helpers of a `<name>::` URL (`GIT_ALLOW_PROTOCOL`).
 - **A push of a workflow file** needs the `workflow` scope of the `gh` login, which an ssh key does not need. The error names `gh auth refresh -h github.com -s workflow`.
 - **The test transport** is as planned. The new test uses `GIT_SSH` for its fake ssh, because `core.sshCommand` in the environment would hide the one of the global config.

@@ -21,8 +21,9 @@ export function githubUrl(repository: RepositoryName): string {
   return `https://github.com/${formatRepository(repository)}.git`
 }
 
-/** `text` as one word of the shell. */
-function shellWord(text: string): string {
+/** `text` as one word of the shell, in quotes only when it needs them. */
+export function shellWord(text: string): string {
+  if (/^[\w./+-]+$/.test(text)) return text
   return `'${text.replaceAll("'", String.raw`'\''`)}'`
 }
 

@@ -64,9 +64,6 @@ async function fetchUrl(main: string): Promise<string | null> {
   const list = ["config", "--null", "--get-all", "remote.origin.url"]
   const done = await git(main, list)
   if (done.code !== 0) return null
-  // Only the end of a long list comes back, so its first URL is not there.
-  if (done.cut)
-    throw new GitError("The origin of the repository has too many URLs.")
   const urls = done.out.split("\0").slice(0, -1)
   return urls[urls.lastIndexOf("") + 1]?.trim() || null
 }
