@@ -29,7 +29,7 @@ import {
   type PlaceFile,
 } from "@jrnxf/tiller/chat/protocol"
 import { realpathSync, watch, type FSWatcher } from "node:fs"
-import { lstat, realpath } from "node:fs/promises"
+import { lstat, realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { scheduler } from "node:timers/promises"
@@ -511,6 +511,12 @@ function firstLine(error: unknown): string {
 /** The cause when no other text is safe. */
 const FAILED = "The read of the changes failed."
 
+/** The cause when a git program that the runner found before is gone. */
+const NO_GIT = "The runner cannot start git, because the git program is gone."
+
+/** The cause when the folder of the read is gone, whatever git said. */
+const NO_FOLDER = "The folder of this thread is gone."
+
 /** The cause of `readFailure`, which may throw. */
 function causeOf(error: unknown, roots: HiddenRoots): string {
   if (error instanceof ChangesTimeout) return TOO_LONG
@@ -528,6 +534,14 @@ function causeOf(error: unknown, roots: HiddenRoots): string {
       return cut(
         `The runner may not read ${hidePaths(String(error.path).slice(0, MATCH_CAP), roots)}.`,
       )
+    }
+    // The folder of the call is there: `failedRead` looks at it first.
+    if (
+      error.code === "ENOENT" &&
+      "syscall" in error &&
+      error.syscall === "posix_spawn"
+    ) {
+      return NO_GIT
     }
   }
   return said === "" ? FAILED : cut(hidePaths(said, roots))
@@ -553,6 +567,25 @@ export function readFailure(error: unknown, roots?: HiddenRoots): string {
       return FAILED
     }
   }
+}
+
+/**
+ * Why a read of the changes of `folder` failed: `readFailure`, with a
+ * folder that is gone in plain words. A start of git in such a folder gives
+ * the same error as a missing git, so the folder decides. It never throws.
+ */
+export async function failedRead(
+  folder: string,
+  error: unknown,
+): Promise<string> {
+  const gone = await stat(folder).then(
+    () => false,
+    (failed: NodeJS.ErrnoException) => failed.code === "ENOENT",
+  )
+  if (gone) return NO_FOLDER
+  // The folder reads relative, by its path and its real path.
+  const real = await realpath(folder).catch(() => folder)
+  return readFailure(error, runnerRoots([folder, real]))
 }
 
 /** The keys of a filter driver that turn it off. */
@@ -1342,10 +1375,9 @@ export function makeChangesWatch(options: {
       if (!active() || own !== generation) return
       // Keep the last list, or "reading" until the first successful read,
       // and say why (spec 5.3). `request` sends it with the next read time.
-      // The folder reads relative, by its path and its real path.
-      const real = await realpath(folder).catch(() => folder)
+      const reason = await failedRead(folder, error)
       if (!active() || own !== generation) return
-      failed = readFailure(error, runnerRoots([folder, real]))
+      failed = reason
       // Only news sends a frame, and a failed safety read (a timeout too)
       // doubles the next wait. So a repo that git refuses for good sends a
       // frame at most once a minute, also while an agent writes files. One
