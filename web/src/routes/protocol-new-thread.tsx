@@ -2132,7 +2132,9 @@ function NewThreadPage({
                 />
               )}
               {branchChip({
-                render: <InputGroupButton size="pick" className="min-w-0" />,
+                render: (
+                  <InputGroupButton size="pick" className="min-w-0 shrink" />
+                ),
               })}
               <KeyHints files={!remote} />
             </div>
