@@ -154,6 +154,8 @@ export function ReviewScreen({
   const scope = `${machine} ${threadId} ${view}`
   /** The toast that takes the last mark of this view off. */
   const undo = `review-viewed ${scope}`
+  /** The toast that says which marks did not hold. */
+  const lost = `review-lost ${scope}`
   const listed = panel.reading ? NO_FILES : panel.list.files
   const [files, setFiles] = React.useState(listed)
   const kept = keepFiles(files, listed)
@@ -229,11 +231,16 @@ export function ReviewScreen({
     onLost: (paths) => {
       toast.close(undo)
       const [path = ""] = paths
-      setSaid(
-        paths.length === 1
-          ? `${nameOf(path)} is not viewed: its diff did not load`
-          : `${paths.length} files are not viewed: their diffs did not load`,
-      )
+      const one = paths.length === 1
+      const title = one ? "Not viewed" : `${paths.length} files are not viewed`
+      const description = one
+        ? `The diff of ${nameOf(path)} did not load.`
+        : "Their diffs did not load."
+      // On a phone the sheet of a note has the place of the toast.
+      const writing = held.read()
+      if (phone && writing !== null && !writing.parked)
+        setSaid(`${title}. ${description}`)
+      else toast.add({ id: lost, title, description, timeout: 8_000 })
     },
   })
   const folds = useFolds(scope, all, reads, viewed)
@@ -385,8 +392,10 @@ export function ReviewScreen({
     })
   // On a phone the sheet of a note has the place of the toast.
   const onSheet = React.useCallback(() => {
-    if (phone) toast.close(undo)
-  }, [phone, undo])
+    if (!phone) return
+    toast.close(undo)
+    toast.close(lost)
+  }, [phone, undo, lost])
   const markFile = (path: string, on: boolean, press: Press) => {
     // The box leaves with its control, so the focus goes to the diffs.
     if (on && hides && boxOf(path)?.contains(document.activeElement)) toDiffs()
@@ -419,7 +428,13 @@ export function ReviewScreen({
       })
     else toast.close(undo)
   }
-  React.useEffect(() => () => toast.close(undo), [undo])
+  React.useEffect(
+    () => () => {
+      toast.close(undo)
+      toast.close(lost)
+    },
+    [undo, lost],
+  )
   // A press on "Viewed" gives the thumb another file, or the list. The second
   // press of a double tap was meant for the file before, so it does nothing.
   const fresh = React.useRef(-Infinity)
