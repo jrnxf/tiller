@@ -73,6 +73,7 @@ export function useReviewScroll({
   moved,
   filtered,
   layout,
+  sticks,
   landed,
 }: {
   scroller: HTMLElement | null
@@ -84,6 +85,8 @@ export function useReviewScroll({
   filtered: boolean
   /** Changes when the rows take another shape: the layout, wrap, width. */
   layout: string
+  /** The header of a file stays at the top of the view. */
+  sticks: boolean
   /** A jump ended. */
   landed: () => void
 }): ReviewScroll {
@@ -281,7 +284,7 @@ export function useReviewScroll({
         const rect = boxes.current.get(one)?.getBoundingClientRect()
         const head = boxes.current.get(one)?.firstElementChild
         if (rect === undefined || rect.bottom <= top + 1) continue
-        edge = top + (head?.getBoundingClientRect().height ?? 0)
+        edge = top + (sticks ? (head?.getBoundingClientRect().height ?? 0) : 0)
         path = one
         if (rect.bottom > edge + 1) break
       }
@@ -329,7 +332,7 @@ export function useReviewScroll({
         return nearestRow(lines, now, index)
       }
     },
-    [scroller, look],
+    [scroller, look, sticks],
   )
 
   const place = React.useCallback((path: string, box: HTMLElement | null) => {

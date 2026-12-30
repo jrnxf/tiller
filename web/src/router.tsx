@@ -688,6 +688,11 @@ declare module "@tanstack/history" {
      * (lib/review-route): the review closes with a step back.
      */
     reviewBelow?: boolean
+    /**
+     * The entry under this one is the file list of this review, as the phone
+     * shows it (lib/review-route): a file goes back to it.
+     */
+    reviewList?: boolean
     /** What the form of an automation starts with (routes/automation-form). */
     automationForm?: AutomationFormStart
     /**

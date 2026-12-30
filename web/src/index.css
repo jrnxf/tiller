@@ -1072,6 +1072,9 @@
 [data-slot="review-dock-row"][data-narrow] {
   padding-bottom: env(safe-area-inset-bottom);
 }
+[data-slot="review-bar"] {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
 [data-slot="review-dock"][data-slides] [data-slot="review-dock-composer"] {
   transition:
     translate 180ms var(--ease-out-strong),

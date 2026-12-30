@@ -135,6 +135,16 @@ function DiffSheetContent({
   text: string
   setText: (text: string) => void
 }) {
+  // "Cancel" goes with its press, so the button that opened the field gets
+  // the focus back.
+  const opener = React.useRef<HTMLButtonElement>(null)
+  const { open, composing } = props
+  const composed = React.useRef(composing)
+  React.useEffect(() => {
+    if (composed.current && !composing && open)
+      opener.current?.focus({ preventScroll: true })
+    composed.current = composing
+  }, [composing, open])
   return (
     <DrawerContent
       ref={props.sheetRef}
@@ -250,6 +260,7 @@ function DiffSheetContent({
               Add next line
             </Button>
             <Button
+              ref={opener}
               type="button"
               size="touch"
               onClick={() => props.onCompose(true, text)}
