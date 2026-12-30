@@ -170,12 +170,12 @@ It answers one file:
 - The review compares the `key` of each answer with the last one. The request does not carry it. An answer with the same `key` changes nothing on the screen.
 - **The page never moves under the owner.** The review keeps the first row in view at its place when a file above or below it changes its height.
 - A file whose `key` changed gets a quiet "Updated" mark on its header until the owner scrolls to it, and its viewed mark goes.
-- An open note popover, a picked range and a typed note stay. When the lines of a picked range are gone, the range drops and the note text stays in the popover.
+- An open note popover, a picked range and a typed note stay. When the lines of a picked range are gone, the range drops and the note text stays in the popover, which says so. When the file is gone, the text waits in a row over the dock.
 - A note that is already in the draft keeps its copy of the lines (notes spec, rule 1), so a change of the file does not harm it.
 
 ### 3.6 Notes on lines
 
-- The gutter of `DiffRows` works as in a step diff: a press on a line number, a drag or a shift click for a range, the + on hover, Enter or Space from the keyboard.
+- The gutter of `DiffRows` takes a press on a line number, a drag or a shift click for a range, the + on hover, and Enter or Space from the keyboard. Each one opens the note field at once. In a step diff a first press only picks the line.
 - The anchor is the `diff` anchor with `source: { commit }`, the `commit` of the answer of section 3.3.
 - A note goes to the draft of the thread, so the tray of the thread view and the dock of the review show the same notes.
 - One send gives each note to the agent (notes spec decision: no marker in the text, the notes are a list after the text).
@@ -323,6 +323,8 @@ The owner's rule of 2026-12-30: a reversible choice takes the recommended option
 | 14 | The last file fills the view, with space below it | The list ends at its last line | Each file can then have its header at the top, also the last one. VS Code scrolls past the end too |
 | 15 | No lazy part and no Suspense boundary in the review. A waiting list and a waiting diff are states that draw the skeleton | `useSuspenseQuery` for each file | A diff waits for its turn in a queue of 4, so a file has a "not asked yet" state that a suspended read cannot show. The skeleton and the rows share one box |
 | 16 | No waiting line for the reads. A free place goes to the nearest file that has no diff, and a file that left the view stops its read | A queue in the order of the scroll | Files that the owner scrolls past do not hold up the one that they stopped at |
+| 17 | One composer. The dock borrows the box that it draws into | A second composer on the same draft. The composer of the thread, lifted over the review with CSS | The draft files and the waiting messages are state of the composer, so a second one would not show them. The thread under the review is inert, and that reaches each child |
+| 18 | A press on a line number opens the note field in the review | A press picks the line, and the + or a second press opens the field, as in a step diff | A letter typed after a bare pick reaches the shortcuts of the app. The notes are why the owner opens the review |
 
 ### 6.2 Costly to undo, for the owner
 

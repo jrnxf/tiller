@@ -63,6 +63,11 @@ function answerOf(read: FileRead): FileDiff | null {
   return "failed" in read ? (read.last ?? null) : read
 }
 
+/** The commit that the rows of a file show against, for a note on them. */
+export function commitOf(read: FileRead): string | null {
+  return answerOf(read)?.commit ?? null
+}
+
 // The parsed rows of each answer. An answer is never changed in place, so
 // the rows of one object hold, and a frame does not parse a long diff again.
 const parsed = new WeakMap<FileDiff, Hunks | null>()

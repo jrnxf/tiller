@@ -5,22 +5,26 @@
 // on release of a range, on a press of the +, or on a second press of the
 // picked line, as on GitHub. Shift with a click or an arrow key extends the
 // range. Escape closes the popover, then drops the range, and a press
-// outside the rows drops it too. The gutter is one Tab stop: the arrow keys
-// move between lines and sides, and Enter or Space opens the popover. The
-// same rows show unified or split, and both give the anchor of the same
-// `DiffLine` rows, so a note is the same in either view.
+// outside the rows drops it too. In the review the first press opens the
+// popover, as the notes are why the owner is there. The gutter is one Tab
+// stop: the arrow keys move between lines and sides, and Enter or Space opens
+// the popover. The same rows show unified or split, and both give the anchor
+// of the same `DiffLine` rows, so a note is the same in either view.
 import { addDraftNote, diffLineRange } from "@jrnxf/tiller/chat/client"
-import { knownAnchor } from "@jrnxf/tiller/chat/protocol"
-import { PlusIcon } from "lucide-react"
+import { MessageSquareIcon, PlusIcon } from "lucide-react"
 import * as React from "react"
 import { flushSync } from "react-dom"
 
 import {
   diffAnchorOf,
   isCodeLine,
+  movedRows,
+  nearestRow,
+  noteMarks,
   rowsOfAnchor,
   type CodeLine,
   type DiffPlace,
+  type NoteMark,
 } from "./diff-anchor"
 import { DiffSheet, keepAboveSheet, roomForSheet } from "./diff-sheet"
 import {
@@ -33,6 +37,7 @@ import {
 } from "./diff-window"
 import { NotePopover } from "./note-popover"
 import { useDraftNotes } from "./note-tray"
+import { createOpenNotes, type OpenNotes } from "./open-note"
 import { appDrafts } from "@/api/thread-drafts"
 import { useThreadActions } from "@/components/thread/thread-actions"
 import { useIsPhone } from "@/hooks/use-media-query"
@@ -59,9 +64,18 @@ export type DiffRowsProps = {
   place: DiffPlace | null
   /**
    * After a note is added. With `send`, the message goes too. With no
-   * handler, the composer sends with `send` and takes the focus.
+   * handler, the composer sends with `send` and takes the focus. With one,
+   * the focus goes back to the line.
    */
   afterAdd?: (send: boolean) => void
+  /**
+   * The open field that these rows share with other rows. With none, they have
+   * one of their own.
+   */
+  held?: OpenNotes
+  /** The lines to show. `onTarget` gets their first row, or null with none. */
+  target?: DiffAnchor | null
+  onTarget?: (row: HTMLElement | null) => void
   /** A long diff draws its rows in chunks (`diff-window`). */
   windowed?: boolean
   /** The scroll box of the rows, for `windowed`. */
@@ -88,7 +102,7 @@ export function DiffRows(props: DiffRowsProps) {
 // The parts of the rows that the gutter of a thread page drives.
 type Gutter = {
   pick: Pick | null
-  marked: ReadonlySet<number>
+  marks: ReadonlyMap<number, NoteMark>
   dragging: boolean
   phone: boolean
   /** The cell with the one Tab stop of the rows, as `<side>:<index>`. */
@@ -176,6 +190,9 @@ function movePick(
   const rest = nextCodeLine(lines, step === 1 ? lo : hi, step)
   return step === 1 ? { a: rest, b: to } : { a: to, b: rest }
 }
+
+/** In the field of a note whose lines the diff does not have now. */
+const GONE = "These lines are not in the diff now. Pick a line for the note."
 
 /** Whether the line at `index` has a gutter cell on `side`. */
 function hasCell(
@@ -269,20 +286,76 @@ function NotedRows({
   layout,
   place,
   afterAdd,
+  held,
   windowed,
   scroller,
+  target = null,
+  onTarget,
   threadId,
 }: DiffRowsProps & { place: DiffPlace; threadId: string }) {
   const actions = useThreadActions()
   const phone = useIsPhone()
-  const [pick, setPick] = React.useState<Pick | null>(null)
+  // The rows are the page of their own, as in the review: a press on a number
+  // opens the field, so the next key writes the comment. In a step a press
+  // picks alone.
+  const writes = afterAdd !== undefined
+  // The open field and its lines. It holds the rows that the owner picked
+  // from: a later diff has the same lines at another place, or not at all.
+  const [own] = React.useState(createOpenNotes)
+  const field = held ?? own
+  const mine = () => {
+    const now = field.read()
+    return now === null || now.parked || now.file !== place.file ? null : now
+  }
+  const note = React.useSyncExternalStore(field.subscribe, mine)
+  const open = note !== null
+  // A field that is open from the start comes back: it takes no focus.
+  const [first] = React.useState(note)
+  const range = React.useMemo(
+    () =>
+      note === null
+        ? null
+        : movedRows(
+            note.lines,
+            [Math.min(note.a, note.b), Math.max(note.a, note.b)],
+            lines,
+          ),
+    [note, lines],
+  )
+  const gone = open && range === null
+  // The picked rows while no field is open.
+  const [bare, setBare] = React.useState<Pick | null>(null)
+  const pick = React.useMemo(() => {
+    if (note === null) return bare
+    if (range === null) return null
+    const [from, to] = range
+    return note.a <= note.b ? { a: from, b: to } : { a: to, b: from }
+  }, [note, range, bare])
   // The pointer handlers read the pick of this event, not of the last render.
   const pickRef = React.useRef<Pick | null>(null)
-  const choose = React.useCallback((next: Pick | null) => {
+  React.useLayoutEffect(() => {
+    pickRef.current = pick
+  }, [pick])
+  /** Opens the field on the picked rows, or moves it there with its words. */
+  function openOn(next: Pick | null) {
+    if (next === null) return
+    const on = diffAnchorOf(lines, next.a, next.b, place)
+    if (on === null) return
+    field.set({ file: place.file, lines, ...next, on, parked: false })
+  }
+  function choose(next: Pick | null) {
     pickRef.current = next
-    setPick(next)
-  }, [])
-  const [open, setOpen] = React.useState(false)
+    if (next !== null && mine() !== null) openOn(next)
+    else setBare(next)
+  }
+  /** Closes the field and drops its words. The rows stay picked. */
+  function close() {
+    setBare(pickRef.current)
+    field.set(null)
+  }
+  const comment = React.useRef<HTMLTextAreaElement>(null)
+  /** The field has words, and they go with the next pick. */
+  const keepsWords = () => writes || field.words().trim() !== ""
   const [dragging, setDragging] = React.useState(false)
   // The cell of the last press or arrow key: it holds the Tab stop.
   const [active, setActive] = React.useState<Cell | null>(null)
@@ -318,12 +391,10 @@ function NotedRows({
   )
   const rows = React.useMemo(() => splitRows(lines), [lines])
 
-  // A new layout draws new cells: a picked range stays, but the popover
-  // closes, as its row is gone.
+  // A new layout draws new cells. A picked range and its field stay.
   const [drawn, setDrawn] = React.useState(layout)
   if (drawn !== layout) {
     setDrawn(layout)
-    setOpen(false)
     setActive(null)
   }
 
@@ -352,19 +423,24 @@ function NotedRows({
   }
 
   const notes = useDraftNotes(threadId)
-  const marked = React.useMemo(() => {
-    const rows = new Set<number>()
-    for (const note of notes) {
-      const on = knownAnchor(note.on)
-      if (on?.kind !== "diff") continue
-      if (on.file !== place.file && on.file !== place.oldFile) continue
-      if (!sameSource(on.source, place.source)) continue
-      const range = rowsOfAnchor(lines, on)
-      if (range === null) continue
-      for (let index = range[0]; index <= range[1]; index++) rows.add(index)
-    }
-    return rows
-  }, [notes, lines, place])
+  const marks = React.useMemo(
+    () => noteMarks(lines, notes, place),
+    [notes, lines, place],
+  )
+
+  // The first row of the lines to show. It draws with this render, also in a
+  // long diff, as a pinned line.
+  const near = note === null || !gone ? -1 : nearestRow(lines, note.on)
+  const targetAt =
+    target === null
+      ? null
+      : target === note?.on
+        ? (range?.[0] ?? near)
+        : (rowsOfAnchor(lines, target)?.[0] ?? -1)
+  React.useLayoutEffect(() => {
+    if (targetAt === null) return
+    onTarget?.(cells.current.get(`lead:${targetAt}`) ?? null)
+  }, [targetAt, onTarget])
 
   // While a range is picked and its popover is closed, Escape anywhere and a
   // press outside the rows drop it. The focus may be in the composer, as a
@@ -372,7 +448,7 @@ function NotedRows({
   const picking = pick !== null
   // On a phone the pick shows in a sheet, and a press in the sheet keeps it.
   const sheet = React.useRef<HTMLDivElement | null>(null)
-  const sheetOpen = phone && pick !== null && !dragging
+  const sheetOpen = phone && (pick !== null || gone) && !dragging
   // While the sheet is open, the last rows can rise above it. The room stays
   // as the pick steps, so the rows do not jump.
   React.useEffect(() => {
@@ -416,7 +492,11 @@ function NotedRows({
   React.useEffect(() => {
     if (!picking || open) return
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.defaultPrevented) choose(null)
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      // The range goes before the dialog or the review around it closes.
+      event.preventDefault()
+      event.stopPropagation()
+      setBare(null)
     }
     function onPress(event: PointerEvent) {
       const target = event.target
@@ -425,15 +505,17 @@ function NotedRows({
       for (const element of cells.current.values()) {
         if (element.contains(target)) return
       }
-      choose(null)
+      setBare(null)
     }
-    document.addEventListener("keydown", onKey)
+    // The body comes before the document, where the dialogs and the review
+    // listen, and after the parts of the app.
+    document.body.addEventListener("keydown", onKey)
     document.addEventListener("pointerdown", onPress, true)
     return () => {
-      document.removeEventListener("keydown", onKey)
+      document.body.removeEventListener("keydown", onKey)
       document.removeEventListener("pointerdown", onPress, true)
     }
-  }, [picking, open, choose])
+  }, [picking, open])
 
   // The column under the pointer: a drag in a split view crosses from the
   // old file to the new one, as a range from a removed to an added line.
@@ -460,25 +542,35 @@ function NotedRows({
     return pool.at(-1)?.index ?? null
   }
 
+  /** A press there moves the lines of the open field. It closes nothing. */
+  const onGutter = (target: Node) =>
+    [...cells.current].some(
+      ([key, element]) => key.startsWith("button:") && element.contains(target),
+    )
+
   const gutter: Gutter = {
     pick,
-    marked,
+    marks,
     dragging,
     phone,
     tabCell: tab === null ? null : `${tab.side}:${tab.index}`,
-    pinned: [pick?.a, pick?.b, tab?.index].filter(
-      (index) => index !== undefined,
+    pinned: [pick?.a, pick?.b, tab?.index, targetAt, near].filter(
+      (index): index is number => typeof index === "number" && index !== -1,
     ),
     plusSide: active?.side === "l" ? "l" : "r",
     cellRef,
     onPointerDown(event, index, side) {
       if (event.button !== 0) return
       // The field of the phone sheet is open: the pick and its comment stay.
-      if (phone && open) return
+      if (phone && open && !gone) return
       // No text selection: the press picks lines. It stops the focus move
       // too, so the focus goes to the gutter by hand, for Escape.
       event.preventDefault()
-      event.currentTarget.focus({ preventScroll: true, focusVisible: false })
+      // An open field that goes with the press keeps the focus.
+      const goes = open && keepsWords()
+      if (!goes) {
+        event.currentTarget.focus({ preventScroll: true, focusVisible: false })
+      }
       setActive({ side, index })
       const plus =
         event.target instanceof Element &&
@@ -486,15 +578,16 @@ function NotedRows({
       const now = pickRef.current
       if (event.shiftKey && now !== null) {
         choose({ a: now.a, b: index })
-        if (plus || open) setOpen(true)
+        if (plus || open || (writes && !phone)) openOn(pickRef.current)
         return
       }
       const keep = plus && within(now, index) ? now : null
       const again = !plus && now !== null && now.a === index && now.b === index
       drag.current = { plus, side, keep, again }
       if (keep === null) {
+        // Words in an open field go with the press to its new line.
+        if (open && !goes) close()
         choose({ a: index, b: index })
-        setOpen(false)
       }
       setDragging(true)
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -507,8 +600,8 @@ function NotedRows({
       if (now.keep !== null) {
         const end = Math.max(now.keep.a, now.keep.b)
         if (index === now.keep.b || index === end) return
+        if (open && !keepsWords()) close()
         choose({ a: end, b: index })
-        setOpen(false)
         now.keep = null
         return
       }
@@ -527,9 +620,11 @@ function NotedRows({
         !phone &&
         event.type === "pointerup" &&
         current !== null &&
-        (now.plus || now.again || current.a !== current.b)
+        (writes || now.plus || now.again || current.a !== current.b)
       ) {
-        setOpen(true)
+        openOn(current)
+        // A field that came back by itself has no focus until this press.
+        comment.current?.focus({ preventScroll: true })
       }
     },
     onRowPointerDown(event) {
@@ -542,7 +637,7 @@ function NotedRows({
       const start = tap.current
       tap.current = null
       // The field of the sheet is open: a tap on a row keeps the pick.
-      if (start === null || open) return
+      if (start === null || (open && !gone)) return
       // The gutter picks by itself, a move is a scroll, and a long press
       // selects text.
       const target = event.target
@@ -561,15 +656,17 @@ function NotedRows({
       if (event.shiftKey && now !== null) choose({ a: now.a, b: index })
       else if (!within(now, index)) choose({ a: index, b: index })
       setActive({ side, index })
-      setOpen(true)
+      openOn(pickRef.current)
     },
     onKeyDown(event, index, side) {
       const now = pickRef.current
       if (event.key === "Escape" && now !== null) {
         // The range goes before the dialog around it closes.
         event.stopPropagation()
-        if (open) setOpen(false)
-        else choose(null)
+        // The field is not the target of this key: its words wait.
+        if (!open) choose(null)
+        else if (held === undefined) close()
+        else held.park()
         return
       }
       if (event.altKey || event.ctrlKey || event.metaKey) return
@@ -622,50 +719,78 @@ function NotedRows({
   )
   const sheetPick = React.useMemo(
     () =>
-      pick === null || anchor === null || hi === -1
-        ? null
-        : {
-            id: `${anchor.file}:${lo}-${hi}`,
-            name: rangeName(lines, lo, hi, anchor),
-            file: anchor.file,
-            quote: quoteOf(lines, lo, hi),
-            can: {
-              up: movePick(lines, pick, -1) !== null,
-              down: movePick(lines, pick, 1) !== null,
-              next: nextCodeLine(lines, hi, 1) !== hi,
+      gone
+        ? {
+            id: "gone",
+            name: "New note",
+            file: place.file,
+            quote: "",
+            can: { up: false, down: false, next: false },
+          }
+        : pick === null || anchor === null || hi === -1
+          ? null
+          : {
+              id: `${anchor.file}:${lo}-${hi}`,
+              name: rangeName(lines, lo, hi, anchor),
+              file: anchor.file,
+              quote: quoteOf(lines, lo, hi),
+              can: {
+                up: movePick(lines, pick, -1) !== null,
+                down: movePick(lines, pick, 1) !== null,
+                next: nextCodeLine(lines, hi, 1) !== hi,
+              },
             },
-          },
-    [pick, anchor, lines, lo, hi],
+    [gone, place, pick, anchor, lines, lo, hi],
   )
   // The popover opens under the last picked row, 4px in from the block.
   // The anchor reads the cell when the popover places itself, after the
-  // cells of the pick exist.
-  const popoverAnchor = React.useCallback(() => {
-    const element = cells.current.get(`lead:${hi}`)
-    if (element === undefined) return null
+  // cells of the pick exist. Another row, layout or diff is another anchor:
+  // the popover places itself again for a new object alone.
+  const under = gone ? near : hi
+  const popoverAnchor = React.useMemo(() => {
+    const row = () => cells.current.get(`lead:${under}`)
     return {
-      contextElement: element,
+      drawn: { layout, lines },
+      get contextElement() {
+        return row()
+      },
       getBoundingClientRect: () => {
-        const box = element.getBoundingClientRect()
-        return new DOMRect(box.x + 3, box.y, box.width - 3, box.height - 2)
+        const box = row()?.getBoundingClientRect() ?? new DOMRect()
+        // A field with no lines asks for a press on a number, so it stands
+        // beside the numbers.
+        const numbers = gone
+          ? ["button:r:", "button:u:", "button:l:"]
+              .map((key) => cells.current.get(`${key}${under}`))
+              .find((cell) => cell !== undefined)
+          : undefined
+        const from = numbers?.getBoundingClientRect().right ?? box.x
+        return new DOMRect(
+          from + 3,
+          box.y,
+          Math.max(box.right - from - 3, 0),
+          box.height - 2,
+        )
       },
     }
-  }, [hi])
+  }, [under, layout, lines, gone])
 
   function add(text: string, send: boolean) {
     if (anchor === null) return
     // The tray and the composer read the store: flushSync renders them with
     // the note before the form sends, so the note goes with the message.
-    flushSync(() => addDraftNote(appDrafts, threadId, { text, on: anchor }))
-    choose(null)
-    setOpen(false)
+    flushSync(() => {
+      addDraftNote(appDrafts, threadId, { text, on: anchor })
+      field.set(null)
+      setBare(null)
+    })
     if (afterAdd !== undefined) {
+      if (tab !== null) focusCell(tab)
       afterAdd(send)
       return
     }
-    const field = actions?.field.current
-    if (send) field?.closest("form")?.requestSubmit()
-    field?.focus()
+    const message = actions?.field.current
+    if (send) message?.closest("form")?.requestSubmit()
+    message?.focus()
   }
 
   return (
@@ -692,45 +817,53 @@ function NotedRows({
           onNext={() => {
             if (pick !== null) choose({ a: lo, b: nextCodeLine(lines, hi, 1) })
           }}
-          onCompose={setOpen}
+          words={field.words}
+          onWords={field.say}
+          blocked={gone ? GONE : null}
+          onCompose={(composing, text) => {
+            if (composing) {
+              openOn(pickRef.current)
+              field.say(text)
+            } else close()
+          }}
           onClear={() => {
-            choose(null)
-            setOpen(false)
+            field.set(null)
+            setBare(null)
           }}
           onAdd={(text) => add(text, false)}
           sheetRef={sheet}
         />
       )}
-      {!phone && open && anchor !== null && hi !== -1 && (
+      {!phone && note !== null && (
         <NotePopover
           anchor={popoverAnchor}
           header={
             <div className="flex min-w-0 items-baseline gap-2 text-xs">
               <b className="font-semibold whitespace-nowrap">
-                {rangeName(lines, lo, hi, anchor)}
+                {anchor === null
+                  ? "New note"
+                  : rangeName(lines, lo, hi, anchor)}
               </b>
               <span className="min-w-0 truncate font-mono meta-size text-muted-foreground">
-                {anchor.file}
+                {note.on.file}
               </span>
             </div>
           }
-          copy={quoteOf(lines, lo, hi)}
+          copy={gone ? "" : quoteOf(lines, lo, hi)}
           mode="add"
+          text={field.words()}
+          onText={field.say}
+          blocked={gone ? GONE : null}
+          takesFocus={note !== first}
+          fieldRef={comment}
           onSubmit={add}
-          onClose={() => setOpen(false)}
+          keepsFor={writes ? onGutter : undefined}
+          onClose={close}
+          {...(held === undefined ? {} : { onAway: held.park })}
         />
       )}
     </>
   )
-}
-
-function sameSource(
-  one: DiffPlace["source"],
-  two: DiffPlace["source"],
-): boolean {
-  if ("seq" in one && "seq" in two) return one.seq === two.seq
-  if ("commit" in one && "commit" in two) return one.commit === two.commit
-  return false
 }
 
 /** The first picked line, with " …" when the range holds more lines. */
@@ -818,6 +951,37 @@ function cellName(line: CodeLine, side: Side): string {
   if (line.kind === "added") return `Line ${line.line ?? ""}, added`
   if (side === "l") return `Old line ${line.oldLine ?? ""}`
   return `Line ${line.line ?? line.oldLine ?? ""}`
+}
+
+/** The notes that start on a line, on the side that a cell shows. */
+function notesAt(gutter: Gutter | null, index: number, side: Side): number {
+  const mark = gutter?.marks.get(index)
+  if (mark === undefined) return 0
+  return (
+    (side === "r" ? 0 : mark.startsLeft) + (side === "l" ? 0 : mark.startsRight)
+  )
+}
+
+/**
+ * The count of the notes that start on a line, at the right end of its row.
+ * It stays in view when a long line scrolls to the side.
+ */
+function NoteBadge({ count }: { count: number }) {
+  if (count === 0) return null
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute inset-0 flex h-lh items-center justify-end px-2 select-none"
+    >
+      <span
+        data-slot="note-badge"
+        className="sticky right-2 flex h-4 items-center gap-1 rounded border border-note-line bg-background px-1 font-sans text-xs leading-none text-note-foreground num"
+      >
+        <MessageSquareIcon className="size-2.5" />
+        {count}
+      </span>
+    </span>
+  )
 }
 
 /** The longest code line of a diff, by its count of characters. */
@@ -913,8 +1077,11 @@ function chunkSig(
   const tab = gutter.tabCell
   const tabAt = tab === null ? -1 : Number(tab.slice(tab.indexOf(":") + 1))
   if (tabAt >= lo && tabAt <= hi) parts.push(`t${tab}`)
-  for (const index of gutter.marked) {
-    if (index >= lo && index <= hi) parts.push(`m${index}`)
+  for (const [index, mark] of gutter.marks) {
+    if (index < lo || index > hi) continue
+    parts.push(
+      `m${index}${mark.left ? "l" : ""}${mark.right ? "r" : ""}${mark.startsLeft}-${mark.startsRight}`,
+    )
   }
   return parts.join(" ")
 }
@@ -1047,6 +1214,7 @@ function RowsView({
       ))
     }
     const on = picked(index)
+    const count = notesAt(gutter, index, side)
     const key = `${side}:${index}`
     const other = side === "l" ? "r" : "l"
     // A line in both files of a split view shows the + of its pick on one
@@ -1078,7 +1246,11 @@ function RowsView({
         type="button"
         ref={gutter.cellRef(`button:${key}`)}
         tabIndex={gutter.tabCell === key ? 0 : -1}
-        aria-label={cellName(line, side)}
+        aria-label={
+          count === 0
+            ? cellName(line, side)
+            : `${cellName(line, side)}, ${count} ${count === 1 ? "note" : "notes"}`
+        }
         aria-pressed={on}
         aria-haspopup="dialog"
         onPointerDown={(event) =>
@@ -1158,7 +1330,7 @@ function RowsView({
           rowBase,
           "grid-cols-[auto_auto_1fr]",
           TONE[line.kind],
-          gutter?.marked.has(index) && "bg-note!",
+          gutter?.marks.has(index) && "bg-note!",
           on &&
             "bg-note! before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-note-line",
           gutter?.dragging && "select-none",
@@ -1182,6 +1354,7 @@ function RowsView({
         >
           {line.text}
         </span>
+        <NoteBadge count={notesAt(gutter, index, "u")} />
       </span>
     )
   }
@@ -1217,7 +1390,8 @@ function RowsView({
           rowBase,
           "grid-cols-[auto_1fr]",
           line.kind !== "same" && TONE[line.kind],
-          (gutter?.marked.has(index) || on) && "bg-note!",
+          (gutter?.marks.get(index)?.[side === "l" ? "left" : "right"] || on) &&
+            "bg-note!",
           gutter?.dragging && "select-none",
         )}
       >
@@ -1243,6 +1417,7 @@ function RowsView({
         >
           {line.text}
         </span>
+        <NoteBadge count={notesAt(gutter, index, side)} />
       </span>
     )
   }

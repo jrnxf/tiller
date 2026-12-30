@@ -2,8 +2,7 @@
 // the rows of its diff or the state that stands for them.
 //
 // The "Viewed" control (issue 06) goes at the end of the header, after "Open
-// in editor". The notes (issue 05) give `DiffRows` a `place`. The "Updated"
-// mark (issue 07) goes after the counts.
+// in editor". The "Updated" mark (issue 07) goes after the counts.
 import { ChevronDownIcon, CodeXmlIcon } from "lucide-react"
 import * as React from "react"
 import { flushSync } from "react-dom"
@@ -12,17 +11,23 @@ import { CutNote, FileFailure, FileNote, ShowDiff } from "./file-states"
 import { FileFacts, HEAD, ICON_BUTTON } from "./parts"
 import { LineBars } from "./skeleton"
 import { moveTo } from "./use-review-scroll"
-import { fileContent, isGenerated } from "@/api/review"
+import { commitOf, fileContent, isGenerated } from "@/api/review"
 import { DiffRows } from "@/components/notes/diff-gutter"
 import { cn } from "@/lib/utils"
 
 import type { ChangedFile } from "@jrnxf/tiller/chat/client"
+import type { DiffAnchor } from "@jrnxf/tiller/chat/protocol"
 
 import type { FileContent, FileRead } from "@/api/review"
+import type { DiffPlace } from "@/components/notes/diff-anchor"
 import type { DiffLayout } from "@/components/notes/diff-layout"
+import type { OpenNotes } from "@/components/notes/open-note"
 
 /** A taller box folds at once: a long slide is slow and costs layout. */
 const SLIDE_MOST = 600
+
+/** The lines of a pressed note stop this far under the top of the view. */
+const TARGET_TOP = 160
 
 export type FileBoxProps = {
   file: ChangedFile
@@ -41,6 +46,14 @@ export type FileBoxProps = {
   last: boolean
   /** Opens a path in the editor. Null where no editor can open it. */
   onOpen: ((path: string) => void) | null
+  /** A note on the file was added. With `send`, the message goes too. */
+  onNoted: (send: boolean) => void
+  /** The one open field of the review. */
+  held: OpenNotes
+  /** The lines of a pressed note, once the rows are here. */
+  target: DiffAnchor | null
+  /** The lines show, or the owner went on before the rows came. */
+  onTargetDone: () => void
 }
 
 /** Why a file starts folded, as a sentence. */
@@ -79,6 +92,10 @@ export const FileBox = React.memo(function FileBox({
   onFold,
   onAgain,
   onOpen,
+  onNoted,
+  held,
+  target,
+  onTargetDone,
 }: FileBoxProps) {
   const { path } = file
   const box = React.useRef<HTMLElement>(null)
@@ -103,6 +120,46 @@ export const FileBox = React.memo(function FileBox({
   if (content.kind === "waiting" && isOpen && !waited) setWaited(true)
 
   const [slides, setSlides] = React.useState(false)
+  // The box is open at once, so its lines have their place.
+  if (target !== null && slides) setSlides(false)
+  // What a note on the rows points at. The rows of a failed read are those
+  // of the last good answer.
+  const commit = commitOf(read)
+  const place = React.useMemo(
+    () =>
+      commit === null
+        ? null
+        : { file: path, oldFile: path, source: { commit } },
+    [commit, path],
+  )
+  const onTarget = React.useCallback(
+    (row: HTMLElement | null) => {
+      const top = box.current?.offsetTop
+      // The jump put the header at the top. Another place means that the
+      // owner scrolled while the rows were on their way.
+      if (
+        row !== null &&
+        scroller !== null &&
+        top !== undefined &&
+        Math.abs(scroller.scrollTop - top) <= 2
+      ) {
+        const down =
+          row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+        if (down > TARGET_TOP) {
+          moveTo(scroller, scroller.scrollTop + down - TARGET_TOP)
+        }
+      }
+      onTargetDone()
+    },
+    [scroller, onTargetDone],
+  )
+  // A note on a folded file opens it, once: the owner can fold it again.
+  const openedFor = React.useRef<DiffAnchor | null>(null)
+  React.useEffect(() => {
+    if (openedFor.current === target) return
+    openedFor.current = target
+    if (target !== null && !open) onFold(path, true)
+  }, [target, open, onFold, path])
   const name = path.slice(path.lastIndexOf("/") + 1)
   const reader =
     onOpen === null ||
@@ -206,6 +263,11 @@ export const FileBox = React.memo(function FileBox({
                   onAgain(path)
                 }}
                 onOpen={reader}
+                place={place}
+                onNoted={onNoted}
+                held={held}
+                target={target}
+                onTarget={onTarget}
               />
             )}
           </div>
@@ -228,6 +290,7 @@ function FileBody({
   fades,
   onAgain,
   onOpen,
+  ...notes
 }: {
   content: FileContent
   layout: DiffLayout
@@ -236,6 +299,11 @@ function FileBody({
   fades: boolean
   onAgain: () => void
   onOpen: (() => void) | null
+  place: DiffPlace | null
+  onNoted: (send: boolean) => void
+  held: OpenNotes
+  target: DiffAnchor | null
+  onTarget: (row: HTMLElement | null) => void
 }) {
   if (content.kind === "waiting") {
     return <LineBars count={content.bars} rows={content.rows[layout]} />
@@ -257,6 +325,7 @@ function FileBody({
             fades={false}
             onAgain={onAgain}
             onOpen={onOpen}
+            {...notes}
           />
         )}
       </>
@@ -283,7 +352,11 @@ function FileBody({
           <DiffRows
             lines={content.hunks.lines}
             layout={layout}
-            place={null}
+            place={notes.place}
+            afterAdd={notes.onNoted}
+            held={notes.held}
+            target={notes.target}
+            onTarget={notes.onTarget}
             windowed
             scroller={scroller}
           />
