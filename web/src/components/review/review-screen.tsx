@@ -34,6 +34,7 @@ import {
 } from "@/api/review"
 import { useDiffLayout } from "@/components/notes/diff-layout"
 import { Button } from "@/components/ui/button"
+import { toast } from "@/components/ui/toast"
 import { WidthEdge } from "@/components/width-edge"
 import { OpenPathContext } from "@/lib/editor"
 import { isKey } from "@/lib/keys"
@@ -60,6 +61,8 @@ const RAIL_FROM = 900
 const RAIL_BESIDE = 640
 /** The least width of the files for the split layout. */
 const SPLIT_FROM = 700
+
+const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
 const NO_FILES: readonly ChangedFile[] = []
 
@@ -97,6 +100,8 @@ export function ReviewScreen({
   // --- The list ---------------------------------------------------------------
   const view = panel.reading ? "branch" : panel.view
   const scope = `${machine} ${threadId} ${view}`
+  /** The toast that takes the last mark of this view off. */
+  const undo = `review-viewed ${scope}`
   const listed = panel.reading ? NO_FILES : panel.list.files
   const [files, setFiles] = React.useState(listed)
   const kept = keepFiles(files, listed)
@@ -127,20 +132,30 @@ export function ReviewScreen({
     files: all,
     scroller,
   })
-  const { viewed, first, mark } = useViewed({
+  const [said, setSaid] = React.useState("")
+  const { viewed, checks, mark } = useViewed({
     scope,
     threadId,
     view,
     files: all,
     list: panel.reading || failure !== null ? null : panel.list,
     reads,
+    onLost: (paths) => {
+      toast.close(undo)
+      const [path = ""] = paths
+      setSaid(
+        paths.length === 1
+          ? `${nameOf(path)} is not viewed: its diff did not load`
+          : `${paths.length} files are not viewed: their diffs did not load`,
+      )
+    },
   })
   const folds = useFolds(scope, all, reads, viewed)
   const { offers, isOpen } = folds
   const shut = new Set(
     all.filter((one) => !isOpen(one)).map(({ path }) => path),
   )
-  React.useEffect(() => update((path) => shut.has(path), first))
+  React.useEffect(() => update((path) => shut.has(path), checks))
 
   // --- The files that show ----------------------------------------------------
   const [filter, setFilter] = React.useState("")
@@ -165,6 +180,7 @@ export function ReviewScreen({
   } = useReviewScroll({
     scroller,
     order,
+    filtered: words.trim() !== "",
     layout: `${layout} ${wrap} ${paneWidth}`,
     landed: land,
   })
@@ -224,7 +240,6 @@ export function ReviewScreen({
     viewed: boolean
     press: Press
   } | null>(null)
-  const [said, setSaid] = React.useState("")
   const foldFile = (path: string, open: boolean, press: Press) =>
     holdPlace(scroller, boxOf(path), () => {
       setPressed({ path, viewed: viewed.has(path), press })
@@ -237,16 +252,34 @@ export function ReviewScreen({
       setPressed({ path, viewed: on, press })
       folds.mark(path, on)
       mark(path, on)
-      setSaid(
-        `${path.slice(path.lastIndexOf("/") + 1)} ${on ? "" : "not "}viewed`,
-      )
+      setSaid(`${nameOf(path)} ${on ? "" : "not "}viewed`)
     })
+    // The file is off the page now, and with it the way to take a wrong mark
+    // off. The next mark takes the same toast, so a row of them makes no pile.
+    if (on && hides)
+      toast.add({
+        id: undo,
+        title: "Viewed",
+        description: nameOf(path),
+        timeout: 5_000,
+        actionProps: {
+          children: "Undo",
+          onClick: () => {
+            toast.close(undo)
+            latest.current.markFile(path, false, null)
+            latest.current.goTo(path)
+            toDiffs()
+          },
+        },
+      })
+    else toast.close(undo)
   }
+  React.useEffect(() => () => toast.close(undo), [undo])
   // The box of a file draws only when its own values change, so these two
   // stay the same functions.
-  const latest = React.useRef({ foldFile, markFile })
+  const latest = React.useRef({ foldFile, markFile, goTo })
   React.useLayoutEffect(() => {
-    latest.current = { foldFile, markFile }
+    latest.current = { foldFile, markFile, goTo }
   })
   const onFold = React.useCallback(
     (path: string, open: boolean, press: Press) =>

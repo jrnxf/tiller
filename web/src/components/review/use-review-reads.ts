@@ -52,7 +52,7 @@ type Render = Source & {
   reads: FileReads
   /** Whether the box of a file shows no diff, so it needs none. */
   closed: (path: string) => boolean
-  /** The files with a viewed mark: they ask first, also a closed one. */
+  /** The files with a viewed mark: they need an answer, also a closed one. */
   marked: ReadonlySet<string>
   onRead: (scope: string, path: string, read: FileRead) => void
 }
@@ -105,7 +105,7 @@ function createReads(first: Render) {
 
   const queue = createReadQueue({
     ask,
-    first: () => now.marked,
+    checks: () => [...now.marked].filter(now.closed),
     wants: (path) =>
       now.client !== null &&
       needs(path) &&

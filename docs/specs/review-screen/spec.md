@@ -186,9 +186,10 @@ It answers one file:
 - "Viewed" on a file header folds the file and marks its rail row. The header counts "n of m viewed".
 - The mark holds the `key` of the diff. A diff with another `key` is not viewed, as on GitHub.
 - The marks live in the browser, for each thread and view. They do not follow the owner to another device. A mark kept by the runner is a later step ([issue 06](issues/06-viewed-keys-and-filter.md) says why).
-- "Hide viewed" in the rail leaves the viewed files out of the rail and the scroll, as Linear's "Hide reviewed". A mark then takes the file off the page at once, and the next file comes up. So `v`, `v`, `v` goes through the files.
+- "Hide viewed" in the rail leaves the viewed files out of the rail and the scroll, as Linear's "Hide reviewed". A mark then takes the file off the page at once, and the next file comes up. So `v`, `v`, `v` goes through the files. A toast with "Undo" brings the last one back.
 - A mark counts until the first answer of its file says that the text changed. So a marked file never opens and folds again while the review loads.
-- A file whose diff is not here yet (a deleted file, a lock file) can take a mark: its diff is read first. A file that cannot be read takes no mark.
+- A file whose diff is not here yet (a deleted file, a lock file) can take a mark: its diff is read first. A file that cannot be read takes no mark, and the review says so.
+- A diff near the view always asks before a folded file with a mark. At most 2 of those ask at one time, and only while no diff near the view loads.
 - The total of "n of m viewed" counts the files past the limit of the list too. The line after the last file says how many files are left.
 
 ### 3.8 The keyboard

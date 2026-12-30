@@ -32,7 +32,11 @@ The view model tests of issue 02 carry the rules. This issue adds none, unless a
 
 - `v` marks a file, not `m` as the first text of spec section 3.8 said. In the thread, `v` still goes to the next view.
 - `use-viewed.ts` holds the marks, `viewed-control.tsx` is the control, and `rail-filter.tsx` is the row over the tree.
-- The marked files ask for their diffs first. The marks lose a file only on a list that the runner read.
+- The diffs near the view ask first. The folded files with a mark ask after them, two at a time, while no diff near the view loads. The first build asked for the marks first, and with 199 marks the open file waited for each of them.
+- The marks lose a file only on a list that the runner read.
+- A mark that waits for its diff stays when the owner leaves the review, until the page reloads. The review asks again when it opens.
+- With "Hide viewed" on, a mark shows a toast with "Undo", as a snooze does: the file is off the page, so its header cannot take the mark off. Each mark takes the place of the last toast.
+- A filter that leaves out the file at the top goes to its first hit. The old place comes back when the file shows again, unless the owner went to a file or scrolled.
 - A mark or a fold holds the place: a header that sticks at the top stays there. Only a press of the pointer moves something.
 - A viewed file that the owner opens again stays viewed. When its mark goes, it is as it was before, and a file that was folded by hand opens.
 - The filter and "Hide viewed" hold for a change of view. A reload or another thread starts without them.

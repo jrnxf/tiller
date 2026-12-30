@@ -7,7 +7,8 @@
 // answer. Until the first one, the review takes the mark as good: the file
 // stays folded, and nothing opens and shuts again. A file that the owner
 // marks before its answer (a lock file that they never opened) gets its mark
-// when the answer comes.
+// when the answer comes. It waits outside the component, so a review that
+// closes before the answer asks again when it opens.
 import * as React from "react"
 
 import {
@@ -51,6 +52,9 @@ export function takesMark(path: string, read: FileRead): boolean {
   )
 }
 
+/** The files that wait for their answer, by the scope of the marks. */
+const waiting = new Map<string, ReadonlySet<string>>()
+
 const sameMarks = (a: ViewedMarks, b: ViewedMarks): boolean =>
   a.size === b.size && [...a].every(([path, key]) => b.get(path) === key)
 
@@ -71,6 +75,7 @@ export function useViewed({
   files,
   list,
   reads,
+  onLost,
 }: {
   /** The thread and the view: another one has its own marks. */
   scope: string
@@ -81,11 +86,13 @@ export function useViewed({
   /** The list as the runner read it, or null for one that is not good now. */
   list: ThreadChanges | null
   reads: FileReads
+  /** These files take no mark: their diffs did not load. */
+  onLost: (paths: readonly string[]) => void
 }) {
   const load = (): Kept => ({
     scope,
     marks: loadMarks(storage, threadId, view),
-    waits: NO_PATHS,
+    waits: waiting.get(scope) ?? NO_PATHS,
   })
   const [kept, setKept] = React.useState(load)
   let now = kept
@@ -110,20 +117,33 @@ export function useViewed({
     [scope, threadId, view],
   )
 
+  /** Says whether files wait for their answer. */
+  const hold = React.useCallback(
+    (paths: readonly string[], wait: boolean) => {
+      const next = new Set(waiting.get(scope))
+      for (const path of paths) {
+        if (wait) next.add(path)
+        else next.delete(path)
+      }
+      waiting.set(scope, next)
+      setKept((last) =>
+        last.scope !== scope || sameSet(last.waits, next)
+          ? last
+          : { ...last, waits: next },
+      )
+    },
+    [scope],
+  )
+
   const mark = (path: string, viewed: boolean) => {
     const read = reads.get(path)
     const wait = viewed && read === undefined
-    setKept((last) => {
-      if (last.scope !== scope || last.waits.has(path) === wait) return last
-      const next = new Set(last.waits)
-      if (wait) next.add(path)
-      else next.delete(path)
-      return { ...last, waits: next }
-    })
+    hold([path], wait)
     if (!wait) change((held) => markViewed(held, path, read, viewed))
   }
 
   // The answers of the files that waited. One that failed takes no mark.
+  const lost = React.useEffectEvent(onLost)
   React.useEffect(() => {
     const came = [...waits].filter((path) => reads.get(path) !== undefined)
     if (came.length === 0) return
@@ -134,11 +154,10 @@ export function useViewed({
         held,
       ),
     )
-    setKept((last) => ({
-      ...last,
-      waits: new Set([...last.waits].filter((path) => !came.includes(path))),
-    }))
-  }, [waits, reads, change])
+    hold(came, false)
+    const none = came.filter((path) => !takesMark(path, reads.get(path)))
+    if (none.length > 0) lost(none)
+  }, [waits, reads, change, hold])
 
   // A file that left the view takes its mark with it. An empty list can stand
   // for one that no runner read, so it drops nothing.
@@ -158,10 +177,11 @@ export function useViewed({
   // holds the same files, so an answer draws no other file again.
   const [last, setLast] = React.useState(NO_PATHS)
   const next = new Set(viewedFiles(files, marks, reads))
-  const first = new Set<string>()
+  // The owner looks at a file that waits, so it goes before the old marks.
+  const checks = new Set(waits)
   for (const { path } of files) {
     if (!marks.has(path) && !waits.has(path)) continue
-    first.add(path)
+    checks.add(path)
     const read = reads.get(path)
     // A file that waited gets its mark just after this draw.
     if (read === undefined || (waits.has(path) && takesMark(path, read)))
@@ -172,8 +192,8 @@ export function useViewed({
 
   return {
     viewed,
-    /** The files whose mark needs an answer: they ask before the others. */
-    first,
+    /** The files whose mark needs an answer, the first one first. */
+    checks,
     mark,
   }
 }

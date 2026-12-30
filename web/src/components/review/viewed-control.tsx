@@ -27,7 +27,11 @@ export function ViewedControl({
       // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- the root passes its label to the button
       render={<button type="button" />}
       checked={viewed}
-      disabled={disabled}
+      // Not `disabled`, which drops the focus: a diff that does not load turns
+      // the control off just after its press.
+      readOnly={disabled}
+      aria-disabled={disabled || undefined}
+      data-disabled={disabled ? "" : undefined}
       // The click comes before the change. A key gives a click with no count.
       onClick={(event) => {
         pointer.current = event.detail > 0
