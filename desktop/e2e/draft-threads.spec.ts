@@ -120,7 +120,7 @@ async function showsFirst() {
   await expect(field()).toHaveText(`${FIRST} ${IMAGE.name} ${FILE.name}`)
   await expect(folderChip()).toContainText("harbor-map")
   await expect(pick("Mode")).toHaveText("Plan")
-  await expect(pick("Model")).toHaveText("Haiku 5.5 · low")
+  await expect(pick("Model")).toHaveText("Haiku 5.5 · Low")
   const composer = page.locator('[data-slot="new-thread-composer"]')
   await expect(
     composer.getByRole("button", { name: `Remove ${IMAGE.name}` }),
