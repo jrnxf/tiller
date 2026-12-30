@@ -12,6 +12,23 @@ import { sniff, type ImageType } from "@jrnxf/tiller/chat/server"
  */
 export const IMAGE_PIXELS = 50_000_000
 
+/**
+ * The most frames of an animation: one minute at 50 frames a second, the
+ * fastest that a GIF plays in a browser. The longest of 51 animations of
+ * well-known project pages had 600 frames, and the median 111 (2026-12-30).
+ * With no limit, 10 MiB hold 870,000 frames, and the walk blocks the runner.
+ */
+export const IMAGE_FRAMES = 3_000
+
+/**
+ * The most blocks of an image, with its frames: the chunks of a PNG or WebP,
+ * the segments of a JPEG, and the frames and extensions of a GIF. A real
+ * animation has two or three for each frame, and a PNG of 10 MiB in chunks of
+ * 8 KiB has 1,280. The pixel data of a JPEG scan or a GIF frame is one block,
+ * whatever its parts: the walk of 10 MiB of it takes under 50ms.
+ */
+export const IMAGE_BLOCKS = 50_000
+
 export type WholeImage =
   | {
       ok: true
@@ -21,7 +38,7 @@ export type WholeImage =
       width: number
       height: number
     }
-  | { ok: false; problem: "type" | "broken" }
+  | { ok: false; problem: "type" | "broken" | "frames" }
   | { ok: false; problem: "pixels"; width: number; height: number }
 
 export function wholeImage(bytes: Uint8Array): WholeImage {
@@ -33,14 +50,20 @@ export function wholeImage(bytes: Uint8Array): WholeImage {
   }
   const end = endOf(mediaType, bytes)
   if (end === null) return { ok: false, problem: "broken" }
+  if (end === "frames") return { ok: false, problem: "frames" }
   const whole = bytes.subarray(0, end)
   return mediaType === "image/jpeg" && isTurned(whole)
     ? { ok: true, bytes: whole, width: height, height: width }
     : { ok: true, bytes: whole, width, height }
 }
 
-/** Where the image ends, or null when its blocks do not reach an end. */
-function endOf(type: ImageType, bytes: Uint8Array): number | null {
+/**
+ * Where the image ends, "frames" when it has too many of them, or null when
+ * its blocks do not reach an end.
+ */
+type End = number | "frames" | null
+
+function endOf(type: ImageType, bytes: Uint8Array): End {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   switch (type) {
     case "image/png":
@@ -59,14 +82,18 @@ function name(bytes: Uint8Array, at: number): string {
 }
 
 /** The chunks (length, name, data, CRC) up to IEND, with some pixels. */
-function pngEnd(bytes: Uint8Array, view: DataView): number | null {
+function pngEnd(bytes: Uint8Array, view: DataView): End {
   let pixels = false
+  let frames = 0
   let at = 8
-  while (at + 12 <= bytes.byteLength) {
+  for (let n = 0; n < IMAGE_BLOCKS && at + 12 <= bytes.byteLength; n += 1) {
     const chunk = name(bytes, at + 4)
     const next = at + 12 + view.getUint32(at)
     if (next > bytes.byteLength) return null
     if (chunk === "IDAT") pixels = true
+    // The control of one frame of an animated PNG.
+    if (chunk === "fcTL") frames += 1
+    if (frames > IMAGE_FRAMES) return "frames"
     if (chunk === "IEND") return pixels ? next : null
     at = next
   }
@@ -80,7 +107,7 @@ function pngEnd(bytes: Uint8Array, view: DataView): number | null {
 function jpegEnd(bytes: Uint8Array, view: DataView): number | null {
   let scan = false
   let at = 2
-  while (at + 2 <= bytes.byteLength) {
+  for (let n = 0; n < IMAGE_BLOCKS && at + 2 <= bytes.byteLength; n += 1) {
     if (bytes[at] !== 0xff) return null
     const marker = bytes[at + 1] ?? 0
     // A fill byte before a marker.
@@ -141,7 +168,7 @@ function colorTable(flags: number): number {
 }
 
 /** The blocks up to the trailer, with at least one frame. */
-function gifEnd(bytes: Uint8Array, view: DataView): number | null {
+function gifEnd(bytes: Uint8Array, view: DataView): End {
   // Blocks of up to 255 bytes, each after its length, up to an empty one.
   const pastBlocks = (from: number) => {
     let at = from
@@ -154,7 +181,7 @@ function gifEnd(bytes: Uint8Array, view: DataView): number | null {
   }
   let frames = 0
   let at = 13 + colorTable(bytes[10] ?? 0)
-  while (at < bytes.byteLength) {
+  for (let n = 0; n < IMAGE_BLOCKS && at < bytes.byteLength; n += 1) {
     const block = bytes[at]
     if (block === 0x3b) return frames > 0 ? at + 1 : null
     if (block === 0x21) {
@@ -165,6 +192,7 @@ function gifEnd(bytes: Uint8Array, view: DataView): number | null {
       const height = view.getUint16(at + 7, true)
       if (width * height > IMAGE_PIXELS) return null
       frames += 1
+      if (frames > IMAGE_FRAMES) return "frames"
       at = pastBlocks(at + 11 + colorTable(bytes[at + 9] ?? 0))
     } else {
       return null
@@ -174,15 +202,19 @@ function gifEnd(bytes: Uint8Array, view: DataView): number | null {
 }
 
 /** The chunks of the RIFF, which fill its size, with some pixels. */
-function webpEnd(bytes: Uint8Array, view: DataView): number | null {
+function webpEnd(bytes: Uint8Array, view: DataView): End {
   const end = 8 + view.getUint32(4, true)
   if (end > bytes.byteLength) return null
   let pixels = false
+  let frames = 0
   let at = 12
-  while (at + 8 <= end) {
+  for (let n = 0; at + 8 <= end; n += 1) {
+    if (n === IMAGE_BLOCKS) return null
     const chunk = name(bytes, at)
     const size = view.getUint32(at + 4, true)
     if (at + 8 + size > end) return null
+    if (chunk === "ANMF") frames += 1
+    if (frames > IMAGE_FRAMES) return "frames"
     if (chunk === "VP8 " || chunk === "VP8L" || chunk === "ANMF") pixels = true
     at += 8 + size + (size % 2)
   }

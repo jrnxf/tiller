@@ -161,7 +161,10 @@ function FileCard({ file, open }: { file: ViewFile; open: () => void }) {
 /** The files that the agent showed at one place of its reply. */
 export function ShownFiles({ shown }: { shown: readonly ThreadShown[] }) {
   const view = useFileViewer()
-  const files = shown.map(({ file }) => sentViewFile(file))
+  const files = shown.map(({ file, caption }) => ({
+    ...sentViewFile(file),
+    ...(caption === null ? {} : { caption }),
+  }))
   return (
     <div
       data-slot="shown-files"

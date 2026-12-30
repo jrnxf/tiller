@@ -11,6 +11,13 @@ Spec: [diagrams and images in replies](../spec.md), section 4.2. Depends on: not
 3. Write the design as one section of the spec: what option (b) needs in the runner, the protocol, the door and the page, and its threat list (a link that leaves the folder, an SVG with a script, a huge file, a file with a secret that the agent names by mistake).
 4. Build it: a tool of the thread tools copies the file to the attachments of the thread, with a size limit and a type check by content, and no SVG. The reply shows the image where the agent attached it.
 
+## Changes after the review of PR 1236
+
+1. An animation has at most 3,000 frames: one minute at 50 frames a second, the fastest that a GIF plays in a browser. The longest of 51 animations of well-known project pages had 600 frames, and the median 111 (measured on 2026-12-30). X takes [at most 350](https://docs.x.com/x-api/media/quickstart/best-practices), which would refuse 5 of those 51. An image of each type has at most 50,000 blocks in all too, because empty ones hold up the runner as long as frames do: 10 MiB of empty segments in a JPEG took 0.5s. A block is a chunk of a PNG or WebP, a segment of a JPEG, or a frame or an extension of a GIF.
+2. On macOS the runner also checks the kernel path of the open file, as on Linux. It uses the call that the copies of attachments use (`runner/attachments/copy-at.ts`). The tests of the chat tools, of the whole images and of the copies passed on macOS 26.6.2 (Apple silicon, Bun 1.4.5), 34 of 34. There, the path of the open file was equal to `realpath` for links, letter case, NFC and NFD names, emoji, and paths up to 1,016 bytes. External and network volumes had no test.
+3. In the full view, a checkerboard in two middle greys is behind an image with no background. White only for the images of `chat.show` lost: the agent can show a logo with white lines, and it stays blank on white. It shows only after the image is decoded, so it does not flash before a large photo. The image in the reply keeps its white background.
+4. The full view uses the caption as its title and as the text for a screen reader. The download keeps the file name. A long caption wraps to four lines, and then it scrolls, so a phone shows all of it. The bar has the height of the longest title of the images, so a step moves nothing.
+
 ## Why
 
 A local image needs a new way for agent output to read a file of the Mac. The owner keeps the rule of the page: no text of a reply becomes a file read. A tool call is a step that the owner can see.

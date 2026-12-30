@@ -207,12 +207,13 @@ function createReads(first: Render) {
     /**
      * Reads the diffs near the view again, and the others when they come
      * near. Says what it found in those near the view. It waits for a first
-     * read too: before that one, nothing is known to be up to date.
+     * read too: before that one, nothing is known to be up to date. The list
+     * of the phone shows no diff, so there it waits for the viewed files.
      */
     async refresh(): Promise<Refreshed> {
       if (now.client === null) return "left"
       const near = queue.near().filter(needs)
-      const answers = near.map(
+      const answers = (near.length > 0 ? near : [...now.marked]).map(
         (path) =>
           new Promise<Refreshed>((resolve) => {
             const wait = waits.get(path) ?? { changed: false, done: [] }

@@ -5,12 +5,20 @@ import type { DiffLine } from "@jrnxf/tiller/chat/client"
 /** The lines round a line that say which copy of it is the same one. */
 const ROUND = 3
 
-function sameRow(one: DiffLine | undefined, two: DiffLine | undefined) {
+function sameLine(one: DiffLine | undefined, two: DiffLine | undefined) {
   if (one === undefined || two === undefined || one.kind !== two.kind)
     return false
   const text = "text" in one ? one.text : ""
   return text === ("text" in two ? two.text : "")
 }
+
+/** A line of a file that is deleted, or is a renamed one now, has a new kind. */
+const sameText = (one: DiffLine | undefined, two: DiffLine | undefined) =>
+  one !== undefined &&
+  two !== undefined &&
+  "text" in one &&
+  "text" in two &&
+  one.text === two.text
 
 /**
  * Gives the new row of a row, or null when it is gone. A line that the diff
@@ -20,6 +28,7 @@ function sameRow(one: DiffLine | undefined, two: DiffLine | undefined) {
 function rowMover(
   before: readonly DiffLine[],
   after: readonly DiffLine[],
+  sameRow: (one: DiffLine | undefined, two: DiffLine | undefined) => boolean,
 ): (row: number) => number | null {
   const most = Math.min(before.length, after.length)
   let head = 0
@@ -68,7 +77,8 @@ function rowMover(
 
 /**
  * The row at `index` or the nearest one that stays, with its new place. The
- * next rows win over the ones before. Null when no row near it stays.
+ * next rows win over the ones before. With no such row, a row with the same
+ * text and another kind counts. Null when no row near it stays.
  */
 export function nearestRow(
   before: readonly DiffLine[],
@@ -76,10 +86,21 @@ export function nearestRow(
   index: number,
   within = 200,
 ): { from: number; to: number } | null {
-  const move = rowMover(before, after)
+  return (
+    nearest(rowMover(before, after, sameLine), before.length, index, within) ??
+    nearest(rowMover(before, after, sameText), before.length, index, within)
+  )
+}
+
+function nearest(
+  move: (row: number) => number | null,
+  rows: number,
+  index: number,
+  within: number,
+) {
   for (let far = 0; far <= within; far += 1) {
     for (const from of [index + far, index - far]) {
-      if (from < 0 || from >= before.length) continue
+      if (from < 0 || from >= rows) continue
       const to = move(from)
       if (to !== null) return { from, to }
     }

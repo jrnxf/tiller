@@ -134,3 +134,41 @@ test("a Codex question escapes hidden characters and is capped", () => {
     }),
   ).toEqual({ answers: { pick: { answers: ["Yes‮on", label] } } })
 })
+
+// Bug: the session answer names less than Codex then allows, or a command
+// that the card does not show whole, so the owner allows it unseen.
+test("a Codex session answer hides what it allows", () => {
+  const session = (of: string, params: object) => {
+    const asked = approvalAsk(
+      of,
+      { turnId: "t1", itemId: "c1", cwd: "/repo", ...params },
+      lookup,
+    )
+    if (asked === null || !("ask" in asked)) throw new Error("No card.")
+    const lasting = asked.ask.options?.find((o) => o.kind === "allow_always")
+    const fact = asked.ask.fields?.some((field) => field.label === "Session")
+    // The fact says how long the answer lasts, so the two come together.
+    expect(fact).toBe(lasting !== undefined)
+    return lasting?.label
+  }
+
+  // Codex holds the answer to the exact command, so the button says it all.
+  expect(session(method, { command: "git push origin main" })).toBe(
+    "Always allow `git push origin main` here",
+  )
+  for (const params of [
+    { command: "git push && rm -rf build" },
+    { command: `touch ${"a".repeat(300)}` },
+    { command: null },
+    { command: "git push", additionalPermissions: { network: true } },
+    { networkApprovalContext: { host: "a".repeat(300), protocol: "https" } },
+  ]) {
+    expect(session(method, params)).toBeUndefined()
+  }
+  const file = "item/fileChange/requestApproval"
+  expect(session(file, {})).toBeUndefined()
+  expect(session(file, { grantRoot: "/repo/out" })).toBe(
+    "Allow writes under `/repo/out` for the rest of the session",
+  )
+  expect(session(file, { grantRoot: `/${"a".repeat(300)}` })).toBeUndefined()
+})

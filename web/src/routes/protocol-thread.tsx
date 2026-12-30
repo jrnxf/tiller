@@ -23,6 +23,7 @@ import {
   RunnerDownNotice,
   useRunnerView,
 } from "@/components/runner-state"
+import { ArchivedLine } from "@/components/thread/archived-line"
 import { FamilySkeleton, FamilyView } from "@/components/thread/family-view"
 import { FileViewerProvider } from "@/components/thread/file-viewer"
 import { SavedLine } from "@/components/thread/saved-line"
@@ -144,11 +145,18 @@ export function ProtocolThreadPage({
     [client, threadId],
   )
   const summary = summaries.find((thread) => thread.id === threadId)
+  const pending = summary?.pending
+  const archived = summary?.archived === true
+  const archivedAt = summary?.archivedAt
   const slots = React.useMemo(
     () => ({
       cards: (
         <>
           {atDoor && <SavedLine />}
+          {/* In the dock, so the conversation keeps its place when it goes. */}
+          {archived && (
+            <ArchivedLine threadId={threadId} archivedAt={archivedAt} />
+          )}
           <ThreadCards client={client} threadId={threadId} />
         </>
       ),
@@ -158,11 +166,7 @@ export function ProtocolThreadPage({
       // A key on the composer would also repeat the key of the turns that
       // sit beside it in the thread view.
       composer: (
-        <ThreadComposer
-          client={client}
-          threadId={threadId}
-          pending={summary?.pending}
-        />
+        <ThreadComposer client={client} threadId={threadId} pending={pending} />
       ),
       panel: (
         <ThreadPanel
@@ -177,7 +181,7 @@ export function ProtocolThreadPage({
         ? { terminal: <TerminalDrawer client={client} threadId={threadId} /> }
         : {}),
     }),
-    [client, threadId, summaries, summary?.pending],
+    [client, threadId, summaries, pending, archived, archivedAt],
   )
   // A thread with child threads has the views of its family (thread family
   // spec 5.2). Until the list comes, no one knows if it has one.

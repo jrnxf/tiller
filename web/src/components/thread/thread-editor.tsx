@@ -153,6 +153,8 @@ function namedIn({ state }: Editor): ReadonlySet<string> {
 
 /** What the host does to the text of the field. */
 export type EditorHandle = {
+  /** Focuses the field, with the caret where it was, or at the end. */
+  focus(): void
   /** Names the files at the caret. */
   insertFiles(files: readonly DraftFile[]): void
   /** Takes each name of a file out of the text. */
@@ -500,6 +502,9 @@ export function ThreadEditor(props: Props) {
   React.useImperativeHandle(
     props.handleRef,
     () => ({
+      // The view puts the caret in place at once. A focus of the element does
+      // it later, and a letter would land at the start of the draft.
+      focus: () => editor.current?.view.focus(),
       insertFiles(added) {
         const instance = editor.current
         if (!instance || added.length === 0) return

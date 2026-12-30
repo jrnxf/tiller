@@ -658,6 +658,91 @@ test("an archive takes the stash of another worktree of the repository", async (
   expect(readFileSync(join(folder, "login.ts"), "utf8")).toBe("x\n")
 })
 
+// Bug: a message to an archived thread was refused for its missing folder, or
+// ran in a thread that no list shows.
+test("a message of the owner to an archived thread takes it out of the archive", async () => {
+  const { main } = repository()
+  const h = harness()
+  await h.core.repositories.add(main, true)
+  const { thread, folder } = await worktreeThread(h, main)
+  writeFileSync(join(folder, "login.ts"), "x\n")
+  await h.core.command(archive(thread))
+  expect(summary(h, thread)?.archivedAt).toBeNumber()
+  expect(existsSync(folder)).toBe(false)
+
+  const fromAgent = {
+    ...message(thread, "The child ended"),
+    from: { kind: "thread", thread: crypto.randomUUID() },
+  } as Command
+  expect((await h.core.command(fromAgent)).state).toBe("refused")
+  expect(summary(h, thread)?.archived).toBe(true)
+
+  expect((await h.core.command(message(thread, "Go on"))).state).toBe(
+    "accepted",
+  )
+  expect(summary(h, thread)?.archived).toBe(false)
+  expect(summary(h, thread)?.archivedAt).toBeUndefined()
+  expect(readFileSync(join(folder, "login.ts"), "utf8")).toBe("x\n")
+  await until(() => results(h, thread).length === 2, "the turn ends")
+  expect(results(h, thread).at(-1)?.status).toBe("success")
+})
+
+test("a message of the owner that cannot take its worktree back is refused, and the thread stays archived", async () => {
+  const { main } = repository()
+  const h = harness()
+  await h.core.repositories.add(main, true)
+  const { thread, folder } = await worktreeThread(h, main)
+  const branch = sh(folder, "branch", "--show-current")
+  await h.core.command(archive(thread))
+  // git gives a branch to one folder only.
+  sh(main, "checkout", "--quiet", branch)
+
+  expect(await h.core.command(message(thread, "Go on"))).toMatchObject({
+    state: "refused",
+    reason: { code: REFUSAL.worktreeFailed },
+  })
+  expect(summary(h, thread)?.archived).toBe(true)
+  expect(results(h, thread)).toHaveLength(1)
+})
+
+// Bug: another folder at the path of the worktree counted as the worktree, so
+// the turn started in it, with no word on the archived changes.
+test("a foreign folder at the path of the worktree refuses a message to an archived thread", async () => {
+  const { main } = repository()
+  const h = harness()
+  await h.core.repositories.add(main, true)
+  const { thread, folder } = await worktreeThread(h, main)
+  writeFileSync(join(folder, "login.ts"), "x\n")
+  await h.core.command(archive(thread))
+  const snapshot = snapshotOf(main, thread)
+  expect(snapshot).not.toBeNull()
+  mkdirSync(folder)
+  writeFileSync(join(folder, "other.txt"), "not of git\n")
+
+  expect(await h.core.command(message(thread, "Go on"))).toMatchObject({
+    state: "refused",
+    reason: { code: REFUSAL.worktreeFailed },
+  })
+  expect(summary(h, thread)?.archived).toBe(true)
+  expect(snapshotOf(main, thread)).toBe(snapshot)
+  expect(results(h, thread)).toHaveLength(1)
+  expect(readFileSync(join(folder, "other.txt"), "utf8")).toBe("not of git\n")
+
+  // A checkout of another repository is no worktree of this one.
+  rmSync(folder, { recursive: true })
+  sh(main, "clone", "--quiet", main, folder)
+  expect((await h.core.command(message(thread, "Go on"))).state).toBe("refused")
+  expect(snapshotOf(main, thread)).toBe(snapshot)
+
+  // With the folder away, the same message works.
+  rmSync(folder, { recursive: true })
+  expect((await h.core.command(message(thread, "Go on"))).state).toBe(
+    "accepted",
+  )
+  expect(readFileSync(join(folder, "login.ts"), "utf8")).toBe("x\n")
+  await until(() => results(h, thread).length === 2, "the turn ends")
+})
+
 test("a message to a thread whose worktree the owner removed starts in a missing folder", async () => {
   const { main } = repository()
   const h = harness()

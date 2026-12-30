@@ -325,12 +325,13 @@ function cardActions(card: OpenCard): OwnerAction[] {
   // The first `allow_once` option is primary (spec 5.4).
   const primary = options.find((option) => option.kind === "allow_once")
   // A row has room for two buttons. The card of a plan has the other modes.
-  const shown =
+  // A row shows no whole command either, so a grant that lasts waits for the
+  // card.
+  const shown = options.filter((option) =>
     card.plan === undefined
-      ? options
-      : options.filter(
-          (option) => option === primary || option.id === card.plan?.keep.id,
-        )
+      ? option.kind !== "allow_always"
+      : option === primary || option.id === card.plan.keep.id,
+  )
   return shown.map((option) => {
     const index = options.indexOf(option)
     const labelParts = partsAt(card.parts?.options, index, options.length)

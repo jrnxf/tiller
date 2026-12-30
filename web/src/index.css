@@ -451,6 +451,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Behind an image with no background in the full view, which is dark in both
+   themes: middle greys, so dark lines and white lines both show. */
+@utility bg-checker {
+  background: repeating-conic-gradient(#9e9e9e 0% 25%, #adadad 0% 50%) 0 0 /
+    16px 16px;
+}
+
 /* The colored tag of an agent (app shape issue 08). The element sets
    --agent-hue, from 0 to 359. Light and dark keep the same hue, at a
    lightness that reads on the sidebar. */
@@ -1071,6 +1078,9 @@
 /* The home bar of a phone. The open composer keeps its own room for it. */
 [data-slot="review-dock-row"][data-narrow] {
   padding-bottom: env(safe-area-inset-bottom);
+}
+[data-slot="review-bar"] {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 [data-slot="review-dock"][data-slides] [data-slot="review-dock-composer"] {
   transition:

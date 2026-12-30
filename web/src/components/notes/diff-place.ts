@@ -39,3 +39,47 @@ export function lineTop(box: Element, line: number): number | null {
   const { top, height } = chunk.getBoundingClientRect()
   return top + (height * (line % CHUNK_ROWS)) / CHUNK_ROWS
 }
+
+/** The chunks that `layOutNear` lays out, each with the frame that ends it. */
+const laidOut = new WeakMap<HTMLElement, number>()
+
+/**
+ * Lays out the chunks round a line, up to `room` px to each side. The browser
+ * skips a new chunk until its next frame, and gives it a height that knows no
+ * wrapped line. The page would end too early then, and a scroll near its end
+ * would stop short.
+ */
+export function layOutNear(box: Element, line: number, room: number): void {
+  const chunks = box.querySelectorAll<HTMLElement>("[data-chunk]")
+  // In the split layout a row can hold two lines, so the row says its chunk.
+  const row = box.querySelector(`[data-line="${line}"]`)
+  const chunk = row?.closest<HTMLElement>("[data-chunk]")?.dataset.chunk
+  const own = Math.min(
+    chunk === undefined ? Math.floor(line / CHUNK_ROWS) : Number(chunk),
+    chunks.length - 1,
+  )
+  const first = chunks[own]
+  if (first === undefined) return
+  layOut(first)
+  const y = (row ?? first).getBoundingClientRect().top
+  for (let at = own; at + 1 < chunks.length; at += 1) {
+    if ((chunks[at]?.getBoundingClientRect().bottom ?? 0) > y + room) break
+    layOut(chunks[at + 1])
+  }
+  // A chunk above grows and moves the line, so this counts from the chunk.
+  let above = y - first.getBoundingClientRect().top
+  for (let at = own - 1; at >= 0 && above < room; at -= 1) {
+    layOut(chunks[at])
+    above += chunks[at]?.getBoundingClientRect().height ?? 0
+  }
+}
+
+function layOut(chunk: HTMLElement | undefined): void {
+  if (chunk === undefined) return
+  cancelAnimationFrame(laidOut.get(chunk) ?? 0)
+  chunk.style.contentVisibility = "visible"
+  // The browser keeps the height at the end of the next frame.
+  const next = (run: () => void) =>
+    laidOut.set(chunk, requestAnimationFrame(run))
+  next(() => next(() => chunk.style.removeProperty("content-visibility")))
+}

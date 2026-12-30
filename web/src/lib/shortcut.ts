@@ -13,12 +13,17 @@ export function isTextTarget(target: EventTarget | null): boolean {
 }
 
 /**
+ * The mark of a popup that takes no keys, such as the "Add note" button by a
+ * selection: the role is dialog, but the page keeps its keys.
+ */
+export const KEYLESS = "data-keyless"
+
+/**
  * A dialog, a sheet, a menu or a list that takes the keys while it is open.
  * A toast has the role dialog or alertdialog too, but it does not take the
  * keys.
  */
-export const openLayer =
-  "[role=dialog]:not([data-slot=toast]),[role=alertdialog]:not([data-slot=toast]),[role=menu],[role=listbox]"
+export const openLayer = `[role=dialog]:not([data-slot=toast],[${KEYLESS}]),[role=alertdialog]:not([data-slot=toast]),[role=menu],[role=listbox]`
 
 /**
  * The key of a plain key press that is a shortcut, in lower case: no

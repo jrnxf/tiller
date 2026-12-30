@@ -94,6 +94,7 @@ export function ChoiceControl<T extends string>({
   onChange,
   disabled,
   wide = false,
+  touch = false,
 }: {
   label: string
   value: T
@@ -102,6 +103,8 @@ export function ChoiceControl<T extends string>({
   disabled?: boolean
   /** The control fills its row, each item in an equal part. */
   wide?: boolean
+  /** 44px high, for a thumb. */
+  touch?: boolean
 }) {
   return (
     <RadioGroup
@@ -129,7 +132,13 @@ export function ChoiceControl<T extends string>({
           // the rows.
           render={
             <SegmentedControlItem
-              className={cn("h-6 sm:h-6", wide && "h-8 flex-1 sm:h-8")}
+              className={cn(
+                "h-6 sm:h-6",
+                wide && "h-8 flex-1 sm:h-8",
+                // The frame takes a press too: 44px.
+                touch &&
+                  "h-10 after:absolute after:inset-x-0 after:-inset-y-0.75 sm:h-10",
+              )}
             />
           }
         >

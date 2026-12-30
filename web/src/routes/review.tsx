@@ -18,6 +18,7 @@ import {
   pullRequestUrl,
   RetryIn,
 } from "@/components/thread/thread-panel"
+import { useIsPhone } from "@/hooks/use-media-query"
 import { useReviewRoute } from "@/lib/review-route"
 
 import type { ThreadSummary } from "@jrnxf/tiller/chat/protocol"
@@ -35,7 +36,12 @@ export function ReviewPage({
   threadId: string
   summary: ThreadSummary | undefined
 }) {
-  const { review, move, close } = useReviewRoute(threadId)
+  const { review, move, enter, leave, putList, close } =
+    useReviewRoute(threadId)
+  const phone = useIsPhone()
+  React.useLayoutEffect(() => {
+    if (phone) putList()
+  }, [phone, putList])
   // Null until the thread is here. The review then has the shape of its
   // skeleton, and the same parts fill it.
   const log = useThreadView()?.log ?? null
@@ -90,6 +96,8 @@ export function ReviewPage({
       pullRequest={pullRequest}
       search={review ?? {}}
       onMove={move}
+      onEnter={enter}
+      onLeave={leave}
       onClose={close}
     />
   )

@@ -5,6 +5,7 @@
 import { questionItemsSchema } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
+import { grantLabel, wholeName } from "../grant"
 import {
   capped,
   EFFECT_MAX,
@@ -141,6 +142,7 @@ const commandApproval = z.looseObject({
   networkApprovalContext: z
     .looseObject({ host: z.string(), protocol: z.string() })
     .nullish(),
+  additionalPermissions: z.unknown().optional(),
   // Not in the 0.167.1 types of this request, but in the auto review of a
   // stdin write: read it if it comes.
   stdin: z.string().nullish(),
@@ -212,9 +214,33 @@ function whyField(reason: string | null | undefined) {
   return text ? [{ label: "Why", value: line(text) }] : []
 }
 
-/** The facts of a card that offers a session grant. */
-function sessionFields(reason: string | null | undefined) {
-  return [...whyField(reason), { label: "Session", value: [SESSION_LINE] }]
+/** The facts of a card, with the end of its session grant when it has one. */
+function sessionFields(
+  reason: string | null | undefined,
+  session: TextPart[] | null,
+) {
+  return session === null
+    ? whyField(reason)
+    : [...whyField(reason), { label: "Session", value: [SESSION_LINE] }]
+}
+
+/**
+ * The session answer that names one value, or null when the label cannot
+ * show the whole value as it is.
+ */
+function namesWhole(before: string, value: string, after: string) {
+  const label = join(before, short(value), after)
+  return textOf(label) === `${before}${value}${after}` ? label : null
+}
+
+/**
+ * The session answer of a command. Codex then runs this command in this
+ * folder, and asks for each other one (measured on Codex CLI 0.172.0). A card
+ * of a compound command, or of one that asks for more permissions, has none.
+ */
+function commandSession(command: string | null, more: unknown) {
+  const name = command === null || more ? null : wholeName(command)
+  return name === null ? null : [grantLabel(name)]
 }
 
 /** A request that the card shows, or one that the runner declines. */
@@ -238,6 +264,7 @@ export function approvalAsk(
     const one = commandApproval.safeParse(params)
     if (!one.success) return null
     const { turnId, itemId, reason, cwd, networkApprovalContext } = one.data
+    const more = one.data.additionalPermissions
     const kind = one.data.kind ?? "command"
     const command =
       typeof one.data.command === "string"
@@ -283,6 +310,14 @@ export function approvalAsk(
       ...(cwd ? { cwd } : {}),
       ...(host === null ? {} : { host }),
     }
+    const session =
+      host === null
+        ? commandSession(command, more)
+        : namesWhole(
+            "Allow network access to `",
+            host,
+            "` for the rest of the session",
+          )
     const texts = shown({
       question:
         command !== null
@@ -299,15 +334,8 @@ export function approvalAsk(
             )
           : null,
       ]),
-      fields: sessionFields(reason),
-      session:
-        host === null
-          ? ["Allow this command for the rest of the session"]
-          : join(
-              "Allow network access to `",
-              short(host),
-              "` for the rest of the session",
-            ),
+      fields: sessionFields(reason, session),
+      session,
     })
     return {
       turnId,
@@ -334,6 +362,16 @@ export function approvalAsk(
       ? parsed.data.changes.map(({ path, kind }) => ({ path, kind: kind.type }))
       : []
     const only = changes.length === 1 ? changes[0] : undefined
+    // With no files on the card, "these files" names nothing.
+    const session = grantRoot
+      ? namesWhole(
+          "Allow writes under `",
+          grantRoot,
+          "` for the rest of the session",
+        )
+      : changes.length === 0
+        ? null
+        : ["Allow changes to these files for the rest of the session"]
     const texts = shown({
       question: only
         ? join("Codex wants to change `", short(only.path), "`.")
@@ -346,14 +384,8 @@ export function approvalAsk(
           : changes.map(({ path, kind }) => flat(`${kind} ${path}`))),
         grantRoot ? flat(`Write access to ${grantRoot}`) : null,
       ]),
-      fields: sessionFields(reason),
-      session: grantRoot
-        ? join(
-            "Allow writes under `",
-            short(grantRoot),
-            "` for the rest of the session",
-          )
-        : ["Allow changes to these files for the rest of the session"],
+      fields: sessionFields(reason, session),
+      session,
     })
     return {
       turnId,

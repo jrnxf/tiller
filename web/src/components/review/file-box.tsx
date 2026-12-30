@@ -5,6 +5,7 @@ import * as React from "react"
 
 import { CutNote, FileFailure, FileNote, ShowDiff } from "./file-states"
 import { Fading, FileFacts, HEAD, ICON_BUTTON } from "./parts"
+import { PathRow } from "./phone"
 import { LineBars } from "./skeleton"
 import { isStuck, type Press } from "./use-folds"
 import { moveTo } from "./use-review-scroll"
@@ -31,6 +32,8 @@ const TARGET_TOP = 160
 
 export type FileBoxProps = {
   file: ReviewFile
+  /** The file is alone on the screen of a phone, with no header that sticks. */
+  alone: boolean
   /** The header has room for both paths of a renamed file. */
   bothPaths: boolean
   read: FileRead
@@ -131,6 +134,7 @@ function FilePath({ file }: { file: ChangedFile }) {
 
 export const FileBox = React.memo(function FileBox({
   file,
+  alone,
   bothPaths,
   read,
   open,
@@ -158,7 +162,8 @@ export const FileBox = React.memo(function FileBox({
   const body = React.useRef<HTMLDivElement>(null)
   const folder = React.useRef<HTMLButtonElement>(null)
   // A button in the box goes away at its press. Its focus goes to the header.
-  const keepFocus = () => folder.current?.focus({ preventScroll: true })
+  const keepFocus = () =>
+    (folder.current ?? scroller)?.focus({ preventScroll: true })
   React.useLayoutEffect(() => {
     onBox(path, box.current)
     return () => onBox(path, null)
@@ -239,49 +244,53 @@ export const FileBox = React.memo(function FileBox({
       aria-label={path}
       className="relative"
     >
-      <div className={HEAD}>
-        <button
-          ref={folder}
-          type="button"
-          aria-expanded={open}
-          aria-label={`${open ? "Fold" : "Open"} ${name}`}
-          title={open ? "Fold" : "Open"}
-          onClick={(event) => onFold(path, !open, pressOf(event.detail > 0))}
-          className={cn(ICON_BUTTON, "-ml-1.5")}
-        >
-          <ChevronDownIcon
-            data-slot="review-chevron"
-            className={cn("size-3.5", !open && "-rotate-90")}
-          />
-        </button>
-        <h2 className="flex min-w-0 items-center">
-          {from !== undefined && bothPaths && <OldPath from={from} />}
-          <FilePath file={file} />
-        </h2>
-        <FileFacts file={file} counted={countsOf(content)} />
-        <Fading on={updated}>
-          <span className="meta-size text-muted-foreground">Updated</span>
-        </Fading>
-        <span className="ml-auto flex shrink-0 items-center gap-1">
-          {reader !== null && (
-            <button
-              type="button"
-              aria-label={`Open ${name} in the editor`}
-              title="Open in editor"
-              onClick={reader}
-              className={ICON_BUTTON}
-            >
-              <CodeXmlIcon className="size-3.5" />
-            </button>
-          )}
-          <ViewedControl
-            name={name}
-            viewed={viewed}
-            disabled={!viewed && !takesMark(path, read)}
-            onMark={(on, pointer) => onMark(path, on, pressOf(pointer))}
-          />
-        </span>
-      </div>
+      {alone ? (
+        <PathRow file={file} counted={countsOf(content)} />
+      ) : (
+        <div className={HEAD}>
+          <button
+            ref={folder}
+            type="button"
+            aria-expanded={open}
+            aria-label={`${open ? "Fold" : "Open"} ${name}`}
+            title={open ? "Fold" : "Open"}
+            onClick={(event) => onFold(path, !open, pressOf(event.detail > 0))}
+            className={cn(ICON_BUTTON, "-ml-1.5")}
+          >
+            <ChevronDownIcon
+              data-slot="review-chevron"
+              className={cn("size-3.5", !open && "-rotate-90")}
+            />
+          </button>
+          <h2 className="flex min-w-0 items-center">
+            {from !== undefined && bothPaths && <OldPath from={from} />}
+            <FilePath file={file} />
+          </h2>
+          <FileFacts file={file} counted={countsOf(content)} />
+          <Fading on={updated}>
+            <span className="meta-size text-muted-foreground">Updated</span>
+          </Fading>
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            {reader !== null && (
+              <button
+                type="button"
+                aria-label={`Open ${name} in the editor`}
+                title="Open in editor"
+                onClick={reader}
+                className={ICON_BUTTON}
+              >
+                <CodeXmlIcon className="size-3.5" />
+              </button>
+            )}
+            <ViewedControl
+              name={name}
+              viewed={viewed}
+              disabled={!viewed && !takesMark(path, read)}
+              onMark={(on, pointer) => onMark(path, on, pressOf(pointer))}
+            />
+          </span>
+        </div>
+      )}
       <div
         data-slot="review-fold"
         className={cn(
@@ -291,7 +300,7 @@ export const FileBox = React.memo(function FileBox({
       >
         <div className="min-h-0 min-w-0 overflow-clip" inert={!shown}>
           <div ref={body}>
-            {from !== undefined && !bothPaths && (
+            {from !== undefined && !bothPaths && !alone && (
               <MovedLine from={from} to={path} />
             )}
             {offer ? (
@@ -309,6 +318,7 @@ export const FileBox = React.memo(function FileBox({
                 // columns.
                 layout={file.isNew || file.isDeleted ? "unified" : layout}
                 wrap={wrap}
+                oneNumber={alone}
                 scroller={scroller}
                 fades={waited}
                 onAgain={() => {
@@ -351,6 +361,7 @@ function FileBody({
   content,
   layout,
   wrap,
+  oneNumber,
   scroller,
   fades,
   onAgain,
@@ -360,6 +371,7 @@ function FileBody({
   content: FileContent
   layout: DiffLayout
   wrap: boolean
+  oneNumber: boolean
   scroller: HTMLElement | null
   fades: boolean
   onAgain: () => void
@@ -385,6 +397,7 @@ function FileBody({
           content={shown}
           layout={layout}
           wrap={wrap}
+          oneNumber={oneNumber}
           scroller={scroller}
           fades={fades}
           {...notes}
@@ -402,6 +415,7 @@ function FileRows({
   content,
   layout,
   wrap,
+  oneNumber,
   scroller,
   fades,
   ...notes
@@ -409,6 +423,7 @@ function FileRows({
   content: Extract<FileContent, { kind: "text" }>
   layout: DiffLayout
   wrap: boolean
+  oneNumber: boolean
   scroller: HTMLElement | null
   fades: boolean
 } & FileNotes) {
@@ -442,6 +457,7 @@ function FileRows({
             onTarget={notes.onTarget}
             onSheet={notes.onSheet}
             windowed
+            oneNumber={oneNumber}
             scroller={scroller}
           />
         </div>

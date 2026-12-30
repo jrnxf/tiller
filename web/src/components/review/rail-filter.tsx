@@ -25,6 +25,7 @@ export function RailFilter({
   onEnter,
   onDown,
   onLeave,
+  touch = false,
 }: {
   field: React.RefObject<HTMLInputElement | null>
   filter: string
@@ -38,6 +39,8 @@ export function RailFilter({
   onDown: () => void
   /** Escape: the field is empty, and the focus goes to the diffs. */
   onLeave: () => void
+  /** 44px inside the border, for a thumb, with no key. */
+  touch?: boolean
 }) {
   const onKeyDown = (event: React.KeyboardEvent) => {
     // The keys of an input method belong to the word that it makes.
@@ -50,8 +53,16 @@ export function RailFilter({
     event.preventDefault()
   }
   return (
-    <div className="flex shrink-0 items-center gap-1 px-2 pt-2.5 pb-1.5">
-      <InputGroup size="sm" className="min-w-0 flex-1">
+    <div
+      className={cn(
+        "flex shrink-0 items-center gap-1",
+        !touch && "px-2 pt-2.5 pb-1.5",
+      )}
+    >
+      <InputGroup
+        size={touch ? "default" : "sm"}
+        className={cn("min-w-0 flex-1", touch && "h-11.5")}
+      >
         <InputGroupAddon>
           <SearchIcon aria-hidden className="size-3.5" />
         </InputGroupAddon>
@@ -64,18 +75,20 @@ export function RailFilter({
           autoCapitalize="off"
           spellCheck={false}
           enterKeyHint="go"
+          className={cn(touch && "h-full")}
           value={filter}
           onChange={(event) => onFilter(event.target.value)}
           onKeyDown={onKeyDown}
         />
         <InputGroupAddon align="inline-end">
           {filter === "" ? (
-            <Kbd size="sm">{keyLabel(KEY)}</Kbd>
+            !touch && <Kbd size="sm">{keyLabel(KEY)}</Kbd>
           ) : (
             <InputGroupButton
               size="icon-xs"
               aria-label="Clear the filter"
               title="Clear the filter"
+              className={cn(touch && "-mr-2 size-11")}
               onClick={() => {
                 onFilter("")
                 field.current?.focus()
@@ -91,8 +104,9 @@ export function RailFilter({
         aria-pressed={hides}
         onClick={() => onHide(!hides)}
         data-slot="review-hide-viewed"
+        className={cn(touch && "size-11")}
       >
-        <EyeOffIcon className={cn("size-3.5", ICON)} />
+        <EyeOffIcon className={cn(touch ? "size-5" : "size-3.5", ICON)} />
       </IconButton>
     </div>
   )

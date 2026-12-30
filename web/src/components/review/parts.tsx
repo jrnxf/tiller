@@ -127,20 +127,23 @@ export function countsWord(file: ChangedFile): string | null {
   return null
 }
 
-/** The marks and the counts after the name of a file of the review. */
-export function FileFacts({
-  file,
-  counted,
-}: {
+type Facts = {
   file: ReviewFile
   /** The counts of the diff, for a file that the list did not count. */
   counted?: { added: number; removed: number }
-}) {
-  const word = countsWord(file)
-  const all = file.uncounted ? counted : file
-  // A file that only moved has no line to count: "renamed" says it all.
-  const still = file.from !== undefined && all?.added === 0 && !all.removed
-  const counts = still ? undefined : all
+}
+
+/** The marks and the counts after the name of a file of the review. */
+export function FileFacts(facts: Facts) {
+  return (
+    <>
+      <FileMarks file={facts.file} />
+      <FileCounts {...facts} />
+    </>
+  )
+}
+
+export function FileMarks({ file }: Pick<Facts, "file">) {
   return (
     <>
       {file.unreadable && (
@@ -169,15 +172,20 @@ export function FileFacts({
           className="size-1.5 shrink-0 rounded-full bg-muted-foreground/60"
         />
       )}
-      {word !== null ? (
-        <span className="shrink-0 meta-size text-muted-foreground">{word}</span>
-      ) : counts === undefined ? null : (
-        <Counts
-          added={counts.added}
-          removed={counts.removed}
-          className={COUNTS}
-        />
-      )}
     </>
   )
+}
+
+/** The counts of a file, or the word that stands for them. */
+export function FileCounts({ file, counted }: Facts) {
+  const word = countsWord(file)
+  if (word !== null)
+    return (
+      <span className="shrink-0 meta-size text-muted-foreground">{word}</span>
+    )
+  const all = file.uncounted ? counted : file
+  // A file that only moved has no line to count: "renamed" says it all.
+  const still = file.from !== undefined && all?.added === 0 && !all.removed
+  if (all === undefined || still) return null
+  return <Counts added={all.added} removed={all.removed} className={COUNTS} />
 }

@@ -625,9 +625,11 @@ A thread can run in a new git worktree of its repository, so two threads of one 
   - It restores them with `git restore --source <snapshot> --worktree --pathspec-from-file=- --pathspec-file-nul`. A changed file comes back changed, a deleted file is deleted again, and an untracked file comes back untracked.
   - A restore of the whole tree would undo each commit that landed on the branch after the archive. `git restore` also refuses a restore with no path.
   - A path that a commit after the archive also changed keeps the file of the branch. The runner finds such paths with `git diff --name-only <snapshot>^ HEAD`. Then it keeps the ref and logs the paths, so no change is lost (rule 10). With no such path, it deletes the ref.
+  - When the folder holds something that is not a worktree of this repository, the runner refuses with `worktree_failed` and touches nothing. The thread stays archived and the snapshot stays. The first turn of a new worktree fails in the same way.
 - A `thread.delete` removes the folder and the ref. The branch stays: a pull request may need it.
 - A file that git ignores (such as `node_modules`) is not kept. An unarchive does not bring it back.
 - A worktree folder that is gone, such as after `rm -rf`: the runner drops the lock of the thread, runs `git worktree prune` and sets `removed` in the summary. A new message in that thread gets the refusal `worktree_gone`. An unarchive makes it again.
+- A new message of the owner in an archived thread unarchives it first, with the steps above, and then starts the turn. When the unarchive is refused, the message gets the same refusal, and the thread stays archived. A message of an agent does not unarchive a thread: the owner put it away.
 
 **The lock.** git refuses to remove or move a locked worktree, also with one `--force`, and a prune skips it. So each worktree that the runner makes has a lock, and a cleanup by an agent or by hand does not take the folder of a thread. The [issue file](../automations/issues/21-lock-thread-worktrees.md) lists each path and what the lock does not stop.
 
