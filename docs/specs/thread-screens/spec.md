@@ -279,7 +279,7 @@ Round 12: a text field, then one row of controls under it.
 - `whileBusy` is `queue`: the message goes to the queue. The queue list sits above the field, each message with a remove button (`queue.remove`).
 - `whileBusy` is `steer`: the send button says "Steer", and the message goes into the live turn (`how: "steer"`). "Queue" beside it, or Cmd+Enter (Ctrl+Enter), sends `how: "auto"`, so the message waits for the next turn. A queued message of the owner has a "Steer" button (`queue.steer`). The message shows in the turn from the send. Until the agent reads it, it is faded with a clock beside it, after the last text of the turn. Then it stays where the agent read it.
 - `whileBusy` is `none`: send is off while a turn runs. With `interrupt` true, only "Send now" shows.
-- On a phone under 390px, "Queue" and "Send now" have a row of their own over the foot. The mode and the model keep their place and their names when the owner types, and no button that sends or stops comes under them.
+- On a phone, "Queue" and "Send now" have a row of their own over the foot. The mode and the model keep their place and their names when the owner types, and no button that sends or stops comes under them.
 - `interrupt` is true: a second action, "Send now", cuts the turn and sends (`how: "interrupt"`). On a runner thread, this writes `run.cancel` and then the `user.message` of the interrupt, which starts the next turn (section 2.1). The old turn keeps its fold, and no "You stopped this turn." line shows (section 5.3).
 - The stop button replaces the send button while the field is empty. It sends `turn.cancel` with the id of the turn.
 

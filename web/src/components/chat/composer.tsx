@@ -114,9 +114,9 @@ export type ComposerShellProps = (PlainField | HostField) & {
   tools?: React.ReactNode
   /**
    * Other ways to send, as "Queue": they show only with a message to send, and
-   * stand before the options. On a phone under 390px they take a row of their
-   * own over the foot, so an option keeps its place and its name when the
-   * owner types, and no button that sends comes under a tap on it.
+   * stand before the options. On a phone they take a row of their own over the
+   * foot, so an option keeps its place and its name when the owner types, and
+   * no button that sends comes under a tap on it.
    */
   sends?: React.ReactNode
   /** The options before Send, as a model menu. */
@@ -306,9 +306,14 @@ export function ComposerShell({
             className={cn(
               "flex-wrap",
               // The gap over the foot is the touch area of its buttons.
-              phone && "gap-x-0.5 gap-y-2 min-[390px]:flex-nowrap",
+              phone && "gap-x-0.5 gap-y-2",
             )}
           >
+            {phone && sends && (
+              <div className="flex basis-full items-center gap-0.5">
+                {sends}
+              </div>
+            )}
             <PromptInputTools
               className={cn("relative min-h-8", phone && "shrink-0")}
             >
@@ -384,16 +389,10 @@ export function ComposerShell({
                 </div>
               )}
             </PromptInputTools>
-            {phone && sends && (
-              <div className="flex shrink-0 items-center gap-0.5 max-[389px]:order-first max-[389px]:basis-full min-[390px]:ml-auto">
-                {sends}
-              </div>
-            )}
             <PromptInputTools
               className={cn(
                 "ml-auto min-h-8 flex-wrap justify-end-safe",
-                phone && "min-w-0 flex-nowrap gap-0.5 max-[389px]:flex-1",
-                phone && Boolean(sends) && "min-[390px]:ml-0",
+                phone && "min-w-0 flex-1 flex-nowrap gap-0.5",
               )}
             >
               {!phone && sends}
