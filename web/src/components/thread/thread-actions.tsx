@@ -27,6 +27,16 @@ export type ThreadActions = {
 
 const ThreadActionsContext = React.createContext<ThreadActions | null>(null)
 
+/**
+ * Whether the field of the composer holds nothing: no text, no file and no
+ * note. False until the composer says it. Apart from the actions, so a draft
+ * that starts draws only the parts that read it.
+ */
+const FieldEmptyContext = React.createContext<{
+  empty: boolean
+  report: (empty: boolean) => void
+}>({ empty: false, report: () => undefined })
+
 export function ThreadActionsProvider({
   client,
   threadId,
@@ -50,10 +60,31 @@ export function ThreadActionsProvider({
     () => ({ ...base, folder, title }),
     [base, folder, title],
   )
-  return <ThreadActionsContext value={value}>{children}</ThreadActionsContext>
+  const [empty, report] = React.useState(false)
+  const draft = React.useMemo(() => ({ empty, report }), [empty])
+  return (
+    <ThreadActionsContext value={value}>
+      <FieldEmptyContext value={draft}>{children}</FieldEmptyContext>
+    </ThreadActionsContext>
+  )
 }
 
 /** The actions of the thread page around the caller. Null outside one. */
 export function useThreadActions(): ThreadActions | null {
   return React.use(ThreadActionsContext)
+}
+
+/** Whether the field of the composer holds nothing. */
+export function useFieldEmpty(): boolean {
+  return React.use(FieldEmptyContext).empty
+}
+
+/** Tells the page around the composer whether its field holds nothing. */
+export function useReportFieldEmpty(empty: boolean): void {
+  const { report } = React.use(FieldEmptyContext)
+  // Before the paint and the next press.
+  React.useLayoutEffect(() => {
+    report(empty)
+    return () => report(false)
+  }, [empty, report])
 }

@@ -93,11 +93,14 @@ const MOTION =
   "duration-150 ease-out data-open:animate-in data-open:fade-in-0 data-closed:pointer-events-none data-closed:animate-out data-closed:fade-out-0"
 
 /**
- * A title of the lightbox: up to four lines, and then it scrolls. The half of
- * a fifth line says that there is more.
+ * A title of the lightbox. A caption shows in full: the runner stops it at 200
+ * characters. A file name can be longer, so it ends after four lines.
  */
-const TITLE =
-  "max-h-22.5 max-w-3xl overflow-hidden text-sm font-medium wrap-anywhere"
+const titleClass = (file: ViewFile) =>
+  cn(
+    "max-w-3xl text-sm font-medium wrap-anywhere",
+    file.caption === undefined && "line-clamp-4",
+  )
 
 function Lightbox({
   files,
@@ -113,9 +116,13 @@ function Lightbox({
   close: () => void
 }) {
   const save = useSaveFile()
+  const popup = React.useRef<HTMLDivElement>(null)
   const closeButton = React.useRef<HTMLButtonElement>(null)
   const many = files.length > 1
-  const step = (by: number) => go((index + by + files.length) % files.length)
+  const step = (by: number) => {
+    popup.current?.scrollTo({ top: 0 })
+    go((index + by + files.length) % files.length)
+  }
   const arrow = (by: number, label: string, icon: React.ReactNode) => (
     <div
       className={cn(
@@ -139,11 +146,14 @@ function Lightbox({
         className={cn("fixed inset-0 z-50 bg-black/90", MOTION)}
       />
       <DialogPrimitive.Popup
+        ref={popup}
         data-slot="file-lightbox"
         initialFocus={closeButton}
         className={cn(
+          // A long caption at a zoom of 200% is taller than half of the window.
+          // The image keeps the other half, and the rest scrolls.
           // oxlint-disable-next-line shadcn/no-arbitrary-values -- the safe areas of the phone, which no scale step holds
-          "fixed inset-0 z-50 flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-white outline-none",
+          "fixed inset-0 z-50 flex scrollbar-thin scrollbar-thumb-white/40 scrollbar-track-transparent flex-col overflow-y-auto pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-white outline-none",
           MOTION,
         )}
         onKeyDown={(event) => {
@@ -164,15 +174,11 @@ function Lightbox({
                 aria-hidden
                 className="invisible pb-5"
               >
-                <div className={TITLE}>{one.caption ?? one.name}</div>
+                <div className={titleClass(one)}>{one.caption ?? one.name}</div>
               </div>
             ))}
             <div>
-              <DialogPrimitive.Title
-                // A new title starts at its top.
-                key={index}
-                className={cn(TITLE, "scroll-fade-y overflow-y-auto")}
-              >
+              <DialogPrimitive.Title className={titleClass(file)}>
                 {file.caption ?? file.name}
               </DialogPrimitive.Title>
               <div className="pt-1 text-xs text-white/60 num">
@@ -198,7 +204,7 @@ function Lightbox({
             <XIcon />
           </DialogPrimitive.Close>
         </div>
-        <div className="relative min-h-0 flex-1">
+        <div className="relative min-h-1/2 flex-1">
           <Stage
             // The same bytes can be in a message twice.
             key={`${index} ${file.key}`}

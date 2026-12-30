@@ -19,6 +19,20 @@ export function isTextTarget(target: EventTarget | null): boolean {
 export const KEYLESS = "data-keyless"
 
 /**
+ * The mark of a link to the page that already shows, on the row of the open
+ * thread. A click on the row leaves the focus there, so a key of the page works
+ * on it as if nothing had the focus.
+ */
+export const OPEN_ROW = "data-open-row"
+
+/** True in a link to another page, where the browser has keys of its own. */
+export function isLinkTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  const link = target.closest("a[href]")
+  return link !== null && !link.hasAttribute(OPEN_ROW)
+}
+
+/**
  * A dialog, a sheet, a menu or a list that takes the keys while it is open.
  * A toast has the role dialog or alertdialog too, but it does not take the
  * keys.
