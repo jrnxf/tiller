@@ -1,7 +1,8 @@
 // Each test name is the bug that it guards, as docs/testing.md asks.
 import { expect, test } from "bun:test"
 
-import { wholeImage } from "./whole-image"
+import { animationOf } from "./png.fixtures"
+import { IMAGE_FRAMES, wholeImage } from "./whole-image"
 
 /** One small image of each type, as a browser or an encoder wrote it. */
 const IMAGES = [
@@ -57,6 +58,18 @@ test.each(IMAGES)(
     const result = wholeImage(new Uint8Array(other))
     const kept = result.ok ? result.bytes.byteLength : 0
     expect(kept).toBeLessThanOrEqual(type === "webp" ? bytes.byteLength : 0)
+  },
+)
+
+// Bug: 10 MiB of empty frames blocked the runner for up to 0.3s.
+test.each(["gif", "webp", "png"] as const)(
+  "an animated %s of any number of frames is walked to its end",
+  (type) => {
+    expect(wholeImage(animationOf(type, IMAGE_FRAMES)).ok).toBe(true)
+    expect(wholeImage(animationOf(type, IMAGE_FRAMES + 1))).toEqual({
+      ok: false,
+      problem: "frames",
+    })
   },
 )
 

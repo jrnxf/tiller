@@ -43,7 +43,11 @@ import { z } from "zod"
 
 import { attachmentLimits, MIB } from "../attachments/limits"
 import { AttachmentRefused } from "../attachments/store"
-import { IMAGE_PIXELS, wholeImage } from "../attachments/whole-image"
+import {
+  IMAGE_FRAMES,
+  IMAGE_PIXELS,
+  wholeImage,
+} from "../attachments/whole-image"
 import { defineTool, fail, ok, type ThreadTool } from "./tool"
 
 import type {
@@ -441,6 +445,9 @@ async function readImage(
   if (image.ok) return image
   if (image.problem === "pixels") {
     return `${name} was not shown: it is ${image.width} by ${image.height} pixels, and an image can have at most ${IMAGE_PIXELS / 1e6} million. Make it smaller, then show it.`
+  }
+  if (image.problem === "frames") {
+    return `${name} was not shown: it has more than ${IMAGE_FRAMES} frames, the most of an animation. Make it shorter or use fewer frames a second, then show it.`
   }
   return `${name} was not shown: it starts as an image, but it is not a whole one. Save it again, then show it.`
 }

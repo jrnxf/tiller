@@ -11,6 +11,10 @@ Spec: [diagrams and images in replies](../spec.md), section 4.2. Depends on: not
 3. Write the design as one section of the spec: what option (b) needs in the runner, the protocol, the door and the page, and its threat list (a link that leaves the folder, an SVG with a script, a huge file, a file with a secret that the agent names by mistake).
 4. Build it: a tool of the thread tools copies the file to the attachments of the thread, with a size limit and a type check by content, and no SVG. The reply shows the image where the agent attached it.
 
+## Changes after the review of PR 1236
+
+1. An animation has at most 3,000 frames: one minute at 50 frames a second, the fastest that a GIF plays in a browser. The longest of 51 animations of well-known project pages had 600 frames, and the median 111 (measured on 2026-12-30). X takes [at most 350](https://docs.x.com/x-api/media/quickstart/best-practices), which would refuse 5 of those 51. An image has at most 50,000 other blocks too, because empty ones hold up the runner as long as frames do.
+
 ## Why
 
 A local image needs a new way for agent output to read a file of the Mac. The owner keeps the rule of the page: no text of a reply becomes a file read. A tool call is a step that the owner can see.
