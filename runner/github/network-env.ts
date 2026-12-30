@@ -40,6 +40,7 @@ function ghHelper(): string {
  * The environment of git in the fresh bare repository `dir`.
  *
  * - `github`: the remote is a `githubUrl`, and `gh` signs in.
+ * - `public`: a `githubUrl` with no login, for a fetch with no trusted `gh`.
  * - `other`: another remote, for a fetch only. It gets no credential helper,
  *   and `ssh` reads no config file: `~/.ssh/config` can name a command too.
  *
@@ -49,7 +50,7 @@ function ghHelper(): string {
  */
 export function networkEnv(
   dir: string,
-  remote: "github" | "other",
+  remote: "github" | "public" | "other",
 ): Record<string, string | undefined> {
   const helpers = remote === "github" ? ["", ghHelper()] : [""]
   const env: Record<string, string | undefined> = {
@@ -60,7 +61,7 @@ export function networkEnv(
     HOME: dir,
     // Empty: git runs no askpass program, `SSH_ASKPASS` included.
     GIT_ASKPASS: "",
-    ...(remote === "github" ? {} : { GIT_SSH_COMMAND: "ssh -F /dev/null" }),
+    ...(remote === "other" ? { GIT_SSH_COMMAND: "ssh -F /dev/null" } : {}),
     // No remote helper (`git-remote-<name>`) of a `<name>::` URL.
     GIT_ALLOW_PROTOCOL:
       process.env.GIT_ALLOW_PROTOCOL ?? "file:git:http:https:ssh",

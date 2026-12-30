@@ -14,13 +14,10 @@ import {
   copyFile,
   lstat,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   realpath,
-  rm,
 } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, sep } from "node:path"
 
 import { MissingTool, ownerTool, trustedPath } from "../system/tools"
@@ -32,6 +29,7 @@ import {
   type LimitedRun,
 } from "./limited"
 import { githubUrl, networkEnv } from "./network-env"
+import { inScratch } from "./scratch"
 
 /** The time limit of a local git call, in ms. */
 const LOCAL_LIMIT_MS = 10_000
@@ -464,6 +462,8 @@ async function checkFolderConfig(folder: string) {
 
 type Push = {
   folder: string
+  /** The data folder of the runner, for the bare repository of the push. */
+  data: string
   url: string
   branch: string
   checkedBase: () => Promise<string>
@@ -508,15 +508,24 @@ async function network(bare: Bare, args: string[]) {
   })
 }
 
+/** True when git got no login for an https remote, or one that it refused. */
+export function noLogin(said: string): boolean {
+  return /could not read (Username|Password)|Authentication failed|returned error: 401/i.test(
+    said,
+  )
+}
+
+/** The way out when `gh` is signed in, but with the wrong account. */
+export const OTHER_ACCOUNT =
+  "`gh auth switch` changes to another account that is signed in, and `gh auth login` adds one."
+
 /**
  * The error of a network call that failed: how to sign in when git got no
  * login, or one that GitHub refused, else `sentence`.
  */
 function networkError(said: string, sentence: string): GitError {
-  const signIn =
-    /could not read (Username|Password)|Authentication failed|returned error: 401/i
   return new GitError(
-    signIn.test(said) ? new GithubError("signed_out").message : sentence,
+    noLogin(said) ? new GithubError("signed_out").message : sentence,
   )
 }
 
@@ -574,7 +583,7 @@ async function checkRemoteBranch(
   if (listed.code !== 0) {
     throw networkError(
       listed.err,
-      "git could not list the branches of origin. Check that the machine that runs the agents can reach the remote, and that its `gh` login can see the repository.",
+      `git could not list the branches of origin. Check that the machine that runs the agents can reach the remote, and that its \`gh\` login can see the repository. ${OTHER_ACCOUNT}`,
     )
   }
   const lines = listed.out.split("\n")
@@ -630,7 +639,7 @@ async function push(bare: Bare, { url, branch }: Push, sha: string) {
   }
   throw networkError(
     said,
-    "git push failed. Check that the `gh` login of the machine that runs the agents can push to the repository. `gh auth login` signs in with another account.",
+    `git push failed. Check that the \`gh\` login of the machine that runs the agents can push to the repository. ${OTHER_ACCOUNT}`,
   )
 }
 
@@ -786,9 +795,7 @@ export async function pushBranch(request: Push) {
       "Use a regular clone or a linked git worktree for this folder.",
     )
   }
-  const dir = await mkdtemp(join(tmpdir(), "pr-open-"))
-  let base: string
-  try {
+  const base = await inScratch(request.data, async (dir) => {
     const bare = { dir, signal, env: githubEnv(dir) }
     const init = await git(dir, ["init", "--bare", "--template="], bare)
     if (init.code !== 0) {
@@ -813,7 +820,7 @@ export async function pushBranch(request: Push) {
     const pinned = await git(dir, ["update-ref", PUSH_TIP, sha], bare)
     if (pinned.code !== 0) throw new GitError(MISSING_OBJECTS)
 
-    base = await request.checkedBase()
+    const base = await request.checkedBase()
     if (!isBranchName(base)) {
       throw new GitError("The base is not a branch name.")
     }
@@ -848,10 +855,8 @@ export async function pushBranch(request: Push) {
       })
       for (const listener of pushListeners) listener(commonDir)
     }
-  } finally {
-    // Cleanup must not hide a push error or strand a successful push.
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
-  }
+    return base
+  })
 
   const tracked = await setUpstream(folder, branch, signal).catch(
     (error: unknown) => {

@@ -7,7 +7,7 @@ Wave 3. Spec: [tools for threads](../spec.md), section 5.5, and section 6, item 
 ## What
 
 1. `pr.open`, `pr.link`, `pr.read`, `pr.check_log` and `pr.update` in `runner/tools/pr.ts`, on the `gh` client of issue 04.
-2. `pr.open` pushes the branch of the place with `git push` and the git credentials of the owner, then runs `gh pr create`. It refuses the default branch and a branch with no commit ahead of the base. It links the new pull request with `by: tool` and asks the watch for a read at once.
+2. `pr.open` pushes the branch of the place with `git push` and the `gh` login of the runner user, then runs `gh pr create`. It refuses the default branch and a branch with no commit ahead of the base. It links the new pull request with `by: tool` and asks the watch for a read at once.
 3. `pr.link` refuses a pull request of another repository than the place.
 4. `pr.check_log` returns the last 300 lines of `gh run view --log-failed`.
 5. `pr.update` edits the title and the body, and runs `gh pr ready` when `ready` is true.
@@ -20,7 +20,7 @@ Wave 3. Spec: [tools for threads](../spec.md), section 5.5, and section 6, item 
 - Items 1 to 6 and 8 are in `runner/tools/pr.ts`, the `gh` client (`runner/github/client.ts`) and `runner/github/git.ts`. The `pr` tools reach the core through `pulls` of the tool runner.
 - `pr.open` links with `by: open` (owner pick 4 of the build plan), not `by: tool`. `pr.link` links with `by: link`.
 - `pr.open` checks the origin URL against the place and records the branch, commit and common git directory. It lists remote branches, fetches the base, counts commits ahead and pushes `<sha>:refs/heads/<branch>` in a temporary bare repository. It removes that repository before setting the upstream in the folder. If setting the upstream fails, it still opens and links the pull request and returns a warning.
-- The agent can edit the folder even while `pr.open` runs. The network calls use only the checked URL, the owner's git configuration and the folder's objects. They ignore the folder's config, hooks and promisor remotes. A missing object fails the push. Git output that exceeds the limit fails the check.
+- The agent can edit the folder even while `pr.open` runs. The network calls use only the checked URL, the `gh` login of the runner user and the folder's objects. They ignore the global and the system git config (runner issue 31), and the folder's config, hooks and promisor remotes. A missing object fails the push. Git output that exceeds the limit fails the check.
   - The folder must have its own `.git` directory or an entry in an outside clone's `worktrees` directory that points back to the folder. The temporary repository borrows loose objects and packs through a private directory without `info/alternates`. It skips alternate refs during fetch.
   - The tool still refuses explicit local push URLs and URL rewrites to avoid surprising the owner. It reads NUL-separated names and scopes.
   - Each git call has `core.hooksPath=/dev/null` and `--no-lazy-fetch`. The push has `--no-verify`. The owner runs hooks with a push in Bash, which asks for approval.

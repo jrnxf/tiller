@@ -241,6 +241,7 @@ export async function pushPlace(request: PlacePush) {
   }
   const { base, tracked } = await pushBranch({
     folder,
+    data: pulls.data,
     url: origin.url,
     branch,
     ...(signal === undefined ? {} : { signal }),

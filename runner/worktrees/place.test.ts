@@ -277,11 +277,43 @@ test("the fetch of a worktree base runs a program of the git config", async () =
     ask: {},
     text: "Fix login",
     root: tempFolder("worktree-root-"),
+    data: tempFolder("worktree-data-"),
   })
 
   expect(existsSync(mark)).toBe(false)
   expect(planned).toMatchObject({ plan: { base: fetched } })
   expect(sh(main, "rev-parse", "refs/remotes/origin/main")).toBe(fetched)
+})
+
+// Runner issue 31: a fetch that failed looked like an origin with no such
+// branch, so the thread got a new branch of that name from the default base.
+test("a thread on a teammate's branch starts from an old commit when the fetch fails", async () => {
+  const { main, origin } = repository()
+  const other = tempFolder("worktree-other-")
+  sh(other, "clone", "--quiet", origin, "app")
+  sh(join(other, "app"), "switch", "--quiet", "--create", "teammate")
+  const theirs = commit(join(other, "app"), "THEIRS.md", "one\n")
+  sh(join(other, "app"), "push", "--quiet", "origin", "teammate")
+  const plan = (branch: string) =>
+    planWorktree({
+      folder: main,
+      ask: { branch },
+      text: "Fix login",
+      root: tempFolder("worktree-root-"),
+      data: tempFolder("worktree-data-"),
+    })
+
+  sh(main, "remote", "set-url", "origin", join(main, "gone.git"))
+  expect(await plan("teammate")).toMatchObject({
+    refusal: { code: REFUSAL.worktreeFailed },
+  })
+
+  // An origin that answers: its branch, or a new one for a name it lacks.
+  sh(main, "remote", "set-url", "origin", origin)
+  expect(await plan("teammate")).toMatchObject({ plan: { base: theirs } })
+  expect(await plan("brand-new")).toMatchObject({
+    plan: { base: sh(main, "rev-parse", "main") },
+  })
 })
 
 test("a worktree of a repository that the owner never trusted starts", async () => {
@@ -310,6 +342,7 @@ test("a repository with a branch named tiller cannot start a worktree", async ()
     ask: {},
     text: "Fix login",
     root: tempFolder("worktree-root-"),
+    data: tempFolder("worktree-data-"),
   })
   if ("refusal" in planned) throw new Error(planned.refusal.message)
   sh(main, "branch", planned.plan.branch)

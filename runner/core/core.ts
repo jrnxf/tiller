@@ -31,6 +31,7 @@ import { startClock, type Clock } from "../clock/clock"
 import { sweepShellRecords } from "../drivers/claude/process"
 import { removeThreadHome } from "../drivers/claude/thread-home"
 import { draftGit } from "../github/draft"
+import { clearScratch } from "../github/scratch"
 import { EXIT_TIMEOUT_S } from "../launchd/plist"
 import { providerModes } from "../providers"
 import {
@@ -495,6 +496,7 @@ export function startRunner(options: RunnerOptions): Runner {
     folder: options.folder,
     ...(options.now ? { now: options.now } : {}),
   })
+  clearScratch(options.folder)
   const repositories = makeRepositories(store, {
     // Claude Code reads the trust of a folder at the start of a session, so
     // a turn that runs keeps the hooks it read. Stop it (runner spec 5.11).
@@ -927,6 +929,7 @@ export function startRunner(options: RunnerOptions): Runner {
       files: attachments,
       thread,
       copies,
+      dataFolder: options.folder,
       ...(options.worktreeRoot === undefined
         ? {}
         : { worktreeRoot: options.worktreeRoot }),
@@ -1133,6 +1136,7 @@ export function startRunner(options: RunnerOptions): Runner {
       ? null
       : {
           github,
+          data: options.folder,
           signIn: () => watch?.github(),
           rows: (thread) => (stopped ? [] : store.pullRequests(thread)),
           async link(thread, event, read) {

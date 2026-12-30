@@ -32,9 +32,18 @@ Severity: high. A push runs each time the owner opens or updates a PR from a thr
 - **A push of a workflow file** needs the `workflow` scope of the `gh` login, which an ssh key does not need. The error names `gh auth refresh -h github.com -s workflow`.
 - **The test transport** is as planned. The new test uses `GIT_SSH` for its fake ssh, because `core.sshCommand` in the environment would hide the one of the global config.
 
+- **The bare repository is in the data folder**, not in a folder of `mkdtemp` in the temp folder (`runner/github/scratch.ts`). A loop that wrote the config of the repository in the temp folder won 19 of 20 pushes. The folder has mode `0700`. The runner removes it after use, and at its start when a crash left one.
+- **A fetch says why it failed.** Before, a failed fetch looked like an origin with no such branch, so a thread on a teammate's branch started from an old commit under that name. Now the runner refuses a named branch that is not local with `worktree_failed` and the reason. A thread on the default base still starts, and the runner log gets the reason. No note of the app fits it.
+- **With no trusted `gh`, a fetch from GitHub runs with no login.** A public repository then works. A push still needs `gh`.
+- **The fetch uses the first URL of `origin`**, as `git fetch origin` does.
+
 ### Left open
 
-The bare repository is in the temp folder. An agent that can write the temp folder can change the config of that repository while a push or a fetch runs. This needs a race, and it was there before. A folder under the data folder of the runner would close it for an agent that cannot write there (issue 24).
+- **A driver that can write the data folder can still win the race.** The deny rule of the Claude driver covers the folder in each mode, except for a Bash command that runs outside the Bash sandbox in a form that Claude Code cannot read. Codex cannot write it in its workspace mode, and can with full access. An ACP agent has only its own sandbox (issue 24).
+- **A config hook at the last write of a fetch.** The fetch writes `refs/remotes/origin/<branch>` in the checkout. Git 2.54 runs a `reference-transaction` hook of the checkout's config at that write. The runner turns off each hook that it lists, but an agent can add one between the list and the write: a loop won 8 of 40 fetches. This is not a small fix:
+  - No git key turns off all config hooks. `hook.enabled=false` and `hook.reference-transaction.enabled=false` do not stop one (measured on git 2.54.0).
+  - With no ref written, the changes view counts the commits of teammates as the thread's own, because it reads the merge base with that ref. The upstream of a teammate's branch needs the ref too.
+  - A ref file that the runner writes itself breaks a repository that uses reftable.
 
 ### Rejected: a check of the config values
 
@@ -70,6 +79,7 @@ GitHub Desktop is the closest match: it resets the user's helpers and uses one h
 
 1. "a push and a fetch run no command of the global git config": a global gitconfig with a marker helper and a marker `core.sshCommand`, then a push and a fetch. No marker may appear.
 2. "the fetch of a worktree base runs a program of the git config": an `uploadpack` of the checkout's config with a marker, then the plan of a worktree. No marker may appear, and the base is the fetched commit.
+3. "a thread on a teammate's branch starts from an old commit when the fetch fails": a branch that only origin holds, and an origin that does not answer. The plan is refused. With an origin that answers, the plan takes its commit, and a name that origin lacks gets a new branch.
 
 ## Dependencies
 
