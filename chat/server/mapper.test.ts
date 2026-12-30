@@ -644,6 +644,34 @@ test("the status of an error of the model API is lost", () => {
   })
 })
 
+// Bug: auto mode could not check a call, so Claude Code refused it, and the
+// thread gave the first line of the good answer as the cause of the failure.
+test("a turn with a call that auto mode could not check names the call", () => {
+  const frames = load("text").map((message) =>
+    message.type === "result" && message.subtype === "success"
+      ? {
+          ...message,
+          is_error: true,
+          permission_denials: [
+            {
+              tool_name: "Bash",
+              tool_use_id: "toolu_1",
+              tool_input: { command: "touch made" },
+              auto_mode_unchecked: "no_verdict" as const,
+            },
+          ],
+        }
+      : message,
+  )
+  const mapper = createEventMapper({ now: () => 0 })
+  const result = finalResult(frames.flatMap((m) => mapper.map(m)))
+  expect(result).toMatchObject({
+    status: "error",
+    text: expect.any(String),
+    errors: [expect.stringContaining("Bash")],
+  })
+})
+
 // Bug: a session that stopped on a failure shows steps after the failure.
 test("a model call after the seal opens a step", () => {
   const mapper = createEventMapper({ now: () => 0 })

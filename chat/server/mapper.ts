@@ -728,7 +728,7 @@ export function createEventMapper(options: {
       usage: trusted ? runUsage(result) : noTokens(),
       text: success && result.result !== "" ? result.result : null,
       structuredOutput: success ? toJson(result.structured_output) : null,
-      errors: success ? [] : result.errors,
+      errors: success ? uncheckedActions(result) : result.errors,
     })
   }
 
@@ -908,6 +908,28 @@ export const MAX_LIVE_AGENTS = 64
 // older one Task.
 export function isAgentTool(name: string): boolean {
   return name === "Agent" || name === "Task"
+}
+
+/**
+ * The error of a turn that ended well, but in which auto mode could not
+ * check a call, so Claude Code refused it (`auto_mode_unchecked`, claude
+ * 2.1.337 and later). The `is_error` of its result is true, and its text is
+ * the whole answer. So with no error here, the thread shows the first line of
+ * the answer as the cause. A call that a retry ran is not in the list. A turn
+ * that an API error ended keeps the text of that error.
+ */
+function uncheckedActions(
+  result: Extract<SDKResultMessage, { subtype: "success" }>,
+): string[] {
+  if (!result.is_error || result.terminal_reason !== "completed") return []
+  const refused = result.permission_denials.filter(
+    (denial) => denial.auto_mode_unchecked !== undefined,
+  )
+  if (refused.length === 0) return []
+  const names = [...new Set(refused.map((denial) => denial.tool_name))]
+  return [
+    `Auto mode could not check some actions, so they did not run: ${names.join(", ")}. To run them, use another permission mode.`,
+  ]
 }
 
 function noTokens(): TokenCounts {
