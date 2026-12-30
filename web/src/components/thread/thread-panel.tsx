@@ -574,7 +574,8 @@ function PullRequests({
   onCommand: (command: PanelCommand) => void
   canStop: boolean
   pending: boolean
-  why: string
+  /** Null while the first read of the changes runs. */
+  why: string | null
 }) {
   if (panel.count === 0) {
     return (
@@ -583,7 +584,13 @@ function PullRequests({
         className="flex flex-col gap-1 rounded-lg border px-3.25 py-3"
       >
         <p className="text-ui font-medium">No pull request yet</p>
-        <p className="text-xs text-muted-foreground">{why}</p>
+        <p className="text-xs text-muted-foreground">
+          {why ?? (
+            <Skeleton render={<span />} className="box-decoration-clone">
+              <span className="invisible">{shipWhy({ kind: "none" })}</span>
+            </Skeleton>
+          )}
+        </p>
       </section>
     )
   }
@@ -1946,7 +1953,7 @@ function noPullRequestWhy(
   info: SourceInfo | null,
   step: GitStep,
   machineKey: string,
-) {
+): string | null {
   const changes = log.state?.changes
   if (typeof changes === "object" && changes.offGithub === true)
     return "Pull requests need an origin remote on github.com."
@@ -1965,6 +1972,11 @@ function noPullRequestWhy(
     case "working":
       return "The agent opens one when the work is done."
     default:
+      // Before the first read, nobody knows what is left to ship.
+      if (log.state === null || changes === "reading")
+        return log.state?.changesError === undefined
+          ? null
+          : "Could not read the changes."
       return shipWhy(step)
   }
 }
