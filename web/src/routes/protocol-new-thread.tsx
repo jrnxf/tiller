@@ -732,6 +732,9 @@ function reasonOf(error: unknown): string {
  */
 const waitsFor = (name: string) => `The message waits for ${name}.`
 
+/** The machine never said its branch, so no chip names the checkout. */
+const IN_CHECKOUT = "It starts in the checkout."
+
 /**
  * The app keeps no message for a machine that the owner added over SSH, so Send
  * is off. The chip above the line has the name.
@@ -1202,11 +1205,19 @@ function NewThreadPage({
     item === null ? null : macLineOf(item, trusted, setup, machine, branchPick)
   // Nothing keeps a message for the machine.
   const keepsNone = isOther(machine) && outboxAt(machine) === null
+  const awayText =
+    facts.runner === null
+      ? null
+      : keepsNone
+        ? NO_ANSWER
+        : branch === undefined && !branchPick.worktree
+          ? `${waitsFor(facts.runner.name)} ${IN_CHECKOUT}`
+          : waitsFor(facts.runner.name)
   const awayLine: MacLine | null =
-    away && facts.runner !== null
+    away && awayText !== null
       ? {
           slot: "new-thread-mac-off",
-          text: keepsNone ? NO_ANSWER : waitsFor(facts.runner.name),
+          text: awayText,
           Icon: WifiOffIcon,
         }
       : null
@@ -1759,7 +1770,7 @@ function NewThreadPage({
       ? null
       : limitLine(planLimits, provider.id, minute)
   const limitText = limit?.text ?? null
-  const awayText = awayLine?.text ?? null
+  const awayLineText = awayLine?.text ?? null
   const macs = facts.runners
     .map(({ name, state }) => (state === "offline" ? `${name} Offline` : name))
     .join("\n")
@@ -1770,12 +1781,12 @@ function NewThreadPage({
         ? null
         : {
             macs: macs.includes("\n") ? macs.split("\n") : [],
-            away: awayText,
+            away: awayLineText,
             chips: [NO_FOLDER, ...listed].map((one) => one.label),
             line: firstLine,
             limit: limitText,
           },
-    [phone, missing, draft, macs, awayText, listed, firstLine, limitText],
+    [phone, missing, draft, macs, awayLineText, listed, firstLine, limitText],
   )
   useSavedPhoneShape(phoneShape)
   const composerSlot = React.useRef<HTMLDivElement>(null)

@@ -256,7 +256,11 @@ export function WaitingThreadPage({
         <div className="mx-auto mt-auto flex w-full max-w-(--chat-width) flex-col gap-4">
           {!refused && place !== undefined && (
             <p className="text-center text-xs text-muted-foreground">
-              The thread starts in {place}.
+              The thread starts in{" "}
+              {command.worktree === undefined
+                ? "the checkout"
+                : "a new worktree"}{" "}
+              of {place}.
             </p>
           )}
           <PendingMessage
