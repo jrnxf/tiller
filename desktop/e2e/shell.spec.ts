@@ -146,6 +146,7 @@ test("the renderer can reach Node", async () => {
       "setShortcut",
       "setShowIn",
       "setTheme",
+      "showProjectFolder",
       "showRunnerLog",
       "showThreadHome",
       "startRunner",
