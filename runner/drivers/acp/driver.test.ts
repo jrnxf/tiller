@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 import { makeTokenRegistry } from "../../mcp/registry"
 import { AskRefused, type DriverSink } from "../../queue/types"
+import { unwritableCall } from "../../thread/cut"
 import { servedTools } from "../../tools/tool"
 import {
   driverContract,
@@ -684,6 +685,124 @@ test("a refused ACP ask makes a permanent rule and tells the owner nothing", asy
       : [],
   )
   expect(lines).toContain(why)
+})
+
+// Bug: the card of an ACP call shows no field at all, and a part of the call
+// that the SDK drops goes away with no sign. The request names only the call,
+// so its facts come from the update before it.
+test("the owner approves an ACP call and does not see what it does", async () => {
+  const record = recordingSink()
+  const { driver } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-1",
+          title: "Edit note.txt",
+          kind: "edit",
+          status: "pending",
+          rawInput: { mode: "force" },
+          content: [
+            { type: "diff", path: "/home/user/note.txt", newText: "two" },
+            { type: "patch", text: "a form of a later protocol" },
+          ],
+        }),
+        {
+          ...permission,
+          params: {
+            ...permission.params,
+            toolCall: { toolCallId: "call-1", rawInput: {} },
+          },
+        },
+      ]),
+      {
+        ...permissionReply({ outcome: "selected", optionId: "allow" }),
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Edit the note."))
+  await record.ended("turn-1")
+
+  const card = record.calls.find((call) => call.kind === "approval")
+  expect(card).toMatchObject({
+    request: {
+      toolName: "Edit",
+      question: "Edit note.txt",
+      fields: [
+        {
+          label: "Not shown",
+          value: "1 part of the call that this app cannot read",
+        },
+        { label: "mode", value: "force", raw: true },
+        { label: "File", value: "/home/user/note.txt" },
+        { label: "Write", value: "two" },
+      ],
+    },
+  })
+})
+
+// Bug: a very deep input makes the runner throw before the card, so the agent
+// gets an error in place of a deny, and the owner sees no reason. A deep
+// output throws too, and its step never ends.
+test("a deep input or output of an ACP call breaks the turn", async () => {
+  const record = recordingSink()
+  const { driver } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-1",
+          title: "Read note.txt",
+          kind: "read",
+          status: "pending",
+          rawInput: "deep:60000",
+        }),
+        permission,
+      ]),
+      {
+        ...permissionReply({ outcome: "selected", optionId: "reject" }),
+        answer: [
+          {
+            method: "session/prompt",
+            send: [
+              update({
+                sessionUpdate: "tool_call_update",
+                toolCallId: "call-1",
+                status: "failed",
+                rawOutput: "deep:60000",
+              }),
+              say("Skipped."),
+            ],
+            result: { stopReason: "end_turn" },
+          },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await record.ended("turn-1")
+
+  expect(record.calls.some((call) => call.kind === "approval")).toBe(false)
+  const events = record.calls.flatMap((call) =>
+    call.kind === "event" ? [call.event] : [],
+  )
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: "tool.result",
+      output: unwritableCall("Read"),
+    }),
+  )
+  // The step of the call ends as the agent said.
+  expect(events).toContainEqual(
+    expect.objectContaining({ type: "step.end", step: 1, status: "error" }),
+  )
 })
 
 // Bug risk: the scrub exists but the failure line of an agent that exits

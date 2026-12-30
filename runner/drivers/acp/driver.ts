@@ -15,7 +15,6 @@ import { Readable, Writable } from "node:stream"
 import { redactedSink, tokenRedactor } from "../../mcp/redact"
 import {
   AskRefused,
-  type ApprovalAsk,
   type ApprovalReply,
   type Driver,
   type DriverChoice,
@@ -34,10 +33,10 @@ import { cleanChoices } from "../../thread/choices"
 import { servedTools } from "../../tools/tool"
 import { endProcessGroup, killGroup } from "../claude/process"
 import { scrubSecrets } from "../scrub"
-import { makeAcpMap, noTokens, type MapOut } from "./map"
+import { approvalAsk } from "./asks"
+import { countContent, makeAcpMap, noTokens, type MapOut } from "./map"
 
 import type {
-  ApprovalOption,
   Draft,
   ResultEvent,
   TokenCounts,
@@ -343,13 +342,6 @@ function selectValues(
 
 const defaultChoice: DriverChoice = { value: "", label: "Default" }
 
-const approvalKinds = new Set<string>([
-  "allow_once",
-  "allow_always",
-  "reject_once",
-  "reject_always",
-])
-
 /**
  * The option of the agent that an answer of the owner names. Approve takes
  * only an allow-once option: the card shows Approve and Deny, so the owner
@@ -602,36 +594,13 @@ export function makeAcpDriver(
       return cancelled
     }
     const call = params.toolCall
-    const { step, toolName, input, out } = map.ask(call)
+    const { out, ...asked } = map.ask(call)
     emit(turn, out)
-    const options: ApprovalOption[] = params.options.flatMap((one) =>
-      approvalKinds.has(one.kind)
-        ? [
-            {
-              id: one.optionId,
-              label: one.name,
-              kind: one.kind as ApprovalOption["kind"],
-            },
-          ]
-        : [],
-    )
-    const ask: ApprovalAsk = {
-      step,
-      toolName,
-      toolUseId: call.toolCallId,
-      input,
-      reason: null,
-      question: call.title ?? `${agent.name} asks for permission.`,
-      effect: (call.locations ?? []).map((one) => one.path).join("\n"),
-      fields: [],
-      body: null,
-      calls: 1,
-      ...(options.length > 0 ? { options } : {}),
-    }
     const stop = Promise.withResolvers<null>()
     const cancelAsk = () => stop.resolve(null)
     turn.cancels.add(cancelAsk)
     try {
+      const ask = approvalAsk(agent.name, asked, params.options)
       const reply = await Promise.race([
         sink.approval(turn.id, ask),
         stop.promise,
@@ -816,12 +785,21 @@ export function makeAcpDriver(
       .onRequest("session/request_permission", ({ params }) =>
         p === null ? cancelled : onPermission(p, params),
       )
-    const connection = client.connect(
-      acp.ndJsonStream(
-        Writable.toWeb(stdin) as WritableStream<Uint8Array>,
-        Readable.toWeb(stdout) as ReadableStream<Uint8Array>,
-      ),
+    const stream = acp.ndJsonStream(
+      Writable.toWeb(stdin) as WritableStream<Uint8Array>,
+      Readable.toWeb(stdout) as ReadableStream<Uint8Array>,
     )
+    const connection = client.connect({
+      ...stream,
+      readable: stream.readable.pipeThrough(
+        new TransformStream({
+          transform(message, controller) {
+            countContent(message)
+            controller.enqueue(message)
+          },
+        }),
+      ),
+    })
     const started: Proc = {
       child,
       connection,

@@ -4,6 +4,8 @@
 //
 // A text or a thought streams as deltas. Its step ends, with the whole text,
 // when the next kind of update comes, or at the end of the turn.
+import { writable } from "../../thread/cut"
+
 import type {
   ContentBlock,
   PlanEntry,
@@ -39,6 +41,8 @@ type ToolStep = {
   startedAt: number
   /** The fields of the call so far: an update holds only what changed. */
   call: ToolCallUpdate
+  /** The items of its content that the SDK could not read, and dropped. */
+  lost: number
   /** True once the `tool.input` went out. */
   inputSent: boolean
   /** The text of the content of the call so far. */
@@ -119,7 +123,37 @@ function contentText(content: readonly ToolCallContent[]): string {
 
 function stringify(value: unknown): string {
   if (value === undefined || value === null) return ""
-  return typeof value === "string" ? value : JSON.stringify(value)
+  if (typeof value === "string") return value
+  // A very deep value makes `JSON.stringify` throw, and the step never ends.
+  return writable(value)
+    ? JSON.stringify(value)
+    : "The output nests too deep to show."
+}
+
+/** The key of `_meta` where `countContent` leaves its count. */
+const COUNT_KEY = "tiller/content"
+
+/**
+ * Counts the content of a tool call in a message of the agent, before the
+ * SDK reads it. The SDK drops an item that it does not know with no sign, and
+ * an approval card must say that a part of the call is missing.
+ */
+export function countContent(message: unknown) {
+  if (!isObject(message) || !isObject(message.params)) return
+  const { toolCall, update } = message.params
+  const call = isObject(toolCall) ? toolCall : update
+  if (!isObject(call) || call.content == null) return
+  call._meta = {
+    ...(isObject(call._meta) ? call._meta : {}),
+    [COUNT_KEY]: Array.isArray(call.content) ? call.content.length : 1,
+  }
+}
+
+/** The items that the SDK dropped, or null for an update with no content. */
+function lostOf(call: ToolCall | ToolCallUpdate): number | null {
+  const count = call._meta?.[COUNT_KEY]
+  if (typeof count !== "number") return null
+  return Math.max(count - (call.content?.length ?? 0), 0)
 }
 
 /**
@@ -149,13 +183,20 @@ export function toolView(call: ToolCall | ToolCallUpdate): ToolView {
 }
 
 // The fields of an update over those of the call so far: an update holds
-// only what changed.
+// only what changed. An empty raw input says nothing, so it takes nothing away.
 function merge(
   known: ToolCallUpdate,
   next: ToolCall | ToolCallUpdate,
 ): ToolCallUpdate {
   const given = Object.entries(next).filter(
-    ([, value]) => value !== undefined && value !== null,
+    ([key, value]) =>
+      value !== undefined &&
+      value !== null &&
+      !(
+        key === "rawInput" &&
+        isObject(value) &&
+        Object.keys(value).length === 0
+      ),
   )
   return { ...known, ...Object.fromEntries(given) } as ToolCallUpdate
 }
@@ -240,7 +281,8 @@ export function makeAcpMap(options: {
     if (!given && !force) return []
     tool.inputSent = true
     // The kind can come with the input, and the name comes from the kind.
-    tool.toolName = toolView(call).name
+    const { name, input } = toolView(call)
+    tool.toolName = name
     return [
       {
         kind: "event",
@@ -249,7 +291,10 @@ export function makeAcpMap(options: {
           step: tool.step,
           toolName: tool.toolName,
           toolUseId: tool.toolUseId,
-          input: toolView(call).input,
+          // The store cannot write a very deep input: the step keeps the rest.
+          input: writable({ input })
+            ? input
+            : toolView({ ...call, rawInput: undefined }).input,
         },
       },
     ]
@@ -260,6 +305,7 @@ export function makeAcpMap(options: {
     const known = tools.get(call.toolCallId)
     if (known !== undefined) {
       known.call = merge(known.call, call)
+      known.lost = lostOf(call) ?? known.lost
       return out
     }
     const { name } = toolView(call)
@@ -270,6 +316,7 @@ export function makeAcpMap(options: {
       toolName: name,
       startedAt: now(),
       call: merge({ toolCallId: call.toolCallId }, call),
+      lost: lostOf(call) ?? 0,
       inputSent: false,
       output: "",
       live: "",
@@ -382,27 +429,22 @@ export function makeAcpMap(options: {
       }
     },
     /**
-     * The step, the name and the input of a call that asks for permission,
-     * starting it when the agent named it first here.
+     * The step and all that the agent said so far of a call that asks for
+     * permission, starting it when the agent named it first here.
      */
     ask(call: ToolCallUpdate): {
       step: number | null
-      toolName: string
-      input: JsonObject
+      call: ToolCallUpdate
+      lost: number
       out: MapOut[]
     } {
       const out = beginTool(call)
       const tool = tools.get(call.toolCallId)
       if (tool === undefined) {
-        return { step: null, ...toolView(call), toolName: "Tool", out }
+        return { step: null, call, lost: lostOf(call) ?? 0, out }
       }
       out.push(...sendInput(tool, true))
-      return {
-        step: tool.step,
-        toolName: tool.toolName,
-        input: toolView(tool.call).input,
-        out,
-      }
+      return { step: tool.step, call: tool.call, lost: tool.lost, out }
     },
     /**
      * A line for the owner, as a tool step that failed: the runner
