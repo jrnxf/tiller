@@ -6,7 +6,7 @@ import { liveOutputSink } from "./live-output"
 import type { ToolOutputEvent } from "@jrnxf/tiller/chat/protocol"
 
 // A secret of the environment, with a name that says so.
-const secret = "hunter2-hunter2-hunter2"
+const secret = "hunter2/hunter2-hunter2"
 // A password that only its URL gives away.
 const password = "swordfish-91-swordfish"
 
@@ -125,6 +125,15 @@ test("no part of a secret shows in the live output", () => {
         call.print("\u001b[0m".repeat(40_000) + secret.slice(0, 12))
         call.pass(1000)
         call.print(`${secret.slice(12)}\nnext\n`)
+      },
+    ],
+    [
+      "in two parts, the first with a slash after a long word and a gap",
+      (call) => {
+        call.print("\u001b[0m".repeat(40_000), { cut: true })
+        call.print("z".repeat(2000) + secret.slice(0, 8))
+        call.pass(1000)
+        call.print(`${secret.slice(8)}\nnext\n`)
       },
     ],
     [

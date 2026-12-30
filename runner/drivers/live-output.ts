@@ -249,7 +249,8 @@ function safeStart(call: Call, from: number): number | null {
       break
     }
   }
-  return start
+  // Nor inside a secret whose rest did not come yet.
+  return start !== null && start > pieceAt(text, secrets, 1) ? null : start
 }
 
 /**
@@ -269,19 +270,24 @@ function wordEnd({ text, gap }: Call, from: number): number | null {
   return /^[\uDC00-\uDFFF]/.test(text.slice(from, from + 1)) ? from + 1 : from
 }
 
-/** Where the end of the text starts that can still become a secret. */
-function heldAt(text: string, secrets: readonly string[]): number {
-  let held = text.length
+/** Where a secret starts that the text ends in the middle of, or its length. */
+function pieceAt(text: string, secrets: readonly string[], shortest: number) {
+  let piece = text.length
   for (const secret of secrets) {
     const most = Math.min(secret.length - 1, text.length)
-    for (let length = most; length >= PIECE_CHARS; length--) {
+    for (let length = most; length >= shortest; length--) {
       if (!text.endsWith(secret.slice(0, length))) continue
-      held = Math.min(held, text.length - length)
+      piece = Math.min(piece, text.length - length)
       break
     }
   }
+  return piece
+}
+
+/** Where the end of the text starts that can still become a secret. */
+function heldAt(text: string, secrets: readonly string[]): number {
+  const held = pieceAt(text, secrets, PIECE_CHARS)
   // The user part of a URL ends at its `@`: `https://user:password@host`.
   const url = text.lastIndexOf("://") + 3
-  if (url > 2 && !/[\s/@]/.test(text.slice(url))) held = Math.min(held, url)
-  return held
+  return url > 2 && !/[\s/@]/.test(text.slice(url)) ? Math.min(held, url) : held
 }
