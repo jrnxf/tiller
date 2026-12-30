@@ -83,8 +83,11 @@ const sends = new Map<string, Promise<SendEnd>>()
  */
 const retries = new Map<string, ThreadCreate>()
 
+/** Tells the other windows which draft a window sends. */
+const SEND_CHANNEL = "tiller-unsent-send"
+
 /** The lock of a send, over all windows of this device. */
-const lockName = (id: string) => `tiller-unsent-send ${id}`
+const lockName = (id: string) => `${SEND_CHANNEL} ${id}`
 
 /** A window can hear of the end of a send this long after its lock is free. */
 const HEAR_MS = 1000
@@ -113,6 +116,14 @@ async function sendsElsewhere(id: string): Promise<boolean> {
   if (navigator.locks === undefined || sends.has(id)) return false
   const { held = [] } = await navigator.locks.query()
   return !sends.has(id) && held.some(({ name }) => name === lockName(id))
+}
+
+/** Says to each other window that this one has the send of the draft. */
+function tellSend(id: string) {
+  const channel = new BroadcastChannel(SEND_CHANNEL)
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a BroadcastChannel takes no origin
+  channel.postMessage(id)
+  channel.close()
 }
 
 /** Waits for the send of another window. True: the thread started. */
@@ -226,7 +237,7 @@ function draftWriter(id: string) {
 }
 
 const FAILED_ELSEWHERE =
-  "Another window sent this draft, but no thread started. Send it again."
+  "Another window tried to send this draft. Look for its thread before you send it again."
 
 /** Keeps the draft of the page on this device, and its id in the address. */
 export function useUnsentWrites(
@@ -301,21 +312,30 @@ export function useUnsentWrites(
     }
   }, [running, path, router])
 
-  // The send that another window started.
+  // The send that another window started, before this page or after it.
   React.useEffect(() => {
     let closed = false
+    let following = false
     async function follow() {
-      if (!(await sendsElsewhere(id)) || closed) return
+      if (!(await sendsElsewhere(id)) || closed || following) return
+      following = true
       sendingElsewhere()
       const started = await endElsewhere(id)
+      following = false
       if (closed) return
       if (started) leave()
       else failed(FAILED_ELSEWHERE)
     }
     // With no answer about the locks, the press of Send asks again.
-    follow().catch(() => undefined)
+    const look = () => void follow().catch(() => undefined)
+    look()
+    const channel = new BroadcastChannel(SEND_CHANNEL)
+    channel.addEventListener("message", ({ data }) => {
+      if (data === id) look()
+    })
     return () => {
       closed = true
+      channel.close()
     }
   }, [id, leave])
 
@@ -366,6 +386,7 @@ export function useUnsentWrites(
         else if (mounted.current) onFailed(FAILED_ELSEWHERE)
         return null
       }
+      tellSend(id)
       return (end: SendEnd, retry?: ThreadCreate) => {
         if (retry === undefined) retries.delete(id)
         else retries.set(id, retry)

@@ -31,6 +31,11 @@ const photoFile = () =>
 /** A device: each `open` is a start of one more window on it. */
 function device(storage: StoragePort = memoryStorage()) {
   const clock = { now: 1_000_000_000_000 }
+  const followers = new Set<() => void>()
+  /** The `storage` event, in each window. */
+  const tell = () => {
+    for (const changed of followers) changed()
+  }
   const open = async () => {
     const kept = unsentBytes()
     let swept: Promise<void> = Promise.resolve()
@@ -38,11 +43,16 @@ function device(storage: StoragePort = memoryStorage()) {
       ...kept,
       drop: (gone) => (swept = kept.drop(gone)),
     }
-    const store = openUnsentStore({ storage, bytes, now: () => clock.now })
+    const store = openUnsentStore({
+      storage,
+      bytes,
+      follow: (changed) => followers.add(changed),
+      now: () => clock.now,
+    })
     await swept
     return store
   }
-  return { clock, open, storage }
+  return { clock, open, storage, tell }
 }
 
 test("a second window keeps its drafts", async () => {
@@ -168,6 +178,27 @@ test("a sent draft stays gone when a second window closes", async () => {
 
   clock.now += DAY + MINUTE
   expect((await open()).list()).toEqual([])
+})
+
+// The mark of a sent draft went on words that no message held.
+test("new words in a draft that was empty at the send stay", async () => {
+  const { clock, open, storage, tell } = device()
+  const [first, second] = [await open(), await open()]
+  first.write("one", fields("Add a test"))
+  const sent = storage.get(UNSENT_KEY) ?? ""
+  first.remove("one")
+  // A write that did not see the mark yet: the draft stays gone.
+  storage.set(UNSENT_KEY, sent)
+  tell()
+  expect(second.read("one")).toBeNull()
+
+  first.write("two", fields("Fix the header"))
+  second.write("two", fields(""))
+  first.remove("two")
+  clock.now += 1000
+  second.write("two", fields("Fix the footer"))
+  tell()
+  expect(second.read("two")?.text).toBe("Fix the footer")
 })
 
 test("refused words go to storage later, but not over newer ones", async () => {

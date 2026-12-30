@@ -128,6 +128,8 @@ test("two windows that send one draft start one thread", async ({
   await sendOf(page).click()
   await asked
 
+  // The window that was open already hears of the send.
+  await expect(sendOf(second).getByRole("status")).toBeVisible()
   await field(second).press("Enter")
   await expect(sendOf(second).getByRole("status")).toBeVisible()
 
