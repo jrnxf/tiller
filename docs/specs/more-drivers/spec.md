@@ -195,7 +195,7 @@ The modes are the three presets of Codex:
 | `auto` | Auto | `workspace-write` | `on-request` | Works in a sandbox, asks before a step leaves it |
 | `full-access` | Full access | `danger-full-access` | `never` | Runs all, with no sandbox and no questions |
 
-The driver sends the line with the mode, and the menu shows it under the name. A mode with no line, as one of an older runner or of an ACP agent, shows its name only.
+The driver sends the line with the mode, and the menu shows it under the name. A mode of an ACP agent shows the `description` that the agent sends for it, as plain text in one line: the runner removes control and direction characters and keeps at most 200 characters, and the menu ends a line that does not fit with an ellipsis. A mode with no line, as one of an older runner or of an ACP agent that sends no description, shows its name only.
 
 **A thread with no folder.** It runs in the home folder, so the `auto` mode gives it the `read-only` sandbox in place of `workspace-write` (runner issue 29, case 2). The workspace-write sandbox would let its agent write each file in the home folder but the `.git`, `.codex` and `.agents` at its top: the git config and hooks of each repository there, the shell startup files and `.ssh/authorized_keys`. Such a thread writes no file, not even in its temp folder. It can still ask the owner to approve a command or a file change, once or for the rest of the session. The `read-only` and `full-access` modes do not change.
 

@@ -26,7 +26,12 @@ export function ChoiceText({ id, choice }: { id: string; choice: PickChoice }) {
       <span id={`${id}-name`} className="truncate">
         {choice.label}
       </span>
-      <span id={`${id}-line`} className="text-xs/4 text-muted-foreground">
+      {/* An ACP agent can send a long line: it ends in an ellipsis. A narrow
+          phone gives it two rows, as the lines of Codex need them there. */}
+      <span
+        id={`${id}-line`}
+        className="line-clamp-1 text-xs/4 wrap-anywhere text-muted-foreground max-[374px]:line-clamp-2"
+      >
         {choice.line}
       </span>
     </span>
