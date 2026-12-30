@@ -292,8 +292,14 @@ test("an edited note sends with its edited comment", async () => {
   await expect(page.locator("[data-slot=note-chip]")).toHaveCount(1)
   expect(sentComments()).toEqual([])
 
+  // The button by a selection counted as an open dialog, so the letters of
+  // the owner got lost.
   const message = page.getByRole("textbox", { name: "Message" })
-  await message.fill("See the note.")
+  await message.blur()
+  await selectInAnswer("first rider")
+  await expect(page.locator("[data-slot=add-note]")).toBeVisible()
+  await page.keyboard.type("See the note.")
+  await expect(message).toHaveText("See the note.")
   await message.press("Enter")
   await expect.poll(sentComments).toEqual([["bold-saved"]])
   await expect(page.locator("[data-slot=note-chip]")).toHaveCount(0)

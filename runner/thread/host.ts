@@ -108,6 +108,7 @@ import {
   type TurnEnd,
 } from "../restart/rule"
 import { LinkHeld, NO_SECTION_MARKS } from "../store/store"
+import { causeId } from "../tools/ids"
 import { copyIncluded, INCLUDE_FILE } from "../worktrees/include"
 import { lockWorktree, readLock, unlockWorktree } from "../worktrees/lock"
 import {
@@ -546,6 +547,8 @@ export type HostOptions = {
 export type ThreadFacts = {
   title?: string
   archived: boolean
+  /** When the thread went to the archive, while it is there. */
+  archivedAt?: number
   provider: string
   place: ThreadPlace
   model: string
@@ -659,6 +662,8 @@ type Facts = {
    */
   firstLine?: string
   archived: boolean
+  /** The time of the entry that archived the thread. Null: not archived. */
+  archivedAt: number | null
   parent?: string
   /** The automation that sent the first message. Null: another sender. */
   origin?: AutomationFrom | null
@@ -774,6 +779,7 @@ function emptyFacts(): Facts {
     provider: "",
     place: {},
     archived: false,
+    archivedAt: null,
     firstAt: null,
     listPlace: EMPTY_PLACE_FOLD,
     seq: 0,
@@ -875,7 +881,13 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       return
     case "thread.update":
       if (event.title !== undefined) facts.title = event.title
-      if (event.archived !== undefined) facts.archived = event.archived
+      if (event.archived !== undefined) {
+        // A second archive keeps the time of the first one.
+        facts.archivedAt = event.archived
+          ? (facts.archivedAt ?? entry.at)
+          : null
+        facts.archived = event.archived
+      }
       if (event.model !== undefined)
         facts.settings.model = savedValue(event.model, thread)
       if (event.model !== undefined || event.effort !== undefined) {
@@ -3501,7 +3513,15 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // (runner issue 14). A turn in a missing folder would start in no
     // folder, so a new message waits for an unarchive.
     findGone()
+    // The owner writes to the thread again, so it leaves the archive, and
+    // its worktree comes back with it. A message of an agent does not take
+    // out what the owner put away.
+    const unarchives =
+      command.type === "message.send" &&
+      facts.archived &&
+      (command.from === undefined || isDeviceFrom(command.from))
     if (
+      !unarchives &&
       ownWorktree?.removedAt != null &&
       (command.type === "message.send" || command.type === "turn.retry")
     ) {
@@ -3534,6 +3554,22 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           const receipt = refused(command, problem)
           keepReceipt(command, receipt)
           return receipt
+        }
+        if (unarchives) {
+          // Its own command, so a worktree comes back by the same steps, and
+          // a retry after a crash finds its receipt.
+          const back = await run({
+            id: causeId(`unarchive:${command.id}`),
+            thread,
+            type: "thread.update",
+            archived: false,
+          })
+          if (closed) throw new HostStopped(thread)
+          if (back.state === "refused") {
+            const receipt = refused(command, back.reason)
+            keepReceipt(command, receipt)
+            return receipt
+          }
         }
         // The agent stands at the card of a plan, so words about the plan go
         // to it now, not after its turn.
@@ -4372,6 +4408,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     facts: () => ({
       ...titleOf(facts),
       archived: facts.archived,
+      ...(facts.archivedAt === null ? {} : { archivedAt: facts.archivedAt }),
       provider: facts.provider,
       place: facts.place,
       model: facts.settings.model,

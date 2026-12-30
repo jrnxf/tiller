@@ -8,7 +8,7 @@ import { shell } from "./shell"
 
 import type { MenuCommand, MenuKeys } from "../../../desktop/contract"
 
-const isMac =
+export const isMac =
   typeof navigator !== "undefined" &&
   /mac|iphone|ipad/i.test(navigator.platform)
 
@@ -67,11 +67,12 @@ export const keyTable = [
     menu: "new-thread",
   },
   // A browser keeps ⌘N for a new window, so the browser app keeps the N of
-  // the app shape spec too. The shell binds ⌘N only.
+  // the app shape spec too. The shell binds ⌘N only. In the chat of a thread
+  // a letter goes to the field, so N types there.
   {
     id: "new-thread-key",
     chord: { key: "n" },
-    action: "New thread",
+    action: "New thread, outside the chat of a thread",
     places: ["anywhere"],
     browserOnly: true,
   },
@@ -165,11 +166,11 @@ export const keyTable = [
     places: ["anywhere"],
   },
   // Only a thread with child threads has more than one view (thread family
-  // spec 5.7).
+  // spec 5.7). In the chat a letter goes to the field, so V types there.
   {
     id: "thread-view-next",
     chord: { key: "v" },
-    action: "Next view of the thread",
+    action: "Next view of the thread, from Tree or Timeline",
     places: ["thread"],
   },
   // The review of the changes (review screen spec 3.8). Claude Code desktop
@@ -225,32 +226,58 @@ export const keyTable = [
     action: "Queue the message for the next turn",
     places: ["thread"],
   },
+  // A letter in an open thread goes to its field, so the open thread has
+  // chords. The shell binds them. ⌘⌥S is Automations.
+  {
+    id: "thread-settle",
+    chord: { key: "e", mod: true, alt: true },
+    action: "Settle the thread",
+    places: ["thread", "review"],
+  },
+  {
+    id: "thread-unsettle",
+    chord: { key: "e", mod: true, alt: true },
+    action: "Un-settle a settled thread",
+    places: ["thread", "review"],
+  },
+  {
+    id: "thread-snooze",
+    chord: { key: "z", mod: true, alt: true },
+    action: "Snooze until tomorrow",
+    places: ["thread", "review"],
+  },
+  {
+    id: "thread-wake",
+    chord: { key: "z", mod: true, alt: true },
+    action: "Wake a snoozed thread",
+    places: ["thread", "review"],
+  },
   // The full list (desktop shell issue 06): `useFullListKeys` binds them.
   {
     id: "snooze",
     chord: { key: "s" },
     action: "Snooze until tomorrow",
-    places: ["thread", "review", "full-list"],
+    places: ["full-list"],
   },
   // One key for both ways: S wakes a snoozed thread.
   {
     id: "wake",
     chord: { key: "s" },
     action: "Wake a snoozed thread",
-    places: ["thread", "review", "full-list"],
+    places: ["full-list"],
   },
   // One key for both ways: E settles a thread, and takes a settled one back.
   {
     id: "settle",
     chord: { key: "e" },
     action: "Settle the thread",
-    places: ["thread", "review", "full-list"],
+    places: ["full-list"],
   },
   {
     id: "unsettle",
     chord: { key: "e" },
     action: "Un-settle a settled thread",
-    places: ["thread", "review", "full-list"],
+    places: ["full-list"],
   },
   // "Open in" of the thread view (desktop shell issue 17): the split button
   // binds it. A browser has no way to start an editor.

@@ -484,6 +484,11 @@ export const threadSummarySchema = z.looseObject({
   returnedAt: z.number().optional(),
   archived: z.boolean(),
   /**
+   * When the thread went to the archive, in ms. A thread that is not
+   * archived, or an older runner, leaves it out.
+   */
+  archivedAt: z.number().optional(),
+  /**
    * The pull requests of the thread, merged and closed ones too. A runner
    * with no watch, or with no GitHub sign-in, leaves it out.
    */

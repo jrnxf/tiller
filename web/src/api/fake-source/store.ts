@@ -169,6 +169,7 @@ type Facts = {
   /** The first line of the first `user.message` (thread screens spec 5.2). */
   firstLine?: string
   archived: boolean
+  archivedAt?: number
   place: ThreadPlace
   provider: string
   model: string
@@ -178,7 +179,7 @@ type Facts = {
 
 function factsOf(entries: readonly Entry[]): Facts | null {
   let facts: Facts | null = null
-  for (const { event } of entries) {
+  for (const { event, at } of entries) {
     if (event.type === "thread.start") {
       const start = event as ThreadStartEvent
       facts = {
@@ -196,7 +197,12 @@ function factsOf(entries: readonly Entry[]): Facts | null {
         model?: string
       }
       if (update.title !== undefined) facts.title = update.title
-      if (update.archived !== undefined) facts.archived = update.archived
+      if (update.archived !== undefined) {
+        facts.archivedAt = update.archived
+          ? (facts.archivedAt ?? at)
+          : undefined
+        facts.archived = update.archived
+      }
       if (update.model !== undefined) facts.model = update.model
     } else if (event.type === "user.message" && facts !== null) {
       const { text, from } = event as UserMessageEvent
@@ -275,6 +281,9 @@ export function makeFakeStore(options: { runner: string }) {
       ...placeOf(listPlaceOf(thread.entries), state),
       seq: thread.entries.length,
       archived: facts.archived,
+      ...(facts.archivedAt === undefined
+        ? {}
+        : { archivedAt: facts.archivedAt }),
     })
     // The mark of the runner (protocol 5.18), with the seen mark of the
     // summary.
