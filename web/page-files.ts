@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, relative, resolve, sep } from "node:path"
 
+import { isDiagramWorker } from "../desktop/contract"
 import { PDF_FOLDER } from "./pdf-files"
 
 import type { Plugin } from "vite"
@@ -13,7 +14,8 @@ const BUILD_META = "tiller-build"
  * Files that the service worker never saves. `sw.js` holds the list itself.
  * The page frame of a note loads the page layer from an opaque origin, and a
  * service worker sees no request of such a frame.
- * The files that only a PDF needs stay out too: a PDF needs the machine.
+ * The files that only a PDF needs stay out too: a PDF needs the machine. So
+ * does the diagram worker: a page with no diagram never loads its 2.6 MB.
  */
 const NOT_SAVED = new Set(["index.html", "sw.js", "page-layer.js"])
 
@@ -70,7 +72,14 @@ export function pageFiles(): Plugin {
         .map((entry) => relative(outDir, join(entry.parentPath, entry.name)))
         .map((name) => name.split(sep).join("/"))
         .filter((name) => !NOT_SAVED.has(name) && !name.startsWith(PDF_FOLDER))
+      // Each server of the build knows this file by its name, and gives it a
+      // policy with no network. Under another name, it would get the policy
+      // of the page.
+      if (names.filter(isDiagramWorker).length !== 1) {
+        throw new Error("The build must hold one diagram worker.")
+      }
       for (const name of names.toSorted()) {
+        if (isDiagramWorker(name)) continue
         const body = await readFile(join(outDir, name))
         files[`/${name}`] = `sha256-${hashOf(body, "base64")}`
       }

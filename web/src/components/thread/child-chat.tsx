@@ -259,7 +259,7 @@ function Bubble({
       {message.failed && <span className="font-medium">Failed. </span>}
       <MarkdownText
         text={message.text}
-        className="[&_ol]:my-2 [&_p]:my-2 [&_pre]:my-2 [&_ul]:my-2"
+        className="[&_figure]:my-2 [&_ol]:my-2 [&_p]:my-2 [&_pre]:my-2 [&_ul]:my-2"
       />
     </div>
   )
