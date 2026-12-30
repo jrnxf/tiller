@@ -1,15 +1,14 @@
 // One file of the review (review screen spec 3.2): a header that sticks, and
 // the rows of its diff or the state that stands for them.
-//
-// The "Updated" mark (issue 07) goes after the counts.
 import { ChevronDownIcon, CodeXmlIcon } from "lucide-react"
 import * as React from "react"
 
 import { CutNote, FileFailure, FileNote, ShowDiff } from "./file-states"
-import { FileFacts, HEAD, ICON_BUTTON } from "./parts"
+import { Fading, FileFacts, HEAD, ICON_BUTTON } from "./parts"
 import { LineBars } from "./skeleton"
 import { isStuck, type Press } from "./use-folds"
 import { moveTo } from "./use-review-scroll"
+import { useSkipOutOfView } from "./use-skip-out-of-view"
 import { takesMark } from "./use-viewed"
 import { ViewedControl } from "./viewed-control"
 import { commitOf, fileContent, hasRows, isGenerated } from "@/api/review"
@@ -36,6 +35,8 @@ export type FileBoxProps = {
   open: boolean
   /** The file starts folded, so its closed box offers the diff. */
   offers: boolean
+  /** The diff changed, and the owner has not looked at it yet. */
+  updated: boolean
   viewed: boolean
   /** The last press of the pointer in this file. Null: nothing moves. */
   press: Press
@@ -91,6 +92,7 @@ export const FileBox = React.memo(function FileBox({
   read,
   open,
   offers,
+  updated,
   viewed,
   press,
   last,
@@ -213,6 +215,9 @@ export const FileBox = React.memo(function FileBox({
           <FilePath file={file} />
         </h2>
         <FileFacts file={file} counted={countsOf(content)} />
+        <Fading on={updated}>
+          <span className="meta-size text-muted-foreground">Updated</span>
+        </Fading>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {reader !== null && (
             <button
@@ -285,6 +290,16 @@ function countsOf(content: FileContent | null) {
   return content?.kind === "text" ? content.hunks : undefined
 }
 
+/** What the rows need for notes on their lines. */
+type FileNotes = {
+  place: DiffPlace | null
+  onNoted: (send: boolean) => void
+  held: OpenNotes
+  target: DiffAnchor | null
+  onTarget: (row: HTMLElement | null) => void
+  onSheet: () => void
+}
+
 function FileBody({
   content,
   layout,
@@ -302,44 +317,61 @@ function FileBody({
   fades: boolean
   onAgain: () => void
   onOpen: (() => void) | null
-  place: DiffPlace | null
-  onNoted: (send: boolean) => void
-  held: OpenNotes
-  target: DiffAnchor | null
-  onTarget: (row: HTMLElement | null) => void
-  onSheet: () => void
-}) {
+} & FileNotes) {
   if (content.kind === "waiting") {
     return <LineBars count={content.bars} rows={content.rows[layout]} />
   }
-  if (content.kind === "failed") {
-    return (
-      <>
+  // The last good rows stay the same elements under a failure.
+  const failure = content.kind === "failed" ? content : null
+  const shown = content.kind === "failed" ? content.last : content
+  return (
+    <>
+      {failure !== null && (
         <FileFailure
-          reason={content.reason}
-          stale={content.last !== null}
+          reason={failure.reason}
+          stale={failure.last !== null}
           onAgain={onAgain}
         />
-        {content.last !== null && (
-          <FileBody
-            content={content.last}
-            layout={layout}
-            wrap={wrap}
-            scroller={scroller}
-            fades={false}
-            onAgain={onAgain}
-            onOpen={onOpen}
-            {...notes}
-          />
-        )}
-      </>
-    )
-  }
-  if (content.kind !== "text")
-    return <FileNote content={content} onOpen={onOpen} />
+      )}
+      {shown?.kind === "text" ? (
+        <FileRows
+          content={shown}
+          layout={layout}
+          wrap={wrap}
+          scroller={scroller}
+          fades={fades}
+          {...notes}
+        />
+      ) : (
+        shown !== null &&
+        shown.kind !== "waiting" &&
+        shown.kind !== "failed" && <FileNote content={shown} onOpen={onOpen} />
+      )}
+    </>
+  )
+}
+
+function FileRows({
+  content,
+  layout,
+  wrap,
+  scroller,
+  fades,
+  ...notes
+}: {
+  content: Extract<FileContent, { kind: "text" }>
+  layout: DiffLayout
+  wrap: boolean
+  scroller: HTMLElement | null
+  fades: boolean
+} & FileNotes) {
+  const { lines } = content.hunks
+  const box = useSkipOutOfView({ lines, layout, wrap })
   return (
     <div
+      ref={box}
       className={cn(
+        "[contain-intrinsic-height:auto_1px]",
         fades && "transition-opacity duration-150 starting:opacity-0",
       )}
     >
@@ -354,7 +386,7 @@ function FileBody({
           )}
         >
           <DiffRows
-            lines={content.hunks.lines}
+            lines={lines}
             layout={layout}
             place={notes.place}
             afterAdd={notes.onNoted}
