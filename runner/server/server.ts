@@ -953,6 +953,10 @@ export function startServer(options: ServerOptions): RunnerServer {
     if (url.pathname === "/v1/limits" && method === "GET") {
       return Response.json({ limits: await readLimits() })
     }
+    // The load, the memory and the disk (thread protocol spec 5.31).
+    if (url.pathname === "/v1/machine" && method === "GET") {
+      return Response.json(await core.machine())
+    }
     // The settings of the runner (tools for threads spec 5.11).
     if (url.pathname === "/v1/settings" && method === "GET") {
       return Response.json(core.settings())
