@@ -73,7 +73,7 @@ import {
 import { keepSentFile } from "./file-bytes"
 import { useFileViewer } from "./file-viewer"
 import { QueueSender } from "./notice-row"
-import { useThreadActions } from "./thread-actions"
+import { useReportFieldEmpty, useThreadActions } from "./thread-actions"
 import { ThreadEditor, type EditorHandle } from "./thread-editor"
 import { DeliveryLine, type DeliveryAction } from "./thread-lines"
 import { PlusSheet, plusSheetHasRows } from "./thread-phone"
@@ -520,6 +520,8 @@ export function ThreadComposer({
 
   // A draft with notes and no text can send (notes spec 5.7).
   const empty = text.trim() === "" && files.length === 0 && notes.length === 0
+  // A space is text here: ⌘⌫ edits it.
+  useReportFieldEmpty(empty && text === "")
 
   /**
    * Puts each file whose last put is old again, then calls `go`. Gives

@@ -26,8 +26,10 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { useApprovalKeys } from "./approval-keys"
 import { ChildMark } from "./child-mark"
 import { QuestionCardView, type QuestionAnswer } from "./question-card"
+import { useThreadActions } from "./thread-actions"
 import { useThreadViewLog } from "./thread-log-context"
 import { useReportOpenCard } from "@/app/thread-list"
 import { MarkdownText } from "@/components/ai/markdown"
@@ -45,6 +47,8 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
+import { useIsPhone } from "@/hooks/use-media-query"
+import { keyAria, keyLabel, keyRow } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
 import type { TextPart } from "@jrnxf/tiller/chat/protocol"
@@ -283,6 +287,8 @@ type AnswerButton = {
   labelParts?: readonly TextPart[]
   answer: ApprovalAnswer
   primary: boolean
+  /** The key that presses it. A lasting grant has none. */
+  shortcut?: "approve" | "deny"
 }
 
 /**
@@ -293,12 +299,25 @@ type AnswerButton = {
 export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
   if (card.options === undefined || card.options.length === 0) {
     return [
-      { key: "approve", label: "Approve", answer: "approve", primary: true },
-      { key: "deny", label: "Deny", answer: "deny", primary: false },
+      {
+        key: "approve",
+        label: "Approve",
+        answer: "approve",
+        primary: true,
+        shortcut: "approve",
+      },
+      {
+        key: "deny",
+        label: "Deny",
+        answer: "deny",
+        primary: false,
+        shortcut: "deny",
+      },
     ]
   }
   const { options } = card
   const lead = options.find((option) => option.kind === "allow_once")
+  const no = options.find((option) => option.kind === "reject_once")
   return options.map((option, index) => {
     const labelParts = partsAt(card.parts?.options, index, options.length)
     return {
@@ -307,6 +326,8 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
       ...(labelParts === undefined ? {} : { labelParts }),
       answer: { option: option.id },
       primary: option === lead,
+      ...(option === lead ? { shortcut: "approve" as const } : {}),
+      ...(option === no ? { shortcut: "deny" as const } : {}),
     }
   })
 }
@@ -456,10 +477,24 @@ export function ApprovalCardView({
   const [noteOpen, setNoteOpen] = React.useState(false)
   const [note, setNote] = React.useState("")
   const busy = pending !== null
+  const phone = useIsPhone()
+  const cardRef = React.useRef<HTMLElement>(null)
+  const approveRef = React.useRef<HTMLButtonElement>(null)
+  const denyRef = React.useRef<HTMLButtonElement>(null)
+  const live = useApprovalKeys({
+    // The same approval can come again with another command.
+    mark: `${card.id} ${card.seq}`,
+    on: !phone,
+    composer: useThreadActions()?.field,
+    card: cardRef,
+    approve: approveRef,
+    deny: denyRef,
+  })
   const question = card.question.trim()
   const effect = card.effect.trim()
   return (
     <CardShell
+      ref={cardRef}
       data-approval-id={card.id}
       aria-busy={busy}
       aria-label={`Wants to run ${card.toolName}`}
@@ -478,6 +513,12 @@ export function ApprovalCardView({
                 touchArea,
               )}
               disabled={busy}
+              {...(button.shortcut === undefined || phone
+                ? {}
+                : {
+                    ref: button.shortcut === "approve" ? approveRef : denyRef,
+                    "aria-keyshortcuts": keyAria(keyRow(button.shortcut).chord),
+                  })}
               onClick={() => {
                 const text = note.trim()
                 onAnswer(button.key, button.answer, text === "" ? null : text)
@@ -487,6 +528,19 @@ export function ApprovalCardView({
                 <Spinner aria-label="Sending" className="size-3.5" />
               )}
               <AnswerLabel button={button} />
+              {button.shortcut !== undefined && !phone && (
+                <span
+                  aria-hidden
+                  // Dim while a press does nothing: the card just came, or the
+                  // field holds a draft.
+                  className={cn(
+                    "text-xs font-normal transition-opacity pointer-coarse:hidden",
+                    live ? "opacity-65" : "opacity-30",
+                  )}
+                >
+                  {keyLabel(keyRow(button.shortcut).chord)}
+                </span>
+              )}
             </Button>
           ))}
           {!noteOpen && (

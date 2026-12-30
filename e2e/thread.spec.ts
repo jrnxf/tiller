@@ -34,22 +34,27 @@ const reply = (step: number): Steps => [
   ...textStep(step, whole).slice(1),
 ]
 
-const approval: Steps = [
+/** An approval that waits for its answer. */
+const ask = (command: string, question: string): Steps => [
   {
     kind: "approval",
     request: {
       step: null,
-      toolUseId: "tool-1",
+      toolUseId: command,
       toolName: "Bash",
-      input: { command: "bun run deploy" },
+      input: { command },
       reason: null,
-      question: "Run the deploy?",
-      effect: "It deploys the site.",
+      question,
+      effect: "",
       fields: [],
       body: null,
       calls: 1,
     },
   },
+]
+
+const approval: Steps = [
+  ...ask("bun run deploy", "Run the deploy?"),
   ...textStep(1, "The deploy is done."),
 ]
 
@@ -65,6 +70,13 @@ test.beforeAll(async () => {
     resume: [],
     messages: [
       { has: "deploy", steps: approval },
+      {
+        has: "release",
+        steps: [
+          ...ask("git tag v2", "Make the tag?"),
+          ...ask("git push --tags", "Push the tag?"),
+        ],
+      },
       { has: "plan", steps: textStep(1, plan) },
       // The steps of a thread never repeat a number.
       { has: "signup", steps: reply(2) },
@@ -162,6 +174,58 @@ test("a new thread streams, survives a reload, and goes on with the queued messa
   await expect(view).toContainText(whole)
   await expect(page.locator('[data-slot="thread-state"]')).toHaveText("Done")
   expect(problems).toEqual([])
+})
+
+// Value 75: approve and deny are core controls, and a wrong approval runs a
+// command on the machine. The unit test proves the rule on made-up times. Only
+// a page proves that the card, its place on the screen and the field feed it.
+//
+// The bug: a second press of ⌘↵, or a press at the moment when a card comes,
+// approves a command that the owner did not read.
+test("⌘↵ approves the card that stood there, and not the card that comes next", async ({
+  page,
+}) => {
+  await pair(page)
+  const thread = await runner.start("Make the release")
+  const answers = async () =>
+    (await runner.log(thread)).flatMap((event) =>
+      event.type === "approval.update" ? [event.state] : [],
+    )
+  await page.locator(`[data-slot="thin-row"][data-thread="${thread}"]`).click()
+  const card = page.locator('[data-slot="approval-card"]')
+  await expect(card).toContainText("Make the tag?")
+  // The next card gets a press at the moment when it comes.
+  await card.evaluate((first) => {
+    const mac = /mac/i.test(navigator.platform)
+    const observer = new MutationObserver(() => {
+      const next = document.querySelector('[data-slot="approval-card"]')
+      if (next === null || next === first) return
+      observer.disconnect()
+      next.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          metaKey: mac,
+          ctrlKey: !mac,
+          bubbles: true,
+        }),
+      )
+      document.body.dataset.pressed = "true"
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+  // The card takes a press once it stood for a second.
+  await expect(async () => {
+    await page.keyboard.press("ControlOrMeta+Enter")
+    await expect(card).toContainText("Push the tag?", { timeout: 200 })
+  }).toPass({ intervals: [100] })
+  await expect(page.locator("body")).toHaveAttribute("data-pressed", "true")
+
+  // The second card still waits, and takes a deny.
+  await expect(async () => {
+    await page.keyboard.press("ControlOrMeta+Backspace")
+    await expect(card).toHaveCount(0, { timeout: 200 })
+  }).toPass()
+  expect(await answers()).toEqual(["approved", "denied"])
 })
 
 // Value 62: only a browser lays out a page with scroll anchoring (PR 828).

@@ -487,6 +487,8 @@ The new routes are `/agents`, `/machines` and `/repositories`, one for each Work
 | ⌃` | Show or hide the terminal (thread screens section 5.16) | A thread of this Mac | VS Code, Cursor, Zed |
 | ⌘⌥Z | Snooze the open thread until tomorrow, or wake it (section 5.17) | A thread | A pick |
 | ⌘⌥E | Settle the open thread, or take it back ([thread sections](../thread-sections/spec.md), section 4.10) | A thread | A pick |
+| ⌘↵ | Approve the command of the approval card once. Never the lasting grant | A thread, with an empty field | A pick |
+| ⌘⌫ | Deny the command of the approval card | A thread, with an empty field | A pick |
 | S | Snooze the marked thread until tomorrow, or wake it (section 5.17) | Full list | No product found. A pick of this draft |
 | E | Settle the marked thread, or take it back | Full list | A pick |
 | ↑ ↓ | Move the keyboard mark | Full list, palette | All |
@@ -496,6 +498,7 @@ The new routes are `/agents`, `/machines` and `/repositories`, one for each Work
 
 - One-key keys (j, k, S) work only outside a text field and with no layer open (`isShortcut` of today).
 - In the chat of an open thread, a letter moves the focus to the field and types there (the owner's pick, 2026-12-30). A dead key, an input method and ⌘V do too. So the one-key V and N type a letter in the chat, and New thread shows no N there. V still works from Tree and Timeline, and N on each other screen. An open layer, another field, the terminal, a question card and the review keep their keys. A selection with its "Add note" button is no layer, but the open note form is. Space still scrolls the page or presses a button.
+- ⌘↵ and ⌘⌫ press the button of the approval card, and only where a click would press it. The card must stand in view, with the same command and an empty field, for 1 second first. So a press for another card, or a second press of ⌘↵ that queued a message, answers nothing. The time starts again when another card shows, a dialog or a page covered the card, or the window came to the front. A held key does nothing. A phone has no such keys.
 - The composer keys (Enter to send) are the spec of the thread screens.
 - One table in `web/` holds the map. The menus, the key list (⌘/) and the palette read it.
 
