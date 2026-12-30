@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 
+import { CHECKOUT, NEW_WORKTREE } from "./branch-chip"
 import {
   NO_FOLDER,
   createCommand,
@@ -23,6 +24,7 @@ test("a new thread with no repository mode sends no mode", () => {
       runner: "runner-01",
       provider: CLAUDE_PROVIDER,
       place: { folder: "/home/user/code/app", repository: "example/app" },
+      pick: CHECKOUT,
       model: "claude-sonnet-5-5",
       mode,
       text: "  Fix the start list\n",
@@ -53,6 +55,7 @@ test("a Send after a failed send starts no second thread", () => {
     provider: CLAUDE_PROVIDER,
     runner: "runner-01",
     place: { folder: "/home/user/code/app", repository: "example/app" },
+    pick: CHECKOUT,
     model: "claude-sonnet-5-5",
     mode: null,
     text: "Fix the start list",
@@ -65,6 +68,14 @@ test("a Send after a failed send starts no second thread", () => {
   for (const changed of [
     { ...draft, text: "Fix the end list" },
     { ...draft, place: { folder: "/home/user/code/web" } },
+    { ...draft, pick: NEW_WORKTREE },
+    {
+      ...draft,
+      pick: {
+        worktree: true as const,
+        from: { name: "dev", ref: "refs/heads/dev" },
+      },
+    },
     { ...draft, model: "claude-opus-5-5" },
     { ...draft, effort: "high" },
     { ...draft, mode: "plan" },
@@ -88,6 +99,7 @@ test("the new thread screen cannot send to a provider that is not installed", ()
   const draft = {
     runner: "runner-01",
     place: {},
+    pick: CHECKOUT,
     provider: CLAUDE_PROVIDER,
     model: "claude-sonnet-5-5",
     mode: null,
@@ -111,11 +123,12 @@ test("the new thread screen cannot send to a provider that is not installed", ()
 // opens the trust dialog (or the setup dialog) with an empty path.
 test("a start with no folder sends no folder and asks for no trust", () => {
   const setup = { setup: { steps: [], hash: "h1", approved: false } }
-  expect(sendStep(NO_FOLDER, [], setup)).toBe("start")
+  expect(sendStep(NO_FOLDER, [], setup, CHECKOUT)).toBe("start")
   const command = createCommand({
     runner: "runner-01",
     provider: CLAUDE_PROVIDER,
     place: placeOf(NO_FOLDER),
+    pick: CHECKOUT,
     model: "claude-sonnet-5-5",
     mode: null,
     text: "What is a monad?",

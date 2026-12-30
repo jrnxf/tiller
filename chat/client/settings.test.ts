@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 
+import { CHECKOUT } from "./branch-chip"
 import { createCommand, newThreadModelPick } from "./new-thread"
 import { CLAUDE_PROVIDER } from "./providers"
 import {
@@ -26,6 +27,7 @@ test("the default mode of a repository stays after a reload, and goes when it is
       runner: "runner-01",
       provider: CLAUDE_PROVIDER,
       place: { folder: "/home/user/code/app", repository: "example/app" },
+      pick: CHECKOUT,
       model: "claude-opus-5-5",
       mode: repositoryMode(reloaded, "example/app", CLAUDE_PROVIDER),
       text: "Fix the start list",

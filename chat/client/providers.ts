@@ -84,7 +84,7 @@ export function modelLabelOf(id: string): string {
 export function providerIn(
   provider: ProviderInfo,
   place: ThreadPlace | null,
-  rows: readonly Repository[] | null | undefined,
+  rows: readonly Pick<Repository, "folder" | "defaults">[] | null | undefined,
 ): ProviderInfo {
   const folder = place?.worktree?.main ?? place?.folder
   // Only the settings of Claude Code differ by folder.
