@@ -72,6 +72,7 @@ import type {
   TokenCounts,
 } from "@jrnxf/tiller/chat/protocol"
 
+import type { AgentLimits } from "../../limits"
 import type { ThreadSettings } from "../../thread/host"
 
 const defaultIdleMs = 120_000
@@ -174,8 +175,8 @@ type Rpc = ReturnType<typeof startCodex>
 
 type Proc = {
   rpc: Rpc
-  /** The key of its account (`checkCodex`), for its plan limits. */
-  account?: string | undefined
+  /** Takes the plan limits that it reports (`checkCodex`). */
+  limits?: AgentLimits | undefined
   pid: number
   /** When it started, on the wall clock, for the end of its group. */
   since: number
@@ -1014,7 +1015,7 @@ export function makeCodexDriver(
     const one = rateLimitSnapshot.safeParse(params)
     if (!one.success) return false
     // A sparse update: a null window keeps the last value of that window.
-    const windows = recordCodexLimits(one.data.rateLimits, "update", p.account)
+    const windows = recordCodexLimits(one.data.rateLimits, "update", p.limits)
     const turn = turnOn(p)
     if (turn === null) return true
     for (const { window, utilization, resetsAt, status } of windows) {
@@ -1105,8 +1106,8 @@ export function makeCodexDriver(
     sink.process(turn.id, started.pid)
     const startup = timers.set(() => void rpc.close(), startupMs)
     try {
-      const { refused, account } = await checkCodex(rpc)
-      started.account = account
+      const { refused, limits } = await checkCodex(rpc)
+      started.limits = limits
       if (refused !== null) throw new Error(refused.reason)
       const { model, mode } = turn.options
       const preset = presetOf(mode, config.holdsData?.() === true)

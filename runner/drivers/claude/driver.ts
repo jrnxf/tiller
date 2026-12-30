@@ -84,7 +84,12 @@ import { randomUUID, type UUID } from "node:crypto"
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
 import { resolve as resolvePath } from "node:path"
 
-import { accountKey, claudeWindow, planLimits } from "../../limits"
+import {
+  accountKey,
+  claudeWindow,
+  planLimits,
+  type AgentLimits,
+} from "../../limits"
 import { redactedSink } from "../../mcp/redact"
 import { AskRefused, stoppedResult } from "../../queue/types"
 import { unwritableCall, writable } from "../../thread/cut"
@@ -841,8 +846,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   const readBackGraceMs = config.readBackGraceMs ?? defaultReadBackGraceMs
   const turns = new Map<string, Turn>()
   let session: ClaudeData | null = config.data ?? null
-  /** The key of the account of the query, for its plan limits. */
-  let account: string | undefined
+  /** The plan limits, as the process of the query reports them. */
+  let limits: AgentLimits | null = null
   // The turn that takes a steer: the last one that started and was not
   // stopped. A stopped turn can still end while the next one waits.
   let steerable: Turn | null = null
@@ -1118,7 +1123,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // The plan limits of the runner keep the windows of the stream.
     if (body.type === "rate_limit.sample") {
       const window = claudeWindow(body)
-      if (window !== null) planLimits.update("claude", [window], account)
+      if (window !== null) limits?.update([window])
     }
     if (body.type === "result") {
       turn.result = body
@@ -2112,13 +2117,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       const commandList = makeCommandList(config.folder, (list) =>
         sink.commands(list),
       )
-      account = undefined
+      const reported = planLimits.agent("claude")
+      limits = reported
       running
         .initializationResult()
         .then((result) => {
           // It comes before the first message of the turn.
-          account = claudeAccount(result.account)
-          planLimits.signedIn("claude", account)
+          reported.signedIn(claudeAccount(result.account))
           return commandList.rows(result.commands)
         })
         .catch((error: unknown) => {

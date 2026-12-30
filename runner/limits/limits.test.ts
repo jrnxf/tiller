@@ -9,6 +9,13 @@ import { openStore, STORE_FILE } from "../store/store"
 
 import type { PlanLimitStatus } from "@jrnxf/tiller/chat/protocol"
 
+/** A new process of an agent, signed in with an account. */
+function agentOf(limits: Limits, provider: string, account?: string) {
+  const agent = limits.agent(provider)
+  agent.signedIn(account)
+  return agent
+}
+
 test("a Codex window at 95% shows as allowed", () => {
   const windows = codexWindows({
     primary: { usedPercent: 95, windowDurationMins: 300, resetsAt: 1_000 },
@@ -40,18 +47,15 @@ test("the Claude limits of the last turn are lost when a Codex turn updates its 
     resetsAt: 3_000,
     status: "allowed",
   })
-  limits.update("claude", claude === null ? [] : [claude], undefined)
-  limits.update(
-    "codex",
+  agentOf(limits, "claude").update(claude === null ? [] : [claude])
+  agentOf(limits, "codex").update(
     codexWindows({
       primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: 1_000 },
       secondary: null,
     }),
-    undefined,
   )
   // A sparse Codex update names one window, and the other stays.
-  limits.update(
-    "codex",
+  agentOf(limits, "codex").update(
     codexWindows({
       primary: null,
       secondary: {
@@ -60,7 +64,6 @@ test("the Claude limits of the last turn are lost when a Codex turn updates its 
         resetsAt: 2_000,
       },
     }),
-    undefined,
   )
   const byProvider = Object.fromEntries(
     limits
@@ -82,7 +85,7 @@ test("a Claude 5h limit that reset still shows as reached", () => {
     resetsAt: 1_100,
     status: "rejected",
   })
-  limits.update("claude", reached === null ? [] : [reached], undefined)
+  agentOf(limits, "claude").update(reached === null ? [] : [reached])
   expect(limits.list()).toHaveLength(1)
   nowMs = 1_100_000
   expect(limits.list()).toEqual([])
@@ -124,13 +127,13 @@ test("the last Claude limits are there after a restart, each with its own age", 
     runOn(folder, () => nowMs, work)
   try {
     run((limits) => {
-      limits.update("claude", [week, session], "A")
-      limits.replace("codex", [week], "A")
+      agentOf(limits, "claude", "A").update([week, session])
+      agentOf(limits, "codex", "A").replace([week])
       nowMs = 5_000_000
       // A turn names only the 5h window: the week keeps its older time.
-      limits.update("claude", [{ ...session, utilization: 0.2 }], "A")
+      agentOf(limits, "claude", "A").update([{ ...session, utilization: 0.2 }])
       // Codex answers with no window, so its last one goes.
-      limits.replace("codex", [], "A")
+      agentOf(limits, "codex", "A").replace([])
     })
     expect(run((limits) => limits.list())).toEqual([
       {
@@ -181,22 +184,58 @@ test("a stored limit stops no turn of another account", () => {
       .flatMap((one) => one.windows.map((w) => `${w.window} ${w.status}`))
   try {
     run((limits) =>
-      limits.update("claude", [window("seven_day", "rejected")], "A"),
+      agentOf(limits, "claude", "A").update([window("seven_day", "rejected")]),
     )
     run((limits) => {
       // No agent named its account yet, so the number is no claim.
       expect(statuses(limits)).toEqual(["seven_day allowed_warning"])
-      limits.signedIn("claude", "A")
+      agentOf(limits, "claude", "A")
       expect(statuses(limits)).toEqual(["seven_day rejected"])
     })
     run((limits) => {
-      limits.update("claude", [window("five_hour", "allowed")], "B")
+      agentOf(limits, "claude", "B").update([window("five_hour", "allowed")])
       expect(statuses(limits)).toEqual(["five_hour allowed"])
     })
     expect(run(statuses)).toEqual(["five_hour allowed"])
   } finally {
     rmSync(folder, { recursive: true })
   }
+})
+
+// The bug: a long Codex turn ran on after `codex login` with another account,
+// and its next report dropped the numbers of the new account.
+test("a process of the old account does not drop the limits of the new one", () => {
+  const limits = makeLimits(() => 1_000_000)
+  const week = (utilization: number) => [
+    {
+      window: "seven_day",
+      label: "Week",
+      utilization,
+      resetsAt: 900_000,
+      status: "allowed" as const,
+    },
+  ]
+  const used = () =>
+    limits.list().flatMap((one) => one.windows.map((w) => w.utilization))
+  const old = agentOf(limits, "codex", "A")
+  old.update(week(0.9))
+  const sameAccount = limits.agent("codex")
+  agentOf(limits, "codex", "B").replace(week(0.1))
+  old.update(week(0.95))
+  old.replace(week(0.95))
+  expect(used()).toEqual([0.1])
+  // It started before the change, but it runs with the new account.
+  sameAccount.signedIn("B")
+  sameAccount.update(week(0.2))
+  expect(used()).toEqual([0.2])
+
+  // After a sign-out, the old process brings no number back.
+  limits.agent("codex").signedOut()
+  old.update(week(0.95))
+  expect(used()).toEqual([])
+  // The owner goes back to the first account.
+  agentOf(limits, "codex", "A").update(week(0.96))
+  expect(used()).toEqual([0.96])
 })
 
 // The bug: with a full disk, the save threw into the turn. A Claude turn ended
@@ -218,8 +257,8 @@ test("a store that takes no write keeps the limits of the turn in memory", () =>
       resetsAt: 900_000,
       status: "allowed" as const,
     }
-    limits.update("claude", [week], "A")
-    limits.update("claude", [week], "A")
+    agentOf(limits, "claude", "A").update([week])
+    agentOf(limits, "claude", "A").update([week])
     expect(limits.list()).toHaveLength(1)
     // One line, and it holds no window: the windows describe the account.
     expect(logged.mock.calls.map(String)).toEqual([
@@ -246,8 +285,8 @@ test("a damaged row stops neither the start nor the limits of another provider",
       folder,
       () => 1_000_000,
       (limits) => {
-        limits.update("claude", [week], "A")
-        limits.update("codex", [week], "A")
+        agentOf(limits, "claude", "A").update([week])
+        agentOf(limits, "codex", "A").update([week])
       },
     )
     for (const damaged of ["not-json", '[{"window":"seven_day"}]']) {

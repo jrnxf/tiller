@@ -12,7 +12,12 @@ import {
   modelList,
   rateLimitSnapshot,
 } from "../drivers/codex/schema"
-import { accountKey, codexWindows, planLimits } from "../limits"
+import {
+  accountKey,
+  codexWindows,
+  planLimits,
+  type AgentLimits,
+} from "../limits"
 import { findOwnerTool } from "../system/tools"
 import { runnerVersion } from "../version"
 
@@ -67,18 +72,19 @@ function unavailable({ notReady, reason }: CodexRefusal): Probe {
  * another id has its own windows, so it stays out of the plan limits. A
  * full read (`account/rateLimits/read`) replaces the windows. An update
  * (`account/rateLimits/updated`) changes only the windows it names.
- * `account` is the one that `checkCodex` gave for the process.
+ * `limits` is the one that `checkCodex` gave for the process. Before that check
+ * ends, nobody knows the account of a snapshot, so it is not kept.
  */
 export function recordCodexLimits(
   snapshot: Limits,
   read: "full" | "update",
-  account: string | undefined,
+  limits: AgentLimits | undefined,
 ) {
   const id = snapshot.limitId ?? "codex"
   if (id !== "codex") return []
   const windows = codexWindows(snapshot)
-  if (read === "full") planLimits.replace("codex", windows, account)
-  else planLimits.update("codex", windows, account)
+  if (read === "full") limits?.replace(windows)
+  else limits?.update(windows)
   return windows
 }
 
@@ -89,14 +95,15 @@ export const loginCodex = "Run `codex login` in a terminal."
  * The checks of a new app-server process (more drivers spec, section 5.2):
  * the version of the CLI, then the sign-in. `refused` is why Codex is not
  * ready, with the line that names what to do, or null when Codex is ready.
- * `account` is the key of the account of the process. The plan limits of
- * another account go here: each process answers for the sign-in of now.
+ * `limits` takes the plan limits that the process reports. Those of another
+ * account go here: a new process answers for the sign-in of now.
  */
 export async function checkCodex(
   rpc: ReturnType<typeof startCodex>,
   /** The capabilities of the client, for a call that needs one. */
   capabilities: { experimentalApi: boolean } | null = null,
-): Promise<{ refused: CodexRefusal | null; account?: string }> {
+): Promise<{ refused: CodexRefusal | null; limits?: AgentLimits }> {
+  const limits = planLimits.agent("codex")
   const { userAgent } = await rpc.read(
     "initialize",
     {
@@ -121,7 +128,7 @@ export async function checkCodex(
     accountRead,
   )
   if (auth.account === null) {
-    planLimits.signedOut("codex")
+    limits.signedOut()
     return {
       refused: auth.requiresOpenaiAuth
         ? { notReady: "signed_out", reason: loginCodex }
@@ -131,13 +138,12 @@ export async function checkCodex(
   const { type, email, planType, workspaceName } = auth.account
   // One email can have a personal plan and the plan of a workspace. An API
   // key has none of these, so its key differs from that of each plan.
-  const account = accountKey([type, email, planType, workspaceName])
-  planLimits.signedIn("codex", account)
-  return { refused: null, account }
+  limits.signedIn(accountKey([type, email, planType, workspaceName]))
+  return { refused: null, limits }
 }
 
 async function inspect(rpc: ReturnType<typeof startCodex>): Promise<Probe> {
-  const { refused, account } = await checkCodex(rpc)
+  const { refused, limits: reported } = await checkCodex(rpc)
   if (refused !== null) return unavailable(refused)
 
   const models: ProviderInfo["models"] = []
@@ -165,7 +171,7 @@ async function inspect(rpc: ReturnType<typeof startCodex>): Promise<Probe> {
     .read("account/rateLimits/read", undefined, rateLimitSnapshot)
     .catch(() => null)
   // After the deadline, inspect() updates only this, never the cache or the models.
-  if (limits) recordCodexLimits(limits.rateLimits, "full", account)
+  if (limits) recordCodexLimits(limits.rateLimits, "full", reported)
   return {
     provider: {
       ...base,
