@@ -272,7 +272,11 @@ export function startRun(
       sends: line,
       tells,
     })
-    work.reminders.push(run)
+    // The ones that still wait hear that this one takes their place.
+    const older = store.automationRuns
+      .untold(automationId)
+      .filter((one) => store.automationRuns.hasNewer(one))
+    work.reminders.push(run, ...older.map(({ id }) => id))
     return run
   }
   store.automationRuns.add({

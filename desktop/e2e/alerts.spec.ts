@@ -7,17 +7,23 @@
 // in place of `Notification.prototype.show` in the main process, and proves
 // that it holds. A click is the `click` event of the recorded alert.
 
-import { type ThreadSummary } from "@jrnxf/tiller/chat/protocol"
+import {
+  REMINDER_EVENT,
+  type ReminderAlert,
+  type ThreadSummary,
+} from "@jrnxf/tiller/chat/protocol"
 import {
   expect,
   test,
   type ElectronApplication,
   type Page,
 } from "@playwright/test"
+import { type ServerResponse } from "node:http"
 
 import {
   fakeSummary,
   fromThreadList,
+  sse,
   startFakeRunner,
   type FakeRunner,
 } from "../test/fake-runner"
@@ -27,6 +33,9 @@ let runner: FakeRunner
 let hidden: HiddenApp
 let app: ElectronApplication
 let page: Page
+
+/** The open streams of reminders of the window. */
+const reminders = new Set<ServerResponse>()
 
 test.describe.configure({ mode: "serial" })
 
@@ -46,6 +55,7 @@ async function recordAlerts(electronApp: ElectronApplication): Promise<void> {
     const shown: Electron.Notification[] = []
     function record(this: Electron.Notification) {
       shown.push(this)
+      this.emit("show")
     }
     Notification.prototype.show = record
     Object.assign(globalThis, { shownAlerts: shown })
@@ -87,6 +97,27 @@ test.beforeAll(async () => {
   runner = await startFakeRunner({
     script: true,
     threads: [thread("base", { state: "idle" })],
+    routes: [
+      {
+        method: "GET",
+        path: /^\/v1\/alerts\/events$/,
+        handle({ response }) {
+          response.writeHead(200, { "content-type": "text/event-stream" })
+          response.write(sse("open", {}))
+          reminders.add(response)
+          response.on("close", () => reminders.delete(response))
+        },
+      },
+      {
+        method: "POST",
+        path: /^\/v1\/alerts\/[^/]+$/,
+        handle({ request, response }) {
+          const { state } = JSON.parse(request.body) as { state: string }
+          response.writeHead(200, { "content-type": "application/json" })
+          response.end(JSON.stringify({ show: state === "claim" }))
+        },
+      },
+    ],
   })
   hidden = await startHiddenApp({
     env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.path },
@@ -99,6 +130,52 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await hidden?.close()
   await runner?.stop()
+})
+
+/** What the window said about reminders, in order. */
+const said = () =>
+  runner.requests.flatMap(({ method, path, body }) =>
+    method === "POST" && path.startsWith("/v1/alerts/")
+      ? [(JSON.parse(body) as { state: string }).state]
+      : [],
+  )
+
+// "My reminder came to nobody while the Mac app was open", and "it came two
+// times after the runner restarted".
+test("a reminder alerts once, and the runner hears that it showed", async () => {
+  await expect.poll(() => reminders.size).toBe(1)
+  const before = (await alerts()).length
+  const reminder: ReminderAlert = {
+    run: "run-1",
+    automation: "00000000-0000-4000-8000-0000000000a1",
+    thread: null,
+    title: "Bank",
+    body: "Call the bank.",
+  }
+  const send = () => {
+    for (const response of reminders) {
+      response.write(sse(REMINDER_EVENT, reminder))
+    }
+  }
+  send()
+  await expect.poll(said).toEqual(["claim", "shown"])
+  // The runner did not hear it, so it asks again.
+  send()
+  await expect.poll(said).toEqual(["claim", "shown", "shown"])
+  expect((await alerts()).slice(before)).toEqual(["Bank: Call the bank."])
+  await app.evaluate(() => {
+    ;(
+      globalThis as unknown as { shownAlerts: Electron.Notification[] }
+    ).shownAlerts
+      .at(-1)
+      ?.emit("click")
+  })
+  await page.waitForURL(`app://app/automations/${reminder.automation}`)
+  await app.evaluate(() => {
+    ;(
+      globalThis as unknown as { shownAlerts: Electron.Notification[] }
+    ).shownAlerts.length = 0
+  })
 })
 
 test("a reconnect alerts again for the same thread", async () => {
