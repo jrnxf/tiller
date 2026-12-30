@@ -132,7 +132,7 @@ function undoToast(title: string, thread: ListThread, undo: () => void) {
  * Whether a turn runs or waits for the owner. A settle would not hold: the
  * next entry of the turn would bring the thread back.
  */
-function inTurn({ state }: ThreadSummary): boolean {
+export function inTurn({ state }: ThreadSummary): boolean {
   return state === "running" || state === "waiting"
 }
 
@@ -643,17 +643,21 @@ function ArmedRowMenu({
   )
 }
 
-function RenameDialog({
+/** The dialog of Rename, for the row menu and for the palette. */
+export function RenameDialog({
   open,
   onOpenChange,
   title,
   onRename,
+  finalFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   /** The stored title, with its marks. */
   title: string
   onRename: (title: string) => void
+  /** The element that takes the focus on a close. Left out, the one before. */
+  finalFocus?: () => HTMLElement | boolean
 }) {
   const helpId = React.useId()
   const [text, setText] = React.useState(title)
@@ -669,7 +673,7 @@ function RenameDialog({
   const valid = next !== "" && !long
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-slot="rename-dialog">
+      <DialogContent data-slot="rename-dialog" finalFocus={finalFocus}>
         <form
           className="grid gap-4"
           onSubmit={(event) => {

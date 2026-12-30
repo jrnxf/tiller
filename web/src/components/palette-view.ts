@@ -16,17 +16,25 @@ import {
 } from "@jrnxf/tiller/chat/client"
 import { isSettled, isSnoozeHeld } from "@jrnxf/tiller/chat/protocol"
 import {
+  AlarmClockIcon,
+  AlarmClockOffIcon,
   ArchiveIcon,
+  ArchiveRestoreIcon,
   BotIcon,
   ChartGanttIcon,
+  CheckCheckIcon,
   FileDiffIcon,
+  FolderOpenIcon,
   InboxIcon,
   Maximize2Icon,
   MessageSquareIcon,
   NetworkIcon,
   PauseIcon,
+  PencilIcon,
   PlusIcon,
   SquareDashedIcon,
+  SquareTerminalIcon,
+  Undo2Icon,
   type LucideIcon,
 } from "lucide-react"
 
@@ -54,6 +62,17 @@ export type PaletteAction =
   | "thread-view-tree"
   | "thread-view-timeline"
   | "family-subagents"
+  // The commands of the open thread. The shell gives a handler only to those
+  // that fit its state, so one of Settle and Un-settle shows.
+  | "terminal"
+  | "open-folder"
+  | "rename-thread"
+  | "settle-thread"
+  | "unsettle-thread"
+  | "snooze-thread"
+  | "wake-thread"
+  | "archive-thread"
+  | "unarchive-thread"
 
 /** The routes of the "Go to" group (spec 5.15). */
 export type GoToRoute =
@@ -113,6 +132,26 @@ export const goToTable: readonly GoTo[] = [
     action: "review",
   },
   {
+    id: "terminal",
+    label: "Show or hide the terminal",
+    icon: SquareTerminalIcon,
+    key: "terminal",
+    action: "terminal",
+  },
+  {
+    id: "open-folder",
+    label: "Open the folder of this thread",
+    icon: FolderOpenIcon,
+    key: "open-in-editor",
+    action: "open-folder",
+  },
+  {
+    id: "rename-thread",
+    label: "Rename this thread",
+    icon: PencilIcon,
+    action: "rename-thread",
+  },
+  {
     id: "needs-you",
     label: "Needs you",
     icon: InboxIcon,
@@ -149,6 +188,48 @@ export const goToTable: readonly GoTo[] = [
     label: "Archived threads",
     icon: ArchiveIcon,
     action: "archived",
+  },
+  // After the Archived view, so Enter on "archive" opens it, as before, and
+  // does not archive the open thread.
+  {
+    id: "settle-thread",
+    label: "Settle this thread",
+    icon: CheckCheckIcon,
+    key: "settle",
+    action: "settle-thread",
+  },
+  {
+    id: "unsettle-thread",
+    label: "Un-settle this thread",
+    icon: Undo2Icon,
+    key: "unsettle",
+    action: "unsettle-thread",
+  },
+  {
+    id: "snooze-thread",
+    label: "Snooze this thread until tomorrow",
+    icon: AlarmClockIcon,
+    key: "snooze",
+    action: "snooze-thread",
+  },
+  {
+    id: "wake-thread",
+    label: "Wake this thread now",
+    icon: AlarmClockOffIcon,
+    key: "wake",
+    action: "wake-thread",
+  },
+  {
+    id: "archive-thread",
+    label: "Archive this thread",
+    icon: ArchiveIcon,
+    action: "archive-thread",
+  },
+  {
+    id: "unarchive-thread",
+    label: "Unarchive this thread",
+    icon: ArchiveRestoreIcon,
+    action: "unarchive-thread",
   },
 ]
 

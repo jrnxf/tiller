@@ -1,4 +1,9 @@
-import { familyChildrenOf, type ListThread } from "@jrnxf/tiller/chat/client"
+import {
+  familyChildrenOf,
+  isSnoozed,
+  type ListThread,
+} from "@jrnxf/tiller/chat/client"
+import { isSettled } from "@jrnxf/tiller/chat/protocol"
 import {
   Outlet,
   useNavigate,
@@ -11,6 +16,7 @@ import { type MenuCommand } from "../../../desktop/contract"
 import { useAutomationChanges } from "@/api/automations"
 import { useDevicePush, useMachinePushes } from "@/api/device-push"
 import { keepAutomations } from "@/api/keep-automations"
+import { HOME } from "@/api/other-machines"
 import { useOutboxWake } from "@/api/outbox"
 import { hasProtocolSource } from "@/api/protocol-source"
 import {
@@ -25,7 +31,12 @@ import { newThreadTo, screens } from "@/components/nav"
 import { SidebarHiddenContext, SidebarSheetContext } from "@/components/page"
 import { Palette, type PaletteActions } from "@/components/palette"
 import { PhoneHomeContext } from "@/components/phone-home"
-import { RowMenu, useRowActions } from "@/components/row-menu"
+import {
+  inTurn,
+  RenameDialog,
+  RowMenu,
+  useRowActions,
+} from "@/components/row-menu"
 import { useRunnerSlots } from "@/components/runner-state"
 import { SettingsDialog } from "@/components/settings/settings-dialog"
 import { useSettings } from "@/components/settings/use-settings"
@@ -46,6 +57,7 @@ import {
   flashGroup,
 } from "@/components/workspace/parts"
 import { isPhoneNow, WIDE_QUERY } from "@/hooks/use-media-query"
+import { useOpenInEditor } from "@/lib/editor"
 import {
   isKey,
   keyTable,
@@ -68,7 +80,12 @@ import {
   sidebarRoom,
   writeWidth,
 } from "@/lib/side-width"
-import { toggleTerminal } from "@/lib/terminal"
+import {
+  terminalField,
+  terminalShows,
+  toggleTerminal,
+  useHasTerminal,
+} from "@/lib/terminal"
 import { useThreadAtEnd } from "@/lib/thread-at-end"
 import {
   nextThreadView,
@@ -358,6 +375,54 @@ function ShellBody() {
       snapshot.all.map(({ summary }) => summary),
       openId,
     ).length > 0
+
+  // What the palette does to the open thread. Each command has a row only
+  // while it can run.
+  const [renaming, setRenaming] = React.useState(false)
+  /** What had the focus before the palette, which is gone at the close. */
+  const renamedFrom = React.useRef<HTMLElement | null>(null)
+  const hasTerminal = useHasTerminal(openId)
+  const { current: editor, openLast: openFolder } = useOpenInEditor(
+    openId ?? "",
+  )
+  // The folder is on this Mac, and only the shell opens it (desktop shell 17).
+  const hasFolder =
+    editor !== undefined &&
+    openThread?.source === HOME &&
+    openThread.summary.place.folder !== undefined
+  const snoozed =
+    openThread !== undefined && isSnoozed(openThread, snapshot.now)
+  const threadCommands = React.useMemo((): PaletteActions => {
+    if (openThread === undefined) return {}
+    const { summary } = openThread
+    const settled = isSettled(summary)
+    const canSettle = !settled && !summary.archived && !inTurn(summary)
+    return {
+      "rename-thread": (from) => {
+        renamedFrom.current = from
+        setRenaming(true)
+        return false
+      },
+      ...(hasFolder ? { "open-folder": () => openFolder() } : {}),
+      ...(settled
+        ? { "unsettle-thread": () => void rowActions.unsettle(openThread) }
+        : {}),
+      ...(canSettle
+        ? { "settle-thread": () => void rowActions.settle(openThread) }
+        : {}),
+      ...(snoozed
+        ? { "wake-thread": () => void rowActions.wake(openThread) }
+        : { "snooze-thread": () => void rowActions.snooze(openThread) }),
+      ...(summary.archived
+        ? {
+            "unarchive-thread": () =>
+              void rowActions.archive(openThread, false),
+          }
+        : {
+            "archive-thread": () => void rowActions.archive(openThread, true),
+          }),
+    }
+  }, [openThread, snoozed, hasFolder, openFolder, rowActions, setRenaming])
 
   /** Shows the "Needs you" filter in the sidebar, or in the sheet. */
   const showNeedsYou = React.useCallback(() => {
@@ -656,6 +721,19 @@ function ShellBody() {
               : { "family-subagents": toggleFamilySubagents }),
           }
         : {}),
+      ...threadCommands,
+      ...(hasTerminal && openId !== undefined
+        ? {
+            terminal: () => {
+              runCommand("terminal")
+              // The shown terminal takes the focus. A hidden one that had it
+              // gives it to the composer.
+              if (terminalShows(openId)) return false
+              return (from) =>
+                from?.checkVisibility() === true ? from : terminalField(openId)
+            },
+          }
+        : {}),
       settings: () => settingsDialog.open(),
       ...(atDoor ? {} : { machines: () => settingsDialog.open("machines") }),
       usage: () => settingsDialog.open("usage"),
@@ -687,6 +765,9 @@ function ShellBody() {
       hasChanges,
       reviewing,
       openReview,
+      threadCommands,
+      hasTerminal,
+      openId,
     ],
   )
   // The runner states (desktop shell spec 5.5). The browser build shows none.
@@ -705,7 +786,7 @@ function ShellBody() {
       // 5.2). Nothing with no sample.
       quota: <QuotaButton provider={openThread?.summary.provider} />,
       openArchived: () => {
-        paletteActions.archived?.()
+        paletteActions.archived?.(null)
       },
       rowActions: rowMenuOf,
     },
@@ -818,6 +899,15 @@ function ShellBody() {
             onOpenChange={setMenuOpen}
             actions={paletteActions}
           />
+          {openThread !== undefined && (
+            <RenameDialog
+              open={renaming}
+              onOpenChange={setRenaming}
+              title={openThread.summary.title?.trim() || "New thread"}
+              onRename={(title) => void rowActions.rename(openThread, title)}
+              finalFocus={() => renamedFrom.current ?? true}
+            />
+          )}
           <KeyList open={keysOpen} onOpenChange={setKeysOpen} />
           <SettingsDialog />
         </SidebarHiddenContext.Provider>
