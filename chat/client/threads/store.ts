@@ -108,6 +108,11 @@ export type ThreadListOptions = {
    * once, and the list of the source takes their place.
    */
   seed?: (config: SourceConfig) => Promise<ListSeed | null>
+  /**
+   * A source said that a thread is deleted. A thread that only left the list
+   * can be archived, and a machine that is off says nothing.
+   */
+  onDeleted?: (thread: string) => void
 }
 
 /**
@@ -1004,6 +1009,9 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
           switch (frame.type) {
             case "reset":
               catchUp = true
+              break
+            case "thread.gone":
+              options.onDeleted?.(frame.thread)
               break
             case "info":
               // The stream goes on while the info is read again.
