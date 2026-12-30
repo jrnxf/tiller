@@ -328,6 +328,54 @@ test("with no database, a reload during the send lost my message", async () => {
   indexedDB.open = open
 })
 
+/** What a page with no database left when a reload cut its send. */
+async function leave(
+  mac: ReturnType<typeof machineOf>,
+  storage: ReturnType<typeof memoryStorage>,
+  body: OutboxBody,
+  at?: number,
+) {
+  // The machine answers the probe, and the request does not arrive.
+  mac.cut = 1
+  const page = openOutbox({
+    ...mac,
+    storage,
+    ...(at !== undefined && { now: () => at }),
+  })
+  await page.send(body, mac.id).catch(() => undefined)
+  page.close()
+}
+
+function noDatabase(): Disposable {
+  const { open } = indexedDB
+  indexedDB.open = () => {
+    throw new DOMException("No.", "InvalidStateError")
+  }
+  return { [Symbol.dispose]: () => (indexedDB.open = open) }
+}
+
+// With no database, a "Send now" of this morning cut the turn that ran in the
+// afternoon.
+test("with no database, an old Send now cut another turn", async () => {
+  using _ = noDatabase()
+  const mac = machineOf("bare-late")
+  const storage = memoryStorage()
+  const old = Date.now() - 5 * 60 * 60_000
+  // It can have arrived, so it does not go again by itself.
+  await leave(mac, storage, message("cut it", "one", "interrupt"), old)
+  const page = openOutbox({ ...mac, storage })
+  await until(() => page.snapshot().rows.length === 1)
+  expect(mac.turns).toEqual([])
+  const [row] = page.snapshot().rows
+  expect(row).toMatchObject({ state: "refused", starts: 1 })
+
+  // Retry keeps the id, as the machine can have it, and waits for its turn.
+  expect((await page.retry(row?.id ?? "")).state).toBe("accepted")
+  expect(mac.hows).toEqual(["auto"])
+  expect(page.snapshot().rows).toEqual([])
+  page.close()
+})
+
 // I pressed Retry on a new thread that waited. The machine refused it again,
 // and my words were gone.
 test("a retry that is refused again deleted my message", async () => {

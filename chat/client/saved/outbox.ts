@@ -280,6 +280,15 @@ function handoverOf(storage: StoragePort | null) {
     of: (base: string) =>
       Object.values(read()).filter((row) => row.base === base),
     put: (row: NewRow) => write({ ...read(), [row.id]: row }),
+    /** Changes a row that is still here, and gives it. Null: it is gone. */
+    change(id: string, to: (row: NewRow) => NewRow): NewRow | null {
+      const rows = read()
+      const row = rows[id]
+      if (row === undefined) return null
+      const next = to(row)
+      write({ ...rows, [id]: next })
+      return next
+    },
     drop(gone: (row: NewRow) => boolean) {
       const rows = Object.entries(read())
       const left = rows.filter(([, row]) => !gone(row))
@@ -538,6 +547,21 @@ export function openOutbox(options: OutboxOptions): Outbox {
       : { kind: "unsure", answered: reason }
   }
 
+  /** `post`, for a row that a retry can have changed (`first`). */
+  async function deliver(row: NewRow): Promise<Sent> {
+    const sent = await post(row.id, row.body)
+    if (
+      row.first === undefined ||
+      sent.kind !== "refused" ||
+      sent.reason.code !== REFUSAL.idReused
+    ) {
+      return sent
+    }
+    // The first send did arrive. The machine answers that one again, and
+    // does nothing.
+    return post(row.id, row.first)
+  }
+
   function tell(id: string, answer: OutboxAnswer) {
     callers.get(id)?.tell(answer)
     callers.delete(id)
@@ -586,18 +610,10 @@ export function openOutbox(options: OutboxOptions): Outbox {
     if (machine === "away" || closed) return "away"
 
     // From here on it can reach the machine, so the store says so first.
-    const row = await change(first.id, (one) => {
+    const row = await change(first.id, (one) =>
       // Another page changed it: the next look finds out.
-      if (one.state !== "waiting") return null
-      const reason = heldBack(one, machine, now())
-      if (reason !== null) return { ...one, state: "refused", reason }
-      return {
-        ...one,
-        machine,
-        starts: one.starts + 1,
-        body: one.starts === 0 ? lateBody(one, now()) : one.body,
-      }
-    })
+      one.state === "waiting" ? startOf(one, machine, now()) : null,
+    )
     if (row === null) return "went"
     await publish()
     if (row.state === "refused") {
@@ -605,16 +621,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
       return "went"
     }
 
-    let sent = await post(row.id, row.body)
-    if (
-      row.first !== undefined &&
-      sent.kind === "refused" &&
-      sent.reason.code === REFUSAL.idReused
-    ) {
-      // The first send did arrive. The machine answers that one again, and
-      // does nothing.
-      sent = await post(row.id, row.first)
-    }
+    const sent = await deliver(row)
     if (sent.kind !== "unsure") probed = { id: machine, at: now() }
     else probed = null
     switch (sent.kind) {
@@ -630,10 +637,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
         await refuse(row, sent.reason)
         return "went"
       case "not_taken":
-        await change(row.id, (one) => ({
-          ...one,
-          starts: Math.max(0, one.starts - 1),
-        }))
+        await change(row.id, notTaken)
         await publish()
         return "away"
       case "unsure": {
@@ -747,9 +751,15 @@ export function openOutbox(options: OutboxOptions): Outbox {
     return answer
   }
 
-  /** Sends a command that this device could not keep. */
-  async function direct(id: string, body: OutboxBody, of: string | null) {
-    const lane = laneOf(id, body)
+  /**
+   * Sends a command that the store could not keep, by the rules of `sendNext`.
+   * `change` changes its row where that is, and gives null when the row is
+   * gone: then nothing goes, or no one waits for the answer.
+   */
+  async function direct(
+    { lane }: NewRow,
+    change: (to: (row: NewRow) => NewRow) => NewRow | null,
+  ): Promise<OutboxAnswer | null> {
     if (
       snapshot.rows.some((row) => row.lane === lane && row.state === "waiting")
     ) {
@@ -759,23 +769,29 @@ export function openOutbox(options: OutboxOptions): Outbox {
     }
     const machine = await probe()
     if (machine === "signed_out") signedOut()
-    if (
-      machine === "away" ||
-      machine === "signed_out" ||
-      (of !== null && of !== machine)
-    ) {
-      throw new CannotWait()
-    }
-    const sent = await post(id, body)
+    if (machine === "away" || machine === "signed_out") throw new CannotWait()
+    const row = change((one) => startOf(one, machine, now()))
+    if (row === null) return null
+    if (row.reason !== null) return { state: "refused", reason: row.reason }
+    const sent = await deliver(row)
     switch (sent.kind) {
       case "accepted":
-        return { state: "accepted", answer: sent.answer } as const
-      case "refused":
-        return { state: "refused", reason: sent.reason } as const
+        return { state: "accepted", answer: sent.answer }
+      case "refused": {
+        const { reason } = sent
+        const refused = change((one) => ({
+          ...one,
+          state: "refused",
+          reason,
+          starts: 0,
+        }))
+        return refused && { state: "refused", reason }
+      }
       case "signed_out":
         signedOut()
         throw new CannotWait()
       case "not_taken":
+        change(notTaken)
         throw new CannotWait()
       case "unsure":
         throw new NoAnswer()
@@ -838,19 +854,24 @@ export function openOutbox(options: OutboxOptions): Outbox {
 
   /** Sends the messages of an earlier page that this device cannot keep. */
   async function sendHeld(rows: readonly NewRow[]) {
-    for (const row of rows) {
+    for (const held of rows) {
       // No answer: they stay for the next wake or the next page.
       if (closed) return
-      const sent = await direct(row.id, row.body, row.machine)
-      if (sent.state === "accepted") {
-        handover.drop(({ id }) => id === row.id)
-        continue
+      let row = held
+      if (row.state === "waiting") {
+        const sent = await direct(row, (to) => {
+          row = to(row)
+          return handover.change(row.id, () => row)
+        })
+        if (sent?.state === "accepted") {
+          handover.drop(({ id }) => id === row.id)
+          continue
+        }
       }
       // Nothing else has its words, so it stays, and this page shows why.
-      const { reason } = sent
       show([
         ...snapshot.rows.filter(({ id }) => id !== row.id),
-        { ...row, order: LOOSE, state: "refused", reason },
+        { ...row, order: LOOSE },
       ])
     }
   }
@@ -871,8 +892,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
     machine: string | null,
   ): Promise<OutboxAnswer> {
     const id = body.kind === "command" ? body.command.id : crypto.randomUUID()
-    if (closed) throw new CannotWait()
-    const row: NewRow = {
+    return sendRow({
       base,
       machine,
       id,
@@ -883,7 +903,12 @@ export function openOutbox(options: OutboxOptions): Outbox {
       failures: 0,
       state: "waiting",
       reason: null,
-    }
+    })
+  }
+
+  async function sendRow(row: NewRow): Promise<OutboxAnswer> {
+    const { id, body } = row
+    if (closed) throw new CannotWait()
     // Before the first wait: the caller empties the field now. The draft of a
     // new thread stays in a store of its own until the thread is there.
     if (isMessage(body)) handover.put(row)
@@ -900,9 +925,15 @@ export function openOutbox(options: OutboxOptions): Outbox {
       )
     } catch {
       try {
-        const sent = await direct(id, body, machine)
+        let going = row
+        const sent = await direct(row, (to) => {
+          // The storage can have refused the row, and this page has it.
+          going = to(going)
+          if (isMessage(body)) handover.change(id, () => going)
+          return going
+        })
         held()
-        return sent
+        return sent ?? { state: "waiting" }
       } catch (error) {
         // It can have arrived, or a reload cut it: the next page asks.
         if (!(error instanceof NoAnswer)) held()
@@ -936,16 +967,12 @@ export function openOutbox(options: OutboxOptions): Outbox {
     async retry(id) {
       const old = snapshot.rows.find((one) => one.id === id)
       if (old === undefined) return { state: "waiting" }
-      if (dropHeld(id) && old.body.kind === "command") {
-        const command = { ...old.body.command, id: crypto.randomUUID() }
-        return send({ kind: "command", command }, null)
-      }
       // The machine keeps a refusal under its id, so a new try needs a new
       // one. A command with no sure answer keeps its id: it can be done.
-      const unsure = old.starts > 0
-      const next = unsure ? id : crypto.randomUUID()
+      const next = old.starts > 0 ? id : crypto.randomUUID()
       // Another machine can answer since the last look.
       probed = null
+      if (dropHeld(id)) return sendRow(againOf(old, next, now()))
       return follow(
         next,
         () =>
@@ -953,29 +980,8 @@ export function openOutbox(options: OutboxOptions): Outbox {
             const row = await store.get(old.order)
             // Another page sent it again, or dropped it.
             if (row?.state !== "refused") throw new Error("It is not refused.")
-            const { order, first, ...rest } = row
-            // A late retry must not cut the turn that runs now.
-            const body = lateBody(row, now())
-            const was = first ?? (body === row.body ? undefined : row.body)
-            await store.delete(order)
-            await store.add({
-              ...rest,
-              id: next,
-              // The owner looked at it, so it is for the machine of now.
-              machine: null,
-              failures: 0,
-              state: "waiting",
-              reason: null,
-              at: now(),
-              body:
-                body.kind === "command"
-                  ? {
-                      ...body,
-                      command: { ...atPlace(body.command, row), id: next },
-                    }
-                  : body,
-              ...(unsure && was !== undefined && { first: was }),
-            } as NewRow as OutboxRow)
+            await store.delete(row.order)
+            await store.add(againOf(row, next, now()) as OutboxRow)
           }),
         false,
       )
@@ -1018,8 +1024,59 @@ export function openOutbox(options: OutboxOptions): Outbox {
   }
 }
 
+/**
+ * The row as it goes to the machine that answers now, with one send more, or
+ * refused. Each send starts here, so no way out misses a rule.
+ */
+function startOf<Row extends NewRow>(
+  row: Row,
+  machine: string,
+  now: number,
+): Row {
+  const reason = heldBack(row, machine, now)
+  if (reason !== null) return { ...row, state: "refused", reason }
+  return {
+    ...row,
+    machine,
+    starts: row.starts + 1,
+    body: row.starts === 0 ? lateBody(row, now) : row.body,
+  }
+}
+
+/** The row after a send that the machine did not take. */
+const notTaken = <Row extends NewRow>(row: Row): Row => ({
+  ...row,
+  starts: Math.max(0, row.starts - 1),
+})
+
+/** A refused row as the owner sends it again, under the id `next`. */
+function againOf(row: OutboxRow, next: string, now: number): NewRow {
+  const { order: _, first, ...rest } = row
+  // A late retry must not cut the turn that runs now.
+  const body = lateBody(row, now)
+  const was = first ?? (body === row.body ? undefined : row.body)
+  return {
+    ...rest,
+    id: next,
+    // The owner looked at it, so it is for the machine of now.
+    machine: null,
+    failures: 0,
+    state: "waiting",
+    reason: null,
+    at: now,
+    body:
+      body.kind === "command"
+        ? {
+            ...body,
+            command: { ...atPlace(body.command, row), id: next },
+          }
+        : body,
+    ...(next === row.id && was !== undefined && { first: was }),
+  }
+}
+
 /** Why a command does not go to the machine that answers now, or null. */
-function heldBack(row: OutboxRow, machine: string, now: number) {
+function heldBack(row: NewRow, machine: string, now: number) {
   const sent = row.starts > 0
   if (row.machine !== null && row.machine !== machine) {
     return {
@@ -1044,14 +1101,14 @@ function heldBack(row: OutboxRow, machine: string, now: number) {
  * "Send now" and "steer" are about the turn that ran when the owner wrote.
  * Hours later they would stop another one.
  */
-const isLate = ({ body, at }: OutboxRow, now: number) =>
+const isLate = ({ body, at }: NewRow, now: number) =>
   body.kind === "command" &&
   body.command.type === "message.send" &&
   body.command.how !== "auto" &&
   now - at >= NOW_MS
 
 /** The command as it goes now: a late one waits for its turn. */
-function lateBody(row: OutboxRow, now: number): OutboxBody {
+function lateBody(row: NewRow, now: number): OutboxBody {
   const { body } = row
   return isLate(row, now) &&
     body.kind === "command" &&
