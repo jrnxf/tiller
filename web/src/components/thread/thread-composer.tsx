@@ -40,7 +40,6 @@ import {
   type Outgoing,
   type Outbox,
   type OutboxRow,
-  type PickView,
   type ThreadLog,
 } from "@jrnxf/tiller/chat/client"
 import {
@@ -50,7 +49,7 @@ import {
   type Draft,
 } from "@jrnxf/tiller/chat/protocol"
 import { useQueryClient } from "@tanstack/react-query"
-import { ChevronDownIcon, ShieldIcon } from "lucide-react"
+import { ShieldIcon } from "lucide-react"
 import * as React from "react"
 
 import { type SendEnd, useComposerDock, useIsLent } from "./composer-dock"
@@ -73,7 +72,7 @@ import {
 import { keepSentFile } from "./file-bytes"
 import { useFileViewer } from "./file-viewer"
 import { QueueSender } from "./notice-row"
-import { ChoiceText, choiceLabels, hasLines } from "./pick-choice"
+import { Pick } from "./pick"
 import { useStopKey } from "./stop-key"
 import { useReportFieldEmpty, useThreadActions } from "./thread-actions"
 import { ThreadEditor, type EditorHandle } from "./thread-editor"
@@ -105,18 +104,8 @@ import {
 import { NoteTray, useDraftNotes } from "@/components/notes/note-tray"
 import { isAway, useRunnerView } from "@/components/runner-state"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
 import { Kbd } from "@/components/ui/kbd"
-import { Spinner } from "@/components/ui/spinner"
 import {
   Tooltip,
   TooltipContent,
@@ -124,7 +113,6 @@ import {
 } from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { keyAria, keyLabel, keyRow, type KeyChord } from "@/lib/keys"
-import { usePickFocus } from "@/lib/pick-focus"
 import { cn } from "@/lib/utils"
 
 import type { Command, Note, SendHow } from "@jrnxf/tiller/chat/protocol"
@@ -1209,104 +1197,6 @@ function StopTooltip({
         {hasKey && <Kbd className="lowercase">{keyLabel(chord)}</Kbd>}
       </TooltipContent>
     </Tooltip>
-  )
-}
-
-/**
- * A pick of the foot: the value of the stream, and a menu of its choices.
- * The new thread page shows its picks with it too.
- */
-export function Pick({
-  pick,
-  label,
-  icon,
-  field,
-  onPick,
-}: {
-  pick: PickView
-  label: string
-  icon?: React.ReactNode
-  /** The text field, which gets the focus after a pick. */
-  field: React.RefObject<HTMLElement | null>
-  onPick: (value: string, option: string) => void
-}) {
-  const focus = usePickFocus(field)
-  const id = React.useId()
-  const column = (item: PickView, name: string) => (
-    <DropdownMenuGroup className="min-w-0 flex-1">
-      <DropdownMenuLabel>{name}</DropdownMenuLabel>
-      <DropdownMenuRadioGroup
-        value={item.waiting ?? item.value}
-        onValueChange={(value: string) => {
-          if (value !== item.value || item.waiting !== null)
-            onPick(value, item.option)
-        }}
-      >
-        {item.choices.map((choice) => (
-          <DropdownMenuRadioItem
-            key={choice.value}
-            value={choice.value}
-            closeOnClick={item !== pick || !pick.effort}
-            onClick={focus.picked}
-            title={item.option === "provider" ? choice.label : choice.value}
-            {...choiceLabels(`${id}-${choice.value}`, choice)}
-          >
-            <ChoiceText id={`${id}-${choice.value}`} choice={choice} />
-            {/* The empty model is the default of the agent. A runner that
-                knows that model names it, so the row says it is the
-                default, as the menu lists that model again by its id. */}
-            {item.option === "model" &&
-              choice.value === "" &&
-              choice.label !== "Default" && (
-                <span
-                  data-slot="composer-pick-default"
-                  className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground"
-                >
-                  default
-                </span>
-              )}
-          </DropdownMenuRadioItem>
-        ))}
-      </DropdownMenuRadioGroup>
-    </DropdownMenuGroup>
-  )
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <InputGroupButton
-            size="pick"
-            aria-label={`${label}: ${pick.label}`}
-            data-slot={`composer-pick-${pick.option}`}
-            className="min-w-0"
-          />
-        }
-      >
-        {icon}
-        <span className="truncate">{pick.label}</span>
-        {pick.waiting === null && (pick.effort?.waiting ?? null) === null ? (
-          <ChevronDownIcon className="size-3 opacity-60" />
-        ) : (
-          <Spinner className="size-3" />
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        side="top"
-        align="end"
-        ref={focus.menu}
-        finalFocus={focus.finalFocus}
-        className={
-          pick.effort ? "flex w-72" : hasLines(pick.choices) ? "w-85" : "w-48"
-        }
-      >
-        {column(pick, label)}
-        {pick.effort && (
-          <div className="ml-1 w-28 border-l pl-1">
-            {column(pick.effort, "Effort")}
-          </div>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
 

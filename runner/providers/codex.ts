@@ -3,6 +3,7 @@ import {
   codexModeRanks,
   defaultModeOf,
 } from "@jrnxf/tiller/chat/protocol"
+import { accessSync, constants } from "node:fs"
 
 import { startCodex } from "../drivers/codex/rpc"
 import {
@@ -18,10 +19,11 @@ import {
   planLimits,
   type AgentLimits,
 } from "../limits"
-import { findOwnerTool } from "../system/tools"
+import { findOwnerTool, refusedReason } from "../system/tools"
 import { runnerVersion } from "../version"
+import { isDue, statusOf, type AgentFacts, type Ended } from "./recheck"
 
-import type { ProviderInfo } from "@jrnxf/tiller/chat/protocol"
+import type { AgentStatus, ProviderInfo } from "@jrnxf/tiller/chat/protocol"
 import type { z } from "zod"
 
 import type { DriverModes } from "../queue/types"
@@ -47,7 +49,15 @@ export const codexModes: DriverModes = {
 }
 
 type Limits = z.infer<typeof rateLimitSnapshot>["rateLimits"]
-type Probe = { provider: ProviderInfo; limits?: Limits }
+type Probe = {
+  provider: ProviderInfo
+  limits?: Limits
+  version?: string
+  /** Unset when Codex needs no sign-in, as with a model of the owner. */
+  signedIn?: boolean
+  /** What went wrong with a Codex that did not answer. */
+  fault?: string
+}
 
 const base = {
   id: "codex",
@@ -113,7 +123,11 @@ export async function checkCodex(
   rpc: ReturnType<typeof startCodex>,
   /** The capabilities of the client, for a call that needs one. */
   capabilities: { experimentalApi: boolean } | null = null,
-): Promise<{ refused: CodexRefusal | null; limits?: AgentLimits }> {
+): Promise<{
+  refused: CodexRefusal | null
+  limits?: AgentLimits
+  version?: string
+}> {
   const limits = planLimits.agent("codex")
   const { userAgent } = await rpc.read(
     "initialize",
@@ -130,7 +144,10 @@ export async function checkCodex(
   )
   const version = userAgent.match(/\/(\d+\.\d+\.\d+[^\s]*)/)?.[1]
   if (!version || Bun.semver.order(version, MIN_CODEX_VERSION) < 0) {
-    return { refused: { notReady: "outdated", reason: updateCodex } }
+    return {
+      refused: { notReady: "outdated", reason: updateCodex },
+      ...(version && { version }),
+    }
   }
   rpc.notify("initialized")
   const auth = await rpc.read(
@@ -144,18 +161,20 @@ export async function checkCodex(
       refused: auth.requiresOpenaiAuth
         ? { notReady: "signed_out", reason: loginCodex }
         : null,
+      version,
     }
   }
   const { type, email, planType, workspaceName } = auth.account
   // One email can have a personal plan and the plan of a workspace. An API
   // key has none of these, so its key differs from that of each plan.
   limits.signedIn(accountKey([type, email, planType, workspaceName]))
-  return { refused: null, limits }
+  return { refused: null, limits, version }
 }
 
 async function inspect(rpc: ReturnType<typeof startCodex>): Promise<Probe> {
-  const { refused, limits: reported } = await checkCodex(rpc)
-  if (refused !== null) return unavailable(refused)
+  const { refused, limits: reported, version } = await checkCodex(rpc)
+  const known = version === undefined ? {} : { version }
+  if (refused !== null) return { ...unavailable(refused), ...known }
 
   const models: ProviderInfo["models"] = []
   let defaultModel = ""
@@ -184,6 +203,8 @@ async function inspect(rpc: ReturnType<typeof startCodex>): Promise<Probe> {
   // After the deadline, inspect() updates only this, never the cache or the models.
   if (limits) recordCodexLimits(limits.rateLimits, "full", reported)
   return {
+    ...known,
+    ...(reported !== undefined && { signedIn: true }),
     provider: {
       ...base,
       ready: true,
@@ -208,10 +229,11 @@ export async function probeCodex(path: string): Promise<Probe> {
     rpc = startCodex(path)
   } catch (error) {
     // A refused interpreter says why (`scriptCommand`).
-    return unavailable({
-      notReady: "unresponsive",
-      reason: error instanceof Error ? error.message : String(error),
-    })
+    const reason = error instanceof Error ? error.message : String(error)
+    return {
+      ...unavailable({ notReady: "unresponsive", reason }),
+      fault: reason,
+    }
   }
   const unresponsive = unavailable({
     notReady: "unresponsive",
@@ -222,9 +244,14 @@ export async function probeCodex(path: string): Promise<Probe> {
     timer = setTimeout(() => resolve(null), PROBE_TIMEOUT_MS)
   })
   try {
-    return (await Promise.race([inspect(rpc), deadline])) ?? unresponsive
+    return (
+      (await Promise.race([inspect(rpc), deadline])) ?? {
+        ...unresponsive,
+        fault: `Did not answer in ${PROBE_TIMEOUT_MS / 1000}s.`,
+      }
+    )
   } catch {
-    return unresponsive
+    return { ...unresponsive, fault: "Did not start correctly." }
   } finally {
     clearTimeout(timer)
     // In the background: `exited` waits for the pipes to close, and a
@@ -254,6 +281,10 @@ let cached:
 // The answer of the last probe that answered, for the limits read. It stays
 // when the cache ends and while a new probe runs.
 let lastAnswer: { path: string; ready: boolean } | undefined
+// The last ended probe, for the row in Settings, and the path of the one that
+// runs. Settings asks for a new probe sooner than the cache ends.
+let ended: (Ended & { path: string; probe: Probe }) | undefined
+let probing: string | undefined
 // The models of the last probe that answered ready. The thread host reads
 // the models of a new driver at once, to check the effort of the create.
 let lastModels: ProviderInfo["models"] = []
@@ -310,12 +341,24 @@ export function codexProvider(path = codexPath()) {
   }
   const stale = cached?.path === path ? cached : undefined
   if (stale && Date.now() < stale.until) return stale.answer
+  const startedAt = Date.now()
+  probing = path
   const entry: NonNullable<typeof cached> = {
     path,
     until: Infinity,
     answer: probeCodex(path),
   }
-  void entry.answer.then(({ provider }) => {
+  void entry.answer.then((probe) => {
+    const { provider } = probe
+    const endedAt = Date.now()
+    if (probing === path) probing = undefined
+    ended = {
+      path,
+      probe,
+      good: provider.ready,
+      endedAt,
+      took: endedAt - startedAt,
+    }
     entry.ready = provider.ready
     lastAnswer = { path, ready: provider.ready }
     entry.until = Date.now() + (provider.ready ? 600_000 : 15_000)
@@ -330,4 +373,100 @@ export function codexProvider(path = codexPath()) {
   // and only the first probe of a runner start waits. One probe at a time.
   stale.until = Infinity
   return stale.answer
+}
+
+/**
+ * The command that updates the Codex at `file`, its real path. The folder says
+ * how the owner installed it. Any other folder gives none, and so does an npm
+ * folder that the owner cannot write.
+ */
+export function codexUpdate(
+  file: string,
+  canWrite = (folder: string) => {
+    try {
+      accessSync(folder, constants.W_OK)
+      return true
+    } catch {
+      return false
+    }
+  },
+): string | null {
+  if (file.includes("/Caskroom/codex/")) return "brew upgrade --cask codex"
+  if (file.includes("/Cellar/codex/")) return "brew upgrade codex"
+  const [, modules, prefix] =
+    /^((.*)\/lib\/node_modules)\/@openai\/codex\//.exec(file) ?? []
+  if (modules === undefined || prefix === undefined) return null
+  if (!/^[\w./-]+$/.test(prefix) || !canWrite(modules)) return null
+  return `npm install -g --prefix ${prefix} @openai/codex@latest`
+}
+
+/** The row of Codex in Settings, from its last probe. */
+function factsOf(path: string, probe: Probe): AgentFacts {
+  const { provider, version, signedIn, fault } = probe
+  const known = {
+    ...(version !== undefined && { version }),
+    ...(signedIn !== undefined && { signedIn }),
+  }
+  if (provider.ready) return known
+  switch (provider.notReady) {
+    case "signed_out":
+      return {
+        ...known,
+        signedIn: false,
+        problem: "Not signed in.",
+        command: "codex login",
+      }
+    case "outdated": {
+      const command = codexUpdate(path)
+      return {
+        ...known,
+        problem: `Too old. The runner needs ${MIN_CODEX_VERSION} or later.`,
+        ...(command !== null && { command }),
+      }
+    }
+    default:
+      return {
+        ...known,
+        problem: fault ?? "Did not start correctly.",
+        command: "codex",
+        toSee: true,
+      }
+  }
+}
+
+/**
+ * Codex for its row in Settings. It never waits: it gives the last probe, and
+ * starts a new one when that one is old (`recheck.ts`).
+ */
+export function codexForSettings(path = codexPath()): ProviderInfo {
+  if (!path) {
+    cached = undefined
+    // One in a folder that an agent can write is installed, but refused.
+    const refused = Bun.which("codex", { PATH: process.env.PATH ?? "" })
+    const { provider } = unavailable({
+      notReady: "not_installed",
+      reason: installCodex,
+    })
+    const problem =
+      refused === null ? "Not installed." : refusedReason("`codex`")
+    return { ...provider, status: { checked: true, checking: false, problem } }
+  }
+  const last = ended?.path === path ? ended : undefined
+  if (probing !== path && isDue(last ?? null, Date.now())) {
+    if (cached?.path === path) cached.until = 0
+    void codexProvider(path)
+  }
+  const status: AgentStatus = statusOf(
+    last ?? null,
+    last ? factsOf(path, last.probe) : {},
+    probing === path,
+    Date.now(),
+  )
+  const provider: ProviderInfo = last?.probe.provider ?? {
+    ...base,
+    ready: false,
+    models: [],
+    defaultModel: "",
+  }
+  return { ...provider, status }
 }

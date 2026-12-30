@@ -1,4 +1,5 @@
-// The ACP agents of the owner (more drivers issue 11): the shell reaches the
+// The agents of the runner, for Settings, and the add and the remove of an
+// ACP agent of the owner (more drivers issue 11): the shell reaches the
 // runner through the bridge, and a dev build in the browser reads the fake
 // source. A page at a door has no agents of its own.
 import {
@@ -7,9 +8,11 @@ import {
   type AcpAgentsPath,
 } from "@jrnxf/tiller/chat/client"
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
+import * as React from "react"
 
 import { readsMacRunner, runnerRequest } from "./runner-settings"
 import { fakeSource, toBridge } from "./thread-sources"
+import { recall, remember } from "@/lib/remember"
 import { shell } from "@/lib/shell"
 
 import type {
@@ -47,19 +50,41 @@ export function whileChecking(
 }
 
 /**
- * How long one read of the agents may take. Settings holds back the groups
- * under Providers until the first read answers, so a runner that is down or
- * hung must not hold them for the 10s of the bridge.
+ * How long one read of the agents may take. The runner answers at once and
+ * waits for no check, so a slow answer is a runner that is down or hung.
  */
 const READ_TIMEOUT_MS = 2000
 
-/** The agents of the runner of this Mac, the oldest first. */
+/** The owner fixes a problem in a terminal: the row follows in some seconds. */
+const PROBLEM_POLL_MS = 5000
+/** An open page still sees a sign-out, or a runner that went off. */
+const OPEN_POLL_MS = 15_000
+
+/** The rows of the last visit, for the shape of the skeleton. */
+const SHAPE_KEY = "tiller.agents-shape.v1"
+
+/** The last read failed, so the rows before it say nothing of now. */
+type ReadState = { dataUpdatedAt: number; errorUpdatedAt: number }
+
+// `isError` is false while a failed query reads again, so the row would
+// flicker. The times of the last answer and the last failure do not.
+const isDown = ({ dataUpdatedAt, errorUpdatedAt }: ReadState) =>
+  errorUpdatedAt > dataUpdatedAt
+
+/** The agents of the runner of this Mac: Claude, Codex, then the added ones. */
 export const acpAgentsQuery = queryOptions({
   queryKey: acpAgentsKey,
   queryFn: async ({ signal }) => {
     const timeout = AbortSignal.timeout(READ_TIMEOUT_MS)
     try {
-      return await appAcpAgentsPath.list(AbortSignal.any([signal, timeout]))
+      const agents = await appAcpAgentsPath.list(
+        AbortSignal.any([signal, timeout]),
+      )
+      remember(
+        SHAPE_KEY,
+        agents.map(({ agent }) => agent?.env.length ?? null),
+      )
+      return agents
     } catch (error) {
       // The abort gives "signal timed out", and a bridge with no runner
       // behind it gives "Failed to fetch".
@@ -69,62 +94,52 @@ export const acpAgentsQuery = queryOptions({
       throw error
     }
   },
-  refetchInterval: (query) => whileChecking(query.state.data),
-  // One read, and no retries: a failed read shows the error row with "Try
-  // again" at once, and the groups under it show too. "Try again" reads
-  // again. A new read on mount would hide the row again while it runs.
+  refetchInterval: ({ state }) => {
+    if (isDown(state)) return PROBLEM_POLL_MS
+    const all = state.data?.map(({ status }) => status) ?? []
+    if (all.some((status) => status?.checking)) return CHECK_POLL_MS
+    return all.some((status) => status?.problem !== undefined)
+      ? PROBLEM_POLL_MS
+      : OPEN_POLL_MS
+  },
+  // A failed read shows the error row with "Try again" at once.
   retry: false,
-  retryOnMount: false,
 })
 
-/**
- * How long the loader of Settings waits for the agents. It is under the
- * pending time of the router (150ms), so the pending screen never shows: a
- * quick answer opens Settings with its rows in one paint, and a slow one does
- * not keep the window blank on a cold start.
- */
-const LOAD_WAIT_MS = 100
+/** The first read of the agents, when Settings opens. */
+export function loadAcpAgents(client: QueryClient): void {
+  if (readsMacRunner) void client.prefetchQuery(acpAgentsQuery)
+}
 
-/**
- * The first read of the agents, for the loader of Settings. The list of the
- * new thread screen holds the agents too, so a move from there reads
- * nothing. A failed read does not stop the screen: the group shows the
- * error.
- */
-export async function loadAcpAgents(client: QueryClient): Promise<void> {
-  if (!readsMacRunner) return
-  const providers = client.getQueryState<ProviderInfo[]>(providersKey)
-  if (
-    client.getQueryData(acpAgentsKey) === undefined &&
-    providers?.data !== undefined
-  ) {
-    client.setQueryData(
-      acpAgentsKey,
-      providers.data.filter((provider) => provider.kind === "acp"),
-      { updatedAt: providers.dataUpdatedAt },
-    )
+export type AgentsRead = {
+  /** Undefined until the first answer, and while the runner is down. */
+  agents: ProviderInfo[] | undefined
+  /** Why the last read failed, or null. */
+  error: Error | null
+  reading: boolean
+  readAgain: () => void
+}
+
+/** The agents of the runner of this Mac, and how the last read went. */
+export function useAcpAgents(): AgentsRead {
+  const query = useQuery({ ...acpAgentsQuery, enabled: readsMacRunner })
+  const down = isDown(query)
+  const [failure, setFailure] = React.useState<Error | null>(null)
+  if (query.error !== null && query.error !== failure) setFailure(query.error)
+  return {
+    agents: down ? undefined : query.data,
+    error: down ? (query.error ?? failure) : null,
+    reading: query.isFetching,
+    readAgain: () => void query.refetch(),
   }
-  const read = client.ensureQueryData(acpAgentsQuery).catch(() => undefined)
-  await Promise.race([
-    read,
-    new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS)),
-  ])
-}
-
-/** The agents of the runner of this Mac, the oldest first. */
-export function useAcpAgents() {
-  return useQuery({ ...acpAgentsQuery, enabled: readsMacRunner })
 }
 
 /**
- * True once the list of agents answered, with the agents or an error, or
- * when the app has no runner. Until then Settings holds back the groups from
- * Providers down: the number of rows is not known, and rows that came later
- * would push the groups under them down.
+ * The shape of the rows before the first answer: for each one the number of
+ * its variables, or null for an agent that comes with the app.
  */
-export function useAcpAgentsAnswered(): boolean {
-  const { data, error } = useAcpAgents()
-  return !readsMacRunner || data !== undefined || error !== null
+export function agentsShape(): readonly (number | null)[] {
+  return recall<(number | null)[]>(SHAPE_KEY) ?? [null, null]
 }
 
 /**

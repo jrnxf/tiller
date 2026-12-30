@@ -29,6 +29,7 @@ import { agentCommand, type AcpAgent } from "../drivers/acp/driver"
 import { killGroup } from "../drivers/claude/process"
 import { scrubSecrets } from "../drivers/scrub"
 import { cleanChoices } from "../thread/choices"
+import { makeRecheck, statusOf, type Recheck } from "./recheck"
 
 import type {
   AcpAgentRow,
@@ -50,8 +51,18 @@ const stderrKeep = 2048
 /** How long a failed `initialize` waits for the exit of the agent. */
 const exitWaitMs = 1000
 
-/** The result of a check of one agent. */
-export type AcpCheck = { ready: true } | { ready: false; reason: string }
+/** The result of a check of one agent. `version` is the one that it gave. */
+export type AcpCheck = ({ ready: true } | { ready: false; reason: string }) & {
+  version?: string
+}
+
+/** The version of an agent, when it is a short word and no other text. */
+function versionOf(info: { version?: unknown } | null | undefined) {
+  const version = info?.version
+  return typeof version === "string" && /^[\w.+-]{1,40}$/.test(version)
+    ? { version }
+    : {}
+}
 
 export type CheckAcpAgent = (agent: AcpAgent) => Promise<AcpCheck>
 
@@ -186,8 +197,9 @@ export async function checkAcpAgent(
       .then(
         (init): AcpCheck =>
           init.protocolVersion === 1
-            ? { ready: true }
+            ? { ready: true, ...versionOf(init.agentInfo) }
             : {
+                ...versionOf(init.agentInfo),
                 ready: false,
                 reason: `${agent.name} speaks ACP version ${init.protocolVersion}, and the runner speaks only version 1.`,
               },
@@ -229,6 +241,11 @@ export type AcpAgents = {
    * check: an agent with no result yet shows as `checking`.
    */
   providers(): ProviderInfo[]
+  /**
+   * The same list with the `status` of each agent, for Settings. It checks
+   * an agent again when its last check is old (`recheck.ts`).
+   */
+  forSettings(): ProviderInfo[]
   /** The command of an agent, or null when no agent has the id. */
   agent(id: string): AcpAgent | null
   /**
@@ -310,29 +327,35 @@ export function makeAcpAgents(options: AcpAgentsOptions): AcpAgents {
   const check = options.check ?? ((agent) => checkAcpAgent(agent))
   const now = options.now ?? Date.now
   const log = options.log ?? ((line: string) => console.log(line))
-  /**
-   * The last check of each agent that the runner started to check: its
-   * result, or null while the first check runs.
-   */
-  const results = new Map<string, AcpCheck | null>()
+  /** The checks of each agent. A row never changes, only comes and goes. */
+  const checks = new Map<string, Recheck<AcpCheck>>()
 
-  function start(row: AcpAgentRow): void {
-    // A check that runs again keeps the last result until it ends.
-    if (!results.has(row.id)) results.set(row.id, null)
-    void check(agentOf(row))
-      .catch((error: unknown): AcpCheck => ({
-        ready: false,
-        reason: scrubSecrets(messageOf(error), process.env, row.env),
-      }))
-      .then((result) => {
-        // An agent removed while its check ran stays out of the list.
-        if (!results.has(row.id)) return
-        results.set(row.id, result)
-        // Only the name: the reason can hold the stderr of the agent.
-        log(
-          `runner: the ACP agent ${row.name} is ${result.ready ? "ready" : "not ready"}`,
-        )
-      })
+  function checksOf(row: AcpAgentRow): Recheck<AcpCheck> {
+    const known = checks.get(row.id)
+    if (known !== undefined) return known
+    let told: boolean | null = null
+    const made = makeRecheck<AcpCheck>({
+      now,
+      good: (result) => result.ready,
+      run: () =>
+        check(agentOf(row)).catch((error: unknown): AcpCheck => ({
+          ready: false,
+          reason: scrubSecrets(messageOf(error), process.env, row.env),
+        })),
+      onEnd: (result) => {
+        // Only the name: the reason can hold the stderr of the agent. A
+        // check that finds the same as before says nothing.
+        if (checks.has(row.id) && told !== result.ready) {
+          told = result.ready
+          log(
+            `runner: the ACP agent ${row.name} is ${result.ready ? "ready" : "not ready"}`,
+          )
+        }
+      },
+    })
+    checks.set(row.id, made)
+    void made.start()
+    return made
   }
 
   function providerOf(row: AcpAgentRow, result: AcpCheck | null): ProviderInfo {
@@ -369,13 +392,33 @@ export function makeAcpAgents(options: AcpAgentsOptions): AcpAgents {
 
   return {
     checkAll() {
-      for (const row of rows.list()) start(row)
+      for (const row of rows.list()) checksOf(row)
     },
 
     providers() {
+      return rows
+        .list()
+        .map((row) => providerOf(row, checksOf(row).last()?.result ?? null))
+    },
+
+    forSettings() {
       return rows.list().map((row) => {
-        if (!results.has(row.id)) start(row)
-        return providerOf(row, results.get(row.id) ?? null)
+        const checksOfRow = checksOf(row)
+        const checking = checksOfRow.poke()
+        const last = checksOfRow.last()
+        const result = last?.result ?? null
+        return {
+          ...providerOf(row, result),
+          status: statusOf(
+            last,
+            {
+              ...(result?.version !== undefined && { version: result.version }),
+              ...(result?.ready === false && { problem: result.reason }),
+            },
+            checking,
+            now(),
+          ),
+        }
       })
     },
 
@@ -422,7 +465,7 @@ export function makeAcpAgents(options: AcpAgentsOptions): AcpAgents {
           rows.keepReceipt(receipt(unknown))
           return unknown
         }
-        results.delete(command.agent)
+        checks.delete(command.agent)
         return accepted
       }
       const row: AcpAgentRow = {
@@ -436,7 +479,7 @@ export function makeAcpAgents(options: AcpAgentsOptions): AcpAgents {
         models: null,
       }
       rows.add(row, receipt(accepted))
-      start(row)
+      checksOf(row)
       return accepted
     },
 

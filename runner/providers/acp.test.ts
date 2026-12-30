@@ -244,3 +244,40 @@ test("a removed agent leaves no copy of its environment in the store folder", ()
   // The store is still open, as it is while the runner runs.
   expect(inFolder()).toEqual([])
 })
+
+// The bug: the owner fixes a broken agent in a terminal, and its row in
+// Settings keeps the old problem until the runner restarts.
+test("an agent that the owner fixed is ready with no restart", async () => {
+  let time = 1_000_000
+  let result: AcpCheck = { ready: false, reason: "It exited." }
+  let runs = 0
+  const agents = makeAcpAgents({
+    rows: store(folder()).acpAgents,
+    log: quiet,
+    now: () => time,
+    check: () => {
+      runs += 1
+      return Promise.resolve(result)
+    },
+  })
+  const settled = () => Bun.sleep(0)
+  agents.command(add("Gemini CLI", "gemini"))
+  await settled()
+  expect(agents.forSettings()[0]?.status?.problem).toBe("It exited.")
+
+  result = { ready: true, version: "1.4.0" }
+  // Each read of an open page starts no check of its own.
+  agents.forSettings()
+  await settled()
+  expect(runs).toBe(1)
+
+  time += 5_000
+  agents.forSettings()
+  await settled()
+  expect(agents.forSettings()[0]).toMatchObject({
+    ready: true,
+    status: { checked: true, version: "1.4.0" },
+  })
+  expect(agents.forSettings()[0]?.status?.problem).toBeUndefined()
+  expect(runs).toBe(2)
+})

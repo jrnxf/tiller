@@ -119,8 +119,8 @@ import {
   THIS_MAC,
   type PlaceChoice,
 } from "@/components/thread/new-thread-chips"
+import { Pick } from "@/components/thread/pick"
 import {
-  Pick,
   handOffFirstMessage,
   handOffPrimedLog,
 } from "@/components/thread/thread-composer"
