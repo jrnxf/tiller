@@ -36,6 +36,8 @@ export type QueueEditStore = {
   of(thread: string): readonly QueueEdit[]
   /** False: the storage did not take it, so the message must stay queued. */
   keep(edit: QueueEdit): boolean
+  /** Drops the edits of a deleted thread: no composer ends them. */
+  forget(thread: string): void
   /**
    * Sends the command until the machine answers. One window at a time does
    * it for an edit, also between two sends: the window that made the edit has
@@ -141,12 +143,17 @@ export function queueEditStore(
     }
   }
 
+  const of = (thread: string) =>
+    Object.values(read()).flatMap((value) => {
+      const edit = editSchema.safeParse(value).data
+      return edit?.command.thread === thread ? [edit] : []
+    })
+
   return {
-    of: (thread) =>
-      Object.values(read()).flatMap((value) => {
-        const edit = editSchema.safeParse(value).data
-        return edit?.command.thread === thread ? [edit] : []
-      }),
+    of,
+    forget(thread) {
+      for (const edit of of(thread)) drop(edit)
+    },
     keep: (edit) => write({ ...read(), [edit.message.id]: edit }),
     async take(edit, how) {
       const { signal } = how
