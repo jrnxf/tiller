@@ -12,6 +12,7 @@ export function ViewedControl({
   viewed,
   disabled,
   onMark,
+  className,
 }: {
   /** The name of the file. */
   name: string
@@ -19,6 +20,7 @@ export function ViewedControl({
   disabled: boolean
   /** `pointer`: a key made no press, and then nothing moves. */
   onMark: (viewed: boolean, pointer: boolean) => void
+  className?: string
 }) {
   const pointer = React.useRef(false)
   return (
@@ -44,6 +46,7 @@ export function ViewedControl({
         "group/viewed flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none select-none",
         "hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-checked:text-foreground data-disabled:pointer-events-none data-disabled:opacity-50",
         "transition-transform duration-120 active:scale-[0.97] motion-reduce:active:scale-100",
+        className,
       )}
     >
       <span

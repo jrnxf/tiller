@@ -30,7 +30,7 @@ import { cn } from "@/lib/utils"
 import type { PickView } from "@jrnxf/tiller/chat/client"
 
 /** Back: the screen before, or the home list of the phone (issue 09). */
-function BackButton() {
+function BackButton({ onBack }: { onBack?: () => void }) {
   const back = useBack()
   return (
     <Button
@@ -38,8 +38,8 @@ function BackButton() {
       size="icon-lg"
       aria-label="Back"
       data-slot="phone-back"
-      className="-ml-1 justify-self-start [&_svg:not([class*='size-'])]:size-6"
-      onClick={back}
+      className="-ml-2 size-11 justify-self-start [&_svg:not([class*='size-'])]:size-6"
+      onClick={onBack ?? back}
     >
       <ChevronLeftIcon strokeWidth={2.25} />
     </Button>
@@ -54,19 +54,22 @@ export function PhoneHeader({
   title,
   line,
   action,
+  onBack,
 }: {
   title: React.ReactNode
   /** The line under the title. */
   line?: React.ReactNode
   /** The button on the right, as the more menu. */
   action?: React.ReactNode
+  /** Where back goes. With none, to the screen before. */
+  onBack?: () => void
 }) {
   return (
     <header
       data-slot="phone-header"
       className="grid h-12 shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center px-2"
     >
-      <BackButton />
+      <BackButton onBack={onBack} />
       <div className="@container/phone-title flex min-w-0 flex-col items-center text-center">
         {/* oxlint-disable-next-line shadcn/no-arbitrary-values -- 15px, the title of the round 12 phone header, between two steps of the scale */}
         <h1 className="w-full truncate text-[15px]/[19px] font-semibold">

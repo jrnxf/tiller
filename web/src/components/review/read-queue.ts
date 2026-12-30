@@ -103,8 +103,10 @@ export function createReadQueue({
   /** Looks for files to ask for. It measures only those near the view. */
   const look = () => {
     frame = 0
-    // Before the first look of the observer, nothing says what is near.
-    if (scroller === null || settle !== undefined || !looked) return
+    if (scroller === null || settle !== undefined) return
+    // Before the first look of the observer, nothing says what is near. With
+    // no box, as on the list of the phone, there is nothing to look at.
+    if (!looked && boxes.size > 0) return
     const quiet = checks()
     const checked = new Set(quiet)
     const waits = (path: string) => !running.has(path) && wants(path)

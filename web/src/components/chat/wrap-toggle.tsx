@@ -6,6 +6,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { cn } from "@/lib/utils"
 
 /**
  * The wrap toggle of a block with long lines (M4 8, E1). The lines scroll
@@ -15,9 +16,12 @@ import {
 export function WrapToggle({
   wrap,
   onChange,
+  touch = false,
 }: {
   wrap: boolean
   onChange: (wrap: boolean) => void
+  /** 44px, for a thumb. */
+  touch?: boolean
 }) {
   const label = wrap ? "Do not wrap lines" : "Wrap lines"
   return (
@@ -29,7 +33,10 @@ export function WrapToggle({
             size="icon-xs"
             aria-label={label}
             aria-pressed={wrap}
-            className="text-muted-foreground hover:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+            className={cn(
+              "text-muted-foreground hover:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground",
+              touch && "size-11 [&_svg:not([class*='size-'])]:size-5",
+            )}
             onClick={() => onChange(!wrap)}
           />
         }
