@@ -393,7 +393,12 @@ export function approvalAsk(
         step: found.step,
         toolName: only ? "Edit" : "MultiEdit",
         toolUseId: itemId,
-        input: { changes, ...(grantRoot ? { grantRoot } : {}) },
+        // The path is where the step line of the call has it (`map.ts`).
+        input: {
+          ...(only ? { file_path: only.path } : {}),
+          changes,
+          ...(grantRoot ? { grantRoot } : {}),
+        },
         reason: null,
         ...texts,
         body: null,

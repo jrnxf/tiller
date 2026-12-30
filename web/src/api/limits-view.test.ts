@@ -14,6 +14,7 @@ import {
   limitMeters,
   newestLimits,
   planLimitsReadOf,
+  planUsageOf,
   quotaOfLimits,
 } from "./limits-view"
 
@@ -137,15 +138,15 @@ test("a window of this machine says its own age once it is not live", () => {
 // The bugs: "the phone shows the last number of a Mac that is off as a live
 // one", and "it still shows it after the week reset".
 test("a reading of another machine says its age once it is not live", () => {
-  const live = newestLimits([mac(true, "codex", 0.41, 2)])
+  const live = newestLimits([mac(true, "codex", 0.41, 2)], now)
   expect(quotaOfLimits(live, now)).toMatchObject({ percent: 41, age: null })
 
-  const off = newestLimits([mac(false, "codex", 0.41, 2)])
+  const off = newestLimits([mac(false, "codex", 0.41, 2)], now)
   expect(quotaOfLimits(off, now)?.age).toBe("2m ago")
   expect(limitMeters(off, now)[0]?.age).toBe("2m ago")
   // The Mac is online, but gave no new reading for hours. A phone with no
   // network also holds such an answer.
-  const idle = newestLimits([mac(true, "claude", 0.41, 180)])
+  const idle = newestLimits([mac(true, "claude", 0.41, 180)], now)
   expect(quotaOfLimits(idle, now)?.age).toBe("3h ago")
 
   const reset = now + 25 * 60 * 60_000
@@ -166,11 +167,14 @@ test("the sidebar foot shows the week of the agent of the open thread", () => {
 // The bug: "the phone shows the plan of one account two times, or the older
 // number, when two Macs use it".
 test("with two Macs, the newest reading of each provider counts", () => {
-  const limits = newestLimits([
-    mac(true, "claude", 0.3, 90),
-    mac(false, "claude", 0.5, 5),
-    mac(true, "codex", 0.2, 1),
-  ])
+  const limits = newestLimits(
+    [
+      mac(true, "claude", 0.3, 90),
+      mac(false, "claude", 0.5, 5),
+      mac(true, "codex", 0.2, 1),
+    ],
+    now,
+  )
   expect(
     limitMeters(limits, now).map(({ key, percent, age }) => [
       key,
@@ -205,11 +209,9 @@ test("two machines of one account show the newest reading of each window", () =>
     return { provider: "claude", account, windows, at }
   }
   const shown = (...readings: LimitsReading[]) =>
-    limitMeters(newestLimits(readings), now).map(({ key, percent, age }) => [
-      key,
-      percent,
-      age,
-    ])
+    limitMeters(newestLimits(readings, now), now).map(
+      ({ key, percent, age }) => [key, percent, age],
+    )
   const a = machine("one", true, { five_hour: [5, 1], seven_day: [10, 2880] })
   expect(shown(a, machine("one", false, { seven_day: [80, 30] }))).toEqual([
     ["claude:five_hour", 5, null],
@@ -220,6 +222,53 @@ test("two machines of one account show the newest reading of each window", () =>
     ["claude:five_hour", 5, null],
     ["claude:seven_day", 10, "2d ago"],
   ])
+  // The bug: a machine whose clock is 50m ahead won over a correct newer
+  // reading, of the same account and of another one.
+  const ahead = machine("one", true, { seven_day: [10, -50] })
+  const right = [["claude:seven_day", 80, null]]
+  for (const account of ["one", "two"]) {
+    const correct = machine(account, true, { seven_day: [80, 5] })
+    expect(shown(ahead, correct)).toEqual(right)
+    expect(shown(correct, ahead)).toEqual(right)
+  }
+  // One window of the future does not hide that the other one is new.
+  const mixed = machine("one", true, {
+    five_hour: [5, 1],
+    seven_day: [10, -50],
+  })
+  expect(shown(machine("two", true, { seven_day: [80, 5] }), mixed)).toEqual([
+    ["claude:five_hour", 5, null],
+    ["claude:seven_day", 10, "15m ago"],
+  ])
+})
+
+// The bug: a computer slept 50m, and the page clock stood still. On wake, the
+// fresh 70% of this machine looked like a reading of the future, and the 40%
+// of another machine from before the sleep won and showed as a live number.
+test("after a sleep, an old reading of another machine hides a fresh one", () => {
+  const read = (used: number, readAt: number, answeredAt: number) => {
+    const reading = mac(true, "claude", used, 0)
+    return {
+      data: [{ ...reading, account: "one", at: readAt / 1000 }],
+      dataUpdatedAt: answeredAt,
+      errorUpdatedAt: 0,
+    }
+  }
+  const woke = now + 50 * 60_000
+  const old = read(0.4, now, now)
+  const fresh = read(0.7, woke, woke)
+  for (const [home, other] of [
+    [fresh, old],
+    [old, fresh],
+  ] as const) {
+    const usage = planUsageOf(home, [other], now)
+    const quota = quotaOfLimits(usage.limits ?? [], usage.now)
+    expect(quota).toMatchObject({ percent: 70, age: null })
+  }
+  // No machine answers on wake: the number from before the sleep says its age.
+  const off = { ...old, errorUpdatedAt: woke }
+  const usage = planUsageOf(off, [off], now)
+  expect(quotaOfLimits(usage.limits ?? [], usage.now)?.age).toBe("50m ago")
 })
 
 // The bug: "the limits error line turns into a skeleton every 30s" (PR 609).

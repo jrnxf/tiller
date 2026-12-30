@@ -81,7 +81,7 @@ import { ThreadMessage } from "./thread-reference"
 import { useThreadView } from "./thread-view"
 import { useTypeToField } from "./type-to-field"
 import { isMedia } from "@/api/attachments"
-import { usePlanLimits } from "@/api/limits"
+import { usePlanLimitsRead } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import { outboxAt, useOutbox } from "@/api/outbox"
 import { useOwnMachine } from "@/api/own-machine"
@@ -121,7 +121,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { useMinute } from "@/hooks/use-minute"
 import { keyAria, keyLabel, keyRow, type KeyChord } from "@/lib/keys"
 import { usePickFocus } from "@/lib/pick-focus"
 import { cn } from "@/lib/utils"
@@ -207,8 +206,7 @@ export function ThreadComposer({
   const turn = cancelTurnOf(turns)
   // A plan limit of the provider of the thread that is close or reached
   // (more drivers spec 5.8), as one line under the field.
-  const limits = usePlanLimits()
-  const now = useMinute()
+  const { limits, now } = usePlanLimitsRead()
   const limit =
     provider === null || limits === undefined
       ? null

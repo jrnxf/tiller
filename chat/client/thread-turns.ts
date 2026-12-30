@@ -12,6 +12,8 @@ import {
   descriptionOf,
   foldTurn,
   fromSdkName,
+  changedPaths,
+  pathWords,
   prLinkEventSchema,
   prMergeCancelledEventSchema,
   reminderEventSchema,
@@ -551,6 +553,10 @@ function argumentOf(step: StreamStep, folder: string | null): string {
     return child.threads.length === 1
       ? "1 child thread"
       : `${child.threads.length} child threads`
+  }
+  const changed = changedPaths(step.toolName, step.input)
+  if (changed.length > 0) {
+    return pathWords(changed.map((path) => shortPath(path, folder)))
   }
   const argument = callArgument(step)
   const { paths } = classifyCall(step, folder)

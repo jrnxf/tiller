@@ -179,6 +179,61 @@ test("a row still asks for a call that has its answer", () => {
   expect(line(described, answer(2, "a", "denied"))).toBe(
     "Denied: remove the old build",
   )
+
+  // Bug: the line of the answer kept the backticks of the words.
+  Object.assign((described.event as ApprovalEvent).input, {
+    description: "Remove `build`",
+  })
+  expect(line(described, answer(2, "a", "denied"))).toBe("Denied: remove build")
+})
+
+// Bug: Claude asked a question and then wanted a command. The owner denied the
+// command, and the row said "Denied" while the question still waited.
+test("the answer of a card hides a question that still waits", () => {
+  const question: Entry = {
+    seq: 1,
+    at: 1_000,
+    event: {
+      type: "question",
+      id: "q",
+      step: 1,
+      toolUseId: "t1",
+      questions: [
+        {
+          question: "Which port?",
+          header: "Port",
+          options: [],
+          multiSelect: false,
+        },
+      ],
+      state: "pending",
+    },
+  }
+  const asked: Entry = {
+    seq: 2,
+    at: 2_000,
+    event: {
+      type: "approval",
+      id: "a",
+      step: 2,
+      toolName: "Bash",
+      toolUseId: "t2",
+      input: { command: "git push" },
+      reason: null,
+    },
+  }
+  const update = (type: string, id: string, state: string): Entry =>
+    ({ seq: 3, at: 3_000, event: { type, id, state } }) as Entry
+  const line = (...entries: Entry[]) =>
+    latestLineOf(summaryFactsOf(entries).latestEvent)
+  const denied = update("approval.update", "a", "denied")
+  const answered = update("question.update", "q", "answered")
+
+  expect(line(question, asked, denied)).toBe(line(question))
+  // A question with its answer waits no more.
+  expect(line(question, answered, asked, denied)).toBe("Denied: run git push")
+  // The other way around, the row goes to the command that still waits.
+  expect(line(asked, question, answered)).toBe("Asks to run git push")
 })
 
 // Bug: the runner put the whole first line on the summary, so one message
