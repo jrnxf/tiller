@@ -328,6 +328,9 @@ function NotedRows({
   const gone = open && range === null
   // The picked rows while no field is open.
   const [bare, setBare] = React.useState<Pick | null>(null)
+  // The open field takes the pick. So when the field parks or goes to another
+  // file, no old pick stays here, and no sheet of it covers the waiting note.
+  if (open && bare !== null) setBare(null)
   const pick = React.useMemo(() => {
     if (note === null) return bare
     if (range === null) return null
@@ -843,10 +846,8 @@ function NotedRows({
               field.say(text)
             } else close()
           }}
-          onClear={() => {
-            field.set(null)
-            setBare(null)
-          }}
+          // The words that wait can be those of another note, so they stay.
+          onClear={() => setBare(null)}
           onAdd={(text) => add(text, false)}
           sheetRef={sheet}
         />
