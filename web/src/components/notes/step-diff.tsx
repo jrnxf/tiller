@@ -8,41 +8,51 @@ import { DiffCard, useStepFile } from "./diff-card"
 import { DiffSurface } from "./diff-surface"
 import { type StepDiffData } from "./step-file"
 import { DiffCounts } from "@/components/chat/diff-block"
+import { QuietLabelRow, quietButton } from "@/components/thread/quiet-row"
 
 import type { StreamStep } from "@jrnxf/tiller/chat/client"
-
-/** What the row of the step needs to open and close its diff. */
-export type StepToggle = {
-  open: boolean
-  onToggle: () => void
-  /** The id of the region that holds the diff. */
-  controls: string
-  /** "+1 −1", before the time of the row. */
-  counts: React.ReactNode
-}
+import type { LucideIcon } from "lucide-react"
 
 /** The row of a step that wrote a file, and its diff when it is open. */
 export function StepDiff({
   step,
   diff,
-  row,
+  row: { slot, icon, at },
+  words,
 }: {
   step: StreamStep
   diff: StepDiffData
-  row: (toggle: StepToggle) => React.ReactElement
+  row: { slot: string; icon: LucideIcon; at: number | null }
+  /** What the row says: "Edit sort.ts". */
+  words: string
 }) {
   const [open, setOpen] = React.useState(false)
   const id = React.useId()
   return (
     <>
-      {row({
-        open,
-        onToggle: () => setOpen((was) => !was),
-        controls: id,
-        counts: <DiffCounts view={diff.view} />,
-      })}
+      <button
+        type="button"
+        data-slot={slot}
+        className={quietButton}
+        aria-expanded={open}
+        // The region of the diff exists only while it is open.
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen((was) => !was)}
+      >
+        <QuietLabelRow
+          icon={icon}
+          at={at}
+          end={
+            <span className="meta-size num">
+              <DiffCounts view={diff.view} />
+            </span>
+          }
+        >
+          {words}
+        </QuietLabelRow>
+      </button>
       {open && (
-        <div id={id} data-slot="step-diff" className="pt-1 pb-2 pl-7">
+        <div id={id} data-slot="step-diff" className="pt-1 pb-1.5">
           <OpenDiff step={step} diff={diff} />
         </div>
       )}

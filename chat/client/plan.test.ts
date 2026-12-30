@@ -111,8 +111,10 @@ function turn(
   return {
     id,
     origin: null,
+    marker: false,
     startLines: [],
     messages: [],
+    sentAt: [],
     notices: [],
     calls: [],
     steps: steps.map((step) => ({
@@ -125,6 +127,7 @@ function turn(
     running,
     waiting: false,
     workMs: 0,
+    endedAt: null,
     fold: null,
     liveStep: null,
     liveOpening: null,
