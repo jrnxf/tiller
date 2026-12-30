@@ -21,7 +21,7 @@ Wave 3. Spec: [the review screen](../spec.md), sections 3.4, 3.5 and 7. Depends 
 - **The "Updated" mark** goes 2.5s after its file reaches the top, and the time starts again at a new change. The dot in the rail is left of the name, away from the counts.
 - **A refresh always ends.** A file that scrolls away, folds or leaves the list answers `left`, also during its first read. The icon turns after 300ms. With reduced motion it is dimmed and does not turn.
 - **A link to a file** (`file=`) is used up by the first list. Before, a file that came into the list later moved the page by itself.
-- **No virtual list.** The scroll was slow because the skeletons of 200 waiting files pulsed out of the view. They now pulse only in the view. The rows of each file have `content-visibility: auto`, with a height that the review computes from the lines (`rowsHeight`). So the find of the browser still reaches each row.
+- **No virtual list.** The scroll was slow because the skeletons of 200 waiting files pulsed out of the view. They now pulse only in the view. The rows of each file have `content-visibility: auto`, so the browser skips them out of the view, and its find still reaches each row. A changed file is laid out once before the browser may skip it (`use-skip-out-of-view.ts`). Without that, the page jumped when the owner scrolled back to a file that changed above the view.
 - **Item 4, the popover, the picked range and the note,** is in issue 05, with the note code.
 - **The fake source** edits a file for each path in a message with "fix", "edit" or "change". Three files at the end of the list fail: `tools/failed.ts`, `tools/gone.ts` and `tools/no-source.ts`.
 
@@ -34,14 +34,14 @@ Production build with the fake data, 4x CPU slowdown, headless Chromium with no 
 | 200 files: the time to the files | 1235 to 1917ms | 567 to 1115ms |
 | 200 files: the time to the first rows | 1589 to 2281ms | 623 to 1233ms |
 | 200 files, scroll: tasks over 50ms | 365 | 0 to 2 |
-| 200 files, scroll: the longest task | 231 to 246ms | 57ms, and 126ms in one of four runs |
+| 200 files, scroll: the longest task | 231 to 246ms | 50 to 57ms, and 126ms in one of six runs |
 | 200 files: memory of the page | 25MB | 25MB |
-| 10,000 lines: from "Show diff" to the rows | 321 to 645ms | 204 to 337ms |
+| 10,000 lines: from "Show diff" to the rows | 321 to 645ms | 196 to 337ms |
 | 10,000 lines, scroll: tasks over 50ms | 365 | 1 to 5 |
 | 10,000 lines, scroll: the longest task | 231 to 246ms | 50 to 57ms |
 | 10,000 lines: memory of the page | 40MB | 40MB |
 
-- The 10,000 lines open in under 1s. The view of 200 files did so in two of three runs. The third ran while the load of the machine was over 8.
+- The 10,000 lines open in under 1s. The view of 200 files did so in three of four runs. The other one ran while the load of the machine was over 6.
 - **The target "no scroll frame over 50ms" is not fully met.** A few tasks for each scroll go over it, most by less than 10ms.
 - An edit of a 10,000-line diff that is open takes one task of 80 to 96ms with no slowdown, and 300 to 430ms at 4x. Such a diff starts folded.
 

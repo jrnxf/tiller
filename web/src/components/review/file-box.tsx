@@ -11,18 +11,15 @@ import { CutNote, FileFailure, FileNote, ShowDiff } from "./file-states"
 import { Fading, FileFacts, HEAD, ICON_BUTTON } from "./parts"
 import { LineBars } from "./skeleton"
 import { moveTo } from "./use-review-scroll"
+import { useSkipOutOfView } from "./use-skip-out-of-view"
 import { fileContent, isGenerated } from "@/api/review"
 import { DiffRows } from "@/components/notes/diff-gutter"
-import { rowsHeight } from "@/components/notes/diff-window"
 import { cn } from "@/lib/utils"
 
 import type { ChangedFile } from "@jrnxf/tiller/chat/client"
 
 import type { FileContent, FileRead } from "@/api/review"
 import type { DiffLayout } from "@/components/notes/diff-layout"
-
-/** The space over and under the rows of a diff (`py-2`). */
-const ROWS_SPACE = 16
 
 /** A taller box folds at once: a long slide is slow and costs layout. */
 const SLIDE_MOST = 600
@@ -292,17 +289,12 @@ function FileRows({
   fades: boolean
 }) {
   const { lines } = content.hunks
-  const height = React.useMemo(
-    () => rowsHeight(lines, layout) + ROWS_SPACE,
-    [lines, layout],
-  )
+  const box = useSkipOutOfView({ lines, layout, wrap })
   return (
-    // The browser skips the paint of a diff that is out of the view, and
-    // takes this height for one that it never drew.
     <div
-      style={{ "--rows-height": `${height}px` } as React.CSSProperties}
+      ref={box}
       className={cn(
-        "[contain-intrinsic-height:auto_var(--rows-height)] [content-visibility:auto]",
+        "[contain-intrinsic-height:auto_1px]",
         fades && "transition-opacity duration-150 starting:opacity-0",
       )}
     >

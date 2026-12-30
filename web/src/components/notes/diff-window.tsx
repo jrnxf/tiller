@@ -10,10 +10,6 @@
 // draws each row, as before.
 import * as React from "react"
 
-import type { DiffLine } from "@jrnxf/tiller/chat/client"
-
-import type { DiffLayout } from "./diff-layout"
-
 /**
  * From this many rows, a capped block draws its rows in chunks. At 4x CPU
  * slowdown a block of 100 rows drawn whole opened in 176ms.
@@ -27,37 +23,6 @@ export const CHUNK_ROWS = 50
 export const ROW_HEIGHT = 19.5
 /** A gap or a cut row: its margin, padding and border round one line. */
 export const BREAK_HEIGHT = 41.5
-
-/** The height of the rows of a diff with no wrapped line, before they draw. */
-export function rowsHeight(
-  lines: readonly DiffLine[],
-  layout: DiffLayout,
-): number {
-  let height = 0
-  // In a split view the removed lines and the added ones after them share
-  // their rows.
-  let removed = 0
-  let added = 0
-  const endRun = () => {
-    height += Math.max(removed, added) * ROW_HEIGHT
-    removed = 0
-    added = 0
-  }
-  for (const { kind } of lines) {
-    if (kind === "removed" && added > 0) endRun()
-    if (layout === "split" && kind === "removed") removed += 1
-    else if (layout === "split" && kind === "added") added += 1
-    else {
-      endRun()
-      height +=
-        kind === "same" || kind === "removed" || kind === "added"
-          ? ROW_HEIGHT
-          : BREAK_HEIGHT
-    }
-  }
-  endRun()
-  return height
-}
 
 /** A chunk starts to draw when it comes this near the view. */
 const NEAR = "600px 0px"
