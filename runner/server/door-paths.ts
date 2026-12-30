@@ -54,6 +54,8 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   // By the name of the repository. No answer names a folder.
   { method: "GET", path: "/v1/repository-icon" },
   { method: "GET", path: "/v1/limits" },
+  // Numbers only: no path, no user and no process.
+  { method: "GET", path: "/v1/machine" },
   { method: "GET", path: "/v1/search" },
   { method: "GET", path: "/v1/threads" },
   { method: "GET", path: "/v1/threads/events", serve: "stream" },
