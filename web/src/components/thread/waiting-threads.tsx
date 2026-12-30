@@ -7,6 +7,7 @@ import {
   NO_FOLDER,
   pickOfWorktree,
   outboxDelivery,
+  refusalText,
   repositoryLabel,
   type OutboxAnswer,
   type Outgoing,
@@ -239,7 +240,7 @@ export function WaitingThreadPage({
   const outgoing: Outgoing = {
     command: message,
     state: refused ? "refused" : "held",
-    reason: row.reason?.message ?? null,
+    reason: refusalText(row.reason?.message ?? null, row),
     code: row.reason?.code ?? null,
   }
   const delivery = refused || gone ? null : outboxDelivery(row, machine)
@@ -284,10 +285,7 @@ export function WaitingThreadPage({
             }
             onRetry={() => void act(async () => outbox?.retry(row.id))}
             onRemove={() =>
-              void drop(async () => {
-                await outbox?.remove(row.id)
-                return true
-              })
+              void drop(async () => (await outbox?.remove(row.id)) === true)
             }
           />
           {error !== null && (

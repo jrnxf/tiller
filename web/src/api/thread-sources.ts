@@ -16,6 +16,7 @@ import {
   HTTP1_SHARED_TAIL_CAP,
   keepSavedThreads,
   shellSource,
+  queueEditStore,
   type Fetch,
   type SourceConfig,
   type StoragePort,
@@ -229,6 +230,7 @@ export function appThreadList(): ThreadList {
     storage: windowStorage,
     fetch: windowFetch,
     seed: ({ key }) => savedListAt(key),
+    onDeleted: queueEditStore(windowStorage).forget,
   })
   list = threads
   if (savedThreads !== null) {
