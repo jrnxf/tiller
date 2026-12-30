@@ -431,11 +431,13 @@ export function ReviewScreen({
     setTarget(note.on)
     return true
   }
-  // The file of the field is a renamed one now: the field goes with it.
+  // The file of the lines is a renamed one now: the field goes with it. When
+  // the rename ends, the field goes back to the file that has the lines.
   React.useLayoutEffect(() => {
-    if (note !== null && moved.has(note.file))
-      held.set({ ...note, file: at(note.file) })
-  }, [note, moved, at, held])
+    if (note === null) return
+    const path = at(note.on.file)
+    if (path !== note.file) held.set({ ...note, file: path })
+  }, [note, at, held])
   // The list that the field was placed in: a new one, or the review that
   // opens again, brings it back, unless the owner asked for another file.
   const placedIn = React.useRef<string | null>(null)
