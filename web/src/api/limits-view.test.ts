@@ -9,6 +9,7 @@ import { expect, test } from "bun:test"
 import { planLimitsQuery, readPlanLimitsAgain } from "./limits"
 import {
   codexSignInLine,
+  type LimitsReading,
   limitLine,
   limitMeters,
   newestLimits,
@@ -93,7 +94,7 @@ test("Usage asks to sign in only to a signed-out Codex", () => {
 
 /** A reading of another machine, whose weekly reading of a provider is `age` minutes old. */
 function mac(open: boolean, provider: string, used: number, age: number) {
-  const limits: PlanLimits = {
+  return {
     provider,
     at: inMinutes(-age),
     windows: [
@@ -102,18 +103,18 @@ function mac(open: boolean, provider: string, used: number, age: number) {
         label: "Week",
         utilization: used,
         resetsAt: inMinutes(24 * 60),
-        status: "allowed",
+        status: "allowed" as const,
+        online: open,
       },
     ],
   }
-  return { ...limits, online: open }
 }
 
 // The bug: "after a restart of the runner, Usage shows the last Claude number
 // as a live one". The turn since then named only the 5h window, so the reading
 // of the provider is new, and the one of the week is not.
 test("a window of this machine says its own age once it is not live", () => {
-  const { online: _, ...home } = mac(true, "claude", 0.09, 1)
+  const home = mac(true, "claude", 0.09, 1)
   const [week] = home.windows
   const kept = [
     {
@@ -174,6 +175,45 @@ test("with two Macs, the newest reading of each provider counts", () => {
   ).toEqual([
     ["claude:seven_day", 50, "5m ago"],
     ["codex:seven_day", 20, null],
+  ])
+})
+
+// The bug: machine A read its 5h window 1m ago and its week 2d ago, machine B
+// read its week 30m ago, and Usage showed the week of A.
+test("two machines of one account show the newest reading of each window", () => {
+  const minutesAgo = (minutes: number) => inMinutes(-minutes)
+  const machine = (
+    account: string,
+    online: boolean,
+    ages: Record<string, [percent: number, minutes: number]>,
+  ): LimitsReading => {
+    const windows = Object.entries(ages).map(([window, [percent, age]]) => ({
+      window,
+      label: window,
+      utilization: percent / 100,
+      resetsAt: inMinutes(600),
+      status: "allowed" as const,
+      at: minutesAgo(age),
+      online,
+    }))
+    const at = Math.max(...windows.map((window) => window.at))
+    return { provider: "claude", account, windows, at }
+  }
+  const shown = (...readings: LimitsReading[]) =>
+    limitMeters(newestLimits(readings), now).map(({ key, percent, age }) => [
+      key,
+      percent,
+      age,
+    ])
+  const a = machine("one", true, { five_hour: [5, 1], seven_day: [10, 2880] })
+  expect(shown(a, machine("one", false, { seven_day: [80, 30] }))).toEqual([
+    ["claude:five_hour", 5, null],
+    ["claude:seven_day", 80, "30m ago"],
+  ])
+  // The 5h window of one account beside the week of another reads as one plan.
+  expect(shown(a, machine("two", true, { seven_day: [80, 30] }))).toEqual([
+    ["claude:five_hour", 5, null],
+    ["claude:seven_day", 10, "2d ago"],
   ])
 })
 

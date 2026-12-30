@@ -211,7 +211,7 @@ export function makeLimits(now: () => number = Date.now): Limits {
     },
     list() {
       const seconds = now() / 1000
-      return [...kept].flatMap(([provider, { windows, unsure }]) => {
+      return [...kept].flatMap(([provider, { account, windows, unsure }]) => {
         const open = [...windows.values()]
           .filter((window) => window.resetsAt > seconds)
           .map((window) =>
@@ -221,7 +221,14 @@ export function makeLimits(now: () => number = Date.now): Limits {
           )
         if (open.length === 0) return []
         const at = Math.max(...open.map((window) => window.at))
-        return [{ provider, windows: open, at }]
+        return [
+          {
+            provider,
+            ...(account === undefined ? {} : { account }),
+            windows: open,
+            at,
+          },
+        ]
       })
     },
     keepIn(rows) {

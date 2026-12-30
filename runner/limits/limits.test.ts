@@ -134,6 +134,7 @@ test("the last Claude limits are there after a restart, each with its own age", 
     expect(run((limits) => limits.list())).toEqual([
       {
         provider: "claude",
+        account: "A",
         at: 5_000,
         windows: [
           { ...week, at: 1_000 },
@@ -144,7 +145,12 @@ test("the last Claude limits are there after a restart, each with its own age", 
     // The 5h window reset while the runner was off.
     nowMs = 11_000_000
     expect(run((limits) => limits.list())).toEqual([
-      { provider: "claude", at: 1_000, windows: [{ ...week, at: 1_000 }] },
+      {
+        provider: "claude",
+        account: "A",
+        at: 1_000,
+        windows: [{ ...week, at: 1_000 }],
+      },
     ])
   } finally {
     rmSync(folder, { recursive: true })

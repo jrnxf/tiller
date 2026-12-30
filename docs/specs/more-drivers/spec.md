@@ -328,6 +328,7 @@ The runner keeps the latest plan limits of each provider in memory and in its st
 ```ts
 type PlanLimits = {
   provider: string
+  account?: string       // a hash of the account
   windows: {
     window: "five_hour" | "seven_day" | string
     label: string        // "5h" or "Week"
@@ -344,6 +345,7 @@ type PlanLimits = {
 - **Claude.** Each Claude turn gives its windows and its status in the stream, and the runner keeps them. A turn can name only some of the windows, so each window keeps the time of its own reading. Before the first Claude turn on a new store, the runner has no Claude limits. The runner does not call the experimental usage call, for the reason in section 2.1. T3 Code does call it.
 - **ACP.** ACP has no plan limits. The provider gives no windows.
 - **The account.** The windows are of an account, so the runner keeps a hash of the account with them, and never its name. Claude Code names its account at the start of each process, and Codex answers `account/read`. When the account differs, the windows of the old one go. A signed-out Codex, or one with an API key, has no windows. A Codex that does not answer keeps its last ones. After a restart, a stored `rejected` window shows as `allowed_warning` until the agent names the same account: a stored number does not say that the limit stops a turn.
+- **Two machines.** The app joins the readings of its machines. Those of one account give the newest reading of each window. The windows of two accounts never mix: the app shows the account with the newest reading. A machine that does not name its account counts as an account of its own.
 
 Each Codex turn also writes `rate_limit.sample` into the thread log, as Claude turns do now. So the limit line of a thread works for both.
 

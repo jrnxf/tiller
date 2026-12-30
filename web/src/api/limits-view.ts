@@ -15,21 +15,54 @@ import type {
 const NO_LIMITS: readonly PlanLimits[] = []
 
 /**
- * The limits of one provider. `online` is there only for a reading of
- * another machine: false when that machine does not answer now.
+ * A window of a reading. `online` is there only for one of another machine:
+ * false when that machine does not answer now.
  */
-export type LimitsReading = PlanLimits & { online?: boolean }
+type ReadingWindow = PlanLimitWindow & { online?: boolean }
+
+/** The limits of one provider. */
+export type LimitsReading = PlanLimits & {
+  windows: ReadingWindow[]
+}
+
+/** The windows of two readings of one account, each one the newest. */
+function newestWindows(a: LimitsReading, b: LimitsReading): LimitsReading {
+  const windows = new Map<string, ReadingWindow>()
+  for (const reading of [a, b]) {
+    for (const window of reading.windows) {
+      const at = window.at ?? reading.at
+      const held = windows.get(window.window)
+      if (held?.at === undefined || at > held.at)
+        windows.set(window.window, { ...window, at })
+    }
+  }
+  return { ...a, at: Math.max(a.at, b.at), windows: [...windows.values()] }
+}
 
 /**
- * The newest reading of each provider, from the readings of all machines. The
- * plan is of an account and not of a machine, so two machines with one provider
- * report the same windows.
+ * The limits of each provider, from the readings of all machines. The plan is
+ * of an account and not of a machine, so the machines of one account give the
+ * newest reading of each window. The windows of two accounts never mix: the
+ * account with the newest reading shows. A machine that does not name its
+ * account counts as an account of its own.
  */
 export function newestLimits(
   readings: readonly LimitsReading[],
 ): LimitsReading[] {
-  const newest = new Map<string, LimitsReading>()
+  const accounts: LimitsReading[] = []
   for (const reading of readings) {
+    const same = accounts.findIndex(
+      ({ provider, account }) =>
+        provider === reading.provider &&
+        account !== undefined &&
+        account === reading.account,
+    )
+    const held = accounts[same]
+    if (held === undefined) accounts.push(reading)
+    else accounts[same] = newestWindows(held, reading)
+  }
+  const newest = new Map<string, LimitsReading>()
+  for (const reading of accounts) {
     const held = newest.get(reading.provider)
     if (held === undefined || reading.at > held.at)
       newest.set(reading.provider, reading)
@@ -51,11 +84,11 @@ const OLD_READING_MS = 15 * 60_000
  */
 function readingAge(
   reading: LimitsReading,
-  window: PlanLimitWindow,
+  window: ReadingWindow,
   nowMs: number,
 ): string | null {
   const age = Math.max(0, nowMs - (window.at ?? reading.at) * 1000)
-  if (reading.online !== false && age < OLD_READING_MS) return null
+  if (window.online !== false && age < OLD_READING_MS) return null
   return `${shortAge(age)} ago`
 }
 
@@ -88,9 +121,9 @@ export function planLimitsReadOf(query: {
  * app holds its last answer for up to a read.
  */
 function current(
-  windows: readonly PlanLimitWindow[],
+  windows: readonly ReadingWindow[],
   nowMs: number,
-): PlanLimitWindow[] {
+): ReadingWindow[] {
   return windows.filter((window) => window.resetsAt * 1000 > nowMs)
 }
 
@@ -220,7 +253,7 @@ export function quotaOfLimits(
   nowMs: number,
   provider?: string,
 ): Quota | null {
-  let top: { entry: LimitsReading; window: PlanLimitWindow } | null = null
+  let top: { entry: LimitsReading; window: ReadingWindow } | null = null
   for (const entry of limits) {
     if (provider !== undefined && entry.provider !== provider) continue
     for (const window of current(entry.windows, nowMs)) {

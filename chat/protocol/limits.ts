@@ -29,6 +29,11 @@ export const planLimitWindowSchema = z.looseObject({
 /** The latest windows of one provider, as the runner keeps them. */
 export const planLimitsSchema = z.looseObject({
   provider: z.string(),
+  /**
+   * A hash of the account of the windows, so the app can tell the plans of two
+   * machines apart. Left out when the agent did not name its account.
+   */
+  account: z.string().optional(),
   windows: z.array(planLimitWindowSchema),
   /** Unix seconds of the newest reading of these windows. */
   at: z.number(),
