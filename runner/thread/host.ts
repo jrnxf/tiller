@@ -109,6 +109,7 @@ import {
 } from "../restart/rule"
 import { LinkHeld, NO_SECTION_MARKS } from "../store/store"
 import { causeId } from "../tools/ids"
+import { placeCheck } from "../worktrees/folder-branch"
 import { copyIncluded, INCLUDE_FILE } from "../worktrees/include"
 import { lockWorktree, readLock, unlockWorktree } from "../worktrees/lock"
 import {
@@ -311,6 +312,11 @@ export type ThreadHost = {
    */
   tasks(): readonly ThreadTask[]
   /**
+   * True from the start of a turn to the write that shows it. The thread
+   * works in its folder then, and the list does not say so yet.
+   */
+  starting(): boolean
+  /**
    * The changes of the worktree of the place (runner spec 5.12), from the
    * read at the end of the last turn, or null for a place in no worktree
    * or before the first read.
@@ -509,6 +515,11 @@ export type HostOptions = {
    * 5.6). A cut turn that the restart rule ends does not call it.
    */
   onTurnEnded?: (turn: string, result: ResultEvent) => void
+  /**
+   * The threads that work, or start to, in the checkout of a folder now
+   * (`place_moved`). With none, no thread counts.
+   */
+  working?: (folder: string) => number
   /** The title of a thread, for the heading of a message that it sent. */
   titleOf?: (thread: string) => string | undefined
   /** The times of the reads of the changes of the place. A test makes them short. */
@@ -2317,6 +2328,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     ...Array.from(facts.steers.values(), (steer) => steer.queued),
     ...(store.queue(thread)?.queued ?? []),
   ]
+  /** See `ThreadHost.starting`. */
+  let starting = false
   const queue = makeQueue({
     driver: {
       get modes() {
@@ -2331,6 +2344,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       // so the trust check runs again here (runner spec 5.11).
       start: async (turn, message, setup, from) => {
         if (closed) throw new HostStopped(thread)
+        starting = true
         const draft = await withCopies(message)
         if (closed) throw new HostStopped(thread)
         // After the copies, so a mark taken back while they run stops it.
@@ -2765,6 +2779,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     for (const frame of after) emit(frame)
     emit({ type: "state", state: state() })
     options.onChange?.()
+    starting = false
   }
 
   function append(turn: string | undefined, event: { type: string }): Entry {
@@ -4000,6 +4015,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         if (repository !== null) place = { ...place, repository }
       }
     }
+    // The folder that the owner asked for, also with a worktree.
+    const asked = place.folder
     // The worktree place (runner spec 5.12): the plan goes in
     // `thread.start` and in the row of the step. The first start makes it.
     let worktree: NewWorktree | undefined
@@ -4105,9 +4122,21 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     prelude = { events: [start] }
     // The first message is a `message.send` with the id of the create, so
     // its `user.message` names the command that sent it.
-    return withFiles(command.message, (holds) =>
-      createStep(command, place, draft, holds, worktree),
-    )
+    return withFiles(command.message, async (holds) => {
+      if (asked !== undefined) {
+        const check = await placeCheck(asked, command)
+        if (closed) throw new HostStopped(thread)
+        // No wait from the count to `starting`, which the count of another
+        // start reads: of two starts, the second one sees the first.
+        const moved = check(options.working?.(asked) ?? 0)
+        if (moved !== null) {
+          closed = true
+          return refused(command, moved)
+        }
+        starting = true
+      }
+      return createStep(command, place, draft, holds, worktree)
+    })
   }
 
   async function createStep(
@@ -4391,6 +4420,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           commit({ queue: step.state }, step.entries)
           return
         }
+        starting = false
         // A failed start writes no entry, so it comes only here.
         if (step.error !== undefined) markFailed(queueState)
         emit({ type: "state", state: state() })
@@ -4400,6 +4430,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     waitsForOwner,
     startsLater,
     tasks: () => tasks,
+    starting: () => starting && !closed,
     worktree: worktreeSummary,
     pending: () => pending,
     agentMode: (turn) => (agentMode?.turn === turn ? agentMode.mode : null),

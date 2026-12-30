@@ -443,6 +443,7 @@ Each source serves the same paths. An app has one client code and a base URL for
 | `GET /v1/threads/:thread/files?q=` | The files of the thread's folder for the @ list (section 5.25) | Yes | No (phone PR) |
 | `GET /v1/threads/:thread/diff?view=&path=` | The diff of one changed file (section 5.32) | Yes | No |
 | `GET /v1/folder-files?folder=&q=`, `GET /v1/folder-commands?provider=&folder=` | The @ list and the slash commands of a folder with no thread yet (section 5.27) | Yes, on the socket only | No |
+| `GET /v1/folder-branch?folder=` | The branch of a folder with no thread yet (section 5.27) | Yes | No |
 | `GET /v1/runners/:id/new-thread` | What a new thread on a runner can take (section 5.28) | No | Yes, asks the runner |
 | `GET /v1/threads/:thread/home` | The own folder of a thread with no folder (section 5.26) | Yes | Yes, asks the runner |
 | `POST /v1/threads/:thread/commands` | A command | Answers with the receipt | Answers with `waiting` |
@@ -468,6 +469,7 @@ Each source serves the same paths. An app has one client code and a base URL for
   | `query_invalid` | 400 | A query parameter has a value that the path does not take: `tail` (section 5.13), `turns` (section 5.14), `archived` (section 5.21), `q` (section 5.22), or `view` or `path` (section 5.32) |
   | `file_unknown` | 404 | The list of the view does not hold the file (section 5.32) |
   | `diff_failed` | 503 | git failed or took too long (section 5.32). `message` is the reason |
+  | `branch_failed` | 503 | git could not read the branch of a folder (section 5.27). `message` is the reason |
   | `body_invalid` | 400 | The body of a command is not JSON |
   | `thread_mismatch` | 400 | The thread of the body is not the thread of the path |
   | `command_invalid` | 400 | The body does not pass `commandSchema` |
@@ -781,13 +783,15 @@ Reversible: a new path ([threads with no folder](../no-folder-threads/spec.md), 
 
 ### 5.27 The composer of a thread that does not exist yet
 
-Reversible: two new paths and one optional field. The new thread page has no `session` frame, so it reads here what a thread reads from its state.
+Reversible: three new paths and three optional fields. The new thread page has no `session` frame, so it reads here what a thread reads from its state.
 
 - `attachments` of an entry of `GET /v1/providers` has the shape of `can.attachments`: the files that a thread of the provider takes, or `false`. An older runner leaves it out. The app then takes each file, and the runner checks it.
 - `GET /v1/folder-files?folder=&q=` answers as section 5.25, for a folder. An empty or missing `folder` answers 400 `query_invalid`.
 - `GET /v1/folder-commands?provider=&folder=` answers `{ commands }`: the last slash commands of the provider in the folder, from the memory of the runner. The list is empty until a thread of the provider ran there after the start of the runner. With no `folder`, it is the list of a thread with no folder.
-- A folder that the owner does not trust gives an empty list on both paths.
-- A source that does not know a path answers 404. The app then shows no file rows and no slash menu.
+- `GET /v1/folder-branch?folder=` answers `{ branch }`: the branch of the checkout, the base of a new worktree, the branches that it can start from, why no worktree can start, and `working`, the count of the threads that work in the checkout now. A thread works while a turn runs or waits for the owner, or while a background task runs. An idle or archived thread does not count, and neither does a thread in another worktree or in a repository inside this one. The list has the 1,000 branches with the newest commit, and always the current and the default one. The runner runs local git reads only, with no fetch. A git that does not read the checkout answers 503 `branch_failed`, never a null `branch`. A list that fails does not fail the read. When git cannot sort it by date (one branch points to a missing object), it comes in the order of the names. When git gives no list at all, it has the current branch alone. An empty or missing `folder` answers 400 `query_invalid`. The door serves this path too, so the page of another machine has it.
+- `thread.create` takes an optional `expects`: what the branch chip showed at the press of Send. `picked` says that the owner picked the place, and `branch` is the branch name on the chip, left out when it showed none. The place itself is `worktree` of the command. The runner reads the branch of the folder again as the last step, and counts the threads that work there in one step with its own start, so of two starts at the same time the second one sees the first. It refuses with `place_moved` when the checkout is on another branch, or when a place that the owner did not pick would be another one now. A picked checkout starts while another thread works there. With a new worktree, `branch` is the base branch that the chip showed. A new worktree stays one when the checkout is free again. The refusal makes no thread, no worktree and no branch. Its `branch` has the present answer of `/v1/folder-branch`, so the app needs no second read. When git gives no branch, a picked checkout starts, and each other place is refused with `git_failed`. With no `expects`, the runner checks nothing. An older runner ignores the field and starts the thread.
+- A folder that the owner does not trust gives an empty list, and a `branch` of null. A folder with no git has a `branch` of null too.
+- A source that does not know a path answers 404. The app then shows no file rows, no slash menu and no branch chip.
 
 ### 5.28 A new thread through the hub
 

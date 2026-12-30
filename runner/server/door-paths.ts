@@ -51,6 +51,8 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   // The providers too. `/v1/providers` names the arguments of an ACP agent,
   // and those can hold a key.
   { method: "GET", path: "/v1/new-thread" },
+  // The names of the branches of a trusted folder, and nothing of their files.
+  { method: "GET", path: "/v1/folder-branch" },
   // By the name of the repository. No answer names a folder.
   { method: "GET", path: "/v1/repository-icon" },
   { method: "GET", path: "/v1/limits" },

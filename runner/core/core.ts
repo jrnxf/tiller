@@ -40,7 +40,11 @@ import {
   type AcpAgents,
   type CheckAcpAgent,
 } from "../providers/acp"
-import { makeRepositories, type Repositories } from "../repositories/list"
+import {
+  checkoutOf,
+  makeRepositories,
+  type Repositories,
+} from "../repositories/list"
 import { realFolder } from "../repositories/path"
 import { threadFolders, writerOf } from "../repositories/thread-folders"
 import { startSettleLoop } from "../settle/loop"
@@ -64,6 +68,7 @@ import {
   type Watch,
   type WatchPace,
 } from "../watch/watch"
+import { workingIn, type WorkingThread } from "../worktrees/folder-branch"
 import { defaultWorktreeRoot } from "../worktrees/place"
 import { makeChildren, type Children } from "./children"
 import { makeThreadList, type ListFollow } from "./list"
@@ -919,6 +924,20 @@ export function startRunner(options: RunnerOptions): Runner {
     options.worktreeRoot ?? defaultWorktreeRoot(),
   ])
 
+  /** The list, with each thread that starts a turn as one that runs. */
+  function workNow(): WorkingThread[] {
+    const starts = [...hosts.values()].filter((host) => host.starting())
+    const ids = new Set(starts.map((host) => host.thread))
+    return [
+      ...list.summaries().filter((one) => !ids.has(one.id)),
+      ...starts.map((host) => ({
+        archived: false,
+        state: "running" as const,
+        place: host.facts().place,
+      })),
+    ]
+  }
+
   function makeHost(thread: string): ThreadHost {
     const host = makeThreadHost({
       ...(watch ? { pullRequest: watch.command } : {}),
@@ -968,6 +987,7 @@ export function startRunner(options: RunnerOptions): Runner {
         if (stopped || hosts.get(thread) !== host) return
         children.turnEnded(thread, turn, result)
       },
+      working: (folder) => workingIn(checkoutOf(folder), workNow()),
       // "" for a thread with no title, undefined for no thread: a link to
       // a thread that is gone gets its own reference block.
       titleOf: (id) => {
