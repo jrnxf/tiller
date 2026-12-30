@@ -48,10 +48,12 @@ export type ReviewDockProps = {
   onThread: () => void
 }
 
-export function ReviewDock(props: ReviewDockProps) {
-  const dock = useComposerDock()
+/**
+ * The parts under the files: the dock, and a note that waits over it. The
+ * toasts stand over both, because their buttons are in the same corner.
+ */
+export function ReviewFoot({ children }: { children: React.ReactNode }) {
   const ref = React.useRef<HTMLDivElement>(null)
-  // The toasts stand over the dock: Send is in their corner.
   React.useLayoutEffect(() => {
     const box = ref.current
     if (box === null) return
@@ -64,7 +66,17 @@ export function ReviewDock(props: ReviewDockProps) {
       observer.disconnect()
       page.removeProperty("--toast-room")
     }
-  }, [ref])
+  }, [])
+  return (
+    <div ref={ref} className="shrink-0">
+      {children}
+    </div>
+  )
+}
+
+export function ReviewDock(props: ReviewDockProps) {
+  const dock = useComposerDock()
+  const ref = React.useRef<HTMLDivElement>(null)
   return (
     <div
       ref={ref}

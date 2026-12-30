@@ -22,6 +22,7 @@ import { shell } from "@/lib/shell"
 const PLACES: { place: KeyPlace; label: string }[] = [
   { place: "anywhere", label: "Anywhere" },
   { place: "thread", label: "A thread" },
+  { place: "review", label: "The review" },
   { place: "full-list", label: "The full list" },
   { place: "palette", label: "The palette" },
 ]
