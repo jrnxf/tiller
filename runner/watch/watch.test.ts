@@ -16,6 +16,7 @@ import { makeGithubClient, type GithubSignInCheck } from "../github/client"
 import { makeFakeGh, type FakeGh, type FakeGhState } from "../github/fake-gh"
 import { markableTempdir } from "../repositories/markable-temp"
 import { openStore, type Store, type StoredPullRequest } from "../store/store"
+import { checkedPulls, PrRefusal } from "../tools/pr"
 import { prWatch } from "../tools/pr"
 import {
   closedToRead,
@@ -641,6 +642,51 @@ test("the panel of an open thread misses a new sign-in until the slow check", as
 
   found = "signed_in"
   await waitFor(() => watch.github() === "signed_in", "the new sign-in shows")
+})
+
+// Bug: with a `gh` that hangs, a push waited 20s and a second one 39s, and
+// both said "Sign in to GitHub".
+test("two pushes wait for one check of a gh that hangs, and neither says sign in", async () => {
+  const slow = Promise.withResolvers<GithubSignInCheck>()
+  let checks = 0
+  const gh = makeFakeGh(tempFolder(), { auth: "signed_in" })
+  const github = {
+    ...makeGithubClient({ gh: gh.path, env: gh.env }),
+    signIn: async (): Promise<GithubSignInCheck> => {
+      checks += 1
+      return checks === 1 ? "signed_out" : slow.promise
+    },
+  }
+  const watch = startWatch({
+    github,
+    store: storeWith([]),
+    threads: () => [],
+    link: async () => false,
+    async mergeCancelled() {},
+    send: noFix,
+    changed() {},
+    pace: PACE,
+  })
+  watches.push(watch)
+  await watch.checked
+  const pulls = {
+    github,
+    data: "",
+    signIn: () => watch.signInNow(),
+    rows: () => [],
+    link: async () => false,
+    poke() {},
+  }
+
+  const pushes = Promise.allSettled([checkedPulls(pulls), checkedPulls(pulls)])
+  await waitFor(() => checks === 2, "the check of the first push starts")
+  slow.resolve("timeout")
+  const noAnswer = new PrRefusal("GitHub gave no answer. Try again.")
+  expect(await pushes).toEqual([
+    { status: "rejected", reason: noAnswer },
+    { status: "rejected", reason: noAnswer },
+  ])
+  expect(checks).toBe(2)
 })
 
 test("two threads in one folder do not both get the pull request of its branch", async () => {

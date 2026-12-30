@@ -21,8 +21,8 @@
 //    a data folder of the runner in it stays closed.
 // 2. The open of that real path follows no link in any part of it: on macOS
 //    with `O_NOFOLLOW_ANY`. So a folder of the path swapped for a link after
-//    the check fails the open. On Linux, which has no such flag, the kernel
-//    path of the open file (`/proc/self/fd`) must be inside the folder.
+//    the check fails the open. Then the kernel path of the open file must be
+//    inside the folder too: Linux has no such flag, so there it is the guard.
 //    The open takes `O_NONBLOCK` too, so a FIFO does not hang it.
 // 3. The open file must be a plain file with one link: a hard link can name
 //    a file of another folder, and a FIFO or a device is not a file.
@@ -41,9 +41,14 @@ import { basename, dirname, isAbsolute, resolve, sep } from "node:path"
 import { promisify } from "node:util"
 import { z } from "zod"
 
+import { folderCalls } from "../attachments/copy-at"
 import { attachmentLimits, MIB } from "../attachments/limits"
 import { AttachmentRefused } from "../attachments/store"
-import { IMAGE_PIXELS, wholeImage } from "../attachments/whole-image"
+import {
+  IMAGE_FRAMES,
+  IMAGE_PIXELS,
+  wholeImage,
+} from "../attachments/whole-image"
 import { defineTool, fail, ok, type ThreadTool } from "./tool"
 
 import type {
@@ -75,8 +80,8 @@ export const NO_TEMP =
   "The runner could not read its temp folder (getconf DARWIN_USER_TEMP_DIR), so it shows no file."
 export const NO_GUARD =
   "The runner could not find its home, temp or data folder, so it shows no file."
-const NO_PROC =
-  "The runner could not check where the open file is (/proc/self/fd), so it shows no file."
+const NO_PLACE =
+  "The runner could not check where the open file is, so it shows no file."
 
 const input = z.object({
   path: z
@@ -286,6 +291,18 @@ function openNoLink(real: string): Promise<FileHandle> {
 }
 
 /**
+ * The path of an open file from the kernel, or null when it gives none. On
+ * macOS it is the call that the copies of attachments use (`pathOf`), and
+ * `realpath` of Bun asks the kernel for the same path.
+ */
+async function pathOfOpen(fd: number): Promise<string | null> {
+  if (process.platform === "darwin") {
+    return (await folderCalls()?.pathOf(fd)) ?? null
+  }
+  return readlink(`/proc/self/fd/${fd}`).catch(() => null)
+}
+
+/**
  * Opens the file at `path` (relative to `cwd`) when its real path is inside
  * one of the `roots`, with the checks of the head of this file. The caller
  * closes the handle.
@@ -321,15 +338,11 @@ async function openInside(
     const opened = await handle.stat()
     if (!opened.isFile()) return await closed(handle, NOT_A_FILE)
     if (opened.nlink !== 1) return await closed(handle, HARD_LINK)
-    // Linux has no O_NOFOLLOW_ANY: the kernel names the file that is open.
-    let place = rootOf(roots, real)
-    if (process.platform === "linux") {
-      const named = await readlink(`/proc/self/fd/${handle.fd}`).catch(
-        () => null,
-      )
-      if (named === null) return await closed(handle, NO_PROC)
-      place = rootOf(roots, named)
-    }
+    // The kernel names the file that is open. Linux has no O_NOFOLLOW_ANY,
+    // so there it is the check of the folders. On macOS it is a second one.
+    const named = await pathOfOpen(handle.fd)
+    if (named === null) return await closed(handle, NO_PLACE)
+    const place = rootOf(roots, named)
     if (place === null) return await closed(handle, OUTSIDE)
     if (place.shared && opened.uid !== process.getuid?.()) {
       return await closed(handle, NOT_YOURS)
@@ -441,6 +454,9 @@ async function readImage(
   if (image.ok) return image
   if (image.problem === "pixels") {
     return `${name} was not shown: it is ${image.width} by ${image.height} pixels, and an image can have at most ${IMAGE_PIXELS / 1e6} million. Make it smaller, then show it.`
+  }
+  if (image.problem === "frames") {
+    return `${name} was not shown: it has more than ${IMAGE_FRAMES} frames, the most of an animation. Make it shorter or use fewer frames a second, then show it.`
   }
   return `${name} was not shown: it starts as an image, but it is not a whole one. Save it again, then show it.`
 }

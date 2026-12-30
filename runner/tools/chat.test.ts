@@ -29,7 +29,7 @@ import { dirname, join, sep } from "node:path"
 import { FILES_FOLDER, THREADS_FOLDER } from "../attachments/copies"
 import * as limits from "../attachments/limits"
 import { MIB } from "../attachments/limits"
-import { pngOf } from "../attachments/png.fixtures"
+import { animationOf, pngOf } from "../attachments/png.fixtures"
 import { ATTACHMENTS_FOLDER } from "../attachments/store"
 import { startRunner, type Runner } from "../core/core"
 import { makeFakeDriver, stoppedResult, type FakeDriver } from "../drivers/fake"
@@ -671,6 +671,7 @@ test("a file that is no whole image of a fair size reaches the reply", async () 
     ],
     ["cut.png", png.subarray(0, -4), "not a whole one"],
     ["bomb.png", pngOf(30_000, 30_000), "at most 50 million"],
+    ["film.gif", animationOf("gif", 3_001), "more than 3000 frames"],
     ["large.png", pngOf(40, 30, 10 * MIB + 1), "at most 10 MiB"],
   ]
   for (const [name, bytes] of files) writeFileSync(join(place, name), bytes)
