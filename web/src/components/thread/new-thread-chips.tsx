@@ -60,7 +60,7 @@ export function NoFolderMark() {
   return <SquareDashedIcon aria-hidden className="size-4 shrink-0" />
 }
 
-const CHOOSE: MenuItem = { folder: "", label: "Choose a folder", choose: true }
+const CHOOSE: MenuItem = { folder: "", label: "Choose a folder…", choose: true }
 
 const CHOOSE_GROUP: MenuGroup = { value: "choose", items: [CHOOSE] }
 
@@ -254,7 +254,7 @@ export function RepositoryChip({
                         aria-hidden
                         className="size-4 text-muted-foreground"
                       />
-                      Choose a folder
+                      Choose a folder…
                     </ComboboxItem>
                   ) : (
                     <ComboboxItem
