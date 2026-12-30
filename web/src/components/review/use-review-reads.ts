@@ -41,9 +41,10 @@ const keyOf = ({ machine, threadId, view }: Source, path: string) => [
 
 /**
  * What a refresh found in the diffs near the view. `failed`: one of them was
- * not read, so nothing says that the review is up to date.
+ * not read, so nothing says that the review is up to date. `left`: the view
+ * changed first, so the answer is about files that no longer show.
  */
-export type Refreshed = "same" | "changed" | "failed"
+export type Refreshed = "same" | "changed" | "failed" | "left"
 
 /** What a render gives to the reads. */
 type Render = Source & {
@@ -120,19 +121,18 @@ function createReads(first: Render) {
       if (moved) {
         queue.stop()
         again = new Set(render.reads.keys())
-        for (const done of [...waits.values()].flat()) done("changed")
+        for (const done of [...waits.values()].flat()) done("left")
         waits.clear()
       }
       queue.pump()
     },
     /**
      * Reads the diffs near the view again, and the others when they come
-     * near. Says what it found in those near the view.
+     * near. Says what it found in those near the view. It waits for a first
+     * read too: before that one, nothing is known to be up to date.
      */
     async refresh(): Promise<Refreshed> {
-      const near = queue
-        .near()
-        .filter((path) => now.reads.has(path) && !now.closed(path))
+      const near = queue.near().filter((path) => !now.closed(path))
       const answers = near.map(
         (path) =>
           new Promise<Refreshed>((resolve) => {
@@ -141,6 +141,7 @@ function createReads(first: Render) {
       )
       readAgain([...now.reads.keys()])
       const found = await Promise.all(answers)
+      if (found.includes("left")) return "left"
       if (found.includes("failed")) return "failed"
       return found.includes("changed") ? "changed" : "same"
     },
