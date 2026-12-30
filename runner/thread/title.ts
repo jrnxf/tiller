@@ -92,9 +92,10 @@ export function cleanTitle(text: string): string | null {
 export type TitleWriter = {
   /**
    * Asks for the title of a thread. It gives null for a failure, a refusal,
-   * a late answer and an answer that is no title.
+   * a late answer and an answer that is no title. `ended` ends the call,
+   * also one that waits.
    */
-  write(ask: Ask, input: TitleInput): Promise<string | null>
+  write(ask: Ask, input: TitleInput, ended: AbortSignal): Promise<string | null>
   /** Ends the call that runs, and each one that waits. */
   stop(): void
 }
@@ -114,10 +115,15 @@ export function makeTitleWriter({
   const stopped = new AbortController()
   let last: Promise<unknown> = Promise.resolve()
 
-  async function call(ask: Ask, input: TitleInput): Promise<string | null> {
-    if (stopped.signal.aborted) return null
+  async function call(
+    ask: Ask,
+    input: TitleInput,
+    ended: AbortSignal,
+  ): Promise<string | null> {
+    const over = AbortSignal.any([stopped.signal, ended])
+    if (over.aborted) return null
     const limit = AbortSignal.timeout(limitMs)
-    const signal = AbortSignal.any([stopped.signal, limit])
+    const signal = AbortSignal.any([over, limit])
     const late = Promise.withResolvers<never>()
     late.promise.catch(() => undefined)
     signal.addEventListener("abort", () => late.reject(new Error()), {
@@ -132,7 +138,7 @@ export function makeTitleWriter({
       if (title === null) log("runner: the agent gave no usable thread title")
       return title
     } catch (error) {
-      if (stopped.signal.aborted) return null
+      if (over.aborted) return null
       // The message of another error can hold text of the thread.
       const why = limit.aborted
         ? "it took too long"
@@ -145,8 +151,8 @@ export function makeTitleWriter({
   }
 
   return {
-    write(ask, input) {
-      const done = last.then(() => call(ask, input))
+    write(ask, input, ended) {
+      const done = last.then(() => call(ask, input, ended))
       last = done
       return done
     },

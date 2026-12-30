@@ -30,7 +30,7 @@ async function waitFor(check: () => boolean, what: string) {
 }
 
 /** One thread of a runner whose small model is `ask`. */
-function setUp(ask: Ask) {
+function setUp(ask: Ask, titleLimitMs = 50) {
   const folder = mkdtempSync(join(tmpdir(), "thread-title-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
   const thread = crypto.randomUUID()
@@ -63,7 +63,7 @@ function setUp(ask: Ask) {
           return ask(input)
         },
       },
-      titleLimitMs: 50,
+      titleLimitMs,
     })
     cleanups.push(() => opened.stop())
     runner = opened
@@ -83,6 +83,7 @@ function setUp(ask: Ask) {
     calls: () => calls,
     agentTitle: (title: string) => sink?.titled(title),
     rename: (title: string) => command({ type: "thread.update", title }),
+    delete: () => command({ type: "thread.delete" }),
     nextTurnEnds(how: "success" | "error") {
       status = how
     },
@@ -193,6 +194,27 @@ test("a first turn that failed asks for no title, and the next good one does", a
   await waitFor(() => t.calls() === 1, "the call")
   await waitFor(() => t.summary().title !== FIRST, "the title")
   expect(t.summary().title).toBe("Unknown error on push")
+})
+
+// The bug: the agent process for a title runs on after I delete the thread,
+// and it holds the title of the next thread back.
+test("a delete of the thread ends its call", async () => {
+  let ended = false
+  const t = setUp(
+    ({ signal }) =>
+      new Promise((_, reject) => {
+        signal.addEventListener("abort", () => {
+          ended = true
+          reject(new Error("ended"))
+        })
+      }),
+    60_000,
+  )
+  await t.create()
+  await t.endTurn()
+  await waitFor(() => t.calls() === 1, "the call")
+  await t.delete()
+  expect(ended).toBe(true)
 })
 
 // The bug: an ACP agent sends a title with each turn, and the name of the

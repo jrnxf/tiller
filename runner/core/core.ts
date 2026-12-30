@@ -533,6 +533,8 @@ export function startRunner(options: RunnerOptions): Runner {
   const titleWriter = makeTitleWriter(
     options.titleLimitMs === undefined ? {} : { limitMs: options.titleLimitMs },
   )
+  /** Ends the title call of each thread that waits for one. */
+  const titleCalls = new Map<string, AbortController>()
   // The keep-awake acts on the setting that the store keeps, so a change
   // holds after a restart (desktop shell spec 5.14).
   const keepAwake = options.keepAwake ?? makeKeepAwake()
@@ -633,6 +635,7 @@ export function startRunner(options: RunnerOptions): Runner {
     turns.get(thread)?.abort.abort()
     turns.delete(thread)
     started.delete(thread)
+    titleCalls.get(thread)?.abort()
     clearTimeout(limitWakes.get(thread))
     limitWakes.delete(thread)
     modes.delete(thread)
@@ -1184,10 +1187,17 @@ export function startRunner(options: RunnerOptions): Runner {
     if (ask === undefined || log === null) return
     const first = log.entries.find(({ event }) => event.type === "user.message")
     const { text } = (first?.event ?? {}) as { text?: unknown }
-    const title = await titleWriter.write(ask, {
-      message: typeof text === "string" ? namedFiles(text) : "",
-      answer: turnAnswer(log.entries, turn),
-    })
+    const ended = new AbortController()
+    titleCalls.set(thread, ended)
+    const title = await titleWriter.write(
+      ask,
+      {
+        message: typeof text === "string" ? namedFiles(text) : "",
+        answer: turnAnswer(log.entries, turn),
+      },
+      ended.signal,
+    )
+    titleCalls.delete(thread)
     // The thread can have another host now, after a failed step.
     if (title !== null && !stopped) hosts.get(thread)?.writeTitle(title)
   }
