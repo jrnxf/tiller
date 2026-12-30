@@ -23,7 +23,11 @@ Pure code with no React and no DOM, in `web/src/api/review.ts`:
 - **The order.** Folders sort by their own name, before a folder joins its child. So the filter never changes the order of the files that stay. Numbers sort by value: `a2` comes before `a10`.
 - **Folded files.** `j` and `k` both pass over a folded file, also one that starts folded. The rail still opens it. The phone gives no folds, so its next and previous stop at each file.
 - **A list change** marks each held file as stale, not only the rows that changed. An edit that keeps the counts of a file changes no row.
-- **A tool step** marks the files that its call names: an edit, a delete, a command that is no plain read, and each file of a Codex edit. A path matches by its end, because a call can name it from the root of the disk or from a subfolder. A file that a command writes and does not name waits for the next list or the turn end.
+- **A tool step** marks the files that its call names: an edit, each file of a Codex edit, and each file that a command names. A command marks nothing only when each part of each line is a plain read. A path matches by its end, because a call can name it from the root of the disk or from a subfolder. A file that a command writes and does not name waits for the next list or the turn end.
+- **A failed read again** keeps the last answer. The file keeps its rows and its viewed mark, and the box also shows the reason. Issue 04 passes each new read through `keepRead`.
+- **The fold** of a file is its first value. `startsFolded` can turn true while the owner reads, so issue 04 keeps the first one.
+- **Old marks** go with `pruneMarks` when the file leaves the view, only when the list names each file (no `more`). Issue 06 calls it on a list that the runner read.
+- **Row ids** name the kind: a deleted file `a` and a new file `a/b.ts` give a file and a folder with one path.
 - **After a reload** a file is not viewed until its answer comes, because the mark needs the `key`. So issue 06 asks for the files that have a mark first, or "n of m viewed" starts too low.
 
 ## Why
@@ -44,6 +48,8 @@ Each rule with real logic sits in one pure place, so a unit test proves it and t
 5. "the files change their order when I type in the filter"
 6. "the open file keeps its old diff after the agent edits it"
 7. "a file that the list did not count shows no diff, or opens a huge one"
+8. "a diff read that fails once opens a file that I marked as viewed"
+9. "a list over its limit takes away my viewed marks"
 
 ## Files
 

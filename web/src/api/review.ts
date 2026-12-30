@@ -7,6 +7,7 @@
 // files, so each one goes over its list once (the tree also sorts it).
 import {
   classifyCall,
+  commandOf,
   parseHunks,
   splitPath,
   type ChangedFile,
@@ -14,6 +15,7 @@ import {
   type Hunks,
   type StoragePort,
   type StreamStep,
+  type ThreadChanges,
 } from "@jrnxf/tiller/chat/client"
 
 /* ------------------------------------------------------------------
@@ -41,17 +43,24 @@ export type FileDiff = {
  * - undefined: no answer yet.
  * - "gone": the file left the view (404 `file_unknown`).
  * - null: the source has no diff path (any other 404).
- * - failed: why the read failed, in one sentence.
+ * - failed: why the read failed, in one sentence. `last` is the answer from
+ *   before it, which `keepRead` fills: one failed read again takes away no
+ *   diff and no viewed mark.
  */
-export type FileRead = FileDiff | "gone" | { failed: string } | null | undefined
+export type FileRead =
+  | FileDiff
+  | "gone"
+  | { failed: string; last?: FileDiff }
+  | null
+  | undefined
 
 /** The reads of a view, by path. */
 export type FileReads = ReadonlyMap<string, FileRead>
 
+/** The last good answer of a read, also of one that failed since. */
 function answerOf(read: FileRead): FileDiff | null {
-  return typeof read === "object" && read !== null && "key" in read
-    ? read
-    : null
+  if (typeof read !== "object" || read === null) return null
+  return "failed" in read ? (read.last ?? null) : read
 }
 
 // The parsed rows of each answer. An answer is never changed in place, so
@@ -73,13 +82,23 @@ function hunksOf(answer: FileDiff): Hunks | null {
 /**
  * The read to keep after a new one came. An answer that says the same as the
  * last one gives the last object, so the screen does not draw again. With
- * the same `key` and a new `commit`, the rows stay the same object.
+ * the same `key` and a new `commit`, the rows stay the same object. A failure
+ * keeps the last answer.
  */
 export function keepRead(previous: FileRead, next: FileRead): FileRead {
   const before = answerOf(previous)
+  if (before === null) return next
+  if (typeof next === "object" && next !== null && "failed" in next) {
+    const failure = { failed: next.failed, last: before }
+    return typeof previous === "object" &&
+      previous !== null &&
+      sameFields(previous, failure)
+      ? previous
+      : failure
+  }
   const after = answerOf(next)
-  if (before === null || after === null || before.key !== after.key) return next
-  if (sameFields(before, after)) return previous
+  if (after === null || before.key !== after.key) return next
+  if (sameFields(before, after)) return before
   if (before.diff === after.diff) parsed.set(after, hunksOf(before))
   return after
 }
@@ -152,7 +171,11 @@ export function shownFiles(
 
 export type ReviewFolder = {
   kind: "folder"
-  /** The path of the folder: the id of its row. */
+  /**
+   * The id of the row. It names the kind, because a deleted file `a` and a
+   * new file `a/b.ts` give a file and a folder with one path.
+   */
+  id: string
   path: string
   /** `src`, or `src/api` for a folder that joined its one child folder. */
   name: string
@@ -161,7 +184,7 @@ export type ReviewFolder = {
 
 export type ReviewNode =
   | ReviewFolder
-  | { kind: "file"; name: string; file: ChangedFile }
+  | { kind: "file"; id: string; name: string; file: ChangedFile }
 
 type Branch = {
   folders: Map<string, Branch>
@@ -220,11 +243,21 @@ function nodesOf(branch: Branch, above: string): readonly ReviewNode[] {
         ;[only] = at.folders
       }
       const path = `${above}${name}`
-      return { kind: "folder", path, name, children: nodesOf(at, `${path}/`) }
+      return {
+        kind: "folder",
+        id: `folder:${path}`,
+        path,
+        name,
+        children: nodesOf(at, `${path}/`),
+      }
     })
   const files = branch.files
     .toSorted((a, b) => byName(a.name, b.name))
-    .map((one): ReviewNode => ({ kind: "file", ...one }))
+    .map((one): ReviewNode => ({
+      kind: "file",
+      id: `file:${one.file.path}`,
+      ...one,
+    }))
   return [...folders, ...files]
 }
 
@@ -308,7 +341,8 @@ export function nearestFile(
 export type FileContent =
   /** No answer yet: `bars` is the count of skeleton lines. */
   | { kind: "waiting"; bars: number }
-  | { kind: "failed"; reason: string }
+  /** `last`: what the last good answer shows, under the reason. */
+  | { kind: "failed"; reason: string; last: FileContent | null }
   /** `cut`: the rows are only the start of the diff. */
   | { kind: "text"; hunks: Hunks; cut: boolean }
   /** A change with no line, such as an empty new file or a new mode. */
@@ -334,7 +368,11 @@ export function fileContent(file: ChangedFile, read: FileRead): FileContent {
   if (read === null) return { kind: "no_source" }
   if (read === "gone") return { kind: "gone" }
   if (read !== undefined && "failed" in read)
-    return { kind: "failed", reason: read.failed }
+    return {
+      kind: "failed",
+      reason: read.failed,
+      last: read.last === undefined ? null : fileContent(file, read.last),
+    }
   if (read === undefined) {
     if (file.unreadable || file.unsearchable) return unreadable(file)
     if (file.binary) return { kind: "binary" }
@@ -365,8 +403,10 @@ export function isGenerated(path: string): boolean {
 }
 
 /**
- * Whether a file starts folded. The fold control of the owner wins over it,
- * and the screen keeps that choice.
+ * Whether a file starts folded. This can turn true later, when the agent
+ * adds lines to a file that the owner reads. So the screen keeps the first
+ * value for each file, from its first answer, and does not ask again. Only
+ * the fold control and the viewed mark change the fold after that.
  */
 export function startsFolded(
   file: ChangedFile,
@@ -428,6 +468,21 @@ export function markViewed(
   if (key === undefined) next.delete(path)
   else next.set(path, key)
   return next
+}
+
+/**
+ * The marks without those of files that left the view. `list` is a list that
+ * the runner read, not the empty one that stands in for it. A list with
+ * `more` does not name each file, so it drops no mark.
+ */
+export function pruneMarks(
+  marks: ViewedMarks,
+  list: ThreadChanges,
+): ViewedMarks {
+  if (list.more > 0) return marks
+  const paths = new Set(list.files.map((file) => file.path))
+  const kept = new Map([...marks].filter(([path]) => paths.has(path)))
+  return kept.size === marks.size ? marks : kept
 }
 
 const marksKey = (thread: string, view: ChangesView) =>
@@ -508,27 +563,33 @@ export function staleFiles(
   }
   if (event.kind !== "step") return held
   const written = writtenPaths(event.step)
-  if (written.length === 0) return NONE
+  // A long script has many words. Only a word that ends in the name of a
+  // held file can name it.
+  const named = new Set([...held].map(lastPart))
+  const near = written.filter((one) => named.has(lastPart(one)))
+  if (near.length === 0) return NONE
   return new Set(
-    [...held].filter((path) => written.some((one) => samePath(path, one))),
+    [...held].filter((path) => near.some((one) => samePath(path, one))),
   )
 }
 
+const lastPart = (path: string) => path.slice(path.lastIndexOf("/") + 1)
+
 /**
- * The paths that a step can have written, as the call names them. A command
- * that is no plain read counts with each path it names, as `oxfmt a.ts`
- * does: one read too many costs little, and the same `key` changes nothing.
+ * The paths that a step can have written, as the call names them. One read
+ * too many costs little, and the same `key` changes nothing. So a command
+ * that is no plain read counts with each word that it holds.
  */
 function writtenPaths(step: StreamStep): string[] {
   if (step.kind !== "tool") return []
+  if (step.toolName === "Bash") {
+    const command = commandOf(step.input)
+    return isPlainRead(command)
+      ? []
+      : command.split(/[\s"'`\\=(){}[\];|&<>,:]+/).filter(Boolean)
+  }
   const { kind, paths } = classifyCall(step, null)
-  if (
-    kind !== "edit" &&
-    kind !== "delete" &&
-    kind !== "run" &&
-    kind !== "other"
-  )
-    return []
+  if (kind !== "edit" && kind !== "other") return []
   // Codex names the files of one edit in `changes`, and an ACP agent can
   // name the file of a call that `classifyCall` does not know.
   const { file_path: file, changes } = step.input ?? {}
@@ -542,6 +603,47 @@ function writtenPaths(step: StreamStep): string[] {
   return [...paths, file, ...more].filter(
     (path): path is string => typeof path === "string" && path !== "",
   )
+}
+
+// The commands that write no file, whatever their options.
+const READERS = new Set(
+  "cat cd cut diff echo file grep head jq ls nl pwd stat tail true wc which".split(
+    " ",
+  ),
+)
+const GIT_READ = /^git (?:blame|diff|grep|log|ls-files|show|status)(?: |$)/
+
+/**
+ * Whether each part of each line of a command only reads. A command with
+ * something that this check does not follow (a substitution, an escape, a
+ * comment, a redirect to a file) is no plain read.
+ */
+function isPlainRead(command: string): boolean {
+  if (/[`\\#]|[$<>]\(/.test(command)) return false
+  const bare = command
+    // A quoted word stays when it is plain, so `"-delete"` still shows.
+    .replace(/'([^']*)'|"([^"]*)"/g, (_, one?: string, two?: string) => {
+      const text = one ?? two ?? ""
+      return /^[\w,$./-]+$/.test(text) ? text : '""'
+    })
+    .replace(/\d?>&\d|[\d&]?>\s*\/dev\/null(?!\S)/g, "")
+  if (/[<>'(){}]/.test(bare)) return false
+  return bare
+    .split(/[\n;&|]+/)
+    .map((part) => part.trim().replace(/\s+/g, " "))
+    .filter((part) => part !== "")
+    .every(readsOnly)
+}
+
+function readsOnly(part: string): boolean {
+  const [word = ""] = part.split(" ")
+  if (READERS.has(word)) return true
+  if (word === "git") return GIT_READ.test(part) && !part.includes(" --output")
+  // `sed -n 1,40p a.ts`: another script of sed can write a file.
+  if (word === "sed") return /^sed -n [\d,$p]+(?: [^\s-]\S*)*$/.test(part)
+  if (word === "find") return !/ -(?:delete|exec|ok|fprint|fls)/.test(part)
+  if (word === "rg") return !part.includes(" --pre")
+  return word === "sort" && !/ -(?:\w*o|-o)/.test(part)
 }
 
 /**

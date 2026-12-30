@@ -8,9 +8,11 @@ import { expect, test } from "bun:test"
 import {
   fileContent,
   isViewed,
+  keepRead,
   loadMarks,
   markViewed,
   nearestFile,
+  pruneMarks,
   reviewOrder,
   reviewTree,
   saveMarks,
@@ -19,6 +21,7 @@ import {
   startsFolded,
   stepFile,
   type FileDiff,
+  type FileRead,
   type ReviewNode,
 } from "./review"
 
@@ -108,6 +111,33 @@ test("a file that changed after I marked it viewed still shows as viewed", () =>
   expect(loadMarks(store, "th1", "uncommitted").size).toBe(0)
 })
 
+test("a diff read that fails once opens a file that I marked as viewed", () => {
+  const file = changed("a.ts")
+  const good = answer("a.ts")
+  const marks = markViewed(new Map(), "a.ts", good, true)
+  const failure: FileRead = { failed: "The read took too long." }
+  // Two failures in a row keep the answer too.
+  const failed = keepRead(keepRead(good, failure), failure)
+  expect(isViewed(marks, "a.ts", failed)).toBe(true)
+  expect(fileContent(file, failed)).toMatchObject({
+    kind: "failed",
+    reason: "The read took too long.",
+    last: { kind: "text", hunks: { added: 1, removed: 1 } },
+  })
+  // The same answer after the failure takes the reason away.
+  expect(keepRead(failed, answer("a.ts"))).toBe(good)
+})
+
+test("a list over its limit takes away my viewed marks", () => {
+  const marks = new Map([
+    ["a.ts", "k1"],
+    ["b.ts", "k2"],
+  ])
+  const files = [changed("a.ts")]
+  expect(pruneMarks(marks, { files, more: 3 })).toBe(marks)
+  expect([...pruneMarks(marks, { files, more: 0 }).keys()]).toEqual(["a.ts"])
+})
+
 test("the next file key stops at a folded file", () => {
   const order = ["a.ts", "b.ts", "c.ts", "d.ts"].map((path) => changed(path))
   // b.ts is folded, and the filter or "Hide viewed" took c.ts away.
@@ -170,6 +200,16 @@ test("the open file keeps its old diff after the agent edits it", () => {
   expect(stale("Bash", { command: "sed -i s/x/y/ a.ts" })).toEqual(["src/a.ts"])
   expect(stale("MultiEdit", both)).toEqual(["src/a.ts", "src/b.ts"])
   expect(stale("Read", { file_path: "/w/src/a.ts" })).toEqual([])
+  // A command that starts with a read, or looks like one, can still write.
+  for (const command of [
+    "cat src/a.ts\noxfmt src/a.ts",
+    "find src/a.ts -delete",
+    "grep -c x src/a.ts; echo y > src/a.ts",
+    "echo # don't\noxfmt src/a.ts\n# won't",
+  ])
+    expect(stale("Bash", { command })).toEqual(["src/a.ts"])
+  const reads = "cd /w && sed -n '1,9p' src/a.ts 2>/dev/null | head -5"
+  expect(stale("Bash", { command: reads })).toEqual([])
 
   // An edit that keeps the counts of a.ts comes with a list that changed
   // for another file only. A frame with the same list reads nothing.
