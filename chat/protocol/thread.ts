@@ -205,9 +205,18 @@ export const LATEST_EVENT_KINDS = [
   "text",
   "tool",
   "approval",
+  "answer",
   "question",
   "result",
 ] as const
+
+/**
+ * What a command does (`CallKind`), from the whole command: `arg` is its
+ * first line, cut, and names another verb than the thread at times. Any text
+ * passes, so a kind of a newer runner does not fail the summary. Only a call
+ * of Bash has it: another tool says what it does by its name.
+ */
+const does = z.string().optional()
 
 const latestKnownSchema = z.discriminatedUnion("kind", [
   /** A `user.message`: its first line. */
@@ -219,12 +228,26 @@ const latestKnownSchema = z.discriminatedUnion("kind", [
     kind: z.literal("tool"),
     tool: latestText,
     arg: latestText.nullable(),
+    does,
   }),
   /** An `approval`: the tool of the card and its main argument. */
   z.looseObject({
     kind: z.literal("approval"),
     tool: latestText,
     arg: latestText.nullable(),
+    does,
+  }),
+  /**
+   * An `approval.update` of a call that does not run: the state of the card,
+   * the words of the agent or of the card for it (`askedWords`), and the call.
+   */
+  z.looseObject({
+    kind: z.literal("answer"),
+    state: z.string(),
+    asked: latestText.nullable(),
+    tool: latestText,
+    arg: latestText.nullable(),
+    does,
   }),
   /** A `question`: its first question. */
   z.looseObject({ kind: z.literal("question"), text: latestText }),

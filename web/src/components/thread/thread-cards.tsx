@@ -13,6 +13,7 @@ import {
   type OpenQuestionCard,
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
 import {
   GitPullRequestIcon,
@@ -119,7 +120,7 @@ export function ChildCard({
   summary: ThreadRow | null
 }) {
   const state = failed ? "failed" : (summary?.state ?? null)
-  const shown = summary?.title ?? (title.trim() === "" ? "New thread" : title)
+  const shown = plainTitle(summary?.title ?? title) ?? "New thread"
   return (
     <section
       data-slot="child-card"

@@ -11,7 +11,12 @@ import {
   type Outgoing,
   type UnsentFields,
 } from "@jrnxf/tiller/chat/client"
-import { fileLink, mapFileLinks, plainLinks } from "@jrnxf/tiller/chat/protocol"
+import {
+  fileLink,
+  mapFileLinks,
+  plainLinks,
+  plainTitle,
+} from "@jrnxf/tiller/chat/protocol"
 import { Link, useNavigate, useRouter } from "@tanstack/react-router"
 import * as React from "react"
 
@@ -32,7 +37,8 @@ import { useIsPhone } from "@/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
 const titleOf = ({ command }: WaitingThread) =>
-  plainLinks(command.message.text).trim().split("\n")[0] || "New thread"
+  plainTitle(plainLinks(command.message.text).trim().split("\n")[0]) ??
+  "New thread"
 
 /**
  * The words and the picks of a new thread, as a draft. This device gave its

@@ -1,13 +1,14 @@
 // The search over the summaries (desktop shell spec 5.11): the title, the
 // repository, the branch, the provider and the model. It runs in the core,
 // with no request. A search of the text in the logs is a gap (spec 5.24).
+import { plainTitle } from "../../protocol"
+
 import type { ThreadRow } from "./gaps"
 import type { ListThread } from "./join"
 
 /** The title of a summary, or "New thread" for one with none (thread screens 5.2). */
 export function titleOf(summary: ThreadRow): string {
-  const title = summary.title?.trim() ?? ""
-  return title === "" ? "New thread" : title
+  return plainTitle(summary.title) ?? "New thread"
 }
 
 /** The fields of a summary after its title, lowercase. */

@@ -320,7 +320,7 @@ It shows facts only, with no button and no link. While it is open, it follows th
 | `running` | A ring and the age: "4m" | "Working 4m" |
 | `waiting` | "Approval 22m" with an approval card, "Question 4m" with a question card, "Waiting 22m" with no card known | "Waiting 22m" |
 | `failed` | "Failed" | "Failed 1d" |
-| `idle` | The age of the last entry: "3h" | "Done 3h" |
+| `idle` | The age of the last entry: "3h", and "now" in the first minute | "Done 3h", "Done now" |
 | `ended` | The row leaves the list | "Ended 2d", where the thread shows: in the palette, and from a link |
 
 The runner sets `failed` for a failed turn, and no `ended` (section 2). A stopped turn and a cut turn that waits show as `idle`: "3h" and "Done 3h". A cut turn that waits did not fail, so it never shows the row `failed`. The row `ended` does no harm: no runner thread reaches it today, so no row leaves the list for it. An `idle` thread whose last turn reads as failed (a limit that reset, thread screens spec 5.8) shows as `failed`: "Failed" and "Failed 9h".

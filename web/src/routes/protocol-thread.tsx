@@ -2,6 +2,7 @@
 // `/threads/$threadId`, serves each thread. The route opens this page when a
 // thread source holds the id.
 import { familyChildrenOf } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { useQuery } from "@tanstack/react-query"
 import { useNavigate, useRouterState } from "@tanstack/react-router"
 import * as React from "react"
@@ -248,7 +249,7 @@ export function ProtocolThreadPage({
         client={client}
         threadId={threadId}
         folder={summary?.place.folder}
-        title={summary?.title}
+        title={plainTitle(summary?.title) ?? undefined}
       >
         <FileViewerProvider>
           {/* The send of the new thread page plays its last part here. */}
