@@ -116,11 +116,13 @@ test("a long command has another verb in its row than in its thread", () => {
 
 // The runner classifies each command at each load, and a pattern takes time in
 // the square of the length: 64 KB of "open(" took 350ms before the bound.
+// So this 1 MB would take more than a minute, and a loaded machine stays far
+// under the limit.
 test("a long command folds at once", () => {
   const command = `python3 -c "${"open(".repeat(200_000)}`
   const start = performance.now()
   summaryFactsOf(call("Bash", { command }))
-  expect(performance.now() - start).toBeLessThan(250)
+  expect(performance.now() - start).toBeLessThan(2_000)
 })
 
 // Bug: the row said "Asks to run Bash bun run deploy" after the approval,
@@ -394,5 +396,5 @@ test("a long line of marks folds at once", () => {
   for (const mark of [" __a", "**a ", "***a ", "~~a "]) {
     replyLine(mark.repeat(16_000))
   }
-  expect(performance.now() - start).toBeLessThan(250)
+  expect(performance.now() - start).toBeLessThan(2_000)
 })
