@@ -52,6 +52,7 @@ import {
   githubSignInOf,
   TASK_STOP_WAIT_MS,
   taskStoppedEventSchema,
+  type GithubSignIn,
   type ThreadSpent,
 } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
@@ -1367,6 +1368,7 @@ function GitChanges({
   threadId,
   session,
   openPullRequest,
+  github,
   mergedHeads,
   branch,
   offsetMs,
@@ -1376,6 +1378,8 @@ function GitChanges({
   threadId: string
   session: ThreadLog["state"]
   openPullRequest: boolean
+  /** The sign-in of `gh` on the machine of the thread. */
+  github: GithubSignIn | "unknown"
   mergedHeads: readonly string[]
   branch: string | null
   /** The clock of the runner less the clock of the page, in ms. */
@@ -1385,7 +1389,12 @@ function GitChanges({
   // null until the first session frame, undefined for a non-git folder.
   const changes = session === null ? null : session.changes
   const busy = session?.state === "running" || session?.state === "waiting"
-  const found = gitStep(changes, { busy, openPullRequest, mergedHeads })
+  const found = gitStep(changes, {
+    busy,
+    openPullRequest,
+    github,
+    mergedHeads,
+  })
   const foundAt = found.kind === "step" ? `${found.id} ${found.head}` : null
   // The step that went: it stays off until the next changes frame moves the
   // step or the head, so a second press sends nothing stale.
@@ -1970,13 +1979,13 @@ function noPullRequestWhy(
   log: ThreadLog,
   turns: readonly ThreadTurn[],
   info: SourceInfo | null,
+  github: GithubSignIn | "unknown",
   step: GitStep,
   machineKey: string,
 ): string | null {
   const changes = log.state?.changes
   if (typeof changes === "object" && changes.offGithub === true)
-    return "Pull requests need an origin remote on github.com."
-  const github = info === null ? "unknown" : githubSignInOf(info)
+    return "Pull requests need an origin remote on github.com, such as git@github.com:owner/name.git."
   const machine = ownMachine(info?.name, machineKey).inline
   if (github === "signed_out")
     return `Sign in to GitHub with gh auth login on ${machine}.`
@@ -2014,10 +2023,12 @@ function shipWhy(step: GitStep): string {
     }
   }
   switch (step.by) {
+    case "operation":
+      return "Finish the work in progress from a terminal first."
     case "filtered":
       return "Commit from a terminal, then push and open one under Changes."
     case "unborn":
-      return "The repository has no commit yet."
+      return "This branch has no commit yet."
     default:
       return "Make a branch for the work first."
   }
@@ -2407,6 +2418,7 @@ export function ThreadPanel({
       ? null
       : pullRequestUrl(reviewPr.pr.repository ?? repository, reviewPr.pr.number)
 
+  const github = info === null ? "unknown" : githubSignInOf(info)
   // A thread in no repository has nothing to ship. Before the first frame,
   // a place with no folder is one already, so nothing shows and then goes.
   const threadPlace = start?.place ?? summary?.place
@@ -2446,9 +2458,11 @@ export function ThreadPanel({
             log,
             turns,
             info,
+            github,
             gitStep(log.state?.changes, {
               busy: false,
               openPullRequest: panel.items.length > 0,
+              github,
               mergedHeads,
             }),
             machineKey,
@@ -2467,6 +2481,7 @@ export function ThreadPanel({
           threadId={threadId}
           session={log.state}
           openPullRequest={panel.items.length > 0}
+          github={github}
           mergedHeads={mergedHeads}
           branch={start?.place.branch ?? summary?.place.branch ?? null}
           offsetMs={log.clockOffsetMs}

@@ -92,13 +92,16 @@ A place that the runner takes no owner commit from shows no step. When it has ch
 
 | Place | Line |
 |---|---|
+| A merge, a rebase, a cherry-pick, a revert or a `git am` in progress, on any branch. Git refuses `git switch` until it ends | "A merge is in progress. Finish it from a terminal first." |
 | The base branch, or a local `main` or `master`. The agent push refuses the default branch already | "Commit and Push are off on main. Make a branch for this work with git switch -c <name>." |
 | A detached `HEAD` | "No branch is checked out. Make one for this work with git switch -c <name>." |
-| A repository with no commit | "This repository has no commit yet. Make the first one from a terminal." |
+| A branch with no commit: a new repository, or after `git switch --orphan` | "This branch has no commit yet. Make the first one from a terminal." |
 
 A changed file that the commit dialog leaves out (section 5.2) does not keep the step on "Commit": a place whose only changed files are in a closed folder goes on to Push or Create PR, so no dialog opens with 0 files.
 
-With no `origin` remote on github.com, "Push" and "Create PR" can never work, so neither shows, and no draft runs for them. The pull request card says at once: "Pull requests need an origin remote on github.com." "Commit" stays. A new `origin` brings the steps back on the next read.
+With no `origin` remote on github.com, "Push" and "Create PR" can never work, so neither shows, and no draft runs for them. The pull request card says at once: "Pull requests need an origin remote on github.com, such as git@github.com:owner/name.git." "Commit" stays. A new `origin` brings the steps back on the next read.
+
+When `gh` is signed out or missing on the machine of the thread, "Push" and "Create PR" do not show for the same reason. The card says "Sign in to GitHub with gh auth login on this Mac." or "Install the GitHub CLI (gh) on this Mac." "Commit" stays. While a window shows a thread, the runner checks the sign-in every 30s, so the steps come back soon after a sign-in.
 
 ### 5.2 The commit
 
@@ -149,7 +152,7 @@ The phone shows the same panel in its sheet. The dialog footer stacks below 640p
 
 - Four commands in `commandSchema`: `git.draft`, `git.commit`, `git.push` and `pr.create`.
 - The session field `gitDraft`.
-- Six optional fields of `PlaceChanges`: `ahead` (commits that wait for a push), `filtered` (changed paths that have a git filter), `head` (the full id of `HEAD`, which each git command of the owner sends back) `current` (the short name of the current branch, left out on a detached `HEAD`), `unborn` (the repository has no commit yet) and `offGithub` (the `origin` remote is missing or not on github.com). The runner leaves out `ahead` and `head` on the base branch, on a detached `HEAD`, before the first commit, and when it has no owner git. Then the app shows no git step.
+- Seven optional fields of `PlaceChanges`: `ahead` (commits that wait for a push), `filtered` (changed paths that have a git filter), `head` (the full id of `HEAD`, which each git command of the owner sends back) `current` (the short name of the current branch, left out on a detached `HEAD`), `operation` (what git is in the middle of, such as `merge` or `rebase`), `unborn` (the branch has no commit yet) and `offGithub` (the `origin` remote is missing or not on github.com). The runner leaves out `ahead` and `head` on the base branch, on a detached `HEAD`, before the first commit, and when it has no owner git. Then the app shows no git step.
 - The refusal codes `turn_running`, `head_moved`, `clean_filter` and `git_failed`.
 
 ## 6. Decisions

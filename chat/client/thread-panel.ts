@@ -10,6 +10,7 @@ import { byStart } from "./threads/tree"
 
 import type {
   Entry,
+  GithubSignIn,
   PlaceChanges,
   PlaceFile,
   StepStartEvent,
@@ -502,18 +503,19 @@ export const FILTERED_LINE =
   "A changed file uses a git filter, so commit it from a terminal."
 
 /** Why a place with work to ship has no git step. */
-export type GitBlock = "filtered" | "base" | "detached" | "unborn"
+export type GitBlock = "operation" | "filtered" | "base" | "detached" | "unborn"
 
 /**
  * The git step of the Changes head (owner git spec 5.1 and 5.5).
  * - none: no step. The place has no git, has an open pull request (the
  *   "Open PR" link shows), has nothing to do, or has only a push or a pull
- *   request left with no `origin` on github.com. The pull request card then
- *   says why.
+ *   request left with no `origin` on github.com, or with no sign-in of `gh`.
+ *   The pull request card then says why.
  * - blocked: there is work to ship, and no button of the app can ship it.
  *   The line shows in place of the step, and says why and the way out. A
+ *   merge or a rebase is in progress (with or without changed files), a
  *   changed path has a git filter (decision 6.2.2), the base branch or no
- *   branch is checked out, or the repository has no commit yet.
+ *   branch is checked out, or the branch has no commit yet.
  * - step: the next step, with the `head` that its command sends back.
  *   `waits` is the line under the step while a turn runs: the step then
  *   shows at half opacity and does not act.
@@ -549,7 +551,7 @@ function headlessStep(changes: PlaceChanges): GitStep {
     return {
       kind: "blocked",
       by: "unborn",
-      line: "This repository has no commit yet. Make the first one from a terminal.",
+      line: "This branch has no commit yet. Make the first one from a terminal.",
     }
   if (current === undefined)
     return {
@@ -569,24 +571,33 @@ function headlessStep(changes: PlaceChanges): GitStep {
  * `waiting`. `openPullRequest`: the thread has an open pull request.
  * `mergedHeads`: the head commits of its merged pull requests. After a
  * squash merge the branch view still lists files, so a head that a merged
- * pull request holds gets no "Create PR".
+ * pull request holds gets no "Create PR". `github`: the sign-in of `gh` on
+ * the machine of the thread. With none, only the commit can work.
  */
 export function gitStep(
   changes: PlaceChanges | "reading" | undefined | null,
   {
     busy,
     openPullRequest,
+    github,
     mergedHeads = [],
   }: {
     busy: boolean
     openPullRequest: boolean
+    github: GithubSignIn | "unknown"
     mergedHeads?: readonly string[]
   },
 ): GitStep {
   if (changes === null || changes === undefined || changes === "reading")
     return NO_STEP
   if (openPullRequest) return NO_STEP
-  const { head, ahead = 0 } = changes
+  const { head, ahead = 0, operation } = changes
+  if (operation !== undefined)
+    return {
+      kind: "blocked",
+      by: "operation",
+      line: `A ${operation} is in progress. Finish it from a terminal first.`,
+    }
   if (head === undefined) return headlessStep(changes)
   const { uncommitted, branch } = changes
   let id: GitStepId
@@ -599,7 +610,12 @@ export function gitStep(
     if ((changes.filtered?.length ?? 0) > 0)
       return { kind: "blocked", by: "filtered", line: FILTERED_LINE }
     id = "git-commit"
-  } else if (changes.offGithub === true) return NO_STEP
+  } else if (
+    changes.offGithub === true ||
+    github === "signed_out" ||
+    github === "missing"
+  )
+    return NO_STEP
   else if (ahead > 0) id = "git-push"
   // With nothing to commit or push, the branch view lists the commits
   // ahead of the base branch.

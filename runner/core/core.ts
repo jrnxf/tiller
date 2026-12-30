@@ -1139,7 +1139,7 @@ export function startRunner(options: RunnerOptions): Runner {
       : {
           github,
           data: options.folder,
-          signIn: () => watch?.github(),
+          signIn: async () => watch?.signInNow(),
           rows: (thread) => (stopped ? [] : store.pullRequests(thread)),
           async link(thread, event, read) {
             const linked = await linkPullRequest(thread, event, read)
