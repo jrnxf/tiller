@@ -416,9 +416,9 @@ const chipTone: Record<PullRequestChip["state"], string> = {
 
 const chipFill: Record<PullRequestChip["state"], string> = {
   merged: "bg-muted text-muted-foreground",
-  failed: "bg-fail/11 text-fail",
+  failed: "bg-fail-soft text-fail",
   running: "bg-live/10 text-live",
-  ready: "bg-pass/11 text-pass",
+  ready: "bg-pass-soft text-pass",
 }
 
 function ChipIcon({ state }: { state: PullRequestChip["state"] }) {
@@ -548,7 +548,7 @@ const ownerFill: Record<OwnerLabel["who"], string> = {
   you: "bg-attn-soft text-attn",
   agent: "bg-live/11 text-live",
   ci: "bg-muted text-soft-foreground",
-  ready: "bg-pass/11 text-pass",
+  ready: "bg-pass-soft text-pass",
   none: "bg-muted text-muted-foreground",
 }
 

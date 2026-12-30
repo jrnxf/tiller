@@ -25,6 +25,7 @@ import { scheduler } from "node:timers/promises"
 
 import {
   ChangesTimeout,
+  failedRead,
   GitFailed,
   gitSaid,
   makeChangesWatch,
@@ -1280,6 +1281,28 @@ test("the cause of a failed read never shows the runner's own home folder", () =
     expect(cause).not.toContain(home)
     expect(cause.startsWith("git diff failed: ")).toBe(true)
   }
+})
+
+// The bug: with the folder of the thread gone, the review said "ENOENT: no
+// such file or directory, posix_spawn '…/bin/git'", as if git were missing.
+test("a folder that is gone and a git that is gone each give their cause", async () => {
+  const start = (program: string, cwd: string): unknown => {
+    try {
+      Bun.spawn([program], { cwd })
+    } catch (error) {
+      return error
+    }
+    return null
+  }
+  const folder = repository()
+  const gone = join(folder, "gone")
+  const error = await readChanges(gone).catch((failed: unknown) => failed)
+  expect(await failedRead(gone, error)).toBe(
+    "The folder of this thread is gone.",
+  )
+  expect(await failedRead(folder, start(join(gone, "git"), folder))).toBe(
+    "The runner cannot start git, because the git program is gone.",
+  )
 })
 
 // The bug: a 40,000-character git line held the runner for 857ms on each

@@ -35,6 +35,18 @@ export function isReadBack(
   )
 }
 
+/**
+ * The user message that this frame says Claude Code took, or undefined. A
+ * `/clear` clears before its own read-back, so the reset frame is the first
+ * that names it (measured on claude 2.1.332).
+ */
+export function readMessageOf(message: SDKMessage): string | undefined {
+  if (isReadBack(message)) return message.uuid
+  return message.type === "conversation_reset"
+    ? message.user_message_uuid
+    : undefined
+}
+
 export type Input<T> = {
   push(item: T): boolean
   close(): void

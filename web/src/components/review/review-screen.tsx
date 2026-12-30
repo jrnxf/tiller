@@ -208,7 +208,10 @@ export function ReviewScreen({
   // --- The rail ---------------------------------------------------------------
   const [railPick, setRailPick] = React.useState<boolean | null>(null)
   const beside = width >= RAIL_BESIDE
-  const railOpen = !phone && !empty && (railPick ?? width >= RAIL_FROM)
+  /** No list came, and the last read failed: the rail has nothing to show. */
+  const unread = panel.reading && failure !== null
+  const railOpen =
+    !phone && !empty && !unread && (railPick ?? width >= RAIL_FROM)
   const [railWidth, setRailWidth] = React.useState(() => readWidth(RAIL))
   const paneWidth = width - (railOpen && beside ? railWidth : 0)
 
@@ -823,7 +826,9 @@ export function ReviewScreen({
         <ReviewHeader
           title={title}
           onClose={onClose}
-          rail={empty ? null : { open: railOpen, onToggle: toggleRail }}
+          rail={
+            empty || unread ? null : { open: railOpen, onToggle: toggleRail }
+          }
           views={views}
           sum={sum}
           seen={seen}
@@ -857,7 +862,11 @@ export function ReviewScreen({
           onBack={onLeave}
         />
       )}
-      <Announce scope={scope} files={kept} count={all.length} />
+      <Announce
+        scope={scope}
+        files={kept}
+        count={panel.reading ? null : all.length}
+      />
       <span role="status" className="sr-only">
         {said}
       </span>
@@ -871,9 +880,9 @@ export function ReviewScreen({
             root={root}
             onWidth={setRailWidth}
           >
-            {(!panel.reading || failure === null) && filterRow}
+            {!unread && filterRow}
             {panel.reading ? (
-              failure === null && <RailSkeleton />
+              !unread && <RailSkeleton />
             ) : (
               <RailTree
                 key={scope}
@@ -1176,8 +1185,8 @@ function Announce({
   scope: string
   /** The list. Each new one says its count. */
   files: readonly ChangedFile[]
-  /** The files that show: a renamed file is one. */
-  count: number
+  /** The files that show: a renamed file is one. Null with no list. */
+  count: number | null
 }) {
   const [last, setLast] = React.useState({ scope, files, text: "" })
   if (last.scope !== scope || last.files !== files) {
@@ -1185,7 +1194,7 @@ function Announce({
       scope,
       files,
       text:
-        last.scope !== scope || last.files.length === 0
+        count === null || last.scope !== scope || last.files.length === 0
           ? ""
           : `${count} ${count === 1 ? "file" : "files"} changed`,
     })
