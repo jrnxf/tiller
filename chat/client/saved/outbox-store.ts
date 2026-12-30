@@ -170,6 +170,7 @@ function databaseOf() {
       askable()
       const held: { tx: ReturnType<typeof transactionOf> | null } = { tx: null }
       let late = false
+      let answered = false
       const run = async () => {
         const db = await open()
         if (late) throw new Error("IndexedDB is late.")
@@ -190,9 +191,11 @@ function databaseOf() {
           throw error
         }
       }
-      const writing = run()
+      const writing = run().finally(() => (answered = true))
       writing.catch(() => undefined)
       const limit = wait(STORE_MS).then(() => {
+        // A refusal is an answer too, so the next call asks again.
+        if (answered) return writing
         late = true
         try {
           held.tx?.abort()
