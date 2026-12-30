@@ -183,13 +183,13 @@ function setUp(at: string) {
       return id
     },
     /** A reminder each day at 9, with a line in the thread when it has one. */
-    async remind(thread?: string) {
+    async remind(thread?: string, trigger = cron("0 9 * * *")) {
       const made = await h.clock().api.create({
         kind: "reminder",
         name: "Deploy",
         prompt: "Check the deploy.",
         madeBy: { kind: "page" },
-        trigger: cron("0 9 * * *"),
+        trigger,
         ...(thread === undefined
           ? {}
           : { line: { thread, runner: h.runner().id } }),
@@ -584,6 +584,27 @@ test("an event starts one run, and events during a run start one together after 
   ])
 })
 
+// "Two issues opened while the app was closed, and I heard only of one."
+test("each event of a reminder that nobody saw still comes", async () => {
+  const h = setUp("2026-12-01T08:00:00Z")
+  await h.start()
+  const id = await h.remind(await h.thread(), onIssue)
+  h.takes = () => "nobody"
+  h.set("2026-12-01T08:05:00Z")
+  h.clock().take("example/app", [opened(1, "2026-12-01T08:04:00Z")])
+  h.clock().take("example/app", [opened(2, "2026-12-01T08:04:10Z")])
+  await waitFor(
+    async () => Bun.deepEquals(await h.rows(id), ["failed 1", "failed 1"]),
+    "nobody saw one of them",
+  )
+  h.takes = () => {}
+  h.tick("2026-12-01T08:06:00Z")
+  await waitFor(
+    async () => Bun.deepEquals(await h.rows(id), ["ran 1", "ran 1"]),
+    "both were seen",
+  )
+})
+
 // "The runner crashed while it read GitHub, and my issue never started a run."
 test("the seen key and the run of an event are written together or not at all", async () => {
   const h = setUp("2026-12-01T08:00:00Z")
@@ -727,6 +748,99 @@ test("a reminder comes again until its push went out, and fails when no device g
     async () => (await h.rows(id)).at(-1) === "failed 1",
     "the history says that it reached nobody",
   )
+})
+
+// "I opened the app a minute after my reminder, and it said nothing. The
+// history says to this day that nobody saw it."
+test("a reminder that nobody saw waits for an app for 24h, also after a restart", async () => {
+  const h = setUp("2026-12-01T08:00:00Z")
+  await h.start()
+  const thread = await h.thread()
+  const id = await h.remind(thread)
+  h.takes = () => "nobody"
+  h.tick("2026-12-01T09:00:00Z")
+  // The line in the thread alone tells nobody.
+  await waitFor(
+    async () => (await h.rows(id))[0] === "failed 1",
+    "the history says that nobody saw it",
+  )
+  expect(h.lines(thread)).toHaveLength(1)
+  await h.stop()
+
+  h.takes = () => {}
+  h.set("2026-12-01T09:05:00Z")
+  await h.start()
+  await waitFor(
+    async () => (await h.rows(id))[0] === "ran 1",
+    "the history says that it was sent",
+  )
+  expect((await h.history(id))[0]?.reason).toBeNull()
+  const seen = h.news.length
+  h.tick("2026-12-01T09:06:00Z")
+  expect(h.news).toHaveLength(seen)
+
+  // The next one stays unseen, and is too old a day later.
+  h.takes = () => "nobody"
+  h.tick("2026-12-02T09:00:00Z")
+  await waitFor(
+    async () => (await h.rows(id))[1] === "failed 1",
+    "the second one reached nobody",
+  )
+  h.tick("2026-12-03T09:00:00Z")
+  await Bun.sleep(0)
+  h.news.length = 0
+  h.takes = () => {}
+  h.tick("2026-12-03T09:01:00Z")
+  await waitFor(
+    async () => (await h.rows(id))[2] === "ran 1",
+    "the third one was seen",
+  )
+  expect(h.news).toHaveLength(1)
+  expect((await h.rows(id))[1]).toBe("failed 1")
+})
+
+// "I opened the app, and it showed the same reminder eight times." The first
+// ones are from before a stop of the runner that no listener answered.
+test("of the fires of a reminder that nobody saw, only the newest comes", async () => {
+  const h = setUp("2026-12-01T08:00:00Z")
+  await h.start()
+  const id = await h.remind()
+  h.takes = () => new Promise(() => {})
+  h.tick("2026-12-01T09:00:00Z")
+  valueOf(await h.clock().api.runNow(id))
+  await h.stop()
+
+  h.takes = () => "nobody"
+  h.set("2026-12-01T10:00:00Z")
+  await h.start()
+  valueOf(await h.clock().api.runNow(id))
+  h.set("2026-12-01T10:00:30Z")
+  valueOf(await h.clock().api.runNow(id))
+  await waitFor(
+    async () =>
+      Bun.deepEquals(
+        await h.rows(id),
+        Array.from({ length: 4 }, () => "failed 1"),
+      ),
+    "nobody saw one of them",
+  )
+
+  h.news.length = 0
+  h.takes = () => {}
+  h.clock().tellAgain()
+  h.tick("2026-12-01T10:01:00Z")
+  await waitFor(
+    async () => (await h.rows(id)).includes("ran 1"),
+    "the newest was seen",
+  )
+  h.tick("2026-12-01T10:02:00Z")
+  expect(h.news).toHaveLength(1)
+  expect(await h.rows(id)).toEqual([
+    "failed 1",
+    "failed 1",
+    "failed 1",
+    "ran 1",
+  ])
 })
 
 // "The history says that a reminder was sent, but I had deleted its thread and

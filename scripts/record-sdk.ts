@@ -820,6 +820,7 @@ async function recordThreadList(): Promise<void> {
         act: refused,
         remove: refused,
       },
+      reaches: () => false,
       record: refused,
     },
     note: async () => false,

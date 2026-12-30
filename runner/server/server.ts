@@ -96,7 +96,9 @@ export type ServerOptions = {
    */
   terminals?: Terminals
   /** The send, the clock and the waits of the push, for a test. */
-  push?: Partial<Pick<PushOptions, "send" | "now" | "lookMs" | "retryMs">>
+  push?: Partial<
+    Pick<PushOptions, "send" | "now" | "lookMs" | "claimMs" | "retryMs">
+  >
   /** The folder of the web build, for a test of the door. */
   web?: string
 }
@@ -1074,6 +1076,9 @@ export function startServer(options: ServerOptions): RunnerServer {
       url,
     )
     if (access !== null) return access
+    // The reminders for the open Mac app, on the socket only.
+    const alerts = await push.windows(request, url)
+    if (alerts !== null) return alerts
     // The settings of the door (no server spec 5.1), on the socket only.
     const doorAnswer = await doorSettingsPath(door, request, url)
     if (doorAnswer !== null) return doorAnswer

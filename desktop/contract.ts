@@ -265,15 +265,18 @@ export type ShellApi = {
 
   // Issue 12.
   /**
-   * Shows an alert (spec section 5.18). A click opens the thread, or the
-   * section of the settings dialog.
+   * Shows an alert (spec section 5.18). A click opens the thread, the page of
+   * the automation, or the section of the settings dialog. False: the system
+   * did not show it. An alert with a `run` shows once: a window that reloads
+   * asks for it again.
    */
   notify(
-    alert: { title: string; line: string } & (
+    alert: { title: string; line: string; run?: string } & (
       | { thread: string }
+      | { automation: string }
       | { settings: string }
     ),
-  ): Promise<void>
+  ): Promise<boolean>
   /** Sets the Dock badge to the count, with no badge at 0. */
   setNeedsYou(needsYou: NeedsYou): Promise<void>
   /** The main process asks the window to open a path. */
