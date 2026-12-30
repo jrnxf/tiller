@@ -114,7 +114,10 @@ function PlanLimitsSection() {
                       : meter.age !== null && "text-muted-foreground",
                   )}
                 >
-                  {meter.percent}%
+                  {meter.percent}%{" "}
+                  <span className="text-sm font-normal tracking-normal text-muted-foreground">
+                    used
+                  </span>
                 </span>
                 {meter.age !== null && (
                   <span
@@ -127,7 +130,7 @@ function PlanLimitsSection() {
               </div>
               <Meter
                 value={meter.percent}
-                label={meter.title}
+                label={`${meter.title}, percent used`}
                 className={cn(
                   meterBox.meter,
                   meter.age !== null && "opacity-50",

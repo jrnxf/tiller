@@ -1905,7 +1905,7 @@ export function ThinSidebar({
       <MoveStatus sayToRef={sayToRef} />
       <div
         data-slot="sidebar-foot"
-        className="flex shrink-0 flex-col gap-0.5 px-1.5 pt-1 pb-2"
+        className="@container/sidebar-foot flex shrink-0 flex-col gap-0.5 px-1.5 pt-1 pb-2"
       >
         {strip.length > 0 && (
           <div data-slot="sidebar-strip" className="flex items-center">

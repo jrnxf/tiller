@@ -20,11 +20,15 @@ export function useQuota(provider?: string): Quota | null {
   return limits === undefined ? null : quotaOfLimits(limits, now, provider)
 }
 
+/** Hides a word in a sidebar foot with no room for it. */
+const wideFoot = "@max-[18rem]/sidebar-foot:hidden"
+
 /**
  * The bar and "41%" of the quota, beside Settings in the sidebar foot and in
  * the phone bottom bar. The foot has no room for the provider and the week,
- * so they are in the title. A number that is not live shows its age in place
- * of the bar: "41% · 3h ago".
+ * so they are in the title. A number that is not live shows its age in place of
+ * the bar: "41% used · 3h ago". In a narrow foot, "used" and "ago" go too, so
+ * the text stays in the row of the icons: "41% · 3h".
  */
 export function QuotaMeta({ quota }: { quota: Quota }) {
   return (
@@ -51,7 +55,15 @@ export function QuotaMeta({ quota }: { quota: Quota }) {
           />
         </span>
       )}
-      {quota.percent}%{quota.age !== null && ` · ${quota.age}`}
+      <span>
+        {quota.percent}%<span className={wideFoot}> used</span>
+        {quota.age !== null && (
+          <>
+            {` · ${quota.age.replace(/ ago$/, "")}`}
+            <span className={wideFoot}> ago</span>
+          </>
+        )}
+      </span>
     </span>
   )
 }

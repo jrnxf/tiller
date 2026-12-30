@@ -106,6 +106,10 @@ function meterTitle(window: PlanLimitWindow): string {
   return `${window.label} window`
 }
 
+/** "41% used", and its age when the number is not live. */
+const usedWords = (percent: number, age: string | null) =>
+  `${percent}% used${age === null ? "" : `, read ${age}`}`
+
 export type LimitMeter = {
   /** The provider and the window: "provider:five_hour". */
   key: string
@@ -198,7 +202,7 @@ export type Quota = {
   resets: string
   /** "3h ago" when the number is not live. */
   age: string | null
-  /** "Codex 41% of week", for a screen reader. */
+  /** "Codex week: 41% used, read 3h ago", for a screen reader. */
   label: string
   /** "Codex weekly limit: 41% used. It resets Mon 09:00." */
   title: string
@@ -231,19 +235,20 @@ export function quotaOfLimits(
   const percent = Math.round(top.window.utilization * 100)
   const resets = resetLabel(top.window.resetsAt * 1000)
   const age = readingAge(top.entry, top.window, nowMs)
+  const used = usedWords(percent, age)
   return {
     provider: name,
     percent,
     atCeiling: top.window.status === "rejected",
     resets,
     age,
-    label: `${name} ${percent}% of week${age === null ? "" : `, ${age}`}`,
-    title: `${name} weekly limit: ${percent}% used${age === null ? "" : `, read ${age}`}. It resets ${resets}.`,
+    label: `${name} week: ${used}`,
+    title: `${name} weekly limit: ${used}. It resets ${resets}.`,
   }
 }
 
 export type LimitLine = {
-  /** "Codex: 5h limit at 92%. Resets in 42m." */
+  /** "Codex: 5h limit 92% used. Resets in 42m." */
   text: string
   /** The limit stops the turns now. */
   reached: boolean
@@ -276,7 +281,10 @@ export function limitLine(
   const name = providerLabelOf(provider)
   const what = reached
     ? "reached"
-    : `at ${Math.round(window.utilization * 100)}%`
+    : usedWords(
+        Math.round(window.utilization * 100),
+        readingAge(entry, window, nowMs),
+      )
   const reset = resetWords(window.resetsAt * 1000, nowMs)
   return {
     text: `${name}: ${windowWords(window)} limit ${what}. ${reset}.`,

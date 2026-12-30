@@ -57,7 +57,7 @@ test("the composer warns only about the limit of the provider of the thread", ()
 
   expect(limitLine(limits, "claude", now)).toBeNull()
   expect(limitLine(limits, "codex", now)).toEqual({
-    text: "Codex: 5h limit at 92%. Resets in 42m.",
+    text: "Codex: 5h limit 92% used. Resets in 42m.",
     reached: false,
   })
   // The bug: "the composer still warns after the 5h window reset". The app
