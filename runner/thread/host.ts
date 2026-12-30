@@ -48,6 +48,8 @@ import {
   type ThreadPlace,
   type ThreadStartEvent,
   type ThreadState,
+  type RestartFailedEvent,
+  type TaskEndedEvent,
   type TaskStoppedEvent,
   type TasksEndedEvent,
   type ThreadTask,
@@ -86,6 +88,7 @@ import {
   MIB,
   nameIsValid,
 } from "../attachments/limits"
+import { scrubSecrets } from "../drivers/scrub"
 import { notePlaces, withNotes } from "../notes/prompt"
 import { providerModes } from "../providers"
 import { makeQueue, setupOf } from "../queue/queue"
@@ -205,6 +208,9 @@ export type MakeDriver = (input: {
    */
   automation: () => AutomationFrom | null
 }) => Driver
+
+/** The most characters of the error that a `restart.failed` entry keeps. */
+const RESTART_REASON_MAX = 500
 
 /** What a reader of the thread gets, in the order of the changes. */
 export type HostFrame =
@@ -1516,13 +1522,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       }
       options.onChange?.()
     },
+    taskEnded(ended) {
+      const event: TaskEndedEvent = { type: "task.ended", ...ended }
+      tellTask(event)
+    },
     taskStopped(stopped) {
-      if (closed) return
-      void serial(async () => {
-        if (facts.seq === 0) return
-        const event: TaskStoppedEvent = { type: "task.stopped", ...stopped }
-        commit({}, [append(undefined, event)])
-      }).catch(() => undefined)
+      const event: TaskStoppedEvent = { type: "task.stopped", ...stopped }
+      tellTask(event)
     },
     tasksEnded(ended) {
       if (closed || ended.tasks.length === 0) return
@@ -2550,7 +2556,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
    * When the `restart.failed` entry is lost, the "Failed" push keys
    * on that time, so a new time at each start would push "Failed" again.
    */
-  function markCheckFailed() {
+  function markCheckFailed(error: unknown) {
     // A good start of an idle thread stores the mark `idle` with a new
     // time, which ends a row of failed starts: a failed start after it is a
     // new fact. A mark from before the last `restart.failed` entry, as when
@@ -2586,7 +2592,17 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         lane.abort()
         lane = store.lane(thread)
       }
-      const entry = lane.append(undefined, { type: "restart.failed" })
+      const reason = scrubSecrets(
+        (error instanceof Error ? error.message : String(error)).split(
+          "\n",
+        )[0] ?? "",
+        process.env,
+      ).slice(0, RESTART_REASON_MAX)
+      const failed: RestartFailedEvent = {
+        type: "restart.failed",
+        ...(reason === "" ? {} : { reason }),
+      }
+      const entry = lane.append(undefined, failed)
       lane.commit()
       observe(facts, entry, thread)
       emit({ type: "entry", entry })
@@ -2601,7 +2617,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       `A step of the thread ${thread} failed, so its host stops.`,
       error,
     )
-    if (recovering && !closed) markCheckFailed()
+    if (recovering && !closed) markCheckFailed(error)
     const stopped = halt()
     options.onFail?.({ error, stopped, recovering, resume })
     throw error
@@ -2667,6 +2683,21 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
 
   function append(turn: string | undefined, event: { type: string }): Entry {
     return store.lane(thread).append(turn, event)
+  }
+
+  /** Writes the entry of a task that ended, with no turn. */
+  function tellTask(event: TaskEndedEvent | TaskStoppedEvent) {
+    if (closed) return
+    void serial(async () => {
+      if (facts.seq === 0) return
+      // The command and the output can be long: they are cut too.
+      const fitted = await fitEvent(event)
+      if (fitted === null || closed) return
+      const { holds } = fitted
+      commit(holds.length > 0 ? { holds } : {}, [
+        append(undefined, fitted.event),
+      ])
+    }).catch(() => undefined)
   }
 
   /** A driver event of a turn that ended or that the owner cancelled is dropped. */
@@ -4107,7 +4138,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           if (!closed) {
             const lane = store.lane(thread)
             if (lane.staged > 0) lane.abort()
-            markCheckFailed()
+            markCheckFailed(error)
             await halt()
           }
           throw error
