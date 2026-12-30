@@ -13,6 +13,8 @@ test.afterAll(async () => {
 })
 
 const field = (page: Page) => page.getByRole("textbox", { name: "Task" })
+const sendOf = (page: Page) =>
+  page.getByRole("button", { name: "Send", exact: true })
 
 /** Pairs the page, and leaves the words as a draft that the address names. */
 async function openDraft(page: Page, words: string) {
@@ -99,4 +101,41 @@ test("a second window keeps the words of a draft, and lets a sent one go", async
   await expect(page).toHaveURL(/\/threads\//)
   await expect(second).toHaveURL(`${runner.url}/`)
   await expect(field(second)).toHaveText("")
+})
+
+// Value 74: one draft must start one agent, also from two windows. The lock of
+// the browser and the storage of two real windows are in no lower test.
+//
+// The bug: each window knew only its own sends, so a press in the second one
+// started a second thread.
+test("two windows that send one draft start one thread", async ({
+  page,
+  context,
+}) => {
+  await openDraft(page, "Start in one window")
+  const second = await context.newPage()
+  await second.goto(page.url())
+  await expect(field(second)).toHaveText("Start in one window")
+  const held = Promise.withResolvers<void>()
+  await context.route("**/v1/threads/*/commands", async (route) => {
+    await held.promise
+    await route.continue()
+  })
+  // Each open window can deliver the message to the machine.
+  const asked = context.waitForEvent("request", (request) =>
+    request.url().endsWith("/commands"),
+  )
+  await sendOf(page).click()
+  await asked
+
+  await field(second).press("Enter")
+  await expect(sendOf(second).getByRole("status")).toBeVisible()
+
+  held.resolve()
+  await expect(page).toHaveURL(/\/threads\/[0-9a-f-]{36}$/)
+  await expect(second).toHaveURL(`${runner.url}/`)
+  await expect(field(second)).toHaveText("")
+  await expect(
+    page.getByRole("link", { name: /Start in one window/ }),
+  ).toHaveCount(1)
 })

@@ -83,6 +83,54 @@ const sends = new Map<string, Promise<SendEnd>>()
  */
 const retries = new Map<string, ThreadCreate>()
 
+/** The lock of a send, over all windows of this device. */
+const lockName = (id: string) => `tiller-unsent-send ${id}`
+
+/** A window can hear of the end of a send this long after its lock is free. */
+const HEAR_MS = 1000
+
+/**
+ * Takes the lock of a send. The call it gives frees it, and a window that
+ * closes frees it too. Null: another window sends this draft.
+ */
+function takeLock(id: string): Promise<(() => void) | null> {
+  const free = Promise.withResolvers<void>()
+  const taken = Promise.withResolvers<(() => void) | null>()
+  // A page with no secure context has no locks.
+  if (navigator.locks === undefined) return Promise.resolve(() => undefined)
+  navigator.locks
+    .request(lockName(id), { ifAvailable: true }, (lock) => {
+      taken.resolve(lock === null ? null : () => free.resolve())
+      return lock === null ? undefined : free.promise
+    })
+    // A browser that gives no lock stops no send.
+    .catch(() => taken.resolve(() => undefined))
+  return taken.promise
+}
+
+/** True when another window sends this draft now. */
+async function sendsElsewhere(id: string): Promise<boolean> {
+  if (navigator.locks === undefined || sends.has(id)) return false
+  const { held = [] } = await navigator.locks.query()
+  return !sends.has(id) && held.some(({ name }) => name === lockName(id))
+}
+
+/** Waits for the send of another window. True: the thread started. */
+async function endElsewhere(id: string): Promise<boolean> {
+  await navigator.locks.request(lockName(id), () => undefined)
+  if (unsentStore.sent(id)) return true
+  // The storage of the other window can come after its lock.
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const stop = unsentStore.subscribe(() => {
+    if (unsentStore.sent(id)) resolve()
+  })
+  const timer = setTimeout(resolve, HEAR_MS)
+  await promise
+  clearTimeout(timer)
+  stop()
+  return unsentStore.sent(id)
+}
+
 const sameJson = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b)
 
@@ -177,12 +225,17 @@ function draftWriter(id: string) {
   }
 }
 
+const FAILED_ELSEWHERE =
+  "Another window sent this draft, but no thread started. Send it again."
+
 /** Keeps the draft of the page on this device, and its id in the address. */
 export function useUnsentWrites(
   { id, kept, at }: UnsentSession,
   path: NewThreadPath,
   fields: UnsentFields,
-  /** A send of an earlier page of this draft ended with no thread. */
+  /** Another window sends this draft. */
+  onSending: () => void,
+  /** A send of an earlier page or another window ended with no thread. */
   onFailed: (error: string) => void,
 ) {
   const router = useRouter()
@@ -191,18 +244,26 @@ export function useUnsentWrites(
 
   React.useEffect(() => writer.change(fields))
 
+  /** The words went: a fresh page, so no second Send starts them again. */
+  const leave = React.useCallback(() => {
+    // The owner can be on the way to another page.
+    if (!mounted.current || router.history.location.pathname !== path) return
+    void router.navigate({
+      to: path,
+      search: (search) => ({ ...search, draft: undefined }),
+      replace: true,
+      resetScroll: false,
+    })
+  }, [path, router])
+
+  const failed = React.useEffectEvent(onFailed)
+  const sendingElsewhere = React.useEffectEvent(onSending)
+
   React.useEffect(() => {
     mounted.current = true
     const stop = writer.follow(() => {
       // The page of a send that runs in this window opens the thread.
-      if (sends.has(id)) return
-      // The words went: a fresh page, so no second Send starts them again.
-      void router.navigate({
-        to: path,
-        search: (search) => ({ ...search, draft: undefined }),
-        replace: true,
-        resetScroll: false,
-      })
+      if (!sends.has(id)) leave()
     })
     const hidden = () => {
       if (document.visibilityState === "hidden") writer.flush()
@@ -216,11 +277,10 @@ export function useUnsentWrites(
       writer.flush()
       stop()
     }
-  }, [writer, id, path, router])
+  }, [writer, id, leave])
 
   // The send that an earlier page of this draft started.
   const [running] = React.useState(() => sends.get(id))
-  const failed = React.useEffectEvent(onFailed)
   React.useEffect(() => {
     let closed = false
     void running?.then((end) => {
@@ -240,6 +300,24 @@ export function useUnsentWrites(
       closed = true
     }
   }, [running, path, router])
+
+  // The send that another window started.
+  React.useEffect(() => {
+    let closed = false
+    async function follow() {
+      if (!(await sendsElsewhere(id)) || closed) return
+      sendingElsewhere()
+      const started = await endElsewhere(id)
+      if (closed) return
+      if (started) leave()
+      else failed(FAILED_ELSEWHERE)
+    }
+    // With no answer about the locks, the press of Send asks again.
+    follow().catch(() => undefined)
+    return () => {
+      closed = true
+    }
+  }, [id, leave])
 
   // A draft has no row while it is open for the first time.
   const fresh = kept === null
@@ -270,12 +348,24 @@ export function useUnsentWrites(
     /**
      * Takes the draft out of the list for the time of a send, so it never
      * shows beside its thread. With a thread at the end, the draft goes for
-     * good. `retry`: the command, when no answer came.
+     * good. `retry`: the command, when no answer came. Null: another window
+     * had the send, and this page did what its end asks.
      */
-    sending() {
+    async sending() {
       const show = unsentStore.hide(id)
       const { promise, resolve } = Promise.withResolvers<SendEnd>()
       sends.set(id, promise)
+      const free = await takeLock(id)
+      if (free === null || unsentStore.sent(id)) {
+        free?.()
+        sends.delete(id)
+        const started = free !== null || (await endElsewhere(id))
+        show()
+        resolve({ error: FAILED_ELSEWHERE })
+        if (started) leave()
+        else if (mounted.current) onFailed(FAILED_ELSEWHERE)
+        return null
+      }
       return (end: SendEnd, retry?: ThreadCreate) => {
         if (retry === undefined) retries.delete(id)
         else retries.set(id, retry)
@@ -284,6 +374,7 @@ export function useUnsentWrites(
           unsentStore.remove(id)
         }
         sends.delete(id)
+        free()
         show()
         resolve(end)
       }
