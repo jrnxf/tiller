@@ -10,5 +10,13 @@ import { windowStorage } from "./thread-sources"
 
 export const appDrafts: DraftStore = draftStore(windowStorage)
 
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => appDrafts.flush())
+  // A phone can drop a page in the background with no `pagehide`.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") appDrafts.flush()
+  })
+}
+
 /** The queued messages on their way back to the field of their thread. */
 export const appQueueEdits = queueEditStore(windowStorage)

@@ -42,7 +42,8 @@ test("a sent draft stays gone when another tab writes", () => {
 })
 
 // The storage was full, and the window hides that. My new words were gone when
-// I came back to the thread, and an old draft stood there.
+// I came back to the thread, and an old draft stood there. They were gone also
+// when I made room and then reloaded with no key press.
 test("a full storage that says nothing keeps my new words", () => {
   const storage = memoryStorage()
   let full = false
@@ -54,6 +55,12 @@ test("a full storage that says nothing keeps my new words", () => {
   full = true
   drafts.write("thread-a", { text: "before my long new draft" })
   expect(drafts.read("thread-a").text).toBe("before my long new draft")
+
+  full = false
+  drafts.flush()
+  expect(draftStore(storage).read("thread-a").text).toBe(
+    "before my long new draft",
+  )
 })
 
 const textNote: NewNote = {
