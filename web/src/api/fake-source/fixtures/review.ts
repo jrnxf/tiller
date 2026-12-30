@@ -15,6 +15,40 @@ import {
 
 export const REVIEW_ID = "5b8f2c17-3e94-4a6d-b0c8-91d7e4f2a635"
 
+/**
+ * The renamed files, by the new path: the old path, and the counts of the
+ * diff against it. The list has a deleted row and a new row for each.
+ */
+export const RENAMED: Readonly<
+  Record<string, { from: string; added: number; removed: number }>
+> = {
+  // The two paths do not fit in one header.
+  "packages/timing/src/devices/chip-readers/formatting/format-passing-for-display.ts":
+    {
+      from: "packages/timing/src/integrations/vendor-readers/passings/format-passing-for-display.ts",
+      added: 6,
+      removed: 3,
+    },
+  // The content is the same.
+  "src/race/zones/clock.ts": {
+    from: "src/race/clock.ts",
+    added: 0,
+    removed: 0,
+  },
+  "src/race/zones/split-label.ts": {
+    from: "src/race/split-label.ts",
+    added: 4,
+    removed: 2,
+  },
+}
+
+const renamed: PlaceFile[] = Object.entries(RENAMED).flatMap(
+  ([path, { from, added, removed }]) => [
+    { path: from, added: 0, removed: 48, deleted: true },
+    { path, added: 48 + added - removed, removed: 0, new: true },
+  ],
+)
+
 /** One file for each state. The names sort before those of `routine`. */
 const states: PlaceFile[] = [
   // A name that is not UTF-8, as git quotes it.
@@ -28,6 +62,7 @@ const states: PlaceFile[] = [
   { path: "data/track-points.json", added: 0, removed: 0, uncounted: true },
   // No line changed, such as a new mode.
   { path: "scripts/import.sh", added: 0, removed: 0 },
+  ...renamed,
   { path: "src/riders/legacy-zone.ts", added: 0, removed: 64, deleted: true },
   { path: "src/riders/zone.test.ts", added: 38, removed: 0, new: true },
   { path: "src/riders/zone.ts", added: 21, removed: 9 },
@@ -43,9 +78,26 @@ const states: PlaceFile[] = [
   },
 ]
 
+/**
+ * Files whose diff the runner does not give (`../diff.ts`). They come last in
+ * the list, so a refresh at the start of the review still finds no failure.
+ */
+const refused: PlaceFile[] = [
+  { path: "tools/failed.ts", added: 6, removed: 2 },
+  { path: "tools/gone.ts", added: 2, removed: 2 },
+  { path: "tools/no-source.ts", added: 3, removed: 1 },
+]
+
+/** What the source answers for the files of `refused`. */
+export const REFUSED: Readonly<Record<string, "failed" | "gone" | "none">> = {
+  "tools/failed.ts": "failed",
+  "tools/gone.ts": "gone",
+  "tools/no-source.ts": "none",
+}
+
 /** Small edits that fill the list to its limit. */
 const routine: PlaceFile[] = Array.from(
-  { length: PLACE_FILES_CAP - states.length },
+  { length: PLACE_FILES_CAP - states.length - refused.length },
   (_, at) => ({
     path: `src/stages/stage-${String(at + 1).padStart(3, "0")}.ts`,
     added: 1 + (at % 5),
@@ -53,7 +105,7 @@ const routine: PlaceFile[] = Array.from(
   }),
 )
 
-const files = [...states, ...routine]
+const files = [...states, ...routine, ...refused]
 
 export const review: FakeFixture = {
   id: REVIEW_ID,
@@ -69,7 +121,10 @@ export const review: FakeFixture = {
     uncommitted: { files, more: 14 },
     branch: {
       base: "main",
-      files: states.map((file) => ({ ...file, uncommitted: true as const })),
+      files: [...states, ...refused].map((file) => ({
+        ...file,
+        uncommitted: true as const,
+      })),
       more: 0,
     },
     ahead: 0,

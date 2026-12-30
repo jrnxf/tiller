@@ -3,6 +3,7 @@
 // with its label, the prompt, and the note that a run leaves for the next.
 import { modeName, repositoryLabel } from "@jrnxf/tiller/chat/client"
 import {
+  effortName,
   zoneWords,
   type Automation,
   type AutomationRun,
@@ -27,6 +28,7 @@ import {
   factValue,
   hasTimes,
   isEvent,
+  triggerOf,
   whenValue,
   whenWords,
   zoneOf,
@@ -142,7 +144,7 @@ export function Sentence({ facts }: { facts: DetailFacts }) {
 const SENTENCE =
   "text-ui leading-5 text-pretty wrap-break-word text-muted-foreground"
 
-/** The next three times, or why there is none. */
+/** The next three times of a rule that repeats, or why there is none. */
 export function NextTimes({
   facts: { automation, now },
 }: {
@@ -151,7 +153,14 @@ export function NextTimes({
   const { state } = automation
   // The settings and the line above the history say how an event comes.
   if (!hasTimes(automation)) return null
-  const chips = nextChips(automation.next, zoneOf(automation), now)
+  const trigger = triggerOf(automation)
+  const once = trigger?.kind === "time" && trigger.rule.type === "once"
+  const chips = nextChips(
+    automation.next,
+    zoneOf(automation),
+    now,
+    whenWords(automation),
+  )
   const line =
     state === "ended" ? (
       "None. It was set for one time."
@@ -174,6 +183,8 @@ export function NextTimes({
     ) : waitingRun(automation) === null ? null : (
       "Skipped while the run waits on you"
     )
+  // The sentence above says the one time already.
+  if (once && chips.length > 0 && line === null) return null
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-start gap-1.5 text-xs leading-4.5 text-muted-foreground num">
@@ -204,7 +215,14 @@ export function NextTimes({
 
 // --- The settings as labelled lines -------------------------------------------
 
-export function SettingsList({ facts }: { facts: DetailFacts }) {
+export function SettingsList({
+  facts,
+  when = false,
+}: {
+  facts: DetailFacts
+  /** The rule, for a list that has no sentence above it. */
+  when?: boolean
+}) {
   const { automation, runner, threadTitle } = facts
   const { kind, place, thread, result, effort } = automation
   const names = { thread: undefined, runner: () => atStart(runner) }
@@ -222,12 +240,14 @@ export function SettingsList({ facts }: { facts: DetailFacts }) {
       : "One thread, fresh session each run"
   return (
     <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-2 text-ui leading-5">
-      <Setting
-        label="When"
-        sub={hasTimes(automation) ? zoneWords(zoneOf(automation)) : undefined}
-      >
-        {whenValue(whenWords(automation))}
-      </Setting>
+      {when && (
+        <Setting
+          label="When"
+          sub={hasTimes(automation) ? zoneWords(zoneOf(automation)) : undefined}
+        >
+          {whenValue(whenWords(automation))}
+        </Setting>
+      )}
       {isEvent(automation) && (
         <>
           <Setting label="Checks" sub={sleepWords(runner)}>
@@ -280,7 +300,9 @@ export function SettingsList({ facts }: { facts: DetailFacts }) {
           <Setting
             label="Model"
             sub={
-              effort === null || effort === "" ? undefined : `Effort: ${effort}`
+              effort === null || effort === ""
+                ? undefined
+                : `Effort: ${effortName(effort)}`
             }
           >
             {value("model")}

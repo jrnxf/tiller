@@ -1,6 +1,7 @@
 // The family of a thread (thread family spec 5): the parent, its child
 // threads and the subagents of each, from the joined list only. The Tree and
 // the Timeline of the thread page draw it. No log and no read of the runner.
+import { plainTitle } from "../protocol"
 import { formatDuration } from "./duration"
 import { latestLineOf } from "./latest-line"
 import { childThreadsOf } from "./thread-panel"
@@ -108,7 +109,7 @@ function threadOf(
     subagents: list.map((each) => ({
       key: `${summary.id} ${each.id}`,
       kind: "subagent",
-      title: each.title ?? "Subagent",
+      title: plainTitle(each.title) ?? "Subagent",
       state:
         each.endedAt === undefined
           ? // A runner that stopped leaves its subagents with no end.

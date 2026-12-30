@@ -170,6 +170,7 @@ export async function userContent(
     throw new Error("The files of the message have no copies.")
   }
   const images: ImageBlock[] = []
+  const names: string[] = []
   const lines: string[] = []
   let imageBytes = 0
   for (const file of files) {
@@ -184,10 +185,17 @@ export async function userContent(
       if (bytes !== null && bytes.byteLength === file.bytes) {
         imageBytes += bytes.byteLength
         images.push(imageBlock(file.mediaType, bytes))
+        names.push(file.name)
         continue
       }
     }
     lines.push(attachedLine(file))
   }
-  return messageContent(message.text, { images, lines })
+  // An image block has no name. With two or more, the text can name one of
+  // them ("image 2.png"), so a line says which block it is.
+  const named =
+    names.length < 2
+      ? []
+      : names.map((name, index) => `Image ${index + 1}: ${quotedLine(name)}`)
+  return messageContent(message.text, { images, lines: [...named, ...lines] })
 }

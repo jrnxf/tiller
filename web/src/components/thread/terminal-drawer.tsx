@@ -147,7 +147,8 @@ export function TerminalDrawer({
     loading.current = loadFirst(client.terminals, threadId)
     setFirst(loading.current)
   }, [client, threadId])
-  useTerminalHost(threadId, onOpen)
+  const field = useThreadActions()?.field
+  useTerminalHost(threadId, onOpen, field)
   // The last tab ended: the drawer closes, and the next open starts again.
   const onEmpty = React.useCallback(() => {
     loading.current = null
@@ -157,7 +158,6 @@ export function TerminalDrawer({
   // A hide gives the focus to the composer, as VS Code gives it to the
   // editor when its panel hides. A focus outside the drawer, such as in a
   // dialog, stays where it is.
-  const field = useThreadActions()?.field
   const section = React.useRef<HTMLElement>(null)
   const wasOpen = React.useRef(open)
   React.useLayoutEffect(() => {

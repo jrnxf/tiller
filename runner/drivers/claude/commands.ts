@@ -97,8 +97,17 @@ function shortened(text: string): string {
 }
 
 /**
+ * True for an old name that Claude Code keeps only to point at the new one:
+ * "Renamed to /usage-credits", or "(removed) Ask Claude to …". The SDK has no
+ * field for it, so the words of its own commands decide.
+ */
+const isGone = (command: SdkCommand): boolean =>
+  command.builtin === true &&
+  /^\(?(?:renamed to \/|removed\b)/i.test(command.description.trim())
+
+/**
  * The rows of the menu from the commands of Claude Code. The commands of
- * the terminal stay out. A name shows once: the row that Claude Code runs
+ * the terminal and the old names stay out. A name shows once: the row that Claude Code runs
  * for `/name` wins, which is its own command when one has the name.
  */
 export function slashCommands(
@@ -108,7 +117,7 @@ export function slashCommands(
 ): SlashCommand[] {
   const rows = new Map<string, SlashCommand>()
   for (const command of commands) {
-    if (tags.terminal.includes(command.name)) continue
+    if (tags.terminal.includes(command.name) || isGone(command)) continue
     const before = rows.get(command.name)
     if (before !== undefined && command.builtin !== true) continue
     const hint = command.argumentHint.trim()

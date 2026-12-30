@@ -10,7 +10,7 @@ import {
   messageFits,
   notesProblem,
 } from "../protocol"
-import { CLAUDE_PROVIDER, modeName, modelLabelOf } from "./providers"
+import { CLAUDE_PROVIDER, modeName, modelNameIn, modelRows } from "./providers"
 import { isSentDraft } from "./session-stream"
 import { deviceZone } from "./time-zone"
 
@@ -131,7 +131,7 @@ function optionOf(
 
 /**
  * The mode pick: the option `permissionMode` of the `session` frame, with
- * the names of the table in `./providers`. Null when the frame has none.
+ * the names of `modeName` in `./providers`. Null when the frame has none.
  */
 export function modePick(
   state: SessionInfo | null,
@@ -139,13 +139,18 @@ export function modePick(
 ): PickView | null {
   const option = optionOf(state, "permissionMode")
   if (option === undefined) return null
-  const values = option.choices.map((choice) => choice.value)
-  if (!values.includes(option.value)) values.unshift(option.value)
+  const choices = option.choices.map(({ value, label }) => ({
+    value,
+    label: modeName(value, label),
+  }))
+  const current = choices.find(({ value }) => value === option.value)
+  const label = current?.label ?? modeName(option.value)
+  if (!current) choices.unshift({ value: option.value, label })
   return {
     option: option.id,
     value: option.value,
-    label: modeName(option.value),
-    choices: values.map((value) => ({ value, label: modeName(value) })),
+    label,
+    choices,
     waiting: waitingFor(sent, option.value),
   }
 }
@@ -192,14 +197,14 @@ export function modelPick(
     }
   }
   const current = choices.find((c) => c.value === option.value)
-  const label = current?.label || modelLabelOf(option.value)
+  const label = modelNameIn(choices, option.value)
   if (!current) choices.unshift({ value: option.value, label })
   return withEffort(
     {
       option: option.id,
       value: option.value,
       label,
-      choices,
+      choices: modelRows(choices, sent ?? option.value),
       waiting: waitingFor(sent, option.value),
     },
     effort,
@@ -568,6 +573,15 @@ export function removeCommand(
   return { type: "queue.remove", id: makeId(), thread, queued }
 }
 
+/** `queue.steer` of a queued message: it goes into the turn that runs. */
+export function steerQueuedCommand(
+  thread: string,
+  queued: string,
+  makeId: MakeId = uuid,
+): Command {
+  return { type: "queue.steer", id: makeId(), thread, queued }
+}
+
 /** A message that the owner sent, until the stream returns it. */
 export type Outgoing = {
   /** The last command that carried it. */
@@ -586,10 +600,11 @@ export type Outgoing = {
    */
   code?: string | null
   /**
-   * Where it shows until the stream returns it: as the next turn, or in the
-   * queue (`sendPlace`). Unset: as pending, over the composer.
+   * Where it shows until the stream returns it: as the next turn, in the
+   * turn that runs, or in the queue (`sendPlace`). Unset: as pending, over
+   * the composer.
    */
-  place?: "turn" | "queue" | undefined
+  place?: "turn" | "steer" | "queue" | undefined
 }
 
 /**

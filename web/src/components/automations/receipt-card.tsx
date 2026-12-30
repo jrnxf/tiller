@@ -59,7 +59,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useClockValue } from "@/lib/clock"
+import { useClockValue, useNearClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
 import type { LiveState, ThreadAutomations } from "./thread-automations"
@@ -76,13 +76,8 @@ const ResumeNext = React.lazy(() =>
   import("./resume-next").then((module) => ({ default: module.ResumeNext })),
 )
 
-const MINUTE = 60_000
 /** A receipt this new came while the thread was open. */
 const NEW_MS = 10_000
-
-/** The start of the minute, so a card draws again once a minute. */
-const useMinute = () =>
-  useClockValue((now) => Math.floor(now / MINUTE)) * MINUTE
 
 /** Each receipt of a turn, in the place of its tool step. */
 export function Receipts({
@@ -552,7 +547,7 @@ function ReminderCard(card: CardProps) {
 /** The When line and the Next line. */
 function Times({ card, waits }: { card: CardProps; waits: boolean }) {
   const { receipt, shown, automations, loading } = card
-  const now = useMinute()
+  const now = useNearClock(shown.next)
   const old = oldTimes(receipt, shown)
   const zone = zoneOf(shown)
   const next = nextTimes(shown.next, zone, now)

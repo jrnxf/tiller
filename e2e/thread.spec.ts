@@ -137,7 +137,7 @@ test("a new thread streams, survives a reload, and goes on with the queued messa
 
   // A message in a turn waits for the next one.
   await page.getByRole("textbox").fill("Check the signup form too")
-  await page.keyboard.press("Enter")
+  await page.keyboard.press("ControlOrMeta+Enter")
   await expect(view.getByText("1 queued for the next turn")).toBeVisible()
   await page.getByRole("button", { name: "Stop the turn" }).click()
   // The log takes a message when it comes. The stop ended the first turn, and

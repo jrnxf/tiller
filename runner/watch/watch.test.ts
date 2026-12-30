@@ -120,11 +120,12 @@ function alive(pid: number) {
 }
 
 /**
- * Polls until the check passes. It fails at 4s, under Bun's 5s test limit,
- * so a failure names what it waited for, and no poll outlives the test.
+ * Polls until the check passes. It fails at 15s, under the 20s test limit of
+ * `bun run test`, so a failure names what it waited for, and no poll outlives
+ * the test. A busy machine (bun preflight) can take more than 4s for a look.
  */
 async function waitFor(check: () => boolean, what: string) {
-  const deadline = Date.now() + 4_000
+  const deadline = Date.now() + 15_000
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`Timed out: ${what}`)
     await Bun.sleep(5)
@@ -605,6 +606,41 @@ test("a wake with no network signs the Mac out", async () => {
   skew += PACE.signIn
   await waitFor(() => watch.github() === "signed_out", "the sign-out shows")
   expect(checks).toBe(5)
+})
+
+// Bug: the owner read "Sign in to GitHub" in the panel, signed in, and the
+// panel kept the line for up to 10m.
+test("the panel of an open thread misses a new sign-in until the slow check", async () => {
+  let found: GithubSignInCheck = "signed_out"
+  const gh = makeFakeGh(tempFolder(), { auth: "signed_in" })
+  const watch = startWatch({
+    github: {
+      ...makeGithubClient({ gh: gh.path, env: gh.env }),
+      signIn: async () => found,
+    },
+    store: storeWith([]),
+    threads: () => [
+      {
+        id: crypto.randomUUID(),
+        place: {},
+        archived: false,
+        live: false,
+        turns: 0,
+        shown: true,
+      },
+    ],
+    link: async () => false,
+    async mergeCancelled() {},
+    send: noFix,
+    changed() {},
+    pace: { ...PACE, signInRetry: 20 },
+  })
+  watches.push(watch)
+  await watch.checked
+  expect(watch.github()).toBe("signed_out")
+
+  found = "signed_in"
+  await waitFor(() => watch.github() === "signed_in", "the new sign-in shows")
 })
 
 test("two threads in one folder do not both get the pull request of its branch", async () => {

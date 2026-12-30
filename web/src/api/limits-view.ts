@@ -2,9 +2,12 @@
 // the sidebar foot, the meters of Usage, the usage line of the phone and the
 // limit line of the composer. The shell reads `GET /v1/limits` of its runner.
 // Another device reads those of each machine at its door.
-import { providerLabelOf, shortAge } from "@jrnxf/tiller/chat/client"
-
-import { resetLabel, resetWords } from "@/api/usage-view"
+import {
+  providerLabelOf,
+  resetLabel,
+  resetWords,
+  shortAge,
+} from "@jrnxf/tiller/chat/client"
 
 import type {
   PlanLimits,
@@ -15,21 +18,54 @@ import type {
 const NO_LIMITS: readonly PlanLimits[] = []
 
 /**
- * The limits of one provider. `online` is there only for a reading of
- * another machine: that machine answers now.
+ * A window of a reading. `online` is there only for one of another machine:
+ * false when that machine does not answer now.
  */
-export type LimitsReading = PlanLimits & { online?: boolean }
+type ReadingWindow = PlanLimitWindow & { online?: boolean }
+
+/** The limits of one provider. */
+export type LimitsReading = PlanLimits & {
+  windows: ReadingWindow[]
+}
+
+/** The windows of two readings of one account, each one the newest. */
+function newestWindows(a: LimitsReading, b: LimitsReading): LimitsReading {
+  const windows = new Map<string, ReadingWindow>()
+  for (const reading of [a, b]) {
+    for (const window of reading.windows) {
+      const at = window.at ?? reading.at
+      const held = windows.get(window.window)
+      if (held?.at === undefined || at > held.at)
+        windows.set(window.window, { ...window, at })
+    }
+  }
+  return { ...a, at: Math.max(a.at, b.at), windows: [...windows.values()] }
+}
 
 /**
- * The newest reading of each provider, from the readings of all machines. The
- * plan is of an account and not of a machine, so two machines with one provider
- * report the same windows.
+ * The limits of each provider, from the readings of all machines. The plan is
+ * of an account and not of a machine, so the machines of one account give the
+ * newest reading of each window. The windows of two accounts never mix: the
+ * account with the newest reading shows. A machine that does not name its
+ * account counts as an account of its own.
  */
 export function newestLimits(
   readings: readonly LimitsReading[],
 ): LimitsReading[] {
-  const newest = new Map<string, LimitsReading>()
+  const accounts: LimitsReading[] = []
   for (const reading of readings) {
+    const same = accounts.findIndex(
+      ({ provider, account }) =>
+        provider === reading.provider &&
+        account !== undefined &&
+        account === reading.account,
+    )
+    const held = accounts[same]
+    if (held === undefined) accounts.push(reading)
+    else accounts[same] = newestWindows(held, reading)
+  }
+  const newest = new Map<string, LimitsReading>()
+  for (const reading of accounts) {
     const held = newest.get(reading.provider)
     if (held === undefined || reading.at > held.at)
       newest.set(reading.provider, reading)
@@ -38,20 +74,30 @@ export function newestLimits(
 }
 
 /**
- * From this age, a reading of another machine shows its age also while the
- * machine is online. The runner asks Codex again after 10m, and the app reads
- * each half minute, so a younger one is current.
+ * From this age, a reading shows its age also while its machine answers. The
+ * runner asks Codex again after 10m, and the app reads each half minute, so a
+ * younger one is current. The runner keeps its readings over a restart, and
+ * Claude gives a new one only with a turn, so each can be hours old.
  */
 const OLD_READING_MS = 15 * 60_000
 
+/** A reading of another machine can be this far ahead: two clocks differ. */
+const CLOCK_SLACK_MS = 60_000
+
 /**
- * "3h ago" for a reading that is not live: its Mac is offline, or gave no new
- * one for a while. Null for a live one, and for the runner of this Mac.
+ * "3h ago" for a window that is not live: its machine is offline, or gave no
+ * new reading of it for a while. Null for a live one. A reading of a later
+ * time than now comes from a clock that went back. Its age is not known, so it
+ * gets the least age of an old one.
  */
-function readingAge(reading: LimitsReading, nowMs: number): string | null {
-  if (reading.online === undefined) return null
-  const age = Math.max(0, nowMs - reading.at * 1000)
-  if (reading.online && age < OLD_READING_MS) return null
+function readingAge(
+  reading: LimitsReading,
+  window: ReadingWindow,
+  nowMs: number,
+): string | null {
+  const passed = nowMs - (window.at ?? reading.at) * 1000
+  const age = passed < -CLOCK_SLACK_MS ? OLD_READING_MS : Math.max(0, passed)
+  if (window.online !== false && age < OLD_READING_MS) return null
   return `${shortAge(age)} ago`
 }
 
@@ -84,9 +130,9 @@ export function planLimitsReadOf(query: {
  * app holds its last answer for up to a read.
  */
 function current(
-  windows: readonly PlanLimitWindow[],
+  windows: readonly ReadingWindow[],
   nowMs: number,
-): PlanLimitWindow[] {
+): ReadingWindow[] {
   return windows.filter((window) => window.resetsAt * 1000 > nowMs)
 }
 
@@ -102,6 +148,10 @@ function meterTitle(window: PlanLimitWindow): string {
   return `${window.label} window`
 }
 
+/** "41% used", and its age when the number is not live. */
+const usedWords = (percent: number, age: string | null) =>
+  `${percent}% used${age === null ? "" : `, read ${age}`}`
+
 export type LimitMeter = {
   /** The provider and the window: "provider:five_hour". */
   key: string
@@ -111,7 +161,7 @@ export type LimitMeter = {
   percent: number
   /** The window is at its limit: the meter turns red. */
   reached: boolean
-  /** "Resets in 3h", or "Resets Mon 09:00" past a day. */
+  /** "Resets in 3h", or "Resets Mon 9:00 AM" past a day. */
   reset: string
   /** "3h ago" when the number is not live. */
   age: string | null
@@ -132,7 +182,7 @@ export function limitMeters(
       percent: Math.round(window.utilization * 100),
       reached: window.status === "rejected",
       reset: resetWords(window.resetsAt * 1000, nowMs),
-      age: readingAge(entry, nowMs),
+      age: readingAge(entry, window, nowMs),
     })),
   )
 }
@@ -147,7 +197,7 @@ const LIMIT_KINDS: ReadonlySet<ProviderInfo["kind"]> = new Set([
  * The meter cards of the skeleton of Usage, before the limits read
  * answers: two windows for each ready provider that gives plan limits.
  * Before the provider list answers, two: the shell carries its own Claude. The
- * answer can still differ (Claude gives its windows after its first turn, and a
+ * answer can still differ (Claude gives its windows after a first turn, and a
  * provider can give one window), so the meters are the last part of Usage, and
  * a change of their height moves nothing on the screen.
  */
@@ -190,28 +240,31 @@ export type Quota = {
   percent: number
   /** The week is at its limit: the bar turns red. */
   atCeiling: boolean
-  /** "Mon 09:00". */
+  /** "Mon 9:00 AM". */
   resets: string
   /** "3h ago" when the number is not live. */
   age: string | null
-  /** "Codex 41% of week", for a screen reader. */
+  /** "Codex week: 41% used, read 3h ago", for a screen reader. */
   label: string
-  /** "Codex weekly limit: 41% used. It resets Mon 09:00." */
+  /** "Codex weekly limit: 41% used. It resets Mon 9:00 AM." */
   title: string
 }
 
 /**
- * The quota of the plan week: the weekly window of the provider with the
- * highest use. The bar has room for one number, and the weekly window stops
- * work for longer than the 5h one. Null with no current weekly window, so the
- * bar never shows a false 0%.
+ * The quota of the plan week: the weekly window of `provider`, the agent of
+ * the open thread. With none open, the one with the highest use. The bar has
+ * room for one number, and the weekly window stops work for longer than the 5h
+ * one. Null with no current weekly window: the bar never shows a false 0%, nor
+ * the number of an agent that the thread does not use.
  */
 export function quotaOfLimits(
   limits: readonly LimitsReading[],
   nowMs: number,
+  provider?: string,
 ): Quota | null {
-  let top: { entry: LimitsReading; window: PlanLimitWindow } | null = null
+  let top: { entry: LimitsReading; window: ReadingWindow } | null = null
   for (const entry of limits) {
+    if (provider !== undefined && entry.provider !== provider) continue
     for (const window of current(entry.windows, nowMs)) {
       if (window.window !== "seven_day") continue
       if (top === null || window.utilization > top.window.utilization) {
@@ -220,23 +273,24 @@ export function quotaOfLimits(
     }
   }
   if (top === null) return null
-  const provider = providerLabelOf(top.entry.provider)
+  const name = providerLabelOf(top.entry.provider)
   const percent = Math.round(top.window.utilization * 100)
-  const resets = resetLabel(top.window.resetsAt * 1000)
-  const age = readingAge(top.entry, nowMs)
+  const resets = resetLabel(top.window.resetsAt * 1000, nowMs)
+  const age = readingAge(top.entry, top.window, nowMs)
+  const used = usedWords(percent, age)
   return {
-    provider,
+    provider: name,
     percent,
     atCeiling: top.window.status === "rejected",
     resets,
     age,
-    label: `${provider} ${percent}% of week${age === null ? "" : `, ${age}`}`,
-    title: `${provider} weekly limit: ${percent}% used${age === null ? "" : `, read ${age}`}. It resets ${resets}.`,
+    label: `${name} week: ${used}`,
+    title: `${name} weekly limit: ${used}. It resets ${resets}.`,
   }
 }
 
 export type LimitLine = {
-  /** "Codex: 5h limit at 92%. Resets in 42m." */
+  /** "Codex: 5h limit 92% used. Resets in 42m." */
   text: string
   /** The limit stops the turns now. */
   reached: boolean
@@ -269,7 +323,10 @@ export function limitLine(
   const name = providerLabelOf(provider)
   const what = reached
     ? "reached"
-    : `at ${Math.round(window.utilization * 100)}%`
+    : usedWords(
+        Math.round(window.utilization * 100),
+        readingAge(entry, window, nowMs),
+      )
   const reset = resetWords(window.resetsAt * 1000, nowMs)
   return {
     text: `${name}: ${windowWords(window)} limit ${what}. ${reset}.`,

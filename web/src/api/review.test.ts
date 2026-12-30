@@ -12,12 +12,14 @@ import {
   loadMarks,
   markViewed,
   nearestFile,
+  pairRenames,
   pruneMarks,
   reviewOrder,
   reviewTree,
   saveMarks,
   shownFiles,
   staleFiles,
+  hasRows,
   startsFolded,
   stepFile,
   type FileDiff,
@@ -138,6 +140,77 @@ test("a list over its limit takes away my viewed marks", () => {
   expect([...pruneMarks(marks, { files, more: 0 }).keys()]).toEqual(["a.ts"])
 })
 
+test("the old path of a renamed file stays away after the rename ends", () => {
+  const files = [
+    changed("a/zone.ts", { isDeleted: true, added: 0, removed: 9 }),
+    changed("b/copy.ts", { isNew: true, added: 9, removed: 0 }),
+    changed("b/zone.ts", { isNew: true, added: 9, removed: 0 }),
+  ]
+  const list = { files, more: 0 }
+  const from = "a/zone.ts"
+  const reads = new Map<string, FileRead>([
+    ["b/copy.ts", answer("b/copy.ts")],
+    ["b/zone.ts", answer("b/zone.ts", { from })],
+  ])
+  const pairs = pairRenames(list, reads)
+  expect(pairs.files).toEqual([
+    changed("b/copy.ts", { isNew: true, added: 9, removed: 0 }),
+    { ...changed("b/zone.ts"), from },
+  ])
+  expect(pairs.moved).toEqual(new Map([[from, "b/zone.ts"]]))
+
+  // The agent wrote the file anew.
+  reads.set("b/zone.ts", answer("b/zone.ts"))
+  expect(pairRenames(list, reads).files).toEqual(files)
+
+  // The old answer still shows, and the old path is a file again.
+  reads.set("b/zone.ts", answer("b/zone.ts", { from }))
+  const back = [changed(from), ...files.slice(1)]
+  expect(pairRenames({ files: back, more: 0 }, reads).files).toEqual(back)
+
+  // The old path is past the end of a list over its limit.
+  const cut = pairRenames({ files: files.slice(1), more: 3 }, reads)
+  expect(cut.files.length + cut.more).toBe(4)
+})
+
+test("a new file shows the diff of a rename that another file has", () => {
+  const from = "old/zone.ts"
+  const news = ["a/one.ts", "b/two.ts"].map((path) =>
+    changed(path, { isNew: true, added: 9, removed: 0 }),
+  )
+  const files = [...news, changed(from, { isDeleted: true, added: 0 })]
+  const list = { files, more: 0 }
+  // The first answer came before the better match of the old file.
+  const reads = new Map<string, FileRead>([
+    ["a/one.ts", answer("a/one.ts", { from })],
+    ["b/two.ts", answer("b/two.ts", { from })],
+  ])
+  const both = pairRenames(list, reads)
+  expect(both.moved).toEqual(new Map([[from, "a/one.ts"]]))
+  expect(both.reads.has("b/two.ts")).toBe(false)
+  expect([...both.claims.keys()]).toEqual(["a/one.ts", "b/two.ts"])
+  // The same answers ask for no more reads.
+  expect(pairRenames(list, new Map(reads)).claims).toEqual(both.claims)
+
+  // The first file reads again.
+  reads.set("a/one.ts", answer("a/one.ts"))
+  const settled = pairRenames(list, reads)
+  expect(settled.moved).toEqual(new Map([[from, "b/two.ts"]]))
+  expect(settled.reads).toBe(reads)
+  expect(settled.claims.size).toBe(0)
+
+  // Its read fails: the old answer gives way to the good one.
+  reads.set("a/one.ts", {
+    failed: "The read took too long.",
+    last: answer("a/one.ts", { from }),
+  })
+  const failed = pairRenames(list, reads)
+  expect(failed.moved).toEqual(new Map([[from, "b/two.ts"]]))
+  expect(failed.reads.get("a/one.ts")).toEqual({
+    failed: "The read took too long.",
+  })
+})
+
 test("the next file key stops at a folded file", () => {
   const order = ["a.ts", "b.ts", "c.ts", "d.ts"].map((path) => changed(path))
   // b.ts is folded, and the filter or "Hide viewed" took c.ts away.
@@ -242,4 +315,15 @@ test("a file that the list did not count shows no diff, or opens a huge one", ()
     diff: `@@ -0,0 +1,2001 @@\n${"+x\n".repeat(2001)}`,
   })
   expect(startsFolded(file, huge, false)).toBe(true)
+})
+
+test("a deleted file whose first read failed is open, so Try again reads it", () => {
+  // Bug: it counted as folded behind "Show diff", and a folded file reads
+  // nothing. So the reason stayed, and each control of the box was dead.
+  const file = changed("old.ts", { isDeleted: true, removed: 1 })
+  expect(startsFolded(file, { failed: "no" }, false)).toBe(true)
+  expect(hasRows(fileContent(file, { failed: "no" }))).toBe(false)
+  const last = answer(file.path)
+  expect(hasRows(fileContent(file, last))).toBe(true)
+  expect(hasRows(fileContent(file, { failed: "no", last }))).toBe(true)
 })

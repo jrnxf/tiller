@@ -262,11 +262,13 @@ export function redactedSink(
     tasks: (list) => sink.tasks(cleanStored(list)),
     tasksEnded: (ended) => sink.tasksEnded(cleanStored(ended)),
     pending: (list) => sink.pending(list),
+    taskEnded: (ended) => sink.taskEnded(cleanStored(ended)),
     taskStopped: (stopped) => sink.taskStopped(cleanStored(stopped)),
     process: (turn, pid) => sink.process(turn, pid),
     exited: (turn, pid, end) => sink.exited(turn, pid, end),
     mode: (turn, mode) => sink.mode(turn, mode),
     modeChanged: (mode) => sink.modeChanged(mode),
+    modelChanged: (model) => sink.modelChanged(clean(model)),
     commands: (list) =>
       sink.commands(
         list.map((command) => ({

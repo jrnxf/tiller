@@ -18,7 +18,14 @@ export const response = z.looseObject({
 
 export const initialize = z.looseObject({ userAgent: z.string() })
 export const accountRead = z.looseObject({
-  account: z.looseObject({ type: z.string() }).nullable(),
+  account: z
+    .looseObject({
+      type: z.string(),
+      email: z.string().nullish(),
+      planType: z.string().nullish(),
+      workspaceName: z.string().nullish(),
+    })
+    .nullable(),
   requiresOpenaiAuth: z.boolean(),
 })
 export const modelList = z.looseObject({

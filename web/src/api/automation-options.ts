@@ -5,6 +5,7 @@
 import {
   CLAUDE_PROVIDER,
   modelLabelOf,
+  modelNameIn,
   modeName,
   needsTrust,
   providerLabelOf,
@@ -229,8 +230,5 @@ export function modelWords(
   if (model === "") {
     return `the default model of ${info?.label ?? providerLabelOf(provider)}`
   }
-  return (
-    info?.models.find(({ value }) => value === model)?.label ??
-    modelLabelOf(model)
-  )
+  return modelNameIn(info?.models ?? [], model)
 }

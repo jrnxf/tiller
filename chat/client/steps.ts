@@ -3,12 +3,18 @@
 // of a diff with the line numbers of the new file. The run view picks a
 // block from the output format of the tool, never from its name. No React
 // and no DOM, so `bun test` covers it.
-import { toolArgument, type Json } from "../protocol"
-import { callPhase, type ApiJsonObject, type StreamStep } from "./run-stream"
+import {
+  cdFolder,
+  commandOf,
+  stripCd,
+  toolArgument,
+  type Json,
+} from "../protocol"
+import { callPhase, type StreamStep } from "./run-stream"
 
-// The summary of a thread picks its argument with the same function
-// (protocol spec 5.17), so it lives in the protocol.
-export { toolArgument }
+// The summary of a thread picks its argument and its verb with the same
+// functions (protocol spec 5.17), so they live in the protocol.
+export { cdFolder, commandOf, stripCd, toolArgument }
 
 /* ------------------------------------------------------------------
    The terminal block
@@ -36,6 +42,8 @@ export type TerminalEnd =
 export type TerminalCut =
   /** A live output over the cap of the page: its start is gone. */
   | { at: "start" }
+  /** No output came with the end of the command, so none shows. */
+  | { at: "all" }
   /**
    * A result over the cap of the model: its middle is gone. `log` is the
    * file with the full output. The counts are the characters that the model
@@ -58,38 +66,6 @@ export type TerminalView = {
   cut: TerminalCut | null
   /** The output as the model got it, for the copy button. */
   text: string
-}
-
-/**
- * The command of a call with a terminal block: the `command` field of its
- * input, else its first plain value.
- */
-export function commandOf(input: ApiJsonObject | null): string {
-  const command = input?.command
-  return typeof command === "string" ? command : toolArgument(input)
-}
-
-// A bare folder does not start with a quote, so the open quote of a folder
-// that is still being written is not one.
-const CD_PREFIX = /^\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|"'][^\s;&|]*)\s*(?:;|&&)\s*/
-
-/**
- * The command without the `cd <folder>;` or `cd <folder> &&` in front of
- * it, as each command of the agent starts in its repository.
- */
-export function stripCd(command: string): string {
-  let rest = command
-  for (;;) {
-    const next = rest.replace(CD_PREFIX, "")
-    if (next === rest) return rest
-    rest = next
-  }
-}
-
-/** The folder of the first `cd` of a command, or null. */
-export function cdFolder(command: string): string | null {
-  const match = CD_PREFIX.exec(command)
-  return match?.[1]?.replace(/^["']|["']$/g, "") ?? null
 }
 
 /**

@@ -1,8 +1,10 @@
 // The diff of a changed file in the fake source (thread protocol 5.32):
 // `GET /v1/threads/:thread/diff`. The text comes from the row of the list, so
 // each fixture with changes has diffs, and each diff has the counts of its
-// row. A mark of the row gives the state, as on the runner.
+// row. A mark of the row gives the state, as on the runner. A turn that the
+// source plays can edit a file (`editFile`): its diff then has more lines.
 import {
+  PLACE_FILES_CAP,
   changesViewSchema,
   type ChangesView,
   type FileDiff,
@@ -10,7 +12,10 @@ import {
   type PlaceFile,
 } from "@jrnxf/tiller/chat/protocol"
 
+import { REFUSED, RENAMED } from "./fixtures/review"
 import { problem, type FakeModule } from "./http"
+
+import type { FakeStore, FakeThread } from "./store"
 
 const DIFF_PATH = /^\/v1\/threads\/([^/]+)\/diff$/
 
@@ -94,6 +99,88 @@ function rowsOf(file: PlaceFile): string[] {
   return rows
 }
 
+/** The lines that one edit of a played turn adds, near the top of a file. */
+const EDIT = [
+  "  // The race can start in another zone than the rider.",
+  "  const started = race.startedAt",
+  "  const away = split.rider?.timeZone !== race.timeZone",
+  "",
+]
+
+/** The edits of each file since the start of the page. */
+const edits = new WeakMap<FakeThread, Map<string, number>>()
+
+const editsOf = (thread: FakeThread, path: string) =>
+  edits.get(thread)?.get(path) ?? 0
+
+/**
+ * Edits a file, as a tool of the agent does. A file that the list does not
+ * have comes in as a new file. In a full list the last file gives its place.
+ */
+export function editFile(store: FakeStore, thread: FakeThread, path: string) {
+  const { changes } = thread.state
+  if (typeof changes !== "object") return
+  const counts = edits.get(thread) ?? new Map<string, number>()
+  const fresh: PlaceFile = { path, added: EDIT.length, removed: 0, new: true }
+  const edited = <List extends { files: PlaceFile[]; more: number }>(
+    list: List,
+  ): List => {
+    if (list.files.some((file) => file.path === path))
+      return { ...list, files: list.files.map(grown) }
+    const files = [fresh, ...list.files]
+    const over = Math.max(0, files.length - PLACE_FILES_CAP)
+    return {
+      ...list,
+      files: files.slice(0, PLACE_FILES_CAP),
+      more: list.more + over,
+    }
+  }
+  edits.set(thread, counts.set(path, (counts.get(path) ?? 0) + 1))
+  const grown = (file: PlaceFile) =>
+    file.path === path ? { ...file, added: file.added + EDIT.length } : file
+  const { uncommitted, branch } = changes
+  store.setState(thread.id, {
+    changes: {
+      ...changes,
+      uncommitted: edited(uncommitted),
+      ...(branch === undefined ? {} : { branch: edited(branch) }),
+    },
+  })
+}
+
+/** The rows of a file with the lines of its edits in the first hunk. */
+function editedRows(file: PlaceFile, count: number): string[] {
+  const more = count * EDIT.length
+  const rows = rowsOf({ ...file, added: file.added - more })
+  const head = /^@@ -(\S+) \+(\d+),(\d+) @@/.exec(rows[0] ?? "")
+  if (more === 0 || head === null) return rows
+  const [, old = "", from = "", lines = ""] = head
+  rows[0] = `@@ -${old} +${from},${Number(lines) + more} @@`
+  const at = file.new || file.deleted ? 1 : 4
+  for (let edit = 1; edit <= count; edit++)
+    rows.splice(
+      at,
+      0,
+      ...EDIT.map((text) => (text === "" ? "+" : `+${text} // edit ${edit}`)),
+    )
+  return rows
+}
+
+/** The row of a renamed file has the counts of its diff. */
+function pairOf(
+  file: PlaceFile,
+  from: { added: number; removed: number } | undefined,
+  count: number,
+): PlaceFile {
+  if (from === undefined) return file
+  const { path } = file
+  return {
+    path,
+    added: from.added + count * EDIT.length,
+    removed: from.removed,
+  }
+}
+
 function stateOf(file: PlaceFile): FileDiff["state"] {
   if (file.binary) return "binary"
   if (file.unsearchable) return "unreadable"
@@ -104,16 +191,26 @@ function diffOf(
   changes: PlaceChanges,
   view: ChangesView,
   file: PlaceFile,
+  count: number,
 ): FileDiff {
   const state = stateOf(file)
+  // The runner pairs a new file with a deleted file of the same view.
+  const old = file.new ? RENAMED[file.path] : undefined
+  const from = changes[view]?.files.some(
+    (each) => each.deleted && each.path === old?.from,
+  )
+    ? old
+    : undefined
   const head = changes.head ?? HEAD
-  const rows = state === "text" ? rowsOf(file) : []
+  const rows =
+    state === "text" ? editedRows(pairOf(file, from, count), count) : []
   const shown = rows.slice(0, ROWS_MAX)
   // The last `@@` line of a cut diff counts the rows that show. Only a new
   // file is that long in a fixture.
   if (rows.length > ROWS_MAX) shown[0] = `@@ -0,0 +1,${ROWS_MAX - 1} @@`
   return {
     path: file.path,
+    ...(from === undefined ? {} : { from: from.from }),
     state,
     ...(state === "text"
       ? { diff: shown.map((row) => `${row}\n`).join("") }
@@ -144,17 +241,28 @@ export const diffModule: FakeModule = {
       return problem(400, "query_invalid", "path must not be empty.")
     }
     const { changes } = thread.state
+    const refused = REFUSED[path]
+    if (refused === "failed")
+      return problem(503, "diff_failed", "Git took too long to read this file.")
+    if (refused === "none")
+      return problem(404, "not_found", "This runner serves no diffs.")
     const file =
       typeof changes === "object"
         ? changes[view.data]?.files.find((each) => each.path === path)
         : undefined
-    if (typeof changes !== "object" || file === undefined) {
+    if (
+      typeof changes !== "object" ||
+      file === undefined ||
+      refused === "gone"
+    ) {
       return problem(
         404,
         "file_unknown",
         "This file has no change in this view.",
       )
     }
-    return Response.json(diffOf(changes, view.data, file))
+    return Response.json(
+      diffOf(changes, view.data, file, editsOf(thread, path)),
+    )
   },
 }

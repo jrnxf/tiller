@@ -4,6 +4,8 @@
 // key anywhere else. The main process cannot import this file, so the shell
 // sends it the menu keys (`menuKeys`, through `setMenuKeys`).
 
+import { shell } from "./shell"
+
 import type { MenuCommand, MenuKeys } from "../../../desktop/contract"
 
 const isMac =
@@ -11,7 +13,12 @@ const isMac =
   /mac|iphone|ipad/i.test(navigator.platform)
 
 /** Where a key works. The key list groups the rows by it. */
-export type KeyPlace = "anywhere" | "thread" | "full-list" | "palette"
+export type KeyPlace =
+  | "anywhere"
+  | "thread"
+  | "review"
+  | "full-list"
+  | "palette"
 
 /**
  * A key: `mod` is ⌘ on a Mac and Ctrl elsewhere. A key with no modifier is
@@ -165,32 +172,85 @@ export const keyTable = [
     action: "Next view of the thread",
     places: ["thread"],
   },
+  // The review of the changes (review screen spec 3.8). Claude Code desktop
+  // has this chord for its diff pane. The shell binds it and Escape, and the
+  // review binds the others.
+  {
+    id: "review",
+    chord: { key: "d", mod: true, shift: true },
+    action: "Open or close the review of the changes",
+    places: ["thread", "review"],
+  },
+  {
+    id: "review-next-file",
+    chord: { key: "j" },
+    action: "Next open file",
+    places: ["review"],
+  },
+  {
+    id: "review-previous-file",
+    chord: { key: "k" },
+    action: "Previous open file",
+    places: ["review"],
+  },
+  {
+    id: "review-viewed",
+    chord: { key: "v" },
+    action: "Mark the file as viewed, or take the mark off",
+    places: ["review"],
+  },
+  {
+    id: "review-fold",
+    chord: { key: "x" },
+    action: "Fold or open the file",
+    places: ["review"],
+  },
+  {
+    id: "review-filter",
+    chord: { key: "t" },
+    action: "Filter the files",
+    places: ["review"],
+  },
+  {
+    id: "review-rail",
+    chord: { key: "f" },
+    action: "Show or hide the files",
+    places: ["review"],
+  },
+  // The field of a thread binds it while a turn runs that takes a message:
+  // there, Enter sends the message into the turn.
+  {
+    id: "queue-message",
+    chord: { key: "enter", mod: true },
+    action: "Queue the message for the next turn",
+    places: ["thread"],
+  },
   // The full list (desktop shell issue 06): `useFullListKeys` binds them.
   {
     id: "snooze",
     chord: { key: "s" },
     action: "Snooze until tomorrow",
-    places: ["thread", "full-list"],
+    places: ["thread", "review", "full-list"],
   },
   // One key for both ways: S wakes a snoozed thread.
   {
     id: "wake",
     chord: { key: "s" },
     action: "Wake a snoozed thread",
-    places: ["thread", "full-list"],
+    places: ["thread", "review", "full-list"],
   },
   // One key for both ways: E settles a thread, and takes a settled one back.
   {
     id: "settle",
     chord: { key: "e" },
     action: "Settle the thread",
-    places: ["thread", "full-list"],
+    places: ["thread", "review", "full-list"],
   },
   {
     id: "unsettle",
     chord: { key: "e" },
     action: "Un-settle a settled thread",
-    places: ["thread", "full-list"],
+    places: ["thread", "review", "full-list"],
   },
   // "Open in" of the thread view (desktop shell issue 17): the split button
   // binds it. A browser has no way to start an editor.
@@ -273,6 +333,9 @@ export function keyRow(id: KeyId): KeyRow {
   if (row === undefined) throw new Error(`No key ${id}.`)
   return row
 }
+
+/** The key of New thread here: a browser keeps ⌘N for its own window. */
+export const newThreadKey: KeyId = shell ? "new-thread" : "new-thread-key"
 
 const NAMES: Record<string, string> = {
   ",": ",",

@@ -45,9 +45,11 @@ const SOURCE_LABEL: Record<SlashCommand["source"], string> = {
 export function CommandRow({ command }: { command: SlashCommand }) {
   return (
     <span className="flex min-w-0 flex-1 items-baseline gap-2">
-      <span className="shrink-0 font-mono">/{command.name}</span>
+      <span className="max-w-3/5 shrink-0 truncate font-mono">
+        /{command.name}
+      </span>
       {command.hint !== undefined && (
-        <span className="shrink-0 font-mono text-muted-foreground">
+        <span className="max-w-2/5 min-w-0 truncate font-mono text-muted-foreground">
           {command.hint}
         </span>
       )}

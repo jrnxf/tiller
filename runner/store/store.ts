@@ -49,6 +49,7 @@ import { automationRows, type AutomationRows } from "./automations"
 import { eventReadRows, type EventReadRows } from "./event-reads"
 import { eventRows, type EventRows } from "./events"
 import { migrate } from "./migrate"
+import { planLimitRows, type PlanLimitRows } from "./plan-limits"
 import { pushRows, type PushRows } from "./push"
 import { receiptKey } from "./receipt-key"
 import { run } from "./run"
@@ -499,6 +500,8 @@ export type Store = {
   deleteRepository(id: string): boolean
   /** The ACP agents of the owner (more drivers spec 5.10). */
   readonly acpAgents: AcpAgentRows
+  /** The last plan limits of each provider (more drivers spec 5.8). */
+  readonly planLimits: PlanLimitRows
   /** The approvals of git shell settings (runner spec 5.11). */
   readonly approvedCommands: ApprovedCommandRows
   /** What the runner remembers of its reads of GitHub (event triggers 5.6). */
@@ -549,14 +552,19 @@ function writeSearchRows(
   staged: StoredEntry<{ type: string }>[],
 ): void {
   const rows: { seq: number; text: string }[] = []
+  // A dropped steer comes again as a `user.message`, so its row goes: else a
+  // search finds one message two times.
+  const dropped: string[] = []
   let title: { seq: number; text: string } | undefined
   for (const entry of staged) {
     const text = searchText(entry.event)
     if (text !== null) rows.push({ seq: entry.seq, text })
+    const { type, id } = entry.event as { type: string; id?: unknown }
+    if (type === "steer.drop" && typeof id === "string") dropped.push(id)
     const next = titleText(entry.event)
     if (next !== undefined) title = { seq: entry.seq, text: next }
   }
-  if (rows.length === 0 && title === undefined) return
+  if (rows.length === 0 && title === undefined && dropped.length === 0) return
   const [found] = run(() =>
     tx
       .select({ id: searchThreads.id, titleSeq: searchThreads.titleSeq })
@@ -573,6 +581,30 @@ function writeSearchRows(
         .returning({ id: searchThreads.id, titleSeq: searchThreads.titleSeq })
         .get(),
     )
+  if (dropped.length > 0) {
+    const steers = run(() =>
+      tx
+        .select({ seq: entries.seq })
+        .from(entries)
+        .where(
+          and(
+            eq(entries.thread, thread),
+            eq(eventField("type"), "steer"),
+            inArray(eventField("id"), dropped),
+          ),
+        )
+        .all(),
+    )
+    for (const { seq } of steers) {
+      const old = searchRowid(key.id, seq)
+      run(() =>
+        tx
+          .delete(searchRows)
+          .where(eq(searchRows.id, sql`${old}`))
+          .run(),
+      )
+    }
+  }
   if (title !== undefined) {
     if (key.titleSeq !== null) {
       const old = searchRowid(key.id, key.titleSeq)
@@ -1265,6 +1297,7 @@ export function openStore(options: StoreOptions): Store {
   return {
     runnerId: () => id,
     attachments: files,
+    planLimits: planLimitRows(orm),
     approvedCommands: approvedCommandRows(orm, now),
     events: eventRows(orm, now),
     eventReads: eventReadRows(orm),
@@ -1457,7 +1490,7 @@ export function openStore(options: StoreOptions): Store {
           .where(
             and(
               eq(entries.thread, thread),
-              eq(eventField("type"), "user.message"),
+              inArray(eventField("type"), ["user.message", "steer"]),
               or(
                 isNull(eventField("from")),
                 eq(eventField("from.kind"), "device"),

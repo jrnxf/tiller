@@ -15,8 +15,14 @@ import * as React from "react"
 
 import { Lockup } from "@/components/brand"
 import { newThreadPage, newThreadTo } from "@/components/nav"
+import { Kbd } from "@/components/ui/kbd"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { keyAria, keyLabel, keyRow } from "@/lib/keys"
+import { keyAria, keyLabel, keyRow, newThreadKey } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
 // A press shrinks a button for 120ms, so each click gets an answer at once.
@@ -190,12 +196,49 @@ export function SidebarTop({ children }: { children?: React.ReactNode }) {
   )
 }
 
+/** The icon link to the new thread page, with its key in the tooltip. */
+function NewThreadLink({
+  to,
+  slot,
+  onClick,
+  className,
+}: {
+  to: ReturnType<typeof newThreadTo>
+  slot: string
+  onClick?: () => void
+  className: string
+}) {
+  const { chord } = keyRow(newThreadKey)
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        data-slot={slot}
+        render={
+          <Link
+            to={to}
+            state={{ startFocus: true }}
+            onClick={onClick}
+            aria-label={newThreadPage.label}
+            aria-keyshortcuts={keyAria(chord)}
+            className={className}
+          />
+        }
+      >
+        <SquarePenIcon aria-hidden />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {newThreadPage.label}
+        <Kbd>{keyLabel(chord)}</Kbd>
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
 /**
  * The window bar in a screen header while the sidebar is hidden: the space
  * under the window corner, then back, forward and New thread.
  */
 export function HiddenSidebarBar() {
-  const newThread = keyRow("new-thread").chord
   return (
     <span
       data-slot="hidden-sidebar-bar"
@@ -203,17 +246,11 @@ export function HiddenSidebarBar() {
     >
       <CornerSpace />
       <HistoryButtons className="ml-2.5" />
-      <Link
+      <NewThreadLink
         to={newThreadTo(false)}
-        state={{ startFocus: true }}
-        data-slot="new-thread-bar"
-        aria-label={newThreadPage.label}
-        aria-keyshortcuts={keyAria(newThread)}
-        title={`${newThreadPage.label} (${keyLabel(newThread)})`}
+        slot="new-thread-bar"
         className={barButton}
-      >
-        <SquarePenIcon aria-hidden />
-      </Link>
+      />
       <span aria-hidden className="ml-3 h-4 w-px bg-border" />
     </span>
   )
@@ -249,7 +286,6 @@ export function SearchRow({
 }) {
   const phone = useIsPhone()
   const palette = keyRow("palette").chord
-  const newThread = keyRow("new-thread").chord
   return (
     <div className="mt-1.5 flex h-8 shrink-0 items-center px-2">
       <button
@@ -267,18 +303,12 @@ export function SearchRow({
         <span className="truncate">Search</span>
       </button>
       {filter}
-      <Link
+      <NewThreadLink
         to={newThreadTo(phone)}
-        state={{ startFocus: true }}
+        slot="new-thread-row"
         onClick={onNavigate}
-        data-slot="new-thread-row"
-        aria-label={newThreadPage.label}
-        aria-keyshortcuts={keyAria(newThread)}
-        title={`${newThreadPage.label} (${keyLabel(newThread)})`}
         className={searchRowButton}
-      >
-        <SquarePenIcon aria-hidden />
-      </Link>
+      />
       {children}
     </div>
   )

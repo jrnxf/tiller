@@ -2,6 +2,7 @@
 // `/threads/$threadId`, serves each thread. The route opens this page when a
 // thread source holds the id.
 import { familyChildrenOf } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { useQuery } from "@tanstack/react-query"
 import { useNavigate, useRouterState } from "@tanstack/react-router"
 import * as React from "react"
@@ -23,6 +24,7 @@ import {
   useRunnerView,
 } from "@/components/runner-state"
 import { FamilySkeleton, FamilyView } from "@/components/thread/family-view"
+import { FileViewerProvider } from "@/components/thread/file-viewer"
 import { SavedLine } from "@/components/thread/saved-line"
 import { TerminalDrawer } from "@/components/thread/terminal-drawer"
 import { ThreadActionsProvider } from "@/components/thread/thread-actions"
@@ -247,23 +249,25 @@ export function ProtocolThreadPage({
         client={client}
         threadId={threadId}
         folder={summary?.place.folder}
-        title={summary?.title}
+        title={plainTitle(summary?.title) ?? undefined}
       >
-        {/* The send of the new thread page plays its last part here. */}
-        <div className="relative h-full min-h-0">
-          <ThreadView
-            source={source}
-            history={history}
-            summary={summary}
-            info={info}
-            threadId={threadId}
-            slots={shownSlots}
-            openAt={openAt}
-            saved={saved}
-            keepIn={savedThreadsAt(machine)}
-          />
-          <SendArrival threadId={threadId} />
-        </div>
+        <FileViewerProvider>
+          {/* The send of the new thread page plays its last part here. */}
+          <div className="relative h-full min-h-0">
+            <ThreadView
+              source={source}
+              history={history}
+              summary={summary}
+              info={info}
+              threadId={threadId}
+              slots={shownSlots}
+              openAt={openAt}
+              saved={saved}
+              keepIn={savedThreadsAt(machine)}
+            />
+            <SendArrival threadId={threadId} />
+          </div>
+        </FileViewerProvider>
       </ThreadActionsProvider>
     </MachineProvider>
   )

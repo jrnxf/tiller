@@ -1,6 +1,8 @@
 import { Popover } from "@base-ui/react/popover"
 import {
-  threadReferenceParts as parts,
+  fileLink,
+  messageParts as parts,
+  type FileReference,
   type SlashCommand,
   type ThreadReference as Reference,
 } from "@jrnxf/tiller/chat/protocol"
@@ -11,12 +13,22 @@ import { keymap } from "@tiptap/pm/keymap"
 import { EditorState, Selection } from "@tiptap/pm/state"
 import { MessageSquareIcon } from "lucide-react"
 import * as React from "react"
+import { createPortal } from "react-dom"
 
 import { CommandRow, filterCommands, slashQuery } from "./command-menu"
 import { fieldHeight } from "./composer-frame"
+import {
+  draftViewFile,
+  stateOf,
+  type DraftFile,
+  type DraftFiles,
+} from "./draft-files"
+import { FileChip } from "./file-chip"
 import { FileRow, fileText, useFileMatches, type FileMatch } from "./file-menu"
+import { useFileViewer } from "./file-viewer"
 import { chipClass, chipTitle, linkText, pastedText } from "./thread-reference"
 import { useThreadTitles } from "@/app/thread-list"
+import { matchesKey } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
 // A single plain text block, including literal newlines. No HTML paste,
@@ -71,19 +83,80 @@ const extensions = [
   }),
 ]
 
-function inline(text: string): JSONContent[] {
-  return parts(text).map((part) =>
-    typeof part === "string"
-      ? { type: "text", text: part }
-      : { type: "reference", attrs: part },
-  )
+/** The place of a file in the text: React draws its chip in `dom`. */
+type ChipPlace = FileReference & { id: string; dom: HTMLElement }
+
+/** The name of a file in the text, at one cursor position. */
+function fileNode(mount: (place: ChipPlace) => () => void) {
+  return Node.create({
+    name: "file",
+    inline: true,
+    group: "inline",
+    atom: true,
+    selectable: false,
+    addAttributes: () => ({ file: { default: null }, name: { default: null } }),
+    renderText: ({ node }) => fileLink(node.attrs as FileReference),
+    renderHTML: ({ node }) => ["span", (node.attrs as FileReference).name],
+    addNodeView:
+      () =>
+      ({ node }) => {
+        const dom = document.createElement("span")
+        dom.contentEditable = "false"
+        return {
+          dom,
+          destroy: mount({
+            id: crypto.randomUUID(),
+            dom,
+            ...(node.attrs as FileReference),
+          }),
+          ignoreMutation: () => true,
+          // The chip is a button: its clicks and its keys are not text. A
+          // drop on it is one on the field.
+          stopEvent: ({ type }) => !/^(drag|drop)/.test(type),
+        }
+      },
+  })
 }
 
-function draft(text: string) {
+const chipNode = ({ key, name }: DraftFile): JSONContent => ({
+  type: "file",
+  attrs: { file: key, name },
+})
+
+/** A name is a chip only for a file of this draft. */
+function inline(text: string, files: DraftFiles | undefined): JSONContent[] {
+  return parts(text).map((part) => {
+    if (typeof part === "string") return { type: "text", text: part }
+    if (!("file" in part)) return { type: "reference", attrs: part }
+    const file = files?.find(part.file)
+    return file === undefined
+      ? { type: "text", text: part.name }
+      : chipNode(file)
+  })
+}
+
+function draft(text: string, files: DraftFiles | undefined) {
   return {
     type: "doc",
-    content: [{ type: "paragraph", content: inline(text) }],
+    content: [{ type: "paragraph", content: inline(text, files) }],
   }
+}
+
+/** The files that the text names. */
+function namedIn({ state }: Editor): ReadonlySet<string> {
+  const ids = new Set<string>()
+  state.doc.descendants((node) => {
+    if (node.type.name === "file") ids.add((node.attrs as FileReference).file)
+  })
+  return ids
+}
+
+/** What the host does to the text of the field. */
+export type EditorHandle = {
+  /** Names the files at the caret. */
+  insertFiles(files: readonly DraftFile[]): void
+  /** Takes each name of a file out of the text. */
+  removeFile(key: string): void
 }
 
 type Match = {
@@ -109,12 +182,21 @@ function mention(editor: Editor): Match | null {
       }
 }
 
+const FILE_MARK = "\uE000"
+const LEADING_FILES = /^\s*(?:\uE000\s*)+/
+
 // The draft is one paragraph, so the text before the cursor in it is the
 // text from the start of the draft.
 function slash(editor: Editor): Match | null {
   const { empty, $from } = editor.state.selection
   if (!empty || !editor.isFocused) return null
-  const before = $from.parent.textBetween(0, $from.parentOffset, "", "\uFFFC")
+  // The names of files before a command do not count: `message` of
+  // ./draft-files.tsx leaves them out.
+  const before = $from.parent
+    .textBetween(0, $from.parentOffset, "", (node) =>
+      node.type.name === "file" ? FILE_MARK : "\uFFFC",
+    )
+    .replace(LEADING_FILES, "")
   const query = slashQuery(before)
   return query === null
     ? null
@@ -131,12 +213,17 @@ type Props = {
   value: string
   onChange(text: string): void
   submit(): void
+  /** Queues the message (the `queue-message` key). Unset: the key submits. */
+  queue?(): void
   disabled: boolean
   placeholder: string
   label: string
   phone: boolean
   autoFocus?: boolean
   addFiles?(files: File[]): void
+  /** The files of the draft, which the text names. */
+  files?: DraftFiles
+  handleRef?: React.Ref<EditorHandle>
   threadId?: string
   /** The rows of the slash menu. With none, `/` opens no menu. */
   commands?: readonly SlashCommand[]
@@ -166,7 +253,14 @@ export function ThreadEditor(props: Props) {
   const titles = useThreadTitles()
   const menu = React.useId()
   const [match, setMatch] = React.useState<Match | null>(null)
-  const [index, setIndex] = React.useState(0)
+  // The row that the owner moved to, by its key: the files come a moment after
+  // the threads, and must not put another row under Enter.
+  const [moved, setMoved] = React.useState<string | null>(null)
+  const view = useFileViewer()
+  const draftFiles = props.files
+  const [chips, setChips] = React.useState<readonly ChipPlace[]>([])
+  // The files that the text named after its last change.
+  const named = React.useRef<ReadonlySet<string>>(new Set())
   const choices = React.useMemo(() => {
     if (!match || match.kind !== "reference" || disabled) return []
     const query = match.query.toLowerCase()
@@ -182,21 +276,27 @@ export function ThreadEditor(props: Props) {
     if (!match || match.kind !== "command" || disabled) return []
     return filterCommands(props.commands ?? [], match.query)
   }, [props.commands, match, disabled])
-  const files = useFileMatches(
+  const matches = useFileMatches(
     match?.kind === "reference" && !disabled ? match.query : null,
     props.findFiles,
     props.filesFolder,
   )
-  const count = choices.length + files.length + commands.length
-  const active = index < count ? index : 0
+  // The files come first: the owner types a file name after `@`, as in Claude Code.
+  const rows = [
+    ...commands.map(({ name }) => name),
+    ...matches.map(({ path }) => path),
+    ...choices.map(({ id }) => id),
+  ]
+  const count = rows.length
+  const active = moved === null ? 0 : Math.max(0, rows.indexOf(moved))
   const open = count > 0
 
   function pick(i: number) {
     if (!match || !editor.current) return
     const range = { from: match.from, to: match.to }
     const command = commands[i]
-    const item = choices[i]
-    const file = files[i - choices.length]
+    const file = matches[i]
+    const item = choices[i - matches.length]
     if (command !== undefined) {
       editor.current.commands.insertContentAt(range, {
         type: "text",
@@ -224,9 +324,9 @@ export function ThreadEditor(props: Props) {
         return true
       }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        setIndex(
-          (active + (event.key === "ArrowDown" ? 1 : -1) + count) % count,
-        )
+        const next =
+          (active + (event.key === "ArrowDown" ? 1 : -1) + count) % count
+        setMoved(rows[next] ?? null)
         return true
       }
       if (event.key === "Enter" || event.key === "Tab") {
@@ -238,7 +338,8 @@ export function ThreadEditor(props: Props) {
     if (event.shiftKey) {
       const view = editor.current?.view
       if (view) view.dispatch(view.state.tr.insertText("\n").scrollIntoView())
-    } else props.submit()
+    } else if (props.queue && matchesKey(event, "queue-message")) props.queue()
+    else props.submit()
     return true
   }
 
@@ -256,15 +357,22 @@ export function ThreadEditor(props: Props) {
       if (!text) return
       const content = inline(
         pastedText(text, current.current.titles, location.origin),
+        current.current.props.files,
       )
       if (pos === undefined) instance.commands.insertContent(content)
       else instance.commands.insertContentAt(pos, content)
     }
     const instance = new Editor({
       element: anchor.current,
-      extensions,
+      extensions: [
+        ...extensions,
+        fileNode((place) => {
+          setChips((all) => [...all, place])
+          return () => setChips((all) => all.filter((one) => one !== place))
+        }),
+      ],
       injectCSS: false,
-      content: draft(current.current.props.value),
+      content: draft(current.current.props.value, current.current.props.files),
       editable: !current.current.props.disabled,
       editorProps: {
         attributes: {
@@ -320,17 +428,34 @@ export function ThreadEditor(props: Props) {
           },
         },
       },
-      onUpdate: ({ editor }) =>
-        current.current.props.onChange(editor.getText()),
+      onUpdate: ({ editor }) => {
+        const before = named.current
+        const now = namedIn(editor)
+        named.current = now
+        const gone = [...before].filter((key) => !now.has(key))
+        const back = [...now].filter((key) => !before.has(key))
+        if (gone.length > 0 || back.length > 0)
+          current.current.props.files?.named({ gone, back })
+        current.current.props.onChange(editor.getText())
+      },
       onSelectionUpdate: ({ editor }) => {
         setMatch(slash(editor) ?? mention(editor))
-        setIndex(0)
+        setMoved(null)
       },
       onBlur: () => setMatch(null),
     })
+    // A file goes in at the caret, also before the first focus.
+    const { state } = instance
+    instance.view.dispatch(state.tr.setSelection(Selection.atEnd(state.doc)))
+    named.current = namedIn(instance)
     editor.current = instance
     fieldRef.current = instance.view.dom as HTMLDivElement
-    if (autoFocus) instance.view.focus()
+    if (autoFocus) {
+      // A kept draft goes on where its words end.
+      const { state, view } = instance
+      view.dispatch(state.tr.setSelection(Selection.atEnd(state.doc)))
+      view.focus()
+    }
     return () => {
       fieldRef.current = null
       editor.current = null
@@ -362,14 +487,61 @@ export function ThreadEditor(props: Props) {
     // Send and Take back replace the draft, including its undo history.
     if (synced.current !== value && instance.getText() !== value) {
       const { schema, plugins } = instance.state
-      const doc = schema.nodeFromJSON(draft(value))
+      const doc = schema.nodeFromJSON(draft(value, current.current.props.files))
       instance.view.updateState(
         EditorState.create({ doc, selection: Selection.atEnd(doc), plugins }),
       )
+      named.current = namedIn(instance)
       setMatch(null)
     }
     synced.current = value
   }, [value, disabled, open, menu, active, placeholder])
+
+  React.useImperativeHandle(
+    props.handleRef,
+    () => ({
+      insertFiles(added) {
+        const instance = editor.current
+        if (!instance || added.length === 0) return
+        // A file never takes the place of the words that are selected.
+        const { doc, selection } = instance.state
+        const at = selection.to
+        const text = (a: number, b: number) =>
+          doc.textBetween(a, b, "", "\uFFFC")
+        const space: JSONContent = { type: "text", text: " " }
+        const content = added.flatMap((file, i) =>
+          i === 0 ? [chipNode(file)] : [space, chipNode(file)],
+        )
+        // The paragraph starts at 1. A name never sticks to a word.
+        if (at > 1 && !/\s/.test(text(at - 1, at))) content.unshift(space)
+        const end = doc.content.size - 1
+        if (at >= end || !/\s/.test(text(at, at + 1))) content.push(space)
+        instance.commands.insertContentAt(at, content)
+        // The focus on a phone opens the keyboard over the page.
+        if (!phone) instance.view.focus()
+      },
+      removeFile(key) {
+        const instance = editor.current
+        if (!instance) return
+        const { doc, tr } = instance.state
+        const size = doc.content.size - 1
+        doc.descendants((node, pos) => {
+          if (node.type.name !== "file") return
+          if ((node.attrs as FileReference).file !== key) return
+          const after = pos + node.nodeSize
+          // The space that came with the name goes too.
+          const spaced =
+            after < size && doc.textBetween(after, after + 1) === " "
+          tr.delete(
+            tr.mapping.map(pos),
+            tr.mapping.map(after + (spaced ? 1 : 0)),
+          )
+        })
+        if (tr.docChanged) instance.view.dispatch(tr)
+      },
+    }),
+    [phone],
+  )
 
   return (
     <div
@@ -385,6 +557,28 @@ export function ThreadEditor(props: Props) {
         </span>
       )}
       <div ref={anchor} />
+      {chips.map((place) => {
+        const file = draftFiles?.files.find((f) => f.key === place.file)
+        if (draftFiles === undefined || file === undefined) return null
+        return createPortal(
+          <FileChip
+            file={file}
+            state={stateOf(file)}
+            {...(file.problem === null ? {} : { reason: file.problem.text })}
+            onClick={() => {
+              if (file.problem?.gone === true) return
+              if (file.problem !== null) draftFiles.retry(file.key)
+              else
+                view?.(
+                  draftFiles.files.map(draftViewFile),
+                  draftFiles.files.indexOf(file),
+                )
+            }}
+          />,
+          place.dom,
+          place.id,
+        )
+      })}
       <Popover.Root
         open={open}
         onOpenChange={(next) => {
@@ -404,7 +598,7 @@ export function ThreadEditor(props: Props) {
               finalFocus={false}
               className={cn(
                 "rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10",
-                commands.length > 0 || files.length > 0
+                commands.length > 0 || matches.length > 0
                   ? "w-[min(32rem,calc(100vw-2rem))]"
                   : "w-72",
               )}
@@ -414,8 +608,8 @@ export function ThreadEditor(props: Props) {
                 aria-label={
                   commands.length > 0
                     ? "Commands"
-                    : files.length > 0
-                      ? "Threads and files"
+                    : matches.length > 0
+                      ? "Files and threads"
                       : "Threads"
                 }
                 id={menu}
@@ -432,43 +626,43 @@ export function ThreadEditor(props: Props) {
                     aria-selected={i === active}
                     className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui aria-selected:bg-accent aria-selected:text-accent-foreground"
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseMove={() => setIndex(i)}
+                    onMouseMove={() => setMoved(command.name)}
                     onClick={() => pick(i)}
                   >
                     <CommandRow command={command} />
                   </button>
                 ))}
-                {choices.map((item, i) => (
+                {matches.map((file, i) => (
                   <button
                     type="button"
                     tabIndex={-1}
-                    key={item.id}
+                    key={file.path}
                     id={`${menu}-${i}`}
                     role="option"
                     aria-selected={i === active}
                     className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-ui aria-selected:bg-accent aria-selected:text-accent-foreground"
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseMove={() => setIndex(i)}
+                    onMouseMove={() => setMoved(file.path)}
                     onClick={() => pick(i)}
                   >
-                    <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{item.title}</span>
+                    <FileRow file={file} />
                   </button>
                 ))}
-                {files.map((file, j) => (
+                {choices.map((item, j) => (
                   <button
                     type="button"
                     tabIndex={-1}
-                    key={file.path}
-                    id={`${menu}-${choices.length + j}`}
+                    key={item.id}
+                    id={`${menu}-${matches.length + j}`}
                     role="option"
-                    aria-selected={choices.length + j === active}
+                    aria-selected={matches.length + j === active}
                     className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-ui aria-selected:bg-accent aria-selected:text-accent-foreground"
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseMove={() => setIndex(choices.length + j)}
-                    onClick={() => pick(choices.length + j)}
+                    onMouseMove={() => setMoved(item.id)}
+                    onClick={() => pick(matches.length + j)}
                   >
-                    <FileRow file={file} />
+                    <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{item.title}</span>
                   </button>
                 ))}
               </div>

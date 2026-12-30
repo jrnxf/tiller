@@ -167,6 +167,7 @@ describe("readChanges", () => {
         ],
         more: 0,
       },
+      offGithub: true,
     })
   })
 
@@ -740,6 +741,7 @@ describe("readChanges", () => {
         ],
         more: 0,
       },
+      offGithub: true,
     })
   })
 
@@ -756,6 +758,7 @@ describe("readChanges", () => {
         files: [{ path: "a.txt", added: 0, removed: 1 }],
         more: 0,
       },
+      offGithub: true,
     })
   })
 
@@ -1034,6 +1037,45 @@ describe("readChanges", () => {
       expect(changes?.head).toBeUndefined()
       expect(changes?.ahead).toBeUndefined()
     }
+  })
+
+  // Bug: the panel said `git switch -c <name>` during a merge or a rebase,
+  // and git refuses that.
+  test("a merge or a rebase that stops on a conflict shows no operation", async () => {
+    const folder = repository()
+    git(folder, "switch", "-q", "-c", "side")
+    writeFileSync(join(folder, "a.txt"), "side\n")
+    git(folder, "commit", "-q", "-am", "side")
+    git(folder, "switch", "-q", "main")
+    writeFileSync(join(folder, "a.txt"), "main\n")
+    git(folder, "commit", "-q", "-am", "main")
+    const operation = async () => (await readChanges(folder))?.operation
+    const stops = (...args: string[]) =>
+      expect(() => git(folder, ...args)).toThrow()
+
+    expect(await operation()).toBeUndefined()
+    for (const [start, name] of [
+      [["merge", "side"], "merge"],
+      [["cherry-pick", "side"], "cherry-pick"],
+      [["rebase", "side"], "rebase"],
+      [["rebase", "--apply", "side"], "rebase"],
+    ] as const) {
+      stops(...start)
+      expect(await operation()).toBe(name)
+      git(folder, name, "--abort")
+      expect(await operation()).toBeUndefined()
+    }
+  })
+
+  // Bug: "Create PR" drafted for 8s in a repository that can have none.
+  test("offGithub shows with no origin and with one that is not on github.com", async () => {
+    const folder = repository()
+    const off = async () => (await readChanges(folder))?.offGithub ?? false
+    expect(await off()).toBe(true)
+    git(folder, "remote", "add", "origin", "https://git.example.com/a/b.git")
+    expect(await off()).toBe(true)
+    git(folder, "remote", "set-url", "origin", "git@github.com:a/b.git")
+    expect(await off()).toBe(false)
   })
 
   test("filtered names more than PLACE_FILES_CAP paths", async () => {
@@ -1412,6 +1454,7 @@ describe("the watch", () => {
     expect(w.watch.current()).toEqual({
       current: "main",
       uncommitted: { files: [], more: 0 },
+      offGithub: true,
     })
     w.watch.leave()
     expect(w.watch.watching).toBe(WATCHERS)

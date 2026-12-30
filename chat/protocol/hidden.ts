@@ -1,6 +1,7 @@
 // The hidden characters of model text. The runner splits each one out of a
 // text as its own piece (a chip), and an app refuses a text piece that
 // still holds one, so the two read one rule and cannot drift.
+import type { BlankRun } from "./events"
 
 /**
  * A combining mark after three others in a row. A stack of marks draws over
@@ -55,4 +56,9 @@ export function quotedName(name: string): string {
         .join(""),
     )
   return `"${body}"`
+}
+
+/** The words of a long run of nothing: `400 empty lines`, `300 spaces`. */
+export function blankName({ blank, count }: BlankRun): string {
+  return `${count.toLocaleString("en-US")} ${blank === "lines" ? "empty lines" : "spaces"}`
 }

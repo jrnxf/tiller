@@ -10,7 +10,7 @@ Spec: [the screens of a thread](../spec.md), section 5.17. The path: [thread pro
 2. A link stays only when its real path is inside the folder, with no `.git` part, and is a file or a folder. The list never goes into a link.
 3. At most 25,000 paths, 8 MiB of git output and 5s. One list of each folder is kept 10s.
 4. The runner serves `GET /v1/threads/:thread/files?q=` on its socket, and ranks the rows with fuzzysort, at most 50.
-5. The composer shows the file rows after the thread rows. A pick puts `@path ` in the text.
+5. The composer shows the file rows before the thread rows. A pick puts `@path ` in the text.
 
 ## Why
 
@@ -18,7 +18,7 @@ Claude Code, Codex, T3 Code, Zed and Cursor each show the files of the folder in
 
 ## Acceptance check
 
-- `@` and part of a path lists the file after the thread rows. Enter puts `@path ` in the text, and the sent message holds it.
+- `@` and part of a path lists the file before the thread rows. Enter puts `@path ` in the text, and the sent message holds it.
 - An ignored file, a deleted file and a link that points out of the folder do not show.
 - A thread with no place folder shows only threads.
 - `bun preflight` passes.

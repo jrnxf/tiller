@@ -120,8 +120,11 @@ export type PullRequestAccess = {
   github: GithubClient
   /** The data folder of the runner, for the bare repository of a push. */
   data: string
-  /** The sign-in of the last check, or undefined before the first one. */
-  signIn(): GithubSignIn | undefined
+  /**
+   * The sign-in of `gh`, or undefined with no answer yet. After a check that
+   * found none, it checks again now (`Watch.signInNow`).
+   */
+  signIn(): Promise<GithubSignIn | undefined>
   /** The pull request rows of a thread, oldest link first. */
   rows(thread: string): StoredPullRequest[]
   /**
@@ -170,6 +173,8 @@ export type AutomationAccess = {
     ClockApi,
     "list" | "read" | "settings" | "create" | "change" | "act" | "remove"
   >
+  /** Whether a reminder that is due now could reach the owner. */
+  reaches(): boolean
   /**
    * Writes the `automation.link` entry of a call in its turn, also when that
    * turn ended during the call. False when the thread is gone.

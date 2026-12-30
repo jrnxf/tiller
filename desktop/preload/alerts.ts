@@ -4,7 +4,7 @@ import { GO_READY, type ShellApi } from "../contract"
 import { invoke, listen } from "./invoke"
 
 export const alertsCalls: Pick<ShellApi, "notify" | "setNeedsYou" | "onGo"> = {
-  notify: (alert) => invoke("notify", alert) as Promise<void>,
+  notify: (alert) => invoke("notify", alert) as Promise<boolean>,
   setNeedsYou: (needsYou) => invoke("setNeedsYou", needsYou) as Promise<void>,
   onGo(callback) {
     const stop = listen("onGo", (path) => {

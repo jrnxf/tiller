@@ -1,6 +1,7 @@
 // The push of a reminder on its way to a listener. The row of the reminder
-// holds it (`tells`) until a listener took it, so a stop of the runner at any
-// point loses none.
+// holds it (`tells`) until somebody saw it, for at most 24h. So a stop of the
+// runner at any point loses none. Only the newest fire at a time waits: an
+// app that opens shows one alert, not one for each fire (as the runs, spec 5.5).
 import { automationUrl } from "../../shared/automations/push"
 import { reminderPush } from "../../shared/automations/reminder"
 import { PUSH_MAX_AGE_MS } from "../../shared/notify/thread-push"
@@ -11,9 +12,17 @@ import type { ClockStore } from "./work"
 
 /**
  * What a listener of the clock did with its news. Nothing: it took it.
- * `nobody`: it took it, and no device gets a push.
+ * `nobody`: nobody saw it yet, and it comes again. `again`: somebody saw it,
+ * and it comes again for a device that missed it.
  */
-export type Taken = void | "nobody"
+export type Taken = void | "nobody" | "again"
+
+/** The end of a reminder that reached nobody. It must not say "sent". */
+const UNSEEN = {
+  outcome: "failed",
+  reason: "push_not_set_up",
+  detail: "No open app and no phone showed it, so nobody saw the reminder.",
+} as const
 
 /**
  * The news of a reminder that nobody took yet, or null. The words are those of
@@ -41,7 +50,9 @@ export function reminderNews(
     automation: automationId,
     run: id,
     thread,
-    over: now.getTime() - (startedAt ?? dueAt).getTime() >= PUSH_MAX_AGE_MS,
+    over:
+      now.getTime() - (startedAt ?? dueAt).getTime() >= PUSH_MAX_AGE_MS ||
+      store.automationRuns.hasNewer({ id, automationId, events: row.events }),
     push: reminderPush({
       ...tells,
       events: eventWords === null ? undefined : { words: eventWords },
@@ -53,23 +64,38 @@ export function reminderNews(
 }
 
 /**
- * A listener took the push of a reminder, so it comes no more. When no device
- * gets it, the end of the reminder waits for its line: the push comes again
- * once the line landed or was refused.
+ * Writes what became of a reminder. One that somebody saw comes again only for
+ * a device that missed it. One that nobody saw fails in the history, and stays
+ * in its row for its 24h: an app that opens later, or a phone that pairs,
+ * still gets it, and the history then says so.
+ *
+ * The end of one that nobody saw waits for its line, so the history names the
+ * thread only when the line is there.
  */
-export function takeReminder(work: Work, id: string, taken: Taken): void {
+export function takeReminder(
+  work: Work,
+  id: string,
+  taken: Taken,
+  over: boolean,
+): void {
   const { automationRuns } = work.store
   const row = automationRuns.get(id)
   if (row === null) return
+  const unseen = row.reason === UNSEEN.reason
   if (taken === "nobody" && row.sends !== null) return
-  automationRuns.set(id, { tells: null })
-  if (taken !== "nobody" || row.thread !== null) return
-  // It reached nobody, so the history must not say that it was sent.
-  automationRuns.set(id, {
-    outcome: "failed",
-    reason: "push_not_set_up",
-    detail:
-      "No device got a push from this computer, so nobody saw the reminder.",
-  })
+  // It can have fired again while the listener had this one.
+  if (taken === undefined || over || automationRuns.hasNewer(row)) {
+    automationRuns.set(id, { tells: null })
+  }
+  if (unseen === (taken === "nobody")) return
+  automationRuns.set(
+    id,
+    unseen ? { outcome: "ran", reason: null, detail: null } : UNSEEN,
+  )
   work.changed.push(row.automationId)
+}
+
+/** The owner deleted the automation, so its reminder goes to nobody. */
+export function dropReminder({ store }: Work, id: string): void {
+  store.automationRuns.set(id, { tells: null })
 }

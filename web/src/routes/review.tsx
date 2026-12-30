@@ -8,6 +8,7 @@ import {
   threadStartOf,
   threadTitle,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 
 import { ReviewScreen } from "@/components/review/review-screen"
@@ -62,17 +63,20 @@ export function ReviewPage({
   }, [entries, prs, summary])
   const title =
     (entries === undefined ? null : threadTitle(entries)) ??
-    summary?.title ??
+    plainTitle(summary?.title) ??
     "Thread"
   const error = session?.changesError ?? null
 
   return (
     <ReviewScreen
+      // Another thread starts with no filter.
+      key={`${machine} ${threadId}`}
       client={client}
       machine={machine}
       threadId={threadId}
       title={title}
       panel={panel}
+      turns={log?.turns}
       failure={
         error === null ? null : (
           <ListFailure

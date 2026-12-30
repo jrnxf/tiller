@@ -54,6 +54,9 @@ export type DiffSheetProps = {
   /** The words that wait for this pick, and each change of them. */
   words: () => string
   onWords: (text: string) => void
+  /** Where the field takes the focus as it opens. Null for no focus. */
+  caret: () => readonly [number, number] | null
+  fieldRef: React.RefObject<HTMLTextAreaElement | null>
   /** Why the note cannot be added now. */
   blocked: string | null
   /** Drops the pick: the ✕, or a swipe down or Escape at the buttons. */
@@ -135,6 +138,21 @@ function DiffSheetContent({
   text: string
   setText: (text: string) => void
 }) {
+  const { caret, fieldRef } = props
+  const onField = React.useCallback(
+    (field: HTMLTextAreaElement) => {
+      fieldRef.current = field
+      const at = caret()
+      if (at !== null) {
+        field.focus({ preventScroll: true })
+        field.setSelectionRange(at[0], at[1])
+      }
+      return () => {
+        fieldRef.current = null
+      }
+    },
+    [caret, fieldRef],
+  )
   return (
     <DrawerContent
       ref={props.sheetRef}
@@ -190,7 +208,7 @@ function DiffSheetContent({
             }}
           >
             <Textarea
-              autoFocus
+              ref={onField}
               value={text}
               onChange={(event) => setText(event.target.value)}
               maxLength={NOTE_LIMITS.comment}

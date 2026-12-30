@@ -13,6 +13,7 @@ import {
   type OpenQuestionCard,
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
 import {
   GitPullRequestIcon,
@@ -119,7 +120,7 @@ export function ChildCard({
   summary: ThreadRow | null
 }) {
   const state = failed ? "failed" : (summary?.state ?? null)
-  const shown = summary?.title ?? (title.trim() === "" ? "New thread" : title)
+  const shown = plainTitle(summary?.title ?? title) ?? "New thread"
   return (
     <section
       data-slot="child-card"
@@ -178,7 +179,7 @@ function changesText(changes: {
 /**
  * The facts of an approval: its fields, and for a `pr.open` card the pull
  * request and the size of the changes. Each row shows only when the event
- * fills it, so a runner approval of a Claude tool shows none.
+ * fills it.
  */
 function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
   const fields = card.fields ?? []
@@ -223,7 +224,13 @@ function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
       )}
       {fields.map((field, index) => (
         <React.Fragment key={`${index}:${field.label}`}>
-          <dt className="min-w-14 wrap-break-word text-muted-foreground">
+          <dt
+            className={cn(
+              "min-w-14 wrap-break-word text-muted-foreground",
+              // A name out of the call, so it cannot pass for a row of the card.
+              field.raw === true && "font-mono text-xs/5",
+            )}
+          >
             {field.label}
           </dt>
           <dd className="min-w-0 wrap-break-word whitespace-pre-wrap text-foreground">
@@ -237,6 +244,13 @@ function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
     </dl>
   )
 }
+
+// On a touch screen each button of the card takes taps in a 44px high area,
+// with no change to its look. The area is 10px over and under a 24px button.
+// The row keeps that room free (`approval-actions`), so no area covers
+// another button or a text of the card.
+const touchArea =
+  "relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-1/2 pointer-coarse:after:h-[calc(100%+2px)] pointer-coarse:after:min-h-11 pointer-coarse:after:-translate-y-1/2"
 
 /** One answer of a card: its key, its label, and if it leads. */
 type AnswerButton = {
@@ -324,7 +338,9 @@ function ApprovalEffect({
           aria-controls={id}
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
-          className="-mt-1 self-start rounded-sm text-xs leading-5 text-muted-foreground underline underline-offset-3 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+          // The touch area grows up over the text that it folds, and stops
+          // before what comes under it: 18px, 20px and 6px make 44px.
+          className="relative -mt-1 self-start rounded-sm text-xs leading-5 text-muted-foreground underline underline-offset-3 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-top-4.5 pointer-coarse:after:-bottom-1.5"
         >
           {open ? "Show less" : "Show more"}
         </button>
@@ -434,11 +450,13 @@ export function ApprovalCardView({
           padding. The gutter keeps the bar off the buttons. */}
       <ScrollArea
         ref={scrollRef}
-        className="group/approval -m-1 h-auto w-auto [&>[data-slot=scroll-area-viewport]]:scroll-pb-[calc(var(--actions-height)+1rem)]"
+        // On a touch screen the scroller reaches 6px more down into the card
+        // padding, for the touch areas of the buttons at its end.
+        className="group/approval -m-1 h-auto w-auto pointer-coarse:-mb-2.5 [&>[data-slot=scroll-area-viewport]]:scroll-pb-[calc(var(--actions-height)+1rem)]"
         data-slot="approval-scroll"
         scrollbarGutter
       >
-        <div className="flex flex-col gap-1.5 p-1">
+        <div className="flex flex-col gap-1.5 p-1 pointer-coarse:pb-2.5">
           <CardHead>
             <ShieldIcon aria-hidden />
             <span className="min-w-0 truncate">
@@ -468,8 +486,9 @@ export function ApprovalCardView({
             data-slot="approval-actions"
             // The buttons stay at the end of the card while its text scrolls,
             // with room for their ring under them. A fade above them shows
-            // that more text is under them.
-            className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100"
+            // that more text is under them. On a touch screen two rows of
+            // buttons stand 20px apart, so their touch areas do not overlap.
+            className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100 pointer-coarse:gap-y-5 pointer-coarse:pb-2.5 pointer-coarse:last:-mb-2.5"
           >
             {approvalButtons(card).map((button) => (
               <Button
@@ -478,7 +497,10 @@ export function ApprovalCardView({
                 variant={button.primary ? "default" : "outline"}
                 // An option label of the agent can be long: it wraps inside the
                 // card, and a one-line button keeps the 24px of size xs.
-                className="h-auto min-h-6 max-w-full py-0.75 text-left wrap-break-word whitespace-normal"
+                className={cn(
+                  "h-auto min-h-6 max-w-full py-0.75 text-left wrap-break-word whitespace-normal",
+                  touchArea,
+                )}
                 disabled={busy}
                 onClick={() => {
                   const text = note.trim()
@@ -500,7 +522,7 @@ export function ApprovalCardView({
               <Button
                 size="xs"
                 variant="ghost"
-                className="ml-auto"
+                className={cn("ml-auto", touchArea)}
                 disabled={busy}
                 onClick={() => setNoteOpen(true)}
               >

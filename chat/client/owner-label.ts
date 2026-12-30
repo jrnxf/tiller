@@ -20,6 +20,7 @@ import {
   type TextPart,
 } from "../protocol"
 import { formatDuration } from "./duration"
+import { resetLabel } from "./local-time"
 import { openCardOf, partsAt, type OpenCard } from "./open-card"
 
 // --- The pull request view model --------------------------------------------
@@ -207,33 +208,16 @@ export function limitWindowName(window: string | null): string | null {
   return window
 }
 
-/**
- * "18:00", the time of a limit reset: 24 hours, in `timeZone`, else in the
- * local zone. The owner label and the limit line of a turn share it.
- */
-export function resetClockTime(unixSeconds: number, timeZone?: string): string {
-  const format = (zone: string | undefined): string =>
-    new Intl.DateTimeFormat("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-      ...(zone === undefined ? {} : { timeZone: zone }),
-    }).format(new Date(unixSeconds * 1000))
-  try {
-    return format(timeZone)
-  } catch {
-    // An unknown zone throws a RangeError: fall back to the local zone.
-    return format(undefined)
-  }
-}
-
-function limitText(limit: LimitStop, timeZone: string | undefined): string {
+function limitText(
+  limit: LimitStop,
+  { now, timeZone }: Pick<OwnerInput, "now" | "timeZone">,
+): string {
   const name = limitWindowName(limit.window)
   const head = name === null ? "Usage" : name === "weekly" ? "Weekly" : name
+  const at = limit.resetsAt === null ? null : limit.resetsAt * 1000
+  // With no time now, the day is not known, so the text has the hour alone.
   const reset =
-    limit.resetsAt === null
-      ? ""
-      : ` · resets ${resetClockTime(limit.resetsAt, timeZone)}`
+    at === null ? "" : ` · resets ${resetLabel(at, now ?? at, timeZone)}`
   return `${head} limit${reset}`
 }
 
@@ -435,7 +419,7 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
       )
     case "limit":
       return needsYou(
-        input.limit == null ? "" : limitText(input.limit, input.timeZone),
+        input.limit == null ? "" : limitText(input.limit, input),
         [OPEN],
         "limit",
       )

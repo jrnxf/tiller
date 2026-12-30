@@ -109,8 +109,8 @@ Where this list and the text above differ, this list wins.
 6. **A narrow header** (under about 780px of review width) drops the counts first, then the viewed count. "Open PR" then becomes "PR".
 7. **A note in the split view** marks its own side only.
 8. **A note is linked to its lines** by a badge with a count on the first line of its range. A chip shortens the file name and always keeps the line range.
-9. **The "Updated" mark** is a dot in the rail, and a mark in the file header that fades 2.5s after the owner reaches the file.
-10. **Refresh with no change** shows a check mark for 1.2s. After a failed read no check mark shows: the box of the file has the reason, and a screen reader hears "Some changes could not be read".
+9. **The "Updated" mark** is a dot in the rail, left of the file name, and a mark in the file header. Both go 2.5s after the owner reaches the file. A file that is at the top already shows its mark for 2.5s too.
+10. **Refresh with no change** shows a check mark for 1.2s. After a failed read no check mark shows: the box of the file has the reason, and a screen reader hears "Some changes could not be read". A refresh that takes over 300ms turns its icon. A file that scrolls away, folds or leaves the list ends the wait, and then nothing shows.
 11. **"Viewed" with one file on the screen** (the phone) marks the file and opens the next file that is not viewed.
 12. **The phone has one column of line numbers**, not two.
 13. **A diff with no changed line** (the state `no_lines` of the view model) says "No line changed in this file."
@@ -129,6 +129,7 @@ It answers one file:
 | Field | What it holds |
 |---|---|
 | `path` | The path that was asked |
+| `from` | The old path, when the runner pairs this new file with a deleted file of the view. The diff then holds only the changed lines. Absent for every other file |
 | `diff` | The unified diff of the file as text, from its first `@@` line, with 3 lines of context. Empty for a change with no line (a new empty file, a new mode). Absent for a file with no text diff |
 | `state` | `text`, `binary`, `too_large` or `unreadable`. A file that left the view answers 404 `file_unknown` |
 | `key` | A short hash of the diff text, of the bytes of a binary file, or of the size and time of another file with no text. The viewed mark and the stale check compare it |
@@ -136,7 +137,7 @@ It answers one file:
 | `head` | The full id of `HEAD` at the read |
 | `cut` | True when the diff is over the limit and holds only its start |
 
-- **One file for each request.** The review asks for a file when it comes near the view, at most 4 at one time. So an answer has a size limit, a list of 200 files costs nothing until the owner scrolls, and one bad file fails alone. T3 Code loads the files of a long diff on demand the same way.
+- **One file for each request.** The review asks for a file when it comes near the view, at most 4 at one time. So an answer has a size limit, a list of 200 files costs nothing until the owner scrolls (a new file that can be a renamed one reads before that, two at a time), and one bad file fails alone. T3 Code loads the files of a long diff on demand the same way.
 - **The limits.** A diff over 1 MiB of text or 20,000 rows comes back `cut` at that point. A file over 8MB on either side is `too_large`, as the list already leaves it `uncounted`. [Issue 01](issues/01-diff-of-a-changed-file.md) measured the numbers and kept them.
 - **Safety.** The runner serves a diff only for a path that is in the list of that view at the read. Git never compares a file on disk: the runner reads both sides and makes the diff itself. It follows no link. A path that is not in the list answers 404. A read has the time limit of a changes read, and no failure throws (section 2.1).
 - **The door.** The path joins `DOOR_PATHS`, so the phone reads it. It names file contents of the thread's folder, as the events of the thread already do.
@@ -156,7 +157,7 @@ It answers one file:
 | `cut` | The start of the diff, then "The rest is not shown: this diff is over 20,000 lines." |
 | A diff over 2,000 changed lines, a deleted file, or a generated file | Folded, with its counts and "Show diff". Generated: lock files and minified files by name, as GitHub hides generated files by default |
 | A new file | Every line added. In the split view it spans both columns, as GitHub does since 2026-10-22 |
-| A renamed file | Until [issue 09](issues/09-renamed-files.md): one deleted file and one new file, as the list gives them. After it: one file with "old path → new path" and only its changed lines |
+| A renamed file | One file with "old path → new path" and only its changed lines ([issue 09](issues/09-renamed-files.md)). Until the diff of the new file is here, and with a source that sends no `from`: one deleted file and one new file |
 | `unsearchable`, or the answer `unreadable` | The row and the header show the mark of the panel. The box says why no diff shows |
 | `unreadable` in the list (a quoted name) | The row and the header show the mark of the panel. The box waits for its diff as each other file |
 | 404 `file_unknown` | The file leaves the page at the next list. Until then its box says "This file has no change now." |
@@ -166,9 +167,10 @@ It answers one file:
 ### 3.5 Live changes
 
 - The list is live already: each `changes` frame gives the new list.
-- A shown file reads its diff again when: the list changes, a tool step that wrote that path ends, a turn ends, the window gets focus again, or the owner presses refresh. No timer runs. Warp and Zed follow the files; T3 Code reads again only when shown.
+- A file near the view reads its diff again when: the list changes, a tool step that wrote that path ends, a turn ends, the window gets focus again, or the owner presses refresh. No timer runs. Warp and Zed follow the files; T3 Code reads again only when shown. A file far from the view keeps its old diff, and reads again when it comes near.
 - The review compares the `key` of each answer with the last one. The request does not carry it. An answer with the same `key` changes nothing on the screen.
-- **The page never moves under the owner.** The review keeps the first row in view at its place when a file above or below it changes its height.
+- **The page never moves under the owner.** The review keeps the first row in view at its place when a file above or below it changes its height, and when lines come or go above that row in its own file. When the row itself is gone, the nearest line that stays keeps its place.
+- A link to a file (`file=`) moves the page one time, with the first list. A file that comes into the list later does not move it.
 - A file whose `key` changed gets a quiet "Updated" mark on its header until the owner scrolls to it, and its viewed mark goes.
 - An open note popover, a picked range and a typed note stay. When the lines of a picked range are gone, the range drops and the note text stays in the popover, which says so. When the file is gone, the text waits in a row over the dock.
 - A note that is already in the draft keeps its copy of the lines (notes spec, rule 1), so a change of the file does not harm it.
@@ -186,7 +188,11 @@ It answers one file:
 - "Viewed" on a file header folds the file and marks its rail row. The header counts "n of m viewed".
 - The mark holds the `key` of the diff. A diff with another `key` is not viewed, as on GitHub.
 - The marks live in the browser, for each thread and view. They do not follow the owner to another device. A mark kept by the runner is a later step ([issue 06](issues/06-viewed-keys-and-filter.md) says why).
-- "Hide viewed" in the rail leaves the viewed files out of the rail and the scroll, as Linear's "Hide reviewed".
+- "Hide viewed" in the rail leaves the viewed files out of the rail and the scroll, as Linear's "Hide reviewed". A mark then takes the file off the page at once, and the next file comes up. So `v`, `v`, `v` goes through the files. A toast with "Undo" brings the last one back.
+- A mark counts until the first answer of its file says that the text changed. So a marked file never opens and folds again while the review loads.
+- A file whose diff is not here yet (a deleted file, a lock file) can take a mark: its diff is read first. A file that cannot be read takes no mark, and the review says so.
+- A diff near the view always asks before a folded file with a mark. At most 2 of those ask at one time, and only while no diff near the view loads.
+- The total of "n of m viewed" counts the files past the limit of the list too. The line after the last file says how many files are left.
 
 ### 3.8 The keyboard
 
@@ -197,15 +203,17 @@ Each row gets a stable id in `web/src/lib/keys.ts`, in the form of the ids there
 | `review` | `mod+shift+d` | Open or close the review of the open thread |
 | `review-next-file` | `j` | The next file. With a fold, the next file that is not folded away |
 | `review-previous-file` | `k` | The file before |
-| `review-viewed` | `m` | Mark the file at the top of the view as viewed, or take the mark off |
+| `review-viewed` | `v` | Mark the file at the top of the view as viewed, or take the mark off |
 | `review-filter` | `t` | Focus the filter of the rail, as `T` on GitHub |
 | `review-rail` | `f` | Show or hide the rail, as `F` on Graphite |
 | `review-fold` | `x` | Fold or open the file at the top of the view |
 | `review-send` | `mod+enter` | Send the draft with its notes |
-| `escape` (exists) | Escape | Close a popover, then drop a range, then close the review |
+| `escape` (exists) | Escape | Close a popover, then drop a range, then close the rail that lies over the files, then close the review. In the filter: empty it, and go back to the diffs |
 
 - The gutter keeps its own keys: one Tab stop for each file, the arrows inside it.
-- No source backs `j`, `k`, `m` or `x`: no product read gives a key for these. `j` and `k` are the keys of the full list of this app.
+- No source backs `j`, `k`, `v` or `x`: no product read gives a key for these. `j` and `k` are the keys of the full list of this app.
+- `v` goes to the next view of a thread. In the review it marks the file: the views of the thread are out of sight there.
+- A held key acts once, as in the full list.
 - The key list (`mod+/`) and the palette read the rows from the table.
 
 ### 3.9 The phone
@@ -325,6 +333,8 @@ The owner's rule of 2026-12-30: a reversible choice takes the recommended option
 | 16 | No waiting line for the reads. A free place goes to the nearest file that has no diff, and a file that left the view stops its read | A queue in the order of the scroll | Files that the owner scrolls past do not hold up the one that they stopped at |
 | 17 | One composer. The dock borrows the box that it draws into | A second composer on the same draft. The composer of the thread, lifted over the review with CSS | The draft files and the waiting messages are state of the composer, so a second one would not show them. The thread under the review is inert, and that reaches each child |
 | 18 | A press on a line number opens the note field in the review | A press picks the line, and the + or a second press opens the field, as in a step diff | A letter typed after a bare pick reaches the shortcuts of the app. The notes are why the owner opens the review |
+| 19 | The browser skips the paint of each diff out of the view (`content-visibility`), and keeps the height that it laid out last. A changed diff is laid out once first | A virtual list with `@tanstack/react-virtual` | With it, 7 to 63 tasks are over 50ms in a scroll of 200 files at 4x CPU slowdown, from 364. A virtual list takes rows out of the page, so the browser cannot find a word in them |
+| 20 | The review looks up the line at the top before each change, and puts it back | The scroll anchor of the browser only | A diff that changes writes its new lines into the rows that are there. The browser keeps the row, and its text is another line |
 
 ### 6.2 Costly to undo, for the owner
 

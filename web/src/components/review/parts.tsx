@@ -1,10 +1,13 @@
 // The small parts that the thread panel and the review share: the counts and
 // the marks of a file.
 import { MinusIcon, PlusIcon } from "lucide-react"
+import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
 import type { ChangedFile } from "@jrnxf/tiller/chat/client"
+
+import type { ReviewFile } from "@/api/review"
 
 /** The counts of a file row: in the meta size and the UI font (round 12). */
 export const COUNTS = "shrink-0 gap-1.25 font-sans meta-size"
@@ -80,6 +83,35 @@ export function FileMark({
   )
 }
 
+/** Fades a mark in and out. It leaves the page after the fade. */
+export function Fading({
+  on,
+  className,
+  children,
+}: {
+  on: boolean
+  className?: string
+  children: React.ReactNode
+}) {
+  const [there, setThere] = React.useState(on)
+  if (on && !there) setThere(true)
+  if (!on && !there) return null
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center transition-opacity duration-150 ease-out starting:opacity-0",
+        className,
+        !on && "opacity-0",
+      )}
+      onTransitionEnd={() => {
+        if (!on) setThere(false)
+      }}
+    >
+      {children}
+    </span>
+  )
+}
+
 /** The header of a file in the review. It stays at the top of the view. */
 export const HEAD =
   "sticky top-0 z-10 flex h-10 items-center gap-2 border-b bg-subtle pr-2.5 pl-4"
@@ -100,12 +132,15 @@ export function FileFacts({
   file,
   counted,
 }: {
-  file: ChangedFile
+  file: ReviewFile
   /** The counts of the diff, for a file that the list did not count. */
   counted?: { added: number; removed: number }
 }) {
   const word = countsWord(file)
-  const counts = file.uncounted ? counted : file
+  const all = file.uncounted ? counted : file
+  // A file that only moved has no line to count: "renamed" says it all.
+  const still = file.from !== undefined && all?.added === 0 && !all.removed
+  const counts = still ? undefined : all
   return (
     <>
       {file.unreadable && (
@@ -117,6 +152,14 @@ export function FileFacts({
         </span>
       )}
       {file.isNew && <FileMark tone="pass" word="new" />}
+      {file.from !== undefined && (
+        <span
+          title={`Renamed from ${file.from}`}
+          className="inline-flex h-4 shrink-0 items-center rounded bg-muted px-1 meta-size text-muted-foreground"
+        >
+          renamed
+        </span>
+      )}
       {file.isDeleted && <FileMark tone="fail" word="deleted" />}
       {file.uncommitted && (
         <span

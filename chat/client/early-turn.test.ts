@@ -3,9 +3,10 @@
 import { describe, expect, test } from "bun:test"
 
 import { sendCommand, type Outgoing } from "./composer"
-import { turnKeys, withEarly } from "./early-turn"
+import { turnKeys, withEarly, withEarlySteers } from "./early-turn"
 import {
   initialThreadLog,
+  reduceThreadLog,
   type ThreadEntry,
   type ThreadLog,
 } from "./thread-log"
@@ -76,5 +77,69 @@ describe("a message that the owner sends", () => {
     const view = shown(log("idle", [returned, end]))
     expect(view.done).toBe(true)
     expect(view.turns[0]?.working).toBe(false)
+  })
+
+  test("a message into a turn jumps or shows twice, or one that the turn gave back stays", () => {
+    const steer: Outgoing = {
+      command: sendCommand(thread, { id: "draft-2", text: "Also" }, "steer"),
+      state: "sending",
+      reason: null,
+    }
+    const say = (seq: number, step: number) =>
+      entry(seq, {
+        type: "step.end",
+        step,
+        kind: "text",
+        status: "done",
+        durationMs: 1,
+        text: `step ${step}`,
+      })
+    const landed = entry(4, { type: "steer", id: "draft-2", text: "Also" })
+    // The steps of a turn come from the frames.
+    const played = (entries: ThreadEntry[]) => ({
+      ...entries.reduce(
+        (all, { seq, at, turn, event }) =>
+          reduceThreadLog(all, {
+            type: "frame",
+            frame: {
+              type: "event",
+              cursor: `log:${seq}`,
+              event: Object.assign({}, event, {
+                seq,
+                loggedAt: at,
+                turnId: turn,
+              }),
+            },
+          }),
+        initialThreadLog(),
+      ),
+      live: true,
+      state: state("running"),
+    })
+    const steersOf = (entries: ThreadEntry[]) =>
+      threadTurns({
+        log: withEarlySteers(played(entries), [steer]),
+        now: 2000,
+      }).map((turn) =>
+        turn.steers.map(({ id, waiting, after }) => ({ id, waiting, after })),
+      )
+    const start = { type: "step.start", step: 1, kind: "text" }
+    const before = [returned, entry(2, start), say(3, 1)]
+    const waits = [[{ id: "draft-2", waiting: true, after: 1 }]]
+    expect(steersOf(before)).toEqual(waits)
+    expect(steersOf([...before, landed])).toEqual(waits)
+    // Read: it stays where the agent read it, over the texts after it.
+    const read = entry(5, { type: "steer.read", id: "draft-2" })
+    expect(
+      steersOf([
+        ...before,
+        landed,
+        read,
+        entry(6, { ...start, step: 2 }),
+        say(7, 2),
+      ]),
+    ).toEqual([[{ id: "draft-2", waiting: false, after: 1 }]])
+    const drop = entry(5, { type: "steer.drop", id: "draft-2" })
+    expect(steersOf([...before, landed, drop])).toEqual([[]])
   })
 })

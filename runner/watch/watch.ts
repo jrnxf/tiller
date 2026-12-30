@@ -20,7 +20,9 @@ import { promptName } from "../tools/references"
 // runner, for every thread:
 //
 // - It checks the GitHub sign-in of `gh` at start and every 10m. A sign-in
-//   that held is gone only after a second check, 30s later.
+//   that held is gone only after a second check, 30s later. While there is
+//   none and a window shows a thread, it checks every 30s, so the panel sees
+//   a new sign-in soon.
 // - It reads each linked pull request that is open, one `gh api graphql`
 //   query each: every 30s while a check runs or a window shows the thread,
 //   else every 5m. The read that finds a merge or a close is the last one.
@@ -70,7 +72,10 @@ export type WatchPace = {
   slow: number
   /** The sign-in check. */
   signIn: number
-  /** The next sign-in check after one that gave no answer, or a doubt. */
+  /**
+   * The next sign-in check after one that gave no answer, or a doubt, or
+   * while there is no sign-in and a window shows a thread.
+   */
   signInRetry: number
   /** How often the loop looks for work that is due. */
   tick: number
@@ -142,6 +147,11 @@ export type Watch = {
   checked: Promise<void>
   /** Checks the sign-in now: a call outside the watch found it gone. */
   checkSignIn(): void
+  /**
+   * The sign-in of `gh`. When the last check found none, it checks again
+   * first: the owner can have signed in since.
+   */
+  signInNow(): Promise<GithubSignIn | undefined>
   /**
    * The pull requests of a thread, in the shape of the summary, or
    * undefined while `gh` is not signed in (spec 5.9).
@@ -401,7 +411,8 @@ export function startWatch(options: WatchOptions): Watch {
   let signIn: GithubSignIn | undefined
   /** The last sign-in check, and how long the next one waits after it. */
   let lastCheck: { at: number; wait: number } | null = null
-  let checking = false
+  /** The sign-in check that runs now. */
+  let checking: Promise<void> | null = null
   /** The last check says that a sign-in that held is gone. */
   let doubted = false
   /** The last sign-in check got no answer in time. */
@@ -443,17 +454,27 @@ export function startWatch(options: WatchOptions): Watch {
     return passed < 0 ? Number.POSITIVE_INFINITY : passed
   }
 
-  const signInDue = () =>
-    lastCheck === null || since(lastCheck.at) >= lastCheck.wait
+  /** The last check found no sign-in, or no `gh`. */
+  const signedOut = () => signIn === "signed_out" || signIn === "missing"
+
+  function signInDue() {
+    if (lastCheck === null) return true
+    const passed = since(lastCheck.at)
+    if (passed >= lastCheck.wait) return true
+    return (
+      passed >= pace.signInRetry &&
+      signedOut() &&
+      options.threads().some((thread) => thread.shown)
+    )
+  }
 
   function checkSignIn() {
-    if (checking || stopped) return
+    if (checking !== null || stopped) return
     // A failed read asks for a check too, and must not cut the doubt short.
     if (doubted && !signInDue()) return
-    checking = true
     const check = { at: now(), wait: pace.signIn }
     lastCheck = check
-    void github
+    checking = github
       .signIn(calls.signal)
       .then((found) => {
         if (stopped) return
@@ -493,9 +514,19 @@ export function startWatch(options: WatchOptions): Watch {
         }
       })
       .finally(() => {
-        checking = false
+        checking = null
         firstChecked()
       })
+  }
+
+  async function signInNow() {
+    // A check that runs already can have read `gh` before the new sign-in.
+    if (signedOut() && checking !== null) await checking
+    if (signedOut()) {
+      checkSignIn()
+      await checking
+    }
+    return signIn
   }
 
   /** A failed call: a sign-in problem checks the sign-in at once. */
@@ -856,6 +887,7 @@ export function startWatch(options: WatchOptions): Watch {
     github: () => signIn,
     checked,
     checkSignIn,
+    signInNow,
     pullRequests(thread) {
       if (signIn !== "signed_in") return undefined
       return store.pullRequests(thread).flatMap((row) => viewOf(row) ?? [])

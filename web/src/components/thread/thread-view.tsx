@@ -8,7 +8,7 @@ import {
   createThreadTurnsCache,
   createThreadItemsCache,
   itemIds,
-  limitResetsOf,
+  limitChangesOf,
   repositoryLabel,
   shortNameIn,
   shownState,
@@ -16,6 +16,7 @@ import {
   threadStartOf,
   threadStatus,
   threadTitle,
+  answersRowAbove,
   threadTurns,
   type SavedLog,
   type SavedThreads,
@@ -23,13 +24,16 @@ import {
   threadItems,
   turnKeys,
   withEarly,
+  withEarlySteers,
   type EarlierTurns,
   type LoadHistory,
   type Outgoing,
   type ThreadLog,
   type ThreadStatus,
   type ThreadTurn,
+  titleOf,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { useQuery } from "@tanstack/react-query"
 import {
   CircleHelpIcon,
@@ -170,6 +174,8 @@ export type ThreadViewState = {
   viewState: SessionInfo | null
   /** Shows a sent message as a turn until the stream returns it, or drops it. */
   showEarly: (message: Outgoing | null) => void
+  /** Shows sent messages in the turn that runs until the stream returns them. */
+  showSteers: (messages: readonly Outgoing[]) => void
   /**
    * The provider of the thread, from its `thread.start` or else from its
    * summary, or null when the view has neither.
@@ -707,7 +713,7 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
     (key === HOME ? loadedInfo : null) ??
     null
   return {
-    title: summary.title ?? "New thread",
+    title: titleOf(summary),
     repository: summary.place.repository,
     label: repositoryLabel(summary.place),
     place: placeOf(summary.runner, info, key),
@@ -1590,6 +1596,7 @@ function Turns({
                   turn={turn}
                   child={child}
                   last={index === items.length - 1}
+                  close={answersRowAbove(turn, items[index - 1]?.turn)}
                 />
               </ConversationItem>
             ))}
@@ -1749,23 +1756,32 @@ export function ThreadView({
   // A sent message shows as its turn at once, with "Working", so nothing
   // moves when the stream returns it.
   const [early, showEarly] = React.useState<Outgoing | null>(null)
-  const { log: shownLog, done } = React.useMemo(
-    () => withEarly(log, early),
-    [log, early],
-  )
+  const [steers, setSteers] = React.useState<readonly Outgoing[]>([])
+  const showSteers = React.useCallback((next: readonly Outgoing[]) => {
+    setSteers((all) =>
+      all.length === next.length &&
+      all.every((o, i) => o.command === next[i]?.command)
+        ? all
+        : next,
+    )
+  }, [])
+  const { log: shownLog, done } = React.useMemo(() => {
+    const view = withEarly(log, early)
+    return { ...view, log: withEarlySteers(view.log, steers) }
+  }, [log, early, steers])
   if (done) showEarly(null)
   const viewState = shownLog.state
   const working =
     viewState?.state === "running" || viewState?.state === "waiting"
-  // A limit line goes at its reset time, also in a thread with no turn
+  // A limit line goes at its reset time, and its day changes, also in a thread with no turn
   // that runs (spec 5.3).
-  const limitResets = React.useMemo(
-    () => limitResetsOf(log.entries),
+  const limitChanges = React.useMemo(
+    () => limitChangesOf(log.entries),
     [log.entries],
   )
   // The log can draw: it is whole, or it is the copy of this device.
   const draws = log.live || log.copied
-  const clock = useRunnerNow(working, log.clockOffsetMs, limitResets)
+  const clock = useRunnerNow(working, log.clockOffsetMs, limitChanges)
   // The clock of a turn in the copy stops where the copy stops: no one knows
   // if the turn still runs.
   const now = log.live || inStepAt === null ? clock : Math.min(clock, inStepAt)
@@ -1811,8 +1827,17 @@ export function ThreadView({
   const start = threadStartOf(log.entries)
   const provider = start?.provider ?? summary?.provider ?? null
   const slotState = React.useMemo(
-    () => ({ log, turns, toEnd, viewState, showEarly, provider, inStepAt }),
-    [log, turns, toEnd, viewState, showEarly, provider, inStepAt],
+    () => ({
+      log,
+      turns,
+      toEnd,
+      viewState,
+      showEarly,
+      showSteers,
+      provider,
+      inStepAt,
+    }),
+    [log, turns, toEnd, viewState, showEarly, showSteers, provider, inStepAt],
   )
   const endScrollRef = React.useRef<(() => void) | null>(null)
   const dock = React.useRef<HTMLDivElement>(null)
@@ -1843,7 +1868,7 @@ export function ThreadView({
   // takes a title only from a `thread.update`, never from a message.
   const tail = start === null && log.before !== null
   const title = tail
-    ? (summary?.title ??
+    ? (plainTitle(summary?.title) ??
       threadTitle(log.entries.filter((e) => e.event.type !== "user.message")) ??
       "Thread")
     : (threadTitle(log.entries) ?? (log.live ? "New thread" : ""))
