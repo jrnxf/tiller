@@ -280,11 +280,11 @@ export function claudeCard(
     decisionReason,
   }: { title?: string; description?: string; decisionReason?: string },
 ) {
-  const question = title ?? `Claude wants to use ${toolName}.`
-  // The plan shows in the thread, so its card has no facts.
+  // The card shows the plan itself, from the input.
   if (toolName === EXIT_PLAN_TOOL) {
-    return { question, effect: description, fields: [], input }
+    return { question: "Build the plan?", effect: "", fields: [], input }
   }
+  const question = title ?? `Claude wants to use ${toolName}.`
   const fields = fieldsOf(toolName, input, description)
   return shownCall(
     {
