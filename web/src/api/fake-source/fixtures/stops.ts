@@ -14,7 +14,7 @@ import {
 
 export const STOPS_ID = "c5e0a8b3-2f71-4d46-a9c8-5b3d1e7f0a43"
 
-/** The next 18:00 in the local time zone, in Unix seconds. */
+/** The next 6:00 PM in the local time zone, in Unix seconds. */
 function nextSix(): number {
   const at = new Date()
   at.setHours(18, 0, 0, 0)

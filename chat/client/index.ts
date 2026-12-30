@@ -3,6 +3,7 @@
 // protocol and npm packages (React, diff), so any app can use it.
 export * from "./builtin-steps"
 export * from "./duration"
+export * from "./local-time"
 export * from "./items"
 export * from "./outline"
 export * from "./run-stream"

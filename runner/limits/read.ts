@@ -8,9 +8,10 @@ import type { PlanLimits } from "@jrnxf/tiller/chat/protocol"
  * provider list and keeps them for 10m. The read waits for the probe only
  * when there is no Codex reading yet. After that, a probe runs in the
  * background, and the read answers with the windows it has. A Codex whose
- * last probe answered not ready (signed out) gives no reading, so the read
- * starts no probe and does not wait: the app reads each 30s, and a probe can
- * take 5s.
+ * last probe answered not ready gives no new reading, so the read starts no
+ * probe and does not wait: the app reads each 30s, and a probe can take 5s. A
+ * signed-out Codex has no windows, since `checkCodex` drops them. One that is
+ * too old or silent keeps its last ones.
  */
 export async function readLimits(): Promise<PlanLimits[]> {
   if (codexAnsweredNotReady()) return planLimits.list()

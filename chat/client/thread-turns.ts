@@ -42,6 +42,7 @@ import {
 import { cutLineOf, type CutLine } from "./cut-turn"
 import { formatDuration } from "./duration"
 import { failedLineOf, type FailedLine } from "./failed-line"
+import { resetLabel, resetLabelChanges } from "./local-time"
 import {
   isApprovalEvent,
   isApprovalUpdateEvent,
@@ -49,7 +50,7 @@ import {
   type OpenCard,
 } from "./open-card"
 import { classifyCall, shortPath, workFolder } from "./outline"
-import { limitHolds, limitWindowName, resetClockTime } from "./owner-label"
+import { limitHolds, limitWindowName } from "./owner-label"
 import { closedQuestionOf, type AnsweredQuestion } from "./question-card"
 import { noticeFromOf, type NoticeFrom } from "./sender"
 import {
@@ -376,8 +377,8 @@ export type ThreadTurnsInput = {
     Partial<Pick<ThreadLog, "before">>
   /** The time now, on the clock of the runner. */
   now: number
-  /** Formats a reset time ("18:00"). Unset: the local hour and minute. */
-  clock?: (ms: number) => string
+  /** Formats a reset time at `now`. Unset: `resetLabel`, in the local zone. */
+  clock?: (ms: number, now: number) => string
   /**
    * The folder of the place from the summary of the thread, for a tail that
    * holds no `thread.start` yet: the paths of a step stay the same when the
@@ -449,11 +450,6 @@ function childStepOf(step: StreamStep): ChildStep | null {
 
 function field(event: SessionEvent, name: string): unknown {
   return (event as Record<string, unknown>)[name]
-}
-
-/** "18:00", in the local time zone, as the owner label writes it. */
-function clockTime(ms: number): string {
-  return resetClockTime(ms / 1000)
 }
 
 /**
@@ -648,7 +644,7 @@ export function splitAnswer(text: string): { lead: string; body: string } {
  */
 function limitLine(
   end: TurnFold,
-  clock: (ms: number) => string,
+  reset: (ms: number) => string,
   at: number | null,
 ): ThreadLine | null {
   const sample = end.limit
@@ -656,16 +652,16 @@ function limitLine(
   const name = limitWindowName(sample.window)
   const hit =
     name === null ? "You hit a usage limit." : `You hit the ${name} limit.`
-  const reset =
+  const when =
     sample.resetsAt === null
       ? ""
-      : ` It resets at ${clock(sample.resetsAt * 1000)}.`
-  return { kind: "limit", text: `${hit}${reset}`, at }
+      : ` It resets ${reset(sample.resetsAt * 1000)}.`
+  return { kind: "limit", text: `${hit}${when}`, at }
 }
 
 /**
  * The fold of a turn at `now`: a limit holds until its reset time (spec
- * 5.3). After it, "It resets at" is false, so the turn reads as if no limit
+ * 5.3). After it, "It resets" is false, so the turn reads as if no limit
  * came: it ends with its own line, as the owner label does (spec 5.8).
  */
 function foldAt(fold: TurnFold, now: number): TurnFold {
@@ -1398,7 +1394,7 @@ export function threadTurns(
   cache?: ThreadTurnsCache,
 ): ThreadTurn[] {
   const { log, now } = input
-  const clock = input.clock ?? clockTime
+  const clock = input.clock ?? resetLabel
   const state = log.state?.state ?? null
   const working = state === null || state === "running" || state === "waiting"
   // The folder of the place, so a step shows a path from the repository.
@@ -1636,7 +1632,7 @@ export function threadTurns(
     const folded = foldTurn(entries.map((e) => e.event))
     const turnEnd = foldAt(folded, now)
     const refusals = refusalLines(entries)
-    const limit = limitLine(turnEnd, clock, endedAt)
+    const limit = limitLine(turnEnd, (ms) => clock(ms, now), endedAt)
     const sent = entries.flatMap(({ event, at }) =>
       isUserMessage(event) && noticeFromOf(event) === null
         ? [{ event, at }]
@@ -1858,16 +1854,20 @@ function steersOf(
 }
 
 /**
- * The reset times of the limit lines of a log, in ms on the clock of the
- * runner, in order: the view draws again at each one, as the line goes then.
+ * The times when a limit line of a log changes, in ms on the clock of the
+ * runner, in order: the view draws again at each one. The line goes at the
+ * reset, and its day ("tomorrow at 6:00 PM") changes at midnight.
  */
-export function limitResetsOf(entries: readonly ThreadEntry[]): number[] {
-  const resets = new Set<number>()
+export function limitChangesOf(entries: readonly ThreadEntry[]): number[] {
+  const changes = new Set<number>()
   for (const fold of turnEndsOf(entries).turns.values()) {
     const at = fold.result === null ? null : fold.limit?.resetsAt
-    if (at != null) resets.add(at * 1000)
+    if (at == null) continue
+    for (const change of [...resetLabelChanges(at * 1000), at * 1000]) {
+      changes.add(change)
+    }
   }
-  return [...resets].toSorted((a, b) => a - b)
+  return [...changes].toSorted((a, b) => a - b)
 }
 
 /** The `thread.start` of the log: the first entry of a thread. */

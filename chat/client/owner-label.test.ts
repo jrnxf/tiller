@@ -309,7 +309,7 @@ test("a limit stop reads the rejected sample of the turn of the last result", ()
   )
   expect([owner.label, owner.text]).toEqual([
     "Needs you",
-    "Weekly limit · resets 18:00",
+    "Weekly limit · resets 6:00 PM",
   ])
   expect(owner.actions.map((action) => action.kind)).toEqual(["open"])
 })

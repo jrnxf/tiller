@@ -133,7 +133,7 @@ export const OWNER_TABLE_CASES: OwnerCaseRow[] = [
     {
       who: "you",
       label: "Needs you",
-      text: "5h limit · resets 18:00",
+      text: "5h limit · resets 6:00 PM",
       actions: ["Open"],
     },
   ],
@@ -339,12 +339,13 @@ export const OWNER_FALLBACK_CASES: OwnerCaseRow[] = [
       seenSeq: 9,
       now: NOW,
       lastResult: { ...failedRun, cancelled: false },
-      limit: { window: "seven_day", resetsAt: SIX_PM },
+      // Two days on: the hour alone reads as today.
+      limit: { window: "seven_day", resetsAt: SIX_PM + 2 * 86_400 },
     },
     {
       who: "you",
       label: "Needs you",
-      text: "Weekly limit · resets 18:00",
+      text: "Weekly limit · resets Tue 6:00 PM",
       actions: ["Open"],
     },
   ],
