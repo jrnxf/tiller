@@ -5,7 +5,7 @@
 // when a read fails: a failed read is "not known", never "nothing left".
 //
 // When it reads: at the end of a turn, after a git command of the owner,
-// at the start, and each
+// when a thread opens again after a failed step, at the start, and each
 // `WORK_SWEEP_MS` for the threads with work that can still get lost. One
 // read serves each thread of a folder. No row reads git to show.
 import { NEW, readFacts, type Asked } from "./facts"
@@ -50,6 +50,8 @@ export type Work = {
   turnEnded(thread: string, plan: boolean): void
   /** Runs a git command of the owner in the thread, and reads after it. */
   during<T>(thread: string, command: () => Promise<T>): Promise<T>
+  /** The thread opened again after a failed step. */
+  opened(thread: string): void
   view(thread: string): ThreadGitWork | undefined
   deleted(thread: string): void
   /** Reads what a stop of the runner left, and starts the sweep. */
@@ -145,8 +147,10 @@ export function makeWork(options: WorkOptions): Work {
   function look(thread: string, plan?: boolean) {
     const facts = all.get(thread)
     const one = options.thread(thread)
-    if (facts === undefined) return
-    const folder = one?.folder
+    // A thread with no host now keeps its facts and the start of the turn,
+    // so it stays unknown until `opened` or the sweep reads it.
+    if (facts === undefined || one === null) return
+    const { folder } = one
     if (folder === undefined || folder === "") {
       save(thread, { ...NEW, git: false, plan: plan ?? facts.plan })
       return
@@ -301,6 +305,14 @@ export function makeWork(options: WorkOptions): Work {
         close(thread, span)
         if (!stopped) options.changed(thread)
       }
+    },
+
+    opened(thread) {
+      const facts = all.get(thread)
+      if (stopped || facts === undefined || facts.since === null) return
+      if (options.thread(thread)?.live !== false) return
+      look(thread)
+      options.changed(thread)
     },
 
     view(thread) {

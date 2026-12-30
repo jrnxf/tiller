@@ -1154,6 +1154,7 @@ export function startRunner(options: RunnerOptions): Runner {
       }
       unhold(thread)
       show(thread)
+      if (failedAt !== undefined) work.opened(thread)
     }
     return host
       .recover({

@@ -291,6 +291,25 @@ test("work in a submodule is left after a push of the outer repository", async (
   await it.until("a", { ...known, pushed: 1, unpushed: 1, uncommitted: 1 })
 })
 
+test("a failed step at the end of a turn forgets no work", async () => {
+  const folder = clone()
+  const it = setup({ a: { folder } })
+  await it.turn("a", () => {
+    commit(folder, "b.txt", "b\n")
+    git(folder, ["push", "-q", "origin", "topic"])
+  })
+  await it.until("a", { ...known, pushed: 1 })
+  await scheduler.wait(30)
+  it.start("a")
+  write(folder, "c.txt", "c\n")
+  it.closed.add("a")
+  it.end("a")
+  it.closed.delete("a")
+  await it.until("a", { state: "unknown" })
+  it.work().opened("a")
+  await it.until("a", { ...known, pushed: 1, uncommitted: 1 })
+})
+
 test("an amend of the owner is still one commit of the thread", async () => {
   const folder = clone()
   const it = setup({ a: { folder } })
