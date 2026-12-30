@@ -43,6 +43,7 @@ import { realFolder } from "../repositories/path"
 import { threadFolders, writerOf } from "../repositories/thread-folders"
 import { startSettleLoop } from "../settle/loop"
 import { openStore, type Store, type StoredSettings } from "../store/store"
+import { machineReader } from "../system/machine"
 import { follow, type Follow, type FollowSource } from "../thread/follow"
 import {
   HostStopped,
@@ -61,6 +62,7 @@ import {
   type Watch,
   type WatchPace,
 } from "../watch/watch"
+import { defaultWorktreeRoot } from "../worktrees/place"
 import { makeChildren, type Children } from "./children"
 import { makeThreadList, type ListFollow } from "./list"
 import { ownerGit } from "./owner-git"
@@ -72,6 +74,7 @@ import type {
   Entry,
   GithubSignIn,
   LogCursor,
+  MachineNumbers,
   PrLinkEvent,
   Receipt,
   SearchAnswer,
@@ -279,6 +282,8 @@ export type Runner = {
   githubChecked(): Promise<void>
   /** Makes the watch check the sign-in now. */
   checkGithub(): void
+  /** How busy this machine is now, for `GET /v1/machine`. */
+  machine(): Promise<MachineNumbers>
   /**
    * What the runner remembers of its reads of GitHub, for the loop of the
    * events. It throws after `stop`: the store is closed then.
@@ -888,6 +893,7 @@ export function startRunner(options: RunnerOptions): Runner {
   // and read every host each time (over 4 minutes of a start at 50,000
   // threads).
   let countQueued = false
+  let runs = 0
   function countTurns() {
     if (countQueued) return
     countQueued = true
@@ -897,9 +903,14 @@ export function startRunner(options: RunnerOptions): Runner {
       for (const host of hosts.values()) {
         if (!host.closed && host.turn() !== null) turns += 1
       }
+      runs = turns
       keepAwake.setTurns(turns)
     })
   }
+  const readMachine = machineReader([
+    options.folder,
+    options.worktreeRoot ?? defaultWorktreeRoot(),
+  ])
 
   function makeHost(thread: string): ThreadHost {
     const host = makeThreadHost({
@@ -1607,6 +1618,10 @@ export function startRunner(options: RunnerOptions): Runner {
     github: () => watch?.github(),
     githubChecked: () => watch?.checked ?? Promise.resolve(),
     checkGithub: () => watch?.checkSignIn(),
+    machine: async () => {
+      const numbers = await readMachine()
+      return { runs, ...numbers }
+    },
     events: store.events,
     access,
     clock: automationClock,

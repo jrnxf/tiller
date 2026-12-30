@@ -1139,6 +1139,16 @@ describe("the settings path", () => {
   })
 })
 
+// The bug: a machine with an agent at work says that it runs nothing.
+test("a turn that runs is missing in the numbers of the machine", async () => {
+  const h = harness()
+  h.hold = true
+  const thread = crypto.randomUUID()
+  await h.post(`/v1/threads/${thread}/commands`, create(thread, "a"))
+  await h.drivers[0]?.held()
+  expect(await (await h.get("/v1/machine")).json()).toMatchObject({ runs: 1 })
+})
+
 // Thread protocol issue 09: the seen mark (spec 5.16).
 describe("the seen mark", () => {
   type Summary = { id: string; seq: number; seenSeq?: number; state: string }
