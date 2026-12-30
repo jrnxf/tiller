@@ -919,7 +919,11 @@ export const placeFileListSchema = z.looseObject({
 export const placeChangesSchema = z.looseObject({
   uncommitted: placeFileListSchema,
   branch: z
-    .looseObject({ ...placeFileListSchema.shape, base: z.string() })
+    .looseObject({
+      ...placeFileListSchema.shape,
+      base: z.string(),
+      commits: z.number().int().nonnegative().optional(),
+    })
     .optional(),
   ahead: z.number().int().nonnegative().optional(),
   filtered: z.array(z.string()).optional(),
@@ -928,6 +932,7 @@ export const placeChangesSchema = z.looseObject({
   operation: z.string().optional(),
   unborn: z.literal(true).optional(),
   offGithub: z.literal(true).optional(),
+  linked: z.literal(true).optional(),
 })
 
 export const changesErrorSchema = z.looseObject({
