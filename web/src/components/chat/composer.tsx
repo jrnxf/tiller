@@ -327,8 +327,9 @@ export function ComposerShell({
                       data-slot="composer-plus"
                       // On a touch screen it takes taps in a 44px area, with
                       // no change to its look: 8px over and under it, up to
-                      // the field, and more on the left, which is free.
-                      className="relative pointer-coarse:after:absolute pointer-coarse:after:-inset-y-2.25 pointer-coarse:after:-right-1.25 pointer-coarse:after:-left-3.25"
+                      // the field, 2px on the right, up to the next button,
+                      // and more on the left, which is free.
+                      className="relative pointer-coarse:after:absolute pointer-coarse:after:-inset-y-2.25 pointer-coarse:after:-right-0.75 pointer-coarse:after:-left-3.75"
                       onClick={() => fileInput.current?.click()}
                     >
                       <PlusIcon />
