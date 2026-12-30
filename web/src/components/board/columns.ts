@@ -47,6 +47,18 @@ export function columnOf(
 }
 
 /**
+ * Whether a child shows only as a count on the card of its parent. One that
+ * needs you or that has work left has a card of its own: "Landed" on the
+ * parent says that nothing is left, so it must not hide that work.
+ */
+export function foldsIntoParent(
+  thread: ListThread,
+  column: BoardColumn,
+): boolean {
+  return column !== "need" && finishOf(thread.summary).left === null
+}
+
+/**
  * The column of each card, with the hold of the pointer: a card that would
  * leave or enter the column under the pointer keeps the column it shows,
  * so nothing moves under a click. The hold ends when the pointer leaves.

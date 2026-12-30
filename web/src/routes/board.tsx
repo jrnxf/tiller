@@ -35,6 +35,7 @@ import { PromptInputButton } from "@/components/ai/prompt-input"
 import {
   COLUMN_NAMES,
   columnOf,
+  foldsIntoParent,
   heldColumns,
   sameColumns,
   type BoardColumn,
@@ -128,13 +129,12 @@ export function BoardScreen() {
         now,
       })
       const column = columnOf(thread, band, snapshot.needsYou)
-      // A child folds into its parent, unless it needs you.
       if (summary.parent !== undefined && ids.has(summary.parent)) {
         childCount.set(
           summary.parent,
           (childCount.get(summary.parent) ?? 0) + 1,
         )
-        if (column !== "need") continue
+        if (foldsIntoParent(thread, column)) continue
       }
       made.push({ card: { thread, band, children: 0 }, column })
     }

@@ -9,7 +9,10 @@ export type Finish = {
   landed: boolean
   /** The runner reads the folder of the turn that just ended. */
   reading: boolean
-  /** Work that can still get lost: "Uncommitted: 2 files", or null. */
+  /**
+   * Work that can still get lost: "Uncommitted: 2 files", or null. During a
+   * read it is what the read before found.
+   */
   left: string | null
   /** The line of the row: `left`, or what came of the thread. */
   text: string
@@ -27,6 +30,20 @@ function mergedText(pullRequests: readonly PullRequestView[]): string | null {
     : `${merged.length} PRs merged`
 }
 
+/** The mark of a folder that another thread used at the same time. */
+const folderOf = ({ shared }: ThreadGitWork) =>
+  shared === true ? " · shared folder" : ""
+
+function leftOf(work: ThreadGitWork): string | null {
+  const { uncommitted, stashed = 0, unpushed } = work
+  const parts = [
+    ...(uncommitted > 0 ? [`Uncommitted: ${count(uncommitted, "file")}`] : []),
+    ...(stashed > 0 ? [`Stashed: ${count(stashed, "change")}`] : []),
+    ...(unpushed > 0 ? [`Not pushed: ${count(unpushed, "commit")}`] : []),
+  ]
+  return parts.length === 0 ? null : parts.join(" · ") + folderOf(work)
+}
+
 export function finishOf({
   gitWork,
   pullRequests = [],
@@ -42,26 +59,20 @@ export function finishOf({
     text,
     ...more,
   })
-  if (gitWork?.state === "reading") return done(merged ?? "", { reading: true })
+  /** What the counts say is left, or null. */
+  const left = gitWork === undefined ? null : leftOf(gitWork)
+  if (gitWork?.state === "reading") {
+    return done(merged ?? "", { reading: true, left })
+  }
   if (gitWork?.state !== "known" && gitWork?.state !== "no-git") {
     return done(merged ?? "Changes not known")
   }
-  const { uncommitted, stashed = 0, unpushed, pushed } = gitWork
-  // The counts of a folder that another thread used at the same time.
-  const folder = gitWork.shared === true ? " · shared folder" : ""
-  const parts = [
-    ...(uncommitted > 0 ? [`Uncommitted: ${count(uncommitted, "file")}`] : []),
-    ...(stashed > 0 ? [`Stashed: ${count(stashed, "change")}`] : []),
-    ...(unpushed > 0 ? [`Not pushed: ${count(unpushed, "commit")}`] : []),
-  ]
-  if (parts.length > 0) {
-    const left = parts.join(" · ") + folder
-    return done(left, { left })
-  }
+  const { pushed } = gitWork
+  if (left !== null) return done(left, { left })
   if (merged !== null) return done(merged, { landed: true })
   if (pushed > 0) {
     // Nothing is left, so it does not matter whose of two threads it was.
-    return done(`Pushed · ${count(pushed, "commit")}${folder}`, {
+    return done(`Pushed · ${count(pushed, "commit")}${folderOf(gitWork)}`, {
       landed: true,
     })
   }
