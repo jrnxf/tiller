@@ -6,6 +6,7 @@ import * as React from "react"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { readName, storedNameOf, useRowActions } from "@/components/row-menu"
 import { Input } from "@/components/ui/input"
+import { toast } from "@/components/ui/toast"
 import { isTextTarget } from "@/lib/shortcut"
 
 import type { ListThread } from "@jrnxf/tiller/chat/client"
@@ -117,9 +118,17 @@ function TitleField({
   // Only Enter sends a refused name again. A press outside does not, so the
   // owner does not get the same refusal for each press.
   const again = refused !== undefined && next === refused
-  const leave = React.useEffectEvent(() =>
-    end(valid && !again ? next : null, false),
-  )
+  const leave = React.useEffectEvent(() => {
+    // The line under the field went with the page, so a toast says it.
+    if (trouble !== null && !ended.current) {
+      toast.add({
+        title: "The name was not saved",
+        description: trouble,
+        timeout: 8_000,
+      })
+    }
+    end(valid && !again ? next : null, false)
+  })
   const start = React.useEffectEvent((input: HTMLInputElement) => {
     if (refused === undefined) {
       input.focus()
