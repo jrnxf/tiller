@@ -254,13 +254,16 @@ export function makeAcpMap(options: {
   }
 
   // The input of a call goes out once, when the agent has given it: some
-  // agents (OpenCode 1.18) start a call with no input and fill it in an
-  // update. A second `tool.input` would restart the call time of the step.
+  // agents (OpenCode 1.18) start a call with no input, or a command with only
+  // its folder, and fill it in an update. A second `tool.input` would restart the call time of the step.
   function sendInput(tool: ToolStep, force: boolean): MapOut[] {
     if (tool.inputSent) return []
     const { call } = tool
+    const raw = isObject(call.rawInput) ? call.rawInput : {}
     const given =
-      (isObject(call.rawInput) && Object.keys(call.rawInput).length > 0) ||
+      (call.kind === "execute"
+        ? raw.command !== undefined
+        : Object.keys(raw).length > 0) ||
       call.status === "in_progress" ||
       call.status === "completed" ||
       call.status === "failed"
