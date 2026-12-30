@@ -10,7 +10,7 @@ import {
   messageFits,
   notesProblem,
 } from "../protocol"
-import { CLAUDE_PROVIDER, modeName, modelLabelOf, modelRows } from "./providers"
+import { CLAUDE_PROVIDER, modeName, modelNameIn, modelRows } from "./providers"
 import { isSentDraft } from "./session-stream"
 import { deviceZone } from "./time-zone"
 
@@ -197,7 +197,7 @@ export function modelPick(
     }
   }
   const current = choices.find((c) => c.value === option.value)
-  const label = current?.label || modelLabelOf(option.value)
+  const label = modelNameIn(choices, option.value)
   if (!current) choices.unshift({ value: option.value, label })
   return withEffort(
     {

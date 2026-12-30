@@ -131,9 +131,20 @@ export function modelRows<T extends ModelRow>(
   shown: string,
 ): readonly T[] {
   const twin = twinOf(rows)
-  if (twin === undefined) return rows
-  const out = shown === twin.value ? "" : twin.value
-  return rows.filter((row) => row.value !== out)
+  const out = shown === twin?.value ? "" : twin?.value
+  return rows
+    .filter((row) => row.value !== out)
+    .map((row) => ({ ...row, label: modelNameIn(rows, row.value) }))
+}
+
+/**
+ * The name of a model in the list of its agent. A runner gives a model that
+ * is not in its list the id as its label, as after `/model claude-opus-5-6`:
+ * that is no name, so the name comes from the id.
+ */
+export function modelNameIn(rows: readonly ModelRow[], id: string): string {
+  const label = rows.find(({ value }) => value === id)?.label
+  return label && label !== id ? label : modelLabelOf(id)
 }
 
 /** The id of the model that `value` runs: "" is the default of the agent. */

@@ -5,6 +5,7 @@ import {
   modelIdOf,
   modelLabel,
   modelLabelOf,
+  modelNameIn,
   modelRows,
   providerIn,
   readProviders,
@@ -109,4 +110,22 @@ test("the default row has the model of the folder, or no model", () => {
   }
   // A thread with no folder loads the settings of the user only.
   expect(providerIn(provider, {}, rows)).toBe(provider)
+})
+
+// Bug: after `/model claude-opus-5-6` the chip, the menu and the panel showed
+// the raw id, because the runner sends the id as the label.
+test("a label that is the id is no name", () => {
+  const rows = [
+    { value: "claude-opus-5-6", label: "claude-opus-5-6" },
+    { value: "", label: "Default" },
+    { value: "qwen3", label: "qwen3" },
+    { value: "gpt-6", label: "GPT-6" },
+  ]
+  expect(modelNameIn(rows, "claude-opus-5-6")).toBe("Opus 5.6")
+  expect(modelRows(rows, "").map(({ label }) => label)).toEqual([
+    "Opus 5.6",
+    "Default",
+    "qwen3",
+    "GPT-6",
+  ])
 })

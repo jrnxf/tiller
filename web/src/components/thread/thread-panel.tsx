@@ -45,7 +45,7 @@ import {
   type ThreadRow,
   type ThreadTurn,
   modelIdOf,
-  modelLabelOf,
+  modelNameIn,
   type TonedPart,
 } from "@jrnxf/tiller/chat/client"
 import {
@@ -1818,11 +1818,6 @@ function Detail({
 type ModelChoices = readonly { value: string; label: string }[]
 
 const NO_MODELS: ModelChoices = []
-
-/** The name of a model as the composer shows it, else a name from its id. */
-function modelNameIn(models: ModelChoices, id: string): string {
-  return models.find(({ value }) => value === id)?.label || modelLabelOf(id)
-}
 
 function Details({
   log,
