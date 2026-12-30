@@ -6,6 +6,7 @@ import * as React from "react"
 import { useThreadListSnapshot } from "@/app/thread-list"
 import { readName, storedNameOf, useRowActions } from "@/components/row-menu"
 import { Input } from "@/components/ui/input"
+import { isTextTarget } from "@/lib/shortcut"
 
 import type { ListThread } from "@jrnxf/tiller/chat/client"
 
@@ -27,11 +28,17 @@ export function ThreadTitle({
   const actions = useRowActions()
   const button = React.useRef<HTMLButtonElement>(null)
   // The thread of the click. A rename goes to it, also when the page shows
-  // another thread by then.
-  const [editing, setEditing] = React.useState<ListThread | null>(null)
+  // another thread by then. `refused` is the name that the runner did not
+  // take: the field opens again with it, so no typed word is lost.
+  const [editing, setEditing] = React.useState<{
+    thread: ListThread
+    refused?: string
+  } | null>(null)
   // The new name shows until the runner answers, so the old one does not
   // come back for a moment.
   const [sent, setSent] = React.useState<string | null>(null)
+  /** The count of the names sent: only the last one opens the field again. */
+  const sends = React.useRef(0)
   // A key ended the edit, so the title takes the focus back.
   const refocus = React.useRef(false)
   React.useLayoutEffect(() => {
@@ -41,16 +48,25 @@ export function ThreadTitle({
   }, [editing])
 
   if (editing !== null) {
-    const name = storedNameOf(editing.summary)
+    const { thread: named, refused } = editing
+    const name = storedNameOf(named.summary)
     return (
       <TitleField
         name={name}
+        refused={refused}
         onEnd={(next, byKey) => {
           setEditing(null)
           refocus.current = byKey
           if (next === null || next === name) return
           setSent(next)
-          void actions.rename(editing, next).then(() => setSent(null))
+          const send = ++sends.current
+          void actions.rename(named, next).then((renamed) => {
+            if (send !== sends.current) return
+            setSent(null)
+            // An edit that is open by now keeps its own words.
+            if (renamed) return
+            setEditing((open) => open ?? { thread: named, refused: next })
+          })
         }}
       />
     )
@@ -67,7 +83,7 @@ export function ThreadTitle({
         type="button"
         data-slot="thread-title"
         className="min-w-0 cursor-text truncate rounded-md px-2 py-1 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
-        onClick={() => setEditing(thread)}
+        onClick={() => setEditing({ thread })}
       >
         {sent ?? title}
       </button>
@@ -77,15 +93,18 @@ export function ThreadTitle({
 
 function TitleField({
   name,
+  refused,
   onEnd,
 }: {
   /** The stored name, with its marks. */
   name: string
+  /** The name that the runner did not take, to try again or to change. */
+  refused?: string
   /** The end of the edit: the name to save, or null for a cancel. */
   onEnd: (next: string | null, byKey: boolean) => void
 }) {
   const helpId = React.useId()
-  const [text, setText] = React.useState(name)
+  const [text, setText] = React.useState(refused ?? name)
   const { next, valid, trouble } = readName(text)
   const ended = React.useRef(false)
   const end = (to: string | null, byKey: boolean) => {
@@ -95,11 +114,25 @@ function TitleField({
     onEnd(to, byKey)
   }
   const field = React.useRef<HTMLInputElement>(null)
-  const leave = React.useEffectEvent(() => end(valid ? next : null, false))
+  // Only Enter sends a refused name again. A press outside does not, so the
+  // owner does not get the same refusal for each press.
+  const again = refused !== undefined && next === refused
+  const leave = React.useEffectEvent(() =>
+    end(valid && !again ? next : null, false),
+  )
+  const start = React.useEffectEvent((input: HTMLInputElement) => {
+    if (refused === undefined) {
+      input.focus()
+      input.select()
+      // The owner can write in another field when the refusal comes.
+    } else if (!isTextTarget(document.activeElement)) {
+      input.focus()
+      input.setSelectionRange(refused.length, refused.length)
+    }
+  })
   React.useLayoutEffect(() => {
     const input = field.current
-    input?.focus()
-    input?.select()
+    if (input !== null) start(input)
     return () => {
       // A key can open another thread with the edit open. That is a press
       // outside, so the name is saved. The browser sends no blur for a field
@@ -125,7 +158,8 @@ function TitleField({
           // The window lost the focus, not the field.
           if (!document.hasFocus()) return
           // A name that is too long stays, with its words: nothing is lost.
-          if (trouble !== null) return
+          // So does a refused name.
+          if (trouble !== null || again) return
           end(valid ? next : null, false)
         }}
         onKeyDown={(event) => {

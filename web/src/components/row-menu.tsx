@@ -239,11 +239,14 @@ export function useRowActions() {
           failed("delete the thread", error)
         }
       },
-      async rename(thread: ListThread, title: string) {
+      /** False when the runner took no name. The owner sees why. */
+      async rename(thread: ListThread, title: string): Promise<boolean> {
         try {
           await list.rename(thread.summary.id, title)
+          return true
         } catch (error) {
           failed("rename the thread", error)
+          return false
         }
       },
     }
