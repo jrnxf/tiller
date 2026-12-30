@@ -42,6 +42,10 @@ function thread(name: string, more: Partial<ThreadSummary>): ThreadSummary {
 const idle = thread("idle", { state: "idle" })
 const waits = thread("waits", { state: "waiting" })
 
+/** Whether a press on an element drags the window. */
+const region = (element: Element) =>
+  getComputedStyle(element).getPropertyValue("-webkit-app-region")
+
 /** The commands that reached the runner, as `type archived`. */
 function commands(): string[] {
   return runner.requests
@@ -171,6 +175,72 @@ test("Archive, then Unarchive in the Archived view, sends two thread.update", as
   await expect(
     page.locator('[data-slot="thin-row"]', { hasText: "Thread idle" }),
   ).toBeVisible()
+})
+
+// Value score: 75. A letter in an open thread settled or snoozed it, or got
+// lost. The menu bar owns undo and paste, so only the shell shows that a
+// chord undoes no text and that a paste reaches the field.
+test("in an open thread, letters go to the field, and the chords snooze and settle", async () => {
+  const before = commands().length
+  const sent = () => commands().slice(before)
+  await page
+    .locator('[data-slot="thin-row"]', { hasText: "Thread idle" })
+    .click()
+  const field = page.getByRole("textbox", { name: "Message" })
+  await expect(field).toBeVisible()
+  await field.evaluate((element) => element.ownerDocument.body.focus())
+  await page.keyboard.type("se")
+  await expect(field).toBeFocused()
+  await expect(field).toHaveText("se")
+  await field.blur()
+  await app.evaluate(({ clipboard }) => clipboard.writeText(" pasted"))
+  await page.keyboard.press("ControlOrMeta+v")
+  await expect(field).toHaveText("se pasted")
+  expect(sent()).toEqual([])
+
+  await page.keyboard.press("ControlOrMeta+Alt+z")
+  await expect.poll(sent).toEqual(["thread.snooze"])
+  await page.keyboard.press("ControlOrMeta+Alt+e")
+  await expect.poll(sent).toEqual(["thread.snooze", "thread.settle"])
+  await expect(field).toHaveText("se pasted")
+  await field.clear()
+  runner.write(idle)
+})
+
+// Value score: 70. The header is the drag area of the window, so a title that
+// is not cut out of it takes no click. A rename that ends as another thread
+// opens must not name that thread.
+test("a click on the title edits it, and the name goes to the thread of the click", async () => {
+  // It wakes, so the list has a next thread.
+  runner.write(waits)
+  await expect(
+    page.locator('[data-slot="thin-row"]', { hasText: "Thread waits" }),
+  ).toBeVisible()
+  const before = commands().length
+  const title = page.locator('[data-slot="thread-title"]')
+  const field = page.getByRole("textbox", { name: "Name of the thread" })
+  expect(await title.evaluate(region)).toBe("no-drag")
+  await title.click()
+  await expect(field).toBeFocused()
+  expect(await field.evaluate(region)).toBe("no-drag")
+  await page.keyboard.type("Not this")
+  await page.keyboard.press("Escape")
+  await expect(title).toHaveText("Thread idle")
+  expect(commands().slice(before)).toEqual([])
+
+  await title.click()
+  await page.keyboard.type("New name")
+  await page.keyboard.press("ControlOrMeta+Shift+]")
+  await expect(title).toHaveText("Thread waits")
+  await expect
+    .poll(async () => commands().slice(before))
+    .toEqual(["thread.update"])
+  const request = runner.requests.findLast((one) =>
+    one.path.endsWith("/commands"),
+  )
+  expect(request?.path).toContain(idle.id)
+  expect(request?.body).toContain('"title":"New name"')
+  runner.write(idle)
 })
 
 test("Settle sends one thread.settle, and the row leaves the active list", async () => {

@@ -208,7 +208,7 @@ A log from before the field `ids` has no way to name a background subagent. Its 
 
 | Id | Kind | What |
 |---|---|---|
-| `thread-view-next` | Key row, `v`, place `thread` | The next view of the switch. Only on a thread with children |
+| `thread-view-next` | Key row, `v`, place `thread` | The next view of the switch, from Tree or Timeline. In the chat, V types in the field. Only on a thread with children |
 | `thread-view-chat`, `thread-view-tree`, `thread-view-timeline` | Palette commands | Open that view of the open thread |
 | `family-subagents` | Palette command | Show or hide the subagents |
 | `thread-view-switch` | Control | The switch in the header |

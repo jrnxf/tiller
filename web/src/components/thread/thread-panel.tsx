@@ -6,6 +6,7 @@
 // reads the log of the view, so it opens no stream of its own.
 import {
   askToFixCommand,
+  branchLines,
   changesPanel,
   changesSum,
   checkLine,
@@ -76,6 +77,7 @@ import * as React from "react"
 
 import { ChildMark, childStateWords } from "./child-mark"
 import { CommitDialog, PullRequestDialog } from "./git-dialogs"
+import { PanelBranch } from "./panel-branch"
 import { PanelPlaceContext, useThreadView } from "./thread-context"
 import { HOME } from "@/api/other-machines"
 import { ownMachine, useOwnMachine } from "@/api/own-machine"
@@ -1189,6 +1191,7 @@ function PendingChanges({
 
 function Changes({
   changes,
+  place,
   error,
   offsetMs,
   reviewUrl,
@@ -1198,6 +1201,8 @@ function Changes({
   onReview,
 }: {
   changes: PlaceChanges | "reading" | undefined | null
+  /** Where the thread works, for the branch until the first read. */
+  place: ThreadPlace | undefined
   /** Why the last read failed, or null when it succeeded. */
   error: ChangesError | null
   /** The clock of the runner less the clock of the page, in ms. */
@@ -1218,6 +1223,7 @@ function Changes({
   const hasFiles = list !== null && list.files.length > 0
   const shown = step.kind === "step" ? step : null
   const line = step.kind === "blocked" ? step.line : (shown?.waits ?? null)
+  const branch = branchLines(changes, place)
   const section = React.useRef<HTMLElement>(null)
   // Runs while the cause is still in the page, so focus never falls to the
   // body, and no focus trap moves it elsewhere first.
@@ -1304,6 +1310,7 @@ function Changes({
       >
         Changes
       </SectionLabel>
+      {branch !== null && <PanelBranch {...branch} />}
       {line !== null && (
         <p
           data-slot="thread-panel-git-line"
@@ -1387,7 +1394,7 @@ function GitChanges({
   openPullRequest,
   github,
   mergedHeads,
-  branch,
+  threadPlace,
   offsetMs,
   reviewUrl,
 }: {
@@ -1398,7 +1405,8 @@ function GitChanges({
   /** The sign-in of `gh` on the machine of the thread. */
   github: GithubSignIn | "unknown"
   mergedHeads: readonly string[]
-  branch: string | null
+  /** Where the thread works, as its start or its summary says. */
+  threadPlace: ThreadPlace | undefined
   /** The clock of the runner less the clock of the page, in ms. */
   offsetMs: number
   reviewUrl: string | null
@@ -1474,6 +1482,7 @@ function GitChanges({
     <>
       <Changes
         changes={changes}
+        place={threadPlace}
         error={session?.changesError ?? null}
         offsetMs={offsetMs}
         reviewUrl={reviewUrl}
@@ -1507,7 +1516,7 @@ function GitChanges({
             thread={threadId}
             head={place.head}
             base={place.branch?.base ?? null}
-            branch={place.current ?? branch}
+            branch={place.current ?? threadPlace?.branch ?? null}
             draft={session?.gitDraft}
             waits={waits}
             send={send}
@@ -1855,7 +1864,6 @@ function Details({
   log,
   spentOfSummary,
   place,
-  branch,
   model,
   models,
   folder,
@@ -1864,7 +1872,6 @@ function Details({
   /** The `spent` of the summary of the thread, when its source gives one. */
   spentOfSummary: ThreadSpent | undefined
   place: string
-  branch: string | undefined
   model: string | null
   /** The models of the agent, with the names that the composer shows. */
   models: ModelChoices
@@ -1890,11 +1897,6 @@ function Details({
       <SectionLabel>Details</SectionLabel>
       <dl>
         <Detail label="Runs on">{place}</Detail>
-        {branch !== undefined && (
-          <Detail label="Branch" className="font-mono meta-size font-normal">
-            {branch}
-          </Detail>
-        )}
         {model !== null && (
           <Detail label="Model">{modelNameIn(models, model)}</Detail>
         )}
@@ -2502,7 +2504,7 @@ export function ThreadPanel({
           openPullRequest={panel.items.length > 0}
           github={github}
           mergedHeads={mergedHeads}
-          branch={start?.place.branch ?? summary?.place.branch ?? null}
+          threadPlace={threadPlace}
           offsetMs={log.clockOffsetMs}
           reviewUrl={reviewUrl}
         />
@@ -2542,7 +2544,6 @@ export function ThreadPanel({
         log={log}
         spentOfSummary={summary?.spent}
         place={place}
-        branch={start?.place.branch ?? summary?.place.branch}
         model={model}
         models={models}
         folder={

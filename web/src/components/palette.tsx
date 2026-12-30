@@ -39,7 +39,8 @@ import { PlaceMark } from "@/components/repo-mark"
 import { Command, CommandDialog } from "@/components/ui/command"
 import { Skeleton } from "@/components/ui/skeleton"
 import { isPhoneNow } from "@/hooks/use-media-query"
-import { keyLabel, keyRow } from "@/lib/keys"
+import { keyLabel, keyRow, newThreadKey } from "@/lib/keys"
+import { useNewThreadKey } from "@/lib/new-thread-key"
 import { cn } from "@/lib/utils"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
@@ -170,14 +171,14 @@ function MoreRow({ children }: { children: React.ReactNode }) {
 }
 
 function ItemBody({ item }: { item: PaletteItem }) {
+  const newKey = useNewThreadKey()
   let lead: React.ReactNode
   const { hint } = item
   let key: string | null = null
   if (item.kind === "go") {
     lead = <item.goTo.icon aria-hidden />
-    if (item.goTo.key !== undefined) {
-      key = keyLabel(keyRow(item.goTo.key).chord)
-    }
+    const id = item.goTo.key === newThreadKey ? newKey : item.goTo.key
+    if (id !== undefined && id !== null) key = keyLabel(keyRow(id).chord)
   } else if (item.kind === "thread" || item.kind === "hit") {
     lead = (
       <PlaceMark

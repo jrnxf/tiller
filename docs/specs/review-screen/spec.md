@@ -220,10 +220,11 @@ Each row gets a stable id in `web/src/lib/keys.ts`, in the form of the ids there
 
 The phone is the web UI at phone width (thread screens spec, rule 7). The more sheet of the phone holds the thread panel, so the file rows and the "Review" button of the Changes section are the entry. A tap closes the sheet and opens the review. Focus returns to the more button at close.
 
-- **Two screens on the push stack.** First the file list: the header (back, "Changes", the view switch), then the files with their marks and counts, at 44px a row. A tap on a file pushes that file.
-- **One file at a time.** The header: back, the file name, "n of m". Then the unified diff. A bottom bar: previous, "Viewed", next. This is layout 2: one scroll of each file is too long for a thumb.
+- **Two screens on the push stack.** First the file list: the header (back, "Changes", "n of m viewed", refresh), then the view switch, the filter with "Hide viewed" and the counts, then the files with their marks and counts, at 56px a row. With one view there is no switch, so the counts take its place and the filter never moves. A tap on a file pushes that file. Back goes from the file to the list, with the focus on its row and the scroll place kept, then to the thread. A link with `file=` opens that file, and back goes to the list.
+- **One file at a time.** The header: back, the file name, "n of m", the wrap switch. Then the full path and the unified diff, which is always open. A bottom bar: previous, "Viewed", next. These three replace the file, so back still goes to the list. A press on "Viewed" in the first 400ms of a file does nothing, so a double tap marks one file. This is layout 2: one scroll of each file is too long for a thumb.
+- **The open file leaves the list.** The screen stays and says "<name> has no change now", with a button to the list. A file that becomes a renamed one keeps its screen under the new name, with the same line at the top. When the rename ends, an open note takes the screen back to the old file. A note that is not added waits over the dock, and "Continue" opens its file first.
 - Notes use the phone sheet of `diff-sheet.tsx`: a tap picks a line, and the sheet has "Add a note".
-- The note dock is one row above the bottom bar ("3 notes · Send"). It opens the composer sheet of the thread.
+- The note dock is one row above the bottom bar ("3 notes · Send"). It opens the composer of the thread in its place, and the bottom bar goes until the composer folds, so the keyboard has room.
 - A long line wraps by default on the phone. A wide diff never scrolls the page sideways.
 
 ### 3.10 Motion
@@ -335,6 +336,10 @@ The owner's rule of 2026-12-30: a reversible choice takes the recommended option
 | 18 | A press on a line number opens the note field in the review | A press picks the line, and the + or a second press opens the field, as in a step diff | A letter typed after a bare pick reaches the shortcuts of the app. The notes are why the owner opens the review |
 | 19 | The browser skips the paint of each diff out of the view (`content-visibility`), and keeps the height that it laid out last. A changed diff is laid out once first | A virtual list with `@tanstack/react-virtual` | With it, 7 to 63 tasks are over 50ms in a scroll of 200 files at 4x CPU slowdown, from 364. A virtual list takes rows out of the page, so the browser cannot find a word in them |
 | 20 | The review looks up the line at the top before each change, and puts it back | The scroll anchor of the browser only | A diff that changes writes its new lines into the rows that are there. The browser keeps the row, and its text is another line |
+| 21 | On a phone, the previous and next buttons and "Viewed" replace the file in the history | Each one adds an entry | Back would go through each file that the owner saw. It has one place to go: the list |
+| 22 | On a phone, "Viewed" goes on past the last file to the first one that is not viewed, and to the list when none is left | Stay on the file. Stop at the end | Gerrit has a key that marks a file and goes to the next one that is not reviewed. No source says what a phone app does at the end |
+| 23 | The "Undo" toast shows on a phone only with "Hide viewed" on, as on the desktop | A toast after each "Viewed" | Without it the file stays in the list, and the previous button goes back to it. A toast at each file would cover the code |
+| 24 | A file of the phone has no fold: a large, deleted or generated file shows its diff at once | "Show diff", as on the desktop | The tap on the file is the request |
 
 ### 6.2 Costly to undo, for the owner
 

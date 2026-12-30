@@ -39,6 +39,7 @@ export const ownerGit: FakeFixture = {
     uncommitted: { files, more: 0 },
     branch: {
       base: "main",
+      commits: 2,
       files: files.map((file) => ({ ...file, uncommitted: true as const })),
       more: 0,
     },
