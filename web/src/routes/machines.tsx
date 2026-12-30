@@ -16,6 +16,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { HOME, machineKey } from "@/api/other-machines"
 import { protocolInfoQuery } from "@/api/protocol-source"
 import {
   appVersionQuery,
@@ -27,6 +28,7 @@ import {
 } from "@/api/remote-machines"
 import { hostName } from "@/api/shell-machines"
 import { useThreadListSnapshot } from "@/app/thread-list"
+import { MachineNumbersRow } from "@/components/machines/machine-numbers"
 import {
   machineNotices,
   serviceNote,
@@ -235,6 +237,7 @@ export function ThisMacCard() {
         }
         state={<StatePill on={on} label={on ? "Online" : "Offline"} />}
       />
+      {on && <MachineNumbersRow machine={HOME} />}
       {working.length === 0 ? (
         <NoRuns />
       ) : (
@@ -482,6 +485,9 @@ export function RemoteMachineCard({
           </DropdownMenu>
         }
       />
+      {link?.state === "up" && link.runnerId !== null && (
+        <MachineNumbersRow machine={machineKey(link.runnerId)} />
+      )}
       {fault !== null && (
         <NoticeRow
           tone="bad"
