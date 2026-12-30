@@ -11,6 +11,7 @@ import * as React from "react"
 
 import {
   entryFrame,
+  frameBytes,
   type ApiCommandDelta,
   type ApiRunDelta,
   type ApiToolOutput,
@@ -535,6 +536,13 @@ export type LoadHistory = (
 /** True for the page that holds the place that a view opens at. */
 export type HoldsPlace = (page: HistoryPage) => boolean
 
+/**
+ * The bytes that a long load gathers before the view draws them. One draw of
+ * 300 turns of 30 KB froze the window for 14s, and draws of this size freeze
+ * it for 1s each. A log of 300 small turns takes about 5 draws.
+ */
+const DRAW_BYTES = 300_000
+
 /** The turns before the first entry of a tail, and their load. */
 export type EarlierTurns = {
   /** The count of turns before the first entry, from the gap or a page. */
@@ -545,7 +553,8 @@ export type EarlierTurns = {
   failed: boolean
   /**
    * Loads the next page, once: a second call while it loads does nothing.
-   * With `holds`, it loads each page back to the one that holds the place. A
+   * With `holds`, it loads more pages at a time: back to the one that holds
+   * the place, or up to `DRAW_BYTES`. The caller asks again for the rest. A
    * call with no `holds` takes the place of such a long load.
    */
   load(holds?: HoldsPlace): void
@@ -698,9 +707,10 @@ export function useThreadLog(
     const controller = new AbortController()
     const { signal } = controller
     // The pages that came and are not in the log yet, as one page. The view
-    // then draws once. A view that drew after each page of 5 turns took 9s to
-    // a hit 300 turns back.
+    // then draws a few times. A view that drew after each page of 5 turns took
+    // 9s to a hit 300 turns back.
     let read: HistoryPage | null = null
+    let bytes = 0
     const land = () => {
       if (read !== null) dispatch({ type: "page", from, page: read })
       read = null
@@ -713,7 +723,11 @@ export function useThreadLog(
         if (signal.aborted) return
         const later: readonly Entry[] = read?.entries ?? []
         read = { ...page, entries: [...page.entries, ...later] }
-        next = holds === undefined || holds(page) ? null : page.before
+        bytes += frameBytes(page.entries)
+        next =
+          holds === undefined || holds(page) || bytes >= DRAW_BYTES
+            ? null
+            : page.before
       }
       land()
     }
