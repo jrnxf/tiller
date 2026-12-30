@@ -1175,7 +1175,7 @@ export function startRunner(options: RunnerOptions): Runner {
     return host.link(event, read).catch(() => false)
   }
 
-  /** Asks the provider of a thread for its title, after its first turn. */
+  /** Asks the provider of a thread for its title, after its first good turn. */
   async function writeTitle(thread: string, turn: string) {
     const provider = hosts.get(thread)?.facts().provider ?? ""
     const titles = options.titles ?? {}

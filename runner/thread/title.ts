@@ -1,8 +1,8 @@
 // The title that the agent writes for a thread (thread screens spec 5.2):
-// after the first turn, one question to the small model of the provider of
+// after the first turn that succeeds, one question to the small model of the provider of
 // the thread, with no tool and no saved session.
 //
-// - A thread gets one try, at the end of its first turn. Nothing keeps a
+// - A thread gets one try, at the end of its first good turn. Nothing keeps a
 //   failed one, so a restart in the middle makes no second call.
 // - The answer is text from outside: `cleanTitle` makes one plain line of it.
 // - The text of the thread is data in the prompt, and it is cut.
@@ -36,7 +36,7 @@ const jsonSchema = {
   additionalProperties: false,
 }
 
-/** What the model reads: the first message, and the answer of the first turn. */
+/** What the model reads: the first message, and the answer of the first good turn. */
 export type TitleInput = { message: string; answer: string | null }
 
 /** Text of the thread, which cannot close its tag in any case or spacing. */

@@ -38,6 +38,7 @@ function setUp(ask: Ask) {
   let driver: FakeDriver | undefined
   let sink: DriverSink | undefined
   let calls = 0
+  let status: "success" | "error" = "success"
   function open() {
     const opened = startRunner({
       folder,
@@ -48,7 +49,10 @@ function setUp(ask: Ask) {
           sink: input.sink,
           script: () => ({
             steps: [{ kind: "hold" }],
-            result: { ...stoppedResult, status: "success", subtype: "success" },
+            result:
+              status === "success"
+                ? { ...stoppedResult, status, subtype: "success" }
+                : stoppedResult,
           }),
         })
         return driver
@@ -70,7 +74,8 @@ function setUp(ask: Ask) {
     if (one === undefined) throw new Error("The list has no such thread.")
     return one
   }
-  const idle = () => waitFor(() => summary().state === "idle", "the turn ends")
+  const idle = () =>
+    waitFor(() => ["idle", "failed"].includes(summary().state), "the turn ends")
   const command = (more: object) =>
     runner.command({ id: crypto.randomUUID(), thread, ...more } as Command)
   return {
@@ -78,6 +83,9 @@ function setUp(ask: Ask) {
     calls: () => calls,
     agentTitle: (title: string) => sink?.titled(title),
     rename: (title: string) => command({ type: "thread.update", title }),
+    nextTurnEnds(how: "success" | "error") {
+      status = how
+    },
     async create() {
       await command({
         type: "thread.create",
@@ -169,6 +177,22 @@ test("a call that gives no answer keeps the first message and comes no more", as
   await t.endTurn()
   expect(t.summary().title).toBe(FIRST)
   expect(t.calls()).toBe(1)
+})
+
+// The bug: my first message fails (no sign-in, no network) or I stop it, the
+// one call is spent on it, and the thread never gets a title.
+test("a first turn that failed asks for no title, and the next good one does", async () => {
+  const t = setUp(() => Promise.resolve({ title: "Unknown error on push" }))
+  t.nextTurnEnds("error")
+  await t.create()
+  await t.endTurn()
+  expect(t.calls()).toBe(0)
+  t.nextTurnEnds("success")
+  await t.send("Try again.")
+  await t.endTurn()
+  await waitFor(() => t.calls() === 1, "the call")
+  await waitFor(() => t.summary().title !== FIRST, "the title")
+  expect(t.summary().title).toBe("Unknown error on push")
 })
 
 // The bug: an ACP agent sends a title with each turn, and the name of the
