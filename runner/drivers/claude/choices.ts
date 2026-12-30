@@ -23,7 +23,7 @@ const modeLabels: Record<PermissionMode, string> = claudeModeNames
 /** What each mode does, as the mode menu says under its name. */
 const modeLines: Record<PermissionMode, string> = {
   default: "Asks before it edits a file or runs a command",
-  acceptEdits: "Edits files, asks before other commands",
+  acceptEdits: "Edits and deletes files, asks for most else",
   plan: "Reads and plans, edits nothing",
   auto: "Works alone, a safety check stops risky steps",
   dontAsk: "Denies each step that would need a question",
