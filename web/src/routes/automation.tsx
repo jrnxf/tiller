@@ -306,7 +306,7 @@ function Detail({
     history: {
       title: reminder ? "Pushes" : "Runs",
       rows: starting && rows !== null ? [startingRow(reminder), ...rows] : rows,
-      empty: emptyWords(automation, now),
+      empty: emptyWords(automation),
       zone: zone === ownZone() ? null : zoneWords(zone),
       ...(isEvent(automation) && {
         status: <GitHubRead automation={automation} runner={detail.runner} />,
@@ -366,7 +366,7 @@ const startingRow = (reminder: boolean): HistoryRow => ({
   thread: null,
 })
 
-function emptyWords(automation: Automation, now: number): string {
+function emptyWords(automation: Automation): string {
   const [none, starts] =
     automation.kind === "reminder"
       ? ["No push yet.", "comes"]
@@ -375,17 +375,13 @@ function emptyWords(automation: Automation, now: number): string {
   if (automation.state === "paused") {
     return `${none} None ${starts} while it is paused.`
   }
-  if (isEvent(automation)) {
-    return `${none} The first one ${starts} with the next event.`
-  }
-  const next = nextTimes(automation.next, zoneOf(automation), now)
-  return next === null
-    ? none
-    : `${none} The first one ${starts} ${inSentence(next.time)}.`
+  return isEvent(automation)
+    ? `${none} The first one ${starts} with the next event.`
+    : none
 }
 
-/** "Active · Next today, 12:00 PM · in 1h" */
-function StateLine({ facts, short }: { facts: DetailFacts; short?: boolean }) {
+/** "Active · Next in 1h" */
+function StateLine({ facts }: { facts: DetailFacts }) {
   const { state, attention, more } = headLine(facts.automation, facts.now)
   return (
     <>
@@ -397,7 +393,7 @@ function StateLine({ facts, short }: { facts: DetailFacts; short?: boolean }) {
       >
         {state}
       </span>
-      {(short === true ? more.slice(0, 1) : more).map((part) => (
+      {more.map((part) => (
         <React.Fragment key={part}> · {part}</React.Fragment>
       ))}
     </>
@@ -750,7 +746,7 @@ function PhoneLayout(layout: LayoutProps) {
         title={automation.name}
         line={
           <span className="truncate num">
-            <StateLine facts={facts} short />
+            <StateLine facts={facts} />
           </span>
         }
         action={deleted ? undefined : <MoreMenu layout={layout} phone />}
@@ -826,7 +822,7 @@ function PhoneLayout(layout: LayoutProps) {
         opener={opener}
       >
         <div data-panel="automation-settings">
-          <SettingsList facts={facts} />
+          <SettingsList facts={facts} when />
         </div>
         <div data-panel="automation-prompt" className="border-t pt-3">
           <Prompt automation={automation} />
@@ -884,7 +880,7 @@ function DetailSkeleton({ phone }: { phone: boolean }) {
     <>
       <PageHeader
         title={<Skeleton className="h-4 w-56 max-w-full" />}
-        sub={<Skeleton render={<span />} className="inline-block h-3 w-40" />}
+        sub={<Skeleton render={<span />} className="inline-block h-3 w-28" />}
       >
         <Skeleton className="size-7" />
         <Skeleton className="h-7 w-16" />
@@ -912,7 +908,6 @@ function DetailSkeleton({ phone }: { phone: boolean }) {
                   <Bars
                     rows
                     widths={[
-                      "w-4/5",
                       "w-11/12",
                       "w-1/2",
                       "w-3/5",

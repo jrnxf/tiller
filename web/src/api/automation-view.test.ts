@@ -138,7 +138,7 @@ test("the next times of one day all name the day, and those of three days none",
   ])
   const days = ["26", "27", "28"].map((day) => at(`2026-12-${day}T09:00:00`))
   expect(nextChips(days, ZONE, NOW).map(({ text }) => text)).toEqual([
-    "Tomorrow, 9:00 AM",
+    "Tomorrow",
     "Sun, Dec 27",
     "Mon, Dec 28",
   ])
