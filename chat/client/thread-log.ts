@@ -17,6 +17,7 @@ import {
   type Cursor,
   type Entry,
   type HistoryPage,
+  PAGE_TURNS_MAX,
   type SessionEvent,
   type SessionFrame,
   type SessionInfo,
@@ -521,11 +522,38 @@ export async function primeThreadLog(
   return log.live ? log : null
 }
 
-/** Loads a history page of the thread (thread protocol 5.14). */
+/**
+ * Loads a history page of the thread (thread protocol 5.14). With no `turns`,
+ * the source gives a page of its own size.
+ */
 export type LoadHistory = (
   before: Cursor,
   signal: AbortSignal,
+  turns?: number,
 ) => Promise<HistoryPage>
+
+/** True for the page that holds the place that a view opens at. */
+export type HoldsPlace = (page: HistoryPage) => boolean
+
+/**
+ * The turns from the cursor back to the page that `holds` a place, or to the
+ * start of the log, as one page. The view then draws once. A view that drew
+ * after each page of 5 turns took 9s to a hit 300 turns back.
+ */
+async function readBackTo(
+  history: LoadHistory,
+  from: Cursor,
+  holds: HoldsPlace,
+  signal: AbortSignal,
+): Promise<HistoryPage> {
+  let page = await history(from, signal, PAGE_TURNS_MAX)
+  const parts = [page.entries]
+  while (page.before !== null && !holds(page)) {
+    page = await history(page.before, signal, PAGE_TURNS_MAX)
+    parts.push(page.entries)
+  }
+  return { ...page, entries: parts.toReversed().flat() }
+}
 
 /** The turns before the first entry of a tail, and their load. */
 export type EarlierTurns = {
@@ -535,8 +563,11 @@ export type EarlierTurns = {
   loading: boolean
   /** True when the last load failed. A new `load` tries again. */
   failed: boolean
-  /** Loads the next page, once: a second call while it loads does nothing. */
-  load(): void
+  /**
+   * Loads the next page, once: a second call while it loads does nothing.
+   * With `holds`, it loads each page back to the one that holds the place.
+   */
+  load(holds?: HoldsPlace): void
 }
 
 /**
@@ -673,34 +704,46 @@ export function useThreadLog(
   }, [source, start])
   // The cursor of the page that loads, and of the page whose load failed.
   // A page that lands moves `before`, so the load of that cursor ends.
-  const [asked, setAsked] = React.useState<Cursor | null>(null)
+  const [asked, setAsked] = React.useState<{
+    from: Cursor
+    holds: HoldsPlace | undefined
+  } | null>(null)
   const [failed, setFailed] = React.useState<Cursor | null>(null)
   React.useEffect(() => {
     if (asked === null || history === undefined) return
+    const { from, holds } = asked
     const controller = new AbortController()
-    history(asked, controller.signal).then(
-      (page) => dispatch({ type: "page", from: asked, page }),
+    const { signal } = controller
+    const read =
+      holds === undefined
+        ? history(from, signal)
+        : readBackTo(history, from, holds, signal)
+    read.then(
+      (page) => dispatch({ type: "page", from, page }),
       () => {
-        if (controller.signal.aborted) return
-        setFailed(asked)
+        if (signal.aborted) return
+        setFailed(from)
         setAsked(null)
       },
     )
     return () => controller.abort()
   }, [asked, history])
   const { before } = log
-  const load = React.useCallback(() => {
-    if (before === null) return
-    setFailed(null)
-    setAsked(before)
-  }, [before])
+  const load = React.useCallback(
+    (holds?: HoldsPlace) => {
+      if (before === null) return
+      setFailed(null)
+      setAsked((now) => (now?.from === before ? now : { from: before, holds }))
+    },
+    [before],
+  )
   const earlier = React.useMemo(
     () =>
       history === undefined || before === null
         ? null
         : {
             count: log.earlier,
-            loading: asked === before,
+            loading: asked?.from === before,
             failed: failed === before,
             load,
           },

@@ -26,6 +26,7 @@ import {
   withEarly,
   withEarlySteers,
   type EarlierTurns,
+  type HoldsPlace,
   type LoadHistory,
   type Outgoing,
   type ThreadEntry,
@@ -779,7 +780,7 @@ function EarlierTurnsSkeleton({
       {failed ? (
         <div className="flex items-center justify-center gap-2 text-ui text-muted-foreground">
           <span>The earlier turns did not load.</span>
-          <Button variant="ghost" size="sm" onClick={load}>
+          <Button variant="ghost" size="sm" onClick={() => load()}>
             Try again
           </Button>
         </div>
@@ -960,8 +961,8 @@ function messageEdges(view: HTMLElement, id: string): Edges | null {
 
 /**
  * Opens the view at the kept message, or at the turn of a hit of the log
- * search. A message in a turn before the tail loads the pages until it
- * shows. The jump stops the follow of the end, so a resize or a new line
+ * search. A message in a turn before the tail loads the pages back to it, in
+ * one step. The jump stops the follow of the end, so a resize or a new line
  * does not move the view, and a cut turn line does not take the focus
  * (spec 5.9). It runs before the first paint, after the items are in place.
  *
@@ -975,6 +976,7 @@ function messageEdges(view: HTMLElement, id: string): Edges | null {
  */
 function RestoreScroll({
   anchor,
+  holds,
   part,
   words,
   earlier,
@@ -986,6 +988,8 @@ function RestoreScroll({
 }: {
   /** The message to open at, or none yet while its page loads. */
   anchor: string | undefined
+  /** True for the page of earlier turns that holds that message. */
+  holds: HoldsPlace
   /** The part of that message to show, for a hit of the log search. */
   part: React.RefObject<HTMLElement | null>
   /** The words of that search. */
@@ -1008,10 +1012,10 @@ function RestoreScroll({
   React.useLayoutEffect(() => {
     if (done.current) return
     // The kept message is in a turn before the tail (thread protocol
-    // 5.14): load the pages until it shows, or until the log starts.
+    // 5.14): load the pages back to it, or to the start of the log.
     if (!shown && more) {
       waited.current = true
-      load?.()
+      load?.(holds)
       return
     }
     // A message that is gone (a log that the runner cut) opens at the end.
@@ -1055,6 +1059,7 @@ function RestoreScroll({
     return () => cancelAnimationFrame(frame)
   }, [
     anchor,
+    holds,
     part,
     words,
     shown,
@@ -1470,6 +1475,14 @@ function Turns({
   const room = React.useRef<HTMLDivElement>(null)
   // The view opens at a hit of the log search, else at a kept message.
   const opensAt = jump !== undefined || restore !== undefined
+  const hitSeq = jump?.place.seq
+  const holdsPlace = React.useCallback<HoldsPlace>(
+    ({ entries }) =>
+      hitSeq === undefined
+        ? entries.some((entry) => entry.turn === restore)
+        : (entries[0]?.seq ?? 0) <= hitSeq,
+    [hitSeq, restore],
+  )
   // No page of earlier turns loads by itself until the scroller has seen
   // the jump, or until the owner scrolls.
   const [restoring, setRestoring] = React.useState(opensAt)
@@ -1717,6 +1730,7 @@ function Turns({
       {opensAt && restoring && (
         <RestoreScroll
           anchor={itemIdOf(itemOf, jump === undefined ? restore : jump.turn)}
+          holds={holdsPlace}
           part={jump?.place.part ?? noPart}
           words={jump?.place.words}
           earlier={earlier}

@@ -577,7 +577,7 @@ A page holds whole turns too, with a stop at 1,000,000 bytes (question 7.3).
 - A page that reaches `seq` 1 holds the entries before the first turn.
 - A cursor of another log answers `cursor_invalid` (400). The stream of the thread has sent `reset` then, and the app reads its tail again.
 - The hub answers from its copy, through the index of turn starts (hub copy spec section 5.5).
-- A page is plain JSON, not a stream. An app loads it when the owner scrolls to the top of the view, and holds the pages in memory while the view is open.
+- A page is plain JSON, not a stream. An app loads it when the owner scrolls to the top of the view, and holds the pages in memory while the view is open. A view that opens at an older entry (a hit of the search, or the kept place) reads pages of 20 turns back to it, and draws them as one page.
 
 ### 5.15 The size limit of an entry
 

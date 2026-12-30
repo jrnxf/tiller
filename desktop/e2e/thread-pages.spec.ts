@@ -59,8 +59,10 @@ const ID = "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1e"
 const MODEL = "claude-opus-5-5"
 const START = Date.UTC(2026, 11, 20, 9)
 // Each page takes about 3s on the Linux CI, where frames come about 1s
-// apart. With 30 turns the restore check took 26s of its 30s there.
-const TURNS = 20
+// apart. With 30 turns the restore check took 26s of its 30s there. A restore
+// reads 20 turns at a time: 2 turns are the tail, 20 are the read back to
+// turn 1, and turn 0 is the page that lands after the jump.
+const TURNS = 23
 
 const PARAGRAPH =
   "The split timer reads the clock of the first rider, and the second rider waits for it. "
@@ -414,7 +416,7 @@ test("a thread opens at the older turn the owner left it at", async () => {
   // Scroll to the top until each page has landed. A set of scrollTop, not
   // a wheel: the browser moves the view for a wheel a frame later (about 1s
   // on the Linux CI), so a wheel still in flight would move the view again
-  // after the scroll to turn 8 below. The first check scrolls with the wheel.
+  // after the scroll to turn 1 below. The first check scrolls with the wheel.
   await expect(async () => {
     await view.evaluate((element) => {
       element.scrollTop = 0
@@ -423,12 +425,12 @@ test("a thread opens at the older turn the owner left it at", async () => {
   }).toPass()
   await expect(view.locator('[data-slot="earlier-turns"]')).toHaveCount(0)
 
-  // The owner reads turn 8, far before the tail. It is the first turn of
+  // The owner reads turn 1, far before the tail. It is the first turn of
   // its page, so after the jump back the skeleton of the earlier turns is
   // right above it, in reach of a load on any screen.
   // Wait for the scroll event too: the view keeps the place from it.
   await view.evaluate(async (element) => {
-    const item = element.querySelector<HTMLElement>('[data-message-id="t8"]')
+    const item = element.querySelector<HTMLElement>('[data-message-id="t1"]')
     if (item === null) return
     const scrolled = new Promise((resolve) => {
       element.addEventListener("scroll", resolve, { once: true })
@@ -437,7 +439,7 @@ test("a thread opens at the older turn the owner left it at", async () => {
       item.getBoundingClientRect().top - element.getBoundingClientRect().top
     await scrolled
   })
-  await expect.poll(topMessage).toBe("t8")
+  await expect.poll(topMessage).toBe("t1")
 
   // A slow frame (as on the Linux CI) sends the scroll event of the jump
   // late, and a page can land before it. Force that order: hold each scroll
@@ -466,20 +468,19 @@ test("a thread opens at the older turn the owner left it at", async () => {
   try {
     // Another screen, then back, in the window.
     await awayAndBack()
-    await expect(view.locator('[data-message-id="t8"]')).toBeVisible()
-    // The next page lands after the jump: the view stays at turn 8.
-    await expect(view.locator('[data-message-id="t7"]')).toBeAttached()
-    await expect.poll(topMessage).toBe("t8")
+    await expect(view.locator('[data-message-id="t1"]')).toBeVisible()
+    // The next page lands after the jump: the view stays at turn 1.
+    await expect(view.locator('[data-message-id="t0"]')).toBeAttached()
+    await expect.poll(topMessage).toBe("t1")
 
-    // The owner leaves while the view loads the pages up to turn 8, after the
-    // first page has landed: the place to keep is still turn 8, not the turn
-    // that the landed page left at the top (a guard of round 4 of the
-    // review). Hold the second page and each page after it.
-    holdPages(2)
+    // The owner leaves while the view reads back to turn 1: the place to
+    // keep is still turn 1, not the turn of the tail at the top (a guard of
+    // round 4 of the review). The view draws once, when it has turn 1, so
+    // only the tail is there while the read waits.
+    holdPages(1)
     await awayAndBack()
-    // The first page (turns 13 to 17) lands, and the second waits.
-    await expect(view.locator('[data-message-id="t13"]')).toBeAttached()
-    await expect.poll(() => hold?.count ?? 0).toBeGreaterThanOrEqual(2)
+    await expect.poll(() => hold?.count ?? 0).toBeGreaterThanOrEqual(1)
+    await expect(messages).toHaveCount(2)
     // The view moves during the restore, as the scroller moves it in a dev
     // build (React StrictMode). A view at the top does not move by itself
     // when a page lands above it, so move it by script: that is not a
@@ -493,8 +494,8 @@ test("a thread opens at the older turn the owner left it at", async () => {
     })
     await awayAndBack()
     openHold()
-    await expect(view.locator('[data-message-id="t8"]')).toBeVisible()
-    await expect.poll(topMessage).toBe("t8")
+    await expect(view.locator('[data-message-id="t1"]')).toBeVisible()
+    await expect.poll(topMessage).toBe("t1")
     hold = null
   } finally {
     // The next checks need each scroll event on time.
@@ -507,7 +508,7 @@ test("a restore into an older turn shows no tail turn before the jump", async ()
   await page.goto(`app://app/threads/${ID}`)
   const view = page.locator('[data-slot="thread-view"] [aria-label="Thread"]')
   const messages = view.locator("[data-message-id]")
-  // The owner reads turn 8, two pages before the tail.
+  // The owner reads turn 8, far before the tail.
   await expect(async () => {
     await view.evaluate((element) => {
       element.scrollTop = 0
@@ -602,7 +603,7 @@ test("a margin press while the first page lands keeps the restore", async () => 
   await page.goto(`app://app/threads/${ID}`)
   const view = page.locator('[data-slot="thread-view"] [aria-label="Thread"]')
   const messages = view.locator("[data-message-id]")
-  // The owner reads turn 3, three pages before the tail.
+  // The owner reads turn 3, far before the tail.
   await expect(async () => {
     await view.evaluate((element) => {
       element.scrollTop = 0
@@ -629,8 +630,8 @@ test("a margin press while the first page lands keeps the restore", async () => 
   await expect(messages).toHaveCount(2)
 
   // The owner presses the side margin of the view, on the view itself, and
-  // holds the press while the pages land. The pages move the turns of the
-  // tail with no scroll of the owner, so the jump to turn 3 still comes.
+  // holds the press while the content moves and the turns land. That is no
+  // scroll of the owner, so the jump to turn 3 still comes.
   const at = await view.evaluate((element) => {
     const box = element.getBoundingClientRect()
     for (let x = box.left + 2; x < box.left + 16; x += 2) {
@@ -644,21 +645,19 @@ test("a margin press while the first page lands keeps the restore", async () => 
   await page.mouse.move(at?.x ?? 0, at?.y ?? 0)
   await page.mouse.down()
   try {
-    // The first page lands with no scroll, and the second page moves the
-    // view to keep its place. Hold the third page until the scroll event
-    // of that move has come: a slow frame (as on Linux) can bring the
-    // third page and the jump before it, and the check then proves nothing.
-    const first = openHold
-    holdPages(2)
-    first()
-    await expect(view.locator('[data-message-id="t8"]')).toBeAttached()
-    await expect.poll(() => hold?.count ?? 0).toBeGreaterThanOrEqual(2)
-    await page.evaluate(
-      () =>
-        new Promise((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(done)),
-        ),
-    )
+    // The content above the view grows, and the view scrolls by the same
+    // amount to keep its place, as for an image that loads. By script: the
+    // turns land in one step, and the jump can come before their scroll.
+    await messages.first().evaluate(async (item) => {
+      const view = item.closest('[aria-label="Thread"]')
+      if (view === null || !(item instanceof HTMLElement)) return
+      const scrolled = new Promise((resolve) => {
+        view.addEventListener("scroll", resolve, { once: true })
+      })
+      item.style.marginTop = "200px"
+      view.scrollTop += 200
+      await scrolled
+    })
     openHold()
     await expect(view.locator('[data-message-id="t3"]')).toBeVisible()
     await expect.poll(topMessage).toBe("t3")
