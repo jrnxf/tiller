@@ -42,6 +42,7 @@ import * as React from "react"
 
 import { HOME, useOtherMachines } from "@/api/other-machines"
 import { useOwnMachine } from "@/api/own-machine"
+import { useUnsentThreads } from "@/api/unsent-threads"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
 import { AutomationMark } from "@/components/automation-mark"
 import { OwnerButtons, useRowCommands } from "@/components/full-list"
@@ -62,6 +63,7 @@ import { TaskMark } from "@/components/task-mark"
 import { RowStatus } from "@/components/thin-sidebar"
 import { WaitingThreads } from "@/components/thread/waiting-threads"
 import { Skeleton } from "@/components/ui/skeleton"
+import { UnsentRows } from "@/components/unsent-rows"
 import { QuotaMeta, useQuota } from "@/components/workspace/parts"
 import { useClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
@@ -549,6 +551,7 @@ export function PhoneHomeSkeleton() {
 /** The home list with no row: no threads, or a machine that is away. */
 function EmptyHome({ view }: { view: RunnerView }) {
   const machine = useOwnMachine()
+  const drafts = useUnsentThreads().length > 0
   if (isAway(view, HOME)) {
     return (
       <div
@@ -567,6 +570,8 @@ function EmptyHome({ view }: { view: RunnerView }) {
   }
   // Each other state has its words in the banner above.
   if (view.state !== "ok" && view.state !== "restarting") return null
+  // The drafts are in the list, so it is not empty.
+  if (drafts) return null
   return (
     <p className="py-6 text-center text-sm text-muted-foreground">
       No threads yet.
@@ -675,6 +680,7 @@ export function PhoneHome() {
         <UsageLine />
         <WaitingThreads phone />
         <LostCommands phone />
+        <UnsentRows phone />
         {!snapshot.loaded ? (
           <ListSkeleton />
         ) : empty ? (
