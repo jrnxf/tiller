@@ -52,7 +52,7 @@ The time for the first answer with the table, on a machine under load:
 | The same, 100 lines each, no file alike | 63ms | 4ms | 0 |
 | The same, 5,000 lines each (over the limit) | 280ms | 16ms | 97 |
 
-Each later diff took about 16ms, and about 13ms before this issue. In the browser, 200 renamed files took 13s to 20s to become 200 rows, with one task over 50ms (54ms). With 16 renames in the view, the line under the eye moved 0px over 95 frames. With 24 renames above it, the review of the pull request measured a drift of 12px, in steps of 0.5px to 1px.
+Each later diff took about 16ms, and about 13ms before this issue. In the browser, 200 renamed files took 13s to 20s to become 200 rows, with one task over 50ms (54ms). With 16 renames in the view, the line under the eye moved 0px over 95 frames. With 24 renames above it, the line stayed within 0.5px over 220 frames. It moved 12px before the scroll kept the part of a px that it could not scroll.
 
 ## Acceptance check
 

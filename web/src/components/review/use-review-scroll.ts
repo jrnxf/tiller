@@ -265,6 +265,11 @@ export function useReviewScroll({
     look()
   }, [layout, scroller, look])
 
+  /**
+   * The part of a px that the last `hold` could not scroll. A scroll goes by
+   * whole px, so without it each change of a series moves the line a little.
+   */
+  const rest = React.useRef({ top: -1, px: 0 })
   const hold = React.useCallback(
     (before: Shown, after: Shown) => {
       // At the start of the page there is no line above the view.
@@ -293,6 +298,7 @@ export function useReviewScroll({
           moveTo(scroller, now.offsetTop)
           look(after.order)
         }
+      const owed = rest.current.top === scroller.scrollTop ? rest.current.px : 0
       const top = scroller.getBoundingClientRect().top
       // The line under the header that sticks. Its file can be the next one.
       let path: string | undefined
@@ -330,11 +336,18 @@ export function useReviewScroll({
         const line = to === null ? null : lineTop(now, to.to)
         const far =
           next === same && line !== null && from !== null
-            ? line - from
+            ? line - from + owed
             : next === path
-              ? now.getBoundingClientRect().top - start
+              ? now.getBoundingClientRect().top - start + owed
               : now.getBoundingClientRect().top - top
-        if (Math.abs(far) >= 0.5) moveTo(scroller, scroller.scrollTop + far)
+        const old = scroller.scrollTop
+        if (Math.abs(far) >= 0.5) moveTo(scroller, old + far)
+        const left = far - (scroller.scrollTop - old)
+        // More than a px: the page ends there.
+        rest.current = {
+          top: scroller.scrollTop,
+          px: Math.abs(left) < 1 ? left : 0,
+        }
         // The line went away from the header that the jump holds, or that file
         // left. The line is what the owner reads, so the jump ends here.
         const is = past()
