@@ -74,7 +74,7 @@ import {
 import * as React from "react"
 import { flushSync } from "react-dom"
 
-import { useUnsentThreads } from "@/api/unsent-threads"
+import { useHasUnsentThreads } from "@/api/unsent-threads"
 import { useReportShown, useThreadListSnapshot } from "@/app/thread-list"
 import {
   bandsOpenMs,
@@ -759,7 +759,7 @@ export function ThinSidebar({
 }) {
   const snapshot = useThreadListSnapshot()
   const settings = useSettings()
-  const hasDrafts = useUnsentThreads().length > 0
+  const hasDrafts = useHasUnsentThreads()
   const { folds, toggle } = useFolds(FOLDS_KEY)
   const openChildren = useFolds(OPEN_CHILDREN_KEY, OPEN_CHILDREN_MAX)
   /** The parents whose finished children show. A reload closes them. */
@@ -1225,6 +1225,10 @@ export function ThinSidebar({
     observer.observe(node)
     return () => observer.disconnect()
   }, [])
+  // "Needs you" takes the groups away, and the observer with them.
+  React.useLayoutEffect(() => {
+    if (listNode.current !== null) setListTop(listNode.current.offsetTop)
+  }, [needsOnly])
   const estimateSize = React.useCallback(
     (index: number) => estimateOf(items[index], shapeOf),
     [items, shapeOf],

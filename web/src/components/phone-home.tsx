@@ -42,7 +42,7 @@ import * as React from "react"
 
 import { HOME, useOtherMachines } from "@/api/other-machines"
 import { useOwnMachine } from "@/api/own-machine"
-import { useUnsentThreads } from "@/api/unsent-threads"
+import { useHasUnsentThreads } from "@/api/unsent-threads"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
 import { AutomationMark } from "@/components/automation-mark"
 import { OwnerButtons, useRowCommands } from "@/components/full-list"
@@ -551,7 +551,7 @@ export function PhoneHomeSkeleton() {
 /** The home list with no row: no threads, or a machine that is away. */
 function EmptyHome({ view }: { view: RunnerView }) {
   const machine = useOwnMachine()
-  const drafts = useUnsentThreads().length > 0
+  const drafts = useHasUnsentThreads()
   if (isAway(view, HOME)) {
     return (
       <div
