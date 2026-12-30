@@ -574,7 +574,8 @@ function PullRequests({
   onCommand: (command: PanelCommand) => void
   canStop: boolean
   pending: boolean
-  why: string
+  /** Null while the first read of the changes runs. */
+  why: string | null
 }) {
   if (panel.count === 0) {
     return (
@@ -583,7 +584,13 @@ function PullRequests({
         className="flex flex-col gap-1 rounded-lg border px-3.25 py-3"
       >
         <p className="text-ui font-medium">No pull request yet</p>
-        <p className="text-xs text-muted-foreground">{why}</p>
+        <p className="text-xs text-muted-foreground">
+          {why ?? (
+            <Skeleton render={<span />} className="box-decoration-clone">
+              <span className="invisible">{shipWhy({ kind: "none" })}</span>
+            </Skeleton>
+          )}
+        </p>
       </section>
     )
   }
@@ -1195,7 +1202,7 @@ function Changes({
   const sum = list === null ? null : changesSum(list)
   const hasFiles = list !== null && list.files.length > 0
   const shown = step.kind === "step" ? step : null
-  const line = step.kind === "filtered" ? step.line : (shown?.waits ?? null)
+  const line = step.kind === "blocked" ? step.line : (shown?.waits ?? null)
   const section = React.useRef<HTMLElement>(null)
   // Runs while the cause is still in the page, so focus never falls to the
   // body, and no focus trap moves it elsewhere first.
@@ -1936,16 +1943,20 @@ function FolderDetail({
 // --- The panel ----------------------------------------------------------------
 
 /**
- * Why a thread has no pull request yet: the GitHub sign-in of the runner
- * first (tools for threads spec 5.9), then its open card and its state.
+ * Why a thread has no pull request yet: a repository that can never have
+ * one, then the GitHub sign-in of the runner (tools for threads spec 5.9),
+ * then its open card and its state.
  */
 function noPullRequestWhy(
   log: ThreadLog,
   turns: readonly ThreadTurn[],
   info: SourceInfo | null,
-  hasGitStep: boolean,
+  step: GitStep,
   machineKey: string,
-) {
+): string | null {
+  const changes = log.state?.changes
+  if (typeof changes === "object" && changes.offGithub === true)
+    return "Pull requests need an origin remote on github.com."
   const github = info === null ? "unknown" : githubSignInOf(info)
   const machine = ownMachine(info?.name, machineKey).inline
   if (github === "signed_out")
@@ -1959,12 +1970,37 @@ function noPullRequestWhy(
     case "waiting":
       return "Waits for you in the thread."
     case "working":
-      return "It opens one when the work is done."
+      return "The agent opens one when the work is done."
     default:
-      // The owner's git step of the Changes head leads to one.
-      return hasGitStep
-        ? "Commit, push and open one under Changes."
-        : "Nothing to ship."
+      // Before the first read, nobody knows what is left to ship.
+      if (log.state === null || changes === "reading")
+        return log.state?.changesError === undefined
+          ? null
+          : "Could not read the changes."
+      return shipWhy(step)
+  }
+}
+
+/** The way from the owner's git step of the Changes head to a pull request. */
+function shipWhy(step: GitStep): string {
+  if (step.kind === "none") return "Nothing to ship."
+  if (step.kind === "step") {
+    switch (step.id) {
+      case "git-commit":
+        return "Commit, push and open one under Changes."
+      case "git-push":
+        return "Push and open one under Changes."
+      case "pr-create":
+        return "Open one under Changes."
+    }
+  }
+  switch (step.by) {
+    case "filtered":
+      return "Commit from a terminal, then push and open one under Changes."
+    case "unborn":
+      return "The repository has no commit yet."
+    default:
+      return "Make a branch for the work first."
   }
 }
 
@@ -2351,6 +2387,17 @@ export function ThreadPanel({
       ? null
       : pullRequestUrl(reviewPr.pr.repository ?? repository, reviewPr.pr.number)
 
+  // A thread in no repository has nothing to ship. Before the first frame,
+  // a place with no folder is one already, so nothing shows and then goes.
+  const threadPlace = start?.place ?? summary?.place
+  const noGit =
+    threadPlace !== undefined &&
+    threadPlace.repository === undefined &&
+    (log.state === null
+      ? threadPlace.folder === undefined
+      : log.state.changes === undefined)
+  const showsGit = !noGit || panel.count > 0
+
   return (
     <aside
       ref={asideRef}
@@ -2366,42 +2413,46 @@ export function ThreadPanel({
           "-mx-4 -mt-1 w-auto overflow-visible border-l-0 bg-transparent pb-0 text-sm",
       )}
     >
-      <PullRequests
-        panel={panel}
-        onPick={setPicked}
-        repository={repository}
-        now={now}
-        onCommand={send}
-        canStop={turn !== null && log.state?.can.cancel === true}
-        pending={pending}
-        why={noPullRequestWhy(
-          log,
-          turns,
-          info,
-          gitStep(log.state?.changes, {
-            busy: false,
-            openPullRequest: panel.items.length > 0,
-            mergedHeads,
-          }).kind === "step",
-          machineKey,
-        )}
-      />
+      {showsGit && (
+        <PullRequests
+          panel={panel}
+          onPick={setPicked}
+          repository={repository}
+          now={now}
+          onCommand={send}
+          canStop={turn !== null && log.state?.can.cancel === true}
+          pending={pending}
+          why={noPullRequestWhy(
+            log,
+            turns,
+            info,
+            gitStep(log.state?.changes, {
+              busy: false,
+              openPullRequest: panel.items.length > 0,
+              mergedHeads,
+            }),
+            machineKey,
+          )}
+        />
+      )}
       {failure !== null && (
         <p role="alert" className="-mt-3 text-xs wrap-anywhere text-fail">
           {failure}
         </p>
       )}
-      <GitChanges
-        key={threadId}
-        client={client}
-        threadId={threadId}
-        session={log.state}
-        openPullRequest={panel.items.length > 0}
-        mergedHeads={mergedHeads}
-        branch={start?.place.branch ?? summary?.place.branch ?? null}
-        offsetMs={log.clockOffsetMs}
-        reviewUrl={reviewUrl}
-      />
+      {showsGit && (
+        <GitChanges
+          key={threadId}
+          client={client}
+          threadId={threadId}
+          session={log.state}
+          openPullRequest={panel.items.length > 0}
+          mergedHeads={mergedHeads}
+          branch={start?.place.branch ?? summary?.place.branch ?? null}
+          offsetMs={log.clockOffsetMs}
+          reviewUrl={reviewUrl}
+        />
+      )}
       <ChildThreads
         threads={children}
         model={model}
