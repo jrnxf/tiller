@@ -784,7 +784,12 @@ function NotedRows({
       setBare(null)
     })
     if (afterAdd !== undefined) {
-      if (tab !== null) focusCell(tab)
+      // A field that came back has no last press, so its own line takes the
+      // focus. The first line of the file would scroll the view away.
+      const at = pick?.b ?? -1
+      const side = sides.find((one) => hasCell(lines, at, one))
+      const back = active === null && side ? { side, index: at } : tab
+      if (back !== null) focusCell(back)
       afterAdd(send)
       return
     }
