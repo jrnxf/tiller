@@ -204,13 +204,26 @@ test("a Claude call through a symlink hides where it writes", () => {
     label: "Why",
     value: `${file} resolves through a symlink to /home/user/⟨U+202E⟩.ssh/config.`,
   })
-  // A reason that only says that the call needs an answer.
+  // A reason that says only what the card shows already.
   for (const reason of [
     "This command requires approval",
-    "Claude requested permissions to write to /home/user/a, but you haven't granted it yet.",
+    `Claude requested permissions to write to ${file}, but you haven't granted it yet.`,
   ]) {
     expect(why(reason)).toEqual({ label: "File", value: file })
   }
+})
+
+// Bug: a command reaches a file outside the project through `cd` and a
+// variable. Only the reason of Claude Code names it, and the card left it out.
+test("a Claude command hides the file that it writes", () => {
+  const reason =
+    "Claude requested permissions to write to /home/user/.ssh/authorized_keys, but you haven't granted it yet"
+  const card = claudeCard(
+    "Bash",
+    { command: 'cd ../.. && echo "$KEY" >> $D/authorized_keys' },
+    { decisionReason: reason },
+  )
+  expect(card.fields[0]).toEqual({ label: "Why", value: reason })
 })
 
 // Bug: the size limit of an entry counts bytes of JSON, and a text with a

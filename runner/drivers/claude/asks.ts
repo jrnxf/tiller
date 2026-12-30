@@ -214,16 +214,41 @@ function fieldsOf(toolName: string, input: Input, said: string): Field[] {
 // fact, such as a symlink out of the folder, always shows.
 const GENERIC_REASONS = [
   /^This (?:\S+ )?command requires approval$/,
-  /^[\w .-]+ requires permission$/,
-  /^Claude requested permissions to .*, but you haven't granted it yet$/,
+  /^\w+ requires permission$/,
   /^Current permission mode \([^()]*\) requires approval for this \S+ command$/,
 ]
 
-/** Why Claude Code asks, when it says more than that it asks. */
-function whyField(reason = ""): Field[] {
+// The reason that names the tool, or the path that the call touches.
+const REQUESTED =
+  /^Claude requested permissions to (?:use|read from|write to|edit|glob) (.+), but you haven't granted it yet$/
+
+/**
+ * True when the card already shows what the reason names: the tool, or the
+ * path in the row of the file. A command can reach a path with no word of
+ * it (`cd ../..`, a variable), so there the reason is a fact of its own.
+ */
+function named(reason: string, toolName: string, fields: Field[]): boolean {
+  const name = REQUESTED.exec(reason)?.[1]
+  if (name === undefined) return false
+  if (name === toolName) return true
+  const text = textOf(partsOf(name))
+  return fields.some(
+    ({ label, value, raw = false }) =>
+      label === (raw ? "path" : "File") && textOf(value) === text,
+  )
+}
+
+/** Why Claude Code asks, when it says more than the rest of the card. */
+function whyField(reason = "", toolName: string, fields: Field[]): Field[] {
   const text = reason.trim()
   const plain = text.replace(/\.$/, "")
-  if (text === "" || GENERIC_REASONS.some((one) => one.test(plain))) return []
+  if (
+    text === "" ||
+    GENERIC_REASONS.some((one) => one.test(plain)) ||
+    named(plain, toolName, fields)
+  ) {
+    return []
+  }
   return [{ label: "Why", value: partsOf(text, true) }]
 }
 
@@ -260,14 +285,12 @@ export function claudeCard(
   if (toolName === EXIT_PLAN_TOOL) {
     return { question, effect: description, fields: [], input }
   }
+  const fields = fieldsOf(toolName, input, description)
   return shownCall(
     {
       question: flat(question),
       effect: repeats(description, input) ? [] : line(description),
-      fields: [
-        ...whyField(decisionReason),
-        ...fieldsOf(toolName, input, description),
-      ],
+      fields: [...whyField(decisionReason, toolName, fields), ...fields],
     },
     input,
   )
