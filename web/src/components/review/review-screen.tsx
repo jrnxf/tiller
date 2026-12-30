@@ -226,7 +226,7 @@ export function ReviewScreen({
   const held = openNotesOf(threadId)
   const openNote = React.useCallback(() => {
     const note = held.read()
-    return note === null || note.parked ? null : note.file
+    return note === null || note.parked ? null : note
   }, [held])
   const {
     current,

@@ -13,12 +13,14 @@
 import * as React from "react"
 
 import { type FileRead, fileContent, nearestFile } from "@/api/review"
+import { movedRows } from "@/components/notes/diff-anchor"
 import { nearestRow } from "@/components/notes/diff-move"
 import { lineBelow, lineTop } from "@/components/notes/diff-place"
 
 import type { ChangedFile, DiffLine } from "@jrnxf/tiller/chat/client"
 
 import type { Shown } from "./keep-line"
+import type { OpenNote } from "@/components/notes/open-note"
 
 /** A box is at a part of a px, and the scroll is not. */
 const SAME_PX = 2
@@ -81,8 +83,8 @@ export function useReviewScroll({
   order: readonly ChangedFile[]
   /** The new path of each old path that has no box now. */
   moved: ReadonlyMap<string, string>
-  /** The file of the open note, or null. */
-  noted: () => string | null
+  /** The note of the open field, or null. */
+  noted: () => OpenNote | null
   /** The rail has a filter. */
   filtered: boolean
   /** Changes when the rows take another shape: the layout, wrap, width. */
@@ -313,14 +315,18 @@ export function useReviewScroll({
       }
       const box = boxes.current.get(path ?? "")
       if (path === undefined || box === undefined) return null
-      // The lines of the open note go to the renamed file, and the view too.
-      const same = (path === noted() && moved.get(path)) || path
       const lines = linesOf(before, path, before.reads.get(path))
       const line = lineBelow(box, edge)
-      const to = line === null ? null : nearestLine(line)
-      const from = to === null ? null : lineTop(box, to.from)
+      const own = spotIn(path, line)
       const start = box.getBoundingClientRect().top
-      const next = nearestFile(before.order, after.order, same)
+      // The lines of the open note go to the renamed file, or back to the old
+      // one, and the view goes with them.
+      const note = noted()
+      const goes =
+        note?.file === path ? (moved.get(note.on.file) ?? note.on.file) : path
+      const follows =
+        goes !== path && after.order.some((one) => one.path === goes)
+      const noteSpot = follows ? spotIn(goes, noteRow() ?? line) : null
       // How far the view is from the file of the last jump. Null with none.
       const past = () => {
         const pinned = boxes.current.get(pin.current ?? "")
@@ -330,13 +336,17 @@ export function useReviewScroll({
       }
       const was = past()
       return () => {
-        if (next === null) return
-        const now = boxes.current.get(next)
+        const line = noteSpot?.() ?? own()
+        const stays = after.order.some((one) => one.path === path)
+        const next =
+          follows && !stays
+            ? goes
+            : nearestFile(before.order, after.order, path)
+        const now = next === null ? undefined : boxes.current.get(next)
         if (now === undefined) return
-        const line = to === null ? null : lineTop(now, to.to)
         const far =
-          next === same && line !== null && from !== null
-            ? line - from + owed
+          line !== null
+            ? line + owed
             : next === path
               ? now.getBoundingClientRect().top - start + owed
               : now.getBoundingClientRect().top - top
@@ -357,10 +367,39 @@ export function useReviewScroll({
         look(after.order)
       }
 
-      function nearestLine(index: number) {
-        const now = linesOf(after, same, after.reads.get(same))
-        if (now === lines) return { from: index, to: index }
-        return nearestRow(lines, now, index)
+      /** Gives how far the line went, or null when it does not show there. */
+      function spotIn(file: string, index: number | null) {
+        const now = linesOf(after, file, after.reads.get(file))
+        const to =
+          index === null
+            ? null
+            : now === lines
+              ? { from: index, to: index }
+              : nearestRow(lines, now, index)
+        const from =
+          to === null || box === undefined ? null : lineTop(box, to.from)
+        return () => {
+          const next = boxes.current.get(file)
+          const line =
+            to === null || next === undefined ? null : lineTop(next, to.to)
+          return line === null || from === null ? null : line - from
+        }
+      }
+
+      /** The line of the open note, when it is in the view. */
+      function noteRow(): number | null {
+        if (note === null || box === undefined || scroller === null) return null
+        const { a, b } = note
+        const rows = movedRows(
+          note.lines,
+          [Math.min(a, b), Math.max(a, b)],
+          lines,
+        )
+        const at = rows === null ? null : lineTop(box, rows[1])
+        const end = scroller.getBoundingClientRect().bottom
+        return rows !== null && at !== null && at >= edge && at < end
+          ? rows[1]
+          : null
       }
     },
     [scroller, look, moved, noted],
