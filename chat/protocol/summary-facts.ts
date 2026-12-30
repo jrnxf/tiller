@@ -34,6 +34,7 @@ import { LINE_MARK } from "./title"
 
 import type {
   ApprovalEvent,
+  ApprovalUpdateEvent,
   BackgroundAgentsEvent,
   CostEvent,
   Json,
@@ -119,6 +120,8 @@ export type SummaryFold = {
   more: Map<string, TurnMore>
   /** The tool of each card of the log, by the id of the card. */
   tools: Map<string, string>
+  /** The latest event of each approval card with no answer yet, by its id. */
+  asks: Map<string, LatestEvent>
   /** The events after the last `result`, in any turn or none. */
   segment: Segment
   /**
@@ -150,6 +153,7 @@ export function emptySummaryFold(): SummaryFold {
     ends: emptyTurnEnds(),
     more: new Map(),
     tools: new Map(),
+    asks: new Map(),
     segment: { fold: EMPTY_TURN_FOLD, more: { resultAt: null } },
     looseEnd: null,
     reply: null,
@@ -440,6 +444,33 @@ function replyOf(
     : latest
 }
 
+/**
+ * The latest event after an entry of an approval card, or null when the entry
+ * changes none. A card that got its answer asks for nothing: a row that shows
+ * it goes to the newest card that still waits, else to the call of the card.
+ */
+function askOf(
+  fold: SummaryFold,
+  event: Entry["event"],
+  latest: LatestEvent | null,
+): LatestEvent | null {
+  if (event.type === "approval" && latest !== null) {
+    fold.asks.set((event as ApprovalEvent).id, latest)
+  }
+  if (event.type !== "approval.update") return null
+  const { id } = event as ApprovalUpdateEvent
+  const ask = fold.asks.get(id)
+  fold.asks.delete(id)
+  if (ask?.kind !== "approval" || fold.facts.latestEvent !== ask) return null
+  return (
+    [...fold.asks.values()].at(-1) ?? {
+      kind: "tool",
+      tool: ask.tool,
+      arg: ask.arg,
+    }
+  )
+}
+
 function noteMore(more: TurnMore, entry: Entry) {
   const { event } = entry
   if (event.type === "result") more.resultAt = entry.at
@@ -684,7 +715,8 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     fold.segment = { fold: EMPTY_TURN_FOLD, more: { resultAt: null } }
   }
   noteSpent(fold.spent, event)
-  const latest = replyOf(fold, turn, latestOf(event))
+  const own = replyOf(fold, turn, latestOf(event))
+  const latest = askOf(fold, event, own) ?? own
   const { usd, steps } = fold.spent
   const spent =
     usd === fold.facts.spent.usd && steps === fold.facts.spent.steps
