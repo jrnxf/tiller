@@ -1,6 +1,6 @@
 # Spec: the full-screen review of a thread's changes
 
-Status: planned on 2026-12-30. Not built. The owner asked for this build on 2026-12-30 and is away while it runs, so each pick below is a pick of the planner or of the coordinator, under the owner's rule of that day (section 6).
+Status: planned on 2026-12-30. Not built. The owner asked for this build on 2026-12-30, so each pick below is a pick of the planner or of the coordinator, under the owner's rule of that day (section 6).
 
 This spec is the "spec of its own" that the [thread screens spec](../thread-screens/spec.md) names in its sections 5.11, 6.1 item 6, 6.3 item 5 and 10. It reads the [notes spec](../notes/spec.md) (sections 5.4 and 10) for notes on lines.
 
@@ -31,7 +31,7 @@ The owner reads each change of a thread in the app, file by file, and tells the 
 | An uncaught error in a changes read ends the runner and each of its threads. Code on that path must not throw | Found in a review of an earlier pull request on `runner/thread/changes.ts` |
 | A click on a file row of the panel opens nothing. The comment says: "A click on the row stays free for the full-screen review." "Open PR" links to GitHub | `web/src/components/thread/thread-panel.tsx`, `FileRow` and `Changes` |
 | The diff rows exist: unified and split, a gutter that takes notes on a line or a range, with the keyboard, and a phone sheet. One layout choice holds for each diff of the app. A phone always shows unified | `web/src/components/notes/diff-gutter.tsx`, `diff-layout.ts`, `diff-sheet.tsx` |
-| Long diffs draw in chunks of 50 rows from 100 rows up. Measured at 4x CPU slowdown: a write of 10,000 lines took 8.6s to open before the chunks | `web/src/components/notes/diff-window.tsx` |
+| Long diffs draw in chunks of 50 rows from 100 rows up, only when `DiffRows` gets `windowed`. `DiffCard` sets it for a capped card only. Measured at 4x CPU slowdown: a write of 10,000 lines took 8.6s to open before the chunks | `web/src/components/notes/diff-window.tsx` |
 | A larger surface exists for the diffs of one turn: a dialog with a rail of files and the notes of the draft | `web/src/components/notes/diff-surface.tsx` |
 | `parseHunks` turns the rows of a unified diff into `DiffLine` rows with old and new line numbers | `chat/client/steps.ts` |
 | The diff anchor of a note takes `source: { commit }` for a branch diff. The schema holds it already | `chat/protocol/session.ts`, `DiffAnchor` |
@@ -72,7 +72,7 @@ The counts that the picks use:
 
 ### 3.1 The route and the entries
 
-- The review is a route: `/threads/$threadId/review`, with the search fields `view` (`uncommitted` or `branch`) and `file` (a path of the list). A route gives Back and Forward, a link that opens at a file, and the push stack of the phone, with no code of its own for them.
+- The review is a child route of the thread route: `/threads/$threadId/review`, with the search fields `changes` (`uncommitted` or `branch`) and `file` (a path of the list). It keeps `machine` from the thread route. The thread page stays mounted and draws the review in a slot, as it draws the family views, so the stream, the draft files and the outgoing messages stay. A route gives Back and Forward, a link that opens at a file, and the push stack of the phone, with no code of its own for them.
 - It takes the main area of the app: the conversation and the thread panel give way. The sidebar keeps its state.
 - **Entries:**
   1. A click on a file row of the Changes section opens the review at that file, in the view that the panel shows.
@@ -111,7 +111,7 @@ It answers one file:
 |---|---|
 | `path` | The path that was asked |
 | `diff` | The unified diff of the file as text, with 3 lines of context. Absent for a file with no text diff |
-| `state` | `text`, `binary`, `too_large`, `unreadable` or `gone` (the file left the view since the list) |
+| `state` | `text`, `binary`, `too_large` or `unreadable`. A file that left the view answers 404 `file_unknown` |
 | `key` | A short hash of the diff text, or of the size and time of a file with no text. The viewed mark and the stale check compare it |
 | `commit` | The full id of the commit that the view compares against: `HEAD` for `uncommitted`, the merge-base for `branch` |
 | `head` | The full id of `HEAD` at the read |
@@ -119,9 +119,9 @@ It answers one file:
 
 - **One file for each request.** The review asks for a file when it comes near the view, at most 4 at one time. So an answer has a size limit, a list of 200 files costs nothing until the owner scrolls, and one bad file fails alone. T3 Code loads the files of a long diff on demand the same way.
 - **The limits.** A diff over 1 MiB of text or 20,000 rows comes back `cut` at that point. A file over 8MB on either side is `too_large`, as the list already leaves it `uncounted`. [Issue 01](issues/01-diff-of-a-changed-file.md) measures both numbers and may change them.
-- **Safety.** The runner serves a diff only for a path that is in the list of that view at the read. It passes the path to git after `--`, never through a shell, and it never follows the path itself. A path that is not in the list answers 404. A read has the time limit of a changes read, and no failure throws (section 2.1).
+- **Safety.** The runner serves a diff only for a path that is in the list of that view at the read. Git never compares a file on disk: the runner reads both sides and makes the diff itself. It follows no link. A path that is not in the list answers 404. A read has the time limit of a changes read, and no failure throws (section 2.1).
 - **The door.** The path joins `DOOR_PATHS`, so the phone reads it. It names file contents of the thread's folder, as the events of the thread already do.
-- **Additive.** A source with no such path gives 404, and the review then says "This source shows no diffs." The protocol only grows (protocol rule 7).
+- **Additive.** A 404 with the code `file_unknown` means that the file left the view. Any other 404 means a source with no such path, and the review then says "This source shows no diffs." The protocol only grows (protocol rule 7).
 
 ### 3.4 The states
 
@@ -139,7 +139,7 @@ It answers one file:
 | A new file | Every line added. In the split view it spans both columns, as GitHub does since 2026-10-22 |
 | A renamed file | Until [issue 09](issues/09-renamed-files.md): one deleted file and one new file, as the list gives them. After it: one file with "old path → new path" and only its changed lines |
 | `unreadable` or `unsearchable` | The row and the header show the mark of the panel. The box says why no diff shows |
-| `gone` | The file leaves the page at the next list. Until then its box says "This file has no change now." |
+| 404 `file_unknown` | The file leaves the page at the next list. Until then its box says "This file has no change now." |
 | More than 200 files | The rail ends with "and n more files, not listed". The list has a limit of 200 |
 | The thread has no place folder | No entry, and the route shows the "no changes" state |
 
@@ -147,7 +147,7 @@ It answers one file:
 
 - The list is live already: each `changes` frame gives the new list.
 - A shown file reads its diff again when: the list changes, a tool step that wrote that path ends, a turn ends, the window gets focus again, or the owner presses refresh. No timer runs. Warp and Zed follow the files; T3 Code reads again only when shown.
-- A read sends the last `key`. An answer with the same `key` changes nothing on the screen.
+- The review compares the `key` of each answer with the last one. The request does not carry it. An answer with the same `key` changes nothing on the screen.
 - **The page never moves under the owner.** The review keeps the first row in view at its place when a file above or below it changes its height.
 - A file whose `key` changed gets a quiet "Updated" mark on its header until the owner scrolls to it, and its viewed mark goes.
 - An open note popover, a picked range and a typed note stay. When the lines of a picked range are gone, the range drops and the note text stays in the popover.
@@ -190,7 +190,7 @@ Each row gets a stable id in `web/src/lib/keys.ts`, in the form of the ids there
 
 ### 3.9 The phone
 
-The phone is the web UI at phone width (thread screens spec, rule 7). The phone has no thread panel, so the entry is "Changes" in the more menu sheet, and a file row there.
+The phone is the web UI at phone width (thread screens spec, rule 7). The more sheet of the phone holds the thread panel, so the file rows and the "Review" button of the Changes section are the entry. A tap closes the sheet and opens the review. Focus returns to the more button at close.
 
 - **Two screens on the push stack.** First the file list: the header (back, "Changes", the view switch), then the files with their marks and counts, at 44px a row. A tap on a file pushes that file.
 - **One file at a time.** The header: back, the file name, "n of m". Then the unified diff. A bottom bar: previous, "Viewed", next. This is layout 2: one scroll of each file is too long for a thumb.
@@ -206,9 +206,9 @@ The build follows the `emil-design-eng` skill. Its rules, as they land here:
 |---|---|---|
 | Open and close of the review | None | A key opens it, and the owner opens it many times a day. A keyboard action never animates |
 | A jump to a file, from a key or the rail | An instant scroll | Tens of times in one review |
-| The rail, shown or hidden with the pointer | `transform` and `opacity`, 200ms, `--ease-out-strong`. Hidden with a key: instant | It leaves and enters the screen. A CSS transition, so a second press turns it back mid-way |
-| A file that folds or opens | The height of the box by `grid-template-rows`, 200ms, `--ease-out-strong`, only for a box under 600px. A taller box snaps | A long box that slides is slow and costs layout |
-| "Viewed" | The check mark: `opacity` and `scale` from 0.95, 150ms. The fold follows the rule above | The mark confirms the press |
+| The rail, shown or hidden with the pointer | `transform` and `opacity`, 200ms, `--ease-out-strong`. Shown or hidden with a key: instant. The main column takes its new width in one step | It leaves and enters the screen. A CSS transition, so a second press turns it back mid-way |
+| A file that folds or opens | The height of the box by `grid-template-rows`, 200ms, `--ease-out-strong`, only for a box under 600px. A taller box snaps. With a key: instant | A long box that slides is slow and costs layout |
+| "Viewed" | The check mark: `opacity` and `scale` from 0.95, 150ms. The fold follows the rule above. With a key: instant | The mark confirms the press |
 | A press on a button | `scale(0.97)` while pressed, 120ms | The press must feel heard |
 | The "Updated" mark | `opacity`, 150ms | It must not pull the eye |
 | A popover and a menu | From its trigger (`--transform-origin`), `scale` from 0.97 with `opacity`, 150ms in, faster out | Base UI gives the origin |
@@ -272,7 +272,7 @@ No browser test for a label, a layout, a width or a theme.
 | Wave | Issues | In parallel |
 |---|---|---|
 | 1 | 01, 02, 03 | All three. They share no file |
-| 2 | 04 | One worker. It owns the new folder `web/src/components/review/` |
+| 2 | 04 | One worker. It owns the folder `web/src/components/review/` |
 | 3 | 05, 06, 07 | Three workers, each in the files its issue names. They rebase on each other at merge |
 | 4 | 08, 09 | Two workers |
 | 5 | 10 | One worker, then a second review |

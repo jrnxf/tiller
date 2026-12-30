@@ -40,7 +40,7 @@ No page read gives the size of Mermaid in a bundle. The diagram issue measures i
 
 - A fenced block with the language `mermaid` draws as a diagram when its fence is closed. While it streams, it shows as code, as today.
 - **Where it draws.** In a frame with the sandbox of the page frame: an opaque origin, and a content policy that allows no network at all. The renderer is code of the app. The text of the diagram is data. So the frame can ask for nothing, whatever the text holds, and a fault of the renderer cannot reach the app.
-- **How it draws.** Mermaid with `securityLevel: "stricter"`, `startOnLoad: false`, and a time limit of 2s for one diagram. The frame sends its size to the app, and the app sets the height of the frame.
+- **How it draws.** Mermaid with `securityLevel: "stricter"`, `startOnLoad: false`, and a time limit of 2s for one diagram. The app removes the frame at the limit. Test it with a diagram that never ends, because a busy frame can share the thread of the app. The frame sends its size to the app, and the app sets the height of the frame.
 - **When it loads.** The Mermaid code loads only when the first closed Mermaid block comes near the view. A thread with no diagram loads none of it.
 - **No shift.** The code block stays until the diagram is drawn and measured. Then the box changes once to the height of the diagram. A diagram that was drawn before keeps its height in memory for the session, so a return to the thread does not shift.
 - **A diagram that does not parse** stays as code, with one quiet line under it: "This diagram has an error, so it shows as text."

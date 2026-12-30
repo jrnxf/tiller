@@ -6,7 +6,7 @@ Wave 4. Spec: [the review screen](../spec.md), section 3.9. Depends on: issues 0
 
 ## What
 
-1. The entry: "Changes" and its file rows in the more menu sheet of the phone thread screen.
+1. The entry: a tap on a file row or on "Review" in the more sheet closes the sheet and opens the review. Add no second list.
 2. The file list screen and the one-file screen on the push stack, with the bottom bar (previous, "Viewed", next).
 3. Notes through the phone sheet of `diff-sheet.tsx`, and the one-row note dock that opens the composer sheet.
 4. Unified only. A long line wraps. The page never scrolls sideways.
@@ -29,4 +29,4 @@ None, unless a bug with a name shows up. A repeat of the desktop flow at another
 
 ## Files
 
-Changed: `web/src/components/review/`, `web/src/components/thread/thread-phone.tsx`.
+Changed: `web/src/components/review/`, `web/src/components/thread/thread-phone.tsx`, `web/src/components/thread/thread-view.tsx`.

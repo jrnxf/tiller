@@ -69,7 +69,7 @@ Not checked: whether the Codex driver and the generic ACP driver can start a ses
 - A menu on a message of the owner: "Branch from here". It shows on hover and on focus, and in the long-press menu on the phone.
 - The new thread opens at once, with the message in its composer and the line "Branched from <title>. The files are as they are now, not as they were then."
 - The first thread gets one system line: "Branched to <title>", with a link.
-- The sidebar shows the branch under its first thread, as a child thread.
+- The sidebar shows the branch as a thread of its own, with a link to its first thread. It has no `parent`, so a settle or a snooze of the first thread does not reach it.
 - The build uses the `emil-design-eng` skill. A menu opens from its trigger. Nothing else animates.
 
 ## 7. Out of scope

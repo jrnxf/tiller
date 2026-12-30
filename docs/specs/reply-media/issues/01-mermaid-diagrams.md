@@ -7,9 +7,9 @@ Spec: [diagrams and images in replies](../spec.md), sections 3.1 and 6. Depends 
 ## What
 
 1. Add `mermaid` at the version that is 7 days old or more at the time of the build (the package check has that rule).
-2. A closed fenced block with the language `mermaid` draws as a diagram, in a frame with the sandbox `AGENT_FRAME_SANDBOX` and a content policy with no network (`default-src 'none'`, the script by a nonce, inline styles for the SVG).
+2. A closed fenced block with the language `mermaid` draws as a diagram, in a frame with the sandbox `AGENT_FRAME_SANDBOX` and a content policy with no network (`default-src 'none'`, `script-src` with a nonce, `style-src 'unsafe-inline'`). The frame inherits `script-src 'self'` of the app, so the renderer is a script file on the app origin with the nonce, as `page-layer.js` is. Inline code does not run.
 3. `securityLevel: "stricter"`, a 2s limit for one diagram, and a size message from the frame to the app.
-4. The Mermaid code is a chunk of its own. It loads when the first closed Mermaid block comes near the view.
+4. The Mermaid code is one file with no import on demand, such as `dist/mermaid.min.js` (13.0.0: 2.66 MB, 938 KB with gzip), plus a small script that draws and sends the size. It loads when the first closed Mermaid block comes near the view.
 5. The box rules of spec section 3.1: no shift but one, the error line, "Show code" and "Copy code", light and dark.
 6. Use the `emil-design-eng` skill for the swap and the controls.
 

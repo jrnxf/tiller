@@ -6,7 +6,7 @@ Wave 4. Spec: [the review screen](../spec.md), section 3.4. Depends on: issues 0
 
 ## What
 
-1. The diff answer of a new file gains an optional `from`: the old path, when git pairs the file with a deleted file of the same view (`git diff -M`). Its diff then holds only the changed lines.
+1. The diff answer of a new file gains an optional `from`: the old path, when the runner pairs the file with a deleted file of the same view: first by equal content, then by at least 50% equal lines (the default of git), on the bytes that issue 01 reads and within its limits. Its diff then holds only the changed lines.
 2. The review shows one file with "old path → new path". The deleted row of the old path folds into it, in the rail and in the scroll.
 3. A note on a removed line of a renamed file keeps the old path as its `file`, as notes issue 05 says.
 

@@ -6,7 +6,7 @@ Wave 3. Spec: [the review screen](../spec.md), sections 3.4, 3.5 and 7. Depends 
 
 ## What
 
-1. A shown file reads its diff again at each trigger of spec section 3.5, with the `key` of its last answer. No timer.
+1. A shown file reads its diff again at each trigger of spec section 3.5, and compares its `key` with the last one. No timer.
 2. The row at the top of the view keeps its place when a file changes its height. Prove it with a real scroll in a browser, not with `scrollTop` alone.
 3. The "Updated" mark on a file whose `key` changed, until the owner scrolls to it.
 4. An open popover, a picked range and a typed note stay through a change (spec section 3.5).

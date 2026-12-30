@@ -11,11 +11,11 @@ Wave 1. Spec: [the review screen](../spec.md), section 3.2. Depends on: nothing.
 3. Each mock at 1440px and 390px, light and dark.
 4. A control that exists only in the mock has a label, in the neutral greys of the page.
 5. The mocks go on one rally page, with one pick for each idea, and a table that says what each product of spec section 2.2 does.
-6. The coordinator picks one layout, and writes the pick, the two that lost and the reason in spec section 6.1, item 2. The owner is away, so this pick replaces the owner's pick of a mock for this build only.
+6. The coordinator picks one layout, and writes the pick, the two that lost and the reason in spec section 6.1, item 2. The owner does not pick in this build, so this pick replaces the owner's pick of a mock for this build only.
 
 ## Why
 
-The owner judges a new visible part from a mock. With the owner away, the coordinator picks, and the mocks stay for the owner's return.
+The owner judges a new visible part from a mock. In this build the coordinator picks, and the mocks stay for the owner.
 
 ## Acceptance check
 
