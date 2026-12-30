@@ -20,6 +20,16 @@ import type { DriverChoice, DriverModes } from "../../queue/types"
 // the pinned SDK that has no name.
 const modeLabels: Record<PermissionMode, string> = claudeModeNames
 
+/** What each mode does, as the mode menu says under its name. */
+const modeLines: Record<PermissionMode, string> = {
+  default: "Asks before edits and most commands",
+  acceptEdits: "Edits and deletes files, asks for most else",
+  plan: "Plans, edits no files, can run commands",
+  auto: "Works alone, a safety check stops risky steps",
+  dontAsk: "Denies each step that would need a question",
+  bypassPermissions: "Runs all, with no checks",
+}
+
 // The type refuses a mode of the SDK that has no rank.
 const modeRanks: Record<PermissionMode, number> = claudeModeRanks
 
@@ -32,6 +42,7 @@ export const claudeModes: DriverModes = {
   modes: Object.entries(modeLabels).map(([value, label]) => ({
     value,
     label,
+    ...(isClaudeMode(value) ? { line: modeLines[value] } : {}),
   })),
   default: defaultModeOf("claude"),
   ranks: modeRanks,

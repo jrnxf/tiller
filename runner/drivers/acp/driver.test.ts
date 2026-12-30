@@ -998,6 +998,52 @@ test("an ACP agent with a 5 MB model name gives a clean list", async () => {
   expect(told.at(-1)).toEqual({ modes: [], models: kept })
 })
 
+// Bug: a mode of an ACP agent showed its name only, though the agent says what
+// the mode does. An agent sends its modes in one of two shapes.
+test.each([
+  {
+    modes: {
+      currentModeId: "ask",
+      availableModes: [
+        { id: "ask", name: "Ask", description: "Asks\nfirst" },
+        { id: "code", name: "Code", description: null },
+      ],
+    },
+  },
+  {
+    configOptions: [
+      {
+        id: "mode",
+        name: "Mode",
+        category: "mode",
+        type: "select",
+        currentValue: "ask",
+        options: [
+          { value: "ask", name: "Ask", description: "Asks\nfirst" },
+          { value: "code", name: "Code" },
+        ],
+      },
+    ],
+  },
+])("a mode of an ACP agent keeps its description: %j", async (lists) => {
+  const record = recordingSink()
+  const { driver } = make(
+    [
+      ...boot().slice(0, 1),
+      { method: "session/new", result: { sessionId: session, ...lists } },
+      prompt([say("Hi.")]),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Hi."))
+  await record.ended("turn-1")
+
+  expect(driver.modes.modes.slice(-2)).toEqual([
+    { value: "ask", label: "Ask", line: "Asks first" },
+    { value: "code", label: "Code" },
+  ])
+})
+
 // Bug: a store that already holds a 5 MB list keeps the loop after the
 // upgrade, because the driver reads the saved lists back on a restart.
 test("a saved list from before the fix is clean on restore", () => {

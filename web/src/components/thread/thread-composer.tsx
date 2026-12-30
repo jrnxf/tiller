@@ -74,6 +74,7 @@ import {
 import { fileBytes, keepSentFile } from "./file-bytes"
 import { useFileViewer } from "./file-viewer"
 import { QueueSender } from "./notice-row"
+import { ChoiceText, choiceLabels, hasLines } from "./pick-choice"
 import { useStopKey } from "./stop-key"
 import {
   useReportFieldEmpty,
@@ -1447,6 +1448,7 @@ export function Pick({
   onPick: (value: string, option: string) => void
 }) {
   const focus = usePickFocus(field)
+  const id = React.useId()
   const column = (item: PickView, name: string) => (
     <DropdownMenuGroup className="min-w-0 flex-1">
       <DropdownMenuLabel>{name}</DropdownMenuLabel>
@@ -1464,8 +1466,9 @@ export function Pick({
             closeOnClick={item !== pick || !pick.effort}
             onClick={focus.picked}
             title={item.option === "provider" ? choice.label : choice.value}
+            {...choiceLabels(`${id}-${choice.value}`, choice)}
           >
-            <span className="truncate">{choice.label}</span>
+            <ChoiceText id={`${id}-${choice.value}`} choice={choice} />
             {/* The empty model is the default of the agent. A runner that
                 knows that model names it, so the row says it is the
                 default, as the menu lists that model again by its id. */}
@@ -1509,7 +1512,9 @@ export function Pick({
         align="end"
         ref={focus.menu}
         finalFocus={focus.finalFocus}
-        className={pick.effort ? "flex w-72" : "w-48"}
+        className={
+          pick.effort ? "flex w-72" : hasLines(pick.choices) ? "w-85" : "w-48"
+        }
       >
         {column(pick, label)}
         {pick.effort && (
