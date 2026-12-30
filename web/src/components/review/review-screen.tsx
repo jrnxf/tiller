@@ -6,7 +6,10 @@
 // - `rail.tsx` and `rail-filter.tsx`: the tree of the files, and its filter.
 // - `file-box.tsx` and `file-states.tsx`: a file, and what stands for a diff.
 // - `use-review-reads.ts` and `read-queue.ts`: the diffs, and their order.
+// - `use-live-reads.ts`: what makes the diffs read again.
+// - `use-updated.ts`: how long the "Updated" mark of a file stays.
 // - `use-review-scroll.ts`: the file at the top, and the place that stays.
+// - `keep-line.tsx`: the line at the top stays when the files change.
 // - `use-folds.ts`: which files are open.
 // - `use-viewed.ts`: which files the owner saw.
 // - `skeleton.tsx`: the shape before the data.
@@ -19,12 +22,15 @@ import { flushSync } from "react-dom"
 import { ReviewDock, ReviewFoot } from "./dock"
 import { FileBox } from "./file-box"
 import { ReviewHeader } from "./header"
+import { KeepLine } from "./keep-line"
 import { RailTree } from "./rail"
 import { RailFilter } from "./rail-filter"
 import { FilesSkeleton, RailSkeleton } from "./skeleton"
 import { holdPlace, type Press, useFolds } from "./use-folds"
+import { type Turns, useLiveReads } from "./use-live-reads"
 import { useReviewReads } from "./use-review-reads"
 import { useReviewScroll } from "./use-review-scroll"
+import { useUpdatedMarks } from "./use-updated"
 import { takesMark, useViewed } from "./use-viewed"
 import { WaitingNote } from "./waiting-note"
 import {
@@ -83,6 +89,8 @@ export type ReviewScreenProps = {
   threadId: string
   title: string
   panel: ChangesPanel
+  /** The turns of the thread: their steps change files. */
+  turns: Turns | undefined
   /** The list failed to read: the reason, as the panel shows it. */
   failure: React.ReactNode
   pullRequest: string | null
@@ -97,6 +105,7 @@ export function ReviewScreen({
   threadId,
   title,
   panel,
+  turns,
   failure,
   pullRequest,
   search,
@@ -134,7 +143,17 @@ export function ReviewScreen({
   const wrap = wrapPick ?? layout === "split"
 
   // --- The diffs, the marks and the folds -------------------------------------
-  const { reads, update, watch, readAgain, refresh, land } = useReviewReads({
+  const {
+    reads,
+    updated,
+    onSeen,
+    update,
+    changed,
+    watch,
+    readAgain,
+    refresh,
+    land,
+  } = useReviewReads({
     client,
     machine,
     threadId,
@@ -166,6 +185,7 @@ export function ReviewScreen({
     all.filter((one) => !isOpen(one)).map(({ path }) => path),
   )
   React.useEffect(() => update((path) => shut.has(path), checks))
+  useLiveReads({ scope, files: kept, turns, changed })
 
   // --- The files that show ----------------------------------------------------
   const [filter, setFilter] = React.useState("")
@@ -187,6 +207,7 @@ export function ReviewScreen({
     current,
     jump,
     toStart,
+    hold,
     place: placeBox,
     boxOf,
   } = useReviewScroll({
@@ -196,6 +217,7 @@ export function ReviewScreen({
     layout: `${layout} ${wrap} ${paneWidth}`,
     landed: land,
   })
+  useUpdatedMarks({ updated, current, onSeen })
   const onBox = React.useCallback(
     (path: string, box: HTMLElement | null) => {
       placeBox(path, box)
@@ -211,12 +233,18 @@ export function ReviewScreen({
   // --- The place in the address -----------------------------------------------
   const asked = React.useRef<string | null>(null)
   const { file } = search
-  const showsFile = order.some(({ path }) => path === file)
+  const lists = all.some(({ path }) => path === file)
+  const shows = order.some(({ path }) => path === file)
   React.useLayoutEffect(() => {
-    if (file === undefined || !showsFile) return
+    if (file === undefined || panel.reading || scroller === null) return
     if (asked.current === `${view} ${file}`) return
-    if (jump(file)) asked.current = `${view} ${file}`
-  }, [file, view, jump, showsFile])
+    // The filter hides it, or just found it: its box comes later.
+    if (lists && !shows) return
+    // The first list answers it. A file that comes into the list later must
+    // not move the page under the owner.
+    asked.current = `${view} ${file}`
+    jump(file)
+  }, [file, view, jump, panel.reading, scroller, lists, shows])
   const toDiffs = React.useCallback(
     () => scroller?.focus({ preventScroll: true }),
     [scroller],
@@ -581,6 +609,7 @@ export function ReviewScreen({
               tree={tree}
               more={panel.list.more}
               current={current}
+              updated={updated}
               viewed={viewed}
               filtered={words.trim() !== ""}
               empty={none?.rail ?? null}
@@ -636,7 +665,7 @@ export function ReviewScreen({
                   </Button>
                 </div>
               ) : (
-                <>
+                <KeepLine all={all} order={order} reads={reads} hold={hold}>
                   {order.map((one, at) => (
                     <FileBox
                       key={`${view} ${one.path}`}
@@ -644,6 +673,7 @@ export function ReviewScreen({
                       read={reads.get(one.path)}
                       open={isOpen(one)}
                       offers={offers(one)}
+                      updated={updated.has(one.path)}
                       viewed={viewed.has(one.path)}
                       press={
                         pressed?.path === one.path &&
@@ -668,7 +698,7 @@ export function ReviewScreen({
                     />
                   ))}
                   <End left={all.length - viewed.size} more={panel.list.more} />
-                </>
+                </KeepLine>
               )}
             </div>
           </div>

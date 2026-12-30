@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { planLimits } from "../../limits"
 import { codexProvider, probeCodex } from "../../providers/codex"
 import { makeFakeCodex } from "./fake-app-server"
 import { startCodex } from "./rpc"
@@ -113,6 +114,69 @@ test("a signed-out Codex is named as signed out", async () => {
     ready: false,
     notReady: "signed_out",
   })
+})
+
+// The bug: after a sign-out, or with an API key, Usage kept "this week 70" of
+// the old account, and "Sign in to Codex to see its limits." never showed.
+test("the Codex limits go with the account, and stay when Codex is silent", async () => {
+  const start = [
+    { method: "initialize", result: { userAgent: "codex/0.168.0 (macOS)" } },
+    { method: "initialized" },
+  ]
+  const signedIn = (account: { type: string } | null) => ({
+    method: "account/read",
+    result: { account, requiresOpenaiAuth: true },
+  })
+  const models = {
+    method: "model/list",
+    result: { data: [], nextCursor: null },
+  }
+  const plan = [
+    ...start,
+    signedIn({ type: "chatgpt" }),
+    models,
+    {
+      method: "account/rateLimits/read",
+      result: {
+        rateLimits: {
+          primary: null,
+          secondary: {
+            usedPercent: 70,
+            windowDurationMins: 10_080,
+            resetsAt: Math.floor(Date.now() / 1000) + 86_400,
+          },
+        },
+      },
+    },
+  ]
+  const noLimits = {
+    method: "account/rateLimits/read",
+    error: { code: 1, message: "no plan" },
+  }
+  const usedAfter = async (steps: Parameters<typeof makeFakeCodex>[1]) => {
+    await probeCodex(makeFakeCodex(folder(), steps))
+    return planLimits
+      .list()
+      .filter(({ provider }) => provider === "codex")
+      .flatMap(({ windows }) => windows.map((one) => one.utilization))
+  }
+  try {
+    expect(await usedAfter(plan)).toEqual([0.7])
+    // Codex exits before it names an account.
+    expect(await usedAfter(start)).toEqual([0.7])
+    expect(await usedAfter([...start, signedIn(null)])).toEqual([])
+    expect(await usedAfter(plan)).toEqual([0.7])
+    expect(
+      await usedAfter([
+        ...start,
+        signedIn({ type: "apiKey" }),
+        models,
+        noLimits,
+      ]),
+    ).toEqual([])
+  } finally {
+    planLimits.signedOut("codex")
+  }
 })
 
 test("a turn hangs when Codex asks for an unknown method", async () => {

@@ -4,11 +4,11 @@
 //
 // The filter and "Hide viewed" are in the row above it (`rail-filter.tsx`).
 // The check mark of a viewed file is at the end of its row. The "Updated"
-// dot (issue 07) goes after the name.
+// dot is left of the name, so it moves nothing.
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import * as React from "react"
 
-import { FileFacts } from "./parts"
+import { Fading, FileFacts } from "./parts"
 import { cn } from "@/lib/utils"
 
 import type { ChangedFile } from "@jrnxf/tiller/chat/client"
@@ -61,12 +61,15 @@ const RailRow = React.memo(
   function RailRow({
     row,
     current,
+    updated,
     viewed,
     tab,
     onPick,
   }: {
     row: Row
     current: boolean
+    /** The diff changed, and the owner has not looked at it yet. */
+    updated: boolean
     viewed: boolean
     /** The one row that Tab reaches. */
     tab: boolean
@@ -109,7 +112,7 @@ const RailRow = React.memo(
         title={row.file.path}
         className={cn(
           ROW,
-          "gap-2 aria-[current=true]:bg-sidebar-accent aria-[current=true]:text-foreground",
+          "relative gap-2 aria-[current=true]:bg-sidebar-accent aria-[current=true]:text-foreground",
           viewed ? "text-muted-foreground" : "text-soft-foreground",
         )}
       >
@@ -127,12 +130,25 @@ const RailRow = React.memo(
             )}
           </span>
         </span>
+        {/* Under the chevron of the folder, where a file has free room. */}
+        <Fading
+          on={updated}
+          className="absolute left-[max(1px,calc(var(--indent)-9px))]"
+        >
+          <span
+            role="img"
+            aria-label="updated"
+            title="Updated"
+            className="size-1.5 rounded-full bg-live-dot"
+          />
+        </Fading>
       </button>
     )
   },
   // The nodes of the tree are new objects on each list.
   (a, b) =>
     a.current === b.current &&
+    a.updated === b.updated &&
     a.viewed === b.viewed &&
     a.tab === b.tab &&
     a.onPick === b.onPick &&
@@ -148,6 +164,7 @@ export function RailTree({
   tree,
   more,
   current,
+  updated,
   viewed,
   filtered,
   empty,
@@ -164,6 +181,7 @@ export function RailTree({
   /** The files past the limit of the list. */
   more: number
   current: string | null
+  updated: ReadonlyMap<string, number>
   onPick: (path: string) => void
 }) {
   // A filter opens each folder, so no hit hides in a shut one.
@@ -270,6 +288,7 @@ export function RailTree({
             key={row.id}
             row={row}
             current={index === now}
+            updated={row.kind === "file" && updated.has(row.file.path)}
             viewed={row.kind === "file" && viewed.has(row.file.path)}
             tab={index === stop}
             onPick={pick}

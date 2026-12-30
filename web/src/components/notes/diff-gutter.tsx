@@ -1193,7 +1193,8 @@ function RowsView({
     chunks: chunks.length,
     scroller: chunked ? (scroller ?? null) : null,
     forced,
-    reset: chunks,
+    rows: count,
+    reset: layout,
   })
   const plain = gutter === null
   const base = React.useMemo(
@@ -1303,6 +1304,7 @@ function RowsView({
         <span
           key={index}
           ref={gutter?.cellRef(`lead:${index}`)}
+          data-line={index}
           className={cn(rowBase, "grid-cols-[auto_auto_1fr]", breakClass)}
         >
           <span
@@ -1333,6 +1335,7 @@ function RowsView({
         data-slot="code-block-line"
         data-variant={line.kind}
         data-side="u"
+        data-line={index}
         onPointerDown={
           gutter === null
             ? undefined
@@ -1403,6 +1406,7 @@ function RowsView({
               }
         }
         data-side={side}
+        data-line={index}
         className={cn(
           "group/row",
           rowBase,
@@ -1447,6 +1451,7 @@ function RowsView({
         <span
           key={`o${row.other}`}
           ref={gutter?.cellRef(`lead:${row.other}`)}
+          data-line={row.other}
           className={cn(rowBase, "col-span-full", breakClass)}
         >
           {breakText(lines[row.other] ?? { kind: "gap" })}

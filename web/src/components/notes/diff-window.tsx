@@ -54,23 +54,54 @@ export type DrawnChunks = {
  */
 export function useDrawnChunks({
   chunks,
+  rows,
   scroller,
   forced,
   reset,
 }: {
   chunks: number
+  /** The rows of the block, also of one that draws whole (0 chunks). */
+  rows: number
   scroller: HTMLElement | null
   forced: readonly number[]
   /** A new value draws the chunks again from the start. */
   reset: unknown
 }): DrawnChunks {
+  // A block that draws whole has each of its chunks.
+  const start = () =>
+    new Set(
+      chunks > 0
+        ? [0]
+        : Array.from({ length: Math.ceil(rows / CHUNK_ROWS) }, (_, at) => at),
+    )
   const [state, setState] = React.useState(() => ({
     reset,
-    set: new Set([0]),
+    rows,
+    set: start(),
   }))
   let current = state
   if (state.reset !== reset) {
-    current = { reset, set: new Set([0]) }
+    current = { reset, rows, set: start() }
+    setState(current)
+  } else if (state.rows !== rows) {
+    // The diff changed. A row that was drawn stays drawn, at its old place
+    // or moved by the rows that came or went above it, so none goes back to
+    // plain text in front of the reader.
+    const shift = rows - state.rows
+    const moved = [...state.set].flatMap((chunk) => {
+      const first = chunk * CHUNK_ROWS + shift
+      return [
+        chunk,
+        Math.floor(first / CHUNK_ROWS),
+        Math.floor((first + CHUNK_ROWS - 1) / CHUNK_ROWS),
+      ]
+    })
+    const most = Math.ceil(rows / CHUNK_ROWS)
+    current = {
+      reset,
+      rows,
+      set: new Set(moved.filter((chunk) => chunk >= 0 && chunk < most)),
+    }
     setState(current)
   }
   const missing = forced.filter(
@@ -80,7 +111,7 @@ export function useDrawnChunks({
   // The picked rows and the Tab stop draw at once, even while a pointer is
   // down: a drag of the gutter moves the pick.
   if (missing.length > 0) {
-    current = { reset, set: new Set([...current.set, ...missing]) }
+    current = { ...current, set: new Set([...current.set, ...missing]) }
     setState(current)
   }
   const set = current.set
@@ -89,7 +120,7 @@ export function useDrawnChunks({
     setState((before) => {
       const more = add.filter((chunk) => !before.set.has(chunk))
       if (more.length === 0) return before
-      return { reset: before.reset, set: new Set([...before.set, ...more]) }
+      return { ...before, set: new Set([...before.set, ...more]) }
     })
   }, [])
 
@@ -194,7 +225,7 @@ export function useDrawnChunks({
 
   // The other chunks draw one at a time while the page is idle.
   React.useEffect(() => {
-    if (set.size >= chunks) return
+    if (firstMissing(set, chunks) >= chunks) return
     const idle = whenIdle(() => {
       if (held.current) {
         // A new idle time comes with the next state change: wait for it.

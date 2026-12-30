@@ -12,7 +12,7 @@ import {
   modelList,
   rateLimitSnapshot,
 } from "../drivers/codex/schema"
-import { codexWindows, planLimits } from "../limits"
+import { accountKey, codexWindows, planLimits } from "../limits"
 import { findOwnerTool } from "../system/tools"
 import { runnerVersion } from "../version"
 
@@ -67,13 +67,18 @@ function unavailable({ notReady, reason }: CodexRefusal): Probe {
  * another id has its own windows, so it stays out of the plan limits. A
  * full read (`account/rateLimits/read`) replaces the windows. An update
  * (`account/rateLimits/updated`) changes only the windows it names.
+ * `account` is the one that `checkCodex` gave for the process.
  */
-export function recordCodexLimits(snapshot: Limits, read: "full" | "update") {
+export function recordCodexLimits(
+  snapshot: Limits,
+  read: "full" | "update",
+  account: string | undefined,
+) {
   const id = snapshot.limitId ?? "codex"
   if (id !== "codex") return []
   const windows = codexWindows(snapshot)
-  if (read === "full") planLimits.replace("codex", windows)
-  else planLimits.update("codex", windows)
+  if (read === "full") planLimits.replace("codex", windows, account)
+  else planLimits.update("codex", windows, account)
   return windows
 }
 
@@ -82,14 +87,16 @@ export const loginCodex = "Run `codex login` in a terminal."
 
 /**
  * The checks of a new app-server process (more drivers spec, section 5.2):
- * the version of the CLI, then the sign-in. It gives why Codex is not ready
- * with the line that names what to do, or null when Codex is ready.
+ * the version of the CLI, then the sign-in. `refused` is why Codex is not
+ * ready, with the line that names what to do, or null when Codex is ready.
+ * `account` is the key of the account of the process. The plan limits of
+ * another account go here: each process answers for the sign-in of now.
  */
 export async function checkCodex(
   rpc: ReturnType<typeof startCodex>,
   /** The capabilities of the client, for a call that needs one. */
   capabilities: { experimentalApi: boolean } | null = null,
-): Promise<CodexRefusal | null> {
+): Promise<{ refused: CodexRefusal | null; account?: string }> {
   const { userAgent } = await rpc.read(
     "initialize",
     {
@@ -105,7 +112,7 @@ export async function checkCodex(
   )
   const version = userAgent.match(/\/(\d+\.\d+\.\d+[^\s]*)/)?.[1]
   if (!version || Bun.semver.order(version, MIN_CODEX_VERSION) < 0) {
-    return { notReady: "outdated", reason: updateCodex }
+    return { refused: { notReady: "outdated", reason: updateCodex } }
   }
   rpc.notify("initialized")
   const auth = await rpc.read(
@@ -113,14 +120,24 @@ export async function checkCodex(
     { refreshToken: false },
     accountRead,
   )
-  if (auth.account === null && auth.requiresOpenaiAuth) {
-    return { notReady: "signed_out", reason: loginCodex }
+  if (auth.account === null) {
+    planLimits.signedOut("codex")
+    return {
+      refused: auth.requiresOpenaiAuth
+        ? { notReady: "signed_out", reason: loginCodex }
+        : null,
+    }
   }
-  return null
+  const { type, email, planType, workspaceName } = auth.account
+  // One email can have a personal plan and the plan of a workspace. An API
+  // key has none of these, so its key differs from that of each plan.
+  const account = accountKey([type, email, planType, workspaceName])
+  planLimits.signedIn("codex", account)
+  return { refused: null, account }
 }
 
 async function inspect(rpc: ReturnType<typeof startCodex>): Promise<Probe> {
-  const refused = await checkCodex(rpc)
+  const { refused, account } = await checkCodex(rpc)
   if (refused !== null) return unavailable(refused)
 
   const models: ProviderInfo["models"] = []
@@ -148,7 +165,7 @@ async function inspect(rpc: ReturnType<typeof startCodex>): Promise<Probe> {
     .read("account/rateLimits/read", undefined, rateLimitSnapshot)
     .catch(() => null)
   // After the deadline, inspect() updates only this, never the cache or the models.
-  if (limits) recordCodexLimits(limits.rateLimits, "full")
+  if (limits) recordCodexLimits(limits.rateLimits, "full", account)
   return {
     provider: {
       ...base,
@@ -251,7 +268,7 @@ export async function waitForCodexModels(): Promise<void> {
 
 /**
  * True when the last probe of this Codex answered not ready: Codex is signed
- * out, too old, or did not respond. Such a Codex gives no limits, so the
+ * out, too old, or did not respond. Such a Codex gives no new limits, so the
  * limits read neither starts a probe nor waits for one. The provider list
  * probes it again, so a sign-in shows there first.
  */
