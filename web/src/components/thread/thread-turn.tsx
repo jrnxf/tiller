@@ -54,6 +54,7 @@ import * as React from "react"
 import { ChildChatCard } from "./child-chat"
 import { ChildMark } from "./child-mark"
 import { holdLive, type LiveHold } from "./live-hold"
+import { LiveStepRow, useOpenOutput } from "./live-output"
 import {
   drawnRow,
   liveDraw,
@@ -150,47 +151,6 @@ const taskLines = new Set<ThreadLine["kind"]>([
 
 /** The lines of a failure: their icon is red. */
 const failedLines = new Set<ThreadLine["kind"]>(["taskFailed", "restartFailed"])
-
-/**
- * The row of the step that runs now: the verb shimmers, as the Thinking
- * label of the run page. It has the height of a line of text, so the first
- * line of a reply takes its place and nothing under it moves.
- */
-function LiveStepRow({
-  verb,
-  argument,
-  ms,
-  quiet,
-}: {
-  verb: string
-  argument: string
-  ms: number
-  /** The step ended: no shimmer and no clock. */
-  quiet: boolean
-}) {
-  return (
-    <div
-      data-slot="thread-step"
-      data-live
-      className="grid h-[22px] grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-ui text-muted-foreground"
-    >
-      <span className="min-w-0 truncate text-left">
-        {quiet ? (
-          verb
-        ) : (
-          <Shimmer duration={1.5} strong className="text-muted-foreground">
-            {verb}
-          </Shimmer>
-        )}
-        {/* A space, so the name of the row reads "Edit sort.ts". */}
-        {argument !== "" && ` ${argument}`}
-      </span>
-      <span className="meta-size whitespace-nowrap num">
-        {quiet ? null : formatLiveDuration(ms)}
-      </span>
-    </div>
-  )
-}
 
 /**
  * What the row of a step says: "Read sort.ts". A command with words of the
@@ -749,7 +709,15 @@ const LIVE_MOVE_MS = 220
  * closes at once. A turn that ends with an end line has `close` unset: the
  * line takes the place of the row in one frame.
  */
-function LiveStep({ draw, close }: { draw: LiveDraw; close: boolean }) {
+function LiveStep({
+  draw,
+  close,
+  steps,
+}: {
+  draw: LiveDraw
+  close: boolean
+  steps: readonly ThreadStep[]
+}) {
   const { mode, row } = draw
   // The last label, drawn faded in the slot and while the row closes.
   const [last, setLast] = React.useState(row)
@@ -784,8 +752,9 @@ function LiveStep({ draw, close }: { draw: LiveDraw; close: boolean }) {
     return () => clearTimeout(timer)
   }, [closing])
   const shown = drawn
-  if ((!up && !closing) || shown === null) return null
-  return (
+  const output = useOpenOutput(steps, shown)
+  const hidden = (!up && !closing) || shown === null || output.inOpenRow
+  const step = hidden ? null : (
     <div
       data-slot="thread-live-step"
       data-mode={closing ? "closing" : mode}
@@ -816,9 +785,18 @@ function LiveStep({ draw, close }: { draw: LiveDraw; close: boolean }) {
           // no clock, as Codex keeps a call that ran. The "Working" line
           // above it keeps the shimmer and the clock of the turn.
           quiet={mode === "slot" || closing === "slot"}
+          opens={mode === "live" ? output.opens : undefined}
         />
       </div>
     </div>
+  )
+  // One shape in each state: an open terminal keeps its element, and so the
+  // place of its scroll.
+  return (
+    <>
+      {output.rows}
+      {step}
+    </>
   )
 }
 
@@ -1448,7 +1426,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
       {turn.answerStep !== null && <After turn={turn} step={turn.answerStep} />}
       <Receipts receipts={turn.receipts} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}
-      <LiveStep draw={live} close={!ended} />
+      <LiveStep draw={live} close={!ended} steps={turn.steps} />
       {!holding &&
         (turn.cut !== null ||
           turn.lines.length > 0 ||
