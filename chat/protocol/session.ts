@@ -641,6 +641,35 @@ export type PlaceChanges = {
  */
 export type ChangesError = { reason: string; retryAt: number }
 
+/** The two views of `PlaceChanges`. */
+export type ChangesView = "uncommitted" | "branch"
+
+/**
+ * The diff of one changed file (`GET /v1/threads/:thread/diff`, thread
+ * protocol spec 5.32).
+ * - path: the path as asked, as the list of the view names it.
+ * - state: `text` has a `diff`. `binary`, `too_large` and `unreadable` have
+ *   none.
+ * - diff: the hunks of a unified diff, with 3 lines of context. It starts at
+ *   the first `@@` line: there is no `diff --git`, `---` or `+++` line. Empty
+ *   when no line changed, such as a new mode or a new empty file.
+ * - key: changes when the content of the diff changes.
+ * - commit: the commit that the view compares against. `HEAD`, or the
+ *   merge-base for `branch`.
+ * - head: `HEAD` at the read. In a repository with no commit, both are the id
+ *   of the empty tree.
+ * - cut: `diff` holds only the start.
+ */
+export type FileDiff = {
+  path: string
+  state: "text" | "binary" | "too_large" | "unreadable"
+  diff?: string
+  key: string
+  commit: string
+  head: string
+  cut: boolean
+}
+
 /** The most files of one view of `PlaceChanges`. */
 export const PLACE_FILES_CAP = 200
 

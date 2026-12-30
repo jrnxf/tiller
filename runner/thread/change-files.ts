@@ -8,10 +8,10 @@ import { lstat, open, readlink, stat } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { scheduler } from "node:timers/promises"
 
-type Git = (args: string[], input?: string | Buffer) => Promise<string>
-type Blob = { mode: string; id: string }
+export type Git = (args: string[], input?: string | Buffer) => Promise<string>
+export type Blob = { mode: string; id: string }
 type Entry = Blob & { useIndex: boolean }
-type Candidate = {
+export type Candidate = {
   path: string
   index?: Entry
   head?: Blob
@@ -37,12 +37,13 @@ export type FileMemo = {
   index?: { key: string; entries: IndexEntry[] }
 }
 
-const LIMIT = 8 * 1024 * 1024
+/** The most bytes of one side that the runner compares. */
+export const LIMIT = 8 * 1024 * 1024
 const BUDGET = 32 * 1024 * 1024
 const UNCOUNTED = { added: 0, removed: 0, uncounted: true } as const
-const EMPTY = Buffer.alloc(0)
+export const EMPTY = Buffer.alloc(0)
 const LINK = "120000"
-const GITLINK = "160000"
+export const GITLINK = "160000"
 
 // The old side of each change. An absent value is a new path. With
 // --no-renames each record has exactly one NUL-terminated name.
@@ -109,6 +110,7 @@ async function readIndex(
   git: Git,
   memo: FileMemo,
   signal: AbortSignal,
+  only: string[],
 ) {
   // A concurrent replacement must never give an old listing a newer
   // cutoff. Only reuse a snapshot outside the timestamp grain of a write.
@@ -131,7 +133,14 @@ async function readIndex(
         ])
       : null
   if (memo.index?.key === key) return { indexTime, entries: memo.index.entries }
-  const listed = await git(["ls-files", "--stage", "--debug", "-v", "-z"])
+  const listed = await git([
+    "ls-files",
+    "--stage",
+    "--debug",
+    "-v",
+    "-z",
+    ...only,
+  ])
   const entries: IndexEntry[] = []
   const entry = new RegExp(INDEX_ENTRY)
   let n = 0
@@ -265,8 +274,13 @@ function textAction(value: string | undefined) {
   return undefined
 }
 
-type Attributes = { text: string; eol: string; diff: string; filter: string }
-async function attributes(git: Git, files: Candidate[]) {
+export type Attributes = {
+  text: string
+  eol: string
+  diff: string
+  filter: string
+}
+export async function attributes(git: Git, files: Candidate[]) {
   const attrs = new Map<string, Attributes>()
   if (files.length === 0) return attrs
   const input = Buffer.from(
@@ -295,7 +309,7 @@ async function attributes(git: Git, files: Candidate[]) {
 
 // Ask sizes first. A missing object in a partial clone fails the read
 // without a fetch. No gitlink is a blob in the parent object store.
-async function blobSizes(git: Git, ids: Set<string>) {
+export async function blobSizes(git: Git, ids: Set<string>) {
   const sizes = new Map<string, number>()
   if (ids.size === 0) return sizes
   const list = await git(
@@ -316,7 +330,7 @@ async function blobSizes(git: Git, ids: Set<string>) {
   return sizes
 }
 
-async function blobs(git: Git, ids: Set<string>) {
+export async function blobs(git: Git, ids: Set<string>) {
   const data = new Map<string, Buffer>()
   if (ids.size === 0) return data
   const wanted = [...ids]
@@ -334,7 +348,7 @@ async function blobs(git: Git, ids: Set<string>) {
   return data
 }
 
-function stamp(info: Stats) {
+export function stamp(info: Stats) {
   return [
     info.dev,
     info.ino,
@@ -406,7 +420,7 @@ function binary(bytes: Buffer) {
   return bytes.subarray(0, 8000).includes(0)
 }
 
-function automatic(attr: Attributes, settings: Map<string, string>) {
+export function automatic(attr: Attributes, settings: Map<string, string>) {
   return (
     attr.text === "auto" ||
     (attr.text === "unspecified" &&
@@ -458,13 +472,14 @@ function lines(data: Buffer) {
 const tokens = (data: Buffer) =>
   data.toString("latin1").match(/[^\n]*\n|[^\n]+$/g) ?? []
 
-function count(
+/** Whether git shows a file as binary, by its attribute or its bytes. */
+export function binaryDiff(
   before: Buffer,
   after: Buffer,
   attr: Attributes,
   settings: Map<string, string>,
-): Count {
-  if (
+) {
+  return (
     attr.diff === "unset" ||
     (attr.diff !== "set" &&
       flag(
@@ -472,17 +487,21 @@ function count(
         binary(before) || binary(after),
       ))
   )
-    return { added: 0, removed: 0, binary: true }
-  if (before.length === 0 || after.length === 0)
-    return { added: lines(after), removed: lines(before) }
-  if (before.equals(after)) return { added: 0, removed: 0 }
+}
+
+/**
+ * The lines of both sides, with the ones that a shortest edit script keeps.
+ * The nth kept old line is the nth kept new line. Null past a limit.
+ */
+export function matchLines(before: Buffer, after: Buffer) {
   // A file of just newlines can otherwise allocate millions of tokens.
   // Keep the newline on its line, including the distinction at EOF.
-  if (lines(before) + lines(after) > 400_000) return UNCOUNTED
+  if (lines(before) + lines(after) > 400_000) return null
   // A line present on just one side cannot be part of a common
   // subsequence. Drop it before the quadratic search, but count it.
   const ids = new Map<string, number>()
-  const old = tokens(before).map((line) => {
+  const old = tokens(before)
+  const oldIds = old.map((line) => {
     const id = ids.get(line) ?? ids.size
     if (id === ids.size) ids.set(line, id)
     return id
@@ -490,13 +509,23 @@ function count(
   const seen = new Uint8Array(ids.size)
   const next = tokens(after)
   const b: number[] = []
-  for (const line of next) {
+  const bAt: number[] = []
+  for (const [at, line] of next.entries()) {
     const id = ids.get(line)
     if (id === undefined) continue
     seen[id] = 1
     b.push(id)
+    bAt.push(at)
   }
-  const a = old.filter((id) => seen[id])
+  const a: number[] = []
+  const aAt: number[] = []
+  for (const [at, id] of oldIds.entries()) {
+    if (!seen[id]) continue
+    a.push(id)
+    aAt.push(at)
+  }
+  const oldKept = new Uint8Array(old.length)
+  const nextKept = new Uint8Array(next.length)
   let common = 0
   let left = 2_000_000
   const limit = new Error("Too many line comparisons.")
@@ -508,15 +537,38 @@ function count(
         if (--left < 0) throw limit
         return a[i] === b[j]
       },
-      (length) => {
+      (length, i, j) => {
         common += length
+        for (let n = 0; n < length; n++) {
+          oldKept[aAt[i + n] ?? 0] = 1
+          nextKept[bAt[j + n] ?? 0] = 1
+        }
       },
     )
   } catch (error) {
-    if (error === limit) return UNCOUNTED
+    if (error === limit) return null
     throw error
   }
-  return { added: next.length - common, removed: old.length - common }
+  return { old, next, oldKept, nextKept, common }
+}
+
+function count(
+  before: Buffer,
+  after: Buffer,
+  attr: Attributes,
+  settings: Map<string, string>,
+): Count {
+  if (binaryDiff(before, after, attr, settings))
+    return { added: 0, removed: 0, binary: true }
+  if (before.length === 0 || after.length === 0)
+    return { added: lines(after), removed: lines(before) }
+  if (before.equals(after)) return { added: 0, removed: 0 }
+  const match = matchLines(before, after)
+  if (match === null) return UNCOUNTED
+  return {
+    added: match.next.length - match.common,
+    removed: match.old.length - match.common,
+  }
 }
 
 type Work = {
@@ -600,7 +652,7 @@ function closed(file: Candidate): Result {
   }
 }
 
-async function inspect(top: string, file: Candidate) {
+export async function inspect(top: string, file: Candidate) {
   const path = fullPath(top, file.path)
   try {
     for (
@@ -652,7 +704,7 @@ async function submodule(
   }
 }
 
-async function workFile(
+export async function workFile(
   top: string,
   file: Candidate,
   attr: Attributes,
@@ -905,7 +957,12 @@ async function filteredPaths(
   return filtered
 }
 
-export async function changedFiles(
+/**
+ * Each path that can have a change, and the settings that a comparison
+ * needs. With `only`, git lists that path alone. The caller then runs git
+ * with literal pathspecs.
+ */
+export async function listCandidates(
   top: string,
   gitDir: string,
   from: string,
@@ -913,15 +970,26 @@ export async function changedFiles(
   git: Git,
   memo: FileMemo,
   signal: AbortSignal,
+  only?: string,
 ) {
+  const at = only === undefined ? [] : [only]
   const [{ indexTime, entries }, staged, committed, other, config] =
     await Promise.all([
-      readIndex(top, gitDir, git, memo, signal),
-      git(["diff-index", "--cached", ...RAW, from, "--"]),
+      readIndex(top, gitDir, git, memo, signal, only ? ["--", only] : []),
+      git(["diff-index", "--cached", ...RAW, from, "--", ...at]),
       base && base !== from
-        ? git(["diff-tree", "-r", "--no-commit-id", ...RAW, base, from, "--"])
+        ? git([
+            "diff-tree",
+            "-r",
+            "--no-commit-id",
+            ...RAW,
+            base,
+            from,
+            "--",
+            ...at,
+          ])
         : "",
-      git(["ls-files", "--others", "--exclude-standard", "-z"]),
+      git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...at]),
       git([
         "config",
         "--null",
@@ -937,6 +1005,27 @@ export async function changedFiles(
     oldSides(committed),
     other,
     settings,
+    signal,
+  )
+  return { files, settings }
+}
+
+export async function changedFiles(
+  top: string,
+  gitDir: string,
+  from: string,
+  base: string | null,
+  git: Git,
+  memo: FileMemo,
+  signal: AbortSignal,
+) {
+  const { files, settings } = await listCandidates(
+    top,
+    gitDir,
+    from,
+    base,
+    git,
+    memo,
     signal,
   )
   // A genuinely new file always gets a row. Beyond the first cap of
