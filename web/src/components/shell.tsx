@@ -921,9 +921,9 @@ function ShellBody() {
               if (!open) setRenaming(null)
             }}
             title={storedNameOf(renaming?.summary ?? {})}
-            onRename={(title) => {
-              if (renaming !== null) void rowActions.rename(renaming, title)
-            }}
+            onRename={async (title) =>
+              renaming !== null && (await rowActions.rename(renaming, title))
+            }
             // Back can take the field away with its page, or no field had the
             // focus. The body then gives the focus to the first button of the
             // window, and the Enter that was for the dialog presses it.

@@ -633,7 +633,7 @@ function ArmedRowMenu({
         open={renaming}
         onOpenChange={setRenaming}
         title={storedNameOf(summary)}
-        onRename={(title) => void actions.rename(thread, title)}
+        onRename={(title) => actions.rename(thread, title)}
       />
       <AlertDialog open={deleting} onOpenChange={setDeleting}>
         <AlertDialogContent data-slot="delete-dialog">
@@ -702,7 +702,10 @@ export function readName(text: string): {
   }
 }
 
-/** The dialog of Rename, for the row menu and for the palette. */
+/**
+ * The dialog of Rename, for the row menu and for the palette. It stays open
+ * until the runner takes the name, so a refused name keeps its words.
+ */
 export function RenameDialog({
   open,
   onOpenChange,
@@ -714,18 +717,26 @@ export function RenameDialog({
   onOpenChange: (open: boolean) => void
   /** The stored title, with its marks. */
   title: string
-  onRename: (title: string) => void
+  /** Gives false when the runner took no name. */
+  onRename: (title: string) => Promise<boolean>
   /** The element that takes the focus on a close. Left out, the one before. */
   finalFocus?: () => HTMLElement | boolean
 }) {
   const helpId = React.useId()
   const [text, setText] = React.useState(title)
+  const [sending, setSending] = React.useState(false)
   const [wasOpen, setWasOpen] = React.useState(open)
   if (wasOpen !== open) {
     setWasOpen(open)
+    setSending(false)
     if (open) setText(title)
   }
   const { next, valid, trouble } = readName(text)
+  /** Goes up at each close, so a late answer closes no later dialog. */
+  const turn = React.useRef(0)
+  React.useLayoutEffect(() => {
+    if (!open) turn.current++
+  }, [open])
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-slot="rename-dialog" finalFocus={finalFocus}>
@@ -733,9 +744,18 @@ export function RenameDialog({
           className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault()
-            if (!valid) return
-            onOpenChange(false)
-            if (next !== title) onRename(next)
+            if (!valid || sending) return
+            if (next === title) {
+              onOpenChange(false)
+              return
+            }
+            const sent = turn.current
+            setSending(true)
+            void onRename(next).then((renamed) => {
+              if (sent !== turn.current) return
+              if (renamed) onOpenChange(false)
+              else setSending(false)
+            })
           }}
         >
           <DialogHeader>
@@ -748,6 +768,7 @@ export function RenameDialog({
             aria-label="Name"
             aria-invalid={trouble !== null || undefined}
             aria-describedby={helpId}
+            readOnly={sending}
             value={text}
             onChange={(event) => setText(event.target.value)}
             onFocus={(event) => event.target.select()}
@@ -760,7 +781,11 @@ export function RenameDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={!valid}>
+            <Button
+              type="submit"
+              focusableWhenDisabled
+              disabled={!valid || sending}
+            >
               Rename
             </Button>
           </DialogFooter>
