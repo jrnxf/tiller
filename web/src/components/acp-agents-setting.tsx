@@ -158,11 +158,7 @@ function ModelControl({ provider }: { provider: ProviderInfo }) {
     model,
     model === null ? undefined : settings.lastEfforts[here.id],
   )
-  const { effort } = pick
-  const text = effort?.value
-    ? `${pick.label} · ${effort.label.toLowerCase()}`
-    : pick.label
-  if (here.models.length === 1) return <PlainValue>{text}</PlainValue>
+  if (here.models.length === 1) return <PlainValue>{pick.label}</PlainValue>
   return (
     <Pick
       pick={pick}
@@ -181,14 +177,12 @@ function ModelControl({ provider }: { provider: ProviderInfo }) {
         const level =
           option === "effort"
             ? next
-            : newThreadModelPick(here, picked, effort?.value).effort?.value
+            : newThreadModelPick(here, picked, pick.effort?.value).effort?.value
         appSettings.write(
           withLastModel(appSettings.read(), here.id, picked, level),
         )
       }}
-    >
-      <span className="truncate">{text}</span>
-    </Pick>
+    />
   )
 }
 
