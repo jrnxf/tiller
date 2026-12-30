@@ -39,7 +39,7 @@ export function RailFilter({
   onDown: () => void
   /** Escape: the field is empty, and the focus goes to the diffs. */
   onLeave: () => void
-  /** 44px, for a thumb, with no key. */
+  /** 44px inside the border, for a thumb, with no key. */
   touch?: boolean
 }) {
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -61,7 +61,7 @@ export function RailFilter({
     >
       <InputGroup
         size={touch ? "default" : "sm"}
-        className={cn("min-w-0 flex-1", touch && "h-11")}
+        className={cn("min-w-0 flex-1", touch && "h-11.5")}
       >
         <InputGroupAddon>
           <SearchIcon aria-hidden className="size-3.5" />
@@ -88,7 +88,7 @@ export function RailFilter({
               size="icon-xs"
               aria-label="Clear the filter"
               title="Clear the filter"
-              className={cn(touch && "-mr-2 size-10")}
+              className={cn(touch && "-mr-2 size-11")}
               onClick={() => {
                 onFilter("")
                 field.current?.focus()

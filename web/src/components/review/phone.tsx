@@ -34,9 +34,12 @@ const WAITS = <Skeleton render={<span />} className="my-0.5 h-3 w-16" />
 
 export function ListHeader({
   seen,
+  waits,
   onBack,
   onRefresh,
 }: Pick<ReviewHeaderProps, "seen" | "onRefresh"> & {
+  /** The list loads. An empty list has no line. */
+  waits: boolean
   onBack: () => void
 }) {
   return (
@@ -44,7 +47,9 @@ export function ListHeader({
       title="Changes"
       line={
         seen === null ? (
-          WAITS
+          waits ? (
+            WAITS
+          ) : undefined
         ) : (
           <span data-slot="review-seen" className="num">
             {seen.viewed} of {seen.files} viewed
@@ -59,17 +64,60 @@ export function ListHeader({
 
 /** What stands over the rows. It scrolls with them. */
 export function ListTop({
+  waits,
   views,
   sum,
   pullRequest,
   children,
 }: Pick<ReviewHeaderProps, "views" | "sum" | "pullRequest"> & {
+  /** The list loads: skeletons hold the room, so the filter stays in place. */
+  waits: boolean
   /** The filter. */
   children: React.ReactNode
 }) {
+  const line = (waits || sum !== null || pullRequest !== null) && (
+    <div className="flex min-h-11 items-center gap-2 text-sm text-muted-foreground num">
+      {waits && <Skeleton aria-hidden className="h-3.5 w-44" />}
+      {sum !== null && (
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="min-w-0 truncate">
+            {sum.files + sum.more}{" "}
+            {sum.files + sum.more === 1 ? "file" : "files"}{" "}
+            {sum.title.replace("Against", "against")}
+          </span>
+          {sum.more === 0 && (
+            <Counts
+              added={sum.added}
+              removed={sum.removed}
+              className="shrink-0 gap-1.25 font-sans text-xs"
+            />
+          )}
+        </span>
+      )}
+      {pullRequest !== null && (
+        <Button
+          variant="ghost"
+          nativeButton={false}
+          className="-mr-2.5 ml-auto h-11"
+          // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- the button gives its children to the link
+          render={<a href={pullRequest} target="_blank" rel="noreferrer" />}
+        >
+          Open PR
+          <ExternalLinkIcon className="size-3.5 text-muted-foreground" />
+        </Button>
+      )}
+    </div>
+  )
+  // With one view the line takes the room of the switch: the filter stays
+  // where the skeletons had it.
+  const one = views === null && !waits
   return (
     <div className="flex flex-col gap-2 border-b px-4 pt-1 pb-2">
-      {views !== null && (
+      {one ? (
+        line
+      ) : views === null ? (
+        <Skeleton aria-hidden className="h-11 rounded-lg" />
+      ) : (
         <ChoiceControl
           label="Changes to show"
           value={views.view}
@@ -91,38 +139,7 @@ export function ListTop({
         />
       )}
       {children}
-      {(sum !== null || pullRequest !== null) && (
-        <div className="flex min-h-11 items-center gap-2 text-sm text-muted-foreground num">
-          {sum !== null && (
-            <span className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="min-w-0 truncate">
-                {sum.files + sum.more}{" "}
-                {sum.files + sum.more === 1 ? "file" : "files"}{" "}
-                {sum.title.replace("Against", "against")}
-              </span>
-              {sum.more === 0 && (
-                <Counts
-                  added={sum.added}
-                  removed={sum.removed}
-                  className="shrink-0 gap-1.25 font-sans text-xs"
-                />
-              )}
-            </span>
-          )}
-          {pullRequest !== null && (
-            <Button
-              variant="ghost"
-              nativeButton={false}
-              className="-mr-2.5 ml-auto h-11"
-              // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- the button gives its children to the link
-              render={<a href={pullRequest} target="_blank" rel="noreferrer" />}
-            >
-              Open PR
-              <ExternalLinkIcon className="size-3.5 text-muted-foreground" />
-            </Button>
-          )}
-        </div>
-      )}
+      {!one && line}
     </div>
   )
 }
@@ -259,6 +276,7 @@ export function ListSkeleton() {
 export function FileHeader({
   path,
   place,
+  waits,
   updated,
   wrap,
   onWrap,
@@ -267,6 +285,8 @@ export function FileHeader({
   path: string
   /** "3 of 14". Null before the list, and empty for a file that left it. */
   place: string | null
+  /** The list loads. */
+  waits: boolean
   updated: boolean
   wrap: boolean
   onWrap: (wrap: boolean) => void
@@ -277,7 +297,9 @@ export function FileHeader({
       title={nameOf(path)}
       line={
         place === null ? (
-          WAITS
+          waits ? (
+            WAITS
+          ) : undefined
         ) : (
           <>
             <span className="num">

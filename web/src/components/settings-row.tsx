@@ -135,7 +135,9 @@ export function ChoiceControl<T extends string>({
               className={cn(
                 "h-6 sm:h-6",
                 wide && "h-8 flex-1 sm:h-8",
-                touch && "h-10 sm:h-10",
+                // The frame takes a press too: 44px.
+                touch &&
+                  "h-10 after:absolute after:inset-x-0 after:-inset-y-0.75 sm:h-10",
               )}
             />
           }

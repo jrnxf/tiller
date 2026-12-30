@@ -103,6 +103,9 @@ const SPLIT_FROM = 700
 const PATHS_BESIDE = 330
 const PATH_LETTER = 7.3
 
+/** The time after a file came to the screen in which "Viewed" waits. */
+const FRESH_MS = 400
+
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
 const NO_FILES: readonly ChangedFile[] = []
@@ -417,12 +420,26 @@ export function ReviewScreen({
     else toast.close(undo)
   }
   React.useEffect(() => () => toast.close(undo), [undo])
+  // A press on "Viewed" gives the thumb another file, or the list. The second
+  // press of a double tap was meant for the file before, so it does nothing.
+  const fresh = React.useRef(-Infinity)
+  const isFresh = () => performance.now() - fresh.current < FRESH_MS
+  React.useLayoutEffect(() => {
+    if (page === null) return
+    const start = () => {
+      fresh.current = performance.now()
+    }
+    start()
+    // The rows of a long file take time. The owner sees them from here on.
+    const frame = requestAnimationFrame(start)
+    return () => cancelAnimationFrame(frame)
+  }, [page])
   /**
    * "Viewed" on a phone goes on to the next file that is not viewed, from the
    * end to the start again, and to the list when none is left.
    */
   const markPage = (on: boolean) => {
-    if (page === null) return
+    if (page === null || isFresh()) return
     markFile(page, on, null)
     if (!on) return
     const from = all.findIndex(({ path }) => path === page)
@@ -430,14 +447,17 @@ export function ReviewScreen({
       filter: words,
       hidden: viewed,
     }).at(0)
-    if (next === undefined) onLeave()
-    else goTo(next.path)
+    if (next !== undefined) goTo(next.path)
+    else {
+      fresh.current = performance.now()
+      onLeave()
+    }
   }
   // The box of a file draws only when its own values change, so these two
   // stay the same functions.
-  const latest = React.useRef({ foldFile, markFile, goTo, go })
+  const latest = React.useRef({ foldFile, markFile, goTo, go, isFresh })
   React.useLayoutEffect(() => {
-    latest.current = { foldFile, markFile, goTo, go }
+    latest.current = { foldFile, markFile, goTo, go, isFresh }
   })
   const onFold = React.useCallback(
     (path: string, open: boolean, press: Press) =>
@@ -450,7 +470,9 @@ export function ReviewScreen({
     [],
   )
 
-  const onRow = React.useCallback((path: string) => latest.current.go(path), [])
+  const onRow = React.useCallback((path: string) => {
+    if (!latest.current.isFresh()) latest.current.go(path)
+  }, [])
 
   // --- The notes --------------------------------------------------------------
   const composer = useComposerDock()
@@ -695,6 +717,7 @@ export function ReviewScreen({
         }
   const sum = panel.reading || empty ? null : sumOf(panel, paired)
   const count = all.length + paired.more
+  const waits = panel.reading && failure === null
   const seen =
     panel.reading || empty ? null : { viewed: viewed.size, files: count }
   const filterRow = (
@@ -780,7 +803,12 @@ export function ReviewScreen({
           pullRequest={pullRequest}
         />
       ) : page === null ? (
-        <ListHeader seen={seen} onBack={onClose} onRefresh={refresh} />
+        <ListHeader
+          seen={seen}
+          waits={waits}
+          onBack={onClose}
+          onRefresh={refresh}
+        />
       ) : (
         <FileHeader
           path={page}
@@ -791,6 +819,7 @@ export function ReviewScreen({
                 ? ""
                 : `${all.findIndex(({ path }) => path === page) + 1} of ${count}`
           }
+          waits={waits}
           updated={updated.has(page)}
           wrap={wrap}
           onWrap={setWrapPick}
@@ -929,7 +958,12 @@ export function ReviewScreen({
                 className="peer flex min-h-0 flex-1 scrollbar-thin flex-col overflow-y-auto overscroll-contain outline-none"
               >
                 {(!panel.reading || failure === null) && (
-                  <ListTop views={views} sum={sum} pullRequest={pullRequest}>
+                  <ListTop
+                    waits={waits}
+                    views={views}
+                    sum={sum}
+                    pullRequest={pullRequest}
+                  >
                     {!empty && filterRow}
                   </ListTop>
                 )}
