@@ -71,7 +71,7 @@ test("a send waits for the branch, and stops when its read fails or a pick chang
   expect(created).toEqual([])
 
   // A thread that starts there makes the page read again. The next Send does
-  // not start on the failed read. A second press starts no second thread.
+  // not start on the failed read, and a second press changes nothing.
   const answer = Promise.withResolvers<boolean>()
   answers = answer.promise
   const again = page.waitForRequest("**/v1/folder-branch?*")
@@ -84,6 +84,12 @@ test("a send waits for the branch, and stops when its read fails or a pick chang
   await expect(sending).toBeVisible()
   await field.press("Enter")
   answer.resolve(true)
+  // The chip said "This checkout", so the new place stops the send, one time.
+  const alert = page.getByRole("alert")
+  await expect(alert).toContainText("New worktree from main")
+  await expect(sending).toBeHidden()
+  expect(created).toEqual([])
+  await field.press("Enter")
   // The runner of the test refuses it: the home of its worktrees is in the
   // temp folder of the system. The command says where the thread goes.
   await expect.poll(() => created.length).toBeGreaterThan(0)

@@ -25,10 +25,17 @@ const branchKey = (machine: string, folder: string | null) => [
   folder,
 ]
 
+/** The last answer of the machine, also before the page shows it. */
+export const lastFolderBranch = (
+  queries: QueryClient,
+  machine: string,
+  folder: string | null,
+) => queries.getQueryData<FolderBranch | null>(branchKey(machine, folder))
+
 /**
- * Reads the branch of `folder` for a send, and shows it on the page. It
- * throws the reason in words when the machine gives no answer in time. The
- * read is not the one of the query: that one ends with its page.
+ * Reads the branch of `folder` for a send, and shows it on the page. Gives the
+ * reason in words when the machine gives no answer in time, or null. The read
+ * is not the one of the query: that one ends with its page.
  */
 export async function readBranchForSend({
   queries,
@@ -43,7 +50,7 @@ export async function readBranchForSend({
   machine: string
   folder: string
   signal: AbortSignal
-}): Promise<FolderBranch | null> {
+}): Promise<string | null> {
   const limit = AbortSignal.timeout(SEND_WAIT_MS)
   try {
     const branch = await client.folderBranch(
@@ -51,19 +58,16 @@ export async function readBranchForSend({
       AbortSignal.any([signal, limit]),
     )
     queries.setQueryData(branchKey(machine, folder), branch)
-    return branch
+    return null
   } catch (error) {
     const why = limit.aborted
       ? `No answer in ${SEND_WAIT_MS / 1000}s.`
       : error instanceof Error
         ? error.message
         : ""
-    throw new Error(
-      ["The branch of this folder did not load.", WAY_OUT, why]
-        .filter(Boolean)
-        .join(" "),
-      { cause: error },
-    )
+    return ["The branch of this folder did not load.", WAY_OUT, why]
+      .filter(Boolean)
+      .join(" ")
   }
 }
 
