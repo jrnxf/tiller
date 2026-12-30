@@ -176,7 +176,7 @@ function MessageSkeleton({ subject }: { subject: boolean }) {
   return (
     <div
       data-slot="git-draft-skeleton"
-      className="flex h-32 flex-col gap-2 rounded-lg border border-input px-2.5 py-2.5"
+      className="flex h-48 flex-col gap-2 rounded-lg border border-input px-2.5 py-2.5"
     >
       {subject && <Skeleton className="h-3.5 w-3/5" />}
       <Skeleton className={subject ? "mt-3 h-3 w-11/12" : "h-3 w-11/12"} />
@@ -360,7 +360,9 @@ function CommitForm({
             const { name, folder } = splitPath(file.path)
             return (
               <li key={file.path}>
-                <label className="flex h-7 cursor-default items-center gap-2 rounded-md px-1 hover:bg-muted">
+                {/* The hit area of the checkbox is taller than the row. Cut
+                    at the row, it gives a short list no scrollbar. */}
+                <label className="flex h-7 cursor-default items-center gap-2 overflow-hidden rounded-md px-1 hover:bg-muted">
                   <Checkbox
                     aria-label={file.path}
                     checked={ticked.has(file.path)}
@@ -415,7 +417,7 @@ function CommitForm({
               aria-label="Commit message"
               value={message}
               onChange={(event) => setMessage(event.target.value)}
-              className="field-sizing-fixed h-32 resize-none"
+              className="field-sizing-fixed h-48 resize-none"
             />
           )}
           <DraftNote
@@ -427,7 +429,7 @@ function CommitForm({
             canAgain={paths.length > 0 && waits === null}
           />
         </div>
-        <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+        <div className="flex flex-col gap-1 text-sm text-pretty text-muted-foreground">
           <p>{HOOKS_LINE}</p>
           <p>{UNSIGNED_LINE}</p>
         </div>
@@ -571,7 +573,7 @@ function PullRequestForm({
                 aria-label="Body"
                 value={text}
                 onChange={(event) => setText(event.target.value)}
-                className="field-sizing-fixed h-32 resize-none"
+                className="field-sizing-fixed h-48 resize-none"
               />
             </>
           )}
