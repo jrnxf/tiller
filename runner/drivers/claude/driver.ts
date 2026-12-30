@@ -88,7 +88,12 @@ import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { scrubSecrets } from "../scrub"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
-import { claudeModelChoices, reportDefaultModel } from "./default-model"
+import {
+  claudeModelChoices,
+  defaultModelName,
+  modelRowOf,
+  reportDefaultModel,
+} from "./default-model"
 import { isReadBack, makeInput, userContent, type Input } from "./input"
 import { denyLaterRun, readCheckoutDeny } from "./later-run"
 import {
@@ -150,6 +155,11 @@ export type ClaudeData = {
   sessionId: string
   /** The number of the next step, so the steps of a thread do not repeat. */
   nextStep: number
+  /**
+   * The session ran a model that the owner picked. A resume that names no
+   * model goes on with that model, so it must name the default by itself.
+   */
+  ownModel?: true
 }
 
 export type ClaudeDriverOptions = {
@@ -805,6 +815,27 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     }
 
   /**
+   * Follows `/model` of the owner. Claude Code tells the new model only to
+   * this hook. The options of the query take it at once, so the next message
+   * sends no change back to the old model. A change of the runner itself
+   * (`sdk`) and a fallback of Claude Code (`auto`) are no pick.
+   */
+  const modelHook =
+    (q: Live): HookCallback =>
+    async (input) => {
+      if (input.hook_event_name !== "PostModelSwitch") return {}
+      if (input.source !== "command") return {}
+      const model =
+        input.requested_model === null
+          ? undefined
+          : (modelRowOf(input.to_model) ?? input.to_model)
+      q.options = { ...q.options, model }
+      keepOwnModel()
+      sink.modelChanged(model ?? "")
+      return {}
+    }
+
+  /**
    * Allows the tools of the `run` server while the process has it. No rule
    * of `allowedTools` does: those are fixed at the start of the process, and
    * this server comes and goes with the turns. The owner can have a server
@@ -973,6 +1004,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       session = { ...session, nextStep: turn.mapper.state().nextStep }
       sink.saved({ ...session })
     }
+  }
+
+  /** Marks that the session ran a model of the owner (`ownModel`). */
+  function keepOwnModel() {
+    if (session === null || session.ownModel === true) return
+    session = { ...session, ownModel: true }
+    sink.saved({ ...session })
   }
 
   /** The draft ids of the steers that Claude Code has not read. */
@@ -1461,6 +1499,9 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       session = {
         sessionId: message.session_id,
         nextStep: mapper.state().nextStep,
+        ...(session?.ownModel === true || turn.live.options.model !== undefined
+          ? { ownModel: true }
+          : {}),
       }
       sink.saved({ ...session })
     }
@@ -1745,6 +1786,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           { matcher: TOOL_MATCHER, hooks: [modeHook(q)] },
           { matcher: RUN_MATCHER, hooks: [runHook(q)] },
         ],
+        PostModelSwitch: [{ hooks: [modelHook(q)] }],
       },
       spawnClaudeCodeProcess: spawnInGroup(
         (group) => {
@@ -1759,7 +1801,14 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         : {}),
       // Claude Code keeps no effort in a session, so each query sends it.
       ...(thread.effort === undefined ? {} : { effort: thread.effort }),
-      ...(thread.model === undefined ? {} : { model: thread.model }),
+      // With no model, Claude Code picks its default for a new session, and
+      // goes on with the last model of a session that it resumes (measured on
+      // claude 2.1.332).
+      ...(thread.model === undefined
+        ? resume !== null && session?.ownModel === true
+          ? { model: defaultModelName() }
+          : {}
+        : { model: thread.model }),
       ...(resume === null ? {} : { resume }),
       ...(config.pathToClaudeCodeExecutable === undefined
         ? {}
@@ -2066,6 +2115,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     if (options.model !== q.options.model) {
       await running.setModel(options.model)
       q.options = { ...q.options, model: options.model }
+      keepOwnModel()
     }
     if (options.mode !== q.options.mode) {
       const asked = options.mode ?? "default"
@@ -2262,7 +2312,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       await begin(
         turn,
         { id: turn, content: note },
-        { sessionId: data.sessionId, nextStep: data.nextStep },
+        {
+          sessionId: data.sessionId,
+          nextStep: data.nextStep,
+          ...(data.ownModel === true ? { ownModel: true } : {}),
+        },
       )
     },
     async steer(id, message: DriverDraft) {

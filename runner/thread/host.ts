@@ -1609,6 +1609,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       if (closed) return
       void serial(async () => followAgentMode(mode)).catch(() => undefined)
     },
+    modelChanged(model) {
+      if (closed) return
+      void serial(async () => followAgentModel(model)).catch(() => undefined)
+    },
     commands(list) {
       if (closed) return
       const next = cleanCommands(list)
@@ -3817,6 +3821,22 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // default mode for it.
     if (mode !== reported && Object.hasOwn(ranks, mode))
       await driver.optionsChanged?.().catch(() => undefined)
+  }
+
+  /**
+   * Writes the model that the owner picked with `/model` of the agent. It is
+   * a pick of the owner, as `option.set`, so the entry has no `by`. The agent
+   * runs that model already, so it gets no change.
+   */
+  function followAgentModel(model: string) {
+    if (closed || deleting || settingsNow().model === model) return
+    const effort = effortFor(model)?.value
+    const event: ThreadUpdateEvent = {
+      type: "thread.update",
+      model,
+      ...(effort ? { effort } : {}),
+    }
+    commit({}, [append(undefined, event)])
   }
 
   /** Writes one entry with no turn for a command, with its receipt. */

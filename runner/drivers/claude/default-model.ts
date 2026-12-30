@@ -63,6 +63,15 @@ function levelOf(
     : undefined
 }
 
+/** The model that ANTHROPIC_MODEL or the user settings name. */
+function namedModel(
+  env: Record<string, string | undefined>,
+  settings: unknown,
+): string | undefined {
+  const { model } = record(settings)
+  return env.ANTHROPIC_MODEL ?? (typeof model === "string" ? model : undefined)
+}
+
 /** The default of Claude Code from its inputs, or null when unknown. */
 export function claudeDefaultOf(input: {
   env: Record<string, string | undefined>
@@ -70,9 +79,7 @@ export function claudeDefaultOf(input: {
   reported: string | null
 }): ClaudeDefault | null {
   const settings = record(input.settings)
-  const named =
-    input.env.ANTHROPIC_MODEL ??
-    (typeof settings.model === "string" ? settings.model : undefined)
+  const named = namedModel(input.env, settings)
   const model =
     (named === undefined ? null : modelRowOf(named)) ??
     (input.reported === null ? null : modelRowOf(input.reported))
@@ -102,6 +109,17 @@ export function claudeDefault(
   env: Record<string, string | undefined> = process.env,
 ): ClaudeDefault | null {
   return claudeDefaultOf({ env, settings: userSettings(env), reported })
+}
+
+/**
+ * The name to give Claude Code for its own default. Its alias `default` is
+ * the default of the account and reads no settings, so a model of the
+ * settings goes first.
+ */
+export function defaultModelName(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  return namedModel(env, userSettings(env)) ?? "default"
 }
 
 /**
