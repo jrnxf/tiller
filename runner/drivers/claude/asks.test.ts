@@ -166,6 +166,28 @@ test("a long run of nothing hides the end of a Claude command", () => {
   expect(command(code)).toBe(`ls${code}rm -rf ~/work`)
 })
 
+// Bug: a write through a symlink lands outside the project, and the card names
+// only the path inside it. Claude Code says so in its reason.
+test("a Claude call through a symlink hides where it writes", () => {
+  const why = (decisionReason: string) =>
+    claudeCard("Write", { file_path: file, content: "x" }, { decisionReason })
+      .fields[0]
+
+  expect(
+    why(`${file} resolves through a symlink to /home/user/\u202E.ssh/config.`),
+  ).toEqual({
+    label: "Why",
+    value: `${file} resolves through a symlink to /home/user/⟨U+202E⟩.ssh/config.`,
+  })
+  // A reason that only says that the call needs an answer.
+  for (const reason of [
+    "This command requires approval",
+    "Claude requested permissions to write to /home/user/a, but you haven't granted it yet.",
+  ]) {
+    expect(why(reason)).toEqual({ label: "File", value: file })
+  }
+})
+
 // Bug: the size limit of an entry takes the middle out of a long command on
 // the card, and a text over the limit of the card ends with no sign.
 test("a long Claude call loses a part in silence", () => {

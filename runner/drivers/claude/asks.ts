@@ -205,6 +205,24 @@ function fieldsOf(toolName: string, input: Input, said: string): Field[] {
   return [...first, ...flags, ...rest, ...(edits ?? []), ...last]
 }
 
+// The reasons of Claude Code that say only that the call needs an answer. The
+// card itself says so. Each pattern takes the whole reason, so a reason with a
+// fact, such as a symlink out of the folder, always shows.
+const GENERIC_REASONS = [
+  /^This (?:\S+ )?command requires approval$/,
+  /^[\w .-]+ requires permission$/,
+  /^Claude requested permissions to .*, but you haven't granted it yet$/,
+  /^Current permission mode \([^()]*\) requires approval for this \S+ command$/,
+]
+
+/** Why Claude Code asks, when it says more than that it asks. */
+function whyField(reason = ""): Field[] {
+  const text = reason.trim()
+  const plain = text.replace(/\.$/, "")
+  if (text === "" || GENERIC_REASONS.some((one) => one.test(plain))) return []
+  return [{ label: "Why", value: partsOf(text, true) }]
+}
+
 /** The fields that fit the card. Each cut shows, and so does the count. */
 function fitted(fields: readonly Field[]): Field[] {
   const kept: Field[] = []
@@ -245,7 +263,11 @@ function repeats(said: string, input: Input): boolean {
 export function claudeCard(
   toolName: string,
   input: Input,
-  { title, description = "" }: { title?: string; description?: string },
+  {
+    title,
+    description = "",
+    decisionReason,
+  }: { title?: string; description?: string; decisionReason?: string },
 ) {
   const question = title ?? `Claude wants to use ${toolName}.`
   // The plan shows in the thread, so its card has no facts.
@@ -255,6 +277,9 @@ export function claudeCard(
   return shown({
     question: flat(question),
     effect: repeats(description, input) ? [] : line(description),
-    fields: fitted(fieldsOf(toolName, input, description)),
+    fields: fitted([
+      ...whyField(decisionReason),
+      ...fieldsOf(toolName, input, description),
+    ]),
   })
 }
