@@ -60,7 +60,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useClockValue } from "@/lib/clock"
+import { useClockValue, useNearClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
 import type { ThreadAutomations } from "./thread-automations"
@@ -536,6 +536,7 @@ function Summary({
 }) {
   const { words, next: slots } = describeTrigger(trigger, new Date(now))
   const times = slots.map(({ at }) => at)
+  const clock = useNearClock(times)
   const timeZone = trigger.kind === "time" ? trigger.rule.timeZone : ownZone()
   return (
     <>
@@ -546,7 +547,7 @@ function Summary({
           className="flex flex-col gap-0.5 text-ui leading-5 text-muted-foreground num"
         >
           {times.map((at, index) => {
-            const next = nextTimes([at], timeZone, now)
+            const next = nextTimes([at], timeZone, clock)
             return next === null ? null : (
               <li
                 key={at}

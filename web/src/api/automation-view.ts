@@ -53,6 +53,20 @@ export function openRun({ lastRun }: Automation): AutomationRun | null {
     : null
 }
 
+/** Each time that the words of a view count from: see `useNearClock`. */
+export const timesOf = (automation: Automation): (number | null)[] => [
+  ...automation.next,
+  ...(automation.lastRun === null ? [] : runTimesOf(automation.lastRun)),
+  automation.noteAt,
+]
+
+export const runTimesOf = (run: AutomationRun): (number | null)[] => [
+  run.dueAt,
+  run.startedAt,
+  run.endedAt,
+  run.waitsSince,
+]
+
 export type HeadLine = {
   state: string
   attention: boolean
@@ -341,8 +355,7 @@ export function historyRow(
           ...base,
           state: "Working",
           tone: "plain",
-          // The page clock is slow, and the shortest age is a minute.
-          took: now - startedAt < MINUTE ? null : ageWords(now - startedAt),
+          took: ageWords(now - startedAt),
           detail: "The agent works on it now.",
         }
   }

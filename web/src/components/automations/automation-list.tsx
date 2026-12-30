@@ -30,6 +30,7 @@ import {
   runOff,
   type AutomationRow,
 } from "@/api/automation-rows"
+import { timesOf } from "@/api/automation-view"
 import {
   awayWords,
   isSilent,
@@ -47,7 +48,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { useMinute } from "@/hooks/use-minute"
+import { useNearClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
@@ -79,7 +80,7 @@ export function AutomationList({
   fresh: ReadonlySet<string>
   acts: PageActs
 }) {
-  const now = useMinute()
+  const now = useNearClock(automations.flatMap(timesOf))
   const homes = React.useMemo(
     () =>
       new Map(

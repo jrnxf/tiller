@@ -32,6 +32,8 @@ import {
   inSentence,
   openRun,
   pastTime,
+  runTimesOf,
+  timesOf,
   waitingRun,
   type HistoryRow,
 } from "@/api/automation-view"
@@ -89,11 +91,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { useClockValue } from "@/lib/clock"
+import { useNearClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
-
-/** The view draws again at this step, so no age is far behind. */
-const STEP_MS = 10_000
 
 export function AutomationScreen({ id }: { id: string }) {
   const found = useAutomationDetail(id)
@@ -218,7 +217,10 @@ function Detail({
 }) {
   const { automation, away, keeps, history, starting, busy, act } = detail
   const held = useHeldAutomations().has(automation.id)
-  const now = useClockValue((clock) => Math.floor(clock / STEP_MS)) * STEP_MS
+  const now = useNearClock([
+    ...timesOf(automation),
+    ...(history.runs ?? []).flatMap(runTimesOf),
+  ])
   const [openedAt] = React.useState(() => Date.now())
   const [focus, setFocus] = React.useState<Pressed | null>(null)
   const onFocused = React.useCallback(() => setFocus(null), [])
