@@ -93,11 +93,14 @@ const MOTION =
   "duration-150 ease-out data-open:animate-in data-open:fade-in-0 data-closed:pointer-events-none data-closed:animate-out data-closed:fade-out-0"
 
 /**
- * A title of the lightbox: up to four lines, and then it scrolls. The half of
- * a fifth line says that there is more.
+ * A title of the lightbox. A caption shows in full: the runner stops it at 200
+ * characters. A file name can be longer, so it ends after four lines.
  */
-const TITLE =
-  "max-h-22.5 max-w-3xl overflow-hidden text-sm font-medium wrap-anywhere"
+const titleClass = (file: ViewFile) =>
+  cn(
+    "max-w-3xl text-sm font-medium wrap-anywhere",
+    file.caption === undefined && "line-clamp-4",
+  )
 
 function Lightbox({
   files,
@@ -164,15 +167,11 @@ function Lightbox({
                 aria-hidden
                 className="invisible pb-5"
               >
-                <div className={TITLE}>{one.caption ?? one.name}</div>
+                <div className={titleClass(one)}>{one.caption ?? one.name}</div>
               </div>
             ))}
             <div>
-              <DialogPrimitive.Title
-                // A new title starts at its top.
-                key={index}
-                className={cn(TITLE, "scroll-fade-y overflow-y-auto")}
-              >
+              <DialogPrimitive.Title className={titleClass(file)}>
                 {file.caption ?? file.name}
               </DialogPrimitive.Title>
               <div className="pt-1 text-xs text-white/60 num">
