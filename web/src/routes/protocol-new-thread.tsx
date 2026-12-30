@@ -1397,10 +1397,12 @@ function NewThreadPage({
    * its branch, as another thread can work in the checkout. Null: the read
    * failed, and the line under the field says why. A machine that is off
    * answers no read, and its message waits with the pick that shows.
+   * `trustedNow`: the owner trusted the folder in this send.
    */
-  async function placeForSend(): Promise<SendPlace | null> {
+  async function placeForSend(trustedNow = false): Promise<SendPlace | null> {
     const shown = { branch: branch ?? null, pick: branchPick }
-    if (folder === null || untrusted || away || branchKnown) return shown
+    if (folder === null || away) return shown
+    if (!trustedNow && (untrusted || branchKnown)) return shown
     const read: { branch: FolderBranch | null } = { branch: null }
     const went = await putFirst(async (signal) => {
       try {
@@ -1647,12 +1649,21 @@ function NewThreadPage({
       field.current?.focus()
       return
     }
+    // The page closed during the answer: the draft stays, as in `putFirst`.
+    if (!page.here()) return
+    // The runner says nothing of a folder with no trust, so the page did not
+    // know the branch before.
+    const place = await placeForSend(true)
+    if (place === null) {
+      field.current?.focus()
+      return
+    }
     // Steps that the dialog did not show, or that changed after it showed
     // them, get the setup dialog, so the owner reads them first.
     const approvedNow =
       shown !== null && !shown.approved && shown.hash === now?.hash
     if (
-      branchPick.worktree &&
+      place.pick.worktree &&
       row !== null &&
       now !== null &&
       !now.approved &&
@@ -1662,12 +1673,11 @@ function NewThreadPage({
       setSettingUp({
         id: row.id,
         setup: now,
-        place: { branch: branch ?? null, pick: branchPick },
+        place,
       })
       return
     }
-    // The page closed during the answer: the draft stays, as in `putFirst`.
-    if (page.here()) void start()
+    void start(words, place)
   }
 
   /** Another Mac: the draft stays on the same repository, if it is there. */
