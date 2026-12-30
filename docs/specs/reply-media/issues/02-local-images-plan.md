@@ -14,6 +14,7 @@ Spec: [diagrams and images in replies](../spec.md), section 4.2. Depends on: not
 ## Changes after the review of PR 1236
 
 1. An animation has at most 3,000 frames: one minute at 50 frames a second, the fastest that a GIF plays in a browser. The longest of 51 animations of well-known project pages had 600 frames, and the median 111 (measured on 2026-12-30). X takes [at most 350](https://docs.x.com/x-api/media/quickstart/best-practices), which would refuse 5 of those 51. An image has at most 50,000 other blocks too, because empty ones hold up the runner as long as frames do.
+2. On macOS the runner also checks the kernel path of the open file, as on Linux. It uses the call that the copies of attachments use (`runner/attachments/copy-at.ts`). No run on a Mac exists for this change.
 
 ## Why
 

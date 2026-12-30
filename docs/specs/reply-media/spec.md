@@ -77,7 +77,7 @@ No page read gives the size of Mermaid in a bundle. The diagram issue measures i
 |---|---|
 | A symbolic link, `..` or an absolute path out of the allowed places | The real path is checked, and the open follows no link |
 | A hard link to a file of another place | A file with more than one link is refused |
-| A path that changes after the check | One open. The checks and the read use that handle |
+| A path that changes after the check | One open. The checks and the read use that handle, and the kernel path of the open file must be in an allowed place |
 | A folder, a device, or a pipe with no end | Only a plain file, opened without a wait |
 | A file of another user in the temp folder, or the store of the runner in it | Refused |
 | A secret file named by mistake | The first bytes must be an image before the runner reads or stores more |
