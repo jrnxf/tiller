@@ -414,6 +414,11 @@ export type ApprovalOption = {
   id: string
   label: string
   kind: ApprovalOptionKind
+  /**
+   * The permission mode that the thread takes with this answer, as a pick of
+   * the owner. The options that build a plan have one.
+   */
+  mode?: string
 }
 
 /** The size of the changes of a card. */

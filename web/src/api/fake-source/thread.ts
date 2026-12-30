@@ -181,6 +181,23 @@ function approvalOptions(thread: FakeThread): Map<string, string[]> {
   return map
 }
 
+/** The option that an answer of an approval chose. */
+function answerOption(
+  thread: FakeThread,
+  approval: string,
+  answer: "approve" | "deny" | { option: string },
+) {
+  if (typeof answer === "string") return undefined
+  const event = thread.entries.find(
+    (entry) =>
+      entry.event.type === "approval" &&
+      (entry.event as { id?: unknown }).id === approval,
+  )?.event as
+    | { options?: { id: string; kind: string; mode?: string }[] }
+    | undefined
+  return event?.options?.find((o) => o.id === answer.option)
+}
+
 /** The rule of the runner: only "approve" or a known allow option allows. */
 function answerDenies(
   thread: FakeThread,
@@ -189,13 +206,8 @@ function answerDenies(
 ): boolean {
   if (answer === "approve") return false
   if (answer === "deny") return true
-  const event = thread.entries.find(
-    (entry) =>
-      entry.event.type === "approval" &&
-      (entry.event as { id?: unknown }).id === approval,
-  )?.event as { options?: { id: string; kind: string }[] } | undefined
-  const kind = event?.options?.find((o) => o.id === answer.option)?.kind
-  return kind?.startsWith("allow") !== true
+  const option = answerOption(thread, approval, answer)
+  return option?.kind.startsWith("allow") !== true
 }
 
 function accepted(command: Command, seq?: number): Receipt {
@@ -459,7 +471,21 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
         },
         { turn: turn ?? undefined },
       )
-      store.setState(thread.id, { state: "running" })
+      // The build of a plan sets the mode of the thread, as in the host.
+      const mode = answerOption(thread, command.approval, command.answer)?.mode
+      if (mode !== undefined) {
+        store.append(thread.id, { type: "thread.update", permissionMode: mode })
+      }
+      store.setState(thread.id, {
+        state: "running",
+        ...(mode === undefined
+          ? {}
+          : {
+              options: thread.state.options.map((o) =>
+                o.id === "permissionMode" ? { ...o, value: mode } : o,
+              ),
+            }),
+      })
       return accepted(command, entry.seq)
     }
     case "queue.steer": {
