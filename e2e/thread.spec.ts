@@ -35,7 +35,11 @@ const reply = (step: number): Steps => [
 ]
 
 /** An approval that waits for its answer. */
-const ask = (command: string, question: string): Steps => [
+const ask = (
+  command: string,
+  question: string,
+  more: { effect?: string; fields?: { label: string; value: string }[] } = {},
+): Steps => [
   {
     kind: "approval",
     request: {
@@ -49,6 +53,7 @@ const ask = (command: string, question: string): Steps => [
       fields: [],
       body: null,
       calls: 1,
+      ...more,
     },
   },
 ]
@@ -76,6 +81,13 @@ test.beforeAll(async () => {
           ...ask("git tag v2", "Make the tag?"),
           ...ask("git push --tags", "Push the tag?"),
         ],
+      },
+      {
+        has: "clean up",
+        steps: ask("rm -rf ~/projects", "Run the command?", {
+          effect: Array.from({ length: 8 }, () => "It makes room.").join("\n"),
+          fields: [{ label: "Command", value: "rm -rf ~/projects" }],
+        }),
       },
       { has: "plan", steps: textStep(1, plan) },
       // The steps of a thread never repeat a number.
@@ -274,6 +286,42 @@ test("⌘↵ approves the card that stood there, and not the card that comes nex
     await expect(card).toHaveCount(0, { timeout: 200 })
   }).toPass()
   expect(await answers()).toEqual(["approved", "denied"])
+})
+
+// Value 70: a wrong approval runs a command on the machine, and only a browser
+// has the scroll and the buttons that stick over it.
+//
+// The bug: a long description of the agent pushed the command under the
+// buttons, and ⌘↵ approved it.
+test.describe("in a window that cuts the card", () => {
+  test.use({ viewport: { width: 1440, height: 480 } })
+
+  test("⌘↵ approves no command that is out of view", async ({ page }) => {
+    await pair(page)
+    const thread = await runner.start("Please clean up")
+    await page
+      .locator(`[data-slot="thin-row"][data-thread="${thread}"]`)
+      .click()
+    const card = page.locator('[data-slot="approval-card"]')
+    const keyOf = (name: string) =>
+      card.getByRole("button", { name }).locator("[aria-hidden]")
+    // The keys of the card work: its time is over.
+    await expect(keyOf("Deny")).toHaveCSS("opacity", "0.65")
+    await expect(keyOf("Approve")).toHaveCSS("opacity", "0.3")
+    await page.keyboard.press("ControlOrMeta+Enter")
+
+    await card
+      .getByText("rm -rf ~/projects")
+      .evaluate((node) => node.scrollIntoView({ block: "nearest" }))
+    await expect(keyOf("Approve")).toHaveCSS("opacity", "0.65")
+    expect(
+      (await runner.log(thread)).filter(
+        (event) => event.type === "approval.update",
+      ),
+    ).toEqual([])
+    await page.keyboard.press("ControlOrMeta+Enter")
+    await expect(card).toHaveCount(0)
+  })
 })
 
 // Value 62: only a browser lays out a page with scroll anchoring (PR 828).

@@ -1,7 +1,8 @@
 // The keys of the approval card (desktop shell spec 5.16): ⌘↵ approves once
 // and ⌘⌫ denies. A key must never answer a card that the owner did not read,
 // so a press does only what a click on the button would do now, and only on a
-// card that stood in view for `SETTLE_MS`.
+// card that stood in view for `SETTLE_MS`. The buttons stick to the end of the
+// card while its text scrolls, so ⌘↵ also needs the start of what it approves.
 import * as React from "react"
 
 import { useFieldEmpty } from "./thread-actions"
@@ -44,6 +45,8 @@ export type KeyPress = {
   composing: boolean
   /** Where the focus is. `text` is each text field except the composer. */
   focus: "card" | "composer" | "text" | "page"
+  /** The start of what the key answers for is in view. A deny needs none. */
+  seen: boolean
 }
 
 /**
@@ -58,7 +61,8 @@ export function pressDoes(
   // On a button of the card, the browser would press that button, and it can
   // be the one that gives a lasting grant.
   if (watch.mark === null) return press.focus === "card" ? "stop" : "pass"
-  if (press.repeat || press.at - watch.since < SETTLE_MS) return "stop"
+  if (!press.seen || press.repeat || press.at - watch.since < SETTLE_MS)
+    return "stop"
   return "answer"
 }
 
@@ -70,9 +74,53 @@ function takesClick(button: HTMLButtonElement): boolean {
   return button.contains(hit)
 }
 
+/** The place of the first text that fits `start`, or null when none does. */
+function placeOf(element: HTMLElement, start: RegExp): DOMRect | null {
+  let from = element.textContent.search(start)
+  if (from < 0) return null
+  const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  for (let node = texts.nextNode(); node !== null; node = texts.nextNode()) {
+    const { length } = node.textContent ?? ""
+    if (from < length) {
+      const range = document.createRange()
+      range.setStart(node, from)
+      range.setEnd(node, from + 1)
+      return range.getBoundingClientRect()
+    }
+    from -= length
+  }
+  return null
+}
+
+/**
+ * What a card asks to approve: its element, and the text in it that must be
+ * in view. The first pattern that fits gives the place.
+ */
+export type Subject = {
+  ref: React.RefObject<HTMLElement | null>
+  starts: readonly RegExp[]
+}
+
+/** Whether the start of the subject shows, over the buttons and their fade. */
+function startShows({ ref, starts }: Subject, row: HTMLElement | null) {
+  const element = ref.current
+  if (element === null || row === null) return false
+  let place: DOMRect | null = null
+  for (const start of starts) place ??= placeOf(element, start)
+  if (place === null || place.height === 0) return false
+  const { left, top, bottom, width } = place
+  // The fade takes no pointer, so the hit test looks through it.
+  const fade = getComputedStyle(row, "::before")
+  const faded = fade.opacity === "0" ? 0 : Number.parseFloat(fade.height) || 0
+  if (bottom > row.getBoundingClientRect().top - faded) return false
+  return [top + 1, bottom - 1].every((y) =>
+    element.contains(document.elementFromPoint(left + width / 2, y)),
+  )
+}
+
 /**
  * Binds the keys of an open approval card. `mark` names the card and its
- * content. Gives true while a press would answer the card.
+ * content. Gives, for each key, true while a press would answer the card.
  */
 export function useApprovalKeys({
   mark,
@@ -81,6 +129,8 @@ export function useApprovalKeys({
   card,
   approve,
   deny,
+  subject,
+  actions,
 }: {
   mark: string
   on: boolean
@@ -89,12 +139,20 @@ export function useApprovalKeys({
   card: React.RefObject<HTMLElement | null>
   approve: React.RefObject<HTMLButtonElement | null>
   deny: React.RefObject<HTMLButtonElement | null>
-}): boolean {
+  subject: Subject
+  /** The row of the buttons, which covers the end of the text. */
+  actions: React.RefObject<HTMLElement | null>
+}): { approve: boolean; deny: boolean } {
   const empty = useFieldEmpty()
-  const [live, setLive] = React.useState(false)
-  const watch = React.useRef<Watch>({ mark: null, since: 0, at: 0 })
+  const [approves, setApproves] = React.useState(false)
+  const [denies, setDenies] = React.useState(false)
+  const { ref: subjectRef, starts } = subject
   React.useLayoutEffect(() => {
     if (!on) return
+    const none: Watch = { mark: null, since: 0, at: 0 }
+    // The time of ⌘↵ starts again when the subject comes into view.
+    const watch = { approve: none, deny: none }
+    let seen = false
     const now = () => {
       const buttons = [approve.current, deny.current].filter((b) => b !== null)
       const shows =
@@ -104,21 +162,30 @@ export function useApprovalKeys({
         document.querySelector(openLayer) === null &&
         buttons.every(takesClick)
       const at = performance.now()
-      watch.current = look(watch.current, shows ? mark : null, at)
-      setLive(shows && at - watch.current.since >= SETTLE_MS)
+      seen = startShows({ ref: subjectRef, starts }, actions.current)
+      watch.deny = look(watch.deny, shows ? mark : null, at)
+      watch.approve = look(
+        watch.approve,
+        shows ? `${mark} ${seen ? "seen" : "hidden"}` : null,
+        at,
+      )
+      const stood = (one: Watch) => shows && at - one.since >= SETTLE_MS
+      setApproves(seen && stood(watch.approve))
+      setDenies(stood(watch.deny))
     }
     // A window that comes to the front can show a card that came behind it.
     const rest = () => {
-      watch.current = { mark: null, since: 0, at: 0 }
+      watch.approve = none
+      watch.deny = none
       now()
     }
     const onKey = (event: KeyboardEvent) => {
-      const button = matchesKey(event, "approve")
-        ? approve.current
+      const key = matchesKey(event, "approve")
+        ? "approve"
         : matchesKey(event, "deny")
-          ? deny.current
-          : undefined
-      if (button === undefined || event.defaultPrevented) return
+          ? "deny"
+          : null
+      if (key === null || event.defaultPrevented) return
       now()
       const target = event.target instanceof Node ? event.target : null
       const does = pressDoes(
@@ -134,13 +201,15 @@ export function useApprovalKeys({
                 : card.current?.contains(target) === true
                   ? "card"
                   : "page",
+          seen: key === "deny" || seen,
         },
-        watch.current,
+        watch[key],
       )
       if (does === "pass") return
       event.preventDefault()
       event.stopImmediatePropagation()
-      if (does === "answer") button?.click()
+      if (does === "answer")
+        (key === "approve" ? approve : deny).current?.click()
     }
     now()
     const timer = setInterval(now, LOOK_MS)
@@ -152,6 +221,17 @@ export function useApprovalKeys({
       window.removeEventListener("focus", rest)
       window.removeEventListener("keydown", onKey, { capture: true })
     }
-  }, [mark, on, empty, composer, card, approve, deny])
-  return on && live
+  }, [
+    mark,
+    on,
+    empty,
+    composer,
+    card,
+    approve,
+    deny,
+    subjectRef,
+    starts,
+    actions,
+  ])
+  return { approve: on && approves, deny: on && denies }
 }

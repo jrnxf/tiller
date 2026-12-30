@@ -21,6 +21,7 @@ const press = (at: number, more: Partial<KeyPress> = {}): KeyPress => ({
   repeat: false,
   composing: false,
   focus: "composer",
+  seen: true,
   ...more,
 })
 
@@ -63,6 +64,12 @@ test.each<[string, Watch, KeyPress, ReturnType<typeof pressDoes>]>([
     "a card that came while the page stood still",
     look(read, "one 4", 9000 + 2000),
     press(11_050),
+    "stop",
+  ],
+  [
+    "a long description pushes the command under the buttons",
+    read,
+    press(9050, { seen: false }),
     "stop",
   ],
   ["a held key", read, press(9050, { repeat: true }), "stop"],
