@@ -13,7 +13,8 @@ import {
 import {
   isSettled,
   isSnoozeHeld,
-  RENAME_MAX,
+  TITLE_MAX,
+  titleLength,
   type ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 import { useNavigate } from "@tanstack/react-router"
@@ -132,7 +133,7 @@ function undoToast(title: string, thread: ListThread, undo: () => void) {
  * Whether a turn runs or waits for the owner. A settle would not hold: the
  * next entry of the turn would bring the thread back.
  */
-function inTurn({ state }: ThreadSummary): boolean {
+export function inTurn({ state }: ThreadSummary): boolean {
   return state === "running" || state === "waiting"
 }
 
@@ -600,7 +601,7 @@ function ArmedRowMenu({
       <RenameDialog
         open={renaming}
         onOpenChange={setRenaming}
-        title={titleOf(summary)}
+        title={summary.title?.trim() || "New thread"}
         onRename={(title) => void actions.rename(thread, title)}
       />
       <AlertDialog open={deleting} onOpenChange={setDeleting}>
@@ -643,32 +644,38 @@ function ArmedRowMenu({
   )
 }
 
-function RenameDialog({
+/** The dialog of Rename, for the row menu and for the palette. */
+export function RenameDialog({
   open,
   onOpenChange,
   title,
   onRename,
+  finalFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The stored title, with its marks. */
   title: string
   onRename: (title: string) => void
+  /** The element that takes the focus on a close. Left out, the one before. */
+  finalFocus?: () => HTMLElement | boolean
 }) {
-  // The title can be a first line of up to 120 characters (the title rule of
-  // chat/protocol), longer than the host API takes: the field starts with
-  // the part that fits, so Rename never opens off.
-  const start = title.slice(0, RENAME_MAX).trim()
-  const [text, setText] = React.useState(start)
+  const helpId = React.useId()
+  const [text, setText] = React.useState(title)
   const [wasOpen, setWasOpen] = React.useState(open)
   if (wasOpen !== open) {
     setWasOpen(open)
-    if (open) setText(start)
+    if (open) setText(title)
   }
   const next = text.trim()
-  const valid = next !== "" && next.length <= RENAME_MAX
+  // A name that is too long stays whole in the field: a field that cuts it
+  // lost the end of the name with no word.
+  const length = titleLength(next)
+  const long = length > TITLE_MAX
+  const valid = next !== "" && !long
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-slot="rename-dialog">
+      <DialogContent data-slot="rename-dialog" finalFocus={finalFocus}>
         <form
           className="grid gap-4"
           onSubmit={(event) => {
@@ -680,14 +687,17 @@ function RenameDialog({
         >
           <DialogHeader>
             <DialogTitle>Rename the thread</DialogTitle>
-            <DialogDescription>
-              The name shows in the list and on the thread page.
+            <DialogDescription id={helpId} aria-live="polite">
+              {long
+                ? `Use ${TITLE_MAX} characters or fewer. This name has ${length}.`
+                : "The name shows in the list and on the thread page."}
             </DialogDescription>
           </DialogHeader>
           <Input
             aria-label="Name"
+            aria-invalid={long || undefined}
+            aria-describedby={helpId}
             value={text}
-            maxLength={RENAME_MAX}
             onChange={(event) => setText(event.target.value)}
             onFocus={(event) => event.target.select()}
           />

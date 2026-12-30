@@ -25,7 +25,7 @@ import {
   type ThreadStep,
   type ThreadTurn,
 } from "@jrnxf/tiller/chat/client"
-import { cutsOf } from "@jrnxf/tiller/chat/protocol"
+import { cutsOf, plainTitle } from "@jrnxf/tiller/chat/protocol"
 import {
   BrainIcon,
   CheckIcon,
@@ -651,7 +651,7 @@ function useLiveRow(turn: ThreadTurn): LiveDraw {
     })
     return () => cancelAnimationFrame(frame)
   }, [shownKey, shownKind])
-  return liveDraw(state, want, turn.workMs)
+  return liveDraw(state, want)
 }
 
 /** How long the live row takes to open or close: its height, gap and fade. */
@@ -792,7 +792,7 @@ function WaitLine({
             >
               <ChildMark state={child?.state ?? null} />
               <span className="truncate">
-                {child?.title ?? "A child thread"}
+                {plainTitle(child?.title) ?? "A child thread"}
               </span>
             </span>
           )

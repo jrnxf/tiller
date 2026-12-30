@@ -223,11 +223,11 @@ describe("threadTurns", () => {
     expect(turn?.fold).toMatchObject({ live: true, steps: 1 })
     expect(turn?.notes).toEqual([{ step: 1, text: "I will run the tests." }])
     expect(turn?.answer).toBeNull()
-    // The live row counts the time of the turn, as Codex and Claude Code do.
+    // Bug: the live row showed the time of the turn, so each step said 12s.
     expect(turn?.liveStep).toMatchObject({
       verb: "Run",
       argument: "bun test split-timer",
-      ms: turn?.workMs,
+      ms: 8 * s,
     })
   })
 

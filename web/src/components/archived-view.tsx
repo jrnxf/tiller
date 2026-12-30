@@ -26,7 +26,7 @@ import {
   useRunnerViews,
 } from "@/components/runner-state"
 import { Skeleton } from "@/components/ui/skeleton"
-import { CornerSpace } from "@/components/window-bar"
+import { SidebarTop } from "@/components/window-bar"
 import { cn } from "@/lib/utils"
 
 function ArchivedRow({
@@ -133,11 +133,13 @@ export function ArchivedView({
         className,
       )}
     >
+      <SidebarTop />
+      {/* Its own row, as Search has in the thread list: next to the window
+          corner, the shell leaves too little room for the words. */}
       <div
-        data-slot="sidebar-top"
-        className="flex h-13 shrink-0 items-center gap-1.5 pr-3 pl-4"
+        data-slot="archived-head"
+        className="mt-1.5 flex h-8 shrink-0 items-center gap-1.5 pr-4 pl-3"
       >
-        <CornerSpace />
         <button
           ref={back}
           type="button"
