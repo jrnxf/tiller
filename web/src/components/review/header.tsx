@@ -26,7 +26,9 @@ import { useIsPhone } from "@/hooks/use-media-query"
 
 import type { ChangesView } from "@jrnxf/tiller/chat/client"
 
-/** The time that the check mark of a refresh with no change shows. */
+import type { Refreshed } from "./use-review-reads"
+
+/** The time that the result of a refresh shows. */
 const CHECK_MS = 1200
 
 /** The color of the icon of a button: quiet until a hover or a press. */
@@ -79,8 +81,8 @@ export type ReviewHeaderProps = {
   noSplit: string | undefined
   wrap: boolean
   onWrap: (wrap: boolean) => void
-  /** Reads the diffs again. True when one of them changed. */
-  onRefresh: () => Promise<boolean>
+  /** Reads the diffs again, and says what it found. */
+  onRefresh: () => Promise<Refreshed>
   pullRequest: string | null
 }
 
@@ -197,9 +199,19 @@ export function ReviewHeader({
   )
 }
 
-/** A refresh that finds no change says so with a check mark. */
-function Refresh({ onRefresh }: { onRefresh: () => Promise<boolean> }) {
-  const [same, setSame] = React.useState(false)
+/** What a screen reader hears. A change shows in the diffs. */
+const FOUND = {
+  same: "The changes are up to date",
+  changed: "",
+  failed: "Some changes could not be read",
+} as const
+
+/**
+ * A refresh that finds no change says so with a check mark. After a failed
+ * read the box of the file has the reason, so the button shows nothing.
+ */
+function Refresh({ onRefresh }: { onRefresh: () => Promise<Refreshed> }) {
+  const [found, setFound] = React.useState<Refreshed | null>(null)
   const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
   const turn = React.useRef(0)
   React.useEffect(
@@ -213,23 +225,23 @@ function Refresh({ onRefresh }: { onRefresh: () => Promise<boolean> }) {
     turn.current += 1
     const own = turn.current
     clearTimeout(timer.current)
-    setSame(false)
-    const changed = await onRefresh()
-    if (turn.current !== own || changed) return
-    setSame(true)
-    timer.current = setTimeout(() => setSame(false), CHECK_MS)
+    setFound(null)
+    const next = await onRefresh()
+    if (turn.current !== own) return
+    setFound(next)
+    timer.current = setTimeout(() => setFound(null), CHECK_MS)
   }
   return (
     <>
       <IconButton label="Read the changes again" onClick={() => void press()}>
-        {same ? (
+        {found === "same" ? (
           <CheckIcon className="size-3.5 text-pass" />
         ) : (
           <RefreshCwIcon className={`size-3.5 ${ICON}`} />
         )}
       </IconButton>
       <span role="status" className="sr-only">
-        {same ? "The changes are up to date" : ""}
+        {found === null ? "" : FOUND[found]}
       </span>
     </>
   )

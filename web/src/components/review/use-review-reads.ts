@@ -39,6 +39,12 @@ const keyOf = ({ machine, threadId, view }: Source, path: string) => [
   path,
 ]
 
+/**
+ * What a refresh found in the diffs near the view. `failed`: one of them was
+ * not read, so nothing says that the review is up to date.
+ */
+export type Refreshed = "same" | "changed" | "failed"
+
 /** What a render gives to the reads. */
 type Render = Source & {
   scope: string
@@ -52,7 +58,7 @@ function createReads(first: Render) {
   let now = first
   /** The files whose answer can be old. */
   let again = new Set(first.reads.keys())
-  const waits = new Map<string, ((changed: boolean) => void)[]>()
+  const waits = new Map<string, ((found: Refreshed) => void)[]>()
 
   const ask = async (path: string, signal: AbortSignal) => {
     const { client, threadId, view, scope } = now
@@ -81,7 +87,9 @@ function createReads(first: Render) {
     again.delete(path)
     const changed =
       before === undefined || (kept !== before && wasUpdated(before, kept))
-    for (const done of waits.get(path) ?? []) done(changed)
+    const failed = next !== null && typeof next === "object" && "failed" in next
+    const found = failed ? "failed" : changed ? "changed" : "same"
+    for (const done of waits.get(path) ?? []) done(found)
     waits.delete(path)
     if (kept === before) return
     // The queue looks again before the next render.
@@ -112,27 +120,29 @@ function createReads(first: Render) {
       if (moved) {
         queue.stop()
         again = new Set(render.reads.keys())
-        for (const done of [...waits.values()].flat()) done(false)
+        for (const done of [...waits.values()].flat()) done("changed")
         waits.clear()
       }
       queue.pump()
     },
     /**
      * Reads the diffs near the view again, and the others when they come
-     * near. True when the content of one near the view changed.
+     * near. Says what it found in those near the view.
      */
-    async refresh(): Promise<boolean> {
+    async refresh(): Promise<Refreshed> {
       const near = queue
         .near()
         .filter((path) => now.reads.has(path) && !now.closed(path))
       const answers = near.map(
         (path) =>
-          new Promise<boolean>((resolve) => {
+          new Promise<Refreshed>((resolve) => {
             waits.set(path, [...(waits.get(path) ?? []), resolve])
           }),
       )
       readAgain([...now.reads.keys()])
-      return (await Promise.all(answers)).some(Boolean)
+      const found = await Promise.all(answers)
+      if (found.includes("failed")) return "failed"
+      return found.includes("changed") ? "changed" : "same"
     },
   }
 }
