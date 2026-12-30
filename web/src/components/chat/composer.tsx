@@ -282,6 +282,10 @@ export function ComposerShell({
                       size="icon-md"
                       aria-haspopup="dialog"
                       data-slot="composer-plus"
+                      // On a touch screen it takes taps in a 44px area, with
+                      // no change to its look: 8px over and under it, up to
+                      // the field, and more on the left, which is free.
+                      className="relative pointer-coarse:after:absolute pointer-coarse:after:-inset-y-2.25 pointer-coarse:after:-right-1.25 pointer-coarse:after:-left-3.25"
                       onClick={plus}
                     >
                       <PlusIcon />

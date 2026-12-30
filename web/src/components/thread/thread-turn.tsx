@@ -61,14 +61,14 @@ import {
   sameWords,
   type LiveDraw,
 } from "./live-want"
-import { MessageFoot } from "./message-foot"
+import { LINKS_OVER_AREAS, MessageFoot } from "./message-foot"
 import { NoticeRow, useSummaries } from "./notice-row"
 import { PullRequestRow } from "./pull-request-row"
 import { AnsweredQuestionCard } from "./question-card"
 import { QuietChevron, QuietRow, QuietTime, quietButton } from "./quiet-row"
 import { ReminderRow } from "./reminder-row"
 import { ChildCard } from "./thread-cards"
-import { ThreadFiles } from "./thread-files"
+import { ShownFiles, ThreadFiles } from "./thread-files"
 import { CutTurnLine, FailedTurnLine } from "./thread-lines"
 import { ThreadMessage } from "./thread-reference"
 import { ThreadCallDetail, useWholeText } from "./whole-text"
@@ -1069,7 +1069,7 @@ function OwnerMessage({
   waiting?: boolean
 }) {
   return (
-    <div className="group/message flex flex-col gap-2">
+    <div className="group/message isolate flex flex-col gap-2">
       <DeviceLine message={message} />
       {message.attachments !== undefined && message.attachments.length > 0 && (
         <ThreadFiles files={message.attachments} />
@@ -1087,6 +1087,7 @@ function OwnerMessage({
           <div
             className={cn(
               "transition-opacity duration-150 ease-out",
+              LINKS_OVER_AREAS,
               waiting && "opacity-60",
             )}
           >
@@ -1135,6 +1136,17 @@ function Steers({ turn, after }: { turn: ThreadTurn; after: number | null }) {
         waiting={steer.waiting}
       />
     ))
+}
+
+/** What stands after one text of the turn, or before each text at null. */
+function After({ turn, step }: { turn: ThreadTurn; step: number | null }) {
+  const shown = turn.shown.filter((one) => one.after === step)
+  return (
+    <>
+      {shown.length > 0 && <ShownFiles shown={shown} />}
+      <Steers turn={turn} after={step} />
+    </>
+  )
 }
 
 const NONE: readonly ThreadTurn[] = []
@@ -1250,7 +1262,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           <SystemLine key={index} line={line} />
         ),
       )}
-      <Steers turn={turn} after={null} />
+      <After turn={turn} step={null} />
       {/* The texts before the answer stay in view, while the turn runs and after it ends. */}
       {turn.notes.map((note) => (
         <React.Fragment key={note.step}>
@@ -1260,20 +1272,22 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             text={note.text}
             streaming={false}
           />
-          <Steers turn={turn} after={note.step} />
+          <After turn={turn} step={note.step} />
         </React.Fragment>
       ))}
       {turn.answer !== null && (
-        <div className="group/message flex flex-col">
+        <div className="group/message isolate flex flex-col">
           {/* The answer has no style of its own, as in the products of the
               streaming survey (0 of 10 set it apart). */}
-          <ReplyText
-            slot="thread-answer"
-            entry={answerEntry}
-            answer
-            text={answerText(turn.answer)}
-            streaming={turn.answer.streaming}
-          />
+          <div className={LINKS_OVER_AREAS}>
+            <ReplyText
+              slot="thread-answer"
+              entry={answerEntry}
+              answer
+              text={answerText(turn.answer)}
+              streaming={turn.answer.streaming}
+            />
+          </div>
           {/* The next text makes this one a note, which has no such line. */}
           {!rowUp && !(steered && turn.running) && (
             <div className="pb-1">
@@ -1287,9 +1301,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           )}
         </div>
       )}
-      {turn.answerStep !== null && (
-        <Steers turn={turn} after={turn.answerStep} />
-      )}
+      {turn.answerStep !== null && <After turn={turn} step={turn.answerStep} />}
       <Receipts receipts={turn.receipts} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}
       <LiveStep draw={live} close={!ended} />

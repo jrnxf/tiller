@@ -1372,6 +1372,8 @@ function NewThreadPage({
     }
     // The owner is on another page: the thread is in the list.
     if (!page.here()) return
+    // The thread takes the place of this page in the history, so Back goes to
+    // the screen before it and not to an empty form.
     if (waits && keepsCommands) {
       // The machine did not make the thread, so no stream is there. The
       // message waits on this device, and the page of the thread shows it.
@@ -1382,6 +1384,7 @@ function NewThreadPage({
         to: "/threads/$threadId",
         params: { threadId: command.thread },
         search: at,
+        replace: true,
       })
       return
     }
@@ -1415,6 +1418,7 @@ function NewThreadPage({
       to: "/threads/$threadId",
       params: { threadId: command.thread },
       search: at,
+      replace: true,
     })
   }
 

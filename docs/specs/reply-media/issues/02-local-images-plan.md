@@ -1,6 +1,6 @@
 # Local images that the agent attaches
 
-Status: not built. The owner decided the design on 2026-12-30: option (b) of section 4.2.
+Status: built on 2026-12-30, in PR 1236. The owner decided the design on 2026-12-30: option (b) of section 4.2. The design and its threat list are in section 3.2.
 
 Spec: [diagrams and images in replies](../spec.md), section 4.2. Depends on: nothing.
 
@@ -28,4 +28,4 @@ The refusals above, in the runner.
 
 ## Files
 
-The design of step 3 names them.
+`runner/tools/chat.ts`, `runner/attachments/whole-image.ts`, `chat/client/thread-turns.ts`, `web/src/components/thread/thread-files.tsx` and `thread-turn.tsx`.
