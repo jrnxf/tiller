@@ -608,6 +608,41 @@ test("a wake with no network signs the Mac out", async () => {
   expect(checks).toBe(5)
 })
 
+// Bug: the owner read "Sign in to GitHub" in the panel, signed in, and the
+// panel kept the line for up to 10m.
+test("the panel of an open thread misses a new sign-in until the slow check", async () => {
+  let found: GithubSignInCheck = "signed_out"
+  const gh = makeFakeGh(tempFolder(), { auth: "signed_in" })
+  const watch = startWatch({
+    github: {
+      ...makeGithubClient({ gh: gh.path, env: gh.env }),
+      signIn: async () => found,
+    },
+    store: storeWith([]),
+    threads: () => [
+      {
+        id: crypto.randomUUID(),
+        place: {},
+        archived: false,
+        live: false,
+        turns: 0,
+        shown: true,
+      },
+    ],
+    link: async () => false,
+    async mergeCancelled() {},
+    send: noFix,
+    changed() {},
+    pace: { ...PACE, signInRetry: 20 },
+  })
+  watches.push(watch)
+  await watch.checked
+  expect(watch.github()).toBe("signed_out")
+
+  found = "signed_in"
+  await waitFor(() => watch.github() === "signed_in", "the new sign-in shows")
+})
+
 test("two threads in one folder do not both get the pull request of its branch", async () => {
   // The owner started two threads in one folder: the runner makes no
   // worktree (spec section 6, item 3). Spec section 6, item 9: a link by
