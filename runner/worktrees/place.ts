@@ -10,6 +10,7 @@ import { existsSync, mkdirSync } from "node:fs"
 import { basename, dirname, join, relative } from "node:path"
 
 import { fetchOrigin } from "../github/fetch"
+import { shellWord } from "../github/network-env"
 import { realFolder, realHome } from "../repositories/path"
 import { countLines, FETCH_LIMIT_MS, lastLine, read, run } from "./git"
 import { lockReason, lockWorktree } from "./lock"
@@ -221,8 +222,13 @@ export async function planWorktree(input: {
     const fetched = await fetchOrigin(data, main, branch, FETCH_LIMIT_MS)
     if (fetched.kind === "failed") {
       if ((await commitOf(main, `refs/heads/${branch}`)) === null) {
+        const cached = await commitOf(main, `refs/remotes/origin/${branch}`)
+        const wayOut =
+          cached === null
+            ? ""
+            : ` To start from the last fetched commit, run \`git branch ${shellWord(branch)} ${shellWord(`origin/${branch}`)}\` in ${main}, then try again.`
         return failed(
-          `${branch} is not a local branch, and the runner could not look for it on origin. ${fetched.reason}`,
+          `${branch} is not a local branch, and the runner could not look for it on origin. ${fetched.reason}${wayOut}`,
         )
       }
       console.log(
