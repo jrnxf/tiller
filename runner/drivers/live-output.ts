@@ -62,6 +62,8 @@ type Call = {
    * so it can start inside a secret. Nothing of it shows until it has one.
    */
   gap: boolean
+  /** True while a line with no end gives no safe start, so all of it went. */
+  blind: boolean
   /** True when the start of the output is not in `text`. */
   cut: boolean
   /** What the page has. */
@@ -103,6 +105,7 @@ export function liveOutputSink(
         secrets: shownSecrets(secretsOf(process.env, own)),
         raw: "",
         gap: false,
+        blind: false,
         text: "",
         cut: false,
         shown: "",
@@ -119,6 +122,7 @@ export function liveOutputSink(
       call.text = delta.cut === true ? LOST : ""
       call.cut = false
       call.gap = delta.cut === true
+      call.blind = false
     }
     call.raw += delta.text
     if (call.raw.length > 2 * RAW_CHARS) {
@@ -130,35 +134,45 @@ export function liveOutputSink(
     else call.waits = true
   }
 
+  function send(turn: string, call: Call, delta: ToolOutputEvent) {
+    call.shownLast = delta.last === true
+    call.pause = timers.set(
+      () => {
+        call.pause = null
+        if (call.waits) update(turn, call)
+      },
+      Math.max(UPDATE_MS, delta.text.length / CHARS_PER_MS),
+    )
+    sink.live(turn, delta)
+  }
+
   function update(turn: string, call: Call) {
     call.waits = false
     read(call)
-    // The page keeps its old text until a safe one comes.
-    if (call.gap) return
+    const { cut: _cut, replace: _replace, ...delta } = call.delta
+    if (call.gap) {
+      // The page keeps its old text until a safe one comes. It says so for a
+      // line with no end, which can take as long as its command.
+      if (call.blind && call.shown !== "" && !call.shownLast) {
+        send(turn, call, { ...delta, text: "", last: true })
+      }
+      return
+    }
     const text = scrubValues(
       call.text.slice(0, heldAt(call.text, call.secrets)),
       call.secrets,
     )
     // A cut can leave no text that is safe to show. The old text stays.
     if (text === "") return
-    const adds = call.cut === call.shownCut && text.startsWith(call.shown)
+    const before = call.shown
+    const adds = call.cut === call.shownCut && text.startsWith(before)
     const last = call.delta.last === true
-    if (adds && text === call.shown && last === call.shownLast) return
-    const { cut: _cut, replace: _replace, ...delta } = call.delta
-    const sent = adds ? text.slice(call.shown.length) : text
+    if (adds && text === before && last === call.shownLast) return
     call.shown = text
     call.shownCut = call.cut
-    call.shownLast = last
-    call.pause = timers.set(
-      () => {
-        call.pause = null
-        if (call.waits) update(turn, call)
-      },
-      Math.max(UPDATE_MS, sent.length / CHARS_PER_MS),
-    )
-    sink.live(turn, {
+    send(turn, call, {
       ...delta,
-      text: sent,
+      text: adds ? text.slice(before.length) : text,
       ...(adds ? {} : call.cut ? { cut: true } : { replace: true }),
     })
   }
@@ -228,6 +242,7 @@ function startAt(call: Call, start: number | null) {
   // A text after a gap waits for more, up to the limit.
   if (start === null && call.gap && call.text.length <= LIVE_MAX_CHARS) return
   call.gap = start === null
+  call.blind = call.gap
   call.text = start === null ? LOST : call.text.slice(start)
   call.cut = true
 }

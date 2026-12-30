@@ -15,8 +15,8 @@ afterEach(() => {
 })
 
 /** A call on a clock that the test moves, and what a page shows of it. */
-function start() {
-  process.env["LIVE_TEST_TOKEN"] = secret
+function start(token = secret) {
+  process.env["LIVE_TEST_TOKEN"] = token
   const record = recordingSink()
   let now = 0
   const waiting = new Map<number, { at: number; run: () => void }>()
@@ -86,7 +86,31 @@ test("a command that floods sends little, and the page has its last lines", () =
 // Bug: a page shows a key of the environment while a command runs, as the
 // key came in two parts, had a color in it, or lost its start at a cut.
 test("no part of a secret shows in the live output", () => {
-  const parts: [string, (call: ReturnType<typeof start>) => void][] = [
+  type Row = [string, (call: ReturnType<typeof start>) => void, string?]
+  /** The secret is whole, and nothing comes after it for a while. */
+  const whole = (name: string, token: string, text = token): Row => [
+    name,
+    (call) => {
+      call.print(`KEY=${text}`)
+      call.pass(1000)
+      call.print("\nnext\n")
+    },
+    token,
+  ]
+  const parts: Row[] = [
+    whole("that ends as it starts", "winter24-xkcd-winter24"),
+    whole(
+      "that starts again in its own end",
+      "winter24-xkcd-winter24",
+      "winter24-xkcd-winter24-xkcd-winter24",
+    ),
+    whole("with the slashes of a URL in it", "maple77-birch://oak"),
+    whole("with Windows line ends", "maple77-birch\r\noak-willow\r\n"),
+    whole(
+      "with a `tput sgr0` in it",
+      "maple77-birch-oak",
+      "maple77\u001b(B\u001b[m-birch-oak",
+    ),
     [
       "in two parts",
       (call) => {
@@ -175,8 +199,8 @@ test("no part of a secret shows in the live output", () => {
       },
     ],
   ]
-  for (const [name, run] of parts) {
-    const call = start()
+  for (const [name, run, token = secret] of parts) {
+    const call = start(token)
     run(call)
     call.pass(1000)
     // Each state of the page, and not only the last one.
@@ -184,13 +208,25 @@ test("no part of a secret shows in the live output", () => {
       .deltas()
       .map((one) => one.text)
       .join("")
-    for (const hidden of [secret, password]) {
+    for (const hidden of [token.replaceAll("\r", ""), password]) {
       for (let at = 0; at + 7 <= hidden.length; at++) {
         expect(all, name).not.toContain(hidden.slice(at, at + 7))
       }
     }
     expect(call.page(), name).toContain("next")
   }
+})
+
+// Bug: a long run of the one character of a secret stopped the runner for more
+// than half a second at each update.
+test("a long run of one secret character takes no time", () => {
+  const call = start("z".repeat(20))
+  const from = performance.now()
+  for (let at = 0; at < 4; at++) {
+    call.print("z".repeat(125_000), { replace: true })
+    call.pass(10_000)
+  }
+  expect(performance.now() - from).toBeLessThan(1000)
 })
 
 // Bug: a progress bar shows each of its states in one long line, and colors
@@ -208,6 +244,34 @@ test("a progress bar shows its last state, with no codes", () => {
   call.print("\r\ndone\n")
   call.pass(1000)
   expect(call.page()).toBe("get 漢字 🎉\n40%\ndone\n")
+})
+
+// Bug: a bar that clears its line, and then waits, shows as "10%20%".
+test("a progress bar that clears its line shows its last state", () => {
+  const call = start()
+  for (const part of ["10%", "\r\u001b[K", "20%", "\r\u001b[K", "30%"]) {
+    call.print(part)
+    call.pass(1000)
+  }
+  expect(call.page()).toBe("30%")
+})
+
+// Bug: a line with no end and no place to cut it stands still, and nothing
+// says that more comes.
+test("a line that cannot show says that its rest comes later", () => {
+  const call = start()
+  call.print("one\n")
+  call.pass(1000)
+  for (let at = 0; at < 10; at++) {
+    call.print(`https://${"ab,".repeat(10_000)}`)
+    call.pass(10_000)
+  }
+  expect(call.page()).toStartWith("one\n")
+  expect(call.deltas().at(-1)).toMatchObject({ text: "", last: true })
+  call.print("\nnext\n")
+  call.pass(1000)
+  expect(call.page()).toBe("next\n")
+  expect(call.deltas().at(-1)?.last).toBeUndefined()
 })
 
 // Bug: a base64 of a large file is one line, so the live output stays empty.
