@@ -42,6 +42,10 @@ function thread(name: string, more: Partial<ThreadSummary>): ThreadSummary {
 const idle = thread("idle", { state: "idle" })
 const waits = thread("waits", { state: "waiting" })
 
+/** Whether a press on an element drags the window. */
+const region = (element: Element) =>
+  getComputedStyle(element).getPropertyValue("-webkit-app-region")
+
 /** The commands that reached the runner, as `type archived`. */
 function commands(): string[] {
   return runner.requests
@@ -200,6 +204,42 @@ test("in an open thread, letters go to the field, and the chords snooze and sett
   await expect.poll(sent).toEqual(["thread.snooze", "thread.settle"])
   await expect(field).toHaveText("se pasted")
   await field.clear()
+  runner.write(idle)
+})
+
+// Value score: 70. The header is the drag area of the window, so a title that
+// is not cut out of it takes no click. A rename that ends as another thread
+// opens must not name that thread.
+test("a click on the title edits it, and the name goes to the thread of the click", async () => {
+  // It wakes, so the list has a next thread.
+  runner.write(waits)
+  await expect(
+    page.locator('[data-slot="thin-row"]', { hasText: "Thread waits" }),
+  ).toBeVisible()
+  const before = commands().length
+  const title = page.locator('[data-slot="thread-title"]')
+  const field = page.getByRole("textbox", { name: "Name of the thread" })
+  expect(await title.evaluate(region)).toBe("no-drag")
+  await title.click()
+  await expect(field).toBeFocused()
+  expect(await field.evaluate(region)).toBe("no-drag")
+  await page.keyboard.type("Not this")
+  await page.keyboard.press("Escape")
+  await expect(title).toHaveText("Thread idle")
+  expect(commands().slice(before)).toEqual([])
+
+  await title.click()
+  await page.keyboard.type("New name")
+  await page.keyboard.press("ControlOrMeta+Shift+]")
+  await expect(title).toHaveText("Thread waits")
+  await expect
+    .poll(async () => commands().slice(before))
+    .toEqual(["thread.update"])
+  const request = runner.requests.findLast((one) =>
+    one.path.endsWith("/commands"),
+  )
+  expect(request?.path).toContain(idle.id)
+  expect(request?.body).toContain('"title":"New name"')
   runner.write(idle)
 })
 

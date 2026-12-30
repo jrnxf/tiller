@@ -601,7 +601,7 @@ function ArmedRowMenu({
       <RenameDialog
         open={renaming}
         onOpenChange={setRenaming}
-        title={summary.title?.trim() || "New thread"}
+        title={storedNameOf(summary)}
         onRename={(title) => void actions.rename(thread, title)}
       />
       <AlertDialog open={deleting} onOpenChange={setDeleting}>
@@ -644,6 +644,33 @@ function ArmedRowMenu({
   )
 }
 
+/** The stored name of a thread, with its marks: the start of a rename. */
+export function storedNameOf(summary: Pick<ThreadSummary, "title">): string {
+  return summary.title?.trim() || "New thread"
+}
+
+/**
+ * The name that a rename field holds. A name that is too long stays whole in
+ * the field: a field that cuts it lost the end of the name with no word.
+ */
+export function readName(text: string): {
+  next: string
+  valid: boolean
+  /** Why the name cannot go. An empty name has no words. */
+  trouble: string | null
+} {
+  const next = text.trim()
+  const length = titleLength(next)
+  const long = length > TITLE_MAX
+  return {
+    next,
+    valid: next !== "" && !long,
+    trouble: long
+      ? `Use ${TITLE_MAX} characters or fewer. This name has ${length}.`
+      : null,
+  }
+}
+
 /** The dialog of Rename, for the row menu and for the palette. */
 export function RenameDialog({
   open,
@@ -667,12 +694,7 @@ export function RenameDialog({
     setWasOpen(open)
     if (open) setText(title)
   }
-  const next = text.trim()
-  // A name that is too long stays whole in the field: a field that cuts it
-  // lost the end of the name with no word.
-  const length = titleLength(next)
-  const long = length > TITLE_MAX
-  const valid = next !== "" && !long
+  const { next, valid, trouble } = readName(text)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-slot="rename-dialog" finalFocus={finalFocus}>
@@ -688,14 +710,12 @@ export function RenameDialog({
           <DialogHeader>
             <DialogTitle>Rename the thread</DialogTitle>
             <DialogDescription id={helpId} aria-live="polite">
-              {long
-                ? `Use ${TITLE_MAX} characters or fewer. This name has ${length}.`
-                : "The name shows in the list and on the thread page."}
+              {trouble ?? "The name shows in the list and on the thread page."}
             </DialogDescription>
           </DialogHeader>
           <Input
             aria-label="Name"
-            aria-invalid={long || undefined}
+            aria-invalid={trouble !== null || undefined}
             aria-describedby={helpId}
             value={text}
             onChange={(event) => setText(event.target.value)}

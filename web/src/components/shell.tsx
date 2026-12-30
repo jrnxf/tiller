@@ -34,6 +34,7 @@ import { PhoneHomeContext } from "@/components/phone-home"
 import {
   inTurn,
   RenameDialog,
+  storedNameOf,
   RowMenu,
   useRowActions,
 } from "@/components/row-menu"
@@ -913,7 +914,7 @@ function ShellBody() {
             onOpenChange={(open) => {
               if (!open) setRenaming(null)
             }}
-            title={renaming?.summary.title?.trim() || "New thread"}
+            title={storedNameOf(renaming?.summary ?? {})}
             onRename={(title) => {
               if (renaming !== null) void rowActions.rename(renaming, title)
             }}
