@@ -161,6 +161,7 @@ test("a sent draft stays gone when a second window closes", async () => {
   first.remove("one")
   // The page of the second window writes what it shows when it closes.
   second.write("one", fields("Add a test", [photo]))
+  second.write("one", fields("Add a test and more", [photo]))
   undo()
   expect(second.list()).toEqual([])
   expect((await open()).read("one")).toBeNull()
