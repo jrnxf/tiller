@@ -6,9 +6,11 @@
 // `rowActions` slot.
 import {
   isSnoozed,
+  snoozeTimes,
   SourceError,
   titleOf,
   type ListThread,
+  type SnoozeId,
 } from "@jrnxf/tiller/chat/client"
 import {
   isSettled,
@@ -70,24 +72,23 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/toast"
+import { useClockValue } from "@/lib/clock"
 import { keyLabel, keyRow, type KeyId } from "@/lib/keys"
 import { shell } from "@/lib/shell"
 import { togglePin, usePins } from "@/lib/sidebar-rows"
-
-/** 09:00 of the next day, in the time of this device (spec 5.17). */
-export function tomorrowAt9(now: number): number {
-  const date = new Date(now)
-  date.setDate(date.getDate() + 1)
-  date.setHours(9, 0, 0, 0)
-  return date.getTime()
-}
+import { cn } from "@/lib/utils"
 
 /** The link of a thread: the app link in the shell, the page in a browser. */
 export function threadLink(thread: string): string {
@@ -129,6 +130,14 @@ function undoToast(title: string, thread: ListThread, undo: () => void) {
   })
 }
 
+/** The toast of each snooze. */
+const SNOOZED: Record<SnoozeId, string> = {
+  hour: "Snoozed for 1 hour",
+  evening: "Snoozed until this evening",
+  tomorrow: "Snoozed until tomorrow",
+  "next-week": "Snoozed until next week",
+}
+
 /**
  * Whether a turn runs or waits for the owner. A settle would not hold: the
  * next entry of the turn would bring the thread back.
@@ -145,11 +154,21 @@ export function useRowActions() {
   const list = useThreadList()
   return React.useMemo(() => {
     const actions = {
-      async snooze(thread: ListThread) {
+      /** The time counts from the press, not from when the menu opened. */
+      async snooze(thread: ListThread, id: SnoozeId) {
+        const choice = snoozeTimes(Date.now()).find((time) => time.id === id)
+        if (choice === undefined) {
+          toast.add({
+            title: "That time is past",
+            description: "Choose a later time.",
+            timeout: 4_000,
+          })
+          return
+        }
         try {
-          await list.snooze(thread.summary.id, tomorrowAt9(Date.now()))
+          await list.snooze(thread.summary.id, choice.at)
           // The snooze ended a settle, so its undo settles again.
-          undoToast("Snoozed until tomorrow", thread, () => {
+          undoToast(SNOOZED[id], thread, () => {
             void (isSettled(thread.summary)
               ? actions.resettle(thread)
               : actions.wake(thread))
@@ -168,7 +187,7 @@ export function useRowActions() {
       toggleSnoozed(thread: ListThread) {
         return isSnoozeHeld(thread.summary, Date.now())
           ? actions.wake(thread)
-          : actions.snooze(thread)
+          : actions.snooze(thread, "tomorrow")
       },
       async settle(thread: ListThread) {
         try {
@@ -288,6 +307,52 @@ function PinItem({ thread }: { thread: string }) {
       {pinned ? <PinOffIcon aria-hidden /> : <PinIcon aria-hidden />}
       {pinned ? "Unpin" : "Pin"}
     </DropdownMenuItem>
+  )
+}
+
+/** On the content of a menu: a finger gets rows of 44px. */
+export const TOUCH_ROWS = "pointer-coarse:**:[[role=menuitem]]:min-h-11"
+
+const MINUTE_MS = 60_000
+
+/**
+ * The times of "Snooze until". It mounts when its menu opens, and the times
+ * follow the clock while it is open. `shortcut` is the key that snoozes this
+ * row until tomorrow.
+ */
+function SnoozeTimes({
+  shortcut,
+  onPick,
+}: {
+  shortcut: string | undefined
+  onPick: (id: SnoozeId) => void
+}) {
+  const minute = useClockValue((now) => Math.floor(now / MINUTE_MS))
+  return (
+    <DropdownMenuGroup>
+      <DropdownMenuLabel>Snooze until</DropdownMenuLabel>
+      {snoozeTimes(minute * MINUTE_MS).map(({ id, label, time }) => (
+        <DropdownMenuItem
+          key={id}
+          data-command={`snooze-${id}`}
+          onClick={() => onPick(id)}
+        >
+          {label}
+          <span className="ml-auto pl-6 text-xs text-muted-foreground num">
+            {time}
+          </span>
+          {shortcut !== undefined && (
+            // Each row holds the room of the key, so the times line up.
+            <DropdownMenuShortcut
+              aria-hidden={id !== "tomorrow"}
+              className={id === "tomorrow" ? "ml-0" : "invisible ml-0"}
+            >
+              {shortcut}
+            </DropdownMenuShortcut>
+          )}
+        </DropdownMenuItem>
+      ))}
+    </DropdownMenuGroup>
   )
 }
 
@@ -534,7 +599,7 @@ function ArmedRowMenu({
           data-slot="row-menu"
           align="end"
           {...(point === null ? {} : { anchor: point, align: "start" })}
-          className="w-auto min-w-52"
+          className={cn("w-auto min-w-52", TOUCH_ROWS)}
         >
           <DropdownMenuItem
             onClick={() =>
@@ -598,11 +663,21 @@ function ArmedRowMenu({
               {snoozeKey}
             </DropdownMenuItem>
           ) : (
-            <DropdownMenuItem onClick={() => void actions.snooze(thread)}>
-              <AlarmClockIcon aria-hidden />
-              Snooze until tomorrow
-              {snoozeKey}
-            </DropdownMenuItem>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger data-command="snooze-until">
+                <AlarmClockIcon aria-hidden />
+                Snooze until
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent
+                data-slot="snooze-menu"
+                className={cn("min-w-56", TOUCH_ROWS)}
+              >
+                <SnoozeTimes
+                  shortcut={keys?.snooze}
+                  onPick={(id) => void actions.snooze(thread, id)}
+                />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
           )}
           <DropdownMenuItem
             onClick={() => void actions.archive(thread, !archived)}
