@@ -91,7 +91,7 @@ export function LiveStepRow({
       onClick={opens.onToggle}
       className={cn(
         row,
-        "group/live cursor-pointer rounded-sm transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset aria-expanded:text-foreground motion-reduce:transition-none",
+        "group/live cursor-pointer rounded-sm transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset aria-expanded:text-foreground motion-reduce:transition-none",
       )}
     >
       {content}

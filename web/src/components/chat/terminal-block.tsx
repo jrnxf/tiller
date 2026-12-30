@@ -334,7 +334,7 @@ export function TerminalBlock({
         )}
         {stands && (
           <CutLine className="mt-1.5">
-            The live output ends here. The rest shows when the command ends.
+            The rest shows when the command ends.
           </CutLine>
         )}
         {cut?.at === "end" && (
