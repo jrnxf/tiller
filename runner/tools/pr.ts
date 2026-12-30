@@ -107,7 +107,7 @@ async function repositoryOf(place: ThreadPlace): Promise<RepositoryName> {
     folder === undefined || folder === "" ? null : await originOf(folder)
   if (origin === null) {
     throw new PrRefusal(
-      "The place of this thread has no GitHub repository: its folder has no `origin` remote on github.com.",
+      "The place of this thread has no GitHub repository: its folder has no `origin` remote on github.com, such as git@github.com:owner/name.git.",
     )
   }
   return origin.repository
@@ -223,7 +223,9 @@ export async function pushPlace(request: PlacePush) {
   }
   const origin = await originOf(folder)
   if (origin === null) {
-    throw new PrRefusal("The folder needs an origin remote on github.com.")
+    throw new PrRefusal(
+      "The folder needs an origin remote on github.com, such as git@github.com:owner/name.git.",
+    )
   }
   const repository =
     place.repository === undefined

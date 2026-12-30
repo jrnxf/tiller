@@ -1966,7 +1966,7 @@ function noPullRequestWhy(
 ): string | null {
   const changes = log.state?.changes
   if (typeof changes === "object" && changes.offGithub === true)
-    return "Pull requests need an origin remote on github.com."
+    return "Pull requests need an origin remote on github.com, such as git@github.com:owner/name.git."
   const machine = ownMachine(info?.name, machineKey).inline
   if (github === "signed_out")
     return `Sign in to GitHub with gh auth login on ${machine}.`

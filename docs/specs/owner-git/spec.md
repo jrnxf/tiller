@@ -99,7 +99,7 @@ A place that the runner takes no owner commit from shows no step. When it has ch
 
 A changed file that the commit dialog leaves out (section 5.2) does not keep the step on "Commit": a place whose only changed files are in a closed folder goes on to Push or Create PR, so no dialog opens with 0 files.
 
-With no `origin` remote on github.com, "Push" and "Create PR" can never work, so neither shows, and no draft runs for them. The pull request card says at once: "Pull requests need an origin remote on github.com." "Commit" stays. A new `origin` brings the steps back on the next read.
+With no `origin` remote on github.com, "Push" and "Create PR" can never work, so neither shows, and no draft runs for them. The pull request card says at once: "Pull requests need an origin remote on github.com, such as git@github.com:owner/name.git." "Commit" stays. A new `origin` brings the steps back on the next read.
 
 When `gh` is signed out or missing on the machine of the thread, "Push" and "Create PR" do not show for the same reason. The card says "Sign in to GitHub with gh auth login on this Mac." or "Install the GitHub CLI (gh) on this Mac." "Commit" stays. While a window shows a thread, the runner checks the sign-in every 30s, so the steps come back soon after a sign-in.
 
