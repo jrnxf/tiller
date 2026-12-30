@@ -3,6 +3,9 @@
 // says so for good: lines that the agent adds later fold nothing that the
 // owner reads.
 //
+// A file that shows a sentence and no rows, such as the reason of a first read
+// that failed, is open also when it starts folded.
+//
 // A viewed file is folded, until the owner opens it to look again. When it
 // is viewed no more, it is as it was before its mark. A file that the owner
 // folded and then marked opens, because its lines are new.
@@ -10,7 +13,12 @@ import * as React from "react"
 import { flushSync } from "react-dom"
 
 import { moveTo } from "./use-review-scroll"
-import { type FileReads, startsFolded } from "@/api/review"
+import {
+  fileContent,
+  type FileReads,
+  hasRows,
+  startsFolded,
+} from "@/api/review"
 
 import type { ChangedFile } from "@jrnxf/tiller/chat/client"
 
@@ -98,7 +106,8 @@ export function useFolds(
   const isOpen = (file: ChangedFile): boolean =>
     viewed.has(file.path)
       ? peeks.has(file.path)
-      : (picks.get(file.path) ?? !offers(file))
+      : (picks.get(file.path) ??
+        (!offers(file) || !hasRows(fileContent(file, reads.get(file.path)))))
   const fold = (path: string, open: boolean) => {
     const seen = viewed.has(path)
     setKept((before) => {

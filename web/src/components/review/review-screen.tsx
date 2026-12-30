@@ -35,6 +35,7 @@ import { takesMark, useViewed } from "./use-viewed"
 import { WaitingNote } from "./waiting-note"
 import {
   fileContent,
+  hasRows,
   keepFiles,
   reviewOrder,
   reviewTree,
@@ -284,6 +285,12 @@ export function ReviewScreen({
       setPressed({ path, viewed: viewed.has(path), press })
       folds.fold(path, open)
     })
+  const phone = useIsPhone()
+  const held = openNotesOf(threadId)
+  // On a phone the sheet of a note has the place of the toast.
+  const onSheet = React.useCallback(() => {
+    if (phone) toast.close(undo)
+  }, [phone, undo])
   const markFile = (path: string, on: boolean, press: Press) => {
     // The box leaves with its control, so the focus goes to the diffs.
     if (on && hides && boxOf(path)?.contains(document.activeElement)) toDiffs()
@@ -295,7 +302,10 @@ export function ReviewScreen({
     })
     // The file is off the page now, and with it the way to take a wrong mark
     // off. The next mark takes the same toast, so a row of them makes no pile.
-    if (on && hides)
+    const writing = held.read()
+    const sheet =
+      phone && writing !== null && !writing.parked && writing.file !== path
+    if (on && hides && !sheet)
       toast.add({
         id: undo,
         title: "Viewed",
@@ -332,7 +342,6 @@ export function ReviewScreen({
   )
 
   // --- The notes --------------------------------------------------------------
-  const phone = useIsPhone()
   const composer = useComposerDock()
   const changes = useThreadView()?.log.state?.changes
   const [dockOpen, setDockOpen] = React.useState(false)
@@ -342,7 +351,6 @@ export function ReviewScreen({
     },
     [composer],
   )
-  const held = openNotesOf(threadId)
   /** Takes off what hides a file: the filter, or "Hide viewed". */
   const reveal = (path: string) => {
     if (order.some((one) => one.path === path)) return
@@ -380,18 +388,13 @@ export function ReviewScreen({
   /** The filter and "Hide viewed" leave its file on the page. */
   const notedShows = noted !== undefined && order.includes(noted)
   const notedRead = noted && reads.get(noted.path)
-  const hasRows = React.useMemo(() => {
-    if (noted === undefined) return false
-    const content = fileContent(noted, notedRead)
-    return (
-      content.kind === "waiting" ||
-      content.kind === "text" ||
-      (content.kind === "failed" && content.last?.kind === "text")
-    )
-  }, [noted, notedRead])
+  const notedRows = React.useMemo(
+    () => noted !== undefined && hasRows(fileContent(noted, notedRead)),
+    [noted, notedRead],
+  )
   /** Opens the field at its lines again. False before its box is here. */
   const bringBack = () => {
-    if (note === null || !hasRows || !jump(note.file)) return false
+    if (note === null || !notedRows || !jump(note.file)) return false
     folds.fold(note.file, true)
     held.set({ ...note, parked: false })
     setTarget(note.on)
@@ -414,7 +417,7 @@ export function ReviewScreen({
       return
     }
     if (note.parked) return
-    if (!hasRows || !notedShows || (noted && !isOpen(noted))) held.park()
+    if (!notedRows || !notedShows || (noted && !isOpen(noted))) held.park()
   })
 
   // --- The keys (spec 3.8) ----------------------------------------------------
@@ -688,6 +691,7 @@ export function ReviewScreen({
                       held={held}
                       target={target?.file === one.path ? target : null}
                       onTargetDone={onTargetDone}
+                      onSheet={onSheet}
                     />
                   ))}
                   <End left={all.length - viewed.size} more={panel.list.more} />
@@ -709,7 +713,7 @@ export function ReviewScreen({
             note={note}
             words={held.words()}
             onShow={
-              hasRows
+              notedRows
                 ? () => {
                     // The button goes. The field takes the focus when it can.
                     toDiffs()

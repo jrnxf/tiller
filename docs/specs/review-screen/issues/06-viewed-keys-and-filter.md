@@ -36,6 +36,8 @@ The view model tests of issue 02 carry the rules. This issue adds none, unless a
 - The marks lose a file only on a list that the runner read.
 - A mark that waits for its diff stays when the owner leaves the review, until the page reloads. The review asks again when it opens.
 - With "Hide viewed" on, a mark shows a toast with "Undo", as a snooze does: the file is off the page, so its header cannot take the mark off. Each mark takes the place of the last toast.
+- On a phone the note sheet has the place of that toast. The toast closes when the sheet opens, and a mark on another file shows none while the field is open. On a wide window it stays.
+- A file that starts folded is open while it has no rows to show, such as a deleted file whose first read failed. So "Try again" reads it, `j` and `k` stop at it, and its fold control folds it.
 - A filter that leaves out the file at the top goes to its first hit. The old place comes back when the file shows again, unless the owner went to a file or scrolled.
 - A press on a note chip takes off what hides its file: the filter, or "Hide viewed" for a viewed file. The file opens at the lines and stays viewed.
 - An open note field whose file folds, or leaves the page, waits in the row over the dock with its words. "Continue" brings the file and the field back.
