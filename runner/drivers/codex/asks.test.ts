@@ -175,13 +175,18 @@ test("a Codex session answer hides what it allows", () => {
 })
 
 // Bug: the row of a denied file change named no file: "Denied: edit".
-test("a denied Codex file change does not name its file", () => {
+test.each([
+  [["src/a.ts"], "src/a.ts"],
+  [["src/a.ts", "src/b.ts", "src/c.ts"], "src/a.ts and 2 more"],
+])("a denied Codex change of %j does not name its files", (paths, arg) => {
   const asked = approvalAsk(
     "item/fileChange/requestApproval",
     { turnId: "t1", itemId: "c1" },
     () => ({
       step: 1,
-      item: { changes: [{ path: "src/a.ts", kind: { type: "update" } }] },
+      item: {
+        changes: paths.map((path) => ({ path, kind: { type: "update" } })),
+      },
     }),
   )
   if (asked === null || !("ask" in asked)) throw new Error("No card.")
@@ -206,5 +211,5 @@ test("a denied Codex file change does not name its file", () => {
       event: { type: "approval.update", id: "a", state: "denied" },
     },
   ] as Entry[])
-  expect(latestEvent).toMatchObject({ kind: "answer", arg: "src/a.ts" })
+  expect(latestEvent).toMatchObject({ kind: "answer", arg })
 })

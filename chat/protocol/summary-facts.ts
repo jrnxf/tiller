@@ -342,11 +342,33 @@ function field(input: JsonObject, key: string): string | null {
   return typeof value === "string" && value !== "" ? value : null
 }
 
+/** The paths of a call that changes several files at once, as Codex has it. */
+export function changedPaths(
+  toolName: string | null,
+  input: JsonObject | null,
+): string[] {
+  const changes = toolName === "MultiEdit" ? input?.["changes"] : undefined
+  if (!Array.isArray(changes)) return []
+  return changes.flatMap((change) => {
+    const path =
+      typeof change === "object" && change !== null && !Array.isArray(change)
+        ? field(change, "path")
+        : null
+    return path === null ? [] : [path]
+  })
+}
+
+/** "src/a.ts and 2 more", or "" for no path. */
+export function pathWords([first = "", ...others]: readonly string[]): string {
+  return others.length === 0 ? first : `${first} and ${others.length} more`
+}
+
 /**
  * The argument that the step line of a call names, before the app words it:
- * the subagent and the task of an Agent call, the field of a built-in tool
- * (`STEP_ARGUMENT_KEYS`), else the first plain input value. The step lines
- * and `latestEvent` both read it, so a row names the argument of its step.
+ * the subagent and the task of an Agent call, the files of a Codex change of
+ * several files, the field of a built-in tool (`STEP_ARGUMENT_KEYS`), else
+ * the first plain input value. The step lines and `latestEvent` both read it,
+ * so a row names the argument of its step.
  */
 export function stepArgument(
   toolName: string | null,
@@ -366,7 +388,7 @@ export function stepArgument(
     const value = field(input, key)
     if (value !== null) return value
   }
-  return toolArgument(input)
+  return pathWords(changedPaths(toolName, input)) || toolArgument(input)
 }
 
 /**
