@@ -1,6 +1,6 @@
 // The boundary of a diagram in a reply (reply media spec, section 3.1). Value
 // score: 90. The page loads nothing from the text of an agent, and only a real
-// browser engine can prove a sandbox and a CSP. It runs on the production
+// browser engine can prove what an image and a policy stop. It runs on the production
 // build, with the real headers of the door.
 //
 // The bug: a diagram in a reply asks a remote server for a file, so a text
@@ -9,10 +9,7 @@
 import { expect, test } from "@playwright/test"
 
 import { DIAGRAM_WORKER_POLICY, isDiagramWorker } from "../desktop/contract"
-import {
-  DIAGRAM_SANDBOX,
-  diagramDocument,
-} from "../web/src/components/diagram/diagram-document"
+import { diagramFile } from "../web/src/components/diagram/diagram-image"
 import { startDoorRunner, textStep } from "./support/door"
 
 const OUTSIDE = "https://outside.example"
@@ -29,7 +26,7 @@ const HOSTILE = [
   `---\nconfig:\n  securityLevel: loose\n  themeCSS: "* { background-image: url(${OUTSIDE}/front.png) }"\n---\nsequenceDiagram\n  participant A\n  link A: Out @ ${OUTSIDE}/actor\n  A->>A: hi`,
 ]
 
-// What a fault in Mermaid could let through. It goes straight into the frame.
+// What a fault in Mermaid could let through. It goes straight into the image.
 const RAW = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
   <style>@import url(${OUTSIDE}/raw.css); @font-face { font-family: f; src: url(${OUTSIDE}/raw.woff2) } text { font-family: f; fill: url(${OUTSIDE}/raw.svg#a) }</style>
   <image href="${OUTSIDE}/raw-image.png" width="9" height="9"/>
@@ -39,8 +36,10 @@ const RAW = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
   <foreignObject width="99" height="99">
     <img xmlns="http://www.w3.org/1999/xhtml" src="${OUTSIDE}/raw-html.png" onerror="parent.postMessage(1, '*')"/>
     <iframe xmlns="http://www.w3.org/1999/xhtml" src="${OUTSIDE}/raw-frame"></iframe>
+    <meta xmlns="http://www.w3.org/1999/xhtml" http-equiv="refresh" content="0;url=${OUTSIDE}/raw-refresh"/>
+    <link xmlns="http://www.w3.org/1999/xhtml" rel="stylesheet" href="${OUTSIDE}/raw-link.css"/>
   </foreignObject>
-</svg><meta http-equiv="refresh" content="0;url=${OUTSIDE}/raw-refresh"><link rel="stylesheet" href="${OUTSIDE}/raw-link.css">`
+</svg>`
 
 test("a diagram in a reply asks a remote server for a file", async ({
   page,
@@ -96,16 +95,21 @@ test("a diagram in a reply asks a remote server for a file", async ({
     ).toBeVisible()
     expect(policies).toEqual([DIAGRAM_WORKER_POLICY])
 
-    // On a page with no policy, only the frame itself can stop a request. The
-    // load of the page waits for each file that the frame asks for.
+    // On a page with no policy, only the image itself can stop a request.
     const bare = await page.context().newPage()
-    const srcdoc = diagramDocument(RAW, false)
-      .replaceAll("&", "&amp;")
-      .replaceAll('"', "&quot;")
-    await bare.setContent(
-      `<iframe sandbox="${DIAGRAM_SANDBOX}" srcdoc="${srcdoc}"></iframe>`,
-      { waitUntil: "load" },
+    const width = await bare.evaluate(
+      async (svg) => {
+        const image = new Image()
+        image.src = URL.createObjectURL(
+          new Blob([svg], { type: "image/svg+xml" }),
+        )
+        document.body.append(image)
+        await image.decode()
+        return image.naturalWidth
+      },
+      await diagramFile(RAW).text(),
     )
+    expect(width).toBe(200)
     expect(outside).toEqual([])
     for (const parent of [page, bare]) {
       expect(

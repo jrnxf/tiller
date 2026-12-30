@@ -3,6 +3,8 @@
 // starts with the first diagram that comes near the view, so a thread with no
 // diagram loads no Mermaid code.
 
+import { diagramFile, diagramTitle } from "./diagram-image"
+
 import type {
   DiagramAnswer,
   DiagramColors,
@@ -11,10 +13,27 @@ import type {
 } from "./diagram-worker"
 
 export type DrawnDiagram = {
-  svg: string
+  /** The `blob:` address of the image, for a diagram that holds the drawing. */
+  url: string
+  title: string | null
   width: number
   height: number
+  /** The characters of its SVG. */
+  length: number
+  /**
+   * The loaded image. While it lives, an `<img>` with the same address shows
+   * in the frame that mounts it. With none, the browser reads the file again,
+   * and the place is blank for some frames.
+   */
+  image: HTMLImageElement
+  /** The mounted diagrams that show it. */
+  holders: number
+  /** It left the memory, so its address ends with its last holder. */
+  dropped: boolean
 }
+
+/** What the worker drew, before it is an image. */
+type Drawing = { svg: string; width: number; height: number }
 
 export type DiagramResult =
   | { drawn: DrawnDiagram }
@@ -31,8 +50,12 @@ const LOAD_MS = 20_000
 const IDLE_MS = 30_000
 /** The longest side of a diagram, in px. */
 const MAX_SIDE = 20_000
+/** The longest SVG text. The worker has the same limit, and is not trusted. */
+const MAX_SVG = 1_000_000
 /** The characters of SVG that stay in memory for a return to a thread. */
 const MAX_KEPT = 8_000_000
+/** The most of them. Each image takes about 1 MB in Chromium, however small. */
+const MAX_IMAGES = 100
 
 type Job = {
   key: string
@@ -62,14 +85,60 @@ export function knownDiagram(code: string, colors: DiagramColors) {
   }
 }
 
+function release(drawn: DrawnDiagram) {
+  if (drawn.dropped && drawn.holders === 0) URL.revokeObjectURL(drawn.url)
+}
+
+/**
+ * Keeps the address of `drawn` for a diagram that shows it, until the result
+ * is called. The newest drawings never leave the memory, so there is time to
+ * hold one that just came.
+ */
+export function holdDiagram(drawn: DrawnDiagram): () => void {
+  drawn.holders += 1
+  return () => {
+    drawn.holders -= 1
+    release(drawn)
+  }
+}
+
+/** The image of a drawing, or null for an SVG that the browser cannot show. */
+async function imageOf(drawing: Drawing): Promise<DrawnDiagram | null> {
+  const { svg, width, height } = drawing
+  const url = URL.createObjectURL(diagramFile(svg))
+  const image = new Image()
+  const loaded = await new Promise<boolean>((resolve) => {
+    image.addEventListener("load", () => resolve(true))
+    image.addEventListener("error", () => resolve(false))
+    image.src = url
+  })
+  if (!loaded) {
+    URL.revokeObjectURL(url)
+    return null
+  }
+  return {
+    url,
+    title: diagramTitle(svg),
+    width,
+    height,
+    length: svg.length,
+    image,
+    holders: 0,
+    dropped: false,
+  }
+}
+
 function keep(key: string, code: string, drawn: DrawnDiagram) {
   drawings.set(key, drawn)
   sizes.set(code, { width: drawn.width, height: drawn.height })
-  keptLength += drawn.svg.length
-  for (const [oldest, { svg }] of drawings) {
-    if (keptLength <= MAX_KEPT || oldest === key) break
+  keptLength += drawn.length
+  for (const [oldest, one] of drawings) {
+    const fits = keptLength <= MAX_KEPT && drawings.size <= MAX_IMAGES
+    if (fits || oldest === key) break
     drawings.delete(oldest)
-    keptLength -= svg.length
+    keptLength -= one.length
+    one.dropped = true
+    release(one)
   }
 }
 
@@ -81,7 +150,10 @@ const isSide = (value: unknown): value is number =>
  * the answer to `id`. The worker holds the text of an agent, so its answer is
  * not trusted: a size that is no number or out of bounds draws nothing.
  */
-export function readAnswer(data: unknown, id: number): DiagramResult | null {
+export function readAnswer(
+  data: unknown,
+  id: number,
+): { drawing: Drawing } | { fault: DiagramFault } | null {
   if (typeof data !== "object" || data === null) return null
   const answer = data as Partial<Record<string, unknown>>
   if (answer.id !== id) return null
@@ -90,8 +162,8 @@ export function readAnswer(data: unknown, id: number): DiagramResult | null {
   }
   if (answer.type !== "drawn" || typeof answer.svg !== "string") return null
   const { svg, width, height } = answer
-  return isSide(width) && isSide(height)
-    ? { drawn: { svg, width, height } }
+  return isSide(width) && isSide(height) && svg.length <= MAX_SVG
+    ? { drawing: { svg, width, height } }
     : { fault: "large" }
 }
 
@@ -99,6 +171,7 @@ const queue: Job[] = []
 let current: Job | null = null
 let worker: Worker | null = null
 let ready = false
+let showing = false
 let timer: ReturnType<typeof setTimeout> | undefined
 let lastId = 0
 
@@ -120,11 +193,24 @@ function finish(result: DiagramResult) {
   current = null
   if (job !== null) {
     const { code } = job.request
-    if ("drawn" in result) keep(job.key, code, result.drawn)
-    else if (result.fault !== "offline") faults.set(code, result.fault)
+    if ("fault" in result && result.fault !== "offline") {
+      faults.set(code, result.fault)
+    }
     job.done(result)
   }
   next()
+}
+
+/** Makes the image of the current job. No other message counts until then. */
+async function show(drawing: Drawing) {
+  const job = current
+  if (job === null) return
+  clearTimeout(timer)
+  showing = true
+  const drawn = await imageOf(drawing)
+  showing = false
+  if (drawn !== null) keep(job.key, job.request.code, drawn)
+  finish(drawn === null ? { fault: "invalid" } : { drawn })
 }
 
 function start(): Worker {
@@ -133,7 +219,7 @@ function start(): Worker {
     name: "diagram",
   })
   started.addEventListener("message", (event: MessageEvent<DiagramAnswer>) => {
-    if (started !== worker) return
+    if (started !== worker || showing) return
     if (!ready) {
       if (event.data?.type !== "ready") return
       ready = true
@@ -142,13 +228,17 @@ function start(): Worker {
     }
     const result =
       current === null ? null : readAnswer(event.data, current.request.id)
-    if (result !== null) finish(result)
+    if (result === null) return
+    if ("fault" in result) finish(result)
+    else void show(result.drawing)
   })
   started.addEventListener("error", (event) => {
     if (started !== worker) return
     event.preventDefault()
     const loaded = ready
     endWorker()
+    // The drawing is there. The next one gets a new worker.
+    if (showing) return
     finish({ fault: loaded ? "invalid" : "offline" })
   })
   after(LOAD_MS, () => {
