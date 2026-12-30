@@ -84,7 +84,7 @@ No page read gives the size of Mermaid in a bundle. The diagram issue measures i
 | SVG or HTML, which can hold a script | Refused by content, whatever the name says |
 | An image header with other content after it | The runner walks the format to its end. A cut image is refused, and bytes after the end are not copied |
 | Few bytes with very many pixels | At most 50 million pixels, read from the header |
-| An animation of very many empty frames, or a file of very many empty blocks, which holds up the runner | At most 3,000 frames and 50,000 blocks |
+| An animation of very many empty frames, or a file of very many empty blocks, which holds up the runner | At most 3,000 frames, and 50,000 blocks in all: the chunks of a PNG or WebP, the segments of a JPEG, the frames and extensions of a GIF |
 | A large file, or many | 10 MiB for an image, 20 images for a turn, 100 MiB for a thread |
 | Copies that stay on the disk | A delete of the thread frees them, and the next sweep removes them |
 

@@ -21,10 +21,13 @@ export const IMAGE_PIXELS = 50_000_000
 export const IMAGE_FRAMES = 3_000
 
 /**
- * The most other blocks of an image. A real animation has one or two for
- * each frame, and a PNG of 10 MiB in chunks of 8 KiB has 1,280.
+ * The most blocks of an image, with its frames: the chunks of a PNG or WebP,
+ * the segments of a JPEG, and the frames and extensions of a GIF. A real
+ * animation has two or three for each frame, and a PNG of 10 MiB in chunks of
+ * 8 KiB has 1,280. The pixel data of a JPEG scan or a GIF frame is one block,
+ * whatever its parts: the walk of 10 MiB of it takes under 50ms.
  */
-const IMAGE_BLOCKS = 50_000
+export const IMAGE_BLOCKS = 50_000
 
 export type WholeImage =
   | {
@@ -104,7 +107,7 @@ function pngEnd(bytes: Uint8Array, view: DataView): End {
 function jpegEnd(bytes: Uint8Array, view: DataView): number | null {
   let scan = false
   let at = 2
-  while (at + 2 <= bytes.byteLength) {
+  for (let n = 0; n < IMAGE_BLOCKS && at + 2 <= bytes.byteLength; n += 1) {
     if (bytes[at] !== 0xff) return null
     const marker = bytes[at + 1] ?? 0
     // A fill byte before a marker.
