@@ -97,8 +97,10 @@ export function claudeWindow(
 
 /**
  * A key for an account, from what the agent says of it: the same account
- * gives the same key, and the key does not hold the name. The runner keeps
- * and serves only the key.
+ * gives the same key on each machine, and the key does not hold the name. The
+ * runner keeps and serves only the key. The hash has no secret, so a person who
+ * holds the key can hash an email that they guess and see if it is this one.
+ * So give the key only to a device that is paired.
  */
 export function accountKey(parts: readonly (string | null | undefined)[]) {
   return new Bun.CryptoHasher("sha256")
@@ -106,28 +108,29 @@ export function accountKey(parts: readonly (string | null | undefined)[]) {
     .digest("hex")
 }
 
+/**
+ * The limits as one agent process reports them. It keeps its account to its
+ * end, also after a sign-in with another account. So once a later process
+ * named another account, each report of this one is out of date and is ignored.
+ */
+export type AgentLimits = {
+  /** The process runs with this account (the key of `accountKey`), or with
+   * one that it does not name (undefined). The windows of another account go. */
+  signedIn(account: string | undefined): void
+  /** The agent has no account, so it has no windows. */
+  signedOut(): void
+  /** Keeps each window by its name. The windows that the reading does not
+   * name (a sparse update) stay, when they are of the same account. */
+  update(windows: readonly PlanLimitWindow[]): void
+  /** Sets all the windows (a full reading). With no window, the provider has
+   * no reading. */
+  replace(windows: readonly PlanLimitWindow[]): void
+}
+
 export type Limits = {
-  /** Keeps each window by its name. A provider keeps the windows that the
-   * reading does not name (a sparse update), when they are of the same
-   * account. `account` is the key of `accountKey`, or undefined when the
-   * agent did not name its account. */
-  update(
-    provider: string,
-    windows: readonly PlanLimitWindow[],
-    account: string | undefined,
-  ): void
-  /** Sets all the windows of a provider (a full reading). With no window,
-   * the provider has no reading. */
-  replace(
-    provider: string,
-    windows: readonly PlanLimitWindow[],
-    account: string | undefined,
-  ): void
-  /** The agent of the provider runs with this account: the windows of
-   * another account go. */
-  signedIn(provider: string, account: string | undefined): void
-  /** The agent of the provider has no account, so it has no windows. */
-  signedOut(provider: string): void
+  /** A new process of the agent of this provider. Call it as the process
+   * starts: the order of the calls says which process is the later one. */
+  agent(provider: string): AgentLimits
   /**
    * The providers with a window that did not reset yet. A window whose
    * reset time passed stays out, and a provider with no window left too. A
@@ -160,6 +163,15 @@ type Kept = {
 
 export function makeLimits(now: () => number = Date.now): Limits {
   const kept = new Map<string, Kept>()
+  /**
+   * The account of now of each provider, with the latest process that named
+   * it. The account is null when the agent is signed out.
+   */
+  const signed = new Map<
+    string,
+    { account: string | null | undefined; start: number }
+  >()
+  let starts = 0
   let store: PlanLimitRows | null = null
   /** The last save failed, and the log says so: one line for each fault. */
   let saveFailed = false
@@ -194,8 +206,24 @@ export function makeLimits(now: () => number = Date.now): Limits {
     }
     return { account, windows: next, unsure }
   }
+  /**
+   * Takes the account of a process as the one of now. False when a later
+   * process named another one.
+   */
+  function claim(
+    provider: string,
+    account: string | null | undefined,
+    start: number,
+  ): boolean {
+    const last = signed.get(provider)
+    if (last !== undefined && start < last.start) {
+      return last.account === account
+    }
+    signed.set(provider, { account, start })
+    return true
+  }
   /** Drops the windows of another account, and confirms those of this one. */
-  function signedIn(provider: string, account: string | undefined) {
+  function confirm(provider: string, account: string | undefined) {
     const held = kept.get(provider)
     if (held === undefined) return
     if (held.account !== account) {
@@ -203,17 +231,29 @@ export function makeLimits(now: () => number = Date.now): Limits {
     } else if (account !== undefined) held.unsure.clear()
   }
   return {
-    signedIn,
-    signedOut(provider) {
-      if (kept.has(provider)) set(provider, read([], undefined))
-    },
-    update(provider, windows, account) {
-      if (windows.length === 0) return
-      signedIn(provider, account)
-      set(provider, read(windows, account, kept.get(provider)))
-    },
-    replace(provider, windows, account) {
-      set(provider, read(windows, account))
+    agent(provider) {
+      starts += 1
+      const start = starts
+      let account: string | undefined
+      return {
+        signedIn(named) {
+          account = named
+          if (claim(provider, account, start)) confirm(provider, account)
+        },
+        signedOut() {
+          if (claim(provider, null, start) && kept.has(provider))
+            set(provider, read([], undefined))
+        },
+        update(windows) {
+          if (windows.length === 0 || !claim(provider, account, start)) return
+          confirm(provider, account)
+          set(provider, read(windows, account, kept.get(provider)))
+        },
+        replace(windows) {
+          if (claim(provider, account, start))
+            set(provider, read(windows, account))
+        },
+      }
     },
     list() {
       const seconds = now() / 1000
