@@ -106,12 +106,14 @@ export type ThreadStep = {
 }
 
 /**
- * The live row: "Run `bun test`", or "Thinking", with the time of the turn.
+ * The live row: "Run `bun test`", or "Thinking", with the time of its step.
  * `key` names what the row shows (`step:<n>` for a call, `thinking`), so a
- * row whose clock or argument changes stays the same row.
+ * row whose clock or argument changes stays the same row. Two thoughts in a
+ * row share a key, and `step` tells whose time `ms` is.
  */
 export type LiveRow = {
   key: string
+  step: number
   verb: string
   argument: string
   ms: number
@@ -590,7 +592,8 @@ function threadStep(
 const TEXT = "text"
 
 /**
- * The live row of a running turn, with the time of the turn. A call shows
+ * The live row of a running turn, with the time of its own step from the
+ * start of the step: the header has the time of the turn. A call shows
  * its verb and argument. A thinking step that streams says "Thinking".
  * Nothing else says "Thinking": not the wait from the start to the first
  * step, not a gap between two steps, and not a call that writes its input,
@@ -607,24 +610,27 @@ function liveStepOf(
   folder: string | null,
   waits: readonly Wait[],
   now: number,
-  workMs: number,
 ): LiveRow | typeof TEXT | null {
   const call = steps.findLast(
     (s) => s.kind === "tool" && s.status === "running" && s.input !== null,
   )
   if (call !== undefined) {
-    const { verb, argument } = threadStep(call, folder, waits, now)
-    return { key: `step:${call.step}`, verb, argument, ms: workMs }
+    const { verb, argument, ms } = threadStep(call, folder, waits, now)
+    return { key: `step:${call.step}`, step: call.step, verb, argument, ms }
   }
   const open = steps.findLast((s) => s.status === "running")
-  if (open?.kind === "thinking") return thinkingRow(workMs)
+  if (open?.kind === "thinking") {
+    const { ms } = threadStep(open, folder, waits, now)
+    return {
+      key: "thinking",
+      step: open.step,
+      verb: "Thinking",
+      argument: "",
+      ms,
+    }
+  }
   if (open?.kind === "text" && open.text.trim() !== "") return TEXT
   return null
-}
-
-/** The "Thinking" row, with the work time of the turn. */
-export function thinkingRow(ms: number): LiveRow {
-  return { key: "thinking", verb: "Thinking", argument: "", ms }
 }
 
 /** The key of the newest call that runs with no input yet, or null. */
@@ -1569,7 +1575,7 @@ export function threadTurns(
         ),
     )
     const live =
-      running && !waiting ? liveStepOf(own, folder, waits, now, workMs) : null
+      running && !waiting ? liveStepOf(own, folder, waits, now) : null
     // While its approval waits, the gated call is no step after the text:
     // the card shows the call, so the text before it shows as for a
     // question. The call stays a step of the fold.

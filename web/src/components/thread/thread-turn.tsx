@@ -651,7 +651,7 @@ function useLiveRow(turn: ThreadTurn): LiveDraw {
     })
     return () => cancelAnimationFrame(frame)
   }, [shownKey, shownKind])
-  return liveDraw(state, want, turn.workMs)
+  return liveDraw(state, want)
 }
 
 /** How long the live row takes to open or close: its height, gap and fade. */
