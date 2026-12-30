@@ -1,0 +1,66 @@
+// The open field of a diff note: its lines and the words so far. The rows of a
+// diff read it from here, so a new layout, a new diff or a screen that goes
+// away does not take the words with it. A step holds one of its own. The
+// review holds one for each thread, over all its files: it has one open field.
+// It lives as long as the page. A note that is added goes to the drafts store.
+import type { DiffLine } from "@jrnxf/tiller/chat/client"
+import type { DiffAnchor } from "@jrnxf/tiller/chat/protocol"
+
+export type OpenNote = {
+  /** The path of the file. */
+  file: string
+  /** The rows that the owner picked from, `a` to `b` in either order. */
+  lines: readonly DiffLine[]
+  a: number
+  b: number
+  /** The picked lines as the note takes them. */
+  on: DiffAnchor
+  /** The field gave its place to another part. The words wait. */
+  parked: boolean
+}
+
+export type OpenNotes = ReturnType<typeof createOpenNotes>
+
+export function createOpenNotes() {
+  let note: OpenNote | null = null
+  let words = ""
+  const readers = new Set<() => void>()
+  const set = (next: OpenNote | null) => {
+    if (next === note) return
+    note = next
+    if (next === null) words = ""
+    for (const read of readers) read()
+  }
+  return {
+    subscribe: (read: () => void) => {
+      readers.add(read)
+      return () => {
+        readers.delete(read)
+      }
+    },
+    read: () => note,
+    set,
+    /** The words, as they are now. A key press tells no reader. */
+    words: () => words,
+    say: (next: string) => {
+      words = next
+    },
+    /** The field goes and its words wait. A field with no words just goes. */
+    park: () => {
+      if (note === null) return
+      set(words.trim() === "" ? null : { ...note, parked: true })
+    },
+  }
+}
+
+const threads = new Map<string, OpenNotes>()
+
+/** The open field in the review of a thread. */
+export function openNotesOf(threadId: string): OpenNotes {
+  let own = threads.get(threadId)
+  if (own === undefined) {
+    own = createOpenNotes()
+    threads.set(threadId, own)
+  }
+  return own
+}

@@ -46,8 +46,11 @@ export type DoorRunner = {
   pair(): Promise<string>
   /** Sends a request to the socket of the runner, as the owner. */
   request(method: string, path: string, body?: unknown): Promise<unknown>
-  /** Starts a thread on the machine itself, with no folder. Gives its id. */
-  start(text: string): Promise<string>
+  /**
+   * Starts a thread on the machine itself, in the trusted `folder` or with no
+   * folder. Gives its id.
+   */
+  start(text: string, folder?: string): Promise<string>
   /** The log of a thread, as the runner holds it now. */
   log(thread: string): Promise<LoggedEvent[]>
   /** Lets each `hold` step go on: the one that stands now, and later ones. */
@@ -379,7 +382,7 @@ export async function startDoorRunner(
         return made.link
       },
       request,
-      start: async (text) => {
+      start: async (text, at) => {
         const { id } = (await request("GET", "/v1/info")) as { id: string }
         const thread = crypto.randomUUID()
         const command: Command = {
@@ -387,7 +390,7 @@ export async function startDoorRunner(
           thread,
           type: "thread.create",
           runner: id,
-          place: {},
+          place: at === undefined ? {} : { folder: at },
           provider: "claude",
           model: "opus",
           permissionMode: "default",

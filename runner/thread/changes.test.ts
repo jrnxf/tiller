@@ -1901,3 +1901,50 @@ describe("the commands of the place", () => {
     expect(readdirSync(marks)).toEqual(["fetch.sh"])
   })
 })
+
+// The bug: a git that ignores SIGTERM holds the list of a thread, and the
+// request of a review, with no end.
+test("a git that ignores SIGTERM holds a read past its limit and stays", async () => {
+  const folder = repository()
+  const pids = join(folder, "pids")
+  const stuck = join(folder, "stuck-git")
+  // The shell starts no other program, so no child outlives it.
+  writeFileSync(
+    stuck,
+    `#!/bin/sh
+if [ "$1" = --version ]; then echo "git version 2.50.0"; exit 0; fi
+trap '' TERM
+echo $$ >> ${JSON.stringify(pids)}
+while :; do :; done
+`,
+  )
+  chmodSync(stuck, 0o755)
+  const tools = { ...(await import("../system/tools")) }
+  void mock.module("../system/tools", () => ({
+    ...tools,
+    ownerTool: (name: string) =>
+      name === "git" ? stuck : tools.ownerTool(name),
+  }))
+  try {
+    // The limit starts once git runs, so a busy machine changes nothing.
+    const limit = new AbortController()
+    const read = readChanges(folder, { signal: limit.signal })
+    read.catch(() => {})
+    while (!existsSync(pids) || readFileSync(pids, "utf8") === "")
+      await scheduler.wait(5)
+    limit.abort()
+    await expect(read).rejects.toThrow(ChangesTimeout)
+    for (const pid of readFileSync(pids, "utf8").trim().split("\n"))
+      while (alive(Number(pid))) await scheduler.wait(5)
+  } finally {
+    void mock.module("../system/tools", () => tools)
+  }
+})
+
+function alive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}

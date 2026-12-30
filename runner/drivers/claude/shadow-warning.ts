@@ -7,7 +7,7 @@
 // the runner in every other mode. A `dontAsk` thread runs only pre-approved
 // tools, so the names must stay in `allowedTools`.
 //
-// The SDK (0.3.332) has no switch for this warning. So this drops it only
+// The SDK has no switch for this warning. So this drops it only
 // when its list is exactly the names that the runner serves. Any other shadowed name, or a
 // message in a form this does not know, still warns.
 

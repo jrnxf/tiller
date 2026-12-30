@@ -1661,6 +1661,7 @@ describe("the thread host", () => {
     }
     const drivers: FakeDriver[] = []
     const host = makeThreadHost({
+      dataFolder: folder,
       store: failing,
       repositories: makeRepositories(store),
       thread,
@@ -3463,6 +3464,7 @@ describe("the clean stop", () => {
     const stops = gate()
     let stopAsked = false
     const host = makeThreadHost({
+      dataFolder: folder,
       store,
       repositories: makeRepositories(store),
       thread,
@@ -4259,6 +4261,7 @@ describe("the summary facts", () => {
     const thread = crypto.randomUUID()
     const host = (from: Store) =>
       makeThreadHost({
+        dataFolder: folder,
         store: from,
         repositories: makeRepositories(store),
         thread,
@@ -4315,6 +4318,7 @@ describe("the summary facts", () => {
     const thread = crypto.randomUUID()
     const host = (from: Store) =>
       makeThreadHost({
+        dataFolder: folder,
         store: from,
         repositories: makeRepositories(store),
         thread,

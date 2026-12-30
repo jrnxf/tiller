@@ -78,6 +78,8 @@ import type {
   OtherFrom,
   PageAnchor,
   ChangesError,
+  ChangesView,
+  FileDiff,
   PlaceChanges,
   PlaceFile,
   PlaceFileList,
@@ -923,6 +925,19 @@ export const changesErrorSchema = z.looseObject({
   retryAt: z.number(),
 })
 
+export const changesViewSchema = z.enum(["uncommitted", "branch"])
+
+/** The answer of `GET /v1/threads/:thread/diff` (thread protocol 5.32). */
+export const fileDiffSchema = z.looseObject({
+  path: z.string(),
+  state: z.enum(["text", "binary", "too_large", "unreadable"]),
+  diff: z.string().optional(),
+  key: z.string(),
+  commit: commitShaSchema,
+  head: commitShaSchema,
+  cut: z.boolean(),
+})
+
 export const slashCommandSchema = z.looseObject({
   name: z.string(),
   description: z.string(),
@@ -1411,6 +1426,8 @@ export type SchemaProofs = [
   Expect<Proof<PlaceFileList, typeof placeFileListSchema>>,
   Expect<Proof<PlaceChanges, typeof placeChangesSchema>>,
   Expect<Proof<ChangesError, typeof changesErrorSchema>>,
+  Expect<Proof<ChangesView, typeof changesViewSchema>>,
+  Expect<Proof<FileDiff, typeof fileDiffSchema>>,
   Expect<Proof<SessionInfo, typeof sessionInfoSchema>>,
   Expect<Proof<GitDraft, typeof gitDraftSchema>>,
   Expect<Proof<SlashCommand, typeof slashCommandSchema>>,

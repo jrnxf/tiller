@@ -95,6 +95,7 @@ export function ComposerQueue({
   sendNow,
   steer,
   remove,
+  inFlow = false,
 }: {
   /** The messages that wait for their turn, in order. */
   queued: readonly QueueEntry[]
@@ -114,20 +115,28 @@ export function ComposerQueue({
   steer?: QueueAction
   /** Takes back a queued message. Unset: no remove button. */
   remove?: QueueAction
+  /**
+   * The queue takes room over the field and covers nothing: in the note dock
+   * of the review, the last lines of a file stand above it.
+   */
+  inFlow?: boolean
 }) {
   const outgoingKind = outgoing?.kind ?? null
   const firstCan = sendNow?.can === true
   const ref = useOverlayRoom()
   return (
     <Queue
-      ref={ref}
+      ref={inFlow ? undefined : ref}
       data-slot="composer-queue"
       // The queue lies over the end of the transcript, tucked behind the
       // field. In the flow it grew the composer when a steer queued and
       // shrank it when the agent read the steer, so the whole transcript
       // jumped with no click. The muted tint lies on an opaque base, as the
       // transcript is under it now.
-      className="absolute inset-x-3 bottom-full -mb-5 rounded-t-2xl rounded-b-none border-foreground/10 bg-background bg-linear-to-b from-muted/50 to-muted/50 px-1.5 pt-1 pb-6 shadow-none"
+      className={cn(
+        "-mb-5 rounded-t-2xl rounded-b-none border-foreground/10 bg-background bg-linear-to-b from-muted/50 to-muted/50 px-1.5 pt-1 pb-6 shadow-none",
+        inFlow ? "mx-3" : "absolute inset-x-3 bottom-full",
+      )}
     >
       {(queued.length > 0 || outgoingKind === "steer") && (
         <QueueSection>

@@ -49,7 +49,13 @@ export type DiffSheetProps = {
   onUp: () => void
   onDown: () => void
   onNext: () => void
-  onCompose: (composing: boolean) => void
+  /** With the words that the field has. */
+  onCompose: (composing: boolean, text: string) => void
+  /** The words that wait for this pick, and each change of them. */
+  words: () => string
+  onWords: (text: string) => void
+  /** Why the note cannot be added now. */
+  blocked: string | null
   /** Drops the pick: the ✕, or a swipe down or Escape at the buttons. */
   onClear: () => void
   onAdd: (text: string) => void
@@ -61,13 +67,15 @@ export function DiffSheet(props: DiffSheetProps) {
   // While the sheet slides out, it shows the last pick and the last step.
   const [shown, setShown] = React.useState(props.pick)
   const [composing, setComposing] = React.useState(props.composing)
-  const [text, setText] = React.useState("")
+  const [text, setText] = React.useState(props.words)
   // A step of the pick from the sheet keeps the draft. A new pick, by a tap
-  // on another row or after a drop, starts with an empty field.
+  // on another row or after a drop, starts with the words that wait: none.
   const [stepped, setStepped] = React.useState(false)
   const [dropped, setDropped] = React.useState(props.pick === null)
   if (props.pick !== null && props.pick !== shown) {
-    if (dropped || (!stepped && props.pick.id !== shown?.id)) setText("")
+    if (dropped || (!stepped && props.pick.id !== shown?.id)) {
+      setText(props.words())
+    }
     setShown(props.pick)
     if (stepped) setStepped(false)
     if (dropped) setDropped(false)
@@ -91,7 +99,7 @@ export function DiffSheet(props: DiffSheetProps) {
         if (open) return
         // In the field, Escape or a swipe steps back to the buttons and
         // keeps the text, as the Escape of the gutter does.
-        if (props.composing) props.onCompose(false)
+        if (props.composing) props.onCompose(false, text)
         else props.onClear()
       }}
     >
@@ -106,7 +114,10 @@ export function DiffSheet(props: DiffSheetProps) {
             onNext={step(props.onNext)}
             pick={shown}
             text={text}
-            setText={setText}
+            setText={(next) => {
+              setText(next)
+              props.onWords(next)
+            }}
           />
         )}
       </DrawerPrimitive.VirtualKeyboardProvider>
@@ -157,6 +168,11 @@ function DiffSheetContent({
             </Button>
           )}
         </div>
+        {props.blocked !== null && (
+          <p role="status" className="text-xs text-attn">
+            {props.blocked}
+          </p>
+        )}
         {pick.quote !== "" && (
           <p className="truncate border-l-2 border-note-line pl-2 font-mono text-xs text-muted-foreground">
             {pick.quote}
@@ -170,7 +186,7 @@ function DiffSheetContent({
               // The sheet is portaled, but in the React tree it sits in the
               // thread: a submit that bubbles to the composer sends it.
               event.stopPropagation()
-              props.onAdd(text)
+              if (props.blocked === null) props.onAdd(text)
             }}
           >
             <Textarea
@@ -188,11 +204,15 @@ function DiffSheetContent({
                 type="button"
                 variant="outline"
                 size="touch"
-                onClick={() => props.onCompose(false)}
+                onClick={() => props.onCompose(false, text)}
               >
                 Cancel
               </Button>
-              <Button type="submit" size="touch">
+              <Button
+                type="submit"
+                size="touch"
+                disabled={props.blocked !== null}
+              >
                 Add note
               </Button>
             </div>
@@ -232,7 +252,7 @@ function DiffSheetContent({
             <Button
               type="button"
               size="touch"
-              onClick={() => props.onCompose(true)}
+              onClick={() => props.onCompose(true, text)}
             >
               <MessageSquarePlusIcon className="size-[18px]" />
               Add a note
