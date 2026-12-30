@@ -24,7 +24,7 @@ async function pass(ms: number) {
   }
 }
 
-/** A page with quiet threads, whose reads break until `broken` is false. */
+/** A page with quiet threads, newest first. Each read breaks at the start. */
 function page(threadCount = 1) {
   const info = {
     kind: "runner",
@@ -32,13 +32,14 @@ function page(threadCount = 1) {
     name: "mac",
     versions: { min: 1, max: 1 },
   }
-  const row = summary()
+  const rows = Array.from({ length: threadCount }, () => summary())
   const listeners = new Set<() => void>()
   // A quiet machine: its list is in step, and changes only by hand.
   const machine = {
-    broken: true,
+    /** The threads whose reads break. */
+    broken: new Set(rows.map((row) => row.id)),
     connection: "open",
-    rows: [row, ...Array.from({ length: threadCount - 1 }, () => summary())],
+    rows,
     kept: new Map<string, number>(),
     reads: 0,
     lists: 0,
@@ -73,7 +74,8 @@ function page(threadCount = 1) {
       return null
     },
     save: async (thread: string) => {
-      machine.kept.set(thread, row.seq)
+      const row = machine.rows.find((one) => one.id === thread)
+      machine.kept.set(thread, row?.seq ?? 0)
       return true
     },
   } as unknown as SavedThreads
@@ -81,69 +83,70 @@ function page(threadCount = 1) {
     saved,
     threads,
     source: "mac",
-    stream: () => ({
+    stream: (thread) => ({
       async *subscribe() {
-        if (!machine.broken) yield { type: "live" }
+        if (!machine.broken.has(thread)) yield { type: "live" }
       },
     }),
   })
-  return { machine, row, stop }
+  return { machine, stop }
 }
 
 test("a thread stays unreadable offline after its connection broke one time", async () => {
-  const { machine, row, stop } = page()
+  const { machine, stop } = page()
   await pass(20_000)
   expect(machine.kept.size).toBe(0)
-  machine.broken = false
-  await pass(130_000)
-  expect([...machine.kept.keys()]).toEqual([row.id])
+  machine.broken.clear()
+  await pass(2 * MINUTE)
+  expect(machine.kept.size).toBe(1)
   stop()
 })
 
-test("a thread that a slow link never finishes is downloaded again each minute", async () => {
-  const { machine, row, stop } = page()
-  const readsIn = async (ms: number) => {
-    const before = machine.reads
-    await pass(ms)
-    return machine.reads - before
+test("a link that drops often downloads a thread that never finishes again and again", async () => {
+  const { machine, stop } = page()
+  for (let at = 0; at < 60 * MINUTE; at += 20_000) {
+    machine.connection = "retrying"
+    machine.changed()
+    machine.connection = "open"
+    machine.changed()
+    await pass(20_000)
   }
-  // The wait doubles from a minute: 60 reads in the first hour without it.
-  expect(await readsIn(60 * MINUTE)).toBeWithin(5, 8)
-  // It stays at two hours.
-  expect(await readsIn(20 * 60 * MINUTE)).toBeWithin(9, 12)
-  // The machine comes back: its thread does not wait for hours.
-  machine.connection = "retrying"
-  machine.changed()
-  machine.connection = "open"
-  machine.changed()
-  expect(await readsIn(10 * MINUTE)).toBeWithin(3, 5)
-  // A new entry starts the waits again too.
-  machine.rows = [{ ...row, seq: row.seq + 1 }]
-  machine.changed()
-  expect(await readsIn(10 * MINUTE)).toBeWithin(3, 5)
+  // One read each minute is 60.
+  expect(machine.reads).toBeWithin(2, 16)
   stop()
 })
 
-test("fifty threads that a slow link never finishes keep it busy all the time", async () => {
-  const { machine, stop } = page(50)
+test("a thread whose connection broke one time waits for hours behind threads that never finish", async () => {
+  const { machine, stop } = page(10)
+  const [working, ...quiet] = machine.rows
+  const healthy = quiet.at(-1)
+  if (working === undefined || healthy === undefined) throw new Error("no row")
   // Each one has its first read, which takes 15s.
-  await pass(13 * MINUTE)
-  expect(machine.reads).toBeWithin(50, 52)
-  await pass(60 * MINUTE)
-  expect(machine.reads).toBeWithin(70, 90)
-  // The link is good again: the next round reads all that are due.
-  machine.broken = false
-  await pass(130 * MINUTE)
-  expect(machine.kept.size).toBe(50)
+  await pass(3 * MINUTE)
+  machine.broken.delete(healthy.id)
+  // The newest thread works, so each minute it has a new entry to read.
+  for (let minute = 1; minute <= 70; minute++) {
+    const seq = working.seq + minute
+    machine.rows = [{ ...working, state: "running", seq }, ...quiet]
+    machine.changed()
+    await pass(MINUTE)
+  }
+  expect([...machine.kept.keys()]).toEqual([healthy.id])
+  // A thread with no try waits for none of them.
+  const fresh = summary()
+  machine.rows = [...machine.rows, fresh]
+  machine.changed()
+  await pass(30_000)
+  expect(machine.kept.has(fresh.id)).toBe(true)
   stop()
 })
 
 test("a page writes its list each minute for a failed thread that is gone or kept", async () => {
   for (const end of ["archived", "kept by its open view"]) {
-    const { machine, row, stop } = page()
+    const { machine, stop } = page()
     await pass(20_000)
     if (end === "archived") machine.rows = []
-    else machine.kept.set(row.id, row.seq)
+    else for (const row of machine.rows) machine.kept.set(row.id, row.seq)
     machine.changed()
     await pass(10_000)
     const { lists } = machine

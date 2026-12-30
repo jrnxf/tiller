@@ -13,14 +13,12 @@ const NEWEST = 50
 const LIST_MS = 5_000
 /** A list with no change is marked as in step this often. */
 const TOUCH_MS = 60_000
-/** A thread that works, or a read that failed, waits this long for the next. */
-const AGAIN_MS = 60_000
-/**
- * Each failure of a read doubles its wait, up to this. A link that is too slow
- * gets one such read in about two minutes (`failedAt`), so `NEWEST` threads
- * take 100 minutes. With a shorter wait the first ones take each turn.
- */
-const MOST_AGAIN_MS = 2 * 60 * 60_000
+/** A thread that works is read again at most once in this time. */
+const WORKING_MS = 60_000
+/** The pause of all failed threads after a thread fails for the first time. */
+const FIRST_PAUSE_MS = 60_000
+/** The same pause after a thread fails again: the link is probably bad. */
+const PAUSE_MS = 5 * 60_000
 /** The most time that one read of a thread takes. */
 const READ_MS = 15_000
 
@@ -40,16 +38,10 @@ export function keepSavedThreads(options: KeepOptions): () => void {
   let wait = 0
   let filling = false
   let stopped = false
-  /**
-   * The `seq` and the time of the last read of each thread, and how many reads
-   * of that `seq` failed one after the other.
-   */
-  const tried = new Map<string, { seq: number; at: number; fails: number }>()
-  /**
-   * The start of the last read that failed. All threads share the link, so no
-   * other failed one starts within `AGAIN_MS` of it.
-   */
-  let failedAt = Number.NEGATIVE_INFINITY
+  /** The last read of each thread: its `seq`, its time, and if it failed. */
+  const tried = new Map<string, { seq: number; at: number; failed: boolean }>()
+  /** No failed thread is read again before this time: all share one link. */
+  let pausedUntil = 0
 
   /**
    * The machine while its list is in step, or null. `at` is the time of its
@@ -77,20 +69,18 @@ export function keepSavedThreads(options: KeepOptions): () => void {
     if (saved.follows(row.id)) return false
     const last = tried.get(row.id)
     if (last === undefined) return true
-    const now = Date.now()
-    const waited = now - last.at
     // A connection that broke gave no copy. A quiet thread gets no new `seq`,
-    // so without another read it stays unreadable while the machine is off.
-    if (last.seq === row.seq) {
-      const wait = Math.min(AGAIN_MS * 2 ** (last.fails - 1), MOST_AGAIN_MS)
-      return last.fails > 0 && waited >= wait && now - failedAt >= AGAIN_MS
-    }
-    return row.state !== "running" || waited >= AGAIN_MS
+    // so without another read it stays unreadable while the machine is off. A
+    // new `seq` does not end the pause: a thread that works would move it each
+    // minute, and no other failed thread would get a turn.
+    if (last.failed) return Date.now() >= pausedUntil
+    if (last.seq === row.seq) return false
+    return row.state !== "running" || Date.now() - last.at >= WORKING_MS
   }
 
   /** Starts a round when a read that failed is due again. */
   async function retry() {
-    const failed = [...tried].filter(([, { fails }]) => fails > 0)
+    const failed = [...tried].filter(([, last]) => last.failed)
     if (failed.length === 0 || filling || inStep() === null) return
     const heads = await saved.heads()
     if (heads === null) return
@@ -101,7 +91,7 @@ export function keepSavedThreads(options: KeepOptions): () => void {
       if (row === undefined || heads.get(id) === row.seq) tried.delete(id)
     }
     const again = newestRows(rows, NEWEST).some(
-      (row) => (tried.get(row.id)?.fails ?? 0) > 0 && due(row, heads),
+      (row) => tried.get(row.id)?.failed === true && due(row, heads),
     )
     if (again && !stopped) soon()
   }
@@ -110,24 +100,26 @@ export function keepSavedThreads(options: KeepOptions): () => void {
   async function fill() {
     const heads = await saved.heads()
     if (heads === null) return
-    for (const { id } of newestRows(rowsOf(), NEWEST)) {
+    // The oldest try goes first, so each failed thread gets its turn. A thread
+    // with no try goes before them all.
+    const order = newestRows(rowsOf(), NEWEST).toSorted(
+      (a, b) => (tried.get(a.id)?.at ?? 0) - (tried.get(b.id)?.at ?? 0),
+    )
+    for (const { id } of order) {
       if (inStep() === null) return
       // The row of now: the reads before this one took time.
       const row = rowsOf().find((one) => one.id === id)
       if (row === undefined || !due(row, heads)) continue
       const at = Date.now()
-      const last = tried.get(id)
-      const fails = last?.seq === row.seq ? last.fails : 0
-      const read = { seq: row.seq, at, fails }
-      tried.set(id, read)
+      const pause = tried.get(id)?.failed === true ? PAUSE_MS : FIRST_PAUSE_MS
+      tried.set(id, { seq: row.seq, at, failed: false })
       const held = await saved.read(id)
       const log = await primeThreadLog(stream(id), READ_MS, held?.log)
       if (log === null) {
-        read.fails += 1
-        failedAt = at
+        tried.set(id, { seq: row.seq, at, failed: true })
+        pausedUntil = Math.max(pausedUntil, at + pause)
         continue
       }
-      read.fails = 0
       // A device that keeps nothing now would only cost the machine reads.
       if (!(await saved.save(id, log, { at, usedAt: row.lastAt ?? 0 }))) return
     }
@@ -171,10 +163,6 @@ export function keepSavedThreads(options: KeepOptions): () => void {
     // The list fell out of step: its last byte is the time to keep.
     const at = threads.heardAt(source)
     if (wasOpen && !open && at !== null) void saved.touchList(at)
-    // The machine came back, maybe on a better link: the waits start again.
-    if (!wasOpen && open) {
-      for (const last of tried.values()) last.fails = Math.min(last.fails, 1)
-    }
     wasOpen = open
     soon()
   })
