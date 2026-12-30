@@ -49,3 +49,5 @@ New: `web/src/routes/review.tsx`, `web/src/components/review/` (the screen, the 
 - The scroll to the clicked file holds its header at the top while the diffs above it load. It lets go when the owner scrolls.
 - A file that starts folded asks for its diff only after "Show diff".
 - The split view needs 700px for the diff. A narrower review shows the unified view and keeps the choice.
+- A refresh answers `same`, `changed` or `failed`. Only `same` shows the check mark. One failed read near the view gives `failed`: the button shows nothing, the box of the file has the reason and "Try again", and a screen reader hears "Some changes could not be read".
+- When the file rail lies over the diffs and closes, by a pick or by Escape, the diffs take the focus.

@@ -110,7 +110,7 @@ Where this list and the text above differ, this list wins.
 7. **A note in the split view** marks its own side only.
 8. **A note is linked to its lines** by a badge with a count on the first line of its range. A chip shortens the file name and always keeps the line range.
 9. **The "Updated" mark** is a dot in the rail, and a mark in the file header that fades 2.5s after the owner reaches the file.
-10. **Refresh with no change** shows a check mark for 1.2s.
+10. **Refresh with no change** shows a check mark for 1.2s. After a failed read no check mark shows: the box of the file has the reason, and a screen reader hears "Some changes could not be read".
 11. **"Viewed" with one file on the screen** (the phone) marks the file and opens the next file that is not viewed.
 12. **The phone has one column of line numbers**, not two.
 13. **A diff with no changed line** (the state `no_lines` of the view model) says "No line changed in this file."
@@ -157,7 +157,8 @@ It answers one file:
 | A diff over 2,000 changed lines, a deleted file, or a generated file | Folded, with its counts and "Show diff". Generated: lock files and minified files by name, as GitHub hides generated files by default |
 | A new file | Every line added. In the split view it spans both columns, as GitHub does since 2026-10-22 |
 | A renamed file | Until [issue 09](issues/09-renamed-files.md): one deleted file and one new file, as the list gives them. After it: one file with "old path → new path" and only its changed lines |
-| `unreadable` or `unsearchable` | The row and the header show the mark of the panel. The box says why no diff shows |
+| `unsearchable`, or the answer `unreadable` | The row and the header show the mark of the panel. The box says why no diff shows |
+| `unreadable` in the list (a quoted name) | The row and the header show the mark of the panel. The box waits for its diff as each other file |
 | 404 `file_unknown` | The file leaves the page at the next list. Until then its box says "This file has no change now." |
 | More than 200 files | The rail ends with "and n more files, not listed". The list has a limit of 200 |
 | The thread has no place folder | No entry, and the route shows the "no changes" state |
