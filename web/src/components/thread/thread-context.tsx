@@ -33,12 +33,13 @@ export const PanelPlaceContext = React.createContext<"side" | "sheet">("side")
 
 /**
  * The entry that the view opens at, from a hit of the log search: its `seq`,
- * the draft id when it is a message that the owner sent into a turn, and the
- * ref of the part that shows it. Null for a view that opens at no entry.
+ * the draft id when it is a message that the owner sent into a turn, the
+ * words of the search, and the ref of the part that shows it. Null for a view that opens at no entry.
  */
 export type OpenPlace = {
   seq: number
   steer: string | null
+  words: string | undefined
   part: React.RefObject<HTMLDivElement | null>
 }
 

@@ -34,7 +34,7 @@ import {
   type ThreadTurn,
   titleOf,
 } from "@jrnxf/tiller/chat/client"
-import { plainTitle } from "@jrnxf/tiller/chat/protocol"
+import { matchIndex, plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { useQuery } from "@tanstack/react-query"
 import {
   CircleHelpIcon,
@@ -976,6 +976,7 @@ function messageEdges(view: HTMLElement, id: string): Edges | null {
 function RestoreScroll({
   anchor,
   part,
+  words,
   earlier,
   itemOf,
   viewport,
@@ -987,13 +988,15 @@ function RestoreScroll({
   anchor: string | undefined
   /** The part of that message to show, for a hit of the log search. */
   part: React.RefObject<HTMLElement | null>
+  /** The words of that search. */
+  words: string | undefined
   earlier: EarlierTurns | null
   /** The item of each turn that the view shows. */
   itemOf: ReadonlyMap<string, string>
   viewport: React.RefObject<HTMLDivElement | null>
   onJump: () => void
   onDone: () => void
-  /** Set to the scroll to the end when the kept message is gone. */
+  /** Set to the scroll that `AfterComposer` does again. */
   scrollRef: React.RefObject<(() => void) | null>
 }) {
   const { scrollToMessage, scrollToEnd } = useConversationScroller()
@@ -1026,7 +1029,14 @@ function RestoreScroll({
         // again after the editor mounts.
         scrollRef.current = () => scrollToEnd()
       } else if (view !== null && part.current !== null) {
-        showPart(view, part.current)
+        const box = part.current
+        showPart(view, box, words)
+        // The editor makes the view lower, so the words near the end of the
+        // conversation stand under it until the scroll comes again.
+        scrollRef.current = () => {
+          scrollToMessage(anchor, { align: "start" })
+          showPart(view, box, words)
+        }
       }
       // No move, so no scroll event: the scroller holds the place already.
       if (view === null || view.scrollTop === top) return onDone()
@@ -1046,6 +1056,7 @@ function RestoreScroll({
   }, [
     anchor,
     part,
+    words,
     shown,
     more,
     load,
@@ -1070,13 +1081,44 @@ const PART_TOP_PX = 24
 
 /**
  * Scrolls down to a part of the turn at the top of the view. A part that the
- * view shows whole stays, so the message that it answers shows above it.
+ * view shows whole stays, so the message that it answers shows above it. A
+ * long part opens at its start, or at the words of the search when they stand
+ * under the first screen of it.
  */
-function showPart(view: HTMLElement, part: HTMLElement) {
+function showPart(
+  view: HTMLElement,
+  part: HTMLElement,
+  words: string | undefined,
+) {
   const box = view.getBoundingClientRect()
   const at = part.getBoundingClientRect()
   if (at.bottom <= box.bottom) return
-  view.scrollTop += Math.max(0, at.top - box.top - PART_TOP_PX)
+  const start = Math.max(0, at.top - box.top - PART_TOP_PX)
+  const line = words === undefined ? null : lineOf(part, words)
+  const below = line === null ? 0 : line.bottom - start - box.bottom
+  view.scrollTop +=
+    line === null || below + PART_TOP_PX <= 0
+      ? start
+      : line.top - box.top - box.height / 3
+}
+
+/** The box of the first match of the words in a part, or null for no match. */
+function lineOf(part: HTMLElement, words: string): DOMRect | null {
+  let at = matchIndex(part.textContent, words)
+  if (at < 0) return null
+  const texts = document.createTreeWalker(part, NodeFilter.SHOW_TEXT)
+  while (texts.nextNode() !== null) {
+    const { currentNode } = texts
+    const size = currentNode.textContent?.length ?? 0
+    if (at < size) {
+      const range = document.createRange()
+      range.setStart(currentNode, at)
+      range.setEnd(currentNode, at + 1)
+      return range.getBoundingClientRect()
+    }
+    at -= size
+  }
+  return null
 }
 
 /** The item that shows a turn, or the turn itself while it has not loaded. */
@@ -1676,6 +1718,7 @@ function Turns({
         <RestoreScroll
           anchor={itemIdOf(itemOf, jump === undefined ? restore : jump.turn)}
           part={jump?.place.part ?? noPart}
+          words={jump?.place.words}
           earlier={earlier}
           itemOf={itemOf}
           viewport={viewport}
@@ -1774,7 +1817,7 @@ export function ThreadView({
   info: SourceInfo | null
   slots?: ThreadSlots
   /** The entry to open at, from a hit of the log search, with its history key. */
-  openAt?: { seq: number; key: string }
+  openAt?: { seq: number; words?: string; key: string }
   /** The copy of the thread on this device, to draw until the stream runs. */
   saved?: SavedLog | null
   /** Where the view keeps the log on this device, or null to keep none. */
@@ -1909,7 +1952,12 @@ export function ThreadView({
         : {
             turn: jumpTurn,
             key: openAt.key,
-            place: { seq: openAt.seq, steer: jumpSteer, part },
+            place: {
+              seq: openAt.seq,
+              steer: jumpSteer,
+              words: openAt.words,
+              part,
+            },
           },
     [openAt, jumpTurn, jumpSteer, beforeLog],
   )

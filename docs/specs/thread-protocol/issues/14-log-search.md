@@ -20,7 +20,7 @@ Wave 6. Spec: [thread protocol](../spec.md), section 5.22. Reversible: a new pat
 4. `GET /v1/search` in `runner/server/server.ts`.
 5. The palette:
    - `chat/client/threads/wire.ts` calls the path. A source that answers `path_unknown` gets only the search of the summaries, as today (`chat/client/threads/search.ts`).
-   - The palette (`web/src/components/palette-view.ts`, `web/src/components/palette.tsx`) shows the group "Messages" after the threads. A row has the title of the thread and the line of the message with the words marked. The line is plain text in React, never HTML. A hit opens its thread at its message: the part of the turn that holds it, not only the turn.
+   - The palette (`web/src/components/palette-view.ts`, `web/src/components/palette.tsx`) shows the group "Messages" after the threads. A row has the title of the thread and the line of the message with the words marked. The line is plain text in React, never HTML. A hit opens its thread at its message: the part of the turn that holds it, not only the turn. When the words stand under the first screen of a long part, it opens at the first match of them.
    - The archived threads of the answer join the group "Threads" for a query. An archived thread has a label in both groups. A message hit of a thread that shows by its title is left out.
    - The answer of each machine shows when it comes. A late answer keeps the marked row and the rows above it in place (`holdPlace`).
    - A machine that fails, or gives no answer in 5s, has a line below the hits: "<machine> did not answer." With no hit, the line stands in the place of "No match."

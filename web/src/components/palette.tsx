@@ -582,7 +582,13 @@ export function Palette({
       picked.current = moves(router.buildLocation(to).pathname)
       void navigate({
         ...to,
-        state: { openAt: { seq: item.seq, key: crypto.randomUUID() } },
+        state: {
+          openAt: {
+            seq: item.seq,
+            words: item.words,
+            key: crypto.randomUUID(),
+          },
+        },
       })
     } else if ("action" in item.goTo) {
       const focus = actions[item.goTo.action]?.(from.current)

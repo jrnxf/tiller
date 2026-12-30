@@ -310,6 +310,8 @@ export type PaletteItem =
       thread: ListThread
       /** The entry of the hit: the thread opens there. */
       seq: number
+      /** The words of the search: the thread opens where they stand. */
+      words: string
       /** The age of the message. */
       hint: string | null
     }
@@ -545,6 +547,7 @@ export function paletteGroups(input: {
               line: hitLine(hit.snippet, query),
               thread,
               seq: hit.seq,
+              words: query,
               hint: at === null ? null : restAge(input.now - at),
             } satisfies PaletteItem,
           ]
