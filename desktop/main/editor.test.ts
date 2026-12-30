@@ -93,6 +93,8 @@ const STRAY = [
   { thread: "00000000-0000-4000-8000-0000000000ec", name: "empty" },
 ]
 const WORKTREE_THREAD = "00000000-0000-4000-8000-0000000000ed"
+const PROJECT_THREAD = "00000000-0000-4000-8000-0000000000ef"
+const GONE_THREAD = "00000000-0000-4000-8000-0000000000f0"
 const FIFO_THREAD = "00000000-0000-4000-8000-0000000000ee"
 const fromApp = { senderFrame: { origin: "app://app", parent: null } }
 
@@ -241,6 +243,20 @@ beforeAll(async () => {
       fakeSummary({
         id: WORKTREE_THREAD,
         place: { folder: join(root, "wt", "sub") },
+      }),
+      fakeSummary({
+        id: PROJECT_THREAD,
+        place: {
+          folder: join(root, "wt"),
+          worktree: { main: repo, base: "main" },
+        },
+      }),
+      fakeSummary({
+        id: GONE_THREAD,
+        place: {
+          folder: join(root, "wt"),
+          worktree: { main: join(root, "nowhere"), base: "main" },
+        },
       }),
       ...SHARED.map(({ thread, name }) =>
         fakeSummary({ id: thread, place: { folder: join(root, name, "x") } }),
@@ -717,3 +733,27 @@ function alive(pid: number): boolean {
     return (error as NodeJS.ErrnoException).code === "EPERM"
   }
 }
+
+// "Open folder" of a project names a thread. For a thread in a worktree it
+// showed no item, and the folder of the worktree is not the project. The
+// window must not get a folder that it names itself.
+test("Open folder of a project shows a worktree, or a path from the window", async () => {
+  const handler = electron.handlers.get("shell:showProjectFolder")
+  if (handler === undefined) throw new Error("No showProjectFolder handler")
+  const show = (thread: unknown) => Promise.resolve(handler(fromApp, thread))
+
+  for (const [thread, code] of [
+    [outside, "request_invalid"],
+    [{ thread: PROJECT_THREAD, path: outside }, "request_invalid"],
+    ["00000000-0000-4000-8000-0000000000e2", "thread_not_here"],
+    [GONE_THREAD, "folder_gone"],
+  ]) {
+    expect(await show(thread)).toEqual({ ok: false, code })
+  }
+  expect(electron.shown).toEqual([])
+
+  expect(await show(PROJECT_THREAD)).toEqual({ ok: true })
+  expect(await show(THREAD)).toEqual({ ok: true })
+  expect(electron.shown).toEqual([repo, join(repo, "web")])
+  expect(launched).toEqual([])
+})

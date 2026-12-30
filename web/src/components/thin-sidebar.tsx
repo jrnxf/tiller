@@ -481,18 +481,18 @@ const menuTouchArea =
   "relative pointer-coarse:after:absolute pointer-coarse:after:-top-3.25 pointer-coarse:after:-right-3 pointer-coarse:after:-bottom-1.75 pointer-coarse:after:-left-2"
 
 /**
- * The thread whose folder is the folder of the project. The door to Finder
- * opens the folder of a thread of this Mac, so a thread in a worktree does not
- * count: its folder is not that of the project.
+ * The thread that names the folder of the project for the door to Finder,
+ * which opens a folder of this Mac only. A thread in the checkout comes
+ * first. For a thread in a worktree, the door opens the main checkout.
  */
 function folderThreadOf({ threads }: ThreadGroup): string | null {
   if (shell === undefined) return null
-  const thread = threads.find(
+  const here = threads.filter(
     ({ source, summary: { place } }) =>
-      source === HOME &&
-      place.folder !== undefined &&
-      place.worktree === undefined,
+      source === HOME && place.folder !== undefined,
   )
+  const thread =
+    here.find(({ summary }) => summary.place.worktree === undefined) ?? here[0]
   return thread?.summary.id ?? null
 }
 
