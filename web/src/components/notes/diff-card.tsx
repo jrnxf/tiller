@@ -27,30 +27,41 @@ import { cn } from "@/lib/utils"
 
 import type { DiffView, StreamStep } from "@jrnxf/tiller/chat/client"
 
-/** The segmented control of the diff layout: unified or split. */
-export function DiffLayoutToggle() {
-  const [layout, setLayout] = useDiffLayout()
-  const item = (value: DiffLayout, label: string, Icon: typeof Rows3Icon) => (
-    <Toggle
-      value={value}
-      aria-label={label}
-      title={label}
-      className={cn(
-        "flex h-5 w-6 items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-        layout === value
-          ? "bg-muted text-foreground"
-          : "text-muted-foreground hover:text-foreground",
-      )}
-    >
-      <Icon aria-hidden className="size-3" />
-    </Toggle>
-  )
+/**
+ * The segmented control of the diff layout: unified or split. `noSplit`: why
+ * the place has no room for the split layout now. The rows show unified
+ * then, and the choice of the owner stays.
+ */
+export function DiffLayoutToggle({ noSplit }: { noSplit?: string }) {
+  const [chosen, setLayout] = useDiffLayout()
+  const layout = noSplit === undefined ? chosen : "unified"
+  const item = (value: DiffLayout, label: string, Icon: typeof Rows3Icon) => {
+    const off = value === "split" && noSplit !== undefined
+    return (
+      <Toggle
+        value={value}
+        aria-label={label}
+        aria-disabled={off || undefined}
+        title={off ? noSplit : label}
+        className={cn(
+          "flex h-5 w-6 items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          layout === value
+            ? "bg-muted text-foreground"
+            : "text-muted-foreground",
+          layout !== value && !off && "hover:text-foreground",
+          off && "opacity-45",
+        )}
+      >
+        <Icon aria-hidden className="size-3" />
+      </Toggle>
+    )
+  }
   return (
     <ToggleGroup
       value={[layout]}
       onValueChange={(value: DiffLayout[]) => {
         const next = value[0]
-        if (next !== undefined) setLayout(next)
+        if (next !== undefined && noSplit === undefined) setLayout(next)
       }}
       aria-label="Diff layout"
       className="flex items-center rounded-md border p-0.5"

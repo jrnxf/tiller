@@ -339,8 +339,16 @@ export function nearestFile(
 
 /** What the box of a file shows (review screen spec 3.4). */
 export type FileContent =
-  /** No answer yet: `bars` is the count of skeleton lines. */
-  | { kind: "waiting"; bars: number }
+  /**
+   * No answer yet: `bars` is the count of skeleton lines, and `rows` is the
+   * likely height of the diff in each layout, so the box holds its place.
+   * No rows: one sentence is more likely than a diff.
+   */
+  | {
+      kind: "waiting"
+      bars: number
+      rows: { unified: number; split: number }
+    }
   /** `last`: what the last good answer shows, under the reason. */
   | { kind: "failed"; reason: string; last: FileContent | null }
   /** `cut`: the rows are only the start of the diff. */
@@ -357,6 +365,8 @@ export type FileContent =
   | { kind: "no_source" }
 
 const MOST_BARS = 40
+/** The rows round one change: 3 lines before it and 3 after it. */
+const CONTEXT_ROWS = 6
 
 /**
  * The content of a file, from its row and its read. An answer wins over the
@@ -376,8 +386,16 @@ export function fileContent(file: ChangedFile, read: FileRead): FileContent {
   if (read === undefined) {
     if (file.unreadable || file.unsearchable) return unreadable(file)
     if (file.binary) return { kind: "binary" }
-    const bars = Math.min(MOST_BARS, Math.max(1, file.added + file.removed))
-    return { kind: "waiting", bars }
+    const { added, removed } = file
+    const whole = file.isNew || file.isDeleted || added + removed === 0
+    const round = whole ? 0 : CONTEXT_ROWS
+    const unified = added + removed + round
+    const split = Math.max(added, removed) + round
+    return {
+      kind: "waiting",
+      bars: Math.min(MOST_BARS, Math.max(1, unified)),
+      rows: { unified, split },
+    }
   }
   if (read.state === "unreadable") return unreadable(file)
   if (read.state !== "text") return { kind: read.state }

@@ -54,6 +54,8 @@ import {
   menuKeys,
   type KeyRow,
 } from "@/lib/keys"
+import { reviewFocus, useThreadChanged } from "@/lib/review-entry"
+import { useReviewRoute } from "@/lib/review-route"
 import { atDoor, shell } from "@/lib/shell"
 import { openLayer, shortcutKey } from "@/lib/shortcut"
 import {
@@ -203,7 +205,9 @@ function useMarkSeen(thread: string | undefined) {
   const list = useThreadList()
   const snapshot = useThreadListSnapshot()
   const focused = useWindowFocused()
-  const atEnd = useThreadAtEnd(thread)
+  // The review covers the thread, so its end is not in view.
+  const covered = useReviewRoute(thread).review !== null
+  const atEnd = useThreadAtEnd(thread) && !covered
   const open =
     thread === undefined
       ? undefined
@@ -340,6 +344,9 @@ function ShellBody() {
   // The views of the open thread (thread family spec 5.2). A thread with no
   // child thread has only its chat.
   const { view: threadView, show: showThreadView } = useThreadView(openId)
+  const { review, open: openReview } = useReviewRoute(openId)
+  const reviewing = review !== null
+  const hasChanges = useThreadChanged(openId)
   const hasViews =
     openId !== undefined &&
     familyChildrenOf(
@@ -501,7 +508,8 @@ function ShellBody() {
         return
       }
       // V goes to the next view of the open thread, as its switch does.
-      if (isKey(key, "thread-view-next") && hasViews) {
+      // Under the review it would change a thread that is out of sight.
+      if (isKey(key, "thread-view-next") && hasViews && !reviewing) {
         event.preventDefault()
         showThreadView(nextThreadView(threadView))
         return
@@ -526,6 +534,7 @@ function ShellBody() {
     hasViews,
     threadView,
     showThreadView,
+    reviewing,
   ])
 
   const runCommandRef = React.useRef(runCommand)
@@ -604,6 +613,15 @@ function ShellBody() {
       ...(hasProtocolSource()
         ? { "new-thread-no-folder": () => runCommand("new-thread-no-folder") }
         : {}),
+      // The review takes the focus, not the part that the palette covered.
+      ...(hasChanges && !reviewing
+        ? {
+            review: () => {
+              openReview()
+              return reviewFocus
+            },
+          }
+        : {}),
       ...(hasViews
         ? {
             "thread-view-chat": () => showThreadView("chat"),
@@ -642,6 +660,9 @@ function ShellBody() {
       hasViews,
       threadView,
       showThreadView,
+      hasChanges,
+      reviewing,
+      openReview,
     ],
   )
   // The runner states (desktop shell spec 5.5). The browser build shows none.

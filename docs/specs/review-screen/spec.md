@@ -148,8 +148,8 @@ It answers one file:
 |---|---|
 | The list is `reading` | A skeleton in the shape of the screen: rail rows, one file header, bars for lines. No "Loading..." text |
 | The list has no file | "No changes yet." in the middle, and the rail stays closed |
-| The list read failed (`changesError`) | The reason and the retry time, as the panel shows them. The last good list stays below it |
-| A file waits for its diff | The header at once, from the list. Bars for its lines, as many as its counts say, up to 40, so the page moves little when the diff comes |
+| The list read failed (`changesError`) | The reason and the retry time, as the panel shows them. The last good list stays below it. With no list, the reason is in the middle, with no skeleton |
+| A file waits for its diff | The header at once, from the list. Bars for its lines, up to 40, in a box with the height that its counts give (the changed lines and 6 lines of context), so the page holds its place when the diff comes |
 | A file's diff failed | In its box: one sentence with the reason, and "Try again". The other files are not touched |
 | `binary` | "Binary file. No text diff." and "Open in editor" where the shell has it |
 | `too_large`, or `uncounted` in the list | "Too large to show here." and "Open in editor" |
@@ -318,6 +318,10 @@ The owner's rule of 2026-12-30: a reversible choice takes the recommended option
 | 10 | `mod+shift+d` opens the review | No key | Claude Code desktop uses it for its diff pane |
 | 11 | A phone shows one file at a time | One scroll | No source. A thumb scroll over each file is long, and the phone already shows unified only |
 | 12 | A rename shows as two files until issue 09 | Block the screen on rename data | The list has no rename mark today |
+| 13 | The review covers the thread view, which stays mounted and inert | The thread view goes away, as for the family view. `display: none` | The draft files, the outgoing messages and the scroll place of the thread stay |
+| 14 | The last file fills the view, with space below it | The list ends at its last line | Each file can then have its header at the top, also the last one. VS Code scrolls past the end too |
+| 15 | No lazy part and no Suspense boundary in the review. A waiting list and a waiting diff are states that draw the skeleton | `useSuspenseQuery` for each file | A diff waits for its turn in a queue of 4, so a file has a "not asked yet" state that a suspended read cannot show. The skeleton and the rows share one box |
+| 16 | No waiting line for the reads. A free place goes to the nearest file that has no diff, and a file that left the view stops its read | A queue in the order of the scroll | Files that the owner scrolls past do not hold up the one that they stopped at |
 
 ### 6.2 Costly to undo, for the owner
 
