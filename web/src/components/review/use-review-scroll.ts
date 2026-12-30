@@ -14,7 +14,7 @@ import * as React from "react"
 
 import { type FileRead, fileContent, nearestFile } from "@/api/review"
 import { nearestRow } from "@/components/notes/diff-move"
-import { lineBelow, lineTop } from "@/components/notes/diff-place"
+import { layOutNear, lineBelow, lineTop } from "@/components/notes/diff-place"
 
 import type { ChangedFile, DiffLine } from "@jrnxf/tiller/chat/client"
 
@@ -336,6 +336,7 @@ export function useReviewScroll({
         if (next === null) return
         const now = boxes.current.get(next)
         if (now === undefined) return
+        if (to !== null) layOutNear(now, to.to, scroller.clientHeight)
         const line = to === null ? null : lineTop(now, to.to)
         const far =
           next === same && line !== null && from !== null
