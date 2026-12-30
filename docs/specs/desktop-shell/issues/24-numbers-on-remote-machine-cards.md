@@ -1,44 +1,49 @@
 # A machine over SSH shows its state and no numbers
 
-Status: open. Comes from the plan of the remote runner build. Measure first. Not built. Blocked on 2026-12-26: the tunnel to the remote socket is not on main (e79e35b04). `desktop/main/remote.ts` runs one ssh call for each step and holds no forward, so no route reaches `GET /v1/info` of a remote runner yet.
+Status: the runner part is built in PR NNNN. The card waits for the owner's pick on mocks.
 
-Spec: [the desktop shell](../spec.md), section 5.24, the gaps (the row "The numbers of a machine over SSH"), and section 5.26, a machine over SSH.
+Spec: [the desktop shell](../spec.md), section 5.24, the gaps (the row "The numbers of a machine over SSH"), and section 5.26, a machine over SSH. The answer of the runner: [the thread protocol](../../thread-protocol/spec.md), section 5.31.
 
 ## What happens
 
-The Machines card of a machine over SSH shows the state of the last connect, the host, the system, the CPU and the runner version. It shows no numbers: no live runs, no load, no memory and no disk (`docs/specs/desktop-shell/spec.md:644` and section 5.26, the card).
-
-The gaps table names the source of the numbers: `GET /v1/info` of the runner, through the tunnel to its socket. The tunnel comes in the next pull request of the remote runner build (`spec.md:644`).
+The Machines card of a machine over SSH shows the state of the last connect, the host, the system, the CPU and the runner version. It shows no numbers: no live runs, no load, no memory and no disk. The card of This Mac shows none either.
 
 ## Why
 
 The owner cannot see if a remote machine is busy or full before starting a thread on it.
 
-## What to do
+## What was measured
 
-This is decided. The numbers come in a follow-up after the first pull request of the remote runner build. They show on the Machines card, from `GET /v1/info` of the runner through the tunnel.
+Step 1 of the plan, on Linux in an LXC container with 12 processors:
 
-1. Measure first: which route gives the numbers. The plan of the remote runner build marks it not measured. Check what `GET /v1/info` gives today, and what it lacks.
-2. Show the numbers on the card of a machine over SSH, as the card of This Mac shows them.
-3. Update the gaps row at `spec.md:644` and section 5.26.
+- `GET /v1/info` gave the kind, the id, the name, the versions, the GitHub sign-in and `checksRunnerId`. It gave none of the four numbers.
+- One read of `GET /v1/machine` takes 0.4ms over the socket (median of 300, the slowest 1% took 0.7ms). `/proc/meminfo` is half of it.
+- `os.totalmem()` gave 31 GiB in a container of 16 GiB, so the runner reads `/proc/meminfo`.
+- The route answers through a real `sshd`, the connection of the app and its bridge. It also answers a paired page at the door. A page with no credential gets 401.
+
+## Changed from the plan
+
+- The numbers are not in `GET /v1/info`. They have a route of their own, `GET /v1/machine`. An app reads the info at a connect and keeps it in its saved copy, so numbers there would be old.
+- The tunnel is on main (`desktop/main/remote/tunnel.ts`), so nothing blocks this ticket.
+- The card of This Mac shows no numbers today. So the card of a machine over SSH has no example to follow, and both need the pick of the owner.
+
+## What is left
+
+1. Show the numbers on the Machines cards, after the owner's pick on mocks.
+2. Update the gaps row in section 5.24, and section 5.26.
+3. Compare `memory` with Activity Monitor on a Mac. The formula comes from `vm_stat.c` of Apple and from the reader of the Stats app. No Mac was at hand to run it.
+
+Not measured: Docker, and a machine with ZFS.
 
 ## Acceptance check
 
 - The card of a machine over SSH with a runner up shows live runs, load, memory and disk.
 - A machine that is down shows its state and no stale numbers.
+- A number that the runner leaves out does not show as 0.
 - `bun preflight` passes, and `bun run test:desktop` passes.
 
 ## Tests
 
-No new test until step 1 picks the route. Then one test of the read of the numbers, if it holds real logic.
-
-## Dependencies
-
-Waits for the tunnel to the socket of the remote runner, the first pull request of the remote runner build.
-
-<!--
-Sources of each fact:
-- The card has no numbers: read, docs/specs/desktop-shell/spec.md:644 and :691 (section 5.26, the card) on origin/main 78884c641.
-- The source of the numbers and the tunnel: read, docs/specs/desktop-shell/spec.md:644 and :684 on origin/main 78884c641.
-- The decision and the route not measured: from the plan of the remote runner build.
--->
+- `runner/system/machine.test.ts`: a healthy Mac looks full, a missing line reads as 0, and a hung disk holds the answer.
+- `runner/server/door.test.ts`: a phone gets 404 for the numbers.
+- `runner/server/server.test.ts`: a machine with a turn that runs says that it runs nothing.
