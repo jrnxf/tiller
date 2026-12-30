@@ -778,6 +778,50 @@ test("a reminder that nobody saw waits for an app for 24h, also after a restart"
   expect((await h.rows(id))[1]).toBe("failed 1")
 })
 
+// "I opened the app, and it showed the same reminder eight times." The first
+// ones are from before a stop of the runner that no listener answered.
+test("of the fires of a reminder that nobody saw, only the newest comes", async () => {
+  const h = setUp("2026-12-01T08:00:00Z")
+  await h.start()
+  const id = await h.remind()
+  h.takes = () => new Promise(() => {})
+  h.tick("2026-12-01T09:00:00Z")
+  valueOf(await h.clock().api.runNow(id))
+  await h.stop()
+
+  h.takes = () => "nobody"
+  h.set("2026-12-01T10:00:00Z")
+  await h.start()
+  valueOf(await h.clock().api.runNow(id))
+  h.set("2026-12-01T10:00:30Z")
+  valueOf(await h.clock().api.runNow(id))
+  await waitFor(
+    async () =>
+      Bun.deepEquals(
+        await h.rows(id),
+        Array.from({ length: 4 }, () => "failed 1"),
+      ),
+    "nobody saw one of them",
+  )
+
+  h.news.length = 0
+  h.takes = () => {}
+  h.clock().tellAgain()
+  h.tick("2026-12-01T10:01:00Z")
+  await waitFor(
+    async () => (await h.rows(id)).includes("ran 1"),
+    "the newest was seen",
+  )
+  h.tick("2026-12-01T10:02:00Z")
+  expect(h.news).toHaveLength(1)
+  expect(await h.rows(id)).toEqual([
+    "failed 1",
+    "failed 1",
+    "failed 1",
+    "ran 1",
+  ])
+})
+
 // "The history says that a reminder was sent, but I had deleted its thread and
 // have no phone." The answer of the sender and the line come in either order.
 test.each(["the push", "the line"])(

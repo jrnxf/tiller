@@ -64,8 +64,10 @@ export type AutomationRunRows = {
   allOpen(): AutomationRunRow[]
   /** Each row whose command the core did not take yet. */
   unsent(): AutomationRunRow[]
-  /** Each reminder whose push nobody took yet. */
-  untold(): AutomationRunRow[]
+  /** Each reminder whose push nobody took yet, of one automation or of all. */
+  untold(automation?: string): AutomationRunRow[]
+  /** Whether the automation of a run started another one after it. */
+  hasNewer(run: Pick<AutomationRunRow, "id" | "automationId">): boolean
   /** The due times of `slots` that no row holds. */
   unfired(automation: string, slots: readonly DueSlot[]): DueSlot[]
   /**
@@ -146,12 +148,18 @@ export function automationRunRows(
   /** The rows that still hold something to give away, the oldest first. */
   const waiting = (
     column: typeof automationRuns.sends | typeof automationRuns.tells,
+    automation?: string,
   ): AutomationRunRow[] =>
     run(() =>
       orm
         .select()
         .from(automationRuns)
-        .where(isNotNull(column))
+        .where(
+          and(
+            isNotNull(column),
+            automation === undefined ? undefined : ofAutomation(automation),
+          ),
+        )
         .orderBy(asc(automationRuns.dueAt), asc(automationRuns.id))
         .all(),
     )
@@ -212,7 +220,27 @@ export function automationRunRows(
       ),
 
     unsent: () => waiting(automationRuns.sends),
-    untold: () => waiting(automationRuns.tells),
+    untold: (automation) => waiting(automationRuns.tells, automation),
+
+    // The order of the writes, because two fires can have one time, and the
+    // clock can go back.
+    hasNewer: ({ id, automationId }) =>
+      run(() =>
+        orm
+          .select({ id: automationRuns.id })
+          .from(automationRuns)
+          .where(
+            and(
+              ofAutomation(automationId),
+              isNotNull(automationRuns.startedAt),
+              sql`${automationRuns}.rowid > (
+                SELECT one.rowid FROM automation_runs AS one WHERE one.id = ${id}
+              )`,
+            ),
+          )
+          .limit(1)
+          .get(),
+      ) !== undefined,
 
     unfired(automation, slots) {
       const [first] = slots
