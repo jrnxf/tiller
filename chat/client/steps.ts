@@ -43,7 +43,7 @@ export type TerminalEnd =
 export type TerminalCut =
   /** A live output over the cap of the page: its start is gone. */
   | { at: "start" }
-  /** No output came with the end of the command, so none shows. */
+  /** No output came with the end of the command, so no one knows it. */
   | { at: "all" }
   /**
    * A result over the cap of the model: its middle is gone. `log` is the
@@ -156,12 +156,17 @@ export function terminalView(step: StreamStep): TerminalView {
   const command = stripCd(commandOf(step.input))
   if (step.output === null) {
     const text = step.liveOutput ?? ""
+    // The thread keeps no live output. A command that ended with no result, as
+    // in a turn that failed, can have printed some: it does not say "(no
+    // output)" after a reload. One that never started printed nothing.
+    const lost =
+      text === "" && step.status !== "running" && step.callStartedAt !== null
     return {
       command,
       end: { kind: liveEnds[step.status] ?? "unknown" },
       head: withoutLineEnd(text),
       tail: null,
-      cut: step.liveCut ? { at: "start" } : null,
+      cut: lost ? { at: "all" } : step.liveCut ? { at: "start" } : null,
       stands: step.status === "running" && step.liveLast === true,
       text,
     }

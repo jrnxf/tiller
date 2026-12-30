@@ -118,6 +118,15 @@ describe("terminalView", () => {
     })
   })
 
+  // Bug: after a reload, a command that printed six lines before its turn
+  // failed says "(no output)".
+  test("a command with no result says that its output was not kept", () => {
+    const stopped = tool({ status: "stopped", callStartedAt: 1_000 })
+    expect(terminalView(stopped).cut).toEqual({ at: "all" })
+    // An approval still held this one, so it never ran.
+    expect(terminalView({ ...stopped, callStartedAt: null }).cut).toBeNull()
+  })
+
   test("a command of more lines shows its first line on the line of the step", () => {
     expect(commandLine("cat > seed.sh <<'EOF'\nset -eu\nEOF")).toBe(
       "cat > seed.sh <<'EOF' …",
