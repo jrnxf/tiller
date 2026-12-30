@@ -328,6 +328,9 @@ function NotedRows({
   const gone = open && range === null
   // The picked rows while no field is open.
   const [bare, setBare] = React.useState<Pick | null>(null)
+  // The open field takes the pick. So when the field parks or goes to another
+  // file, no old pick stays here, and no sheet of it covers the waiting note.
+  if (open && bare !== null) setBare(null)
   const pick = React.useMemo(() => {
     if (note === null) return bare
     if (range === null) return null
@@ -357,6 +360,10 @@ function NotedRows({
     field.set(null)
   }
   const comment = React.useRef<HTMLTextAreaElement>(null)
+  React.useLayoutEffect(
+    () => (open ? field.show(() => comment.current) : undefined),
+    [open, field],
+  )
   /** The line of the note takes the focus from the popover. */
   const [toLine, setToLine] = React.useState(false)
   /** The field has words, and they go with the next pick. */
@@ -836,6 +843,8 @@ function NotedRows({
           }}
           words={field.words}
           onWords={field.say}
+          caret={field.caret}
+          fieldRef={comment}
           blocked={gone ? GONE : null}
           onCompose={(composing, text) => {
             if (composing) {
@@ -843,10 +852,8 @@ function NotedRows({
               field.say(text)
             } else close()
           }}
-          onClear={() => {
-            field.set(null)
-            setBare(null)
-          }}
+          // The words that wait can be those of another note, so they stay.
+          onClear={() => setBare(null)}
           onAdd={(text) => add(text, false)}
           sheetRef={sheet}
         />
@@ -871,7 +878,8 @@ function NotedRows({
           text={field.words()}
           onText={field.say}
           blocked={gone ? GONE : null}
-          takesFocus={note !== first}
+          caret={note === first ? () => null : field.caret}
+          positionMethod="fixed"
           fieldRef={comment}
           returnsFocus={!toLine}
           onSubmit={add}

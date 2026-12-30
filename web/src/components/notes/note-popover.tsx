@@ -34,8 +34,16 @@ export type NotePopoverProps = {
   onText?: (text: string) => void
   /** Why the note cannot be added now. It stands in the place of the copy. */
   blocked?: string | null
-  /** False for a field that comes back by itself. */
-  takesFocus?: boolean
+  /**
+   * The selection that the field opens with. Null for a field that comes by
+   * itself: it takes no focus. With no prop, the words go on at their end.
+   */
+  caret?: () => readonly [number, number] | null
+  /**
+   * "fixed" for an anchor that can go far out of the view: an absolute
+   * popover there makes the document as tall, and the window scrolls to it.
+   */
+  positionMethod?: Popover.Positioner.Props["positionMethod"]
   /** The comment, for a part that gives it the focus later. */
   fieldRef?: React.RefObject<HTMLTextAreaElement | null>
   /** False when another part takes the focus as the popover closes. */
@@ -63,7 +71,8 @@ export function NotePopover({
   text: given = "",
   onText,
   blocked = null,
-  takesFocus = true,
+  caret,
+  positionMethod,
   fieldRef,
   returnsFocus = true,
   onSubmit,
@@ -112,6 +121,7 @@ export function NotePopover({
           side={side}
           align="start"
           sideOffset={6}
+          positionMethod={positionMethod}
           collisionPadding={8}
           className="isolate z-50"
         >
@@ -119,7 +129,18 @@ export function NotePopover({
             ref={popup}
             {...{ [NOTE_UI]: "" }}
             data-slot="note-popover"
-            initialFocus={takesFocus ? field : false}
+            initialFocus={() => {
+              const at =
+                caret === undefined
+                  ? ([text.length, text.length] as const)
+                  : caret()
+              if (at !== null) {
+                field.current?.setSelectionRange(at[0], at[1])
+                // The focus of Base UI scrolls each box around the field.
+                field.current?.focus({ preventScroll: true })
+              }
+              return false
+            }}
             finalFocus={returnsFocus ? undefined : false}
             aria-label={mode === "add" ? "Add a note" : "Edit the note"}
             className="flex w-88 max-w-[calc(100vw-16px)] origin-(--transform-origin) flex-col gap-2 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"

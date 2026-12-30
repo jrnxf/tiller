@@ -11,13 +11,11 @@ import * as React from "react"
 import { Fading, FileFacts } from "./parts"
 import { cn } from "@/lib/utils"
 
-import type { ChangedFile } from "@jrnxf/tiller/chat/client"
-
-import type { ReviewNode } from "@/api/review"
+import type { ReviewFile, ReviewNode } from "@/api/review"
 
 type Row = { id: string; name: string; depth: number } & (
   | { kind: "folder"; path: string; shut: boolean }
-  | { kind: "file"; file: ChangedFile }
+  | { kind: "file"; file: ReviewFile }
 )
 
 /** The rows of the tree that show: a shut folder hides its own. */
@@ -109,7 +107,11 @@ const RailRow = React.memo(
       <button
         {...shared}
         aria-current={current || undefined}
-        title={row.file.path}
+        title={
+          row.file.from === undefined
+            ? row.file.path
+            : `${row.file.from} → ${row.file.path}`
+        }
         className={cn(
           ROW,
           "relative gap-2 aria-[current=true]:bg-sidebar-accent aria-[current=true]:text-foreground",
