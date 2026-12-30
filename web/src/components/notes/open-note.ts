@@ -37,8 +37,8 @@ export function createOpenNotes() {
   let shown: (() => HTMLTextAreaElement | null) | null = null
   /** The caret of a field that left the page with the focus. */
   let left: Caret | null = null
-  /** The caret of a note that moved by itself. Undefined for another one. */
-  let moved: Caret | null | undefined
+  /** Set for a note that moved by itself, until its new field leaves. */
+  let moved: { caret: Caret | null } | undefined
   const readers = new Set<() => void>()
   const set = (next: OpenNote | null) => {
     if (next === note) return
@@ -69,14 +69,16 @@ export function createOpenNotes() {
         document.activeElement === document.body
       const caret = shown === null ? (none ? left : null) : caretOf(shown())
       set({ ...note, file })
-      moved = caret
+      moved = { caret }
     },
     /** The field is on the page. Call what it gives before the field leaves. */
     show: (field: () => HTMLTextAreaElement | null) => {
       shown = field
+      const own = moved
       return () => {
         left = caretOf(field())
-        moved = undefined
+        // The field that leaves for a move goes before the new one reads this.
+        if (moved === own) moved = undefined
         if (shown === field) shown = null
       }
     },
@@ -85,7 +87,7 @@ export function createOpenNotes() {
      * that `came` back with its rows takes none, unless it moved there now.
      */
     caret: (came = false): Caret | null => {
-      if (moved !== undefined) return moved
+      if (moved !== undefined) return moved.caret
       return came ? null : [words.length, words.length]
     },
     /** The words, as they are now. A key press tells no reader. */
