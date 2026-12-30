@@ -40,6 +40,15 @@ export function watchNeedsYou(watcher: (next: NeedsYou) => void): () => void {
  */
 const showing = new Set<Notification>()
 
+/**
+ * The alerts with a `run` that showed, or that the system has now. The window
+ * keeps a list too, for the next start of the app, but a reload can come
+ * before the window hears that the alert showed.
+ */
+const runs = new Map<string, Promise<boolean>>()
+/** The window keeps as many. */
+const MAX_RUNS = 500
+
 function text(value: unknown): string | null {
   if (typeof value !== "string") return null
   const line = value.trim()
@@ -89,6 +98,23 @@ function notify(_context: ShellContext, alert: unknown): Promise<boolean> {
   if (path === null || title === null || line === null) {
     throw new Error("An alert has a target, a title and a line.")
   }
+  const run = threadId(fields.run)
+  if (run === null) return show(path, title, line)
+  const known = runs.get(run)
+  if (known !== undefined) return known
+  const shows = show(path, title, line).then((showed) => {
+    if (!showed) runs.delete(run)
+    return showed
+  })
+  runs.set(run, shows)
+  for (const old of runs.keys()) {
+    if (runs.size <= MAX_RUNS) break
+    runs.delete(old)
+  }
+  return shows
+}
+
+function show(path: string, title: string, line: string): Promise<boolean> {
   const notification = new Notification({ title, body: line })
   showing.add(notification)
   notification.on("click", () => {

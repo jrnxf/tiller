@@ -267,10 +267,11 @@ export type ShellApi = {
   /**
    * Shows an alert (spec section 5.18). A click opens the thread, the page of
    * the automation, or the section of the settings dialog. False: the system
-   * did not show it.
+   * did not show it. An alert with a `run` shows once: a window that reloads
+   * asks for it again.
    */
   notify(
-    alert: { title: string; line: string } & (
+    alert: { title: string; line: string; run?: string } & (
       | { thread: string }
       | { automation: string }
       | { settings: string }

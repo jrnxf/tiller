@@ -74,6 +74,7 @@ export function startReminderAlerts(
       .notify({
         title,
         line: body,
+        run,
         ...(thread === null ? { automation } : { thread }),
       })
       .catch(() => false)

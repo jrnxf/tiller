@@ -49,15 +49,24 @@ test("notify says whether the system showed the alert", async () => {
     title: "Bank",
     line: "Call the bank.",
   }
-  const answer = (event: string) => {
+  const answer = (event: string, asked: object = alert) => {
     show.mockImplementation(function (this: FakeNotification) {
       this.emit(event, {}, "not allowed")
     })
-    return electron.handlers.get("shell:notify")?.(fromApp, alert)
+    return electron.handlers.get("shell:notify")?.(fromApp, asked)
   }
   try {
     expect(await answer("show")).toBe(true)
     expect(await answer("failed")).toBe(false)
+
+    // "I reloaded the window, and the same reminder came a second time."
+    // The window asks again, because it lost the first answer.
+    const once = { ...alert, run: "run-1" }
+    expect(await answer("failed", once)).toBe(false)
+    expect(await answer("show", once)).toBe(true)
+    show.mockClear()
+    expect(await answer("show", once)).toBe(true)
+    expect(show).not.toHaveBeenCalled()
   } finally {
     show.mockRestore()
   }
