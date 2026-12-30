@@ -421,7 +421,10 @@ function ShellBody() {
         : {}),
       ...(snoozed
         ? { "wake-thread": () => void rowActions.wake(openThread) }
-        : { "snooze-thread": () => void rowActions.snooze(openThread) }),
+        : {
+            "snooze-thread": () =>
+              void rowActions.snooze(openThread, "tomorrow"),
+          }),
       ...(summary.archived
         ? {
             "unarchive-thread": () =>

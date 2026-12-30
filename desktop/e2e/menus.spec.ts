@@ -145,7 +145,9 @@ test("each menu item shows the key of the key list, and a click does its action"
 test("Snooze sends one thread.snooze, and the thread leaves the Needs you count", async () => {
   const count = page.locator('[data-slot="needs-you-row"]')
   await expect(count).toContainText("1")
-  await pick("Thread waits", "Snooze until tomorrow")
+  await page.getByRole("button", { name: "Actions for Thread waits" }).click()
+  await page.locator('[data-command="snooze-until"]').click()
+  await page.locator('[data-command="snooze-tomorrow"]').click()
   await expect(count).not.toContainText("1")
   await expect.poll(commands).toEqual(["thread.snooze"])
 })
