@@ -140,8 +140,8 @@ export function ProtocolThreadPage({
   // The pages before the tail of the view (thread protocol 5.14), and the
   // summary that gives the title and the place until the first page loads.
   const history = React.useCallback(
-    (before: string, signal: AbortSignal) =>
-      client.history(threadId, before, signal),
+    (before: string, signal: AbortSignal, turns?: number) =>
+      client.history(threadId, before, signal, turns),
     [client, threadId],
   )
   const summary = summaries.find((thread) => thread.id === threadId)

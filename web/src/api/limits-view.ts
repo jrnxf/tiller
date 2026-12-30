@@ -172,9 +172,9 @@ export function planLimitsReadOf(query: {
 
 /**
  * The time to rank and to age readings by: the clock of the page, or the end
- * of the last read when that is later. The page clock moves once a minute and
- * stands still while the computer sleeps, so on wake a new reading would look
- * like one of the future, and lose to an old one.
+ * of the last read when that is later. The page clock moves once a minute, so a
+ * reading of this minute would look like one of the future, and lose to an old
+ * one.
  */
 function readClock(
   pageMs: number,
