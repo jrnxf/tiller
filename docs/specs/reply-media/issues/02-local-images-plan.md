@@ -1,6 +1,6 @@
 # Local images that the agent attaches
 
-Status: built on 2026-12-30. The owner decided the design on 2026-12-30: option (b) of section 4.2. The design and its threat list are in section 3.2.
+Status: built on 2026-12-30, in PR 1236. The owner decided the design on 2026-12-30: option (b) of section 4.2. The design and its threat list are in section 3.2.
 
 Spec: [diagrams and images in replies](../spec.md), section 4.2. Depends on: nothing.
 
