@@ -247,6 +247,8 @@ export function ThreadComposer({
   const [text, setTextState] = React.useState(
     () => appDrafts.read(threadId).text,
   )
+  // The text of the field at once, before its render.
+  const inField = React.useRef(text)
   // A draft over the entry limit, with "Send as a file" when its words can
   // go as a file (protocol issue 15). A new word in the field takes it away.
   const [large, setLarge] = React.useState<{
@@ -261,6 +263,7 @@ export function ThreadComposer({
   React.useEffect(() => () => filingNow.current?.abort(), [])
   const setText = React.useCallback(
     (next: string) => {
+      inField.current = next
       setTextState(next)
       setLarge(null)
       appDrafts.write(threadId, { text: storedText(next) })
@@ -690,6 +693,7 @@ export function ThreadComposer({
 
   /** The draft leaves the field and goes. */
   function send(draft: Draft, how: SendHow) {
+    inField.current = ""
     setTextState("")
     setLarge(null)
     appDrafts.write(threadId, { text: "", notes: [] })
@@ -744,15 +748,15 @@ export function ThreadComposer({
     back: () => string
     notes: readonly Note[] | undefined
   }) {
-    // Some callers come after an await, so the draft is read from the store,
-    // not from the render. The notes come back before the notes of the tray,
-    // so none is lost.
+    // Some callers come after an await, so nothing here is of the render. The
+    // notes come back before the notes of the tray, so none is lost.
     const now = appDrafts.read(threadId)
-    // The store has no names of files, so the field gives the text with them.
-    const { text: inField } = draftNow.current
-    const kept = storedText(inField) === now.text ? inField : now.text
+    // The field has the words: a full storage keeps an old draft and does not
+    // say so, and another tab writes the same one. Only a composer that is
+    // gone has no field.
+    const kept = open.current.signal.aborted ? now.text : inField.current
     const blank = kept.trim() === ""
-    if (blank || now.text.trim() === "" || over) {
+    if (blank || storedText(kept).trim() === "" || over) {
       const back = words()
       setText(
         [back, blank ? "" : kept].filter((part) => part !== "").join("\n\n"),
