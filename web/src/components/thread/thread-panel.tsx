@@ -1968,7 +1968,16 @@ function noPullRequestWhy(
 /** The way from the owner's git step of the Changes head to a pull request. */
 function shipWhy(step: GitStep): string {
   if (step.kind === "none") return "Nothing to ship."
-  if (step.kind === "step") return "Commit, push and open one under Changes."
+  if (step.kind === "step") {
+    switch (step.id) {
+      case "git-commit":
+        return "Commit, push and open one under Changes."
+      case "git-push":
+        return "Push and open one under Changes."
+      case "pr-create":
+        return "Open one under Changes."
+    }
+  }
   switch (step.by) {
     case "filtered":
       return "Commit from a terminal, then push and open one under Changes."
