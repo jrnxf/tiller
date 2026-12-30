@@ -5,15 +5,9 @@
 import { atStart } from "./automation-view"
 import { ageWords, isEvent, triggerOf, type ShownFields } from "./receipt-view"
 
-const MINUTE = 60_000
-
 /** The name of a Mac inside a sentence. The page has it for a start too. */
 const inside = (runner: string) =>
   runner.replace(/^Another machine$/, "another machine")
-
-/** "40s", then the largest unit: "4m", "3h". */
-const readAge = (ms: number): string =>
-  ms < MINUTE ? `${Math.max(1, Math.floor(ms / 1000))}s` : ageWords(ms)
 
 /** The states that make the reads slower or not whole. Events still come. */
 const READS_ON: ReadonlySet<string> = new Set([
@@ -72,7 +66,7 @@ export function readWords(
   if (readAt === undefined) return null
   return readAt === null
     ? `${atStart(inside(runner))} did not read GitHub yet.`
-    : `GitHub read ${readAge(now - readAt)} ago on ${inside(runner)}`
+    : `GitHub read ${ageWords(now - readAt)} ago on ${inside(runner)}`
 }
 
 /** "Every 60s on This Mac" */
