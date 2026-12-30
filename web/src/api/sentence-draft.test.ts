@@ -142,7 +142,7 @@ test("a sentence with no repository makes an automation with no place and no not
   expect(none.create).toMatchObject({ kind: "run" })
   expect(none.create).not.toHaveProperty("place")
   expect(none.notes.find(({ kind }) => kind === "place")).toMatchObject({
-    text: "No repository was read. The agent works in no repository.",
+    text: "Works in no repository.",
     field: "place",
   })
 
@@ -151,6 +151,6 @@ test("a sentence with no repository makes an automation with no place and no not
   const filled = previewOf(draft, { ...defaults, place }, at)
   expect(filled.create).toMatchObject({ place })
   expect(filled.notes.find(({ kind }) => kind === "place")?.text).toBe(
-    "No repository was read. The agent works in example/api.",
+    "Works in example/api.",
   )
 })
