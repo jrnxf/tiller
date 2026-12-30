@@ -372,7 +372,7 @@ The needs-you sidebar spec decided which threads need the owner, and why. It had
 - "Threads" is over the summaries that the app holds: the title, the title that the agent wrote, the first message, the repository, the branch, the provider and the model. It runs in the shared core, with no request. For a query, it also holds the archived threads that the log search answers (protocol section 5.22).
 - "Messages" is the log search: the words of the owner and the answers of the agent, from 3 characters. A row has the title of the thread and the line of the message, with the words marked. Enter opens the thread at that message. A thread that shows by its title has no row in "Messages".
 - An archived thread has the label "Archived" in both groups. With no query, the palette shows none.
-- Each connected machine answers for its own threads. The palette shows each answer as it comes, and a slow or absent machine does not hold the rest.
+- Each connected machine answers for its own threads. The palette shows each answer as it comes, and a slow or absent machine does not hold the rest. A machine that gives no answer in 5s has a line that says so.
 - A late answer does not move the row under the highlight, nor the rows above it. Its rows that belong above come after them, until the next letter.
 
 ### 5.12 The Workspace row and the quota

@@ -22,6 +22,7 @@ import { BellIcon, BotIcon, PlayIcon } from "lucide-react"
 import * as React from "react"
 
 import { useAutomations } from "@/api/automations"
+import { useOwnMachine } from "@/api/own-machine"
 import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
 import {
   READING,
@@ -203,6 +204,11 @@ function MoreRow({ children }: { children: React.ReactNode }) {
   )
 }
 
+/** Says that a machine did not answer the log search: it can have a match. */
+function SilentMachine({ machine }: { machine: string }) {
+  return <>{useOwnMachine(machine).label} did not answer.</>
+}
+
 function ItemBody({ item }: { item: PaletteItem }) {
   const newKey = useNewThreadKey()
   let lead: React.ReactNode
@@ -359,6 +365,14 @@ function PaletteBody({
       group.items.length === 0 &&
       (group.pending === true || group.refine === true),
   )
+  // In the place of a sentence it would read as an answer to the sentence.
+  const silent =
+    logSearch.state === "done" && !hasSentence && tail?.pending !== true
+      ? logSearch.search.silent
+      : []
+  const silentRows = silent.map((machine) => (
+    <SilentMachine key={machine} machine={machine} />
+  ))
   return (
     <Command
       items={listed}
@@ -400,7 +414,9 @@ function PaletteBody({
       />
       <AutocompletePrimitive.Empty className="px-4 text-ui text-muted-foreground not-empty:py-4">
         {tail === undefined && logSearch.state !== "pending"
-          ? "No match."
+          ? silent.length > 0
+            ? silentRows.map((row) => <div key={row.key}>{row}</div>)
+            : "No match."
           : null}
       </AutocompletePrimitive.Empty>
       <AutocompletePrimitive.List
@@ -473,6 +489,13 @@ function PaletteBody({
       </AutocompletePrimitive.List>
       {tail !== undefined && (
         <LogSearchTail group={tail} afterList={listed.length > 0} />
+      )}
+      {silent.length > 0 && (listed.length > 0 || tail !== undefined) && (
+        <div data-slot="palette-silent" className="-mt-1.5 px-1.5 pb-1.5">
+          {silentRows.map((row) => (
+            <MoreRow key={row.key}>{row}</MoreRow>
+          ))}
+        </div>
       )}
       {hasSentence && (
         <SentenceKeys

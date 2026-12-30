@@ -1135,3 +1135,30 @@ test("a machine that removed this device gets no more tries", async () => {
   await Bun.sleep(50)
   expect(addedCalls.length).toBe(tries)
 })
+
+// The bug: a machine that is off or too slow shows as "No match.", which is
+// false: it can hold the thread that the owner looks for.
+test("a search names the machine that did not answer, beside the hits of the others", async () => {
+  const hit = { thread: "a", seq: 3, snippet: "The timer stops." }
+  const list = createThreadList({
+    sources: [
+      { key: "runner", baseUrl: RUNNER_BASE },
+      { key: "off", baseUrl: "http://app.test/off" },
+    ],
+    storage: memoryStorage(),
+    fetch: async (input) => {
+      if (new URL(input).pathname.startsWith("/off")) {
+        throw new TypeError("Failed to fetch")
+      }
+      return Response.json({ hits: [hit], more: false, archived: [] })
+    },
+    now: () => NOW,
+  })
+  const { signal } = new AbortController()
+  expect(await list.searchLog("timer", signal)).toEqual({
+    hits: [{ ...hit, source: "runner" }],
+    more: false,
+    archived: [],
+    silent: ["off"],
+  })
+})

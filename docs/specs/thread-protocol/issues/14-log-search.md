@@ -23,6 +23,7 @@ Wave 6. Spec: [thread protocol](../spec.md), section 5.22. Reversible: a new pat
    - The palette (`web/src/components/palette-view.ts`, `web/src/components/palette.tsx`) shows the group "Messages" after the threads. A row has the title of the thread and the line of the message with the words marked. The line is plain text in React, never HTML. A hit opens its thread at its message: the part of the turn that holds it, not only the turn.
    - The archived threads of the answer join the group "Threads" for a query. An archived thread has a label in both groups. A message hit of a thread that shows by its title is left out.
    - The answer of each machine shows when it comes. A late answer keeps the marked row and the rows above it in place (`holdPlace`).
+   - A machine that fails, or gives no answer in 5s, has a line below the hits: "<machine> did not answer." With no hit, the line stands in the place of "No match."
    - With `more`, the group ends with "Refine your search", inside the group, so it scrolls with the hits.
    - An answer keeps its words. While the search of new words waits or runs, the group shows only the hits whose snippet or title holds the new words, so Enter cannot open a thread that they do not find. With no such hit, it shows skeleton rows. Words under 3 characters have no message search, so they show no group and no skeleton.
    - Before the first answer, the group shows skeleton rows in the shape of a hit. It shows no "Loading" text. After it, the last answer stays while the next one runs.
@@ -63,6 +64,7 @@ The name of each test says what it asserts. The bug that it guards is in parenth
 12. `runner/server/server.test.ts`: "the answer carries each archived thread that a title or a message finds" (an archived thread is not found by its own title).
 13. `web/src/components/palette-view.test.ts`: "a late answer does not move the marked row" (Enter opens another thread, because an answer came between the look and the key).
 14. `runner/store/store.test.ts`: "a common word does not hide an old message, and a search that stopped early says so" ("the qz" says "No match." for a message that exists, because more than 50,000 newer entries hold "the").
+15. `chat/client/threads/list.test.ts`: "a search names the machine that did not answer, beside the hits of the others" (the palette says "No match." for a machine that is off).
 
 ## Measured cost
 

@@ -187,8 +187,8 @@ export type ThreadList = {
   /**
    * Searches the messages and the archived threads of each protocol source
    * (`GET /v1/search`, protocol 5.22). Null when no source serves the path:
-   * the palette then searches only the summaries. A source that fails gives
-   * no hits. `onPart` gets what the sources gave so far, at each answer
+   * the palette then searches only the summaries. A source that fails is
+   * `silent`. `onPart` gets what the sources gave so far, at each answer
    * before the last one, so a slow machine does not hold the others.
    */
   searchLog(
@@ -212,12 +212,15 @@ export type LogHit = SearchHit & { source: string }
  * The log search of the protocol sources (protocol 5.22): the hits of each
  * source in the order of the answers, each thread once. `more` is true when
  * a source has more than it gave. `archived` holds the archived threads that
- * the words find, or that a hit names: the list has none of them.
+ * the words find, or that a hit names: the list has none of them. `silent`
+ * holds the keys of the sources that failed, or that took too long: what they
+ * have is not known.
  */
 export type LogSearch = {
   hits: LogHit[]
   more: boolean
   archived: ListThread[]
+  silent: string[]
 }
 
 /** The band of a row of a snapshot, at a time. */
@@ -260,7 +263,7 @@ const MAX_RETRY_MS = 2000
 const INFO_MS = 10_000
 /** The same for the list, which can be long. */
 const LIST_MS = 30_000
-/** A source that does not answer a search in this time gives no hits. */
+/** A source that does not answer a search in this time is silent. */
 const SEARCH_MS = 5000
 
 const within = (ms: number, signal: AbortSignal) =>
@@ -1238,6 +1241,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     async searchLog(q, signal, onPart) {
       const seen = new Set<string>()
       const parts: LogSearch[] = []
+      const silent: string[] = []
       let left = configs.length
       await Promise.all(
         configs.map(async (config) => {
@@ -1247,8 +1251,11 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
             q,
             within(SEARCH_MS, signal),
           )
-            // A source that is down gives no hits, and the others still show.
-            .catch(() => ({ hits: [], more: false, archived: [] }))
+            // The others still show.
+            .catch(() => {
+              silent.push(config.key)
+              return { hits: [], more: false, archived: [] }
+            })
           left -= 1
           if (answer === null) return
           const last = parts.at(-1)
@@ -1270,6 +1277,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
               ],
               ownRunnerId(),
             ),
+            silent: [...silent],
           }
           parts.push(found)
           // A source with nothing says nothing: "No match." waits for the rest.

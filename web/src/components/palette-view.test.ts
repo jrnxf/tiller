@@ -144,7 +144,7 @@ describe("palette", () => {
       groups(query, [ended], [], {
         state: "done",
         words: query,
-        search: { hits: [], more: false, archived: [archived] },
+        search: { hits: [], more: false, archived: [archived], silent: [] },
       })
         .find((group) => group.value === "Threads")
         ?.items.map((item) => [item.label, item.hint])
@@ -181,6 +181,7 @@ describe("palette", () => {
         ],
         more: true,
         archived: [thread("old", "Gone fix", "main", { archived: true })],
+        silent: [],
       },
     })
     expect(found.map((group) => group.value)).toEqual(["Threads", "Messages"])
@@ -219,6 +220,7 @@ describe("palette", () => {
         ],
         more: true,
         archived: [],
+        silent: [],
       },
     }
     function messages(query: string) {
@@ -263,7 +265,7 @@ describe("palette", () => {
       groups("timer", threads, [], {
         state: "done",
         words: "timer",
-        search: { hits: ids.map(hit), more: false, archived },
+        search: { hits: ids.map(hit), more: false, archived, silent: [] },
       })
     const first = answer(["a", "b"], [])
     const rows = (marked: string | undefined) =>
