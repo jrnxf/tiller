@@ -100,6 +100,7 @@ On macOS, Bun loads the SQLite of the system. On Linux, it carries its own.
 - macOS 13 gives SQLite 3.39.5 in `/usr/lib/libsqlite3.dylib` ([macOSdb, macOS 13.2.1](https://macosdb.com/macos/release/13.2.1-22D68/), [macOSdb, macOS 13.4](https://macosdb.com/macos/release/13.4-22F66/)).
 - The store needs 3.37.0: version 1 makes `STRICT` tables. This step needs 3.34.0. `migrate()` reads `sqlite_version()` before any step and refuses an older SQLite with "The store needs SQLite 3.37.0 or later, and this runner loaded SQLite X."
 - Checked: the store and server tests pass on SQLite 3.39.4, built from the sqlite.org amalgamation and loaded with `Database.setCustomSQLite`. On 3.36.0, the open fails with the message above. The contentless design fails on 3.39.4.
+- A search does not find "café" by "cafe". The trigram tokenizer has `remove_diacritics` only from SQLite 3.45.0. Checked: 3.39.4 and 3.43.2 refuse the table with "error in tokenizer constructor", and 3.45.0 takes it. macOS 13 to 15 have an older SQLite, so the runner would not start there. A fix needs its own folded copy of the text in the index, and the same fold in the filter of the short words, in the marks and in the search of titles.
 
 ## Files
 
