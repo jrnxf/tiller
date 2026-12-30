@@ -1,7 +1,8 @@
 // The files of a message in a thread: each image and video as a picture, and
-// each other file as a card with its download.
+// each other file as a card with its download. The images that the agent
+// showed in its reply (`chat.show`) are here too.
 import { useQuery } from "@tanstack/react-query"
-import { DownloadIcon } from "lucide-react"
+import { DownloadIcon, ImageOffIcon } from "lucide-react"
 import * as React from "react"
 
 import { Thumbnail } from "./draft-files"
@@ -17,6 +18,7 @@ import { fileLine, isMedia, playable } from "@/api/attachments"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
+import type { ThreadShown } from "@jrnxf/tiller/chat/client"
 import type { AttachmentRef } from "@jrnxf/tiller/chat/protocol"
 
 export function ThreadFiles({ files }: { files: readonly AttachmentRef[] }) {
@@ -153,5 +155,135 @@ function FileCard({ file, open }: { file: ViewFile; open: () => void }) {
         </Button>
       </span>
     </div>
+  )
+}
+
+/** The files that the agent showed at one place of its reply. */
+export function ShownFiles({ shown }: { shown: readonly ThreadShown[] }) {
+  const view = useFileViewer()
+  const files = shown.map(({ file }) => sentViewFile(file))
+  return (
+    <div
+      data-slot="shown-files"
+      className="flex flex-wrap items-start gap-x-3 gap-y-2.5 py-1"
+    >
+      {shown.map((one, index) => {
+        const file = files[index]
+        if (file === undefined) return null
+        // One image can show twice, and the files of a turn never reorder.
+        const key = `${index} ${file.key}`
+        const open = () => view?.(files, index)
+        return file.kind === "image" ? (
+          <ShownImage key={key} shown={one} file={file} open={open} />
+        ) : (
+          <FileCard key={key} file={file} open={open} />
+        )
+      })}
+    </div>
+  )
+}
+
+/** The most height of an image in a reply, and the least side of its button. */
+const SHOWN_HEIGHT = 224
+const SHOWN_SIDE = 44
+/** A taller image shows its top: a page of 1440 by 16,000 is a thin line. */
+const TALLEST = 0.4
+/** The place of an image whose entry has no size. */
+const NO_SIZE = { width: 299, height: SHOWN_HEIGHT }
+
+/**
+ * The place of an image, from its size alone. So the text under it does not
+ * move when the bytes come, and an image does not change when the next one
+ * comes beside it.
+ */
+function placeOf(size: { width: number; height: number } | null) {
+  const { width, height } = size ?? NO_SIZE
+  const shape = Math.max(width / height, TALLEST)
+  const wide = Math.min(width, SHOWN_HEIGHT * shape)
+  return {
+    cut: width / height < TALLEST,
+    width: Math.max(SHOWN_SIDE, wide),
+    height: Math.max(SHOWN_SIDE, wide / shape),
+  }
+}
+
+/**
+ * True once the element is near the view, and then for good. A long thread
+ * can hold 100 MiB of images, which a phone must not read at once.
+ */
+function useNear(ref: React.RefObject<HTMLElement | null>): boolean {
+  const [near, setNear] = React.useState(false)
+  React.useEffect(() => {
+    const element = ref.current
+    if (near || element === null) return
+    const watch = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setNear(true)
+      },
+      // The thread scrolls in a box of its own, which `rootMargin` stops at.
+      { rootMargin: "800px", scrollMargin: "800px" },
+    )
+    watch.observe(element)
+    return () => watch.disconnect()
+  }, [near, ref])
+  return near
+}
+
+function ShownImage({
+  shown,
+  file,
+  open,
+}: {
+  shown: ThreadShown
+  file: ViewFile
+  open: () => void
+}) {
+  const button = React.useRef<HTMLButtonElement>(null)
+  const near = useNear(button)
+  const query = useQuery({ ...useFileBytes()(file), enabled: near })
+  const url = useObjectUrl(query.data ?? null)
+  const [broken, setBroken] = React.useState(false)
+  const label = shown.caption ?? file.name
+  const { cut, width, height } = placeOf(shown.size)
+  const style = {
+    "--w": `${width}px`,
+    "--shape": `${width} / ${height}`,
+  } as React.CSSProperties
+  return (
+    <figure style={style} className="flex max-w-full flex-col gap-1">
+      <button
+        ref={button}
+        type="button"
+        aria-label={`Open image: ${label}`}
+        title={file.name}
+        onClick={open}
+        className="flex aspect-(--shape) min-h-11 w-(--w) max-w-full cursor-zoom-in items-center justify-center overflow-hidden rounded-lg bg-muted ring-1 ring-foreground/10 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        {broken || query.isError ? (
+          <span className="flex flex-col items-center gap-1.5 px-2 text-xs text-muted-foreground">
+            <ImageOffIcon aria-hidden className="size-4.5" />
+            {width >= 120 && "Image not available"}
+          </span>
+        ) : (
+          url !== null && (
+            <img
+              src={url}
+              alt={label}
+              onError={() => setBroken(true)}
+              className={cn(
+                // White is under an image with no background, in dark too:
+                // the lines of most charts are dark.
+                "max-h-full max-w-full bg-white",
+                cut && "size-full object-cover object-top",
+              )}
+            />
+          )
+        )}
+      </button>
+      {/* As wide as the image, and never too thin to read. */}
+      <figcaption className="line-clamp-2 max-w-[max(var(--w),--spacing(40))] text-xs wrap-anywhere text-muted-foreground">
+        {label}
+      </figcaption>
+    </figure>
   )
 }

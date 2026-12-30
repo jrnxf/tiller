@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils"
 
 import type { ChangedFile } from "@jrnxf/tiller/chat/client"
 
+import type { ReviewFile } from "@/api/review"
+
 /** The counts of a file row: in the meta size and the UI font (round 12). */
 export const COUNTS = "shrink-0 gap-1.25 font-sans meta-size"
 
@@ -130,12 +132,15 @@ export function FileFacts({
   file,
   counted,
 }: {
-  file: ChangedFile
+  file: ReviewFile
   /** The counts of the diff, for a file that the list did not count. */
   counted?: { added: number; removed: number }
 }) {
   const word = countsWord(file)
-  const counts = file.uncounted ? counted : file
+  const all = file.uncounted ? counted : file
+  // A file that only moved has no line to count: "renamed" says it all.
+  const still = file.from !== undefined && all?.added === 0 && !all.removed
+  const counts = still ? undefined : all
   return (
     <>
       {file.unreadable && (
@@ -147,6 +152,14 @@ export function FileFacts({
         </span>
       )}
       {file.isNew && <FileMark tone="pass" word="new" />}
+      {file.from !== undefined && (
+        <span
+          title={`Renamed from ${file.from}`}
+          className="inline-flex h-4 shrink-0 items-center rounded bg-muted px-1 meta-size text-muted-foreground"
+        >
+          renamed
+        </span>
+      )}
       {file.isDeleted && <FileMark tone="fail" word="deleted" />}
       {file.uncommitted && (
         <span

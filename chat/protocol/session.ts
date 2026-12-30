@@ -670,6 +670,9 @@ export type ChangesView = "uncommitted" | "branch"
  * The diff of one changed file (`GET /v1/threads/:thread/diff`, thread
  * protocol spec 5.32).
  * - path: the path as asked, as the list of the view names it.
+ * - from: the path of the deleted file that this new file was, when the
+ *   runner pairs the two. The diff is then against that file. The list still
+ *   holds both.
  * - state: `text` has a `diff`. `binary`, `too_large` and `unreadable` have
  *   none.
  * - diff: the hunks of a unified diff, with 3 lines of context. It starts at
@@ -684,6 +687,7 @@ export type ChangesView = "uncommitted" | "branch"
  */
 export type FileDiff = {
   path: string
+  from?: string
   state: "text" | "binary" | "too_large" | "unreadable"
   diff?: string
   key: string

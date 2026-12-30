@@ -12,6 +12,7 @@ import {
   loadMarks,
   markViewed,
   nearestFile,
+  pairRenames,
   pruneMarks,
   reviewOrder,
   reviewTree,
@@ -137,6 +138,77 @@ test("a list over its limit takes away my viewed marks", () => {
   const files = [changed("a.ts")]
   expect(pruneMarks(marks, { files, more: 3 })).toBe(marks)
   expect([...pruneMarks(marks, { files, more: 0 }).keys()]).toEqual(["a.ts"])
+})
+
+test("the old path of a renamed file stays away after the rename ends", () => {
+  const files = [
+    changed("a/zone.ts", { isDeleted: true, added: 0, removed: 9 }),
+    changed("b/copy.ts", { isNew: true, added: 9, removed: 0 }),
+    changed("b/zone.ts", { isNew: true, added: 9, removed: 0 }),
+  ]
+  const list = { files, more: 0 }
+  const from = "a/zone.ts"
+  const reads = new Map<string, FileRead>([
+    ["b/copy.ts", answer("b/copy.ts")],
+    ["b/zone.ts", answer("b/zone.ts", { from })],
+  ])
+  const pairs = pairRenames(list, reads)
+  expect(pairs.files).toEqual([
+    changed("b/copy.ts", { isNew: true, added: 9, removed: 0 }),
+    { ...changed("b/zone.ts"), from },
+  ])
+  expect(pairs.moved).toEqual(new Map([[from, "b/zone.ts"]]))
+
+  // The agent wrote the file anew.
+  reads.set("b/zone.ts", answer("b/zone.ts"))
+  expect(pairRenames(list, reads).files).toEqual(files)
+
+  // The old answer still shows, and the old path is a file again.
+  reads.set("b/zone.ts", answer("b/zone.ts", { from }))
+  const back = [changed(from), ...files.slice(1)]
+  expect(pairRenames({ files: back, more: 0 }, reads).files).toEqual(back)
+
+  // The old path is past the end of a list over its limit.
+  const cut = pairRenames({ files: files.slice(1), more: 3 }, reads)
+  expect(cut.files.length + cut.more).toBe(4)
+})
+
+test("a new file shows the diff of a rename that another file has", () => {
+  const from = "old/zone.ts"
+  const news = ["a/one.ts", "b/two.ts"].map((path) =>
+    changed(path, { isNew: true, added: 9, removed: 0 }),
+  )
+  const files = [...news, changed(from, { isDeleted: true, added: 0 })]
+  const list = { files, more: 0 }
+  // The first answer came before the better match of the old file.
+  const reads = new Map<string, FileRead>([
+    ["a/one.ts", answer("a/one.ts", { from })],
+    ["b/two.ts", answer("b/two.ts", { from })],
+  ])
+  const both = pairRenames(list, reads)
+  expect(both.moved).toEqual(new Map([[from, "a/one.ts"]]))
+  expect(both.reads.has("b/two.ts")).toBe(false)
+  expect([...both.claims.keys()]).toEqual(["a/one.ts", "b/two.ts"])
+  // The same answers ask for no more reads.
+  expect(pairRenames(list, new Map(reads)).claims).toEqual(both.claims)
+
+  // The first file reads again.
+  reads.set("a/one.ts", answer("a/one.ts"))
+  const settled = pairRenames(list, reads)
+  expect(settled.moved).toEqual(new Map([[from, "b/two.ts"]]))
+  expect(settled.reads).toBe(reads)
+  expect(settled.claims.size).toBe(0)
+
+  // Its read fails: the old answer gives way to the good one.
+  reads.set("a/one.ts", {
+    failed: "The read took too long.",
+    last: answer("a/one.ts", { from }),
+  })
+  const failed = pairRenames(list, reads)
+  expect(failed.moved).toEqual(new Map([[from, "b/two.ts"]]))
+  expect(failed.reads.get("a/one.ts")).toEqual({
+    failed: "The read took too long.",
+  })
 })
 
 test("the next file key stops at a folded file", () => {

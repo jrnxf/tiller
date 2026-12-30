@@ -298,7 +298,7 @@ export function ProvidersSection() {
   )
 }
 
-/** Phone: the door of the runner of this Mac, and its paired phones. */
+/** Phone: the door of the runner of this Mac, and its paired devices. */
 export function PhoneSection() {
   return <PhoneSettings />
 }

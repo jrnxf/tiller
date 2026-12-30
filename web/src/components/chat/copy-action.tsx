@@ -2,15 +2,18 @@ import { CheckIcon, CopyIcon } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 
 export function CopyAction({
   text,
   label = "Copy text",
   variant = "ghost",
+  className,
 }: {
   text: string
   label?: string
   variant?: "ghost" | "quiet"
+  className?: string
 }) {
   const [copied, setCopied] = React.useState(false)
   React.useEffect(() => {
@@ -23,7 +26,7 @@ export function CopyAction({
       variant={variant}
       size="icon-xs"
       aria-label={copied ? "Copied" : label}
-      className="text-muted-foreground"
+      className={cn("text-muted-foreground", className)}
       onClick={() => {
         navigator.clipboard?.writeText(text).catch(() => {})
         setCopied(true)

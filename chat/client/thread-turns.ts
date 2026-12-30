@@ -28,6 +28,7 @@ import {
   type ApprovalEvent,
   type QuestionCard,
   type SessionEvent,
+  type ShownImageRef,
   type SessionState,
   type ThreadPlace,
   type PrLinkEvent,
@@ -74,7 +75,7 @@ import {
 } from "./turns"
 import { workedMs } from "./work-time"
 
-import type { RunView, StreamStep } from "./run-stream"
+import type { RunShown, RunView, StreamStep } from "./run-stream"
 import type { TerminalView } from "./steps"
 import type { ThreadEntry, ThreadLog } from "./thread-log"
 
@@ -127,6 +128,16 @@ export type LiveRow = {
   verb: string
   argument: string
   ms: number
+}
+
+/** A file that the agent showed to the owner with `chat.show`. */
+export type ThreadShown = {
+  file: ShownImageRef
+  /** The size of the image as it shows. Null when the entry has none. */
+  size: { width: number; height: number } | null
+  caption: string | null
+  /** The text that it comes after, as for a `ThreadSteer`. */
+  after: number | null
 }
 
 /**
@@ -264,6 +275,8 @@ export type ThreadTurn = {
   messages: UserMessageEvent[]
   /** The messages that the owner sent into the turn while it ran, in order. */
   steers: ThreadSteer[]
+  /** The files that the agent showed in the turn, in order. */
+  shown: ThreadShown[]
   /** When each of `messages` came, in their order. */
   sentAt: (number | null)[]
   /**
@@ -1756,14 +1769,13 @@ export function threadTurns(
                 (state === "idle" || state === "failed"),
             },
           )
+    const texts = [...notes, ...(answerStep === null ? [] : [answerStep])]
     const turn: ThreadTurn = {
       id,
       origin: entries.some((e) => isTaskStart(e.event)) ? "task" : null,
       startLines,
-      steers: steersOf(entries, {
-        texts: [...notes, ...(answerStep === null ? [] : [answerStep])],
-        running,
-      }),
+      steers: steersOf(entries, { texts, running }),
+      shown: (view?.shown ?? []).map((one) => shownOf(one, texts)),
       marker: markerOf(entries, index),
       messages: sent.map((entry) => entry.event),
       sentAt: sent.map((entry) => entry.at),
@@ -1834,6 +1846,23 @@ export function threadTurns(
         (stopAt === undefined &&
           entries.every((e) => e.at === null || e.turn === null)),
     }
+  }
+}
+
+/** A shown file after the last text in view before its call. */
+function shownOf(
+  { file, caption, afterStep }: RunShown,
+  texts: readonly StreamStep[],
+): ThreadShown {
+  const { width = 0, height = 0 }: ShownImageRef = file
+  return {
+    file,
+    size: width > 0 && height > 0 ? { width, height } : null,
+    caption,
+    after:
+      afterStep === null
+        ? null
+        : (texts.findLast(({ step }) => step <= afterStep)?.step ?? null),
   }
 }
 
