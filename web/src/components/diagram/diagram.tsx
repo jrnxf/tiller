@@ -119,9 +119,8 @@ export function Diagram({
     [drawn],
   )
   React.useLayoutEffect(() => {
-    if (!near || fault !== null || knownDiagram(code, colors).drawn !== null) {
-      return
-    }
+    // Not the memory: a mounted diagram can hold a drawing that left it.
+    if (!near || fault !== null || current) return
     const stop = new AbortController()
     void drawDiagram(code, colors, stop.signal).then((result) => {
       if (stop.signal.aborted) return
@@ -132,7 +131,7 @@ export function Diagram({
       }
     })
     return () => stop.abort()
-  }, [near, code, colors, fault])
+  }, [near, code, colors, fault, current])
 
   // The other half of `holdPlace`.
   React.useLayoutEffect(() => {
