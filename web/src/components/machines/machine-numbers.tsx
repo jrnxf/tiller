@@ -46,12 +46,13 @@ function Cell({
 }
 
 /** The bones of a value, about as wide as the value that comes. */
-const bones: readonly { id: MachineNumber["id"]; label: string; w: string }[] =
-  [
-    { id: "load", label: "Load", w: "w-23" },
-    { id: "memory", label: "Memory", w: "w-19.5" },
-    { id: "disk", label: "Disk", w: "w-27" },
-  ]
+const bones: readonly (Pick<MachineNumber, "id" | "label"> & {
+  bone: React.ReactNode
+})[] = [
+  { id: "load", label: "Load", bone: <Skeleton className="h-3 w-23" /> },
+  { id: "memory", label: "Memory", bone: <Skeleton className="h-3 w-19.5" /> },
+  { id: "disk", label: "Disk", bone: <Skeleton className="h-3 w-27" /> },
+]
 
 const barBox = "mt-1 h-1"
 
@@ -87,12 +88,12 @@ export function MachineNumbersRow({
           value={numbers?.runs ?? <Skeleton className="size-3" />}
         />
         {numbers === undefined
-          ? bones.map(({ id, label, w }) => (
+          ? bones.map(({ id, label, bone }) => (
               <Cell
                 key={id}
                 id={id}
                 label={label}
-                value={<Skeleton className={cn("h-3", w)} />}
+                value={bone}
                 bar={<Skeleton className={barBox} />}
               />
             ))
