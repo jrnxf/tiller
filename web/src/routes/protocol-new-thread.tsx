@@ -137,7 +137,9 @@ import {
   useNewThreadEntry,
   useUnsentSession,
   sendRuns,
+  sentPlace,
   useUnsentWrites,
+  type BranchAt,
   type NewThreadPath,
   type UnsentSession,
 } from "@/components/thread/unsent-draft"
@@ -758,9 +760,6 @@ const NO_ANSWER = "It does not answer."
 
 const NO_PROVIDERS: never[] = []
 
-/** A pick of the branch chip, for one folder of one machine. */
-type BranchAt = { at: string; pick: BranchPick }
-
 /** The setup steps of a folder, and the id of its repository. */
 type Steps = { id: string; setup: RepositorySetup }
 
@@ -1089,8 +1088,15 @@ function NewThreadPage({
       : null,
   )
   const [branchHeld, setBranchHeld] = React.useState<BranchAt | null>(null)
+  // The place of a send that runs, or that got no answer. Its thread can work
+  // in the checkout, and the chip must not move for it. It is no pick of the
+  // owner, so the runner still checks it as a default.
+  const [branchSent, setBranchSent] = React.useState(() =>
+    sentPlace(session.id),
+  )
   const ownPick = branchPicked?.at === branchAt ? branchPicked.pick : null
-  const heldPick = branchHeld?.at === branchAt ? branchHeld.pick : null
+  const heldPick =
+    [branchSent, branchHeld].find((held) => held?.at === branchAt)?.pick ?? null
   const branchPick = branchPickOf(branch, ownPick ?? heldPick)
   const pickBranch = (pick: BranchPick) =>
     setBranchPicked({ at: branchAt, pick })
@@ -1308,6 +1314,7 @@ function NewThreadPage({
     fieldsNow(),
     () => setSending(true),
     (reason) => {
+      setBranchSent(sentPlace(session.id))
       setSending(false)
       setError(reason)
     },
@@ -1567,10 +1574,8 @@ function NewThreadPage({
       attachments: message.attachments ?? [],
     })
     if (command === null) return
-    // The new thread works in the checkout before the page leaves. The chip
-    // must not move for it.
     const held = { at: latest.current.branchAt, pick: place.pick }
-    setBranchHeld(held)
+    setBranchSent(held)
     for (const { ref, file } of draftFiles.filesNow()) {
       if (ref !== null && file !== null)
         keepSentFile(queries, command.thread, ref.id, file)
@@ -1594,7 +1599,7 @@ function NewThreadPage({
           : { thread: command.thread, search: at },
       )
       if (receipt.state === "refused") {
-        setBranchHeld(null)
+        setBranchSent(null)
         const { branch: there } = receipt.reason
         if (there !== undefined && item.none !== true)
           await showFolderBranch(queries, machine, item.folder, there)
@@ -1617,11 +1622,11 @@ function NewThreadPage({
         return
       }
     } catch (failure) {
-      // The next Send must be the same thread. This one can have started, and
-      // it then works in the checkout.
-      setBranchHeld(null)
-      if (place.branch !== null) setBranchPicked(held)
-      sent({ error: reasonOf(failure) }, command)
+      // The next Send must be the same thread, because this one can have
+      // started. With no branch known, the page has no place to hold.
+      const known = place.branch === null ? null : held
+      setBranchSent(known)
+      sent({ error: reasonOf(failure) }, { command, place: known })
       setError(reasonOf(failure))
       setSending(false)
       return
