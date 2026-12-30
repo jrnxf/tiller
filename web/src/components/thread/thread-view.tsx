@@ -745,11 +745,13 @@ function EarlierTurnsSkeleton({
   earlier,
   viewport,
   paused,
+  onRetry,
 }: {
   earlier: EarlierTurns
   viewport: React.RefObject<HTMLDivElement | null>
   /** The view opens at a kept message: no page loads until it shows. */
   paused: boolean
+  onRetry: () => void
 }) {
   const shape = React.useRef<HTMLDivElement>(null)
   const { load, failed } = earlier
@@ -780,7 +782,7 @@ function EarlierTurnsSkeleton({
       {failed ? (
         <div className="flex items-center justify-center gap-2 text-ui text-muted-foreground">
           <span>The earlier turns did not load.</span>
-          <Button variant="ghost" size="sm" onClick={() => load()}>
+          <Button variant="ghost" size="sm" onClick={onRetry}>
             Try again
           </Button>
         </div>
@@ -972,7 +974,8 @@ function messageEdges(view: HTMLElement, id: string): Edges | null {
  * back to the old place. The skeleton of the earlier turns loads no page
  * until then. A wheel, touch, scrollbar drag or scroll key of the owner
  * before the jump removes this part, so the jump does not come. `onJump`
- * runs at the jump: the view is at the owner's place from then on.
+ * runs at the jump: the view is at the owner's place from then on. Its
+ * `lost` is true when a page did not load, so the view opens at the end.
  */
 function RestoreScroll({
   anchor,
@@ -998,7 +1001,7 @@ function RestoreScroll({
   /** The item of each turn that the view shows. */
   itemOf: ReadonlyMap<string, string>
   viewport: React.RefObject<HTMLDivElement | null>
-  onJump: () => void
+  onJump: (lost: boolean) => void
   onDone: () => void
   /** Set to the scroll that `AfterComposer` does again. */
   scrollRef: React.RefObject<(() => void) | null>
@@ -1008,6 +1011,7 @@ function RestoreScroll({
   const done = React.useRef(false)
   const waited = React.useRef(false)
   const more = earlier !== null && !earlier.failed
+  const lost = !shown && earlier?.failed === true
   const load = earlier?.load
   React.useLayoutEffect(() => {
     if (done.current) return
@@ -1021,7 +1025,7 @@ function RestoreScroll({
     // A message that is gone (a log that the runner cut) opens at the end.
     const jump = () => {
       done.current = true
-      onJump()
+      onJump(lost)
       const view = viewport.current
       const top = view?.scrollTop
       if (
@@ -1064,6 +1068,7 @@ function RestoreScroll({
     words,
     shown,
     more,
+    lost,
     load,
     scrollToMessage,
     scrollToEnd,
@@ -1488,6 +1493,8 @@ function Turns({
   const [restoring, setRestoring] = React.useState(opensAt)
   // The same, for the scroll listeners: they run between renders.
   const restoringNow = React.useRef(opensAt)
+  // A page did not load, so the view did not open at its place.
+  const lostPlace = React.useRef(false)
   // The view opens at a turn before the tail (thread protocol issue 17): it
   // shows only the skeleton of the turns until the jump, not the tail and
   // the pages that land above it.
@@ -1515,10 +1522,14 @@ function Turns({
   // From the jump on, the scroll events keep the place again: the scroll of
   // the jump itself keeps the turn it opened at, or the end when the kept
   // message is gone. The pause of the pages ends at that scroll event.
-  const jumped = React.useCallback(() => {
-    restoringNow.current = false
-    uncover()
-  }, [uncover])
+  const jumped = React.useCallback(
+    (lost: boolean) => {
+      restoringNow.current = false
+      lostPlace.current = lost
+      uncover()
+    },
+    [uncover],
+  )
   const stopLoad = earlier?.stop
   const restored = React.useCallback(() => {
     restoringNow.current = false
@@ -1527,6 +1538,19 @@ function Turns({
     // The owner who scrolls or sends does not wait for the kept place.
     stopLoad?.()
   }, [uncover, stopLoad])
+  // The retry of a failed page. When the view lost its place to that failure,
+  // it opens at the place again: the same read, the same cover and the jump.
+  const retry = () => {
+    if (!lostPlace.current) {
+      earlier?.load()
+      return
+    }
+    lostPlace.current = false
+    restoringNow.current = true
+    setRestoring(true)
+    setCovered(true)
+    earlier?.load(holdsPlace)
+  }
   // An owner who scrolls before the jump keeps that place: the jump does
   // not come, as in the history restore of Chromium.
   React.useEffect(() => {
@@ -1679,6 +1703,7 @@ function Turns({
                   earlier={earlier}
                   viewport={viewport}
                   paused={restoring || jumping}
+                  onRetry={retry}
                 />
               )
             }

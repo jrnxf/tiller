@@ -719,9 +719,10 @@ export function useThreadLog(
     }
     readBack().catch(() => {
       if (signal.aborted) return
-      read = null
-      setFailed(from)
+      // The pages before the failure stay, so the retry goes on after them.
+      setFailed(read?.before ?? from)
       setAsked(null)
+      land()
     })
     return () => {
       controller.abort()

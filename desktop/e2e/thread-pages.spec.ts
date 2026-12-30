@@ -222,6 +222,8 @@ let answerAll = false
  */
 let hold: { from: number; count: number; open: Promise<void> } | null = null
 let openHold: () => void = () => {}
+/** With `answerAll`: true refuses the next page, once. */
+let refuseNext = false
 
 /** Holds the pages from the `from`-th request on, until `openHold`. */
 function holdPages(from: number) {
@@ -256,6 +258,10 @@ const threadHistory: FakeRoute = {
       response.end(JSON.stringify(pageOf(LOG, before.seq, turns.value)))
     }
     if (answerAll) {
+      if (refuseNext) {
+        refuseNext = false
+        return fail(call, 500, "internal")
+      }
       if (hold === null) return answer()
       hold.count += 1
       if (hold.count < hold.from) return answer()
@@ -760,6 +766,42 @@ test("a thumb drag while the first page waits cancels the restore", async () => 
   )
   expect(await topMessage()).not.toBe("t18")
   hold = null
+})
+
+// Value 64: the retry of a page that failed opens the view at the kept turn.
+// It loaded one page of 5 turns and left the view where it was, so a hit of
+// the search or a kept place was lost after one bad answer. The failure, the
+// retry and the jump cross the log, the view and the scroller, so only the
+// whole view proves it.
+test("the retry of a failed page opens the thread at the kept turn", async () => {
+  answerAll = true
+  await page.goto(`app://app/threads/${ID}`)
+  const view = page.locator('[data-slot="thread-view"] [aria-label="Thread"]')
+  const messages = view.locator("[data-message-id]")
+  // The owner reads turn 3, more than one page of 5 turns before the tail.
+  await expect(async () => {
+    await view.evaluate((element) => {
+      element.scrollTop = 0
+    })
+    await expect(messages).toHaveCount(TURNS, { timeout: 500 })
+  }).toPass()
+  await view.evaluate(async (element) => {
+    const item = element.querySelector<HTMLElement>('[data-message-id="t3"]')
+    if (item === null) return
+    const scrolled = new Promise((resolve) => {
+      element.addEventListener("scroll", resolve, { once: true })
+    })
+    element.scrollTop +=
+      item.getBoundingClientRect().top - element.getBoundingClientRect().top
+    await scrolled
+  })
+  await expect.poll(topMessage).toBe("t3")
+
+  refuseNext = true
+  await awayAndBack()
+  await view.getByRole("button", { name: "Try again" }).click()
+  await expect(view.locator('[data-message-id="t3"]')).toBeVisible()
+  await expect.poll(topMessage).toBe("t3")
 })
 
 // Value 66: a send while the first page waits ends the restore. The owner
