@@ -65,6 +65,8 @@ import { ProtocolThreadPage, ThreadPending } from "@/routes/protocol-thread"
 import { RemovedScreen } from "@/routes/removed"
 import { PAIR_PATH, SignInPage } from "@/routes/sign-in"
 
+import type { GroupStart } from "@jrnxf/tiller/chat/client"
+
 import type { AutomationFormStart } from "@/api/automation-form-start"
 import type { MachineFacts } from "@/api/other-machines"
 import type { NewThreadPath } from "@/components/thread/unsent-draft"
@@ -715,6 +717,12 @@ declare module "@tanstack/history" {
      * spec 4.1).
      */
     noFolder?: boolean
+    /**
+     * "New thread in" of a project: the new thread page opens fresh, on its
+     * machine and with its folder picked. The key of the press makes a second
+     * press open it again.
+     */
+    startIn?: GroupStart & { key: string }
     /**
      * The entry that the thread page opens at: the `seq` of a hit of the
      * log search of the palette (thread protocol 5.22), and a key of the
