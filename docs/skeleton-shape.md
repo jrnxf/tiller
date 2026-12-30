@@ -1,6 +1,8 @@
 # Check the shape of a skeleton
 
-A skeleton must take the shape of the page that loads after it, so nothing moves at the swap. `e2e/shape.ts` checks the new thread page of a thread source, on a phone, with a plain file server. It builds a dev web app to `build/web-dev`, which reads the fake thread source in the page, and holds that source for 3s, so the skeleton shows. It opens the page twice: a first visit with an empty browser store, and a repeat visit that reads what the first one saved.
+A skeleton must take the shape of the page that loads after it, so nothing moves at the swap. `e2e/shape.ts` checks the new thread page of a thread source, on a phone, with a plain file server. It holds the data of the page for 3s, so the skeleton shows. It opens the page twice: a first visit with an empty browser store, and a repeat visit that reads what the first one saved.
+
+The check measures a production build, so React runs each effect once, as for a user. A dev build runs each effect twice (`<StrictMode>`), so it can show a move that no user sees, or hide one. The build differs from the one that ships in one value: `import.meta.env.DEV` is `true`, because the app loads the fake thread source only then. It goes to `build/web-shape`, not to `web/dist`, because the package check fails on a build with the fake source.
 
 `--trusted` makes the browser trust every folder, so the page shows no trust row. `--long` gives the fake repositories long names.
 

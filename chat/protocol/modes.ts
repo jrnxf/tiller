@@ -21,7 +21,7 @@ const access = {
 
 /**
  * The modes of Claude. `dontAsk` runs only what is pre-approved ("deny if not
- * pre-approved", sdk.d.ts of 0.3.332), so it is narrower than `default`. The
+ * pre-approved", sdk.d.ts), so it is narrower than `default`. The
  * owner picked this order.
  */
 export const claudeModeRanks = {

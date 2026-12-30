@@ -31,7 +31,7 @@ const modeRanks: Record<PermissionMode, number> = claudeModeRanks
 /**
  * The permission modes of the pinned SDK. With no mode, Claude Code starts
  * in `permissions.defaultMode` of the loaded settings, and else in `auto`
- * where auto mode is available (sdk.d.ts of 0.3.332, `permissionMode`).
+ * where auto mode is available (sdk.d.ts, `permissionMode`).
  */
 export const claudeModes: DriverModes = {
   modes: Object.entries(modeLabels).map(([value, label]) => ({
