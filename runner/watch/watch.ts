@@ -12,6 +12,7 @@ import {
   GithubError,
   type FoundPullRequest,
   type GithubClient,
+  type GithubSignInCheck,
   type PullRequestRead,
 } from "../github/client"
 import { causeId } from "../tools/ids"
@@ -149,9 +150,10 @@ export type Watch = {
   checkSignIn(): void
   /**
    * The sign-in of `gh`. When the last check found none, it checks again
-   * first: the owner can have signed in since.
+   * first: the owner can have signed in since. `timeout` when that check got
+   * no answer: then nobody knows if there is a sign-in.
    */
-  signInNow(): Promise<GithubSignIn | undefined>
+  signInNow(): Promise<GithubSignInCheck | undefined>
   /**
    * The pull requests of a thread, in the shape of the summary, or
    * undefined while `gh` is not signed in (spec 5.9).
@@ -411,8 +413,8 @@ export function startWatch(options: WatchOptions): Watch {
   let signIn: GithubSignIn | undefined
   /** The last sign-in check, and how long the next one waits after it. */
   let lastCheck: { at: number; wait: number } | null = null
-  /** The sign-in check that runs now. */
-  let checking: Promise<void> | null = null
+  /** The sign-in check that runs now, with its answer. */
+  let checking: Promise<GithubSignInCheck> | null = null
   /** The last check says that a sign-in that held is gone. */
   let doubted = false
   /** The last sign-in check got no answer in time. */
@@ -468,7 +470,7 @@ export function startWatch(options: WatchOptions): Watch {
     )
   }
 
-  function checkSignIn() {
+  function checkSignIn(): void {
     if (checking !== null || stopped) return
     // A failed read asks for a check too, and must not cut the doubt short.
     if (doubted && !signInDue()) return
@@ -477,7 +479,7 @@ export function startWatch(options: WatchOptions): Watch {
     checking = github
       .signIn(calls.signal)
       .then((found) => {
-        if (stopped) return
+        if (stopped) return found
         if (found === "timeout") {
           // A slow machine or no network is not a sign-out: the watch keeps what it knew,
           // and checks again soon, not at the next sign-in pace.
@@ -489,7 +491,7 @@ export function startWatch(options: WatchOptions): Watch {
             )
           }
           slowSignIn = true
-          return
+          return found
         }
         if (slowSignIn) {
           slowSignIn = false
@@ -500,7 +502,7 @@ export function startWatch(options: WatchOptions): Watch {
           // is no proof. A push would ask the owner to sign in for nothing.
           doubted = true
           check.wait = pace.signInRetry
-          return
+          return found
         }
         doubted = false
         const before = signIn
@@ -512,6 +514,7 @@ export function startWatch(options: WatchOptions): Watch {
           options.changed(null)
           if (found === "signed_in") tick()
         }
+        return found
       })
       .finally(() => {
         checking = null
@@ -520,11 +523,14 @@ export function startWatch(options: WatchOptions): Watch {
   }
 
   async function signInNow() {
-    // A check that runs already can have read `gh` before the new sign-in.
-    if (signedOut() && checking !== null) await checking
+    // A check that runs already can have read `gh` before the new sign-in, so
+    // one more follows. After a check with no answer, one more only waits as
+    // long again.
+    if (signedOut() && checking !== null && (await checking) === "timeout")
+      return "timeout"
     if (signedOut()) {
       checkSignIn()
-      await checking
+      if (checking !== null && (await checking) === "timeout") return "timeout"
     }
     return signIn
   }
