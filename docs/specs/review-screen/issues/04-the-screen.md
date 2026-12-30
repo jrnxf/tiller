@@ -1,6 +1,6 @@
 # The review screen
 
-Status: built on 2026-12-30.
+Status: built on 2026-12-30 in PR 1215.
 
 Wave 2. Spec: [the review screen](../spec.md), sections 3.1, 3.2, 3.4, 3.10, 3.11 and 3.12. Depends on: issues 01, 02 and 03.
 
