@@ -9,6 +9,8 @@ import { REFUSAL, type Refusal } from "@jrnxf/tiller/chat/protocol"
 import { existsSync, mkdirSync } from "node:fs"
 import { basename, dirname, join, relative } from "node:path"
 
+import { fetchOrigin } from "../github/fetch"
+import { shellWord } from "../github/network-env"
 import { realFolder, realHome } from "../repositories/path"
 import { countLines, FETCH_LIMIT_MS, lastLine, read, run } from "./git"
 import { lockReason, lockWorktree } from "./lock"
@@ -118,40 +120,22 @@ async function defaultBranch(main: string): Promise<string | null> {
  * The base of a new branch with no `base` (spec 5.12, step 2): a fetch of
  * the default branch of `origin`, with a limit of 30s, then
  * `origin/<default branch>`. With no `origin`, or when the fetch fails, the
- * local default branch, so the base is still a commit that the owner had.
+ * local default branch, so the base is still a commit that the owner had,
+ * and a thread can start offline. The log gets the reason of the failure.
  */
-async function defaultBase(main: string): Promise<string | null> {
+async function defaultBase(data: string, main: string): Promise<string | null> {
   const branch = await defaultBranch(main)
   if (branch === null) return commitOf(main, "HEAD")
-  if (await fetchBranch(main, branch)) {
-    const remote = await commitOf(main, `refs/remotes/origin/${branch}`)
-    if (remote !== null) return remote
+  const fetched = await fetchOrigin(data, main, branch, FETCH_LIMIT_MS)
+  if (fetched.kind === "fetched") return fetched.commit
+  if (fetched.kind === "failed") {
+    console.log(
+      `A new worktree of ${main} starts from the local ${branch}, which can be old: ${fetched.reason}`,
+    )
   }
   return (
     (await commitOf(main, `refs/heads/${branch}`)) ?? commitOf(main, "HEAD")
   )
-}
-
-/**
- * Fetches `branch` of `origin` into its remote ref, with a limit of 30s.
- * False with no `origin`, when the fetch fails, or when origin has no such
- * branch.
- */
-async function fetchBranch(main: string, branch: string): Promise<boolean> {
-  const origin = await read(main, ["config", "--get", "remote.origin.url"])
-  if (origin === null) return false
-  const fetched = await run(
-    main,
-    [
-      "fetch",
-      "--quiet",
-      "--no-tags",
-      "origin",
-      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
-    ],
-    { limitMs: FETCH_LIMIT_MS },
-  )
-  return fetched.code === 0
 }
 
 /** True when a worktree of the repository has `branch` checked out. */
@@ -186,8 +170,10 @@ export async function planWorktree(input: {
   /** The text of the first message, for the name of a new branch. */
   text: string
   root: string
+  /** The data folder of the runner, for the fetch. */
+  data: string
 }): Promise<{ plan: WorktreePlan } | { refusal: Refusal }> {
-  const { folder, ask, root } = input
+  const { folder, ask, root, data } = input
   const notRepository = {
     refusal: {
       code: REFUSAL.notARepository,
@@ -230,18 +216,35 @@ export async function planWorktree(input: {
       return failed(`${branch} is checked out in another folder already.`)
     }
     // A branch that a teammate pushed since the last fetch is checked out
-    // as it is, not started again from the base.
-    await fetchBranch(main, branch)
+    // as it is, not started again from the base. With no answer of origin, a
+    // branch that is not local can be there with newer commits, or not at
+    // all: a guess would start the thread from the wrong commit.
+    const fetched = await fetchOrigin(data, main, branch, FETCH_LIMIT_MS)
+    if (fetched.kind === "failed") {
+      if ((await commitOf(main, `refs/heads/${branch}`)) === null) {
+        const cached = await commitOf(main, `refs/remotes/origin/${branch}`)
+        const wayOut =
+          cached === null
+            ? ""
+            : ` To start from the last fetched commit, run \`git branch ${shellWord(branch)} ${shellWord(`origin/${branch}`)}\` in ${main}, then try again.`
+        return failed(
+          `${branch} is not a local branch, and the runner could not look for it on origin. ${fetched.reason}${wayOut}`,
+        )
+      }
+      console.log(
+        `The branch ${branch} of ${main} was not fetched, so a worktree takes the local one: ${fetched.reason}`,
+      )
+    }
     const existing = await existingBranch(main, branch)
     if (existing !== null) {
       base = existing.commit
     } else {
-      const from = await baseOf(folder, main, ask.base)
+      const from = await baseOf(input, main)
       if ("refusal" in from) return from
       base = from.commit
     }
   } else {
-    const from = await baseOf(folder, main, ask.base)
+    const from = await baseOf(input, main)
     if ("refusal" in from) return from
     base = from.commit
     const slug = branchSlug(input.text)
@@ -285,12 +288,15 @@ export async function planWorktree(input: {
  * base.
  */
 async function baseOf(
-  folder: string,
+  {
+    folder,
+    data,
+    ask: { base },
+  }: { folder: string; data: string; ask: WorktreeAsk },
   main: string,
-  base: string | undefined,
 ): Promise<{ commit: string } | { refusal: Refusal }> {
   if (base === undefined) {
-    const commit = await defaultBase(main)
+    const commit = await defaultBase(data, main)
     return commit === null
       ? failed("The repository has no commit to start a worktree from.")
       : { commit }
