@@ -214,7 +214,8 @@ export function lines(items: (readonly TextPart[] | null)[]): TextPart[] {
 export type ShownTexts = {
   question: TextPart[]
   effect: TextPart[]
-  fields: { label: string; value: TextPart[] }[]
+  /** `raw`: the label is a name out of the call, not a word of the card. */
+  fields: { label: string; value: TextPart[]; raw?: boolean }[]
   /** The label of each option, for a card with options. */
   options?: TextPart[][]
 }
@@ -230,7 +231,7 @@ export function shown({ question, effect, fields, options }: ShownTexts) {
   return {
     question: textOf(question),
     effect: textOf(effect),
-    fields: fields.map(({ label, value }) => ({ label, value: textOf(value) })),
+    fields: fields.map((field) => ({ ...field, value: textOf(field.value) })),
     ...(pieces.some(escaped)
       ? {
           parts: {
@@ -252,7 +253,7 @@ const REST_BYTES = 2048
 /** The input of the call gives way to the texts of the card, down to this. */
 const INPUT_BYTES = 8192
 /** The JSON of a field with no text in it, and of its list of pieces. */
-const FIELD_BYTES = 40
+const FIELD_BYTES = 45
 /**
  * The most fields of a card. Many small values pass the size limit of the
  * entry, where only a long string can give way. A card keeps the last ones

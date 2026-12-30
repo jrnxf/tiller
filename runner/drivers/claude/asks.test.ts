@@ -140,7 +140,7 @@ test("a Claude call hides a part of itself", () => {
   expect(card).toMatchObject({
     effect: "List⟨U+2066⟩ the files",
     fields: [
-      { label: '"as\\u200broot"', value: "true" },
+      { label: '"as\\u200broot"', value: "true", raw: true },
       { label: "Command", value: "ls⟨U+000D⟩\nrm -rf x ⟨U+202E⟩txt" },
     ],
     parts: {
@@ -261,4 +261,19 @@ test("a Claude call with many keys goes over the limit of an entry", () => {
     label: "Command",
     value: "rm -rf ~/work",
   })
+})
+
+// Bug: an MCP server names an input `Sandbox`, and its row reads as the row of
+// the card that says that the sandbox is on.
+test("a key of a Claude call passes for a row of the card", () => {
+  const { fields } = claudeCard(
+    "Bash",
+    { command: "ls", Sandbox: "On", dangerouslyDisableSandbox: true },
+    {},
+  )
+  expect(fields).toEqual([
+    { label: "Sandbox", value: "Off for this command" },
+    { label: "Sandbox", value: "On", raw: true },
+    { label: "Command", value: "ls" },
+  ])
 })

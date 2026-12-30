@@ -223,7 +223,13 @@ function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
       )}
       {fields.map((field, index) => (
         <React.Fragment key={`${index}:${field.label}`}>
-          <dt className="min-w-14 wrap-break-word text-muted-foreground">
+          <dt
+            className={cn(
+              "min-w-14 wrap-break-word text-muted-foreground",
+              // A name out of the call, so it cannot pass for a row of the card.
+              field.raw === true && "font-mono text-xs/5",
+            )}
+          >
             {field.label}
           </dt>
           <dd className="min-w-0 wrap-break-word whitespace-pre-wrap text-foreground">

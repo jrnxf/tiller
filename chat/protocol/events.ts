@@ -372,7 +372,17 @@ export type ApprovalState =
   /** The run ended before the owner answered. */
   | "cancelled"
 
-export type ApprovalField = { label: string; value: string }
+export type ApprovalField = {
+  label: string
+  value: string
+  /**
+   * True when the label is a name out of the call, such as a key of an MCP
+   * input, and not a word of the card. The model or a server writes it, so
+   * the app draws it as code: a key `Sandbox` must not look like the
+   * "Sandbox" row of the card.
+   */
+  raw?: boolean
+}
 
 /** The pull request that a card of `pr.open` opens or adds a commit to. */
 export type ApprovalPullRequest = {

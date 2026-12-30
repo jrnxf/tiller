@@ -236,6 +236,7 @@ export const approvalStateSchema = z.enum([
 export const approvalFieldSchema = z.looseObject({
   label: z.string(),
   value: z.string(),
+  raw: z.boolean().optional(),
 })
 
 export const approvalPullRequestSchema = z.looseObject({

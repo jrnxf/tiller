@@ -8,8 +8,10 @@ import { flat, line, lines, partsOf, shownCall, textOf } from "../shown"
 
 import type { JsonObject, TextPart } from "@jrnxf/tiller/chat/protocol"
 
+import type { ShownTexts } from "../shown"
+
 type Input = Record<string, unknown>
-type Field = { label: string; value: TextPart[] }
+type Field = ShownTexts["fields"][number]
 
 /** How the card shows the input of a tool that it knows. */
 type View = {
@@ -92,6 +94,12 @@ function isText(value: unknown): value is string {
   return typeof value === "string"
 }
 
+/** A key that the card has no word for: it shows as it is, as code. */
+function rawField(key: string, value: unknown, mark = ""): Field {
+  const name = key === "" ? '""' : quotedName(key)
+  return { label: `${name}${mark}`, value: valueOf(value), raw: true }
+}
+
 /** A value of the input. An empty text shows as `""`, not as nothing. */
 function valueOf(value: unknown): TextPart[] {
   if (value === "") return ['""']
@@ -138,10 +146,7 @@ function multiEditFields(edits: unknown): Field[] | null {
     for (const [key, value] of Object.entries(edit as Input)) {
       if (key === "old_string" || key === "new_string") continue
       if (key === "replace_all" && value === false) continue
-      fields.push({
-        label: `${quotedName(key)} ${index + 1}`,
-        value: valueOf(value),
-      })
+      fields.push(rawField(key, value, ` ${index + 1}`))
     }
   }
   return fields
@@ -192,10 +197,7 @@ function fieldsOf(toolName: string, input: Input, said: string): Field[] {
   ) {
     left.delete("description")
   }
-  const rest = [...left].map(([key, value]) => ({
-    label: quotedName(key),
-    value: valueOf(value),
-  }))
+  const rest = [...left].map(([key, value]) => rawField(key, value))
   return [...first, ...flags, ...rest, ...(edits ?? []), ...last]
 }
 
