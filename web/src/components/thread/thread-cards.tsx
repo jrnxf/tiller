@@ -288,6 +288,35 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
   })
 }
 
+/** The label of an answer. A value in backticks shows as code. */
+function AnswerLabel({ button }: { button: AnswerButton }) {
+  const [before, code, after, ...more] = button.label.split("`")
+  if (
+    button.labelParts === undefined &&
+    after !== undefined &&
+    more.length === 0
+  ) {
+    return (
+      // One box, so the gap of the button does not come between the pieces.
+      <span>
+        {before}
+        <code className="rounded-sm bg-current/8 box-decoration-clone px-1 font-mono wrap-anywhere">
+          {code}
+        </code>
+        {after}
+      </span>
+    )
+  }
+  return (
+    <ShownText
+      text={button.label}
+      parts={button.labelParts}
+      interactive={false}
+      filled={button.primary}
+    />
+  )
+}
+
 /**
  * What the call does, as the agent wrote it. A long text stops at 8 lines
  * with a "Show more" toggle, so the facts under it (the command itself)
@@ -510,12 +539,7 @@ export function ApprovalCardView({
                 {pending === button.key && (
                   <Spinner aria-label="Sending" className="size-3.5" />
                 )}
-                <ShownText
-                  text={button.label}
-                  parts={button.labelParts}
-                  interactive={false}
-                  filled={button.primary}
-                />
+                <AnswerLabel button={button} />
               </Button>
             ))}
             {!noteOpen && (

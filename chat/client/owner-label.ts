@@ -324,19 +324,24 @@ function cardActions(card: OpenCard): OwnerAction[] {
   }
   // The first `allow_once` option is primary (spec 5.4).
   const primary = options.find((option) => option.kind === "allow_once")
-  return options.map((option, index) => {
+  return options.flatMap((option, index): OwnerAction[] => {
+    // A row shows no whole command, so a grant that lasts waits for the card.
+    // A row holds two buttons, and this one would take the place of Deny.
+    if (option.kind === "allow_always") return []
     const labelParts = partsAt(card.parts?.options, index, options.length)
-    return {
-      kind: "option",
-      label: option.label,
-      ...(labelParts === undefined ? {} : { labelParts }),
-      primary: option === primary,
-      command: {
-        type: "approval.answer",
-        approval: card.id,
-        answer: { option: option.id },
+    return [
+      {
+        kind: "option",
+        label: option.label,
+        ...(labelParts === undefined ? {} : { labelParts }),
+        primary: option === primary,
+        command: {
+          type: "approval.answer",
+          approval: card.id,
+          answer: { option: option.id },
+        },
       },
-    }
+    ]
   })
 }
 

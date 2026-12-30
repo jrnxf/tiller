@@ -65,6 +65,7 @@ import {
   isStored,
   OWNER_PLAN_DENY,
   questionItemsSchema,
+  type ApprovalOption,
   type JsonObject,
   type QuestionItem,
   type ResultEvent,
@@ -87,6 +88,7 @@ import { AskRefused, stoppedResult } from "../../queue/types"
 import { unwritableCall, writable } from "../../thread/cut"
 import { callerRank } from "../../tools/modes"
 import { servedTools, TOOL_SERVERS } from "../../tools/tool"
+import { grantLabel, grantName } from "../grant"
 import { scrubSecrets } from "../scrub"
 import { short, textOf } from "../shown"
 import { claudeCard } from "./asks"
@@ -594,6 +596,9 @@ function permissionModeOf(message: SDKMessage): string | null {
   return typeof mode === "string" ? mode : null
 }
 
+/** The most places of Bash calls that the driver keeps for an ask. */
+const PLACES_MAX = 200
+
 /** The hook matcher of the runner tools: `mcp__thread__send` and the rest. */
 const TOOL_MATCHER = `^mcp__(${TOOL_SERVERS.join("|")})__`
 
@@ -700,6 +705,77 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal) {
   })
 }
 
+/** What a PreToolUse hook says of a Bash call: where and how it runs. */
+type CallPlace = { cwd: string; mode: string | undefined }
+
+/** The keys of a Bash input that do not change what the command does. */
+const QUIET_KEYS = new Set(["command", "description", "timeout"])
+/** The rows of a card that shows a command and nothing else about it. */
+const QUIET_ROWS = new Set(["Command", "description"])
+/**
+ * What Claude Code can say about a call that any grant may answer. Each
+ * other key marks a call that wants a person (an ask rule, a policy, a
+ * path outside the folder, a check that did not run), and so does a key that
+ * a later version adds.
+ */
+const QUIET_FACTS = new Set([
+  "signal",
+  "suggestions",
+  "decisionReason",
+  "title",
+  "displayName",
+  "description",
+  "toolUseID",
+  "agentID",
+  "requestId",
+])
+
+const off = (value: unknown) => value === undefined || value === false
+
+/**
+ * The lasting grant that this call can get or use, or null. The name is the
+ * text of the button, and the key ties it to the folder of the call: the
+ * same `git push` in another folder pushes another repository. The rules
+ * that Claude Code suggests are wider (`git push *`, with the sandbox off
+ * too) and go to a settings file, so none of them is used.
+ */
+function grantOf(
+  ask: ApprovalAsk,
+  input: Record<string, unknown>,
+  options: Parameters<CanUseTool>[2],
+  place: CallPlace | undefined,
+): { name: string; key: string } | null {
+  const { command } = input
+  if (ask.toolName !== "Bash" || typeof command !== "string") return null
+  // No grant answers in plan mode, where the owner wants no work.
+  if (place?.mode === undefined || place.mode === PLAN_MODE) return null
+  const quiet =
+    Object.entries(input).every(([k, v]) => QUIET_KEYS.has(k) || off(v)) &&
+    Object.entries(options).every(
+      ([k, v]) =>
+        QUIET_FACTS.has(k) ||
+        off(v) ||
+        (k === "decisionReasonType" && v === "other"),
+    )
+  // The card shows the whole command, and no reason for a second look.
+  const shown =
+    (ask.fields ?? []).every((field) => QUIET_ROWS.has(field.label)) &&
+    ask.fields?.some((field) => field.value === command) === true
+  if (!quiet || !shown) return null
+  const name = grantName(command)
+  return name === null ? null : { name, key: JSON.stringify([place.cwd, name]) }
+}
+
+/** The answer that keeps the grant. */
+const ALWAYS = "always"
+
+/** The answers of a card that offers a lasting grant. */
+const grantOptions = (name: string): ApprovalOption[] => [
+  { id: "approve", label: "Approve", kind: "allow_once" },
+  { id: ALWAYS, label: grantLabel(name), kind: "allow_always" },
+  { id: "deny", label: "Deny", kind: "reject_once" },
+]
+
 // The note of an approve goes nowhere yet: the SDK allow result has no
 // message. The options work of the drivers spec owns it.
 function permission(
@@ -707,10 +783,13 @@ function permission(
   input: Record<string, unknown>,
   toolUseID: string,
 ): PermissionResult {
-  if (reply.answer === "approve") {
+  // The host refuses an option that the card did not offer.
+  const answer =
+    typeof reply.answer === "string" ? reply.answer : reply.answer.option
+  if (answer === "approve" || answer === ALWAYS) {
     return { behavior: "allow", updatedInput: input, toolUseID }
   }
-  if (reply.answer === "deny") {
+  if (answer === "deny") {
     return {
       behavior: "deny",
       message: reply.note ?? "The owner denied this call.",
@@ -842,6 +921,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // input is open.
   let models = claudeModelChoices(claudeDefault(settingsFolder()))
   let current: Live | null = null
+  // The lasting grants of the owner, by `grantOf`. They live here and in no
+  // file, so they end with the thread, and before it when the runner restarts.
+  const grants = new Set<string>()
+  // The place of each Bash call that can still ask, by its tool use id.
+  const places = new Map<string, CallPlace>()
   // The end of the last query. A new query waits for it, so two Claude Code
   // processes never write one session.
   let last: Promise<void> = Promise.resolve()
@@ -877,6 +961,19 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       )
       return {}
     }
+
+  /** Keeps the folder and the mode of a Bash call: an ask names neither. */
+  const placeHook: HookCallback = async (input) => {
+    if (input.hook_event_name !== "PreToolUse") return {}
+    const { cwd, permission_mode: mode } = input
+    places.set(input.tool_use_id, { cwd, mode })
+    // Most calls never ask, so the oldest ones go.
+    for (const id of places.keys()) {
+      if (places.size <= PLACES_MAX) break
+      places.delete(id)
+    }
+    return {}
+  }
 
   /**
    * Follows `/model` of the owner. Claude Code tells the new model only to
@@ -956,6 +1053,15 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           options,
           turn.steps.get(options.toolUseID) ?? null,
         )
+        const place = places.get(options.toolUseID)
+        places.delete(options.toolUseID)
+        const grant = grantOf(ask, input, options, place)
+        if (grant !== null) {
+          if (grants.has(grant.key)) {
+            return permission({ answer: "approve" }, input, options.toolUseID)
+          }
+          ask.options = grantOptions(grant.name)
+        }
         // An interrupt aborts the signal of an open question (measured on
         // claude 2.1.332, `./fake-query.ts`), so an ask that waits in the
         // lane of the thread behind a stop gets a deny at once.
@@ -963,6 +1069,14 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           sink.approval(turn.id, ask),
           options.signal,
         )
+        const { answer } = reply
+        if (
+          grant !== null &&
+          typeof answer === "object" &&
+          answer.option === ALWAYS
+        ) {
+          grants.add(grant.key)
+        }
         return permission(reply, input, options.toolUseID)
       } catch (error) {
         // A refused ask names its cause, so the agent does not try the same
@@ -1900,6 +2014,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         PreToolUse: [
           { matcher: TOOL_MATCHER, hooks: [modeHook(q)] },
           { matcher: RUN_MATCHER, hooks: [runHook(q)] },
+          { matcher: "^Bash$", hooks: [placeHook] },
         ],
         PostModelSwitch: [{ hooks: [modelHook(q)] }],
       },
