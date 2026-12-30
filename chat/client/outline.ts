@@ -229,13 +229,17 @@ function classifyCommand(raw: string, folder: string | null): CallClass {
   return { kind: "read", paths, via: null }
 }
 
+/** What the class of a call reads of its step. */
+export type CalledTool = Pick<StreamStep, "toolName" | "input"> &
+  Partial<Pick<StreamStep, "partialCommand">>
+
 /**
  * What a call does, and the files it names. `folder` is the work folder of
  * the run (see `workFolder`). A script counts as an edit only when it writes
  * a file inside it.
  */
 export function classifyCall(
-  step: StreamStep,
+  step: CalledTool,
   folder: string | null,
 ): CallClass {
   const input = step.input

@@ -49,7 +49,7 @@ import {
   openCardOf,
   type OpenCard,
 } from "./open-card"
-import { classifyCall, shortPath, workFolder } from "./outline"
+import { classifyCall, shortPath, workFolder, type CalledTool } from "./outline"
 import { limitHolds, limitWindowName } from "./owner-label"
 import { closedQuestionOf, type AnsweredQuestion } from "./question-card"
 import { noticeFromOf, type NoticeFrom } from "./sender"
@@ -394,7 +394,7 @@ function isUserMessage(event: SessionEvent): event is UserMessageEvent {
 }
 
 /** The name of a tool as its definition names it: `thread.start`. */
-function toolNameOf(name: string | null): string | null {
+export function toolNameOf(name: string | null): string | null {
   if (name === null || !name.startsWith("mcp__")) return name
   try {
     return fromSdkName(name)
@@ -486,8 +486,17 @@ function approvalWaits(entries: readonly ThreadEntry[]): Wait[] {
 function verbOf(step: StreamStep, folder: string | null): string {
   if (step.kind === "thinking") return "Thought"
   if (step.kind === "text") return "Said"
-  const child = childStepOf(step)
-  if (child !== null) return child.kind === "start" ? "Start" : "Wait"
+  return callVerb(step, folder)
+}
+
+/**
+ * The verb of a call. The row of a thread reads it too (./latest-line), so a
+ * call has one name in the list and in the thread.
+ */
+export function callVerb(step: CalledTool, folder: string | null): string {
+  const name = toolNameOf(step.toolName)
+  if (name === "thread.start") return "Start"
+  if (name === "thread.wait") return "Wait"
   switch (classifyCall(step, folder).kind) {
     case "read":
       return "Read"
@@ -506,7 +515,7 @@ function verbOf(step: StreamStep, folder: string | null): string {
     case "skill":
       return "Skill"
     case "other":
-      return toolNameOf(step.toolName) ?? "Call"
+      return name ?? "Call"
   }
 }
 

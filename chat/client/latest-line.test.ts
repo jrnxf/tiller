@@ -10,6 +10,7 @@ import {
   type JsonObject,
 } from "../protocol"
 import { latestLineOf } from "./latest-line"
+import { callVerb } from "./thread-turns"
 import { latestEventOf } from "./threads/band"
 import { gapSummary } from "./threads/summaries.fixtures"
 import { callArgument } from "./turns"
@@ -27,24 +28,31 @@ function call(toolName: string, input: JsonObject): Entry[] {
   ]
 }
 
-// Bug: the row named the first plain value of the input, and the step line
-// of the same call names its command, its path or its subagent.
-test("the latest event of a tool call names another argument than its step line", () => {
-  const calls: [string, JsonObject][] = [
-    ["Bash", { description: "Run the tests", command: "cd app && bun test" }],
-    ["Read", { limit: 40, file_path: "src/login.ts" }],
-    ["Grep", { path: "src", pattern: "login" }],
-    ["Agent", { description: "Find the form", subagent_type: "Explore" }],
-    ["pr.open", { title: "Fix the login test", draft: true }],
+// Bug: the row named the first plain value of the input, and the tool in place
+// of the verb: "Bash bun test" in the list, "Run bun test" in the thread.
+test("a row and the step line of its thread name one call in two ways", () => {
+  const calls: [string, JsonObject, string][] = [
+    [
+      "Bash",
+      { description: "Run the tests", command: "cd app && bun test" },
+      "Run bun test",
+    ],
+    ["Bash", { command: "ls src" }, "List ls src"],
+    ["Read", { limit: 40, file_path: "src/login.ts" }, "Read src/login.ts"],
+    ["Write", { content: "a", file_path: "src/a.ts" }, "Edit src/a.ts"],
+    ["Grep", { path: "src", pattern: "login" }, "Search login"],
+    [
+      "Agent",
+      { description: "Find the form", subagent_type: "Explore" },
+      "Agent Explore Find the form",
+    ],
+    ["pr.open", { title: "Fix the login test" }, "pr.open Fix the login test"],
   ]
-  for (const [toolName, input] of calls) {
+  for (const [toolName, input, line] of calls) {
     const { latestEvent } = summaryFactsOf(call(toolName, input))
-    // The step line of the thread view, for the same call.
-    const step = { toolName, input } as StreamStep
-    expect({ toolName, line: latestLineOf(latestEvent) }).toEqual({
-      toolName,
-      line: `${toolName} ${callArgument(step)}`,
-    })
+    expect(latestLineOf(latestEvent)).toBe(line)
+    const step = { kind: "tool", toolName, input } as StreamStep
+    expect(`${callVerb(step, null)} ${callArgument(step)}`).toBe(line)
   }
 
   // The acceptance check of the issue: a Bash call as `claude` writes it.
