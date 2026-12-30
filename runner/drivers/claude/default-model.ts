@@ -163,14 +163,21 @@ function settingsOf(folder: string | null, env: Env): unknown {
   )
 }
 
-/** Keeps the model that the default of a folder ran, from an init frame. */
-export function reportDefaultModel(
+/** A folder and the name that its settings give for the default now. */
+export function defaultKey(
   folder: string | null,
-  model: string,
   env: Env = process.env,
-) {
-  const name = namedModel(env, settingsOf(folder, env))
-  reported.set(reportKey(folder, name), model)
+): string {
+  return reportKey(folder, namedModel(env, settingsOf(folder, env)))
+}
+
+/**
+ * Keeps the model that the default of a folder ran, from an init frame.
+ * `key` is the `defaultKey` from the start of the query: the settings can
+ * name another model by the time of the frame.
+ */
+export function reportDefaultModel(key: string, model: string) {
+  reported.set(key, model)
 }
 
 /**

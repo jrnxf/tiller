@@ -95,6 +95,7 @@ import { makeCommandList } from "./commands"
 import {
   claudeDefault,
   claudeModelChoices,
+  defaultKey,
   defaultModelName,
   modelRowOf,
   reportDefaultModel,
@@ -336,8 +337,11 @@ type Live = {
   options: ClaudeThreadOptions
   /** The query started in the mode bypassPermissions, with its flag. */
   bypass: boolean
-  /** The next init frame names the model of the default of the folder. */
-  asksDefault: boolean
+  /**
+   * Set while the next init frame names the model of the default of the
+   * folder: the `defaultKey` from the start of the query.
+   */
+  asksDefault: string | null
   /**
    * The permission mode that Claude Code reported last, in the init of a
    * turn or in a status message, or null before the first. It can differ
@@ -2023,6 +2027,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       q.asksDefault =
         options.model === undefined &&
         (resume === null || started.model !== undefined)
+          ? defaultKey(settingsFolder())
+          : null
       readModels()
       const running = query({ prompt: q.input.iterable, options: started })
       q.query = running
@@ -2115,9 +2121,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         }
         if (message.type === "system" && message.subtype === "init") {
           // A turn that names no model runs the default of Claude Code.
-          if (q.asksDefault) reportDefaultModel(settingsFolder(), message.model)
+          if (q.asksDefault !== null) {
+            reportDefaultModel(q.asksDefault, message.model)
+          }
           // Only the first turn: Claude Code can fall back to another model.
-          q.asksDefault = false
+          q.asksDefault = null
           readModels()
           commandList.tags({
             skills: message.skills,
@@ -2372,7 +2380,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       first: id,
       options,
       bypass: options.mode === "bypassPermissions",
-      asksDefault: false,
+      asksDefault: null,
       mode: null,
       files: null,
       run: null,

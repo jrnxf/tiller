@@ -15,6 +15,7 @@ import {
   claudeDefault,
   claudeDefaultOf,
   claudeModelChoices,
+  defaultKey,
   defaultModelName,
   reportDefaultModel,
 } from "./default-model"
@@ -147,11 +148,15 @@ describe("the default of a folder", () => {
 
   test("a report names no other folder, and ends with a new setting", () => {
     put("user", "settings.json", {})
-    reportDefaultModel(join(root, "one"), "claude-sonnet-5-5", env)
+    const started = defaultKey(join(root, "one"), env)
+    reportDefaultModel(started, "claude-sonnet-5-5")
     expect(modelIn("one")).toBe("claude-sonnet-5-5")
     expect(modelIn("two")).toBeUndefined()
     expect(modelIn(null)).toBeUndefined()
     put("one/.claude", "settings.json", { model: "haiku" })
+    expect(modelIn("one")).toBe("claude-haiku-5-5")
+    // The frame of a query that started before the change can come after it.
+    reportDefaultModel(started, "claude-sonnet-5-5")
     expect(modelIn("one")).toBe("claude-haiku-5-5")
   })
 })
