@@ -32,11 +32,6 @@ import { isPhoneNow } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
-/** The address of a draft on the new thread page (spec 3.6). */
-const searchOf = (draft: string): { settings?: string; draft: string } => ({
-  draft,
-})
-
 /** The id of the draft that the page shows, or null. */
 function useOpenDraft(): string | null {
   return useRouterState({
@@ -86,7 +81,7 @@ function useDiscard() {
           if (!open) return
           void navigate({
             to: newThreadTo(isPhoneNow()),
-            search: searchOf(draft.id),
+            search: { draft: draft.id },
           })
         },
       },
@@ -206,7 +201,7 @@ function Row({
       >
         <Link
           to={newThreadTo(phone)}
-          search={searchOf(draft.id)}
+          search={{ draft: draft.id }}
           onClick={onNavigate}
           draggable={false}
           data-selected={open || undefined}
