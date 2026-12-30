@@ -161,12 +161,19 @@ export function rowsOfAnchor(
 /** A diff of two diffs stops after so many changed rows: it blocks the page. */
 const MOVED_MOST = 2000
 
+/** The lines on each side of a range that say which copy is the same one. */
+const ROUND_MOST = 50
+
+/** A block that moved has at least so many lines with words round the range. */
+const ROUND_LEAST = 2
+
 /**
  * The rows `from` to `to` of a diff, as a later diff of the file has them.
  * Null when one of the lines is gone. The lines keep their place among the
- * lines around them, so of two equal lines the right one comes back. A range
- * on one file reads the lines of that file: a context line that turns into an
- * added line is the same line there.
+ * lines around them, so of two equal lines the right one comes back. When
+ * their block went to another place, the copy with the same lines round it
+ * is the right one. A range on one file reads the lines of that file: a
+ * context line that turns into an added line is the same line there.
  */
 export function movedRows(
   before: readonly DiffLine[],
@@ -174,11 +181,11 @@ export function movedRows(
   after: readonly DiffLine[],
 ): [number, number] | null {
   if (before === after) return [from, to]
-  const top = before[from]
-  const bottom = before[to]
-  if (!isCodeLine(top) || !isCodeLine(bottom)) return null
-  const side = sideOf(bottom, top)
-  const one = sideOf(top, bottom) === side
+  const upper = before[from]
+  const lower = before[to]
+  if (!isCodeLine(upper) || !isCodeLine(lower)) return null
+  const side = sideOf(lower, upper)
+  const one = sideOf(upper, lower) === side
   /** The rows of the range's file, by index, with the text to compare. */
   const rowsOf = (lines: readonly DiffLine[]) =>
     lines.flatMap((line, index) => {
@@ -196,27 +203,74 @@ export function movedRows(
     { maxEditLength: MOVED_MOST },
   )
   if (parts === undefined) return null
+  /** By place in `old` and `now`, and back. */
   const moved = new Map<number, number>()
+  const back = new Map<number, number>()
   let oldAt = 0
   let nowAt = 0
   for (const { added, removed, value } of parts) {
     if (!added && !removed) {
       for (let step = 0; step < value.length; step++) {
-        const start = old[oldAt + step]
-        const end = now[nowAt + step]
-        if (start !== undefined && end !== undefined) {
-          moved.set(start.index, end.index)
-        }
+        moved.set(oldAt + step, nowAt + step)
+        back.set(nowAt + step, oldAt + step)
       }
     }
     if (!added) oldAt += value.length
     if (!removed) nowAt += value.length
   }
-  const picked = old.filter(({ index }) => index >= from && index <= to)
-  if (picked.some(({ index }) => !moved.has(index))) return null
-  const first = moved.get(from)
-  const last = moved.get(to)
-  return first === undefined || last === undefined ? null : [first, last]
+  const first = old.findIndex(({ index }) => index === from)
+  const last = old.findIndex(({ index }) => index === to)
+  const range = old.slice(first, last + 1)
+
+  /** The lines with words that are the same round two ranges. */
+  const round = (oldFirst: number, oldLast: number, lo: number, hi: number) => {
+    let count = 0
+    for (const [one, two, way] of [
+      [oldFirst, lo, -1],
+      [oldLast, hi, 1],
+    ] as const)
+      for (let far = way; Math.abs(far) <= ROUND_MOST; far += way) {
+        const text = old[one + far]?.text
+        if (text === undefined || text !== now[two + far]?.text) break
+        if (/[\p{L}\p{N}]/u.test(text)) count += 1
+      }
+    return count
+  }
+
+  const lo = moved.get(first)
+  const hi = moved.get(last)
+  let best: [number, number] | null =
+    lo !== undefined &&
+    hi !== undefined &&
+    range.every((_, step) => moved.has(first + step))
+      ? [lo, hi]
+      : null
+  let most =
+    best === null
+      ? ROUND_LEAST - 1
+      : Math.max(ROUND_LEAST - 1, round(first, last, ...best))
+  const [start] = range
+  for (const [at, row] of now.entries()) {
+    if (row.text !== start?.text || at === lo) continue
+    if (range.some(({ text }, step) => now[at + step]?.text !== text)) continue
+    const end = at + range.length - 1
+    const score = round(first, last, at, end)
+    if (score <= most) continue
+    // The copy is another line that stayed, with as many lines round it.
+    const other = back.get(at)
+    if (
+      other !== undefined &&
+      round(other, other + range.length - 1, at, end) >= score
+    )
+      continue
+    best = [at, end]
+    most = score
+  }
+  const top = now[best?.[0] ?? -1]
+  const bottom = now[best?.[1] ?? -1]
+  return top === undefined || bottom === undefined
+    ? null
+    : [top.index, bottom.index]
 }
 
 /**

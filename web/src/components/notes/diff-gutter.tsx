@@ -15,6 +15,7 @@ import { MessageSquareIcon, PlusIcon } from "lucide-react"
 import * as React from "react"
 import { flushSync } from "react-dom"
 
+import { CodeText } from "./code-text"
 import {
   diffAnchorOf,
   isCodeLine,
@@ -488,16 +489,22 @@ function NotedRows({
     }
   }, [sheetOpen])
   // The picked rows stay above the sheet, also after a step of the pick or
-  // a change of the height of the sheet.
+  // a change of the height of the sheet. The owner can scroll away to read:
+  // then only a new pick brings the rows back, and no change of the diff.
+  const asked = note ?? bare
   React.useEffect(() => {
-    if (!sheetOpen || pick === null) return
+    if (!sheetOpen || asked === null) return
+    let picked = asked !== first && !(open && field.came())
     const observer = new ResizeObserver(() => {
+      const pick = pickRef.current
+      if (pick === null) return
       const top = cells.current.get(`lead:${Math.min(pick.a, pick.b)}`)
       const bottom = cells.current.get(`lead:${Math.max(pick.a, pick.b)}`)
       if (top === undefined || bottom === undefined || sheet.current === null) {
         return
       }
-      keepAboveSheet(top, bottom, sheet.current)
+      keepAboveSheet(top, bottom, sheet.current, picked)
+      picked = false
     })
     // The sheet mounts with this render: it is there one frame later. The
     // observer runs once at the start, then at each change of its height.
@@ -508,7 +515,7 @@ function NotedRows({
       cancelAnimationFrame(frame)
       observer.disconnect()
     }
-  }, [sheetOpen, pick])
+  }, [sheetOpen, asked, first, open, field])
   // A tap on a row of a phone: where and when the press started.
   const tap = React.useRef<{ x: number; y: number; at: number } | null>(null)
   React.useEffect(() => {
@@ -1432,7 +1439,7 @@ function RowsView({
           data-slot="code-block-line-content"
           className={cn(textClass, "whitespace-pre")}
         >
-          {line.text}
+          <CodeText text={line.text} />
         </span>
         <NoteBadge count={notesAt(gutter, index, "u")} />
       </span>
@@ -1496,7 +1503,7 @@ function RowsView({
           data-slot="code-block-line-content"
           className={cn(textClass, "truncate whitespace-pre")}
         >
-          {line.text}
+          <CodeText text={line.text} />
         </span>
         <NoteBadge count={notesAt(gutter, index, side)} />
       </span>

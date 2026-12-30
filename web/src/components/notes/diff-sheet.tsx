@@ -301,9 +301,16 @@ export function keepAboveSheet(
   top: HTMLElement,
   bottom: HTMLElement,
   sheet: HTMLElement,
+  /** False: rows that are out of the view stay there. */
+  brings: boolean,
 ) {
   const scroller = scrollParent(bottom)
   if (scroller === null) return
+  const view = scroller.getBoundingClientRect()
+  const isOut =
+    bottom.getBoundingClientRect().bottom <= view.top ||
+    top.getBoundingClientRect().top >= view.bottom
+  if (isOut && !brings) return
   const edge = window.innerHeight - sheet.offsetHeight
   const low = bottom.getBoundingClientRect().bottom
   if (low > edge - 24) {

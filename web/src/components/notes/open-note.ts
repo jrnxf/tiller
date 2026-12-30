@@ -82,6 +82,8 @@ export function createOpenNotes() {
     /** Where the field that opens takes the focus. Null for no focus. */
     caret: (): Caret | null =>
       moved === undefined ? [words.length, words.length] : moved,
+    /** The note came to its file by itself, with a rename. */
+    came: () => moved !== undefined,
     /** The words, as they are now. A key press tells no reader. */
     words: () => words,
     say: (next: string) => {

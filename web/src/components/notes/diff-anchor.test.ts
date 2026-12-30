@@ -97,6 +97,36 @@ describe("movedRows", () => {
     expect(movedRows(before, [1, 2], after)).toEqual([3, 4])
   })
 
+  // Bug: my note is on the `}` of a function, the agent moves the function
+  // below another one, and the note loses its line or takes the wrong `}`.
+  test("a line follows its block to another place, past an equal line", () => {
+    const block = (name: string, count: number) => [
+      `+${name}() {`,
+      ...Array.from({ length: count }, (_, at) => `+  ${name}${at}()`),
+      "+}",
+    ]
+    const [a, b, c] = [block("a", 6), block("b", 9), block("c", 4)]
+    const code = (...parts: string[][]) =>
+      rows("@@ -0,0 +1,25 @@", ...parts.flat())
+    const old = code(a, b, c)
+    const end = a.length - 1
+    // Rows of the diff start at 0. The `}` of `a` is its last row.
+    expect(movedRows(old, [end, end], code(b, a, c))).toEqual([
+      b.length + end,
+      b.length + end,
+    ])
+    expect(movedRows(old, [end, end], code(b, c, a))).toEqual([
+      b.length + c.length + end,
+      b.length + c.length + end,
+    ])
+    // The block that did not move keeps its own `}`.
+    const last = a.length + b.length - 1
+    expect(movedRows(old, [last, last], code(b, a, c))).toEqual([
+      b.length - 1,
+      b.length - 1,
+    ])
+  })
+
   test("a range with a line that is gone is gone", () => {
     const after = rows(
       "@@ -1,5 +1,5 @@",

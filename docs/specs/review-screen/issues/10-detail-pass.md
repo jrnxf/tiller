@@ -1,6 +1,6 @@
 # The detail pass
 
-Status: part 1 built. The rest waits for the drawer answer and for the speed of large diffs. See "What is left".
+Status: part 1 built, and points 1 to 7 and 18 of part 2. The rest is in "What is left". A part of it waits for the drawer answer.
 
 Wave 5. Spec: [the review screen](../spec.md), sections 3.10, 3.11 and 7. Depends on: issues 05 to 09.
 
@@ -37,20 +37,26 @@ Each fix that is not part of the review screen goes in a commit of its own.
 - A thread with no git repository says so. A first read that fails shows no empty rail and does not announce "0 files changed".
 - One whole run in WebKit on Linux gave the same results as Chromium.
 
+## Built in part 2: lines and notes stay in place
+
+The points keep their numbers. Each value is the distance that the line moved, in Chromium and in WebKit on Linux, on a production build.
+
+| Point | Before | After | Cause |
+| --- | --- | --- | --- |
+| 1. An edit of a file that was just marked with `v` | 153.5px | 0.5px | At the start of the page the view held no line. The edit opened the first file again above the line. |
+| 2. The note sheet of a phone pulls the view | 2,114px | 0.5px | Each new diff put the picked rows above the sheet again, also when the owner read another part. |
+| 3. A pair forms round an open note | 5,907px | 0px | The view held the line at the top, and the note went to another file with its line. |
+| 3. An edit between the top of the view and an open note | 78 to 780px | 0.5px | The same. The line of the note is the one that the owner looks at, so the view holds it. |
+| 4. A rename in a file of equal blocks (WebKit only) | 975px | 0px | The box of the old file left the page, and WebKit moved the page for it a second time. |
+| 5. A note on the `}` of a block that moves | The note lost its line | It stays on its `}` | The lines were compared in order only. Now the copy with the same lines round it wins. |
+| 6. The last short file, an edit at its first line | 78px | 0px | The last file takes the height of the view, so new lines in it made the page no longer. |
+| 7. Right-to-left text, and bidi control characters | Another order on screen, and no mark | The order of the code, and a mark | The line was one run of text. |
+| 18. Many lines change above, with wrap on (Chromium, 1440px, 10,000 lines) | Unified 273 and 312px, split 546 and 624px | 0px | Chromium laid out the next rows above only after the view was put back, and their wrapped lines made them higher. The code that lays out these rows also measured the room above from two moments, so it stopped too early. |
+| No line near the view stays | Plain rows for 1 or 2 frames | None | The part of the diff in view was found from the lines that stay, and there were none. |
+
+Point 1 was 137px in the first check, and point 4 was 198px. Their exact files are not known, so the cases above were made again.
+
 ## What is left
-
-For the scroll and anchor code:
-
-1. Point 8: an edit of a file that was just marked with `v` moves the line under the eye by 137px.
-2. Point 9: at 390px, the open sheet of a note pulls the view when a pair forms in another file.
-3. The view follows an open note only when its file is at the top edge (`use-review-scroll.ts`). A pair that forms moved the view by 7,400px, and a pair that splits by 8,500px. Fix: when the line of the note is in view, hold that line.
-4. A rename with an open note moved the view by 198px in a file of near-equal blocks (`diff-move.ts`).
-5. A note on a line `}` stays on its old line number when its block moves (`diff-anchor.ts`, `movedRows`), and a note can follow a wrong equal line when two functions swap. Fix: compare the lines round it.
-6. The last short file at the end of the page moves by 78px on an edit at its first line.
-
-For the drawing of a diff:
-
-7. Right-to-left text in a line of code changes the order of the tokens on screen: `"שלום" // تعليق`. Fix: isolate each token (`unicode-bidi`), and show a mark for a bidi control character.
 
 For the list, the header and the dock:
 
@@ -68,10 +74,9 @@ For the app:
 16. The full view of an image (`file-viewer.tsx`): keep room for the longest title only while it fits in half of the view, and put the count line in the hidden copies.
 17. The destructive item of a menu has the old see-through fill while focused: about 4.1 in the Smoke theme by calculation. Fix: the fill of the destructive button.
 
-For the scroll and anchor code, found in issue 11. Both faults are older than it, and their causes are not measured:
+For the scroll and anchor code:
 
-18. With wrap on, the line under the eye moves when many lines above it change in a diff of 10,000 lines. In Chromium at 1440px, 500 lines that go away move it by 312px in the unified view, and one check saw 624px in the split view. 450 new lines above and below also move it by 312px in the unified view.
-19. In WebKit at 390px, unified with no wrap, the line under the eye moves by 58.5px when 500 lines above it go away, and when a file grows from 90 to 10,000 rows.
+19. With wrap on, a change of the count of digits of the line numbers moves a line that is not at the top. In WebKit at 390px it moves by 58.5px when a file goes from 10,000 to 9,500 rows, and when it grows from 90 to 10,000 rows. The line at the top keeps its place. The column of the numbers gets wider or narrower (the text goes from 322 to 329px, or from 334 to 322px), so each long row between the two lines can wrap at another word: 3 rows of 19.5px. It stays as it is. A column with a fixed width takes room from the code on each phone, and the change is rare.
 
 After the drawer answer: look again at the frame, its motion, its focus, and which part takes a letter key while the drawer is collapsed.
 

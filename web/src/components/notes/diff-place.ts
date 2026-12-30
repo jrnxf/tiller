@@ -44,12 +44,21 @@ export function lineTop(box: Element, line: number): number | null {
 const laidOut = new WeakMap<HTMLElement, number>()
 
 /**
- * Lays out the chunks round a line, up to `room` px to each side. The browser
- * skips a new chunk until its next frame, and gives it a height that knows no
- * wrapped line. The page would end too early then, and a scroll near its end
- * would stop short.
+ * How many views above a line the chunks lay out. Chromium lays out a chunk
+ * that it skips well before the chunk comes into the view. Above the view,
+ * each wrapped line of such a chunk then moves the line in the next frame.
  */
-export function layOutNear(box: Element, line: number, room: number): void {
+const VIEWS_ABOVE = 2
+
+const topOf = (one: Element) => one.getBoundingClientRect().top
+
+/**
+ * Lays out the chunks round a line of a view that is `view` px high. The
+ * browser skips a new chunk until its next frame, and gives it a height that
+ * knows no wrapped line. The page would end too early then, and a scroll near
+ * its end would stop short.
+ */
+export function layOutNear(box: Element, line: number, view: number): void {
   const chunks = box.querySelectorAll<HTMLElement>("[data-chunk]")
   // In the split layout a row can hold two lines, so the row says its chunk.
   const row = box.querySelector(`[data-line="${line}"]`)
@@ -61,14 +70,16 @@ export function layOutNear(box: Element, line: number, room: number): void {
   const first = chunks[own]
   if (first === undefined) return
   layOut(first)
-  const y = (row ?? first).getBoundingClientRect().top
-  for (let at = own; at + 1 < chunks.length; at += 1) {
-    if ((chunks[at]?.getBoundingClientRect().bottom ?? 0) > y + room) break
-    layOut(chunks[at + 1])
+  // Each step of the layout can move the page, so a distance comes from two
+  // places that are read together.
+  const inChunk = topOf(row ?? first) - topOf(first)
+  let below = first.getBoundingClientRect().height - inChunk
+  for (let at = own + 1; at < chunks.length && below <= view; at += 1) {
+    layOut(chunks[at])
+    below += chunks[at]?.getBoundingClientRect().height ?? 0
   }
-  // A chunk above grows and moves the line, so this counts from the chunk.
-  let above = y - first.getBoundingClientRect().top
-  for (let at = own - 1; at >= 0 && above < room; at -= 1) {
+  let above = inChunk
+  for (let at = own - 1; at >= 0 && above < view * VIEWS_ABOVE; at -= 1) {
     layOut(chunks[at])
     above += chunks[at]?.getBoundingClientRect().height ?? 0
   }
