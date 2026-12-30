@@ -12,26 +12,32 @@ import type { ReviewFile } from "@/api/review"
 /** The counts of a file row: in the meta size and the UI font (round 12). */
 export const COUNTS = "shrink-0 gap-1.25 font-sans meta-size"
 
+/** The color of a mark that says a fact, not a state: "quoted name". */
+export const QUIET_MARK = "bg-muted text-muted-foreground"
+
 /** "+12 −3": the lines that a change added and removed. */
 export function Counts({
   added,
   removed,
+  short = false,
   className,
 }: {
   added: number
   removed: number
+  /** Leaves out a side that is zero. */
+  short?: boolean
   className?: string
 }) {
   return (
     <span className={cn("inline-flex gap-1 font-mono num", className)}>
-      <span className="text-pass">+{added}</span>
-      <span
-        className={
-          removed > 0 ? "text-destructive" : "text-muted-foreground/70"
-        }
-      >
-        −{removed}
-      </span>
+      {(added > 0 || !short) && <span className="text-pass">+{added}</span>}
+      {(removed > 0 || !short) && (
+        <span
+          className={removed > 0 ? "text-destructive" : "text-muted-foreground"}
+        >
+          −{removed}
+        </span>
+      )}
     </span>
   )
 }
@@ -52,7 +58,7 @@ export function FileMark({
   room?: { text: string; icon: string }
 }) {
   const color =
-    tone === "pass" ? "bg-pass/12 text-pass" : "bg-fail/12 text-fail"
+    tone === "pass" ? "bg-pass-soft text-pass" : "bg-fail-soft text-fail"
   const Icon = word === "new" ? PlusIcon : MinusIcon
   return (
     <>
@@ -131,6 +137,8 @@ type Facts = {
   file: ReviewFile
   /** The counts of the diff, for a file that the list did not count. */
   counted?: { added: number; removed: number }
+  /** Says "not counted" for a file with no count. A header reads its diff. */
+  says?: boolean
 }
 
 /** The marks and the counts after the name of a file of the review. */
@@ -149,7 +157,10 @@ export function FileMarks({ file }: Pick<Facts, "file">) {
       {file.unreadable && (
         <span
           title="Git quotes this name"
-          className="inline-flex h-4 shrink-0 items-center rounded bg-muted px-1 meta-size text-muted-foreground"
+          className={cn(
+            "inline-flex h-4 shrink-0 items-center rounded px-1 meta-size",
+            QUIET_MARK,
+          )}
         >
           quoted name
         </span>
@@ -158,7 +169,10 @@ export function FileMarks({ file }: Pick<Facts, "file">) {
       {file.from !== undefined && (
         <span
           title={`Renamed from ${file.from}`}
-          className="inline-flex h-4 shrink-0 items-center rounded bg-muted px-1 meta-size text-muted-foreground"
+          className={cn(
+            "inline-flex h-4 shrink-0 items-center rounded px-1 meta-size",
+            QUIET_MARK,
+          )}
         >
           renamed
         </span>
@@ -177,15 +191,17 @@ export function FileMarks({ file }: Pick<Facts, "file">) {
 }
 
 /** The counts of a file, or the word that stands for them. */
-export function FileCounts({ file, counted }: Facts) {
-  const word = countsWord(file)
+export function FileCounts({ file, counted, says = false }: Facts) {
+  const word =
+    countsWord(file) ?? (says && file.uncounted ? "not counted" : null)
   if (word !== null)
     return (
       <span className="shrink-0 meta-size text-muted-foreground">{word}</span>
     )
   const all = file.uncounted ? counted : file
-  // A file that only moved has no line to count: "renamed" says it all.
-  const still = file.from !== undefined && all?.added === 0 && !all.removed
-  if (all === undefined || still) return null
-  return <Counts added={all.added} removed={all.removed} className={COUNTS} />
+  // An empty file, or a file that only moved, has no line to count.
+  if (all === undefined || all.added + all.removed === 0) return null
+  return (
+    <Counts short added={all.added} removed={all.removed} className={COUNTS} />
+  )
 }
