@@ -8,6 +8,11 @@ import type { z } from "zod"
 
 const maxLineBytes = 64 * 1024 * 1024
 
+/** The process ended with open requests. The message says why. */
+export class CodexEnded extends Error {}
+/** The message when the process ended by itself. */
+export const CODEX_EXITED = "Codex exited."
+
 type Message = z.infer<typeof incoming>
 type Pending = {
   method: string
@@ -25,6 +30,11 @@ export function startCodex(
     /** Return false for a method the driver does not handle. */
     handle?: (message: Message) => boolean
     log?: (line: string) => void
+    /**
+     * The most bytes that Codex prints in the life of the process. Over it, the
+     * process ends. For a check only: a thread has no limit.
+     */
+    maxOutput?: number
   } = {},
 ) {
   // The detached leader owns this group. Signal it no later than the exit
@@ -41,12 +51,12 @@ export function startCodex(
   const pending = new Map<number, Pending>()
   let next = 0
   let ended = false
-  let failure = "Codex exited."
+  let failure = CODEX_EXITED
   const exited = new Promise<void>((resolve) => {
     function finish() {
       ended = true
       for (const request of pending.values()) {
-        request.reject(new Error(failure))
+        request.reject(new CodexEnded(failure))
       }
       pending.clear()
       resolve()
@@ -113,6 +123,7 @@ export function startCodex(
   }
   let parts: Buffer[] = []
   let bytes = 0
+  let printed = 0
   function readLine() {
     const line = Buffer.concat(parts, bytes).toString()
     parts = []
@@ -127,6 +138,15 @@ export function startCodex(
   }
   child.stdout.on("error", close)
   child.stdout.on("data", (chunk: Buffer) => {
+    printed += chunk.length
+    if (options.maxOutput !== undefined && printed > options.maxOutput) {
+      failure = "Printed too much, so the check stopped it."
+      parts = []
+      void close()
+      // A process outside the group can print on after the kill.
+      child.stdout.destroy()
+      return
+    }
     let start = 0
     while (start < chunk.length) {
       const newline = chunk.indexOf(10, start)
@@ -149,7 +169,7 @@ export function startCodex(
   })
 
   function write(message: unknown) {
-    if (ended) throw new Error(failure)
+    if (ended) throw new CodexEnded(failure)
     child.stdin.write(JSON.stringify(message) + "\n")
   }
   function reply(

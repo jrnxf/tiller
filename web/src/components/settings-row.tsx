@@ -18,11 +18,14 @@ import { cn } from "@/lib/utils"
 export function SettingRow({
   title,
   description,
+  narrow = false,
   children,
   ...props
 }: {
   title: React.ReactNode
   description?: React.ReactNode
+  /** The text is short: a wide control stays beside it on a phone. */
+  narrow?: boolean
   children: React.ReactNode
 } & Omit<React.ComponentProps<"div">, "title">) {
   const id = React.useId()
@@ -34,7 +37,12 @@ export function SettingRow({
       {...props}
     >
       {/* The text keeps 12rem, so on a narrow screen the control wraps under it. */}
-      <div className="flex min-w-0 grow basis-48 flex-col gap-0.5">
+      <div
+        className={cn(
+          "flex min-w-0 grow flex-col gap-0.5",
+          narrow ? "basis-32" : "basis-48",
+        )}
+      >
         <p id={id} className="text-ui leading-5 font-medium">
           {title}
         </p>

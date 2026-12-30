@@ -61,7 +61,7 @@ The owner approved a full mock of the dialog on 2026-12-26. The picks:
 | App | Shortcut | `shortcut` | The global shortcut | The group Shortcut (shell only) |
 | Where work runs | Machines | `machines` | The machine cards. Details: `this-mac`, `host`, a remote machine by its id | The screen Machines, and the groups This Mac and Hub |
 | Where work runs | Repositories | `repositories` | The table and the repository marks. Detail: a repository by `owner/name` | The screen Repositories, its settings page, and the group Repositories |
-| Where work runs | Providers | `providers` | The agents on this Mac | The group Providers |
+| Where work runs | Providers | `providers` | One row for each agent on this Mac: version, sign-in, default model, or its problem and the fix | The group Providers |
 | Where work runs | Automations | `automations` | Empty in this build. Automations issue 19 fills it | New |
 | Account | Usage | `usage` | The plan windows of each provider | The screen Usage |
 | Account | Devices | `devices` | The paired devices, and Sign out in the browser | The groups Devices and This device |

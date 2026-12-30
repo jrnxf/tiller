@@ -1,19 +1,32 @@
-// The Providers group of Settings (more drivers issue 11, spec 5.10): each
-// ACP agent that the owner added, with its state and a Remove button, and
-// the Add agent form. The add answers when the runner has stored the agent,
-// and the check runs after, as VS Code and Claude Code do for an MCP server:
-// the row shows "Checking…" until the list that the screen reads again
-// holds the result. The runner never gives back a value of the
-// environment: the row shows only the names, masked.
+// The Providers group of Settings (more drivers spec 5.7 and 5.10): one row
+// for each agent of the runner, then the Add agent form. A row says the
+// version, the sign-in and the default model of new threads. An agent with a
+// problem says it, with the command that fixes it. The runner checks an agent
+// again while the page is open, so a row follows a fix in a terminal with no
+// restart. The runner never gives back a value of the environment of an added
+// agent: the row shows only the names, masked.
 import {
+  lastModel,
+  newThreadModelPick,
   parseAcpAgentDraft,
+  providerAnywhere,
+  withLastModel,
   type AcpAgentDraft,
 } from "@jrnxf/tiller/chat/client"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
-import { sendAcpCommand, useAcpAgents } from "@/api/acp-agents"
-import { SettingRow } from "@/components/settings-row"
+import {
+  agentsShape,
+  sendAcpCommand,
+  useAcpAgents,
+  type AgentShape,
+  type AgentsRead,
+} from "@/api/acp-agents"
+import { appSettings, useAppSettings } from "@/api/new-thread-ports"
+import { protocolRepositoriesQuery } from "@/api/protocol-source"
+import { PlainValue, SettingRow } from "@/components/settings-row"
+import { Pick } from "@/components/thread/pick"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,6 +38,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { CodeBlockCopyButton } from "@/components/ui/code-block"
 import {
   Dialog,
   DialogContent,
@@ -35,11 +49,14 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
+import { savedHeight, useSavedBox } from "@/hooks/use-saved-box"
+import { cn } from "@/lib/utils"
 
-import type { ProviderInfo } from "@jrnxf/tiller/chat/protocol"
+import type { AgentStatus, ProviderInfo } from "@jrnxf/tiller/chat/protocol"
 
 /** The text under the environment field (issue 11). */
 export const ENV_NOTE =
@@ -64,11 +81,244 @@ function commandLine(agent: NonNullable<ProviderInfo["agent"]>): string {
     .join(" ")
 }
 
+/** The bar of a line under a title, while its text loads. */
+function LineSkeleton({ className }: { className: string }) {
+  return (
+    <span className="flex h-4.5 items-center">
+      <Skeleton className={className} />
+    </span>
+  )
+}
+
+const ButtonSkeleton = () => <Skeleton aria-hidden className="h-7 w-32" />
+
+/** A command, with a button that copies it. */
+function CommandText({ command }: { command: string }) {
+  return (
+    <>
+      <code className="rounded-sm bg-muted px-1 py-0.5 font-mono wrap-anywhere text-foreground">
+        {command}
+      </code>
+      {/* The button is higher than the line, and must not push it apart. */}
+      <span className="-my-1 inline-flex align-middle">
+        <CodeBlockCopyButton
+          value={command}
+          title="Copy the command"
+          className="relative after:absolute after:-inset-2 after:hidden pointer-coarse:after:block"
+        />
+      </span>
+    </>
+  )
+}
+
+/** What the row says of an agent with no problem. Null: nothing is known. */
+function goodState({ kind, status }: ProviderInfo) {
+  if (status?.signedIn === true)
+    return <span className="text-pass">Signed in</span>
+  // Claude always needs a sign-in, so with no answer about it, "Ready" is a
+  // guess. A Codex with no sign-in needs none, and ACP has no question for it.
+  return kind === "claude" && status !== undefined ? null : "Ready"
+}
+
+/** The version, then the sign-in or the problem with its fix. */
+function StatusLine({
+  provider,
+  status,
+}: {
+  provider: ProviderInfo
+  status: AgentStatus
+}) {
+  const { version, problem, command, toSee } = status
+  const state =
+    problem === undefined ? (
+      goodState(provider)
+    ) : (
+      <span className="text-attn">{problem}</span>
+    )
+  return (
+    <span
+      data-slot="agent-state"
+      // The reason of an added agent can hold lines of its output. Its end can
+      // say what to do, so a long one scrolls.
+      className={cn(
+        "block break-words whitespace-pre-wrap",
+        command === undefined && "max-h-48 overflow-y-auto",
+      )}
+    >
+      {version}
+      {version !== undefined && state !== null && " · "}
+      {state}
+      {command !== undefined && (
+        <>
+          {" Run "}
+          <CommandText command={command} />
+          {toSee === true && " to see why."}
+        </>
+      )}
+    </span>
+  )
+}
+
+/**
+ * The model of a new thread, as the new thread page starts with it. A pick
+ * here is the last pick of the owner there.
+ */
+function ModelControl({ provider }: { provider: ProviderInfo }) {
+  const settings = useAppSettings()
+  const { data: rows, isPending } = useQuery(protocolRepositoriesQuery)
+  // The settings of a folder can name another default model of Claude.
+  if (provider.kind === "claude" && isPending) return <ButtonSkeleton />
+  const here = providerAnywhere(provider, rows ?? null)
+  const model = lastModel(settings, here)
+  const pick = newThreadModelPick(
+    here,
+    model,
+    model === null ? undefined : settings.lastEfforts[here.id],
+  )
+  if (here.models.length === 1) return <PlainValue>{pick.label}</PlainValue>
+  return (
+    <Pick
+      pick={pick}
+      label={`${here.label} model`}
+      side="bottom"
+      trigger={
+        <Button
+          variant="outline"
+          size="sm"
+          data-slot="agent-model"
+          className="max-w-full min-w-0 max-sm:max-w-52"
+        />
+      }
+      onPick={(next, option) => {
+        const picked = option === "effort" ? pick.value : next
+        const level =
+          option === "effort"
+            ? next
+            : newThreadModelPick(here, picked, pick.effort?.value).effort?.value
+        appSettings.write(
+          withLastModel(appSettings.read(), here.id, picked, level),
+        )
+      }}
+    />
+  )
+}
+
+/** The state of a provider of a runner that sends no `status`. */
+function statusOf(provider: ProviderInfo): AgentStatus {
+  if (provider.status !== undefined) return provider.status
+  const checking = provider.checking === true
+  return {
+    checked: !checking,
+    checking,
+    ...(provider.ready
+      ? {}
+      : { problem: provider.reason ?? "This agent is not ready." }),
+  }
+}
+
+/**
+ * Keeps the height of a row for the skeleton of the next visit: a problem can
+ * take some lines. A row that still waits takes the saved height, before paint.
+ */
+function useRowHeight(id: string, waits: boolean) {
+  const row = React.useRef<HTMLDivElement>(null)
+  const key = `tiller.agent-row.${id}`
+  useSavedBox(key, () => row.current, !waits)
+  React.useLayoutEffect(() => {
+    const node = row.current
+    if (node === null || !waits) return
+    const height = savedHeight(key, node.clientWidth)
+    if (height === null) return
+    node.style.minHeight = `${height}px`
+    return () => {
+      node.style.minHeight = ""
+    }
+  }, [key, waits])
+  return row
+}
+
 function AgentRow({ provider }: { provider: ProviderInfo }) {
+  const { agent } = provider
+  const status = statusOf(provider)
+  const row = useRowHeight(provider.id, !status.checked)
+  const line = agent === undefined ? null : commandLine(agent)
+  return (
+    <SettingRow
+      ref={row}
+      narrow={agent === undefined && status.problem === undefined}
+      data-slot="agent"
+      data-agent={provider.kind === "acp" ? "acp" : provider.id}
+      data-ready={provider.ready}
+      title={provider.label}
+      description={
+        <>
+          {status.checked ? (
+            <StatusLine provider={provider} status={status} />
+          ) : (
+            <LineSkeleton className="h-3 w-40" />
+          )}
+          {agent !== undefined && line !== null && (
+            <span className="mt-0.5 block font-mono wrap-anywhere">
+              {status.checked && status.problem !== undefined ? (
+                <CommandText command={line} />
+              ) : (
+                line
+              )}
+              {agent.env.map((name) => (
+                <span key={name} className="block">
+                  {name}={MASK}
+                </span>
+              ))}
+            </span>
+          )}
+        </>
+      }
+    >
+      {status.checked ? (
+        provider.ready &&
+        provider.models.length > 0 && <ModelControl provider={provider} />
+      ) : (
+        <ButtonSkeleton />
+      )}
+      {agent !== undefined && <RemoveAgent provider={provider} />}
+    </SettingRow>
+  )
+}
+
+/** A row before the first answer, in the shape that it will have. */
+function AgentRowSkeleton({ id, env }: AgentShape) {
+  const row = useRowHeight(id, true)
+  return (
+    <div
+      ref={row}
+      data-slot="agent-skeleton"
+      aria-hidden
+      className="flex min-h-13 flex-wrap items-center gap-x-4 gap-y-2 py-2 not-first:border-t"
+    >
+      <div
+        className={cn(
+          "flex min-w-0 grow flex-col gap-0.5",
+          env === null ? "basis-32" : "basis-48",
+        )}
+      >
+        <span className="flex h-5 items-center">
+          <Skeleton className="h-3.5 w-20" />
+        </span>
+        <LineSkeleton className="h-3 w-40 max-w-full" />
+        {Array.from({ length: env === null ? 0 : env + 1 }, (_, at) => (
+          <LineSkeleton key={at} className="h-3 w-56" />
+        ))}
+      </div>
+      <ButtonSkeleton />
+    </div>
+  )
+}
+
+/** The Remove button of an agent that the owner added, and its question. */
+function RemoveAgent({ provider }: { provider: ProviderInfo }) {
   const client = useQueryClient()
   const [confirming, setConfirming] = React.useState(false)
   const [sending, setSending] = React.useState(false)
-  const agent = provider.agent
   const remove = () => {
     setConfirming(false)
     setSending(true)
@@ -87,47 +337,7 @@ function AgentRow({ provider }: { provider: ProviderInfo }) {
       .finally(() => setSending(false))
   }
   return (
-    <SettingRow
-      data-slot="acp-agent"
-      data-ready={provider.ready}
-      title={provider.label}
-      description={
-        <>
-          {provider.checking === true ? (
-            <span
-              data-slot="acp-agent-state"
-              className="flex h-4.5 items-center gap-1"
-            >
-              <Spinner className="size-3" aria-label="Checking" />
-              Checking…
-            </span>
-          ) : (
-            <span
-              data-slot="acp-agent-state"
-              className={
-                provider.ready
-                  ? "block"
-                  : "line-clamp-4 block break-words whitespace-pre-wrap text-destructive"
-              }
-            >
-              {provider.ready
-                ? "Ready."
-                : (provider.reason ?? "This agent is not ready.")}
-            </span>
-          )}
-          {agent !== undefined && (
-            <span className="mt-0.5 block font-mono break-all">
-              {commandLine(agent)}
-              {agent.env.map((name) => (
-                <span key={name} className="block">
-                  {name}={MASK}
-                </span>
-              ))}
-            </span>
-          )}
-        </>
-      }
-    >
+    <>
       <Button
         variant="outline"
         size="sm"
@@ -154,7 +364,7 @@ function AgentRow({ provider }: { provider: ProviderInfo }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </SettingRow>
+    </>
   )
 }
 
@@ -330,28 +540,25 @@ function AddAgentRow() {
   )
 }
 
-/** A list that did not load: the error, and a way to read it again. */
-function AgentsErrorRow({
-  error,
-  retrying,
-  onRetry,
-}: {
-  error: unknown
-  retrying: boolean
-  onRetry: () => void
-}) {
+/** The runner did not answer: why, and a way to read it again. */
+function AgentsErrorRow({ error, reading, readAgain }: AgentsRead) {
   return (
     <SettingRow
-      data-slot="acp-agents-error"
-      title="The agents did not load"
+      data-slot="agents-error"
+      title="This machine did not answer"
       description={
         <span className="block break-words text-destructive">
           {messageOf(error)}
         </span>
       }
     >
-      <Button variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
-        {retrying && <Spinner />}
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={reading}
+        onClick={readAgain}
+      >
+        {reading && <Spinner />}
         Try again
       </Button>
     </SettingRow>
@@ -359,24 +566,22 @@ function AgentsErrorRow({
 }
 
 /**
- * The rows of the Providers group. Settings shows the group once the list
- * answered (`useAcpAgentsAnswered`), so the rows never push the groups under
- * them down.
+ * The rows of the Providers group. While the runner is down, the error is in
+ * the place of the rows: an old state must not read as the one of now.
  */
-export function AcpAgentsSetting() {
-  const { data, error, isFetching, refetch } = useAcpAgents()
+export function AgentsSetting() {
+  const read = useAcpAgents()
   return (
     <>
-      {data?.map((provider) => (
+      {read.agents?.map((provider) => (
         <AgentRow key={provider.id} provider={provider} />
       ))}
-      {data === undefined && error !== null && (
-        <AgentsErrorRow
-          error={error}
-          retrying={isFetching}
-          onRetry={() => void refetch()}
-        />
-      )}
+      {read.error !== null && <AgentsErrorRow {...read} />}
+      {read.agents === undefined &&
+        read.error === null &&
+        agentsShape().map((shape) => (
+          <AgentRowSkeleton key={shape.id} {...shape} />
+        ))}
       <AddAgentRow />
     </>
   )

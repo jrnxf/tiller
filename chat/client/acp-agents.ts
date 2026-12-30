@@ -1,7 +1,7 @@
 // The ACP agents of the owner (more drivers issue 11, spec 5.10): the form of
 // Settings → Providers sends `acp_agent.add` and `acp_agent.remove` to
-// `POST /v1/commands` of the runner, and reads each agent from
-// `GET /v1/providers`. The runner never gives back the values of the
+// `POST /v1/commands` of the runner, and reads each agent with its state from
+// `GET /v1/providers?status=1`. The runner never gives back the values of the
 // environment of an agent: only their names.
 import {
   MAX_AGENT_ENV,
@@ -82,7 +82,7 @@ export function parseAcpAgentDraft(draft: AcpAgentDraft): AcpAgentParse {
 
 /** The agents of a runner, over its requests. */
 export type AcpAgentsPath = {
-  /** The provider of each agent, the oldest first. The signal ends the read. */
+  /** Each provider with its `status`, for Settings. The signal ends the read. */
   list(signal?: AbortSignal): Promise<ProviderInfo[]>
   /** Sends one runner command, and gives its receipt. */
   send(command: RunnerCommand): Promise<Receipt>
@@ -90,10 +90,8 @@ export type AcpAgentsPath = {
 
 export function acpAgentsPath(send: RunnerRequest): AcpAgentsPath {
   return {
-    async list(signal) {
-      const all = await readProviders((path) => send(path, { signal }))
-      return all.filter((provider) => provider.kind === "acp")
-    },
+    list: (signal) =>
+      readProviders((path) => send(path, { signal }), "/v1/providers?status=1"),
     async send(command) {
       const response = await send("/v1/commands", {
         method: "POST",

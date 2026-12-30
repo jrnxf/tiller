@@ -6,7 +6,12 @@ import { join } from "node:path"
 import { makeFakeAcp } from "../drivers/acp/fake-agent"
 import { RECEIPT_KEY_FILE } from "../store/receipt-key"
 import { openStore, type Store } from "../store/store"
-import { makeAcpAgents, type AcpCheck, type CheckAcpAgent } from "./acp"
+import {
+  checkAcpAgent,
+  makeAcpAgents,
+  type AcpCheck,
+  type CheckAcpAgent,
+} from "./acp"
 
 import type { RunnerCommand } from "@jrnxf/tiller/chat/protocol"
 
@@ -111,6 +116,27 @@ test("an added agent with a wrong command shows as ready", async () => {
   // The key of an agent never leaves the runner: only its name does.
   expect(JSON.stringify(listed)).not.toContain(key)
   expect(listed[2]?.agent?.env).toEqual(["API_KEY"])
+})
+
+// The bug: an added agent that prints with no end stops the event loop of the
+// runner, and no thread moves while its Settings row is open.
+test("the check of an agent ends at 1 MB of output, and a long answer is under it", async () => {
+  const check = (line: string) =>
+    checkAcpAgent({ name: "Loud", command: "/bin/sh", args: ["-c", line] })
+  const flood = "head -c 2000000 /dev/zero | tr '\\0' x | fold -w 60; sleep 30"
+  for (const line of [flood, `{ ${flood}; } >&2`]) {
+    const { ready, ...rest } = await check(line)
+    expect(ready).toBe(false)
+    expect(rest).toMatchObject({ reason: expect.stringContaining("1 MB") })
+  }
+
+  const long = makeFakeAcp(folder(), [
+    {
+      method: "initialize",
+      result: { protocolVersion: 1, _meta: { icon: "x".repeat(500_000) } },
+    },
+  ])
+  expect(await check(`exec '${long}'`)).toEqual({ ready: true })
 })
 
 test("an agent added twice by a retry shows two times", async () => {
@@ -243,4 +269,41 @@ test("a removed agent leaves no copy of its environment in the store folder", ()
   })
   // The store is still open, as it is while the runner runs.
   expect(inFolder()).toEqual([])
+})
+
+// The bug: the owner fixes a broken agent in a terminal, and its row in
+// Settings keeps the old problem until the runner restarts.
+test("an agent that the owner fixed is ready with no restart", async () => {
+  let time = 1_000_000
+  let result: AcpCheck = { ready: false, reason: "It exited." }
+  let runs = 0
+  const agents = makeAcpAgents({
+    rows: store(folder()).acpAgents,
+    log: quiet,
+    now: () => time,
+    check: () => {
+      runs += 1
+      return Promise.resolve(result)
+    },
+  })
+  const settled = () => Bun.sleep(0)
+  agents.command(add("Gemini CLI", "gemini"))
+  await settled()
+  expect(agents.forSettings()[0]?.status?.problem).toBe("It exited.")
+
+  result = { ready: true, version: "1.4.0" }
+  // Each read of an open page starts no check of its own.
+  agents.forSettings()
+  await settled()
+  expect(runs).toBe(1)
+
+  time += 5_000
+  agents.forSettings()
+  await settled()
+  expect(agents.forSettings()[0]).toMatchObject({
+    ready: true,
+    status: { checked: true, version: "1.4.0" },
+  })
+  expect(agents.forSettings()[0]?.status?.problem).toBeUndefined()
+  expect(runs).toBe(2)
 })
