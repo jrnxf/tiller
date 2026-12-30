@@ -432,6 +432,7 @@ Each source serves the same paths. An app has one client code and a base URL for
 | Method and path | What it does | Runner | Hub |
 |---|---|---|---|
 | `GET /v1/info` | The kind, the id and the versions | Yes | Yes |
+| `GET /v1/machine` | The live runs, the load, the memory and the disk (section 5.31) | Yes | No |
 | `GET /v1/threads` | A page of summaries | Yes | Yes |
 | `GET /v1/threads/events` | The summaries that change | Yes | Yes |
 | `GET /v1/threads/:thread` | The summary of one thread, also of one that waits for its Mac (section 5.28) | No | Yes |
@@ -817,6 +818,28 @@ Reversible: one optional field, with no new version, frame, path or feature name
 - A number is live while the line of its Mac is open and its reading is younger than 15m. Else the app shows its age ("3h ago"). The runner asks Codex again after 10m, so a younger reading is current. A window past its reset time does not show.
 - After a restart of the runner, the frame has no Claude windows until the next Claude turn, as on the Mac itself.
 - An older runner sends no `limits`, and an older hub gives none. The app then shows no bar and no usage line.
+
+### 5.31 The numbers of a machine
+
+Reversible: one new path, with no new version ([desktop shell issue 24](../desktop-shell/issues/24-numbers-on-remote-machine-cards.md)). `GET /v1/machine` says how busy the machine of a runner is now. The schema is `machineNumbersSchema` in `chat/protocol/machine.ts`:
+
+```json
+{
+  "runs": 2,
+  "load": { "one": 5.9, "five": 3.28, "fifteen": 1.91, "cores": 12 },
+  "memory": { "used": 5993695232, "total": 17179869184 },
+  "disk": { "free": 105003438080, "total": 316464824320 }
+}
+```
+
+- It is not a part of `GET /v1/info`. An app reads the info at a connect and keeps it in its saved copy, and the first answer can wait 3s for the GitHub sign-in. These numbers are old after some seconds.
+- `runs` is always there. The runner leaves out each other part that it cannot read in 2s. A missing part is never 0.
+- `runs` counts the turns that run, also one that waits for an approval. Sizes are bytes.
+- `memory.used` leaves out what the system can take back. On Linux it is `MemTotal` less `MemAvailable`, as in `free`. On macOS it is the sum of the app memory, the wired memory and the compressor from `vm_stat`, as "Memory Used" of Activity Monitor.
+- `disk` is the volume of the store or of the worktrees: the one with less room. `free` is what the user of the runner can write, as "Available" in `df`.
+- In a container, the load and the memory are what `/proc` says there. In LXC with lxcfs, that is the memory of the container and the load of the host. In Docker, both are those of the host. The ARC of ZFS counts as used.
+- The answer holds no path, no user name and no process name. The door serves it to a paired device, as it serves the limits.
+- An older runner answers 404. The app then shows no numbers.
 
 ## 6. The owner's decisions
 

@@ -25,9 +25,6 @@ import type {
   BackgroundAgentsEvent,
   ChangeSummary,
   ChatShowEvent,
-  CheckEvent,
-  CheckStepRecord,
-  CheckStepState,
   CommandDeltaEvent,
   CostEvent,
   Cut,
@@ -36,8 +33,6 @@ import type {
   JsonObject,
   MirrorErrorEvent,
   ModelRefusalEvent,
-  ModelSpendEvent,
-  NetworkLevel,
   NoteEvent,
   PlanEvent,
   QuestionEvent,
@@ -49,10 +44,6 @@ import type {
   ResultEvent,
   RunCancelEvent,
   RunStartEvent,
-  SandboxEvent,
-  SandboxNetworkEvent,
-  SandboxProfileEvent,
-  SandboxState,
   SteerDropEvent,
   SteerEvent,
   SteerNowEvent,
@@ -271,26 +262,6 @@ export const changeSummarySchema = z.looseObject({
   files: z.number(),
   added: z.number(),
   removed: z.number(),
-})
-
-export const sandboxStateSchema = z.enum(["starting", "running", "stopped"])
-
-export const networkLevelSchema = z.enum(["none", "limited", "full"])
-
-export const checkStepStateSchema = z.enum([
-  "pass",
-  "fail",
-  "timeout",
-  "memory_kill",
-  "not_run",
-])
-
-export const checkStepRecordSchema = z.looseObject({
-  name: z.string(),
-  state: checkStepStateSchema,
-  durationMs: z.number().nullable(),
-  exitCode: z.number().nullable(),
-  peakBytes: z.number().nullable(),
 })
 
 // --- Stored events (events.ts) ----------------------------------------------
@@ -659,42 +630,11 @@ export const modelRefusalEventSchema = z.looseObject({
   message: z.string(),
 })
 
-export const modelSpendEventSchema = z.looseObject({
-  type: z.literal("model.spend"),
-  usd: z.number(),
-  spentUsd: z.number().optional(),
-  heldUsd: z.number().optional(),
-})
-
-export const sandboxEventSchema = z.looseObject({
-  type: z.literal("sandbox"),
-  state: sandboxStateSchema,
-})
-
-export const sandboxNetworkEventSchema = z.looseObject({
-  type: z.literal("sandbox.network"),
-  from: networkLevelSchema,
-  to: networkLevelSchema,
-})
-
-export const sandboxProfileEventSchema = z.looseObject({
-  type: z.literal("sandbox.profile"),
-  notice: z.enum(["none", "waiting", "changed", "building"]),
-})
-
 export const chatShowEventSchema = z.looseObject({
   type: z.literal("chat.show"),
   toolUseId: z.string(),
   file: attachmentRefSchema,
   caption: z.string().nullable(),
-})
-
-export const checkEventSchema = z.looseObject({
-  type: z.literal("check"),
-  toolUseId: z.string(),
-  source: z.enum(["check.run", "pr.open"]),
-  passed: z.boolean(),
-  steps: z.array(checkStepRecordSchema),
 })
 
 /** The schema of each stored event, by its type. */
@@ -723,12 +663,7 @@ export const storedEventSchemas = {
   note: noteEventSchema,
   "run.cancel": runCancelEventSchema,
   "model.refusal": modelRefusalEventSchema,
-  "model.spend": modelSpendEventSchema,
-  sandbox: sandboxEventSchema,
-  "sandbox.network": sandboxNetworkEventSchema,
-  "sandbox.profile": sandboxProfileEventSchema,
   "chat.show": chatShowEventSchema,
-  check: checkEventSchema,
   plan: planEventSchema,
 } satisfies {
   [K in StoredEventBody["type"]]: z.ZodType<
@@ -761,12 +696,7 @@ export const storedEventBodySchema = z.union([
   noteEventSchema,
   runCancelEventSchema,
   modelRefusalEventSchema,
-  modelSpendEventSchema,
-  sandboxEventSchema,
-  sandboxNetworkEventSchema,
-  sandboxProfileEventSchema,
   chatShowEventSchema,
-  checkEventSchema,
   planEventSchema,
 ])
 
@@ -1420,10 +1350,6 @@ export type SchemaProofs = [
   Expect<Proof<ApprovalOption, typeof approvalOptionSchema>>,
   Expect<Proof<ApprovalPullRequest, typeof approvalPullRequestSchema>>,
   Expect<Proof<ChangeSummary, typeof changeSummarySchema>>,
-  Expect<Proof<SandboxState, typeof sandboxStateSchema>>,
-  Expect<Proof<NetworkLevel, typeof networkLevelSchema>>,
-  Expect<Proof<CheckStepState, typeof checkStepStateSchema>>,
-  Expect<Proof<CheckStepRecord, typeof checkStepRecordSchema>>,
   Expect<Proof<RunStartEvent, typeof runStartEventSchema>>,
   Expect<Proof<StepStartEvent, typeof stepStartEventSchema>>,
   Expect<Proof<StepEndEvent, typeof stepEndEventSchema>>,
@@ -1454,12 +1380,7 @@ export type SchemaProofs = [
   Expect<Proof<QuestionEvent, typeof questionEventSchema>>,
   Expect<Proof<QuestionUpdateEvent, typeof questionUpdateEventSchema>>,
   Expect<Proof<ModelRefusalEvent, typeof modelRefusalEventSchema>>,
-  Expect<Proof<ModelSpendEvent, typeof modelSpendEventSchema>>,
-  Expect<Proof<SandboxEvent, typeof sandboxEventSchema>>,
-  Expect<Proof<SandboxNetworkEvent, typeof sandboxNetworkEventSchema>>,
-  Expect<Proof<SandboxProfileEvent, typeof sandboxProfileEventSchema>>,
   Expect<Proof<ChatShowEvent, typeof chatShowEventSchema>>,
-  Expect<Proof<CheckEvent, typeof checkEventSchema>>,
   Expect<Proof<StoredEventBody, typeof storedEventBodySchema>>,
   Expect<Proof<TextDeltaEvent, typeof textDeltaEventSchema>>,
   Expect<Proof<ThinkingDeltaEvent, typeof thinkingDeltaEventSchema>>,

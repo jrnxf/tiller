@@ -3,6 +3,7 @@
 // the socket, and calls it on 127.0.0.1 as the HTTPS front does.
 import {
   doorSchema,
+  machineNumbersSchema,
   newThreadAnswerSchema,
   PROTOCOL_VERSION,
   pushKeysSchema,
@@ -467,6 +468,20 @@ test("a phone gets the arguments of an agent or the setup steps with the facts o
   expect(facts?.repositories).toMatchObject([
     { trusted: true, setup: { steps: [] } },
   ])
+})
+
+// The bug: the numbers of a machine work in the Mac app and answer 404 on a
+// phone, because the door has no line for them.
+test("a phone cannot see how busy my machine is", async () => {
+  const h = setup()
+  await h.on()
+  const { cookie } = await h.phone()
+  const answer = await h.call("/v1/machine", { headers: { cookie } })
+  expect(answer.status).toBe(200)
+  const { runs, disk } = machineNumbersSchema.parse(await answer.json())
+  expect(runs).toBe(0)
+  expect(disk?.total).toBeGreaterThan(disk?.free ?? Infinity)
+  expect((await h.call("/v1/machine")).status).toBe(401)
 })
 
 test("a page on another site sends a message to my agent through my browser", async () => {
