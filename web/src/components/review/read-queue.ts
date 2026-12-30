@@ -2,10 +2,17 @@
 // The queue has no list of waiting files: each time a place is free, it
 // takes the wanted file that is nearest to the view then. So a file that the
 // owner scrolled past does not stand in front of the one they stopped at.
+//
+// A folded file with a viewed mark needs its answer too: only that says that
+// the mark still holds. The owner sees no diff of it, so it is a check. The
+// checks run in quiet, after each diff near the view has its answer.
 // No React here.
 
 /** The diffs that load at one time. */
 const MOST = 4
+
+/** The checks that load at one time. */
+const MOST_CHECKS = 2
 
 /** A box asks for its diff when it comes this near the view. */
 const NEAR = "600px 0px"
@@ -28,12 +35,52 @@ export type ReadQueue = {
   land: () => void
 }
 
+/** A file near the view, in px: how far from it, and where on the page. */
+type Spot = { path: string; far: number; top: number }
+
+/**
+ * The files to ask for now, and the reads that give their place away. `past`
+ * holds the reads that run for no diff near the view: a check, or a file
+ * that left the range. A diff near the view never waits for one of them.
+ */
+export function nextReads({
+  waiting,
+  checks,
+  busy,
+  past,
+}: {
+  /** The files near the view that show a diff and want an answer. */
+  waiting: readonly Spot[]
+  /** The other files that want an answer, the first one first. */
+  checks: readonly string[]
+  /** The reads that run for a diff near the view. */
+  busy: number
+  past: readonly string[]
+}): { ask: readonly string[]; drop: readonly string[] } {
+  if (waiting.length > 0) {
+    const ask = waiting
+      .toSorted((a, b) => a.far - b.far || a.top - b.top)
+      .slice(0, Math.max(0, MOST - busy))
+      .map(({ path }) => path)
+    const over = busy + past.length + ask.length - MOST
+    return { ask, drop: past.slice(0, Math.max(0, over)) }
+  }
+  if (busy > 0) return { ask: [], drop: [] }
+  return {
+    ask: checks.slice(0, Math.max(0, MOST_CHECKS - past.length)),
+    drop: [],
+  }
+}
+
 export function createReadQueue({
   wants,
+  checks,
   ask,
 }: {
   /** Whether a file needs an answer now. */
   wants: (path: string) => boolean
+  /** The files that need an answer but show no diff, the first one first. */
+  checks: () => readonly string[]
   /** Asks for a diff. It ends with the answer, a failure or the signal. */
   ask: (path: string, signal: AbortSignal) => Promise<void>
 }): ReadQueue {
@@ -44,36 +91,38 @@ export function createReadQueue({
   let seen: IntersectionObserver | null = null
   let settle: ReturnType<typeof setTimeout> | undefined
   let since = { at: 0, top: 0 }
+  /** The frame that looks next, or 0. */
+  let frame = 0
+  let looked = false
 
-  /** How far a box is from the view: 0 inside it. */
-  const distance = (path: string, view: DOMRect): number => {
-    const box = boxes.get(path)?.getBoundingClientRect()
-    if (box === undefined) return Number.POSITIVE_INFINITY
-    return Math.max(0, view.top - box.bottom, box.top - view.bottom)
-  }
-
-  const pump = () => {
-    if (scroller === null || settle !== undefined) return
-    const waiting = [...near].filter(
-      (path) => !running.has(path) && wants(path),
-    )
-    if (waiting.length === 0) return
-    const view = scroller.getBoundingClientRect()
-    const order = waiting
-      .map((path) => ({
-        path,
-        far: distance(path, view),
-        top: boxes.get(path)?.offsetTop ?? 0,
-      }))
-      .toSorted((a, b) => a.far - b.far || a.top - b.top)
-    for (const { path } of order) {
-      if (running.size >= MOST) {
-        // A file that left the range gives its place away.
-        const past = [...running.keys()].find((other) => !near.has(other))
-        if (past === undefined) return
-        running.get(past)?.abort()
-        running.delete(past)
-      }
+  /** Looks for files to ask for. It measures only those near the view. */
+  const look = () => {
+    frame = 0
+    // Before the first look of the observer, nothing says what is near.
+    if (scroller === null || settle !== undefined || !looked) return
+    const quiet = checks()
+    const checked = new Set(quiet)
+    const waits = (path: string) => !running.has(path) && wants(path)
+    const shows = [...near].filter((path) => !checked.has(path))
+    const wanted = shows.filter(waits)
+    const view = wanted.length > 0 ? scroller.getBoundingClientRect() : null
+    const past = [...running.keys()].filter((path) => !shows.includes(path))
+    const { ask: next, drop } = nextReads({
+      waiting: wanted.flatMap((path) => {
+        const box = boxes.get(path)?.getBoundingClientRect()
+        if (box === undefined || view === null) return []
+        const far = Math.max(0, view.top - box.bottom, box.top - view.bottom)
+        return [{ path, far, top: box.top }]
+      }),
+      checks: quiet.filter(waits),
+      busy: running.size - past.length,
+      past,
+    })
+    for (const path of drop) {
+      running.get(path)?.abort()
+      running.delete(path)
+    }
+    for (const path of next) {
       const own = new AbortController()
       running.set(path, own)
       void ask(path, own.signal).finally(() => {
@@ -82,6 +131,11 @@ export function createReadQueue({
         pump()
       })
     }
+  }
+
+  /** Each answer and each render calls this, so it looks once in a frame. */
+  const pump = () => {
+    if (frame === 0) frame = requestAnimationFrame(look)
   }
 
   /** While the files fly by, nothing new starts. */
@@ -141,7 +195,10 @@ export function createReadQueue({
             if (isIntersecting) near.add(path)
             else near.delete(path)
           }
-          pump()
+          looked = true
+          // The layout of this frame is done, so a measure costs nothing.
+          cancelAnimationFrame(frame)
+          look()
         },
         { root: element, rootMargin: NEAR },
       )
@@ -152,6 +209,9 @@ export function createReadQueue({
         seen?.disconnect()
         seen = null
         scroller = null
+        looked = false
+        cancelAnimationFrame(frame)
+        frame = 0
         clearTimeout(settle)
         settle = undefined
         near.clear()

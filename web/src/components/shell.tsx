@@ -344,7 +344,11 @@ function ShellBody() {
   // The views of the open thread (thread family spec 5.2). A thread with no
   // child thread has only its chat.
   const { view: threadView, show: showThreadView } = useThreadView(openId)
-  const { review, open: openReview } = useReviewRoute(openId)
+  const {
+    review,
+    open: openReview,
+    close: closeReview,
+  } = useReviewRoute(openId)
   const reviewing = review !== null
   const hasChanges = useThreadChanged(openId)
   const hasViews =
@@ -458,7 +462,11 @@ function ShellBody() {
         // A held key runs its command once. On a Mac the menu bar owns the
         // key too, and a repeat that the page lets through runs the menu
         // item on each repeat: the page takes the repeat and drops it.
-        if (menuCommandOf(event) !== null || matchesKey(event, "palette")) {
+        if (
+          menuCommandOf(event) !== null ||
+          matchesKey(event, "palette") ||
+          matchesKey(event, "review")
+        ) {
           event.preventDefault()
         }
         return
@@ -481,6 +489,15 @@ function ShellBody() {
         runCommand(command)
         return
       }
+      // The same chord opens and closes the review of the open thread.
+      if (matchesKey(event, "review")) {
+        if (!reviewing && !hasChanges) return
+        event.preventDefault()
+        if (layerOpen()) return
+        if (reviewing) closeReview()
+        else openReview()
+        return
+      }
       const key = shortcutKey(event)
       if (key === null) return
       // Esc closes the top layer (spec 5.16). Base UI closes a dialog, a
@@ -492,6 +509,9 @@ function ShellBody() {
         } else if (needsOnly) {
           event.preventDefault()
           setNeedsOnly(false)
+        } else if (reviewing) {
+          event.preventDefault()
+          closeReview()
         }
         return
       }
@@ -508,7 +528,7 @@ function ShellBody() {
         return
       }
       // V goes to the next view of the open thread, as its switch does.
-      // Under the review it would change a thread that is out of sight.
+      // In the review, V marks the file.
       if (isKey(key, "thread-view-next") && hasViews && !reviewing) {
         event.preventDefault()
         showThreadView(nextThreadView(threadView))
@@ -535,6 +555,9 @@ function ShellBody() {
     threadView,
     showThreadView,
     reviewing,
+    hasChanges,
+    openReview,
+    closeReview,
   ])
 
   const runCommandRef = React.useRef(runCommand)
