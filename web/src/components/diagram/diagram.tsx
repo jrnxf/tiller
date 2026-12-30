@@ -97,6 +97,8 @@ export function Diagram({
   // (the end of a turn, a return to the thread) shows no blank box.
   const [drawn, setDrawn] = React.useState<DrawnDiagram | null>(known.drawn)
   const [asCode, setAsCode] = React.useState(false)
+  // Only the first drawing of this code fades in. A known one is there.
+  const [fadeIn, setFadeIn] = React.useState(known.size === null)
 
   const above = React.useRef<Place>(null)
 
@@ -168,14 +170,15 @@ export function Diagram({
         <div
           // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the arrow keys scroll a wide or a tall diagram
           tabIndex={0}
-          className={cn(
-            "max-h-[min(70svh,40rem)] scroll-fade-xy scrollbar-thin overflow-auto overscroll-x-contain p-3 pt-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
-            // The first drawing of this view fades in. A known one is there.
-            known.size === null && "animate-in duration-150 fade-in-0",
-          )}
+          className="max-h-[min(70svh,40rem)] scroll-fade-xy scrollbar-thin overflow-auto overscroll-x-contain p-3 pt-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
         >
           <div
-            className="mx-auto aspect-(--shape) w-(--wide) max-w-(--most)"
+            // Not on the scroller, where it takes the place of the edge fade.
+            className={cn(
+              "mx-auto aspect-(--shape) w-(--wide) max-w-(--most)",
+              fadeIn && "animate-in duration-150 fade-in-0",
+            )}
+            onAnimationEnd={() => setFadeIn(false)}
             style={
               {
                 "--wide": `${size.width}px`,
