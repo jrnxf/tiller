@@ -75,16 +75,17 @@ export function rowsAnswer(read: FileRead): FileDiff | null {
  * The read to draw for the file of the open field. `last` is the answer that
  * the owner picked the lines from, or a later one. The list can name the new
  * path of the file before the diff of that path is here. The last rows stay
- * until it comes, and also when it fails, so the field keeps its place.
+ * until another answer with rows comes, so the field keeps its place: also
+ * when a read fails, and when the file has no change now.
  */
 export function readUnderField(
   read: FileRead,
   last: FileDiff | null,
 ): FileRead {
-  if (last === null) return read
-  if (read === undefined) return last
-  if (read === null || read === "gone" || !("failed" in read)) return read
-  return read.last === undefined ? { failed: read.failed, last } : read
+  if (last === null || rowsAnswer(read) !== null) return read
+  return typeof read === "object" && read !== null && "failed" in read
+    ? { failed: read.failed, last }
+    : last
 }
 
 /** The commit that the rows of a file show against, for a note on them. */

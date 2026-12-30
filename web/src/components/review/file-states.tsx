@@ -29,27 +29,56 @@ function ActButton(props: React.ComponentProps<typeof Button>) {
 
 const LINE = "flex flex-wrap items-center gap-x-3 gap-y-2 px-4 text-xs"
 
+/** A state with one sentence and no rows. */
+type Plain = Exclude<FileContent, { kind: "waiting" | "failed" | "text" }>
+
+const wordOf = (content: Plain) =>
+  content.kind === "unreadable" ? UNREADABLE[content.why] : WORDS[content.kind]
+
 /** The sentence for a file with no rows. */
 export function FileNote({
   content,
   onOpen,
 }: {
-  content: Exclude<FileContent, { kind: "waiting" | "failed" | "text" }>
+  content: Plain
   /** Opens the file in the editor, where the shell can. */
   onOpen: (() => void) | null
 }) {
-  const word =
-    content.kind === "unreadable"
-      ? UNREADABLE[content.why]
-      : WORDS[content.kind]
   const opens =
     onOpen !== null &&
     (content.kind === "binary" || content.kind === "too_large")
   return (
     <div className={`${LINE} min-h-12 py-2.5 text-muted-foreground`}>
-      <span>{word}</span>
+      <span>{wordOf(content)}</span>
       {opens && <ActButton onClick={onOpen}>Open in editor</ActButton>}
     </div>
+  )
+}
+
+/** Says that the rows under an open field are not those of the file now. */
+export function FileOver({
+  content,
+  unlisted,
+}: {
+  content: FileContent
+  /** The file can be past the end of the list. */
+  unlisted: boolean
+}) {
+  if (
+    content.kind === "waiting" ||
+    content.kind === "failed" ||
+    content.kind === "text"
+  )
+    return null
+  return (
+    <p
+      role="status"
+      data-slot="review-over"
+      className={`${LINE} border-b py-2.5 text-pretty text-foreground`}
+    >
+      {unlisted ? "This file is not in the list now." : wordOf(content)} You can
+      still add your note.
+    </p>
   )
 }
 
