@@ -159,6 +159,14 @@ test("the old path of a renamed file stays away after the rename ends", () => {
   ])
   expect(pairs.moved).toEqual(new Map([[from, "b/zone.ts"]]))
 
+  // The list names the pair, so the rows do not move when the diffs come.
+  const moved = { from, added: 1, removed: 1 }
+  const said = files.map((file) =>
+    file.path === "b/zone.ts" ? { ...file, moved } : file,
+  )
+  const early = pairRenames({ files: said, more: 0 }, new Map())
+  expect(early.files).toEqual(pairs.files)
+
   // The agent wrote the file anew.
   reads.set("b/zone.ts", answer("b/zone.ts"))
   expect(pairRenames(list, reads).files).toEqual(files)

@@ -137,7 +137,15 @@ export function editFile(store: FakeStore, thread: FakeThread, path: string) {
   }
   edits.set(thread, counts.set(path, (counts.get(path) ?? 0) + 1))
   const grown = (file: PlaceFile) =>
-    file.path === path ? { ...file, added: file.added + EDIT.length } : file
+    file.path === path
+      ? {
+          ...file,
+          added: file.added + EDIT.length,
+          ...(file.moved && {
+            moved: { ...file.moved, added: file.moved.added + EDIT.length },
+          }),
+        }
+      : file
   const { uncommitted, branch } = changes
   store.setState(thread.id, {
     changes: {

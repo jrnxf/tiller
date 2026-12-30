@@ -7,6 +7,7 @@
 // - `file-box.tsx` and `file-states.tsx`: a file, and what stands for a diff.
 // - `use-review-reads.ts` and `read-queue.ts`: the diffs, and their order.
 // - `use-renames.ts`: the two rows of a renamed file as one.
+// - `use-noted-file.ts`: the file of the open field, through a rename.
 // - `use-live-reads.ts`: what makes the diffs read again.
 // - `use-updated.ts`: how long the "Updated" mark of a file stays.
 // - `use-review-scroll.ts`: the file at the top, and the place that stays.
@@ -42,6 +43,7 @@ import { RailFilter } from "./rail-filter"
 import { FilesSkeleton, RailSkeleton } from "./skeleton"
 import { holdPlace, type Press, useFolds } from "./use-folds"
 import { type Turns, useLiveReads } from "./use-live-reads"
+import { useNotedFile } from "./use-noted-file"
 import { useRenames } from "./use-renames"
 import { useReviewReads } from "./use-review-reads"
 import { useReviewScroll } from "./use-review-scroll"
@@ -49,8 +51,6 @@ import { useUpdatedMarks } from "./use-updated"
 import { takesMark, useViewed } from "./use-viewed"
 import { WaitingNote } from "./waiting-note"
 import {
-  fileContent,
-  hasRows,
   keepFiles,
   maybeRenamed,
   type ReviewFile,
@@ -195,7 +195,14 @@ export function ReviewScreen({
   // With no file in the address it shows the list, and else that file alone.
   const phone = useIsPhone()
   const { file } = search
-  const page = phone && file !== undefined ? at(file) : null
+  // The open field went to another file: the screen shows that one at once,
+  // before the address has it.
+  const [led, setLed] = React.useState<{ file: string; path: string }>()
+  if (led !== undefined && led.file !== file) setLed(undefined)
+  const page =
+    phone && file !== undefined
+      ? at(led?.file === file ? led.path : file)
+      : null
   const onList = phone && page === null
   const alone = React.useMemo(
     () => all.filter(({ path }) => path === page),
@@ -337,9 +344,11 @@ export function ReviewScreen({
     if (page === null || file === undefined || page === file) return
     asked.current = `${view} ${page}`
     onMove({ changes: view, file: page })
+    // A rename that ended is no news of a rename.
+    if (led !== undefined) return
     // oxlint-disable-next-line react/set-state-in-effect -- the answer of the runner renames the open file, and a screen reader hears it once
     setSaid(`${nameOf(file)} is renamed to ${nameOf(page)}`)
-  }, [page, file, view, onMove])
+  }, [page, file, led, view, onMove])
   const toDiffs = React.useCallback(
     () => rest?.focus({ preventScroll: true }),
     [rest],
@@ -539,15 +548,16 @@ export function ReviewScreen({
   // --- The open field ---------------------------------------------------------
   // `held` has the words of a new note above the files: each file can go.
   const note = React.useSyncExternalStore(held.subscribe, held.read)
-  const noted = note && all.find(({ path }) => path === at(note.file))
+  const { noted, notedRead, notedRows } = useNotedFile({
+    scope,
+    note,
+    files: all,
+    at,
+    reads,
+  })
   /** The filter and "Hide viewed" leave its file on the page. */
   const notedShows = Boolean(
     noted && (phone ? noted.path === page : order.includes(noted)),
-  )
-  const notedRead = noted && reads.get(noted.path)
-  const notedRows = React.useMemo(
-    () => Boolean(noted && hasRows(fileContent(noted, notedRead))),
-    [noted, notedRead],
   )
   /** Opens the field at its lines again. False before its box is here. */
   const bringBack = () => {
@@ -569,17 +579,13 @@ export function ReviewScreen({
     const path = at(note.on.file)
     if (path === note.file) return
     held.move(path)
+    // The owner did not fold it, so a file that starts folded opens.
+    if (!note.parked && noted && !folds.isOpen(noted)) folds.fold(path, true)
     // A phone shows one file, so the screen goes back with the open field.
-    if (
-      note.parked ||
-      page !== note.file ||
-      alone.length > 0 ||
-      !all.some((one) => one.path === path)
-    )
-      return
-    coming.current = path
-    onMove({ changes: view, file: path })
-  }, [note, at, held, page, alone, all, view, onMove])
+    if (!note.parked && noted && file !== undefined && page === note.file)
+      // oxlint-disable-next-line react/set-state-in-effect -- the screen follows the field in one frame, so the field keeps the keys
+      setLed({ file, path })
+  }, [note, noted, folds, at, held, page, file])
   // The list that the field was placed in: a new one, or the review that
   // opens again, brings it back, unless the owner asked for another file.
   const placedIn = React.useRef<string | null>(null)
@@ -604,6 +610,8 @@ export function ReviewScreen({
       return
     }
     if (note.parked) return
+    // The field moved with this draw. The next draw knows its place.
+    if (at(note.on.file) !== note.file) return
     // The screen goes to its file now, or an effect of this draw moved it.
     if (page !== null && coming.current === at(note.on.file)) return
     if (!notedRows || !notedShows || (noted && !isOpen(noted))) held.park()
@@ -938,7 +946,7 @@ export function ReviewScreen({
                       file={one}
                       alone={phone}
                       bothPaths={hasRoom(one, paneWidth)}
-                      read={reads.get(one.path)}
+                      read={one === noted ? notedRead : reads.get(one.path)}
                       open={isOpen(one)}
                       offers={!phone && offers(one)}
                       updated={updated.has(one.path)}

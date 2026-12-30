@@ -453,6 +453,12 @@
     font-feature-settings: "ss01", "cv11";
     overflow-x: hidden;
   }
+  /* The boxes of the shell scroll, and the page does not. A popover whose
+     anchor scrolled far away would make the page as tall. The sign-in page
+     and the "No machine" page have no shell, and they scroll. */
+  body:has(> #root > [data-slot="shell"]) {
+    overflow: hidden;
+  }
   ::selection {
     background: color-mix(in oklch, var(--foreground) 16%, transparent);
   }

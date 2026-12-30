@@ -88,6 +88,7 @@ import {
   FileCounts,
   FileMark,
   QUIET_MARK,
+  QUOTED_MEANS,
 } from "@/components/review/parts"
 import { ChoiceControl } from "@/components/settings-row"
 import {
@@ -788,9 +789,6 @@ function QuotedMark({
     </Tooltip>
   )
 }
-
-const QUOTED_MEANS =
-  "The name as git quotes it: it is not valid UTF-8, starts with a quote or holds a control character."
 
 function FileRow({
   file,

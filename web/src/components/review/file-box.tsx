@@ -4,7 +4,7 @@ import { ChevronDownIcon, CodeXmlIcon } from "lucide-react"
 import * as React from "react"
 
 import { CutNote, FileFailure, FileNote, ShowDiff } from "./file-states"
-import { Fading, FileFacts, HEAD, ICON_BUTTON } from "./parts"
+import { Fading, FileFacts, HEAD, ICON_BUTTON, QUOTED_MEANS } from "./parts"
 import { PathRow } from "./phone"
 import { LineBars } from "./skeleton"
 import { isStuck, type Press } from "./use-folds"
@@ -302,6 +302,12 @@ export const FileBox = React.memo(function FileBox({
           <div ref={body}>
             {from !== undefined && !bothPaths && !alone && (
               <MovedLine from={from} to={path} />
+            )}
+            {/* The title of the mark needs a hover. */}
+            {file.unreadable && (
+              <p className="hidden border-b px-4 py-2 text-xs text-pretty text-muted-foreground pointer-coarse:block">
+                {QUOTED_MEANS}
+              </p>
             )}
             {offer ? (
               <ShowDiff

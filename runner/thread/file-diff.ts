@@ -26,6 +26,7 @@ import {
   LIMIT,
   LINK,
   listCandidates,
+  LITERAL,
   matchSteps,
   pause,
   stamp,
@@ -94,14 +95,6 @@ function leavePlace() {
   const next = waiting.shift()
   if (next === undefined) reading--
   else next()
-}
-
-/** A name is no pattern. An inherited setting of another kind fails git. */
-const LITERAL = {
-  GIT_LITERAL_PATHSPECS: "1",
-  GIT_GLOB_PATHSPECS: "0",
-  GIT_NOGLOB_PATHSPECS: "0",
-  GIT_ICASE_PATHSPECS: "0",
 }
 
 export type FileDiffResult =
