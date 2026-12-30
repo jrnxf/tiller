@@ -98,7 +98,12 @@ export function sendHowOf(send: ComposerControls["send"]): SendHow {
 }
 
 /** A choice of a pick. */
-export type PickChoice = { value: string; label: string }
+export type PickChoice = {
+  value: string
+  label: string
+  /** What the choice does, under its name. */
+  line?: string | undefined
+}
 
 /** What a pick shows: the value of the stream, and its choices. */
 export type PickView = {
@@ -139,10 +144,13 @@ export function modePick(
 ): PickView | null {
   const option = optionOf(state, "permissionMode")
   if (option === undefined) return null
-  const choices = option.choices.map(({ value, label }) => ({
-    value,
-    label: modeName(value, label),
-  }))
+  const choices: PickChoice[] = option.choices.map(
+    ({ value, label, line }) => ({
+      value,
+      label: modeName(value, label),
+      line,
+    }),
+  )
   const current = choices.find(({ value }) => value === option.value)
   const label = current?.label ?? modeName(option.value)
   if (!current) choices.unshift({ value: option.value, label })

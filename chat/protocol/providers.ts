@@ -46,7 +46,14 @@ export const providerInfoSchema = z.looseObject({
     }),
   ),
   defaultModel: z.string(),
-  modes: z.array(z.looseObject({ value: z.string(), label: z.string() })),
+  modes: z.array(
+    z.looseObject({
+      value: z.string(),
+      label: z.string(),
+      /** What the mode does. Unset from a runner before this field. */
+      line: z.string().optional().catch(undefined),
+    }),
+  ),
   defaultMode: z.string(),
   /**
    * The command of an ACP agent that the owner added (spec 5.10), for the

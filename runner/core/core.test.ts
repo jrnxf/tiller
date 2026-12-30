@@ -404,7 +404,9 @@ describe("the thread host", () => {
 
     expect(mode?.value).toBe("default")
     expect(mode?.choices).toEqual([...driver(h).modes.modes])
-    expect(mode?.choices).toContainEqual({ value: "default", label: "Ask" })
+    expect(mode?.choices).toContainEqual(
+      expect.objectContaining({ value: "default", label: "Ask" }),
+    )
     expect(model?.value).toBe("")
     expect(model?.choices).toEqual(
       driver(h).models.map(({ value, label }) => ({ value, label })),

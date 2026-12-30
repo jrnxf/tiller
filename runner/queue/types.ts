@@ -370,7 +370,12 @@ export type TasksEnded = {
 export type DriverData = { [key: string]: unknown }
 
 /** A value of an option of a driver, with the name that the owner reads. */
-export type DriverChoice = { value: string; label: string }
+export type DriverChoice = {
+  value: string
+  label: string
+  /** What the choice does, in one short sentence, as a mode has. */
+  line?: string
+}
 
 /** The permission modes of a provider, and the one it starts in. */
 export type DriverModes = {
