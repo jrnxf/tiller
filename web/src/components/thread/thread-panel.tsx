@@ -103,6 +103,11 @@ import {
 } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { WidthEdge } from "@/components/width-edge"
 import { OpenPathContext } from "@/lib/editor"
 import { type ReviewSearch, useReviewRoute } from "@/lib/review-route"
@@ -721,29 +726,38 @@ function quotedRoom(dot: boolean, file: ChangedFile) {
 /**
  * The "quoted name" mark: the words, or a 24px quote pill when the name
  * box of the row has no room for them (a container query, so the mark is
- * never cut). The mark is a 24px high button: a tap, a hover, or Enter on
- * focus opens its meaning.
+ * never cut). A hover or the focus shows its meaning. A press does what the
+ * rest of the row does.
  */
-function QuotedMark({ room }: { room: { text: string; icon: string } }) {
+function QuotedMark({
+  room,
+  onPress,
+}: {
+  room: { text: string; icon: string }
+  onPress: (event: React.MouseEvent<HTMLButtonElement>) => void
+}) {
+  const means = React.useId()
   return (
-    <Popover>
-      <PopoverTrigger
-        openOnHover
+    <Tooltip>
+      <TooltipTrigger
         delay={300}
         render={
           // The empty title hides the title of the row (the path), so a
-          // hover shows one tooltip: the popover.
+          // hover shows one tooltip.
           <button
             type="button"
+            data-slot="thread-panel-quoted"
             aria-label="quoted name"
+            aria-describedby={means}
             title=""
+            onClick={onPress}
             className="group/mark relative flex h-6 min-w-6 shrink-0 cursor-default items-center justify-center outline-none"
           />
         }
       >
         <span
           className={cn(
-            "h-4 rounded bg-fail/12 px-1 meta-size leading-4 whitespace-nowrap text-fail group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            "h-4 rounded bg-fail-soft px-1 meta-size leading-4 whitespace-nowrap text-fail group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
             room.text,
           )}
         >
@@ -752,27 +766,23 @@ function QuotedMark({ room }: { room: { text: string; icon: string } }) {
         <span
           aria-hidden
           className={cn(
-            "hidden h-4 w-6 items-center justify-center rounded bg-fail/12 text-fail group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            "hidden h-4 w-6 items-center justify-center rounded bg-fail-soft text-fail group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
             room.icon,
           )}
         >
           <QuoteIcon className="size-3" />
         </span>
-      </PopoverTrigger>
-      <PopoverContent
-        fit
-        side="top"
-        aria-label="Quoted name"
-        className="max-w-[min(18rem,calc(100vw-2rem))]"
-      >
-        <p className="meta-size">
-          The name as git quotes it: it is not valid UTF-8, starts with a quote
-          or holds a control character.
-        </p>
-      </PopoverContent>
-    </Popover>
+      </TooltipTrigger>
+      <span id={means} hidden>
+        {QUOTED_MEANS}
+      </span>
+      <TooltipContent>{QUOTED_MEANS}</TooltipContent>
+    </Tooltip>
   )
 }
+
+const QUOTED_MEANS =
+  "The name as git quotes it: it is not valid UTF-8, starts with a quote or holds a control character."
 
 function FileRow({
   file,
@@ -813,6 +823,12 @@ function FileRow({
       {file.isDeleted && <FileMark tone="fail" word="deleted" room={room} />}
     </>
   )
+  const review = (event: React.MouseEvent<HTMLButtonElement>) => {
+    // Safari gives a pressed button no focus, and the focus comes back here
+    // when the review closes.
+    event.currentTarget.focus()
+    onReview({ changes: view, file: file.path })
+  }
   return (
     <li
       title={open ? `${file.path} · not committed` : file.path}
@@ -823,12 +839,7 @@ function FileRow({
         type="button"
         data-slot="thread-panel-review-file"
         aria-label={`Review ${file.path}`}
-        onClick={(event) => {
-          // Safari gives a pressed button no focus, and the focus comes back
-          // here when the review closes.
-          event.currentTarget.focus()
-          onReview({ changes: view, file: file.path })
-        }}
+        onClick={review}
         className="absolute inset-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
       />
       {file.unreadable ? (
@@ -840,7 +851,7 @@ function FileRow({
           <span className="min-w-0 truncate font-mono text-xs">{name}</span>
           {dot}
           <span data-slot="thread-panel-unreadable" className="contents">
-            {room && <QuotedMark room={room} />}
+            {room && <QuotedMark room={room} onPress={review} />}
           </span>
           {marks}
         </span>
