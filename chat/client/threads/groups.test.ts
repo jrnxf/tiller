@@ -93,9 +93,27 @@ test("a new thread of a project starts in its main checkout, on its machine", ()
       }),
     },
   ])
-  expect(group && groupStartOf(group)).toEqual({
+  expect(group && groupStartOf(group, new Set())).toEqual({
     source: "server",
     folder: "/home/user/a",
     repository: "example/a",
+  })
+})
+
+// Bug: + on a project of a machine whose address another runner took opened
+// the new thread page on the home machine, with no word about it.
+test("a project of a replaced machine starts only where another machine has it", () => {
+  const at = (source: string, folder: string): ListThread => ({
+    source,
+    place: "mac",
+    summary: summary({ place: { repository: "example/a", folder } }),
+  })
+  const start = (...threads: ListThread[]) =>
+    groupStartOf({ key: "example/a", threads }, new Set(["replaced"]))
+  const gone = at("replaced", "/home/other/a")
+  expect(start(gone)).toBeNull()
+  expect(start(gone, at("home", "/home/user/a"))).toMatchObject({
+    source: "home",
+    folder: "/home/user/a",
   })
 })

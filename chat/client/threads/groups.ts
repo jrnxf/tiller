@@ -87,12 +87,16 @@ export type GroupStart = {
 
 /**
  * The place of a new thread in a group: that of its newest thread that names a
- * folder. Null: no thread of the project says where its folder is.
+ * folder. Null: no thread of the project says where its folder is. The threads
+ * of a source in `replaced` do not count: another machine took its address, so
+ * nothing can start there.
  */
 export function groupStartOf(
   group: Pick<ThreadGroup, "key" | "threads">,
+  replaced: ReadonlySet<string>,
 ): GroupStart | null {
   for (const { source, summary } of group.threads) {
+    if (replaced.has(source)) continue
     if (group.key === "") return { source }
     const { worktree, repository, folder: at } = summary.place
     const folder = worktree?.main ?? at

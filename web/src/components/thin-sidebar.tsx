@@ -80,7 +80,7 @@ import {
 import * as React from "react"
 import { flushSync } from "react-dom"
 
-import { HOME } from "@/api/other-machines"
+import { HOME, useOtherMachines } from "@/api/other-machines"
 import { useHasUnsentThreads } from "@/api/unsent-threads"
 import { useReportShown, useThreadListSnapshot } from "@/app/thread-list"
 import {
@@ -511,7 +511,7 @@ function GroupHeader({
   onToggle: () => void
   /** Moves the group by one place: -1 up, 1 down. */
   onMove: (by: -1 | 1) => void
-  /** Null: no thread says where the folder of the project is. */
+  /** Null: no machine that can start a thread has a known folder of it. */
   onNewThread: (() => void) | null
   /** The thread whose folder is the folder of the project, on this Mac. */
   folderThread: string | null
@@ -1243,11 +1243,15 @@ export function ThinSidebar({
     },
     [full, navigate, onNavigate, shrink],
   )
+  const otherMachines = useOtherMachines()
+  const replacedMachines = new Set(
+    otherMachines.flatMap(({ key, replaced }) => (replaced ? [key] : [])),
+  )
   /** The group with its snoozed and settled threads too. */
   const wholeOf = (group: ThreadGroup) =>
     snapshot.groups.find(({ key }) => key === group.key) ?? group
   const newThreadOf = (group: ThreadGroup) => {
-    const startIn = groupStartOf(wholeOf(group))
+    const startIn = groupStartOf(wholeOf(group), replacedMachines)
     if (startIn === null) return null
     return () => {
       onRowNavigate()
