@@ -9,6 +9,9 @@ import { threadWork } from "./schema"
 
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
+/** The work tree of a submodule, or absent for the repository of the folder. */
+const repo = z.string().optional()
+
 const workFacts = z.object({
   /** The start of the first turn that no read covers yet, in ms, or null. */
   since: z.number().nullable(),
@@ -18,20 +21,34 @@ const workFacts = z.object({
   git: z.boolean(),
   /** The last turn ran in plan mode. */
   plan: z.boolean(),
-  /** The commits of the thread that a branch still holds, the oldest first. */
+  /** The commits of the thread, the oldest first. */
   commits: z.array(
     z.object({
       sha: z.string(),
       /** The author time and name, which an amend and a rebase keep. */
       author: z.string(),
-      /** It never turns false again: a pushed commit cannot get lost. */
-      pushed: z.boolean(),
-      /** A turn of another thread ran in the folder at the same time. */
+      /**
+       * `merged`: safe for ever. `remote`: a remote branch has it. `local`:
+       * only this machine has it. `lost`: its remote branch was deleted with
+       * no merge, and no branch here has it.
+       */
+      place: z.enum(["merged", "remote", "local", "lost"]),
+      /** The remote ref that had it at the last read. */
+      ref: z.string().optional(),
+      repo,
+      /** Another thread worked at the same time, so it can be of that one. */
       shared: z.boolean(),
     }),
   ),
-  /** The files with changes in no commit, as latin1 bytes. */
-  paths: z.array(z.object({ path: z.string(), shared: z.boolean() })),
+  /**
+   * The files with changes in no commit, as latin1 bytes: from the top of
+   * the repository, or a full path for one in another work tree.
+   */
+  paths: z.array(z.object({ path: z.string(), repo, shared: z.boolean() })),
+  /** The entries of the stash. */
+  stashes: z.array(z.object({ sha: z.string(), repo, shared: z.boolean() })),
+  /** The other work trees that the turns made or left work in. */
+  sides: z.array(z.string()),
 })
 export type WorkFacts = z.infer<typeof workFacts>
 

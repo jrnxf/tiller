@@ -29,9 +29,6 @@ const OLD = {
   GIT_COMMITTER_DATE: "1700000000 +0000",
 }
 
-/** Another author time than the commits of the turn, which one second holds. */
-const OTHER = { GIT_AUTHOR_DATE: "1700000001 +0000" }
-
 function git(cwd: string, args: string[], env: Record<string, string> = {}) {
   const run = Bun.spawnSync(
     ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
@@ -66,10 +63,14 @@ function commit(folder: string, name: string, text: string) {
   write(folder, name, text)
   git(folder, ["add", name])
   git(folder, ["commit", "-qm", `write ${name}`])
+  return git(folder, ["rev-parse", "HEAD"])
 }
 
 function setup(threads: Record<string, Partial<WorkThread>>) {
   const live = new Set<string>()
+  /** The threads whose host is closed after a failed step. */
+  const closed = new Set<string>()
+  const mergedHeads: string[] = []
   const saved = new Map<string, WorkFacts>()
   const open = () => {
     const work = makeWork({
@@ -79,14 +80,18 @@ function setup(threads: Record<string, Partial<WorkThread>>) {
         remove: (id) => void saved.delete(id),
       },
       threads: () => Object.keys(threads),
-      thread: (id) => ({
-        folder: undefined,
-        worktree: false,
-        parent: undefined,
-        away: false,
-        ...threads[id],
-        live: live.has(id),
-      }),
+      thread: (id) =>
+        closed.has(id)
+          ? null
+          : {
+              folder: undefined,
+              worktree: false,
+              parent: undefined,
+              away: false,
+              ...threads[id],
+              live: live.has(id),
+            },
+      merged: () => mergedHeads,
       changed: () => {},
       sweepMs: 20,
     })
@@ -119,10 +124,12 @@ function setup(threads: Record<string, Partial<WorkThread>>) {
   }
   return {
     until,
+    closed,
+    mergedHeads,
     start,
     end,
     work: () => work,
-    async turn(id: string, run: () => void) {
+    async turn(id: string, run: () => unknown) {
       // The files of before the turn are older than one tick of the disk.
       await scheduler.wait(30)
       start(id)
@@ -186,39 +193,102 @@ test("a discarded change and a commit that a reset took out leave nothing", asyn
   await it.until("a", known)
 })
 
-test("a merged branch that is gone stays pushed, also after a restart", async () => {
+test("a deleted remote branch is safe only after a merge", async () => {
   const folder = clone()
+  const it = setup({ a: { folder } })
+  let head = ""
+  await it.turn("a", () => {
+    head = commit(folder, "b.txt", "b\n")
+    git(folder, ["push", "-q", "origin", "topic"])
+  })
+  await it.until("a", { ...known, pushed: 1 })
+  git(folder, ["checkout", "-q", "main"])
+  git(folder, ["push", "-q", "origin", "--delete", "topic"])
+  it.work().start()
+  await it.until("a", { ...known, unpushed: 1 })
+  git(folder, ["branch", "-qD", "topic"])
+  it.restart()
+  await scheduler.wait(200)
+  await it.until("a", { ...known, unpushed: 1 })
+  it.mergedHeads.push(head)
+  await it.until("a", { ...known, pushed: 1 })
+})
+
+test("a merge of one branch does not make the commit of another one safe", async () => {
+  const folder = clone()
+  const it = setup({ a: { folder }, b: { folder } })
+  await it.turn("a", () => commit(folder, "a1.txt", "a\n"))
+  await it.until("a", { ...known, unpushed: 1 })
+  await scheduler.wait(1_000)
+  git(folder, ["checkout", "-q", "-b", "two", "main"])
+  await it.turn("b", () => it.mergedHeads.push(commit(folder, "b1.txt", "b\n")))
+  it.work().start()
+  await it.until("b", { ...known, pushed: 1 })
+  await it.until("a", { ...known, unpushed: 1 })
+})
+
+test("a commit that a pull with a rebase wrote again is not pushed", async () => {
+  const folder = clone()
+  const other = join(folder, "../other")
+  git(folder, ["push", "-q", "-u", "origin", "topic"])
+  git(folder, ["clone", "-q", "-b", "topic", "../remote.git", other])
   const it = setup({ a: { folder } })
   await it.turn("a", () => {
     commit(folder, "b.txt", "b\n")
     git(folder, ["push", "-q", "origin", "topic"])
   })
   await it.until("a", { ...known, pushed: 1 })
-  git(folder, ["checkout", "-q", "main"])
-  git(folder, ["branch", "-qD", "topic"])
-  git(folder, ["push", "-q", "origin", "--delete", "topic"])
-  it.restart()
-  await it.turn("a", () => {})
-  await it.until("a", { ...known, pushed: 1 })
+  git(other, ["pull", "-q"])
+  commit(other, "o.txt", "o\n")
+  git(other, ["push", "-q"])
+  await it.turn("a", () => {
+    commit(folder, "c.txt", "c\n")
+    git(folder, ["pull", "-q", "--rebase", "origin", "topic"])
+  })
+  await it.until("a", { state: "known", unpushed: 1 })
 })
 
-test("a squash merge of commits that no read saw on the remote counts as pushed", async () => {
+test("work in the stash and in another work tree is left after a push", async () => {
   const folder = clone()
+  const side = join(folder, "../side")
   const it = setup({ a: { folder } })
   await it.turn("a", () => {
     commit(folder, "b.txt", "b\n")
-    commit(folder, "c.txt", "c\n")
+    git(folder, ["push", "-q", "origin", "topic"])
+    write(folder, "a.txt", "two\n")
+    git(folder, ["stash", "-q"])
+    git(folder, ["worktree", "add", "-q", "-b", "side", side])
+    commit(side, "s.txt", "s\n")
+    write(side, "left.txt", "left\n")
   })
-  await it.until("a", { ...known, unpushed: 2 })
-  git(folder, ["checkout", "-q", "main"])
-  git(folder, ["merge", "-q", "--squash", "topic"])
-  git(folder, ["commit", "-qm", "squashed"], OTHER)
-  write(folder, "b.txt", "later\n")
-  git(folder, ["commit", "-qam", "later"], OTHER)
-  git(folder, ["push", "-q", "origin", "main"])
-  git(folder, ["checkout", "-q", "topic"])
+  await it.until("a", {
+    ...known,
+    pushed: 1,
+    stashed: 1,
+    unpushed: 1,
+    uncommitted: 1,
+  })
+  // The owner takes the stash back: it is the file again.
   it.work().start()
-  await it.until("a", { ...known, pushed: 2 })
+  git(folder, ["stash", "pop", "-q"])
+  await it.until("a", { stashed: undefined, uncommitted: 2 })
+})
+
+test("work in a submodule is left after a push of the outer repository", async () => {
+  const folder = clone()
+  const lib = join(folder, "../lib.git")
+  git(folder, ["clone", "-q", "--bare", "../remote.git", lib])
+  const file = ["-c", "protocol.file.allow=always"]
+  git(folder, [...file, "submodule", "add", "-q", lib, "lib"])
+  git(folder, ["commit", "-qm", "add lib"], OLD)
+  const it = setup({ a: { folder } })
+  await it.turn("a", () => {
+    commit(join(folder, "lib"), "l.txt", "l\n")
+    write(folder, "lib/a.txt", "two\n")
+    git(folder, ["commit", "-qam", "bump lib"])
+    git(folder, ["push", "-q", "origin", "topic"])
+  })
+  await it.until("a", { ...known, pushed: 1, unpushed: 1, uncommitted: 1 })
 })
 
 test("an amend of the owner is still one commit of the thread", async () => {
@@ -275,4 +345,9 @@ test("a folder that git cannot read is unknown and claims nothing", async () => 
   const it = setup({ a: { folder } })
   await it.turn("a", () => write(folder, ".git/index", "broken"))
   await it.until("a", { state: "unknown" })
+  // Here `git status` passes and `git log` does not.
+  const second = clone()
+  const that = setup({ a: { folder: second } })
+  await that.turn("a", () => git(second, ["config", "log.showRoot", "bogus"]))
+  await that.until("a", { state: "unknown" })
 })

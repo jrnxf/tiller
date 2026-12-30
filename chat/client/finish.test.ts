@@ -24,6 +24,11 @@ test.each<Row>([
     false,
   ],
   [
+    "a stash after a push",
+    { gitWork: { ...known, pushed: 2, stashed: 1 } },
+    false,
+  ],
+  [
     "a folder of two threads",
     { gitWork: { ...known, pushed: 2, shared: true } },
     false,

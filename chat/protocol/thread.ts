@@ -432,9 +432,11 @@ export const threadGitWorkSchema = z.looseObject({
   state: z.string(),
   /** The files of the thread with changes in no commit. */
   uncommitted: z.number().int().nonnegative(),
-  /** The commits of the thread that are on no remote. */
+  /** The commits of the thread that no remote and no merge has. */
   unpushed: z.number().int().nonnegative(),
-  /** The commits of the thread that a remote has, or had before a merge. */
+  /** The entries of the stash that the thread left. Absent: none. */
+  stashed: z.number().int().nonnegative().optional(),
+  /** The commits of the thread that a remote or a merged pull request has. */
   pushed: z.number().int().nonnegative(),
   /**
    * Another thread worked in the folder at the same time, so the counts are

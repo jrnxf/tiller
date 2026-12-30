@@ -159,6 +159,8 @@ export type Watch = {
    * undefined while `gh` is not signed in (spec 5.9).
    */
   pullRequests(thread: string): PullRequestView[] | undefined
+  /** The last commit of the branch of each merged pull request. */
+  mergedHeads(): string[]
   /** Reads the pull requests of a thread at the next tick, and its branch. */
   poke(thread: string): void
   /** Stops the loop. A call that runs ends with its time limit, unread. */
@@ -894,6 +896,14 @@ export function startWatch(options: WatchOptions): Watch {
     checked,
     checkSignIn,
     signInNow,
+    mergedHeads() {
+      return store
+        .pullRequests()
+        .flatMap(({ read }) =>
+          isRead(read) && read.state === "merged" ? (read.head ?? []) : [],
+        )
+    },
+
     pullRequests(thread) {
       if (signIn !== "signed_in") return undefined
       return store.pullRequests(thread).flatMap((row) => viewOf(row) ?? [])

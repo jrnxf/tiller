@@ -375,9 +375,10 @@ The first case that holds wins:
 | A pull request is ready to merge | `idle` | ready | Ready for you | "Checks pass", or "3 PRs open" | Merge #421 |
 | A pull request has checks that run | `idle` | ci | Waiting for CI | "e2e runs on #218 · 2m" | Merge when green |
 | The work is merged or pushed, and nothing is left | `idle` or `ended` | none | Landed | "#12 merged", or "Pushed · 2 commits" | — |
-| Else | `idle` or `ended` | none | Done | What is left: "Uncommitted: 2 files", "Not pushed: 1 commit", "Plan only", "No changes" | — |
+| Else | `idle` or `ended` | none | Done | What is left: "Uncommitted: 2 files", "Stashed: 1 change", "Not pushed: 1 commit", "Plan only", "No changes" | — |
 
 - The last two rows come from `finishOf` (`chat/client/finish.ts`), which reads `gitWork` of the summary. The board takes its Landed and Done columns from the same case. Work that nobody could read is never "Landed".
+- "Landed" needs two things: the read of the repository passed, and nothing that is new since the turns of the thread began is left. The runner asks git which commits a branch, a tag or a work tree holds that no remote branch holds, and it looks at the stash, the other work trees and the submodules. A commit whose remote branch was deleted is safe only when the branch of a merged pull request holds it (`runner/work/`).
 - A failed turn that the owner saw, with a failed check that no agent fixes, skips the failed rows and gets the check row: "Needs you" and "Ask to fix #33". The state cell of the check row names `failed` for this case. A failed runner turn ends as `idle`, so the same row holds for it.
 - A failed thread needs the owner until the owner sees it. When the seen mark reaches its last `seq`, the label becomes "Failed", with no attention color, and the thread leaves the "needs you" count. The action stays.
 - "Stopped" comes after the two rows of a running turn. A deny does not end the turn (section 5.3): the agent can try another way and end with a clean `result`. So the case holds only when the `result` after the deny has the status `error`.

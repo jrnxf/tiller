@@ -648,6 +648,7 @@ export function startRunner(options: RunnerOptions): Runner {
         live: host.turn() !== null,
       }
     },
+    merged: () => watch?.mergedHeads() ?? [],
     changed: show,
   })
 

@@ -46,11 +46,12 @@ export function finishOf({
   if (gitWork?.state !== "known" && gitWork?.state !== "no-git") {
     return done(merged ?? "Changes not known")
   }
-  const { uncommitted, unpushed, pushed } = gitWork
+  const { uncommitted, stashed = 0, unpushed, pushed } = gitWork
   // The counts of a folder that another thread used at the same time.
   const folder = gitWork.shared === true ? " · shared folder" : ""
   const parts = [
     ...(uncommitted > 0 ? [`Uncommitted: ${count(uncommitted, "file")}`] : []),
+    ...(stashed > 0 ? [`Stashed: ${count(stashed, "change")}`] : []),
     ...(unpushed > 0 ? [`Not pushed: ${count(unpushed, "commit")}`] : []),
   ]
   if (parts.length > 0) {
