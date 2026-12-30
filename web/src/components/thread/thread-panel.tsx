@@ -25,6 +25,7 @@ import {
   runningTurnStart,
   isQuiet,
   restedAt,
+  restAge,
   shortAge,
   splitPath,
   spentText,
@@ -1503,7 +1504,8 @@ function childAge(child: ThreadRow, now: number): string {
   if (isQuiet(child)) return "Quiet"
   const works = child.state === "running" || child.state === "waiting"
   const at = (works ? child.stateSince : undefined) ?? restedAt(child)
-  return at === null ? "" : shortAge(now - at)
+  if (at === null) return ""
+  return works ? shortAge(now - at) : restAge(now - at)
 }
 
 /**

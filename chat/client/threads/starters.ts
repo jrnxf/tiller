@@ -5,7 +5,7 @@ import { isSettled, pullRequestStatus, plainTitle } from "../../protocol"
 // whose checks pass. They read the owner label of each row, as the sidebar
 // does, so a card and its row always agree. A card opens its thread.
 import { ownerOf, countsAsNeedsYou } from "../owner-label"
-import { shortAge } from "./band"
+import { restAge } from "./band"
 import {
   isSnoozed,
   ownerInputOf,
@@ -33,7 +33,7 @@ export const STARTER_LIMIT = 3
 function withAge(text: string, summary: ThreadRow, now: number): string {
   return summary.lastAt == null
     ? text
-    : `${text} · ${shortAge(now - summary.lastAt)}`
+    : `${text} · ${restAge(now - summary.lastAt)}`
 }
 
 /** The starter of one thread, or null when its next step is not the owner's. */

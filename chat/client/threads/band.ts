@@ -32,6 +32,18 @@ export function shortAge(ms: number): string {
   return `${Math.floor(secs / 86_400)}d`
 }
 
+/**
+ * The age of a thing at rest, for a time that no clock counts: "now" in the
+ * first minute, then "4m". A turn that just ended said "0s".
+ */
+export function restAge(ms: number): string {
+  return ms < 60_000 ? "now" : shortAge(ms)
+}
+
+function restSince(at: number | null, now: number): string | null {
+  return at === null ? null : restAge(now - at)
+}
+
 function ageSince(at: number | null | undefined, now: number): string | null {
   return at == null ? null : shortAge(now - at)
 }
@@ -146,7 +158,7 @@ export function thinStatusOf(
         state,
         text: isQuiet(summary)
           ? "Quiet"
-          : (ageSince(restedAt(summary), now) ?? ""),
+          : (restSince(restedAt(summary), now) ?? ""),
         ring: false,
       }
     case "ended":
@@ -161,7 +173,8 @@ export function thinStatusOf(
 export function bandLabelOf(summary: ThreadRow, now: number): BandLabel {
   const state = shownState(summary, now)
   const word = isQuiet(summary) ? "Quiet" : WORDS[state]
-  const age = ageSince(summary.stateSince ?? restedAt(summary), now)
+  const at = summary.stateSince ?? restedAt(summary)
+  const age = state === "idle" ? restSince(at, now) : ageSince(at, now)
   return { state, word, age, text: joined(word, age) }
 }
 

@@ -4,7 +4,7 @@
 import {
   placeLabel,
   providerLabelOf,
-  shortAge,
+  restAge,
   shortNameIn,
   type ThreadGroup,
   type UnsentThread,
@@ -170,7 +170,7 @@ function Row({
 }) {
   const titleId = React.useId()
   const row = React.useRef<HTMLDivElement>(null)
-  const age = useClockValue((now) => shortAge(now - draft.createdAt))
+  const age = useClockValue((now) => restAge(now - draft.createdAt))
   const { folder, provider } = draft
   const place = {
     folder: folder?.folder || undefined,
