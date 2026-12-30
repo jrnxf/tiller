@@ -13,8 +13,8 @@ const NEWEST = 50
 const LIST_MS = 5_000
 /** A list with no change is marked as in step this often. */
 const TOUCH_MS = 60_000
-/** A thread that works is read again at most once in this time. */
-const WORKING_MS = 60_000
+/** A thread that works, or a read that failed, waits this long for the next. */
+const AGAIN_MS = 60_000
 /** The most time that one read of a thread takes. */
 const READ_MS = 15_000
 
@@ -34,8 +34,8 @@ export function keepSavedThreads(options: KeepOptions): () => void {
   let wait = 0
   let filling = false
   let stopped = false
-  /** The `seq` and the time of the last read of each thread. */
-  const tried = new Map<string, { seq: number; at: number }>()
+  /** The `seq`, the time and the end of the last read of each thread. */
+  const tried = new Map<string, { seq: number; at: number; failed: boolean }>()
 
   /**
    * The machine while its list is in step, or null. `at` is the time of its
@@ -63,8 +63,11 @@ export function keepSavedThreads(options: KeepOptions): () => void {
     if (saved.follows(row.id)) return false
     const last = tried.get(row.id)
     if (last === undefined) return true
-    if (last.seq === row.seq) return false
-    return row.state !== "running" || Date.now() - last.at >= WORKING_MS
+    const waited = Date.now() - last.at >= AGAIN_MS
+    // A connection that broke gave no copy. A quiet thread gets no new `seq`,
+    // so without another read it stays unreadable while the machine is off.
+    if (last.seq === row.seq) return last.failed && waited
+    return row.state !== "running" || waited
   }
 
   /** Reads each of the newest threads that the device does not have whole. */
@@ -77,10 +80,14 @@ export function keepSavedThreads(options: KeepOptions): () => void {
       const row = rowsOf().find((one) => one.id === id)
       if (row === undefined || !due(row, heads)) continue
       const at = Date.now()
-      tried.set(id, { seq: row.seq, at })
+      const read = { seq: row.seq, at, failed: false }
+      tried.set(id, read)
       const held = await saved.read(id)
       const log = await primeThreadLog(stream(id), READ_MS, held?.log)
-      if (log === null) continue
+      if (log === null) {
+        read.failed = true
+        continue
+      }
       // A device that keeps nothing now would only cost the machine reads.
       if (!(await saved.save(id, log, { at, usedAt: row.lastAt ?? 0 }))) return
     }
@@ -128,7 +135,11 @@ export function keepSavedThreads(options: KeepOptions): () => void {
     soon()
   })
   soon()
-  const touching = setInterval(touch, TOUCH_MS)
+  const touching = setInterval(() => {
+    touch()
+    // A quiet machine changes nothing in the list, so no round starts by itself.
+    if ([...tried.values()].some(({ failed }) => failed)) soon()
+  }, TOUCH_MS)
   const hide = () => {
     if (document.visibilityState === "hidden") touch()
   }
