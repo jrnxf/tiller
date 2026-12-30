@@ -63,7 +63,8 @@ test("a lost answer put my message in another tab", async () => {
   expect(a.store.keep(edit)).toBe(true)
   const both = [a.done(), b.done()]
   while (a.lost() < 3) await soon()
-  expect(b.lost()).toBe(0)
+  // It says so once, because a browser can stop the tab that asks.
+  expect(b.lost()).toBe(1)
   on = true
   await Promise.all(both)
   expect(got).toEqual(["a"])

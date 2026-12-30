@@ -53,7 +53,10 @@ export type TakeEdit<Answer> = {
   signal: AbortSignal
   /** Sends the command once. `lost`: no sure answer came. */
   ask: () => Promise<Answer | "lost">
-  /** No answer came in time. It goes again after a time, or at a sign. */
+  /**
+   * No answer came in time. It goes again after a time, or at a sign. Also
+   * when another window has the edit and does not end it in that time.
+   */
   onLost: () => void
   /** Hears each sign that the machine is back. Gives the unsubscribe. */
   onSign: (again: () => void) => () => void
@@ -158,12 +161,23 @@ export function queueEditStore(
     async take(edit, how) {
       const { signal } = how
       if (locks === null) return askOn(edit, how)
+      // The browser can have stopped the window that has the lock.
+      const late = setTimeout(() => {
+        if (!signal.aborted) how.onLost()
+      }, answerMs)
       try {
-        await locks.request(`${EDITS_KEY} ${edit.message.id}`, { signal }, () =>
-          askOn(edit, how),
+        await locks.request(
+          `${EDITS_KEY} ${edit.message.id}`,
+          { signal },
+          () => {
+            clearTimeout(late)
+            return askOn(edit, how)
+          },
         )
       } catch (failure) {
         if (!signal.aborted) throw failure
+      } finally {
+        clearTimeout(late)
       }
     },
   }
