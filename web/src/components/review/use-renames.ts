@@ -5,7 +5,9 @@ import * as React from "react"
 import {
   type FileReads,
   keepFiles,
+  keepOrigins,
   pairRenames,
+  pathNow,
   type Renames,
 } from "@/api/review"
 
@@ -30,9 +32,14 @@ export function useRenames(
   const kept = keepFiles(held, pairs.files)
   if (kept !== held) setHeld(kept)
   const { more: left, moved, reads: drawn, claims } = pairs
+  const [known, setKnown] = React.useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  )
+  const origins = keepOrigins(known, moved)
+  if (origins !== known) setKnown(origins)
   const at = React.useCallback(
-    (path: string) => moved.get(path) ?? path,
-    [moved],
+    (path: string) => pathNow(path, { files: kept, moved }, origins),
+    [kept, moved, origins],
   )
   return { files: kept, more: left, moved, reads: drawn, claims, at }
 }

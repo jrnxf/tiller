@@ -319,7 +319,8 @@ function NotedRows({
   }
   const note = React.useSyncExternalStore(field.subscribe, mine)
   const open = note !== null
-  // A field that is open from the start comes back: it takes no focus.
+  // A field that is open from the start comes back: it takes no focus, unless
+  // it had the focus in the file that the agent renamed.
   const [first] = React.useState(note)
   const range = React.useMemo(
     () =>
@@ -886,8 +887,11 @@ function NotedRows({
           text={field.words()}
           onText={field.say}
           blocked={gone ? GONE : null}
-          caret={note === first ? () => null : field.caret}
+          caret={() => field.caret(note === first)}
           positionMethod="fixed"
+          // Under the header of the review, and over its dock. The box of a
+          // diff in the chat is too short for a popover.
+          within={held === undefined ? null : scroller}
           fieldRef={comment}
           returnsFocus={!toLine}
           onSubmit={add}

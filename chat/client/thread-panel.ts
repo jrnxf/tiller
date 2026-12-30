@@ -342,6 +342,8 @@ export type ChangedFile = {
   unsearchable: boolean
   /** With `unsearchable`: the index lacks the file, so a commit removes it. */
   stagedRemoval: boolean
+  /** The deleted file that this new one came from, and the lines between. */
+  moved?: PlaceFile["moved"]
 }
 
 /**
@@ -403,6 +405,7 @@ function fileOf(file: PlaceFile): ChangedFile {
     unreadable: file.unreadable === true,
     unsearchable: file.unsearchable === true,
     stagedRemoval: file.stagedRemoval === true,
+    ...(file.moved === undefined ? {} : { moved: file.moved }),
   }
 }
 

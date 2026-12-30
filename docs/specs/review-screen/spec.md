@@ -26,7 +26,7 @@ The owner reads each change of a thread in the app, file by file, and tells the 
 |---|---|
 | The runner sends the changed files of a thread's folder in the `changes` field of the `session` frame: two views, `uncommitted` and `branch`, at most 200 files each (`PLACE_FILES_CAP`), with `more` for the rest. Each file has its path, its counts and its marks (`new`, `deleted`, `binary`, `uncounted`, `uncommitted`, `unreadable`, `unsearchable`, `stagedRemoval`) | `chat/protocol/session.ts`, `PlaceFile` and `PlaceChanges` |
 | **The runner serves no diff text of a changed file.** The only file path of a thread is `GET /v1/threads/:id/files`, the `@` list. So this build adds one read path | `runner/server/server.ts`, `runner/server/door-paths.ts` |
-| The list has no rename mark. A renamed file shows as one deleted file and one new file | `PlaceFile` |
+| A renamed file is one deleted row and one new row in the list. The new row names the old one (`moved`) | `PlaceFile` |
 | The runner reads the list only while a reader has the stream open, and sends a new frame only when the list changed. An edit that keeps the counts of a file sends no frame | The comment at the top of `runner/thread/changes.ts` |
 | An uncaught error in a changes read ends the runner and each of its threads. Code on that path must not throw | Found in a review of an earlier pull request on `runner/thread/changes.ts` |
 | A click on a file row of the panel opens nothing. The comment says: "A click on the row stays free for the full-screen review." "Open PR" links to GitHub | `web/src/components/thread/thread-panel.tsx`, `FileRow` and `Changes` |
@@ -157,9 +157,9 @@ It answers one file:
 | `cut` | The start of the diff, then "The rest is not shown: this diff is over 20,000 lines." |
 | A diff over 2,000 changed lines, a deleted file, or a generated file | Folded, with its counts and "Show diff". Generated: lock files and minified files by name, as GitHub hides generated files by default |
 | A new file | Every line added. In the split view it spans both columns, as GitHub does since 2026-10-22 |
-| A renamed file | One file with "old path → new path" and only its changed lines ([issue 09](issues/09-renamed-files.md)). Until the diff of the new file is here, and with a source that sends no `from`: one deleted file and one new file |
+| A renamed file | One file with "old path → new path" and only its changed lines ([issue 09](issues/09-renamed-files.md)). The list names the pair (`moved`), so the row is right before its diff comes. When the list names none, the diff tells of it (`from`). Until then, and with a source that sends neither: one deleted file and one new file |
 | `unsearchable`, or the answer `unreadable` | The row and the header show the mark of the panel. The box says why no diff shows |
-| `unreadable` in the list (a quoted name) | The row and the header show the mark of the panel. The box waits for its diff as each other file |
+| `unreadable` in the list (a quoted name) | The row and the header show the mark of the panel. On a touch screen, a line over the diff says what the mark means. The box waits for its diff as each other file |
 | 404 `file_unknown` | The file leaves the page at the next list. Until then its box says "This file has no change now." |
 | More than 200 files | The rail ends with "and n more files, not listed". The list has a limit of 200 |
 | The thread has no place folder, or no git repository | No entry. The route says "This thread has no git repository." and the rail stays closed |

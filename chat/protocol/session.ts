@@ -604,6 +604,13 @@ export type PlaceFile = {
    * `git commit` does. An owner commit can take it.
    */
   stagedRemoval?: true
+  /**
+   * With `new`: the deleted row of this list that the file came from, and
+   * the lines of the diff between the two. The deleted row stays in the list,
+   * and `added` still counts the whole new file. The mark can be absent from
+   * a list for a moved file: then the diff of the file tells of it.
+   */
+  moved?: { from: string; added: number; removed: number }
 }
 
 /**
