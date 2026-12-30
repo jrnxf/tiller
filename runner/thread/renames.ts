@@ -80,6 +80,14 @@ const LIST_LIMIT_MS = 250
 
 /** The tables that stay: each read of a list with a moved file uses its own. */
 const TABLES = 16
+/**
+ * The most bytes of the lines and the scores of all tables. One table has at
+ * most 2 bytes of lines for each byte that it reads, and one of normal code
+ * has about 3 MB.
+ */
+const TABLES_BYTES = 64 * 1024 * 1024
+/** About what one score holds in memory: a list of two numbers. */
+const SCORE_BYTES = 48
 
 /** Where a renamed file was. */
 export type Renamed = {
@@ -120,9 +128,71 @@ type Table = {
   old: Map<string, Lines>
   /** By path and stamp. */
   next: Map<string, { id: string; lines: Lines }>
+  /**
+   * The equal lines of the new files, by path and stamp: each old file with
+   * enough of them, as its place in the sorted old files, and the score. They
+   * hold for the old files of `scored`.
+   */
+  scored: string
+  scores: Map<string, [at: number, score: number][]>
 }
 
 const tables = new Map<string, Table>()
+
+/** How many threads watch a work tree, by its top folder. */
+const watched = new Map<string, number>()
+
+/**
+ * Says that a thread watches a work tree. Call what it gives when the thread
+ * closes: the last one takes the tables of the tree with it.
+ */
+export function holdTables(top: string): () => void {
+  watched.set(top, (watched.get(top) ?? 0) + 1)
+  let holds = true
+  return () => {
+    if (!holds) return
+    holds = false
+    const left = (watched.get(top) ?? 1) - 1
+    if (left > 0) {
+      watched.set(top, left)
+      return
+    }
+    watched.delete(top)
+    for (const key of tables.keys())
+      if (key.startsWith(`${top}\0`)) tables.delete(key)
+  }
+}
+
+/** The bytes of the lines and the scores in a table. */
+function bytesOfTable({ old, next, scores }: Table): number {
+  let bytes = 0
+  for (const lines of old.values()) bytes += lines?.byteLength ?? 0
+  for (const { lines } of next.values()) bytes += lines?.byteLength ?? 0
+  for (const found of scores.values()) bytes += found.length * SCORE_BYTES
+  return bytes
+}
+
+/** Drops the oldest tables while there are too many, or too many lines. */
+function dropTables() {
+  const sizes = [...tables].map(([key, table]) => ({
+    key,
+    bytes: bytesOfTable(table),
+  }))
+  let count = sizes.length
+  let bytes = sizes.reduce((sum, one) => sum + one.bytes, 0)
+  for (const one of sizes) {
+    // The last one is the table of this read.
+    if (count <= 1 || (count <= TABLES && bytes <= TABLES_BYTES)) return
+    tables.delete(one.key)
+    count -= 1
+    bytes -= one.bytes
+  }
+}
+
+/** Drops what a stopped read left of files that are not in the list now. */
+function keepOnly(held: Map<string, unknown>, names: ReadonlySet<string>) {
+  for (const name of held.keys()) if (!names.has(name)) held.delete(name)
+}
 
 /** The place of the last waiting read: tables are made one after another. */
 let lane = Promise.resolve()
@@ -247,13 +317,11 @@ function tableOf(view: View): Table {
     moved: new Map(),
     old: new Map(),
     next: new Map(),
+    scored: "",
+    scores: new Map(),
   }
   tables.delete(key)
   tables.set(key, table)
-  for (const old of tables.keys()) {
-    if (tables.size <= TABLES) break
-    tables.delete(old)
-  }
   return table
 }
 
@@ -262,8 +330,8 @@ async function movesOf(
   view: View,
   signal: AbortSignal,
 ): Promise<ReadonlyMap<string, Moved>> {
-  const pairs = await pairsOf(view, signal)
   const table = tableOf(view)
+  const pairs = await pairsOf(view, signal)
   const settings = table.listed?.settings ?? new Map<string, string>()
   const name = (path: string, { blob, id }: Pair) =>
     `${blob.id}\0${id}\0${path}`
@@ -276,6 +344,8 @@ async function movesOf(
     else if (known !== undefined) counts.set(key, known)
     else left.push([path, pair])
   }
+  // At once, so a read that ends here keeps what it has.
+  table.counts = counts
   if (left.length > 0) {
     const breathe = breaths(signal)
     const olds = await blobs(
@@ -301,13 +371,9 @@ async function movesOf(
         settings,
         signal,
       )
-      const key = name(path, pair)
-      counts.set(key, count)
-      // At once, so a read that ends here keeps what it has.
-      table.counts.set(key, count)
+      counts.set(name(path, pair), count)
     }
   }
-  table.counts = counts
   table.moved = new Map(
     [...pairs].flatMap(([path, pair]): [string, Moved][] => {
       const count = counts.get(name(path, pair))
@@ -379,6 +445,18 @@ async function pairsOf(
   signal: AbortSignal,
 ): Promise<Map<string, Pair>> {
   const table = tableOf(view)
+  try {
+    return await makePairs(view, table, signal)
+  } finally {
+    dropTables()
+  }
+}
+
+async function makePairs(
+  view: View,
+  table: Table,
+  signal: AbortSignal,
+): Promise<Map<string, Pair>> {
   const { gone, fresh, settings, key } = await listedOf(view, table, signal)
   const { top } = view
 
@@ -412,6 +490,11 @@ async function pairsOf(
   const pairs = new Map<string, Pair>()
   const known = { old: table.old, next: table.next }
   const used = { old: new Map<string, Lines>(), next: new Map() }
+  const nameOf = ({ path, info }: Came) => `${path}\0${stamp(info)}`
+  const names = new Set(came.map(nameOf))
+  keepOnly(known.old, new Set(left.map(({ blob }) => blob.id)))
+  keepOnly(known.next, names)
+  keepOnly(table.scores, names)
   const oldSizes = await blobSizes(
     view.git,
     new Set(left.map(({ blob }) => blob.id)),
@@ -434,7 +517,7 @@ async function pairsOf(
       if (small) room -= size
       else if (sizes.has(size) && size <= equalRoom) equalRoom -= size
       else continue
-      const name = `${one.path}\0${stamp(one.info)}`
+      const name = nameOf(one)
       let said = known.next.get(name)
       if (said === undefined) {
         await breathe()
@@ -513,44 +596,28 @@ async function pairsOf(
     }
   }
   const equalLines: Edge[] = []
-  if (near.length > 0) {
-    // Each line with the old files that have it, and how many times. So a new
-    // file meets only the old files that share a line with it.
-    const places = new Map<number, number[]>()
-    for (const [at, { lines }] of near.entries()) {
-      for (let i = 0; i < lines.length;) {
-        const line = lines[i] ?? 0
-        const start = i
-        while (lines[i] === line) i++
-        const place = places.get(line)
-        if (place === undefined) places.set(line, [at, i - start])
-        else place.push(at, i - start)
-        if (i % 256 === 0) await breathe()
-      }
+  // The files with no change since a read, also one that ended early, keep
+  // their scores.
+  const scored = JSON.stringify(near.map(({ old }) => [old.path, old.blob.id]))
+  if (table.scored !== scored) table.scores = new Map()
+  table.scored = scored
+  const { scores } = table
+  for (const { file, lines } of nexts) {
+    if (lines === null || scores.has(nameOf(file))) continue
+    const found: [number, number][] = []
+    for (const [at, { lines: before }] of near.entries()) {
+      const most = Math.max(before.length, lines.length)
+      if (Math.min(before.length, lines.length) * 2 < most) continue
+      const both = sharedLines(before, lines)
+      if (both * 2 >= most) found.push([at, both / most])
       await breathe()
     }
-    for (const { file, lines } of nexts) {
-      if (lines === null) continue
-      const shared = new Uint32Array(near.length)
-      for (let i = 0; i < lines.length;) {
-        const line = lines[i] ?? 0
-        const start = i
-        while (lines[i] === line) i++
-        const place = places.get(line)
-        if (place === undefined) continue
-        for (let n = 0; n < place.length; n += 2) {
-          const at = place[n] ?? 0
-          shared[at] =
-            (shared[at] ?? 0) + Math.min(place[n + 1] ?? 0, i - start)
-        }
-        if (i % 64 === 0) await breathe()
-      }
-      for (const [at, { old, lines: before }] of near.entries()) {
-        const most = Math.max(before.length, lines.length)
-        const both = shared[at] ?? 0
-        if (both * 2 >= most) equalLines.push(edge(old, file.path, both / most))
-      }
-      await breathe()
+    scores.set(nameOf(file), found)
+  }
+  for (const { file } of nexts) {
+    for (const [at, score] of scores.get(nameOf(file)) ?? []) {
+      const old = near[at]?.old
+      if (old !== undefined) equalLines.push(edge(old, file.path, score))
     }
   }
   for (const { old, next } of equalLines.toSorted(better)) pair(old, next)
@@ -686,6 +753,19 @@ function linesOf(bytes: Buffer): Lines {
     counts = false
   }
   return out.length === 0 ? null : Uint32Array.from(out).toSorted()
+}
+
+/** How many lines two files share. Each list is sorted. */
+function sharedLines(one: Uint32Array, two: Uint32Array): number {
+  let both = 0
+  for (let i = 0, n = 0; i < one.length && n < two.length;) {
+    const a = one[i] ?? 0
+    const b = two[n] ?? 0
+    if (a === b) both++
+    if (a <= b) i++
+    if (b <= a) n++
+  }
+  return both
 }
 
 function isWord(byte: number): boolean {

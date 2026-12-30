@@ -50,7 +50,7 @@ import {
 import { readSmallFile } from "../launchd/starts"
 import { MissingTool, trustedPath } from "../system/tools"
 import { changedFiles, type FileMemo, type Git, LITERAL } from "./change-files"
-import { withMoves } from "./renames"
+import { holdTables, withMoves } from "./renames"
 
 /**
  * The looks again for a `.git` folder that has no `HEAD` yet, one each
@@ -1345,6 +1345,8 @@ export function makeChangesWatch(options: {
   let watchers: FSWatcher[] = []
   /** The stops of the push listeners of the watch session (`onPush`). */
   let pushStops: (() => void)[] = []
+  /** Frees the rename tables of the place, when the thread closes. */
+  let freeTables: (() => void) | null = null
   let safety: ReturnType<typeof setTimeout> | null = null
   let safetyMs = timing.safetyMs
   /** A read was asked for, by other than the safety timer, since one began. */
@@ -1661,6 +1663,10 @@ export function makeChangesWatch(options: {
     gitTimer = null
     quiet = null
     const { top, gitDir, commonDir } = place
+    // The new hold first: the tables stay when the place is the same.
+    const free = holdTables(top)
+    freeTables?.()
+    freeTables = free
     let refsWatched = false
     try {
       const tree = watch(top, { recursive: true }, (_event, name) => {
@@ -1835,6 +1841,8 @@ export function makeChangesWatch(options: {
     stop() {
       stopped = true
       closeWatchers()
+      freeTables?.()
+      freeTables = null
     },
     get watching() {
       return watchers.length
