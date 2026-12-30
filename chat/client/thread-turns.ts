@@ -140,6 +140,8 @@ export type ThreadShown = {
   caption: string | null
   /** The text that it comes after, as for a `ThreadSteer`. */
   after: number | null
+  /** The step that it comes after, as for a `ThreadSteer`. */
+  afterStep: number | null
 }
 
 /**
@@ -161,6 +163,11 @@ export type ThreadSteer = {
    * the agent read it, and the end of the turn until then.
    */
   after: number | null
+  /**
+   * The last step of any kind that started before the same place, for an open
+   * fold, which shows each step. Null: it comes before each step.
+   */
+  afterStep: number | null
 }
 
 /** A `user.message` with `from`: a notice row, never a message of the owner. */
@@ -1865,6 +1872,7 @@ function shownOf(
     file,
     size: width > 0 && height > 0 ? { width, height } : null,
     caption,
+    afterStep,
     after:
       afterStep === null
         ? null
@@ -1883,12 +1891,13 @@ function steersOf(
 ): ThreadSteer[] {
   // By its start: Codex takes a message while it still writes a text, and
   // that text stays above the message.
-  const starts = new Map<unknown, number>()
+  const starts = new Map<number, number>()
   const read = new Map<unknown, number>()
   const gone = new Set<unknown>()
   for (const { event, seq } of entries) {
     const type = event.type as string
-    if (type === "step.start") starts.set(field(event, "step"), seq)
+    const step = field(event, "step")
+    if (type === "step.start" && typeof step === "number") starts.set(step, seq)
     else if (type === "steer.read") read.set(field(event, "id"), seq)
     else if (type === "steer.drop" || type === "steer.remove") {
       gone.add(field(event, "id"))
@@ -1919,6 +1928,8 @@ function steersOf(
         at,
         waiting,
         after: before?.step ?? null,
+        afterStep:
+          [...starts].findLast(([, start]) => start < place)?.[0] ?? null,
       },
     ]
   })
