@@ -14,6 +14,7 @@ import {
   type DiagramResult,
   drawDiagram,
   holdDiagram,
+  keyOf,
   knownDiagram,
 } from "./diagram-renderer"
 import { Button } from "@/components/ui/button"
@@ -107,9 +108,11 @@ export function Diagram({
 
   const above = React.useRef<Place>(null)
 
-  // A new theme takes its drawing at once when it is there.
-  const { drawn: ready } = knownDiagram(code, colors)
-  if (fault === null && ready !== null && ready !== drawn) setDrawn(ready)
+  // A new theme takes its drawing at once when it is there. Until then the box
+  // keeps its size, and the drawing of the other theme does not show.
+  const current = drawn?.key === keyOf(code, colors)
+  const ready = current ? null : knownDiagram(code, colors).drawn
+  if (fault === null && ready !== null) setDrawn(ready)
 
   React.useLayoutEffect(
     () => (drawn === null ? undefined : holdDiagram(drawn)),
@@ -214,7 +217,10 @@ export function Diagram({
                 decoding="sync"
                 draggable={false}
                 // The wheel, a touch and a press stay with the app.
-                className="pointer-events-none size-full"
+                className={cn(
+                  "pointer-events-none size-full",
+                  !current && "invisible",
+                )}
               />
             )}
           </div>

@@ -13,6 +13,8 @@ import type {
 } from "./diagram-worker"
 
 export type DrawnDiagram = {
+  /** Its code in its colors (`keyOf`). */
+  key: string
   /** The `blob:` address of the image, for a diagram that holds the drawing. */
   url: string
   /** What a screen reader says. */
@@ -75,7 +77,7 @@ let keptLength = 0
 const sizes = new Map<string, { width: number; height: number }>()
 const faults = new Map<string, DiagramFault>()
 
-const keyOf = (code: string, colors: DiagramColors) =>
+export const keyOf = (code: string, colors: DiagramColors) =>
   `${JSON.stringify(colors)}\n${code}`
 
 /** What the page knows of a diagram before it draws. */
@@ -105,7 +107,10 @@ export function holdDiagram(drawn: DrawnDiagram): () => void {
 }
 
 /** The image of a drawing, or null for an SVG that the browser cannot show. */
-async function imageOf(drawing: Drawing): Promise<DrawnDiagram | null> {
+async function imageOf(
+  key: string,
+  drawing: Drawing,
+): Promise<DrawnDiagram | null> {
   const { svg, width, height } = drawing
   const url = URL.createObjectURL(diagramFile(svg))
   const image = new Image()
@@ -119,6 +124,7 @@ async function imageOf(drawing: Drawing): Promise<DrawnDiagram | null> {
     return null
   }
   return {
+    key,
     url,
     name: diagramName(svg),
     width,
@@ -130,7 +136,8 @@ async function imageOf(drawing: Drawing): Promise<DrawnDiagram | null> {
   }
 }
 
-function keep(key: string, code: string, drawn: DrawnDiagram) {
+function keep(code: string, drawn: DrawnDiagram) {
+  const { key } = drawn
   drawings.set(key, drawn)
   sizes.set(code, { width: drawn.width, height: drawn.height })
   keptLength += drawn.length
@@ -209,9 +216,9 @@ async function show(drawing: Drawing) {
   if (job === null) return
   clearTimeout(timer)
   showing = true
-  const drawn = await imageOf(drawing)
+  const drawn = await imageOf(job.key, drawing)
   showing = false
-  if (drawn !== null) keep(job.key, job.request.code, drawn)
+  if (drawn !== null) keep(job.request.code, drawn)
   if (drawn === null) refuse("invalid")
   else finish({ drawn })
 }
