@@ -381,6 +381,16 @@ export const runnerReceipts = sqliteTable("runner_receipts", {
 })
 
 /**
+ * The last plan limits of each provider (more drivers spec 5.8), so they are
+ * there after a restart.
+ */
+export const planLimits = sqliteTable("plan_limits", {
+  provider: text("provider").primaryKey(),
+  /** The windows, each with the time of its reading, as JSON text. */
+  windows: text("windows").notNull(),
+})
+
+/**
  * The worktree of a thread that the runner made (runner spec 5.12 and
  * 5.16). The row keeps the folder, so a later change of the root for new
  * worktrees moves no worktree that exists. A `thread.delete` removes it in

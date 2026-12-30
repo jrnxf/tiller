@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
-import { claudeWindow, codexWindows, makeLimits } from "."
+import { claudeWindow, codexWindows, makeLimits, type Limits } from "."
+import { openStore } from "../store/store"
 
 test("a Codex window at 95% shows as allowed", () => {
   const windows = codexWindows({
@@ -77,4 +81,61 @@ test("a Claude 5h limit that reset still shows as reached", () => {
   expect(limits.list()).toHaveLength(1)
   nowMs = 1_100_000
   expect(limits.list()).toEqual([])
+})
+
+// The bug: "after a restart of the runner, Usage and the sidebar foot forget
+// Claude until its next turn". The store of the first run is closed and opened
+// again, as at a restart.
+test("the last Claude limits are there after a restart, each with its own age", () => {
+  const folder = mkdtempSync(join(tmpdir(), "runner-limits-"))
+  let nowMs = 1_000_000
+  const window = (name: string, utilization: number, resetsAt: number) => ({
+    window: name,
+    label: name,
+    utilization,
+    resetsAt,
+    status: "allowed" as const,
+  })
+  const week = window("seven_day", 0.3, 900_000)
+  const session = window("five_hour", 0.1, 10_000)
+  /** One run of the runner, on the store of the folder. */
+  function run<T>(work: (limits: Limits) => T): T {
+    const store = openStore({ folder })
+    const limits = makeLimits(() => nowMs)
+    const release = limits.keepIn(store.planLimits)
+    try {
+      return work(limits)
+    } finally {
+      release()
+      store.close()
+    }
+  }
+  try {
+    run((limits) => {
+      limits.update("claude", [week, session])
+      limits.replace("codex", [week])
+      nowMs = 5_000_000
+      // A turn names only the 5h window: the week keeps its older time.
+      limits.update("claude", [{ ...session, utilization: 0.2 }])
+      // Codex answers with no window, so its last one goes.
+      limits.replace("codex", [])
+    })
+    expect(run((limits) => limits.list())).toEqual([
+      {
+        provider: "claude",
+        at: 5_000,
+        windows: [
+          { ...week, at: 1_000 },
+          { ...session, utilization: 0.2, at: 5_000 },
+        ],
+      },
+    ])
+    // The 5h window reset while the runner was off.
+    nowMs = 11_000_000
+    expect(run((limits) => limits.list())).toEqual([
+      { provider: "claude", at: 1_000, windows: [{ ...week, at: 1_000 }] },
+    ])
+  } finally {
+    rmSync(folder, { recursive: true })
+  }
 })

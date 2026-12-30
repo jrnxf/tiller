@@ -16,7 +16,7 @@ const NO_LIMITS: readonly PlanLimits[] = []
 
 /**
  * The limits of one provider. `online` is there only for a reading of
- * another machine: that machine answers now.
+ * another machine: false when that machine does not answer now.
  */
 export type LimitsReading = PlanLimits & { online?: boolean }
 
@@ -38,20 +38,24 @@ export function newestLimits(
 }
 
 /**
- * From this age, a reading of another machine shows its age also while the
- * machine is online. The runner asks Codex again after 10m, and the app reads
- * each half minute, so a younger one is current.
+ * From this age, a reading shows its age also while its machine answers. The
+ * runner asks Codex again after 10m, and the app reads each half minute, so a
+ * younger one is current. The runner keeps its readings over a restart, and
+ * Claude gives a new one only with a turn, so each can be hours old.
  */
 const OLD_READING_MS = 15 * 60_000
 
 /**
- * "3h ago" for a reading that is not live: its Mac is offline, or gave no new
- * one for a while. Null for a live one, and for the runner of this Mac.
+ * "3h ago" for a window that is not live: its machine is offline, or gave no
+ * new reading of it for a while. Null for a live one.
  */
-function readingAge(reading: LimitsReading, nowMs: number): string | null {
-  if (reading.online === undefined) return null
-  const age = Math.max(0, nowMs - reading.at * 1000)
-  if (reading.online && age < OLD_READING_MS) return null
+function readingAge(
+  reading: LimitsReading,
+  window: PlanLimitWindow,
+  nowMs: number,
+): string | null {
+  const age = Math.max(0, nowMs - (window.at ?? reading.at) * 1000)
+  if (reading.online !== false && age < OLD_READING_MS) return null
   return `${shortAge(age)} ago`
 }
 
@@ -132,7 +136,7 @@ export function limitMeters(
       percent: Math.round(window.utilization * 100),
       reached: window.status === "rejected",
       reset: resetWords(window.resetsAt * 1000, nowMs),
-      age: readingAge(entry, nowMs),
+      age: readingAge(entry, window, nowMs),
     })),
   )
 }
@@ -147,7 +151,7 @@ const LIMIT_KINDS: ReadonlySet<ProviderInfo["kind"]> = new Set([
  * The meter cards of the skeleton of Usage, before the limits read
  * answers: two windows for each ready provider that gives plan limits.
  * Before the provider list answers, two: the shell carries its own Claude. The
- * answer can still differ (Claude gives its windows after its first turn, and a
+ * answer can still differ (Claude gives its windows after a first turn, and a
  * provider can give one window), so the meters are the last part of Usage, and
  * a change of their height moves nothing on the screen.
  */
@@ -223,7 +227,7 @@ export function quotaOfLimits(
   const provider = providerLabelOf(top.entry.provider)
   const percent = Math.round(top.window.utilization * 100)
   const resets = resetLabel(top.window.resetsAt * 1000)
-  const age = readingAge(top.entry, nowMs)
+  const age = readingAge(top.entry, top.window, nowMs)
   return {
     provider,
     percent,

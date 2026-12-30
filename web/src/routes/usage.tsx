@@ -71,8 +71,8 @@ function MetersSkeleton() {
 
 /**
  * Each current plan window of each provider, with its use and its reset time.
- * Claude gives its windows only after its first turn since the runner
- * started, so the section may be empty. A number that is not live is pale and
+ * Claude gives its windows only with a turn, so before its first one the
+ * section may be empty. A number that is not live is pale and
  * says how old it is.
  */
 function PlanLimitsSection() {

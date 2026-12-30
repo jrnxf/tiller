@@ -18,13 +18,19 @@ export const planLimitWindowSchema = z.looseObject({
   /** Unix seconds. */
   resetsAt: z.number(),
   status: planLimitStatusSchema,
+  /**
+   * Unix seconds of the reading of this window: a reading can name only some
+   * of the windows. An older runner leaves it out, and `at` of the provider
+   * counts.
+   */
+  at: z.number().optional(),
 })
 
-/** The latest windows of one provider, in memory on the runner. */
+/** The latest windows of one provider, as the runner keeps them. */
 export const planLimitsSchema = z.looseObject({
   provider: z.string(),
   windows: z.array(planLimitWindowSchema),
-  /** Unix seconds of the last reading. */
+  /** Unix seconds of the newest reading of these windows. */
   at: z.number(),
 })
 

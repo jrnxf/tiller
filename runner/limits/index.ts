@@ -1,7 +1,7 @@
 // The plan limits of the Mac (more drivers spec, section 5.8). The runner
-// keeps the latest windows of each provider in memory. `GET /v1/limits`
-// serves them (`./read.ts`). Never log the windows: they describe the
-// account of the owner.
+// keeps the latest windows of each provider in memory and in its store, so a
+// restart does not lose them. `GET /v1/limits` serves them (`./read.ts`).
+// Never log the windows: they describe the account of the owner.
 import { planLimitStatusSchema } from "@jrnxf/tiller/chat/protocol"
 
 import type {
@@ -10,6 +10,8 @@ import type {
   PlanLimits,
   RateLimitSampleEvent,
 } from "@jrnxf/tiller/chat/protocol"
+
+import type { PlanLimitRows, ReadWindow } from "../store/plan-limits"
 
 const labels: Partial<Record<string, string>> = {
   five_hour: "5h",
@@ -103,38 +105,60 @@ export type Limits = {
   /** The providers with a window that did not reset yet. A window whose
    * reset time passed stays out, and a provider with no window left too. */
   list(): PlanLimits[]
+  /**
+   * Takes the windows of the store, and writes each later reading to it, so
+   * the last numbers are there after a restart. A window with a newer reading
+   * in memory keeps it. Gives the end of the writes, for the close of the
+   * store.
+   */
+  keepIn(rows: PlanLimitRows): () => void
 }
 
 export function makeLimits(now: () => number = Date.now): Limits {
-  const kept = new Map<
-    string,
-    { windows: Map<string, PlanLimitWindow>; at: number }
-  >()
+  const kept = new Map<string, Map<string, ReadWindow>>()
+  let store: PlanLimitRows | null = null
   function keep(
     provider: string,
     windows: readonly PlanLimitWindow[],
-    entry = kept.get(provider) ?? { windows: new Map(), at: 0 },
+    before: Iterable<[string, ReadWindow]>,
   ) {
-    for (const window of windows) entry.windows.set(window.window, window)
-    entry.at = Math.floor(now() / 1000)
-    kept.set(provider, entry)
+    const at = Math.floor(now() / 1000)
+    const next = new Map(before)
+    for (const window of windows) next.set(window.window, { ...window, at })
+    if (next.size === 0) kept.delete(provider)
+    else kept.set(provider, next)
+    store?.save(provider, [...next.values()])
   }
   return {
     update(provider, windows) {
-      if (windows.length > 0) keep(provider, windows)
+      if (windows.length > 0) keep(provider, windows, kept.get(provider) ?? [])
     },
     replace(provider, windows) {
-      if (windows.length === 0) kept.delete(provider)
-      else keep(provider, windows, { windows: new Map(), at: 0 })
+      keep(provider, windows, [])
     },
     list() {
       const seconds = now() / 1000
-      return [...kept].flatMap(([provider, { windows, at }]) => {
+      return [...kept].flatMap(([provider, windows]) => {
         const open = [...windows.values()].filter(
           (window) => window.resetsAt > seconds,
         )
-        return open.length === 0 ? [] : [{ provider, windows: open, at }]
+        if (open.length === 0) return []
+        const at = Math.max(...open.map((window) => window.at))
+        return [{ provider, windows: open, at }]
       })
+    },
+    keepIn(rows) {
+      for (const { provider, windows } of rows.list()) {
+        const next = new Map(windows.map((window) => [window.window, window]))
+        for (const [name, window] of kept.get(provider) ?? []) {
+          if (window.at >= (next.get(name)?.at ?? 0)) next.set(name, window)
+        }
+        kept.set(provider, next)
+      }
+      store = rows
+      return () => {
+        if (store === rows) store = null
+      }
     },
   }
 }

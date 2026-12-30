@@ -108,6 +108,25 @@ function mac(open: boolean, provider: string, used: number, age: number) {
   return { ...limits, online: open }
 }
 
+// The bug: "after a restart of the runner, Usage shows the last Claude number
+// as a live one". The turn since then named only the 5h window, so the reading
+// of the provider is new, and the one of the week is not.
+test("a window of this machine says its own age once it is not live", () => {
+  const { online: _, ...home } = mac(true, "claude", 0.09, 1)
+  const [week] = home.windows
+  const kept = [
+    {
+      ...home,
+      windows: [
+        { ...week, at: inMinutes(-180) },
+        { ...week, window: "five_hour", at: inMinutes(-1) },
+      ] as PlanLimits["windows"],
+    },
+  ]
+  expect(limitMeters(kept, now).map(({ age }) => age)).toEqual(["3h ago", null])
+  expect(quotaOfLimits(kept, now)?.age).toBe("3h ago")
+})
+
 // The bugs: "the phone shows the last number of a Mac that is off as a live
 // one", and "it still shows it after the week reset".
 test("a reading of another machine says its age once it is not live", () => {
