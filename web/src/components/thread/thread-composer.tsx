@@ -73,6 +73,7 @@ import {
 import { keepSentFile } from "./file-bytes"
 import { useFileViewer } from "./file-viewer"
 import { QueueSender } from "./notice-row"
+import { useStopKey } from "./stop-key"
 import { useReportFieldEmpty, useThreadActions } from "./thread-actions"
 import { ThreadEditor, type EditorHandle } from "./thread-editor"
 import { DeliveryLine, type DeliveryAction } from "./thread-lines"
@@ -756,6 +757,13 @@ export function ThreadComposer({
     setCancelling(false)
   }
 
+  // In the dock of the review, Esc closes the review.
+  const escape = useStopKey(
+    controls.stop && turn !== null && !cancelling && !docked
+      ? () => void cancel()
+      : null,
+  )
+
   async function remove(queued: string) {
     setRemoving(queued)
     setError(await act(removeCommand(threadId, queued)))
@@ -910,6 +918,7 @@ export function ThreadComposer({
       value={text}
       onChange={setText}
       {...(steers ? { queue: () => submit("auto") } : {})}
+      escape={escape}
       threadId={threadId}
       commands={state?.commands}
       findFiles={(q, signal) =>
@@ -990,6 +999,13 @@ export function ThreadComposer({
                 },
               }
             : {})}
+          renderSend={(button, cancels) => (
+            <StopTooltip
+              button={button}
+              on={cancels}
+              hasKey={!phone && !docked}
+            />
+          )}
           {...(controls.attachments === false || (phone && !plusRows)
             ? {}
             : { files: { add: addFiles } })}
@@ -1178,6 +1194,32 @@ function SendOption({
       <TooltipContent>
         {hint}
         {chord !== undefined && <Kbd>{keyLabel(chord)}</Kbd>}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** The tooltip of Stop, with its key. Send draws it too, and it stays shut. */
+function StopTooltip({
+  button,
+  on,
+  hasKey,
+}: {
+  button: React.ReactElement
+  on: boolean
+  /** Esc stops the turn here. */
+  hasKey: boolean
+}) {
+  const { chord } = keyRow("stop-turn")
+  return (
+    <Tooltip disabled={!on}>
+      <TooltipTrigger
+        render={button}
+        {...(on && hasKey ? { "aria-keyshortcuts": keyAria(chord) } : {})}
+      />
+      <TooltipContent>
+        Stop the turn
+        {hasKey && <Kbd className="lowercase">{keyLabel(chord)}</Kbd>}
       </TooltipContent>
     </Tooltip>
   )

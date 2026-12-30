@@ -226,6 +226,13 @@ export const keyTable = [
     action: "Queue the message for the next turn",
     places: ["thread"],
   },
+  // The field of a thread binds it. An open layer takes its Esc first.
+  {
+    id: "stop-turn",
+    chord: { key: "escape" },
+    action: "Stop the turn, from the field",
+    places: ["thread"],
+  },
   // The approval card binds them while the field is empty
   // (`thread/approval-keys`). With a draft, ⌘↵ queues it and ⌘⌫ edits it.
   {

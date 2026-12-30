@@ -84,6 +84,12 @@ export type ComposerShellProps = (PlainField | HostField) & {
     /** The name of the button. */
     label?: string
   }
+  /**
+   * Draws the Send button, which is the cancel button too, in a tooltip of
+   * the host. It keeps the same parts around both, so the button keeps its
+   * focus. Unset: the button has a title.
+   */
+  renderSend?: (button: React.ReactElement, cancels: boolean) => React.ReactNode
   /** Takes the files of a pick, a drop or a paste. Unset: no files. */
   files?: {
     add(files: File[]): void
@@ -138,6 +144,7 @@ export function ComposerShell({
   empty,
   send,
   cancel,
+  renderSend,
   files,
   tray,
   attachments,
@@ -171,6 +178,39 @@ export function ComposerShell({
     plus !== undefined || files !== undefined || Boolean(menuItems)
   const stopLabel = cancel?.label ?? "Cancel the run"
   const sendLabel = send.label ?? "Send"
+
+  const sendButton = (
+    <InputGroupButton
+      type={stop ? "button" : "submit"}
+      size="icon-round"
+      variant="default"
+      // Not `disabled`: Input Group fades as a whole around a
+      // disabled control, and the field must stay clear to read.
+      // aria-disabled keeps the button in the tab order, so a key
+      // press on it must not send the form.
+      aria-disabled={idle}
+      onClick={
+        stop
+          ? idle
+            ? undefined
+            : () => cancel.run()
+          : idle
+            ? (event) => event.preventDefault()
+            : undefined
+      }
+      aria-label={stop ? stopLabel : sendLabel}
+      title={stop ? (renderSend ? undefined : stopLabel) : sendLabel}
+      className="ml-1 aria-disabled:pointer-events-none aria-disabled:opacity-30"
+    >
+      {stop ? (
+        <SquareIcon className="size-3 fill-current" />
+      ) : send.pending ? (
+        <Spinner />
+      ) : (
+        <ArrowUpIcon />
+      )}
+    </InputGroupButton>
+  )
 
   function submit() {
     if (stop || idle) return
@@ -330,36 +370,7 @@ export function ComposerShell({
             </PromptInputTools>
             <PromptInputTools className="ml-auto min-h-8 flex-wrap justify-end-safe">
               {options}
-              <InputGroupButton
-                type={stop ? "button" : "submit"}
-                size="icon-round"
-                variant="default"
-                // Not `disabled`: Input Group fades as a whole around a
-                // disabled control, and the field must stay clear to read.
-                // aria-disabled keeps the button in the tab order, so a key
-                // press on it must not send the form.
-                aria-disabled={idle}
-                onClick={
-                  stop
-                    ? idle
-                      ? undefined
-                      : () => cancel.run()
-                    : idle
-                      ? (event) => event.preventDefault()
-                      : undefined
-                }
-                aria-label={stop ? stopLabel : sendLabel}
-                title={stop ? stopLabel : sendLabel}
-                className="ml-1 aria-disabled:pointer-events-none aria-disabled:opacity-30"
-              >
-                {stop ? (
-                  <SquareIcon className="size-3 fill-current" />
-                ) : send.pending ? (
-                  <Spinner />
-                ) : (
-                  <ArrowUpIcon />
-                )}
-              </InputGroupButton>
+              {renderSend?.(sendButton, stop) ?? sendButton}
             </PromptInputTools>
           </PromptInputFooter>
         </PromptInput>

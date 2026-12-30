@@ -113,6 +113,54 @@ async function story(thread: string): Promise<unknown[]> {
   )
 }
 
+// Value 65: Stop is a core control, and this key loses work when it goes
+// wrong. Only a page has the order of the parts that read one press.
+//
+// The bugs: the Esc that closes the list of the field also stops the turn. A
+// quick second Esc stops the turn of the queued message too.
+//
+// It runs before the first `release()`, which ends the holds of the file.
+test("Esc in the field closes its list first, then stops one turn", async ({
+  page,
+}) => {
+  await pair(page)
+  // A thread that the list of the field can name.
+  await runner.start("Say hello")
+  const thread = await runner.start("Fix the login form")
+  await page.locator(`[data-slot="thin-row"][data-thread="${thread}"]`).click()
+  const view = page.locator('[data-slot="thread-view"]')
+  await expect(view).toContainText(half)
+  const field = page.getByRole("textbox", { name: "Message" })
+  await field.fill("Check the signup form too")
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(view.getByText("1 queued for the next turn")).toBeVisible()
+
+  await field.pressSequentially("Ask @hel")
+  // The threads of the runner.
+  const list = page.getByRole("listbox")
+  await expect(list).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(list).toHaveCount(0)
+  expect(await story(thread)).not.toContain("aborted_streaming")
+
+  await page.keyboard.press("Escape")
+  await expect.poll(() => story(thread)).toContain("step 2")
+  await page.keyboard.press("Escape")
+  // The runner has the next message, so it had that Esc too. The turn of the
+  // queued message runs on.
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(field).toHaveText("")
+  await page.reload()
+  await expect(view.getByText("1 queued for the next turn")).toBeVisible()
+  expect(await story(thread)).toEqual([
+    "Fix the login form",
+    "step 1",
+    "Check the signup form too",
+    "aborted_streaming",
+    "step 2",
+  ])
+})
+
 // Value 95: the core promise of the app, on a thread. The page, the door and
 // the runner core are all real, and each control crosses them all. No lower
 // test shows a live reply on a page.
