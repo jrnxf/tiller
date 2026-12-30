@@ -61,7 +61,7 @@ import {
   sameWords,
   type LiveDraw,
 } from "./live-want"
-import { MessageFoot } from "./message-foot"
+import { LINKS_OVER_AREAS, MessageFoot } from "./message-foot"
 import { NoticeRow, useSummaries } from "./notice-row"
 import { PullRequestRow } from "./pull-request-row"
 import { AnsweredQuestionCard } from "./question-card"
@@ -1069,7 +1069,7 @@ function OwnerMessage({
   waiting?: boolean
 }) {
   return (
-    <div className="group/message flex flex-col gap-2">
+    <div className="group/message isolate flex flex-col gap-2">
       <DeviceLine message={message} />
       {message.attachments !== undefined && message.attachments.length > 0 && (
         <ThreadFiles files={message.attachments} />
@@ -1087,6 +1087,7 @@ function OwnerMessage({
           <div
             className={cn(
               "transition-opacity duration-150 ease-out",
+              LINKS_OVER_AREAS,
               waiting && "opacity-60",
             )}
           >
@@ -1264,16 +1265,18 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
         </React.Fragment>
       ))}
       {turn.answer !== null && (
-        <div className="group/message flex flex-col">
+        <div className="group/message isolate flex flex-col">
           {/* The answer has no style of its own, as in the products of the
               streaming survey (0 of 10 set it apart). */}
-          <ReplyText
-            slot="thread-answer"
-            entry={answerEntry}
-            answer
-            text={answerText(turn.answer)}
-            streaming={turn.answer.streaming}
-          />
+          <div className={LINKS_OVER_AREAS}>
+            <ReplyText
+              slot="thread-answer"
+              entry={answerEntry}
+              answer
+              text={answerText(turn.answer)}
+              streaming={turn.answer.streaming}
+            />
+          </div>
           {/* The next text makes this one a note, which has no such line. */}
           {!rowUp && !(steered && turn.running) && (
             <div className="pb-1">

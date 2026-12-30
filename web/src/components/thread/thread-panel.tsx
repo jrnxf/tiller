@@ -138,6 +138,17 @@ function Ring({ className }: { className?: string }) {
   )
 }
 
+/**
+ * On a touch screen a button of the Changes head takes taps in a 44px area,
+ * with no change to its look. The rows under the head start after 2px, so the
+ * area grows up, over the gap to the section before.
+ */
+const HEAD_TOUCH_AREA =
+  "relative pointer-coarse:after:absolute pointer-coarse:after:-top-5.5 pointer-coarse:after:right-0 pointer-coarse:after:-bottom-0.5 pointer-coarse:after:w-full pointer-coarse:after:min-w-11"
+
+/** A row that can end the section before: it keeps its own taps. */
+const OVER_TOUCH_AREA = "relative z-1"
+
 function SectionLabel({
   children,
   count,
@@ -540,7 +551,7 @@ function PrRow({
       type="button"
       title={pr.title}
       onClick={() => onOpen(pr.number)}
-      className={cn(row, "w-[calc(100%+16px)] hover:bg-muted")}
+      className={cn(row, OVER_TOUCH_AREA, "w-[calc(100%+16px)] hover:bg-muted")}
     >
       {inner}
     </button>
@@ -635,7 +646,7 @@ function PullRequests({
                 // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- the trigger passes its text to the button
                 <button
                   type="button"
-                  className="group/merged -mx-2 flex h-[30px] w-[calc(100%+16px)] items-center gap-1.75 rounded-md px-2 text-muted-foreground hover:bg-muted"
+                  className="group/merged relative z-1 -mx-2 flex h-[30px] w-[calc(100%+16px)] items-center gap-1.75 rounded-md px-2 text-muted-foreground hover:bg-muted"
                 />
               }
             >
@@ -1247,6 +1258,7 @@ function Changes({
                     if (shown.waits === null && !stepPending) onStep(shown.id)
                   }}
                   className={cn(
+                    HEAD_TOUCH_AREA,
                     "-mr-1.5 inline-flex h-5 items-center rounded px-1.5 font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
                     (shown.waits !== null || stepPending) &&
                       "cursor-default opacity-50 hover:bg-transparent",
@@ -1264,7 +1276,10 @@ function Changes({
                     event.currentTarget.focus()
                     onReview({ changes: panel.view })
                   }}
-                  className="-mr-1.5 inline-flex h-5 shrink-0 items-center rounded px-1.5 font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className={cn(
+                    HEAD_TOUCH_AREA,
+                    "-mr-1.5 inline-flex h-5 shrink-0 items-center rounded px-1.5 font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                  )}
                 >
                   Review
                 </button>
