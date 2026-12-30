@@ -775,6 +775,7 @@ ALTER TABLE settings ADD COLUMN keep_open_pull_requests INTEGER NOT NULL DEFAULT
 const VERSION_29 = `
 CREATE TABLE IF NOT EXISTS plan_limits (
   provider TEXT PRIMARY KEY,
+  account TEXT,
   windows TEXT NOT NULL
 ) STRICT;
 `

@@ -95,15 +95,46 @@ export function claudeWindow(
   }
 }
 
+/**
+ * A key for an account, from what the agent says of it: the same account
+ * gives the same key, and the key does not hold the name. The runner keeps
+ * and serves only the key.
+ */
+export function accountKey(parts: readonly (string | null | undefined)[]) {
+  return new Bun.CryptoHasher("sha256")
+    .update(JSON.stringify(parts.map((part) => part ?? null)))
+    .digest("hex")
+}
+
 export type Limits = {
   /** Keeps each window by its name. A provider keeps the windows that the
-   * reading does not name (a sparse update). */
-  update(provider: string, windows: readonly PlanLimitWindow[]): void
+   * reading does not name (a sparse update), when they are of the same
+   * account. `account` is the key of `accountKey`, or undefined when the
+   * agent did not name its account. */
+  update(
+    provider: string,
+    windows: readonly PlanLimitWindow[],
+    account: string | undefined,
+  ): void
   /** Sets all the windows of a provider (a full reading). With no window,
    * the provider has no reading. */
-  replace(provider: string, windows: readonly PlanLimitWindow[]): void
-  /** The providers with a window that did not reset yet. A window whose
-   * reset time passed stays out, and a provider with no window left too. */
+  replace(
+    provider: string,
+    windows: readonly PlanLimitWindow[],
+    account: string | undefined,
+  ): void
+  /** The agent of the provider runs with this account: the windows of
+   * another account go. */
+  signedIn(provider: string, account: string | undefined): void
+  /** The agent of the provider has no account, so it has no windows. */
+  signedOut(provider: string): void
+  /**
+   * The providers with a window that did not reset yet. A window whose
+   * reset time passed stays out, and a provider with no window left too. A
+   * window of the store can be of an account that signed out since. Until the
+   * agent names its account, a reached one is only a warning: it does not say
+   * that the limit stops a turn.
+   */
   list(): PlanLimits[]
   /**
    * Takes the windows of the store, and writes each later reading to it, so
@@ -114,46 +145,83 @@ export type Limits = {
   keepIn(rows: PlanLimitRows): () => void
 }
 
+type Kept = {
+  account: string | undefined
+  windows: Map<string, ReadWindow>
+  /** The windows of the store whose account no agent confirmed yet. */
+  unsure: Set<string>
+}
+
 export function makeLimits(now: () => number = Date.now): Limits {
-  const kept = new Map<string, Map<string, ReadWindow>>()
+  const kept = new Map<string, Kept>()
   let store: PlanLimitRows | null = null
-  function keep(
-    provider: string,
-    windows: readonly PlanLimitWindow[],
-    before: Iterable<[string, ReadWindow]>,
-  ) {
-    const at = Math.floor(now() / 1000)
-    const next = new Map(before)
-    for (const window of windows) next.set(window.window, { ...window, at })
-    if (next.size === 0) kept.delete(provider)
+  function set(provider: string, next: Kept) {
+    if (next.windows.size === 0) kept.delete(provider)
     else kept.set(provider, next)
-    store?.save(provider, [...next.values()])
+    store?.save(provider, next.account, [...next.windows.values()])
+  }
+  function read(
+    windows: readonly PlanLimitWindow[],
+    account: string | undefined,
+    before?: Kept,
+  ): Kept {
+    const at = Math.floor(now() / 1000)
+    const next = new Map(before?.windows)
+    const unsure = new Set(before?.unsure)
+    for (const window of windows) {
+      next.set(window.window, { ...window, at })
+      unsure.delete(window.window)
+    }
+    return { account, windows: next, unsure }
+  }
+  /** Drops the windows of another account, and confirms those of this one. */
+  function signedIn(provider: string, account: string | undefined) {
+    const held = kept.get(provider)
+    if (held === undefined) return
+    if (held.account !== account) {
+      set(provider, { account, windows: new Map(), unsure: new Set() })
+    } else if (account !== undefined) held.unsure.clear()
   }
   return {
-    update(provider, windows) {
-      if (windows.length > 0) keep(provider, windows, kept.get(provider) ?? [])
+    signedIn,
+    signedOut(provider) {
+      if (kept.has(provider)) set(provider, read([], undefined))
     },
-    replace(provider, windows) {
-      keep(provider, windows, [])
+    update(provider, windows, account) {
+      if (windows.length === 0) return
+      signedIn(provider, account)
+      set(provider, read(windows, account, kept.get(provider)))
+    },
+    replace(provider, windows, account) {
+      set(provider, read(windows, account))
     },
     list() {
       const seconds = now() / 1000
-      return [...kept].flatMap(([provider, windows]) => {
-        const open = [...windows.values()].filter(
-          (window) => window.resetsAt > seconds,
-        )
+      return [...kept].flatMap(([provider, { windows, unsure }]) => {
+        const open = [...windows.values()]
+          .filter((window) => window.resetsAt > seconds)
+          .map((window) =>
+            window.status === "rejected" && unsure.has(window.window)
+              ? { ...window, status: "allowed_warning" as const }
+              : window,
+          )
         if (open.length === 0) return []
         const at = Math.max(...open.map((window) => window.at))
         return [{ provider, windows: open, at }]
       })
     },
     keepIn(rows) {
-      for (const { provider, windows } of rows.list()) {
+      for (const { provider, account, windows } of rows.list()) {
+        const held = kept.get(provider)
+        if (held !== undefined && held.account !== account) continue
         const next = new Map(windows.map((window) => [window.window, window]))
-        for (const [name, window] of kept.get(provider) ?? []) {
-          if (window.at >= (next.get(name)?.at ?? 0)) next.set(name, window)
+        const unsure = new Set(next.keys())
+        for (const [name, window] of held?.windows ?? []) {
+          if (window.at < (next.get(name)?.at ?? 0)) continue
+          next.set(name, window)
+          if (held?.unsure.has(name) !== true) unsure.delete(name)
         }
-        kept.set(provider, next)
+        kept.set(provider, { account, windows: next, unsure })
       }
       store = rows
       return () => {

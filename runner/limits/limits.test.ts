@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { claudeWindow, codexWindows, makeLimits, type Limits } from "."
 import { openStore } from "../store/store"
 
+import type { PlanLimitStatus } from "@jrnxf/tiller/chat/protocol"
+
 test("a Codex window at 95% shows as allowed", () => {
   const windows = codexWindows({
     primary: { usedPercent: 95, windowDurationMins: 300, resetsAt: 1_000 },
@@ -37,13 +39,14 @@ test("the Claude limits of the last turn are lost when a Codex turn updates its 
     resetsAt: 3_000,
     status: "allowed",
   })
-  limits.update("claude", claude === null ? [] : [claude])
+  limits.update("claude", claude === null ? [] : [claude], undefined)
   limits.update(
     "codex",
     codexWindows({
       primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: 1_000 },
       secondary: null,
     }),
+    undefined,
   )
   // A sparse Codex update names one window, and the other stays.
   limits.update(
@@ -56,6 +59,7 @@ test("the Claude limits of the last turn are lost when a Codex turn updates its 
         resetsAt: 2_000,
       },
     }),
+    undefined,
   )
   const byProvider = Object.fromEntries(
     limits
@@ -77,11 +81,28 @@ test("a Claude 5h limit that reset still shows as reached", () => {
     resetsAt: 1_100,
     status: "rejected",
   })
-  limits.update("claude", reached === null ? [] : [reached])
+  limits.update("claude", reached === null ? [] : [reached], undefined)
   expect(limits.list()).toHaveLength(1)
   nowMs = 1_100_000
   expect(limits.list()).toEqual([])
 })
+
+/** One run of the runner, on the store of the folder. */
+function runOn<T>(
+  folder: string,
+  now: () => number,
+  work: (limits: Limits) => T,
+): T {
+  const store = openStore({ folder })
+  const limits = makeLimits(now)
+  const release = limits.keepIn(store.planLimits)
+  try {
+    return work(limits)
+  } finally {
+    release()
+    store.close()
+  }
+}
 
 // The bug: "after a restart of the runner, Usage and the sidebar foot forget
 // Claude until its next turn". The store of the first run is closed and opened
@@ -98,27 +119,17 @@ test("the last Claude limits are there after a restart, each with its own age", 
   })
   const week = window("seven_day", 0.3, 900_000)
   const session = window("five_hour", 0.1, 10_000)
-  /** One run of the runner, on the store of the folder. */
-  function run<T>(work: (limits: Limits) => T): T {
-    const store = openStore({ folder })
-    const limits = makeLimits(() => nowMs)
-    const release = limits.keepIn(store.planLimits)
-    try {
-      return work(limits)
-    } finally {
-      release()
-      store.close()
-    }
-  }
+  const run = <T>(work: (limits: Limits) => T) =>
+    runOn(folder, () => nowMs, work)
   try {
     run((limits) => {
-      limits.update("claude", [week, session])
-      limits.replace("codex", [week])
+      limits.update("claude", [week, session], "A")
+      limits.replace("codex", [week], "A")
       nowMs = 5_000_000
       // A turn names only the 5h window: the week keeps its older time.
-      limits.update("claude", [{ ...session, utilization: 0.2 }])
+      limits.update("claude", [{ ...session, utilization: 0.2 }], "A")
       // Codex answers with no window, so its last one goes.
-      limits.replace("codex", [])
+      limits.replace("codex", [], "A")
     })
     expect(run((limits) => limits.list())).toEqual([
       {
@@ -135,6 +146,44 @@ test("the last Claude limits are there after a restart, each with its own age", 
     expect(run((limits) => limits.list())).toEqual([
       { provider: "claude", at: 1_000, windows: [{ ...week, at: 1_000 }] },
     ])
+  } finally {
+    rmSync(folder, { recursive: true })
+  }
+})
+
+// The bug: account A was at its weekly limit, the runner restarted, a turn of
+// account B named only the 5h window, and the composer said "Claude: weekly
+// limit reached".
+test("a stored limit stops no turn of another account", () => {
+  const folder = mkdtempSync(join(tmpdir(), "runner-limits-"))
+  const window = (name: string, status: PlanLimitStatus) => ({
+    window: name,
+    label: name,
+    utilization: status === "rejected" ? 1 : 0.1,
+    resetsAt: 900_000,
+    status,
+  })
+  const run = <T>(work: (limits: Limits) => T) =>
+    runOn(folder, () => 1_000_000, work)
+  const statuses = (limits: Limits) =>
+    limits
+      .list()
+      .flatMap((one) => one.windows.map((w) => `${w.window} ${w.status}`))
+  try {
+    run((limits) =>
+      limits.update("claude", [window("seven_day", "rejected")], "A"),
+    )
+    run((limits) => {
+      // No agent named its account yet, so the number is no claim.
+      expect(statuses(limits)).toEqual(["seven_day allowed_warning"])
+      limits.signedIn("claude", "A")
+      expect(statuses(limits)).toEqual(["seven_day rejected"])
+    })
+    run((limits) => {
+      limits.update("claude", [window("five_hour", "allowed")], "B")
+      expect(statuses(limits)).toEqual(["five_hour allowed"])
+    })
+    expect(run(statuses)).toEqual(["five_hour allowed"])
   } finally {
     rmSync(folder, { recursive: true })
   }

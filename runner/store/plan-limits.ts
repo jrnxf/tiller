@@ -12,9 +12,18 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 export type ReadWindow = PlanLimitWindow & { at: number }
 
 export type PlanLimitRows = {
-  list(): { provider: string; windows: ReadWindow[] }[]
+  list(): {
+    provider: string
+    /** The key of the account of the windows, when the agent named it. */
+    account: string | undefined
+    windows: ReadWindow[]
+  }[]
   /** Replaces the windows of a provider. With no window, its row goes. */
-  save(provider: string, windows: readonly ReadWindow[]): void
+  save(
+    provider: string,
+    account: string | undefined,
+    windows: readonly ReadWindow[],
+  ): void
 }
 
 export function planLimitRows(orm: BunSQLiteDatabase): PlanLimitRows {
@@ -22,25 +31,26 @@ export function planLimitRows(orm: BunSQLiteDatabase): PlanLimitRows {
     list: () =>
       run(() => orm.select().from(planLimits).all()).map((row) => ({
         provider: row.provider,
+        account: row.account ?? undefined,
         windows: JSON.parse(row.windows) as ReadWindow[],
       })),
 
-    save(provider, windows) {
+    save(provider, account, windows) {
       if (windows.length === 0) {
         run(() =>
           orm.delete(planLimits).where(eq(planLimits.provider, provider)).run(),
         )
         return
       }
-      const text = JSON.stringify(windows)
+      const row = {
+        account: account ?? null,
+        windows: JSON.stringify(windows),
+      }
       run(() =>
         orm
           .insert(planLimits)
-          .values({ provider, windows: text })
-          .onConflictDoUpdate({
-            target: planLimits.provider,
-            set: { windows: text },
-          })
+          .values({ provider, ...row })
+          .onConflictDoUpdate({ target: planLimits.provider, set: row })
           .run(),
       )
     },

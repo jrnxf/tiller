@@ -386,6 +386,8 @@ export const runnerReceipts = sqliteTable("runner_receipts", {
  */
 export const planLimits = sqliteTable("plan_limits", {
   provider: text("provider").primaryKey(),
+  /** A hash of the account of the windows, or null when it is not known. */
+  account: text("account"),
   /** The windows, each with the time of its reading, as JSON text. */
   windows: text("windows").notNull(),
 })
