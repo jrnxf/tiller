@@ -30,10 +30,25 @@ export type NotePopoverProps = {
   mode: "add" | "edit"
   /** The comment so far. */
   text?: string
+  /** Hears the words at each change. */
+  onText?: (text: string) => void
+  /** Why the note cannot be added now. It stands in the place of the copy. */
+  blocked?: string | null
+  /** False for a field that comes back by itself. */
+  takesFocus?: boolean
+  /** The comment, for a part that gives it the focus later. */
+  fieldRef?: React.RefObject<HTMLTextAreaElement | null>
   /** Adds or saves the note. With `send`, the message goes too. */
   onSubmit: (text: string, send: boolean) => void
+  /** A press outside on such a part keeps the popover. */
+  keepsFor?: (target: Node) => boolean
   /** Closes the popover with no change. */
   onClose: () => void
+  /**
+   * Escape while the focus is outside, and a comment has new words: they are
+   * not lost. With no handler the popover closes.
+   */
+  onAway?: () => void
   /** Where the popover opens from the anchor. */
   side?: Popover.Positioner.Props["side"]
 }
@@ -43,13 +58,22 @@ export function NotePopover({
   header,
   copy,
   mode,
-  text: initial = "",
+  text: given = "",
+  onText,
+  blocked = null,
+  takesFocus = true,
+  fieldRef,
   onSubmit,
+  keepsFor,
   onClose,
+  onAway,
   side = "bottom",
 }: NotePopoverProps) {
+  const [initial] = React.useState(given)
   const [text, setText] = React.useState(initial)
-  const field = React.useRef<HTMLTextAreaElement>(null)
+  const ownField = React.useRef<HTMLTextAreaElement>(null)
+  const field = fieldRef ?? ownField
+  const popup = React.useRef<HTMLDivElement>(null)
   const line = copy.trim().split("\n", 1)[0] ?? ""
   const action = mode === "add" ? "Add note" : "Save"
   return (
@@ -58,11 +82,24 @@ export function NotePopover({
       modal={false}
       onOpenChange={(open, details) => {
         if (open) return
-        // A press or a focus outside keeps a comment that has words: only
-        // Escape drops it, or a press outside with the field empty.
+        // A press or a focus outside keeps a new comment that has words, and
+        // saves the change of an old one. Escape in the field drops both.
         const away =
           details.reason === "outside-press" || details.reason === "focus-out"
-        if (away && text.trim() !== "") return
+        const outside =
+          details.reason === "escape-key" &&
+          popup.current?.contains(document.activeElement) !== true
+        if (mode === "edit" && (away || outside) && text !== initial) {
+          onSubmit(text, false)
+          return
+        }
+        if (away && mode === "add" && text.trim() !== "") return
+        if (outside && text.trim() !== "" && onAway !== undefined) {
+          onAway()
+          return
+        }
+        const { target } = details.event
+        if (away && target instanceof Node && keepsFor?.(target)) return
         onClose()
       }}
     >
@@ -76,13 +113,19 @@ export function NotePopover({
           className="isolate z-50"
         >
           <Popover.Popup
+            ref={popup}
             {...{ [NOTE_UI]: "" }}
             data-slot="note-popover"
-            initialFocus={field}
+            initialFocus={takesFocus ? field : false}
             aria-label={mode === "add" ? "Add a note" : "Edit the note"}
-            className="flex w-80 max-w-[calc(100vw-16px)] origin-(--transform-origin) flex-col gap-2 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+            className="flex w-88 max-w-[calc(100vw-16px)] origin-(--transform-origin) flex-col gap-2 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
           >
             {header}
+            {blocked !== null && (
+              <p role="status" className="text-xs text-attn">
+                {blocked}
+              </p>
+            )}
             {line !== "" && (
               <p
                 data-slot="note-popover-copy"
@@ -99,13 +142,16 @@ export function NotePopover({
                 // inside the composer form (a chip of the tray): a submit
                 // that bubbles there sends the message.
                 event.stopPropagation()
-                onSubmit(text, false)
+                if (blocked === null) onSubmit(text, false)
               }}
             >
               <Textarea
                 ref={field}
                 value={text}
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => {
+                  setText(event.target.value)
+                  onText?.(event.target.value)
+                }}
                 maxLength={NOTE_LIMITS.comment}
                 rows={2}
                 placeholder="Add a comment"
@@ -115,11 +161,12 @@ export function NotePopover({
                   if (event.key !== "Enter" || event.shiftKey) return
                   if (event.nativeEvent.isComposing) return
                   event.preventDefault()
+                  if (blocked !== null) return
                   onSubmit(text, event.metaKey || event.ctrlKey)
                 }}
               />
               <div className="flex items-center justify-end gap-2">
-                <span className="mr-auto hidden items-center gap-1 text-xs text-muted-foreground pointer-fine:flex">
+                <span className="mr-auto hidden items-center gap-1 text-xs whitespace-nowrap text-muted-foreground pointer-fine:flex">
                   <Kbd>{isMac ? "⌘" : "Ctrl"}</Kbd>
                   <Kbd>Enter</Kbd>
                   adds and sends
@@ -131,7 +178,7 @@ export function NotePopover({
                 >
                   Cancel
                 </Popover.Close>
-                <Button type="submit" size="sm">
+                <Button type="submit" size="sm" disabled={blocked !== null}>
                   {action}
                 </Button>
               </div>

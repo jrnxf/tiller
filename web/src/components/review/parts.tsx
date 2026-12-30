@@ -1,4 +1,13 @@
+// The small parts that the thread panel and the review share: the counts and
+// the marks of a file.
+import { MinusIcon, PlusIcon } from "lucide-react"
+
 import { cn } from "@/lib/utils"
+
+import type { ChangedFile } from "@jrnxf/tiller/chat/client"
+
+/** The counts of a file row: in the meta size and the UI font (round 12). */
+export const COUNTS = "shrink-0 gap-1.25 font-sans meta-size"
 
 /** "+12 −3": the lines that a change added and removed. */
 export function Counts({
@@ -21,5 +30,111 @@ export function Counts({
         −{removed}
       </span>
     </span>
+  )
+}
+
+/**
+ * A small mark after the name of a file: "new" or "deleted". In a quoted
+ * name row it takes the room of that row: under it, the words become a
+ * 24px icon pill with the same words as its name and title, as the
+ * "quoted name" mark does.
+ */
+export function FileMark({
+  tone,
+  word,
+  room,
+}: {
+  tone: "pass" | "fail"
+  word: "new" | "deleted"
+  room?: { text: string; icon: string }
+}) {
+  const color =
+    tone === "pass" ? "bg-pass/12 text-pass" : "bg-fail/12 text-fail"
+  const Icon = word === "new" ? PlusIcon : MinusIcon
+  return (
+    <>
+      <span
+        className={cn(
+          "inline-flex h-4 shrink-0 items-center rounded px-1 meta-size",
+          color,
+          room?.text,
+        )}
+      >
+        {word}
+      </span>
+      {room && (
+        <span
+          role="img"
+          aria-label={word}
+          title={word}
+          className={cn(
+            "hidden h-4 w-6 shrink-0 items-center justify-center rounded",
+            color,
+            room.icon,
+          )}
+        >
+          <Icon aria-hidden className="size-3" />
+        </span>
+      )}
+    </>
+  )
+}
+
+/** The header of a file in the review. It stays at the top of the view. */
+export const HEAD =
+  "sticky top-0 z-10 flex h-10 items-center gap-2 border-b bg-subtle pr-2.5 pl-4"
+
+/** A 24px icon button in the header of a file. */
+export const ICON_BUTTON =
+  "flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:translate-y-px"
+
+/** The counts of a file, or why it has none. Null when it says nothing. */
+export function countsWord(file: ChangedFile): string | null {
+  if (file.binary) return "binary"
+  if (file.unsearchable) return "folder not readable"
+  return null
+}
+
+/** The marks and the counts after the name of a file of the review. */
+export function FileFacts({
+  file,
+  counted,
+}: {
+  file: ChangedFile
+  /** The counts of the diff, for a file that the list did not count. */
+  counted?: { added: number; removed: number }
+}) {
+  const word = countsWord(file)
+  const counts = file.uncounted ? counted : file
+  return (
+    <>
+      {file.unreadable && (
+        <span
+          title="Git quotes this name"
+          className="inline-flex h-4 shrink-0 items-center rounded bg-muted px-1 meta-size text-muted-foreground"
+        >
+          quoted name
+        </span>
+      )}
+      {file.isNew && <FileMark tone="pass" word="new" />}
+      {file.isDeleted && <FileMark tone="fail" word="deleted" />}
+      {file.uncommitted && (
+        <span
+          role="img"
+          aria-label="not committed"
+          title="Not committed"
+          className="size-1.5 shrink-0 rounded-full bg-muted-foreground/60"
+        />
+      )}
+      {word !== null ? (
+        <span className="shrink-0 meta-size text-muted-foreground">{word}</span>
+      ) : counts === undefined ? null : (
+        <Counts
+          added={counts.added}
+          removed={counts.removed}
+          className={COUNTS}
+        />
+      )}
+    </>
   )
 }

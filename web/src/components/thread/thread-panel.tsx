@@ -64,8 +64,6 @@ import {
   ExternalLinkIcon,
   GitMergeIcon,
   GitPullRequestIcon,
-  MinusIcon,
-  PlusIcon,
   QuoteIcon,
   TerminalIcon,
   TriangleAlertIcon,
@@ -78,7 +76,7 @@ import { PanelPlaceContext, useThreadView } from "./thread-context"
 import { HOME } from "@/api/other-machines"
 import { ownMachine, useOwnMachine } from "@/api/own-machine"
 import { useMachineKey } from "@/app/machine"
-import { Counts } from "@/components/review/parts"
+import { COUNTS, Counts, FileMark } from "@/components/review/parts"
 import { ChoiceControl } from "@/components/settings-row"
 import {
   filesText,
@@ -101,6 +99,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { WidthEdge } from "@/components/width-edge"
 import { OpenPathContext } from "@/lib/editor"
+import { type ReviewSearch, useReviewRoute } from "@/lib/review-route"
 import {
   CHAT_MIN,
   clampWidth,
@@ -162,7 +161,7 @@ function SectionLabel({
 }
 
 /** The GitHub page of a pull request of a repository `owner/name`. */
-function pullRequestUrl(repository: string | undefined, number: number) {
+export function pullRequestUrl(repository: string | undefined, number: number) {
   return repository === undefined
     ? null
     : `https://github.com/${repository}/pull/${number}`
@@ -648,56 +647,6 @@ function PullRequests({
 
 // --- Changes ------------------------------------------------------------------
 
-/** The counts of the panel: in the meta size and the UI font (round 12). */
-const COUNTS = "shrink-0 gap-1.25 font-sans meta-size"
-
-/**
- * A small mark after the name of a file: "new" or "deleted". In a quoted
- * name row it takes the room of that row: under it, the words become a
- * 24px icon pill with the same words as its name and title, as the
- * "quoted name" mark does.
- */
-function FileMark({
-  tone,
-  word,
-  room,
-}: {
-  tone: "pass" | "fail"
-  word: "new" | "deleted"
-  room?: { text: string; icon: string }
-}) {
-  const color =
-    tone === "pass" ? "bg-pass/12 text-pass" : "bg-fail/12 text-fail"
-  const Icon = word === "new" ? PlusIcon : MinusIcon
-  return (
-    <>
-      <span
-        className={cn(
-          "inline-flex h-4 shrink-0 items-center rounded px-1 meta-size",
-          color,
-          room?.text,
-        )}
-      >
-        {word}
-      </span>
-      {room && (
-        <span
-          role="img"
-          aria-label={word}
-          title={word}
-          className={cn(
-            "hidden h-4 w-6 shrink-0 items-center justify-center rounded",
-            color,
-            room.icon,
-          )}
-        >
-          <Icon aria-hidden className="size-3" />
-        </span>
-      )}
-    </>
-  )
-}
-
 /**
  * The room that a quoted name row needs for its marks in words: the 40px
  * floor of the name, the 74px "quoted name" mark, and the dot and the
@@ -764,7 +713,7 @@ function QuotedMark({ room }: { room: { text: string; icon: string } }) {
             type="button"
             aria-label="quoted name"
             title=""
-            className="group/mark flex h-6 min-w-6 shrink-0 cursor-default items-center justify-center outline-none"
+            className="group/mark relative flex h-6 min-w-6 shrink-0 cursor-default items-center justify-center outline-none"
           />
         }
       >
@@ -801,7 +750,15 @@ function QuotedMark({ room }: { room: { text: string; icon: string } }) {
   )
 }
 
-function FileRow({ file, view }: { file: ChangedFile; view: ChangesView }) {
+function FileRow({
+  file,
+  view,
+  onReview,
+}: {
+  file: ChangedFile
+  view: ChangesView
+  onReview: (search: ReviewSearch) => void
+}) {
   // A quoted name is one piece: its quotes wrap the folder too.
   const { name, folder } = file.unreadable
     ? { name: file.path, folder: "" }
@@ -814,7 +771,7 @@ function FileRow({ file, view }: { file: ChangedFile; view: ChangesView }) {
   const shut = file.isDeleted || file.unreadable || file.unsearchable
   // "Open in" (desktop shell issue 17): in the shell, for a thread of this
   // Mac. The path is relative to the top of the repository. A click on the
-  // row stays free for the full-screen review.
+  // rest of the row opens the review at the file.
   const openPath = React.useContext(OpenPathContext)
   const dot = open && (
     <span
@@ -835,8 +792,21 @@ function FileRow({ file, view }: { file: ChangedFile; view: ChangesView }) {
   return (
     <li
       title={open ? `${file.path} · not committed` : file.path}
-      className="group/file -mx-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5"
+      className="group/file relative -mx-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 hover:bg-sidebar-accent/60"
     >
+      {/* Under the two buttons of the row, so no button holds a button. */}
+      <button
+        type="button"
+        data-slot="thread-panel-review-file"
+        aria-label={`Review ${file.path}`}
+        onClick={(event) => {
+          // Safari gives a pressed button no focus, and the focus comes back
+          // here when the review closes.
+          event.currentTarget.focus()
+          onReview({ changes: view, file: file.path })
+        }}
+        className="absolute inset-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+      />
       {file.unreadable ? (
         /* A quoted name has no folder. Its name box is a container, so the
            marks show whole or as pills (QUOTED_ROOM). The name is the only
@@ -897,7 +867,7 @@ function FileRow({ file, view }: { file: ChangedFile; view: ChangesView }) {
         (shut ? (
           <span aria-hidden className="size-6 shrink-0" />
         ) : (
-          <span className="flex shrink-0 opacity-0 group-hover/file:opacity-100 focus-within:opacity-100">
+          <span className="relative flex shrink-0 opacity-0 group-hover/file:opacity-100 focus-within:opacity-100">
             <Button
               variant="ghost"
               size="icon-xs"
@@ -950,7 +920,7 @@ function ViewSwitch({
 }
 
 /** The warning mark of a read that failed. */
-function FailedMark() {
+export function FailedMark() {
   return (
     <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-attn" />
   )
@@ -993,7 +963,7 @@ function useLeftMs(at: number, offsetMs: number): number | null {
  * runner reads again at most `safetyMaxMs` (60s) later, so a far time from a
  * clock that jumped shows as 60s.
  */
-function RetryIn({ at, offsetMs }: { at: number; offsetMs: number }) {
+export function RetryIn({ at, offsetMs }: { at: number; offsetMs: number }) {
   const ms = useLeftMs(at, offsetMs)
   if (ms === null) return null
   const seconds = Math.min(60, Math.ceil(ms / 1000))
@@ -1203,6 +1173,7 @@ function Changes({
   step,
   stepPending,
   onStep,
+  onReview,
 }: {
   changes: PlaceChanges | "reading" | undefined | null
   /** Why the last read failed, or null when it succeeded. */
@@ -1215,6 +1186,8 @@ function Changes({
   /** A step command is on its way. */
   stepPending: boolean
   onStep: (id: GitStepId) => void
+  /** Opens the review of the changes. */
+  onReview: (search: ReviewSearch) => void
 }) {
   const [picked, setPicked] = React.useState<ChangesView | null>(null)
   const panel = changesPanel(changes === null ? "reading" : changes, picked)
@@ -1271,6 +1244,20 @@ function Changes({
                   )}
                 >
                   {shown.label}
+                </button>
+              )}
+              {hasFiles && !panel.reading && (
+                <button
+                  type="button"
+                  data-slot="thread-panel-open-review"
+                  title="Review the changes"
+                  onClick={(event) => {
+                    event.currentTarget.focus()
+                    onReview({ changes: panel.view })
+                  }}
+                  className="-mr-1.5 inline-flex h-5 shrink-0 items-center rounded px-1.5 font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                >
+                  Review
                 </button>
               )}
               {reviewUrl !== null && (
@@ -1343,6 +1330,7 @@ function Changes({
                   key={`${file.unreadable ? "u:" : "p:"}${file.path}`}
                   file={file}
                   view={panel.view}
+                  onReview={onReview}
                 />
               ))}
             </ul>
@@ -1395,6 +1383,7 @@ function GitChanges({
   // step or the head, so a second press sends nothing stale.
   const [sentAt, setSentAt] = React.useState<string | null>(null)
   const holding = sentAt !== null && sentAt === foundAt
+  const { open: onReview } = useReviewRoute(threadId)
   const [dialog, setDialog] = React.useState<"commit" | "pr" | null>(null)
   const [pushing, setPushing] = React.useState(false)
   const [failure, setFailure] = React.useState<string | null>(null)
@@ -1457,6 +1446,7 @@ function GitChanges({
         step={found}
         stepPending={pushing || holding}
         onStep={onStep}
+        onReview={onReview}
       />
       {failure !== null && (
         <p role="alert" className="-mt-3 text-xs wrap-anywhere text-fail">

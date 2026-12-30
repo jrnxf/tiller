@@ -19,6 +19,7 @@ import {
   ArchiveIcon,
   BotIcon,
   ChartGanttIcon,
+  FileDiffIcon,
   InboxIcon,
   Maximize2Icon,
   MessageSquareIcon,
@@ -47,6 +48,8 @@ export type PaletteAction =
   | "machines"
   | "usage"
   | "repositories"
+  // Only while the open thread has a changed file (review screen spec 3.1).
+  | "review"
   // Only while the open thread has child threads (thread family spec 5.7).
   | "thread-view-chat"
   | "thread-view-tree"
@@ -101,6 +104,12 @@ export const goToTable: readonly GoTo[] = [
     label: "Show or hide the subagents",
     icon: BotIcon,
     action: "family-subagents",
+  },
+  {
+    id: "review",
+    label: "Review changes",
+    icon: FileDiffIcon,
+    action: "review",
   },
   { id: "needs-you", label: "Needs you", icon: InboxIcon, action: "needs-you" },
   { ...screens.automations, key: "automations" },

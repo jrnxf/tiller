@@ -47,6 +47,7 @@ import { WaitingThreadPage } from "@/components/thread/waiting-threads"
 import { Button } from "@/components/ui/button"
 import { isPhoneNow, useIsPhone } from "@/hooks/use-media-query"
 import { removedPath } from "@/lib/removed-path"
+import { reviewSearch } from "@/lib/review-route"
 import { shell } from "@/lib/shell"
 import { familyViewIn, type FamilyViewId } from "@/lib/thread-views"
 import { AutomationScreen } from "@/routes/automation"
@@ -413,6 +414,15 @@ const threadRoute = createRoute({
   },
 })
 
+// The review of the changes of a thread (review screen spec 3.1). The page
+// of the thread draws it in a slot, over the thread that stays mounted, so
+// this route has no component and the thread route has no outlet.
+const reviewRoute = createRoute({
+  getParentRoute: () => threadRoute,
+  path: "/review",
+  validateSearch: reviewSearch,
+})
+
 // Machines, Repositories and Usage open in the settings dialog (settings
 // dialog spec 5.1). Each old path opens its section over the new thread
 // page, with its query, so a bookmark or a push link still lands there.
@@ -620,7 +630,7 @@ const otherRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     newThreadRoute,
-    threadRoute,
+    threadRoute.addChildren([reviewRoute]),
     boardRoute,
     machineRoute,
     usageRoute,
@@ -673,6 +683,11 @@ declare module "@tanstack/history" {
      * pick, so a second hit of the open thread jumps again.
      */
     openAt?: { seq: number; key: string }
+    /**
+     * The entry under this one is the thread of this review
+     * (lib/review-route): the review closes with a step back.
+     */
+    reviewBelow?: boolean
     /** What the form of an automation starts with (routes/automation-form). */
     automationForm?: AutomationFormStart
     /**
