@@ -2,6 +2,7 @@
 // queued messages, the messages that a Send now cut, and the notes for an
 // answer. The host gives its actions and the label of its queue. A missing
 // action hides its button.
+import { filesOutOfText, plainLinks } from "@jrnxf/tiller/chat/protocol"
 import {
   CornerDownLeftIcon,
   PencilIcon,
@@ -235,11 +236,11 @@ export function ComposerQueue({
                 <QueueItem key={item.id} data-slot="queued-note">
                   <QueueItemIndicator />
                   <QueueItemContent>
-                    {item.text || (
+                    {plainLinks(item.text) || (
                       <span className="text-muted-foreground">Files only</span>
                     )}
                   </QueueItemContent>
-                  {item.attachments?.map((f) => (
+                  {filesOutOfText(item.text, item.attachments).map((f) => (
                     <QueueItemFile key={f.id}>{f.name}</QueueItemFile>
                   ))}
                 </QueueItem>
@@ -388,7 +389,7 @@ function SteerText({ item }: { item: { text: string; notes?: number } }) {
   if (notes > 0) {
     return (
       <>
-        {item.text}
+        {plainLinks(item.text)}
         <span
           data-slot="queued-notes"
           className={cn("text-muted-foreground", item.text !== "" && "ml-1.5")}
@@ -398,7 +399,7 @@ function SteerText({ item }: { item: { text: string; notes?: number } }) {
       </>
     )
   }
-  if (item.text !== "") return <>{item.text}</>
+  if (item.text !== "") return <>{plainLinks(item.text)}</>
   return <span className="text-muted-foreground">Files only</span>
 }
 
@@ -429,7 +430,7 @@ function QueuedSteer({
       <QueueItemContent>
         <SteerText item={item} />
       </QueueItemContent>
-      {item.attachments?.map((f) => (
+      {filesOutOfText(item.text, item.attachments).map((f) => (
         <QueueItemFile key={f.id}>{f.name}</QueueItemFile>
       ))}
       {item.status}

@@ -3,7 +3,7 @@
 // 5.2). The runner gives it to the summary of a thread that has no title,
 // and the header of a thread shows the same words.
 
-import { threadReferenceParts } from "./thread-reference"
+import { messageParts, nameOf } from "./thread-reference"
 
 /** The longest derived title: the first line of a message may be this long. */
 export const TITLE_MAX = 120
@@ -24,15 +24,22 @@ export const LINE_MARK = /^\s*(#{1,6}\s+|[-*+]\s+|>\s*|\d+\.\s+)/
 /** The bold marks that `firstLine` drops, each place of them. */
 export const BOLD_MARK = /\*\*|__/g
 
+/** A line with no bold marks. The name of a link keeps its own: `__init__`. */
+function plainLine(line: string): string {
+  return messageParts(line)
+    .map((part) =>
+      typeof part === "string" ? part.replace(BOLD_MARK, "") : nameOf(part),
+    )
+    .join("")
+    .trim()
+}
+
 /** The first line of a text with words, without markdown marks. */
 export function firstLine(text: string): string {
   const line =
     text
       .split("\n")
-      .map((l) => l.replace(LINE_MARK, "").replace(BOLD_MARK, "").trim())
+      .map((l) => plainLine(l.replace(LINE_MARK, "")))
       .find((l) => l !== "") ?? ""
-  const title = threadReferenceParts(line)
-    .map((part) => (typeof part === "string" ? part : part.title))
-    .join("")
-  return title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX - 1)}…` : title
+  return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1)}…` : line
 }

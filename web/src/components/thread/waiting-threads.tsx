@@ -7,6 +7,7 @@ import {
   type OutboxAnswer,
   type Outgoing,
 } from "@jrnxf/tiller/chat/client"
+import { plainFiles, plainLinks } from "@jrnxf/tiller/chat/protocol"
 import { Link, useNavigate, useRouter } from "@tanstack/react-router"
 import * as React from "react"
 
@@ -27,7 +28,7 @@ import { useIsPhone } from "@/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
 const titleOf = ({ command }: WaitingThread) =>
-  command.message.text.trim().split("\n")[0] || "New thread"
+  plainLinks(command.message.text).trim().split("\n")[0] || "New thread"
 
 /** What the heading of the group does not say, or null. */
 const stateOf = ({ row }: WaitingThread) =>
@@ -155,7 +156,7 @@ export function WaitingThreadPage({
 
   /** The words go back to the new thread page. No thread is left. */
   const leave = () => {
-    const words = [command.message.text, newThreadDraft.read()]
+    const words = [plainFiles(command.message.text), newThreadDraft.read()]
     newThreadDraft.write(
       words.filter((text) => text.trim() !== "").join("\n\n"),
     )

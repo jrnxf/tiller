@@ -39,6 +39,7 @@ import {
   withLastModel,
 } from "@jrnxf/tiller/chat/client"
 import {
+  plainFiles,
   REFUSAL,
   type AttachmentRef,
   type Draft,
@@ -58,6 +59,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { isMedia } from "@/api/attachments"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import {
@@ -85,12 +87,19 @@ import { RepoMark } from "@/components/repo-mark"
 import { isAway, useRunnerViews } from "@/components/runner-state"
 import { PHONE_BOX, PHONE_COMPOSER } from "@/components/thread/composer-frame"
 import {
-  DraftFileRow,
+  DraftFileTiles,
+  draftViewFile,
   LargeDraftError,
   PUT_AGAIN_AFTER_MS,
   PlanLimitLine,
+  storedText,
   useDraftFiles,
 } from "@/components/thread/draft-files"
+import { keepSentFile } from "@/components/thread/file-bytes"
+import {
+  FileViewerProvider,
+  useFileViewer,
+} from "@/components/thread/file-viewer"
 import {
   NoFolderMark,
   PlaceChip,
@@ -104,7 +113,10 @@ import {
   handOffFirstMessage,
   handOffPrimedLog,
 } from "@/components/thread/thread-composer"
-import { ThreadEditor } from "@/components/thread/thread-editor"
+import {
+  ThreadEditor,
+  type EditorHandle,
+} from "@/components/thread/thread-editor"
 import {
   PhoneHeader,
   PhoneHeaderSkeleton,
@@ -728,7 +740,11 @@ export function ProtocolNewThreadPage(page: PageProps) {
 
 function OnRunner({ down, ...page }: PageProps) {
   const facts = useRunnerFacts({ ...page, down, away: false })
-  return <NewThreadPage {...page} facts={facts} />
+  return (
+    <FileViewerProvider>
+      <NewThreadPage {...page} facts={facts} />
+    </FileViewerProvider>
+  )
 }
 
 /** At a door and in the shell, a thread can start on each machine it follows. */
@@ -745,14 +761,16 @@ function OnMachines({ down, client: home, chooseFolder, ...page }: PageProps) {
   const remote = atDoor || isOther(machine)
   return (
     <MachineProvider value={machine}>
-      <NewThreadPage
-        {...page}
-        client={client}
-        // The dialog shows the folders of this Mac.
-        chooseFolder={remote ? null : chooseFolder}
-        remote={remote}
-        facts={facts}
-      />
+      <FileViewerProvider>
+        <NewThreadPage
+          {...page}
+          client={client}
+          // The dialog shows the folders of this Mac.
+          chooseFolder={remote ? null : chooseFolder}
+          remote={remote}
+          facts={facts}
+        />
+      </FileViewerProvider>
     </MachineProvider>
   )
 }
@@ -796,7 +814,7 @@ function NewThreadPage({
     asFile: boolean
   } | null>(null)
   const setText = (next: string) => {
-    newThreadDraft.write(next)
+    newThreadDraft.write(storedText(next))
     setTextState(next)
     setLarge(null)
   }
@@ -1008,6 +1026,10 @@ function NewThreadPage({
     onError: setError,
   })
   const { files } = draftFiles
+  const editor = React.useRef<EditorHandle>(null)
+  const viewFile = useFileViewer()
+  const addFiles = (picked: File[]) =>
+    editor.current?.insertFiles(draftFiles.add(picked))
   // A provider that takes no files, picked after the files.
   const filesOff =
     files.length > 0 && provider !== undefined && fileLimits === false
@@ -1027,7 +1049,11 @@ function NewThreadPage({
 
   /** The first message of now. Its long words are a file, once one is up. */
   function firstMessage(up: WordsFile | null): Draft {
-    const message = draftOf({ text, attachments: draftFiles.refs, notes: [] })
+    const message = draftOf({
+      text: draftFiles.message(text),
+      attachments: draftFiles.refs,
+      notes: [],
+    })
     return up !== null &&
       up.text === message.text &&
       Date.now() - up.at < PUT_AGAIN_AFTER_MS
@@ -1076,7 +1102,7 @@ function NewThreadPage({
     setLarge(null)
     const went = await putFirst(async (signal) => {
       try {
-        const file = new File([message.text], MESSAGE_FILE, {
+        const file = new File([plainFiles(message.text)], MESSAGE_FILE, {
           type: "text/plain",
         })
         const ref = await client.upload(file, MESSAGE_FILE, signal)
@@ -1097,7 +1123,7 @@ function NewThreadPage({
     runner !== null &&
     provider?.ready === true &&
     !(away && keepsNone) &&
-    !draftFiles.uploading &&
+    draftFiles.hold === null &&
     filesOff === null &&
     !sending
 
@@ -1118,6 +1144,9 @@ function NewThreadPage({
       attachments: message.attachments ?? [],
     })
     if (command === null) return
+    for (const { ref, file } of files) {
+      if (ref !== null) keepSentFile(queries, command.thread, ref.id, file)
+    }
     setSending(true)
     setError(null)
     setUnapproved(null)
@@ -1452,12 +1481,17 @@ function NewThreadPage({
     refetchOnMount: "always",
   })
   const composerFiles = {
-    ...(fileLimits === false ? {} : { files: { add: draftFiles.add } }),
-    attachments: files.length > 0 && (
-      <DraftFileRow
+    ...(fileLimits === false ? {} : { files: { add: addFiles } }),
+    attachments: files.some(isMedia) && (
+      <DraftFileTiles
         files={files}
+        onOpen={(file) =>
+          viewFile?.(files.map(draftViewFile), files.indexOf(file))
+        }
+        onRetry={draftFiles.retry}
         onRemove={(key) => {
           draftFiles.remove(key)
+          editor.current?.removeFile(key)
           field.current?.focus()
         }}
       />
@@ -1472,7 +1506,9 @@ function NewThreadPage({
       onChange={setText}
       phone={phone}
       autoFocus={!phone}
-      addFiles={draftFiles.add}
+      addFiles={addFiles}
+      files={draftFiles}
+      handleRef={editor}
       {...(commands === undefined ? {} : { commands })}
       {...(folder === null || remote
         ? {}
@@ -1620,7 +1656,7 @@ function NewThreadPage({
               else if (option === modePick?.option) setPickedMode(value)
               else pickModel(value, option)
             }}
-            addFiles={fileLimits === false ? null : draftFiles.add}
+            addFiles={fileLimits === false ? null : addFiles}
             opener={plusButton}
           />
         </div>

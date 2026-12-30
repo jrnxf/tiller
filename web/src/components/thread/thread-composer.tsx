@@ -42,7 +42,13 @@ import {
   type PickView,
   type ThreadLog,
 } from "@jrnxf/tiller/chat/client"
-import { REFUSAL, type Draft } from "@jrnxf/tiller/chat/protocol"
+import {
+  filesOutOfText,
+  plainFiles,
+  REFUSAL,
+  type Draft,
+} from "@jrnxf/tiller/chat/protocol"
+import { useQueryClient } from "@tanstack/react-query"
 import { ChevronDownIcon, ShieldIcon } from "lucide-react"
 import * as React from "react"
 
@@ -53,18 +59,24 @@ import {
   PHONE_COMPOSER,
 } from "./composer-frame"
 import {
-  DraftFileRow,
+  DraftFileTiles,
+  draftViewFile,
   LargeDraftError,
   PlanLimitLine,
+  storedText,
   useDraftFiles,
+  type DraftFile,
 } from "./draft-files"
+import { keepSentFile } from "./file-bytes"
+import { useFileViewer } from "./file-viewer"
 import { QueueSender } from "./notice-row"
 import { useThreadActions } from "./thread-actions"
-import { ThreadEditor } from "./thread-editor"
+import { ThreadEditor, type EditorHandle } from "./thread-editor"
 import { DeliveryLine, type DeliveryAction } from "./thread-lines"
 import { PlusSheet, plusSheetHasRows } from "./thread-phone"
 import { ThreadMessage } from "./thread-reference"
 import { useThreadView } from "./thread-view"
+import { isMedia } from "@/api/attachments"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import { outboxAt, useOutbox } from "@/api/outbox"
@@ -105,6 +117,9 @@ import { cn } from "@/lib/utils"
 import type { Command, SendHow } from "@jrnxf/tiller/chat/protocol"
 
 import type { ProtocolClient } from "@/api/protocol-client"
+
+/** A message as the field held it. */
+type SentDraft = { text: string; files: readonly DraftFile[] }
 
 /**
  * The first message of a thread that the new thread page started, by thread
@@ -215,7 +230,7 @@ export function ThreadComposer({
     (next: string) => {
       setTextState(next)
       setLarge(null)
-      appDrafts.write(threadId, { text: next })
+      appDrafts.write(threadId, { text: storedText(next) })
     },
     [threadId],
   )
@@ -372,7 +387,22 @@ export function ThreadComposer({
     limits: controls.attachments,
     onError: setError,
   })
-  const { files, refs, uploading } = draftFiles
+  const { files, refs, hold } = draftFiles
+  const editor = React.useRef<EditorHandle>(null)
+  const view = useFileViewer()
+  const queries = useQueryClient()
+  const addFiles = (picked: File[]) =>
+    editor.current?.insertFiles(draftFiles.add(picked))
+  // The words and the files of each message on its way, by draft id: a
+  // message that comes back to the field brings them. The words of a message
+  // that went as a file are nowhere else.
+  const sentDrafts = React.useRef(new Map<string, SentDraft>())
+  React.useEffect(() => {
+    for (const id of sentDrafts.current.keys()) {
+      if (!outgoing.some((o) => o.command.draft.id === id))
+        sentDrafts.current.delete(id)
+    }
+  }, [outgoing])
   // The draft now, for "Send as a file": the upload takes time, and an
   // edit in that time must not go lost.
   const draftNow = React.useRef({ text, files, notes })
@@ -498,10 +528,14 @@ export function ThreadComposer({
   }
 
   function submit(how: SendHow) {
-    if (empty || uploading || filingNow.current !== null) return
+    if (empty || hold !== null || filingNow.current !== null) return
     if (controls.off || off) return
     if (putAgainFirst(how, submit)) return
-    const draft = draftOf({ text, attachments: refs, notes })
+    const draft = draftOf({
+      text: draftFiles.message(text),
+      attachments: refs,
+      notes,
+    })
     // The entry limit, before the send: the runner refuses the same drafts.
     // The draft stays.
     const over = largeDraft(draft, controls.attachments)
@@ -528,13 +562,17 @@ export function ThreadComposer({
    */
   async function sendAsFile(how: SendHow) {
     if (filingNow.current !== null || controls.off || off) return
-    if (uploading) {
-      setError("Wait for the files to upload.")
+    if (hold !== null) {
+      setError(hold)
       return
     }
     if (putAgainFirst(how, (next) => void sendAsFile(next))) return
     const before = { text, files, notes }
-    const draft = draftOf({ text, attachments: refs, notes })
+    const draft = draftOf({
+      text: draftFiles.message(text),
+      attachments: refs,
+      notes,
+    })
     // The draft can have changed since the line came: its files, its notes.
     const over = largeDraft(draft, controls.attachments)
     if (over === null || !over.asFile) {
@@ -546,7 +584,9 @@ export function ThreadComposer({
     filingNow.current = upload
     setFiling(true)
     try {
-      const words = new File([draft.text], MESSAGE_FILE, { type: "text/plain" })
+      const words = new File([plainFiles(draft.text)], MESSAGE_FILE, {
+        type: "text/plain",
+      })
       const ref = await client.upload(words, MESSAGE_FILE, upload.signal)
       // The owner left the thread: nothing goes, and the draft stays.
       if (upload.signal.aborted) return
@@ -585,6 +625,13 @@ export function ThreadComposer({
     setTextState("")
     setLarge(null)
     appDrafts.write(threadId, { text: "", notes: [] })
+    for (const { ref, file } of files) {
+      if (ref !== null) keepSentFile(queries, threadId, ref.id, file)
+    }
+    sentDrafts.current.set(draft.id, {
+      text: draftFiles.message(text),
+      files,
+    })
     draftFiles.clear()
     setError(null)
     void dispatch({
@@ -598,7 +645,10 @@ export function ThreadComposer({
   }
 
   /** The message leaves, and its text comes back to the field. */
-  function putBack(message: Outgoing) {
+  function putBack(
+    message: Outgoing,
+    sent = sentDrafts.current.get(message.command.draft.id),
+  ) {
     const { draft } = message.command
     setOutgoing((all) => all.filter((o) => o.command.draft.id !== draft.id))
     // A take back calls this after an await, so the draft is read from the
@@ -606,9 +656,18 @@ export function ThreadComposer({
     // the owner wrote there since. The notes come back before the notes of
     // the tray, so none is lost.
     const now = appDrafts.read(threadId)
-    if (now.text.trim() === "") setText(draft.text)
+    // The store has no names of files, so the field gives the text with them.
+    const { text: inField } = draftNow.current
+    const kept = storedText(inField) === now.text ? inField : now.text
+    const blank = kept.trim() === ""
     // A message that waited has its words nowhere else.
-    else if (outbox !== null) setText(`${draft.text}\n\n${now.text}`)
+    if (blank || now.text.trim() === "" || outbox !== null) {
+      const back = draftFiles.restore(
+        sent?.files ?? [],
+        sent?.text ?? draft.text,
+      )
+      setText(blank ? back : `${back}\n\n${kept}`)
+    }
     if (draft.notes !== undefined && draft.notes.length > 0) {
       appDrafts.write(threadId, {
         notes: uniqueNotes([...draft.notes, ...now.notes]),
@@ -620,11 +679,13 @@ export function ThreadComposer({
   /** "Take back" of a message that waits on this device. */
   async function takeBack(message: Outgoing) {
     const command = message.command.id
+    // Read before the wait: the message leaves the list in that time.
+    const sent = sentDrafts.current.get(message.command.draft.id)
     holdTakeBack(command)
     setError(null)
     try {
       // False: it left in the meantime, and its line says so.
-      if (await outbox?.takeBack(command)) putBack(message)
+      if (await outbox?.takeBack(command)) putBack(message, sent)
     } catch (failure) {
       setError(reasonOf(failure))
     } finally {
@@ -635,9 +696,10 @@ export function ThreadComposer({
   /** "Remove" of a refused message. */
   async function removeRefused(message: Outgoing) {
     const row = outboxRowOf(kept.rows, message)
+    const sent = sentDrafts.current.get(message.command.draft.id)
     try {
       if (row !== undefined) await outbox?.remove(row.id)
-      putBack(message)
+      putBack(message, sent)
     } catch (failure) {
       setError(reasonOf(failure))
     }
@@ -723,9 +785,8 @@ export function ThreadComposer({
   // The files row of the plus sheet, off while the composer is off (as
   // `takesFiles` turns off the menu row of the desktop). A sheet with no row
   // has no plus button.
-  const phoneFiles =
-    controls.attachments === false || controls.off ? null : draftFiles.add
-  const plusRows = plusSheetHasRows({ mode, model, addFiles: phoneFiles })
+  const phoneFiles = controls.attachments !== false && !controls.off
+  const plusRows = plusSheetHasRows({ mode, model, files: phoneFiles })
 
   const renderField: NonNullable<ComposerShellProps["field"]> = (shell) => (
     <ThreadEditor
@@ -739,7 +800,9 @@ export function ThreadComposer({
         client.files(threadId, q, signal).then((answer) => answer.files)
       }
       phone={phone}
-      addFiles={draftFiles.add}
+      addFiles={addFiles}
+      files={draftFiles}
+      handleRef={editor}
       label="Message"
       placeholder={phone ? "Message" : PLACEHOLDER}
     />
@@ -798,7 +861,7 @@ export function ThreadComposer({
           send={{
             // The upload of "Send as a file" shows on Send.
             pending: filing,
-            ready: primary !== null && !uploading && !off,
+            ready: primary !== null && hold === null && !off,
             ...(primary === null ? {} : { label: primary.label }),
           }}
           {...(controls.stop && turn !== null
@@ -813,7 +876,7 @@ export function ThreadComposer({
             : {})}
           {...(controls.attachments === false || (phone && !plusRows)
             ? {}
-            : { files: { add: draftFiles.add } })}
+            : { files: { add: addFiles } })}
           {...(phone && plusRows
             ? { plus: () => setPlusOpen(true), plusRef: plusButton }
             : {})}
@@ -852,11 +915,16 @@ export function ThreadComposer({
             )
           }
           attachments={
-            files.length > 0 && (
-              <DraftFileRow
+            files.some(isMedia) && (
+              <DraftFileTiles
                 files={files}
+                onOpen={(file) =>
+                  view?.(files.map(draftViewFile), files.indexOf(file))
+                }
+                onRetry={draftFiles.retry}
                 onRemove={(key) => {
                   draftFiles.remove(key)
+                  editor.current?.removeFile(key)
                   field.current?.focus()
                 }}
               />
@@ -941,7 +1009,7 @@ export function ThreadComposer({
             mode={mode}
             model={model}
             onPick={(option, value) => void pick(option, value)}
-            addFiles={phoneFiles}
+            addFiles={phoneFiles ? addFiles : null}
             opener={plusButton}
           />
         )}
@@ -1063,6 +1131,8 @@ export function PendingMessage({
   onRemove: () => void
 }) {
   const { draft } = message.command
+  // The text shows the name of a file at its place. The rest show under it.
+  const rest = filesOutOfText(draft.text, draft.attachments)
   // A refusal for a git shell setting with no approval: "Review" opens the
   // approval screen, and its "Approve" sends the message again. Only the
   // socket of the Mac answers the approvals.
@@ -1087,10 +1157,10 @@ export function PendingMessage({
           message.state !== "refused" && "opacity-60",
         )}
       >
-        <ThreadMessage text={draft.text} />
-        {draft.attachments !== undefined && draft.attachments.length > 0 && (
+        <ThreadMessage text={draft.text} files={draft.attachments ?? []} />
+        {rest.length > 0 && (
           <span className="block text-xs text-muted-foreground">
-            {draft.attachments.map((a) => a.name).join(", ")}
+            {rest.map((a) => a.name).join(", ")}
           </span>
         )}
         {draft.notes !== undefined && draft.notes.length > 0 && (

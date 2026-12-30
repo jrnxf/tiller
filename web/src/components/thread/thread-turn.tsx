@@ -1117,7 +1117,12 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
               // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
               className="mb-1 max-w-[84%] self-end rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap"
             >
-              <ThreadMessage text={message.text} />
+              <ThreadMessage
+                text={message.text}
+                {...(message.attachments === undefined
+                  ? {}
+                  : { files: message.attachments })}
+              />
               {message.notes !== undefined && (
                 <NoteList
                   notes={message.notes}

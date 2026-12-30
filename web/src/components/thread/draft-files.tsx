@@ -1,30 +1,51 @@
 // The files of a draft, from the pick to the reference that the message
 // holds. The composer of a thread and the new thread page both use it, so
-// each takes the same files by a pick, a drop or a paste.
+// each takes the same files by a pick, a drop or a paste. An image or a video
+// is a tile over the field. Each file is a name in the text too.
+import {
+  commandFirst,
+  fileLink,
+  mapFileLinks,
+  messageParts,
+  plainFiles,
+} from "@jrnxf/tiller/chat/protocol"
+import { PlayIcon, RotateCwIcon, XIcon } from "lucide-react"
 import * as React from "react"
 
-import { attachmentKind, sizeLabel } from "@/api/attachments"
-import { PromptInputAttachment } from "@/components/ai/prompt-input"
+import {
+  attachmentKind,
+  isMedia,
+  sizeLabel,
+  uniqueName,
+} from "@/api/attachments"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 
 import type { AttachmentRef } from "@jrnxf/tiller/chat/protocol"
 
+import type { ViewFile } from "./file-bytes"
 import type { ProtocolClient } from "@/api/protocol-client"
 
 /** A file of the draft, from the pick to its reference. */
 export type DraftFile = {
+  /** Its id in the text of the draft, until the upload gives the real one. */
   key: string
+  /** A name that no other file of the draft has. */
   name: string
   kind: "image" | "file"
   bytes: number
-  /** A local URL of an image, for its thumbnail. */
+  /** A local URL of an image or a video, for its tile. */
   preview: string | null
   /** The reference of the source, once the upload is in. */
   ref: AttachmentRef | null
+  /** Why the upload failed. The file stays, for a retry. */
+  failed: string | null
   abort: AbortController
   /** The bytes, for a put again before a send. */
   file: File
+  /** Removed from the draft. An undo in the field brings it back. */
+  out: boolean
 }
 
 /** The files that a session takes, or false for none. */
@@ -40,26 +61,67 @@ export type FileLimits =
  */
 export const PUT_AGAIN_AFTER_MS = 60 * 60 * 1000
 
-/** Stops the upload of a file and frees its thumbnail. */
+/** Stops the upload of a file and frees its preview. */
 function freeFile(file: DraftFile) {
   file.abort.abort()
   if (file.preview !== null) URL.revokeObjectURL(file.preview)
 }
+
+const previewOf = (
+  file: { name: string; kind: "image" | "file" },
+  blob: Blob,
+) => (isMedia(file) ? URL.createObjectURL(blob) : null)
 
 /** The text of a failed upload. */
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : "The upload did not go."
 }
 
+/** True for a text that names files and says nothing. */
+function namesOnly(text: string): boolean {
+  return messageParts(text).every((part) =>
+    typeof part === "string" ? part.trim() === "" : "file" in part,
+  )
+}
+
+/**
+ * The text of a draft for its store. The store keeps no file, so a name
+ * stays as a plain word of its sentence, and a draft of names alone is empty.
+ */
+export function storedText(text: string): string {
+  return namesOnly(text) ? "" : plainFiles(text)
+}
+
+/** The file for the viewer, from the bytes on this device. */
+export const draftViewFile = (file: DraftFile): ViewFile => ({
+  key: file.key,
+  name: file.name,
+  kind: file.kind,
+  bytes: file.bytes,
+  local: file.file,
+})
+
 export type DraftFiles = {
   files: readonly DraftFile[]
   /** The references of the files that are in. */
   refs: AttachmentRef[]
-  /** A file is on its way. */
-  uploading: boolean
-  /** Checks each file, and starts its upload. */
-  add(picked: File[]): void
+  /** Why the files hold Send, or null. */
+  hold: string | null
+  /** Checks each file, and starts its upload. Gives the files that went in. */
+  add(picked: File[]): DraftFile[]
   remove(key: string): void
+  retry(key: string): void
+  /** A file of the draft by its key, also one that an undo can bring back. */
+  find(key: string): DraftFile | undefined
+  /**
+   * The names that left the text, and the ones that came back. A file with no
+   * tile goes and comes back with its name.
+   */
+  named(change: { gone: readonly string[]; back: readonly string[] }): void
+  /** The text for the message: each name holds the id of its file. */
+  message(text: string): string
+  /** Puts the files of a message back, and gives its text for the field. */
+  restore(files: readonly DraftFile[], text: string): string
   /** Drops each file: the message went. */
   clear(): void
   /** True when a file must go up again before a send. */
@@ -81,55 +143,50 @@ export function useDraftFiles({
   /** Why a file did not go in. Null: a new pick clears the last reason. */
   onError: (reason: string | null) => void
 }): DraftFiles {
-  const [files, setFiles] = React.useState<readonly DraftFile[]>([])
-  // The thumbnails hold memory until they are freed: free the ones left
-  // when the composer closes.
-  const filesNow = React.useRef(files)
-  // The time of the last put of each file, by its key: from the render
-  // that shows its upload in.
+  const [all, setAll] = React.useState<readonly DraftFile[]>([])
+  // The files of now, for an answer of an upload and for the field, which
+  // both come between two renders.
+  const allNow = React.useRef(all)
+  const files = React.useMemo(() => all.filter((f) => !f.out), [all])
+  // The time of the last put of each file, by its key.
   const putAt = React.useRef(new Map<string, number>())
-  React.useEffect(() => {
-    filesNow.current = files
-    const now = Date.now()
-    for (const f of files) {
-      if (f.ref !== null && !putAt.current.has(f.key)) {
-        putAt.current.set(f.key, now)
-      }
-    }
-  }, [files])
+  // The previews hold memory until they are freed: free the ones left when
+  // the composer closes.
   React.useEffect(
     () => () => {
-      for (const f of filesNow.current) freeFile(f)
+      for (const f of allNow.current) freeFile(f)
     },
     [],
   )
 
-  /** Starts the upload of a file. */
-  function put(file: File, kind: DraftFile["kind"]): DraftFile {
-    const entry: DraftFile = {
-      key: crypto.randomUUID(),
-      name: file.name,
-      kind,
-      bytes: file.size,
-      preview: kind === "image" ? URL.createObjectURL(file) : null,
-      ref: null,
-      abort: new AbortController(),
-      file,
-    }
-    client.upload(file, file.name, entry.abort.signal).then(
-      (ref) =>
-        setFiles((all) =>
-          all.map((f) => (f.key === entry.key ? { ...f, ref } : f)),
-        ),
+  function change(next: (all: readonly DraftFile[]) => readonly DraftFile[]) {
+    allNow.current = next(allNow.current)
+    setAll(allNow.current)
+  }
+
+  /** Starts the upload of a file that is in the list, from its start. */
+  function start(key: string) {
+    const file = allNow.current.find((f) => f.key === key)
+    if (file === undefined) return
+    file.abort.abort()
+    const abort = new AbortController()
+    const set = (next: Partial<DraftFile>) =>
+      change((all) => all.map((f) => (f.key === key ? { ...f, ...next } : f)))
+    set({ abort, ref: null, failed: null })
+    client.upload(file.file, file.name, abort.signal).then(
+      (ref) => {
+        if (abort.signal.aborted) return
+        putAt.current.set(key, Date.now())
+        set({ ref })
+      },
       (failure: unknown) => {
         // A removed file aborts its upload: that is no failure to show.
-        const removed = entry.abort.signal.aborted
-        freeFile(entry)
-        setFiles((all) => all.filter((f) => f.key !== entry.key))
-        if (!removed) onError(`${file.name}: ${reasonOf(failure)}`)
+        if (abort.signal.aborted) return
+        const failed = reasonOf(failure)
+        set({ failed })
+        onError(`${file.name}: ${failed}`)
       },
     )
-    return entry
   }
 
   // The owner picked another machine. It has none of the files yet, and the
@@ -138,33 +195,22 @@ export function useDraftFiles({
   React.useEffect(() => {
     if (target.current === client) return
     target.current = client
-    for (const f of filesNow.current) freeFile(f)
-    putAt.current.clear()
-    setFiles(filesNow.current.map((f) => put(f.file, f.kind)))
+    for (const f of allNow.current) {
+      if (!f.out) start(f.key)
+    }
+    change((all) => all.map((f) => (f.out ? { ...f, ref: null } : f)))
   })
 
-  function add(picked: File[]) {
-    if (picked.length === 0) return
-    if (limits === false) {
-      onError("This agent takes no files.")
-      return
-    }
-    onError(null)
-    for (const file of picked) {
-      const kind = attachmentKind(file.type)
-      if (!limits.kinds.includes(kind)) {
-        onError(`${file.name}: this thread takes no ${kind}s.`)
-        continue
-      }
-      if (file.size > limits.maxBytes) {
-        onError(
-          `${file.name} is ${sizeLabel(file.size)}. The limit is ${sizeLabel(limits.maxBytes)}.`,
-        )
-        continue
-      }
-      const entry = put(file, kind)
-      setFiles((all) => [...all, entry])
-    }
+  /** Takes files out of the draft. Their entries stay, for an undo. */
+  function takeOut(keys: readonly string[]) {
+    const left = allNow.current.filter((f) => !f.out && keys.includes(f.key))
+    if (left.length === 0) return
+    for (const f of left) if (f.ref === null) f.abort.abort()
+    // Its reason goes with it.
+    if (left.some((f) => f.failed !== null)) onError(null)
+    change((all) =>
+      all.map((f) => (left.includes(f) ? { ...f, out: true } : f)),
+    )
   }
 
   function oldFiles(): DraftFile[] {
@@ -176,21 +222,128 @@ export function useDraftFiles({
     )
   }
 
+  const failed = files.find((f) => f.failed !== null)
   return {
     files,
     refs: files.flatMap((f) => (f.ref === null ? [] : [f.ref])),
-    uploading: files.some((f) => f.ref === null),
-    add,
-    remove(key) {
-      const file = files.find((f) => f.key === key)
-      if (file !== undefined) freeFile(file)
-      putAt.current.delete(key)
-      setFiles((all) => all.filter((f) => f.key !== key))
+    hold:
+      failed !== undefined
+        ? `${failed.name} did not upload. Retry it or remove it.`
+        : files.some((f) => f.ref === null)
+          ? "Wait for the files to upload."
+          : null,
+    add(picked) {
+      if (picked.length === 0) return []
+      if (limits === false) {
+        onError("This agent takes no files.")
+        return []
+      }
+      onError(null)
+      const added: string[] = []
+      for (const file of picked) {
+        const kind = attachmentKind(file.type)
+        if (!limits.kinds.includes(kind)) {
+          onError(`${file.name}: this thread takes no ${kind}s.`)
+          continue
+        }
+        if (file.size > limits.maxBytes) {
+          onError(
+            `${file.name} is ${sizeLabel(file.size)}. The limit is ${sizeLabel(limits.maxBytes)}.`,
+          )
+          continue
+        }
+        const key = crypto.randomUUID()
+        // Two pasted images are both `image.png`. The text names each file,
+        // so each one gets its own name.
+        const name = uniqueName(
+          file.name,
+          allNow.current.flatMap((f) => (f.out ? [] : [f.name])),
+        )
+        change((all) => [
+          ...all,
+          {
+            key,
+            name,
+            kind,
+            bytes: file.size,
+            preview: previewOf({ name, kind }, file),
+            ref: null,
+            failed: null,
+            abort: new AbortController(),
+            file,
+            out: false,
+          },
+        ])
+        added.push(key)
+        start(key)
+      }
+      return allNow.current.filter((f) => added.includes(f.key))
+    },
+    remove: (key) => takeOut([key]),
+    retry(key) {
+      onError(null)
+      start(key)
+    },
+    find: (key) => allNow.current.find((f) => f.key === key),
+    named({ gone, back }) {
+      takeOut(
+        gone.filter((key) => {
+          const file = allNow.current.find((f) => f.key === key)
+          return file !== undefined && !isMedia(file)
+        }),
+      )
+      const returned = allNow.current.filter(
+        (f) => f.out && back.includes(f.key),
+      )
+      if (returned.length === 0) return
+      change((all) =>
+        all.map((f) => (returned.includes(f) ? { ...f, out: false } : f)),
+      )
+      for (const f of returned) if (f.ref === null) start(f.key)
+    },
+    message(text) {
+      const next = mapFileLinks(text, ({ file: key, name }) => {
+        const file = files.find((f) => f.key === key)
+        return file === undefined || file.ref === null
+          ? name
+          : fileLink({ file: file.ref.id, name: file.name })
+      })
+      // The files show the names already.
+      return namesOnly(next) ? "" : commandFirst(next)
+    },
+    restore(sent, text) {
+      // A file that came since can have the same name.
+      const taken = allNow.current.flatMap((f) => (f.out ? [] : [f.name]))
+      const back = sent.map((f) => {
+        const name = uniqueName(f.name, taken)
+        taken.push(name)
+        return {
+          ...f,
+          name,
+          ref: f.ref === null ? null : { ...f.ref, name },
+          preview: previewOf(f, f.file),
+          out: false,
+        }
+      })
+      change((all) => [...all, ...back])
+      const named = new Set<string>()
+      const words = mapFileLinks(text, ({ file: id, name }) => {
+        const file =
+          back.find((f, i) => f.ref?.id === id && sent[i]?.name === name) ??
+          back.find((f) => f.ref?.id === id)
+        if (file === undefined) return name
+        named.add(file.key)
+        return fileLink({ file: file.key, name: file.name })
+      })
+      // A file with no tile shows only by its name.
+      const names = back
+        .filter((f) => !isMedia(f) && !named.has(f.key))
+        .map((f) => fileLink({ file: f.key, name: f.name }))
+      return [...names, words].filter((part) => part !== "").join(" ")
     },
     clear() {
-      for (const f of files) freeFile(f)
-      putAt.current.clear()
-      setFiles([])
+      for (const f of allNow.current) freeFile(f)
+      change(() => [])
     },
     old: () => oldFiles().length > 0,
     async putAgain(signal) {
@@ -210,24 +363,121 @@ export function useDraftFiles({
   }
 }
 
-/** The row of files over the field, each with its remove button. */
-export function DraftFileRow({
+const TILE_BUTTON =
+  "absolute flex size-5.5 cursor-pointer items-center justify-center rounded-md text-white outline-none focus-visible:ring-2 focus-visible:ring-white pointer-coarse:size-7 [&_svg]:size-3.5"
+
+/** The picture of an image, or the first frame of a video. */
+export function Thumbnail({
+  file,
+  url,
+  className,
+  onError,
+}: {
+  file: { name: string; kind: "image" | "file" }
+  url: string
+  className?: string
+  onError?: () => void
+}) {
+  if (file.kind === "image") {
+    return <img src={url} alt="" onError={onError} className={className} />
+  }
+  return (
+    <>
+      <video
+        // The fragment makes Safari draw a frame before the first play.
+        src={`${url}#t=0.1`}
+        muted
+        playsInline
+        preload="metadata"
+        tabIndex={-1}
+        aria-hidden
+        onError={onError}
+        className={className}
+      />
+      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 text-white">
+        <PlayIcon aria-hidden className="size-4.5 fill-current" />
+      </span>
+    </>
+  )
+}
+
+/** The images and the videos over the field, each with its remove button. */
+export function DraftFileTiles({
   files,
+  onOpen,
+  onRetry,
   onRemove,
 }: {
   files: readonly DraftFile[]
+  onOpen: (file: DraftFile) => void
+  onRetry: (key: string) => void
   onRemove: (key: string) => void
 }) {
-  return files.map((f) => (
-    <PromptInputAttachment
-      key={f.key}
-      name={f.name}
-      url={f.preview}
-      progress={f.ref === null ? 0 : 1}
-      note={sizeLabel(f.bytes)}
-      onRemove={() => onRemove(f.key)}
-    />
-  ))
+  return files.filter(isMedia).map((f) => {
+    const uploading = f.ref === null && f.failed === null
+    return (
+      <div
+        key={f.key}
+        data-slot="draft-file-tile"
+        className={cn(
+          "relative size-16 shrink-0 overflow-hidden rounded-lg border border-input bg-muted",
+          f.failed !== null && "border-destructive",
+        )}
+      >
+        <button
+          type="button"
+          aria-label={`Open ${f.name}`}
+          title={f.name}
+          onClick={() => onOpen(f)}
+          className="relative block size-full cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          {f.preview !== null && (
+            <Thumbnail
+              file={f}
+              url={f.preview}
+              className={cn(
+                "size-full object-cover transition-opacity",
+                f.ref === null && "opacity-55",
+                // A short upload shows no change.
+                uploading && "delay-300",
+              )}
+            />
+          )}
+        </button>
+        {uploading && (
+          <span
+            role="status"
+            aria-label={`${f.name} uploads`}
+            className="pointer-events-none absolute bottom-1 left-1 flex size-5.5 animate-in items-center justify-center rounded-md bg-black/70 text-white delay-300 fade-in-0 fill-mode-both"
+          >
+            <Spinner className="size-3" />
+          </span>
+        )}
+        {f.failed !== null && (
+          <button
+            type="button"
+            aria-label={`Retry the upload of ${f.name}`}
+            title={f.failed}
+            onClick={() => onRetry(f.key)}
+            className={cn(TILE_BUTTON, "bottom-1 left-1 bg-destructive")}
+          >
+            <RotateCwIcon />
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label={`Remove ${f.name}`}
+          onClick={() => onRemove(f.key)}
+          className={cn(
+            TILE_BUTTON,
+            "top-1 right-1 bg-black/70 ring-1 ring-white/20 ring-inset hover:bg-black/90",
+          )}
+        >
+          <XIcon />
+        </button>
+      </div>
+    )
+  })
 }
 
 /**

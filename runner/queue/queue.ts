@@ -18,7 +18,12 @@ import {
   type TurnSetup,
 } from "@jrnxf/tiller/chat/protocol"
 
-import { agentText, promptTitle, referenceBlock } from "../tools/references"
+import {
+  agentText,
+  namedFiles,
+  promptTitle,
+  referenceBlock,
+} from "../tools/references"
 import { QUEUE_MAX_BYTES, queueFits } from "./size"
 import { QUEUE_REFUSAL, StartRefused } from "./types"
 
@@ -274,6 +279,7 @@ export function makeQueue(options: {
    * starts with its heading. A resume goes on in the same session, which
    * holds it, and such a message never steers (see `message.send` below).
    * Its own lines that read as a line of the runner are escaped.
+   * A file link reads as the name of its file.
    * A block for each thread link follows the text (spec 5.10). The log
    * keeps the text as sent.
    */
@@ -282,9 +288,10 @@ export function makeQueue(options: {
     // A message from a device of the owner is the owner's words: no heading,
     // and no escape.
     const from = ownerOf(sender) ? undefined : sender
+    const words = namedFiles(draft.text)
     const parts = [
       ...(from === undefined ? [] : [fromHeading(from, titleOf)]),
-      from === undefined ? draft.text : agentText(draft.text),
+      from === undefined ? words : agentText(words),
       ...(titleOf === undefined ? [] : [referenceBlock(draft.text, titleOf)]),
     ].filter((part) => part !== "")
     const text = parts.join("\n\n")

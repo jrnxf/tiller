@@ -8,6 +8,7 @@ import { resolve } from "node:path"
 import { defineConfig } from "vite"
 
 import { pageFiles } from "./page-files"
+import { pdfFiles } from "./pdf-files"
 import { precompress } from "./precompress"
 import { preloadFonts } from "./preload-fonts"
 
@@ -39,6 +40,7 @@ export default defineConfig({
       resolvePath: (path) => createRequire(import.meta.filename).resolve(path),
     }),
     preloadFonts(),
+    pdfFiles(),
     pageFiles(),
     precompress(),
   ],
