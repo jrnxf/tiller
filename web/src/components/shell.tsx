@@ -34,6 +34,7 @@ import { PhoneHomeContext } from "@/components/phone-home"
 import {
   inTurn,
   RenameDialog,
+  RowKeysContext,
   storedNameOf,
   RowMenu,
   useRowActions,
@@ -782,6 +783,10 @@ function ShellBody() {
   )
   // The runner states (desktop shell spec 5.5). The browser build shows none.
   const runnerSlots = useRunnerSlots()
+  const rowKeys = React.useMemo(
+    () => ({ fullList: fullListOpen, openThread: openId }),
+    [fullListOpen, openId],
+  )
   const sidebarProps = {
     needsOnly,
     onNeedsOnly: setNeedsOnly,
@@ -801,7 +806,7 @@ function ShellBody() {
       rowActions: rowMenuOf,
     },
   }
-  return (
+  const body = (
     <OpenGroupContext.Provider value={openGroup}>
       <SidebarSheetContext.Provider value={openSheet}>
         <SidebarHiddenContext.Provider value={hiddenValue}>
@@ -933,6 +938,9 @@ function ShellBody() {
         </SidebarHiddenContext.Provider>
       </SidebarSheetContext.Provider>
     </OpenGroupContext.Provider>
+  )
+  return (
+    <RowKeysContext.Provider value={rowKeys}>{body}</RowKeysContext.Provider>
   )
 }
 

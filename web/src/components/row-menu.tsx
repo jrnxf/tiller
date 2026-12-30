@@ -77,7 +77,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/toast"
-import { keyLabel, keyRow } from "@/lib/keys"
+import { keyLabel, keyRow, type KeyId } from "@/lib/keys"
 import { shell } from "@/lib/shell"
 import { togglePin, usePins } from "@/lib/sidebar-rows"
 
@@ -252,6 +252,29 @@ export function useRowActions() {
     }
     return actions
   }, [list])
+}
+
+/**
+ * What the keys of Settle and Snooze act on: the marked row of the full list,
+ * or the open thread. A row menu shows only a key that works on its row.
+ */
+export const RowKeysContext = React.createContext<{
+  fullList: boolean
+  openThread: string | undefined
+}>({ fullList: false, openThread: undefined })
+
+const labelOfKey = (id: KeyId) => keyLabel(keyRow(id).chord)
+
+/** The labels of the keys that settle and snooze the thread of a row. */
+function useRowKeys(thread: string): { settle: string; snooze: string } | null {
+  const { fullList, openThread } = React.useContext(RowKeysContext)
+  if (fullList)
+    return { settle: labelOfKey("settle"), snooze: labelOfKey("snooze") }
+  if (thread !== openThread) return null
+  return {
+    settle: labelOfKey("thread-settle"),
+    snooze: labelOfKey("thread-snooze"),
+  }
 }
 
 /** The press of a finger that opens the menu, as long as on Android. */
@@ -474,8 +497,13 @@ function ArmedRowMenu({
     return () => clearTimeout(timer)
   }, [open, settled])
 
-  const settleKey = keyLabel(keyRow("thread-settle").chord)
-  const snoozeKey = keyLabel(keyRow("thread-snooze").chord)
+  const keys = useRowKeys(summary.id)
+  const settleKey = keys && (
+    <DropdownMenuShortcut>{keys.settle}</DropdownMenuShortcut>
+  )
+  const snoozeKey = keys && (
+    <DropdownMenuShortcut>{keys.snooze}</DropdownMenuShortcut>
+  )
   return (
     <>
       <DropdownMenu
@@ -551,7 +579,7 @@ function ArmedRowMenu({
             <DropdownMenuItem onClick={() => void actions.unsettle(thread)}>
               <Undo2Icon aria-hidden />
               Un-settle
-              <DropdownMenuShortcut>{settleKey}</DropdownMenuShortcut>
+              {settleKey}
             </DropdownMenuItem>
           ) : (
             <DropdownMenuItem
@@ -560,20 +588,20 @@ function ArmedRowMenu({
             >
               <CheckCheckIcon aria-hidden />
               Settle
-              <DropdownMenuShortcut>{settleKey}</DropdownMenuShortcut>
+              {settleKey}
             </DropdownMenuItem>
           )}
           {snoozed ? (
             <DropdownMenuItem onClick={() => void actions.wake(thread)}>
               <AlarmClockOffIcon aria-hidden />
               Wake now
-              <DropdownMenuShortcut>{snoozeKey}</DropdownMenuShortcut>
+              {snoozeKey}
             </DropdownMenuItem>
           ) : (
             <DropdownMenuItem onClick={() => void actions.snooze(thread)}>
               <AlarmClockIcon aria-hidden />
               Snooze until tomorrow
-              <DropdownMenuShortcut>{snoozeKey}</DropdownMenuShortcut>
+              {snoozeKey}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem
