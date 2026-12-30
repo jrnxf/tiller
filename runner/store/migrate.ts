@@ -780,6 +780,13 @@ CREATE TABLE IF NOT EXISTS plan_limits (
 ) STRICT;
 `
 
+// Version 30: the title that the agent wrote for a thread (thread screens spec
+// 5.2). To go back to version 29: `ALTER TABLE threads DROP COLUMN
+// written_title;` and `PRAGMA user_version = 29;`.
+const VERSION_30 = `
+ALTER TABLE threads ADD COLUMN written_title TEXT;
+`
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -814,6 +821,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_27],
   [VERSION_28],
   [VERSION_29],
+  [VERSION_30],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

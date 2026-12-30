@@ -797,7 +797,13 @@ export const sessionOptionSchema = z.looseObject({
   id: z.string(),
   label: z.string(),
   value: z.string(),
-  choices: z.array(z.looseObject({ value: z.string(), label: z.string() })),
+  choices: z.array(
+    z.looseObject({
+      value: z.string(),
+      label: z.string(),
+      line: z.string().optional().catch(undefined),
+    }),
+  ),
 })
 
 export const draftSchema = z.looseObject({

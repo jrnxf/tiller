@@ -80,10 +80,13 @@ export function useUnsentSession({
   return session
 }
 
+/** Why a send made no thread. `moved`: the place changed before it. */
+type SendFailure = { error: string; moved?: boolean }
+
 /** How a send ended: the thread of the draft, or why there is none. */
 export type SendEnd =
   | { thread: string; search: { machine?: string } }
-  | { error: string }
+  | SendFailure
 
 /**
  * The sends that run, by draft. A page that opens the draft again before the
@@ -288,7 +291,7 @@ export function useUnsentWrites(
   /** Another window sends this draft. */
   onSending: () => void,
   /** A send of an earlier page or another window ended with no thread. */
-  onFailed: (error: string) => void,
+  onFailed: (end: SendFailure) => void,
 ) {
   const router = useRouter()
   const [writer] = React.useState(() => draftWriter(id))
@@ -338,7 +341,7 @@ export function useUnsentWrites(
     void running?.then((end) => {
       if (closed || router.history.location.pathname !== path) return
       if ("error" in end) {
-        failed(end.error)
+        failed(end)
         return
       }
       void router.navigate({
@@ -365,7 +368,7 @@ export function useUnsentWrites(
       following = false
       if (closed) return
       if (started) leave()
-      else failed(FAILED_ELSEWHERE)
+      else failed({ error: FAILED_ELSEWHERE })
     }
     // With no answer about the locks, the press of Send asks again.
     const look = () => void follow().catch(() => undefined)
@@ -427,7 +430,7 @@ export function useUnsentWrites(
         show()
         resolve({ error: FAILED_ELSEWHERE })
         if (started) leave()
-        else if (mounted.current) onFailed(FAILED_ELSEWHERE)
+        else if (mounted.current) onFailed({ error: FAILED_ELSEWHERE })
         return null
       }
       tellSend(id)

@@ -26,11 +26,22 @@ import type { z } from "zod"
 
 import type { DriverModes } from "../queue/types"
 
+/**
+ * The modes, with what each one does: the sandbox and the approval policy of
+ * its preset (runner/drivers/codex/driver.ts). The line of `auto` also holds
+ * in a folder where the preset is read only.
+ */
+const modes = [
+  {
+    value: "read-only",
+    line: "Reads files, asks before it edits one or goes online",
+  },
+  { value: "auto", line: "Works in a sandbox, asks before a step leaves it" },
+  { value: "full-access", line: "Runs all, with no sandbox and no questions" },
+] as const
+
 export const codexModes: DriverModes = {
-  modes: Object.entries(codexModeNames).map(([value, label]) => ({
-    value,
-    label,
-  })),
+  modes: modes.map((mode) => ({ ...mode, label: codexModeNames[mode.value] })),
   default: defaultModeOf("codex"),
   ranks: codexModeRanks,
 }
@@ -250,6 +261,15 @@ let lastModels: ProviderInfo["models"] = []
 /** The models of the last ready probe, or none before one answered. */
 export function codexModels(): ProviderInfo["models"] {
   return lastModels
+}
+
+/**
+ * The newest small model of the account, for a short question, or null. Codex
+ * marks no model as small. Its small ones share a name (`gpt-6-luna`), and
+ * `model/list` gives the newest model first.
+ */
+export function smallCodexModel(): string | null {
+  return lastModels.find(({ value }) => value.endsWith("-luna"))?.value ?? null
 }
 
 /**

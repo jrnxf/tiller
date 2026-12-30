@@ -61,7 +61,11 @@ export type SessionOption = {
   id: string
   label: string
   value: string
-  choices: { value: string; label: string }[]
+  /**
+   * `line`: what the choice does, in one short sentence. Unset from a runner
+   * before this field, and for a choice that needs none.
+   */
+  choices: { value: string; label: string; line?: string | undefined }[]
 }
 
 /** The name of an effort: "High". Only `xhigh` needs a name of its own. */

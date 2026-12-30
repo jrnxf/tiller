@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { ChoiceText, choiceLabels, hasLines } from "./pick-choice"
 import { useBack } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
 import { Button } from "@/components/ui/button"
@@ -257,6 +258,7 @@ function PickGroup({
   onPick: (value: string) => void
 }) {
   const shown = pick.waiting ?? pick.value
+  const id = React.useId()
   return (
     <section className="flex flex-col gap-1.5">
       <GroupLabel>{label}</GroupLabel>
@@ -274,7 +276,11 @@ function PickGroup({
             <Toggle
               key={choice.value}
               value={`pick:${choice.value}`}
-              className={ROW}
+              className={cn(
+                ROW,
+                hasLines(pick.choices) && "h-auto min-h-14 py-2",
+              )}
+              {...choiceLabels(`${id}-${choice.value}`, choice)}
               onClick={() => {
                 // A pick on its way can be taken back: the current value goes
                 // again, so the last pick wins.
@@ -283,7 +289,9 @@ function PickGroup({
                 }
               }}
             >
-              <span className="min-w-0 flex-1 truncate">{choice.label}</span>
+              <span className="flex min-w-0 flex-1">
+                <ChoiceText id={`${id}-${choice.value}`} choice={choice} />
+              </span>
               {on &&
                 (pick.waiting === null ? (
                   <CheckIcon aria-hidden className="size-4.5" />
