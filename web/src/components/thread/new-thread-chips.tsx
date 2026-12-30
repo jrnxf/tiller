@@ -208,6 +208,7 @@ export function RepositoryChip({
         side="bottom"
         align="start"
         sideOffset={8}
+        ref={focus.menu}
         finalFocus={focus.finalFocus}
         className="w-80"
       >
@@ -335,6 +336,7 @@ export function PlaceChip({
       <DropdownMenuContent
         side="bottom"
         align="start"
+        ref={focus.menu}
         finalFocus={focus.finalFocus}
         className="w-48"
       >

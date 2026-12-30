@@ -1253,6 +1253,7 @@ export function Pick({
       <DropdownMenuContent
         side="top"
         align="end"
+        ref={focus.menu}
         finalFocus={focus.finalFocus}
         className={pick.effort ? "flex w-72" : "w-48"}
       >
