@@ -224,7 +224,7 @@ A turn:
 
 The process stays while the thread has turns. It ends 2m after the last turn when the agent can load a session, and 30m after when it cannot. These are the values of T3 Code (section 2.5). No measure of this Mac backs them. An agent that cannot load a session loses its context when its process ends.
 
-A stop sends `session/cancel` and waits for the prompt to answer `cancelled`. A stop with no answer in 5s ends the process group. ACP v1 has no message into a running prompt, so `steer` rejects, and the session frame gives `can.send.whileBusy: "queue"` as it does now.
+A stop sends `session/cancel` and waits for the prompt to answer `cancelled`. A stop with no answer in 5s ends the process group. ACP v1 has no message into a running prompt, so `steer` rejects, and the session frame gives `can.send.whileBusy: "queue"`.
 
 A stop reason maps to the result: `end_turn` is `success`. `cancelled` is `error` with the stop of the owner. `max_tokens`, `max_turn_requests` and `refusal` are `error` with that reason as the subtype.
 

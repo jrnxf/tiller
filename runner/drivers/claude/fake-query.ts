@@ -125,6 +125,8 @@ export type FakeCall = {
   /** Each user message that the driver wrote, in order. */
   prompts: SDKUserMessage[]
   interrupts: number
+  /** An interrupt also emptied the queue of Claude Code. */
+  queueCancelled: boolean
   /** The index of the next message to play. */
   played: number
   /** Each change of the model, the mode or the effort while it ran. */
@@ -194,6 +196,7 @@ export function fakeQuery(plays: Play[]) {
       options,
       prompts: [],
       interrupts: 0,
+      queueCancelled: false,
       played: 0,
       changes: [],
       stoppedTasks: [],
@@ -413,8 +416,9 @@ export function fakeQuery(plays: Play[]) {
     most = Math.max(most, running)
     const iterator = stream()
     return Object.assign(iterator, {
-      interrupt: async () => {
+      interrupt: async (options?: { cancelQueued?: boolean }) => {
         call.interrupts += 1
+        if (options?.cancelQueued === true) call.queueCancelled = true
         interrupted = true
         cancelAsk?.()
         notify()

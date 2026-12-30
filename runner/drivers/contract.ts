@@ -411,6 +411,13 @@ export function driverContract(
 
         expect(outcome.result.status).toBe("success")
         expect(record.endsOf("turn-1")).toHaveLength(1)
+        // The agent read it: the queue must not send it again.
+        expect(outcome.unread).toBeUndefined()
+        expect(record.calls).toContainEqual({
+          kind: "event",
+          turn: "turn-1",
+          event: { type: "steer.read", id: "d2" },
+        })
       },
     )
 

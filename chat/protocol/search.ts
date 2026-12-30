@@ -63,7 +63,10 @@ type SearchFields = { type: string; [key: string]: unknown }
  */
 export function searchText(event: SearchFields): string | null {
   let text: unknown = null
-  if (event.type === "user.message" && typeof event.text === "string") {
+  if (
+    (event.type === "user.message" || event.type === "steer") &&
+    typeof event.text === "string"
+  ) {
     // The owner searches the words, not the ids of the links.
     text = plainLinks(event.text)
   }

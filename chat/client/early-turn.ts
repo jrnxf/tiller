@@ -3,6 +3,7 @@
 // message does not move, and does not change, when the stream returns it.
 // Pure, so `bun test` covers it.
 import { composerControls, outgoingLanded, type Outgoing } from "./composer"
+import { runningTurnOf } from "./thread-turns"
 
 import type { SendHow, SessionEvent, SessionInfo } from "../protocol"
 import type { ThreadLog } from "./thread-log"
@@ -16,7 +17,8 @@ export function isEarlyTurn(id: string): boolean {
 }
 
 /**
- * Where a message shows from its send: as the next turn, or in the queue.
+ * Where a message shows from its send: as the next turn, in the turn that
+ * runs, or in the queue.
  * Undefined when the app cannot tell: it then shows as pending over the
  * composer.
  */
@@ -27,7 +29,7 @@ export function sendPlace(
   if (state === null) return undefined
   const { busy } = composerControls(state)
   if (how === "interrupt") return "turn"
-  if (busy) return how === "steer" ? undefined : "queue"
+  if (busy) return how === "steer" ? "steer" : "queue"
   // A queue with no turn waits (new runs are paused, or its start failed),
   // so the message joins it.
   return state.queued.length > 0 ? "queue" : "turn"
@@ -92,6 +94,43 @@ export function withEarly(
     log: { ...log, state: working, entries: [...log.entries, entry] },
     done: false,
   }
+}
+
+/**
+ * The log with the steers that the stream has not returned yet, at the end
+ * of the last turn. So a steer shows in its place from the send, and it does
+ * not move when the stream returns it.
+ */
+export function withEarlySteers(
+  log: ThreadLog,
+  steers: readonly Outgoing[],
+): ThreadLog {
+  // After a cut, the late entries of the old turn come behind the new one.
+  const turn =
+    runningTurnOf(log.entries) ??
+    log.entries.findLast((entry) => entry.turn != null)?.turn
+  if (turn === undefined || turn === null || !log.live) return log
+  const waiting = steers.filter(
+    (o) => !outgoingLanded(o, log.entries, log.state),
+  )
+  if (waiting.length === 0) return log
+  const seq = log.entries.at(-1)?.seq ?? 0
+  const early = waiting.map(({ command: { draft, id } }, i) => ({
+    seq: seq + 1 + i,
+    at: null,
+    turn,
+    event: {
+      type: "steer",
+      id: draft.id,
+      text: draft.text,
+      ...(draft.attachments === undefined
+        ? {}
+        : { attachments: draft.attachments }),
+      ...(draft.notes === undefined ? {} : { notes: draft.notes }),
+      command: id,
+    } as SessionEvent,
+  }))
+  return { ...log, entries: [...log.entries, ...early] }
 }
 
 /**
