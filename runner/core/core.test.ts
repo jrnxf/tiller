@@ -1913,6 +1913,31 @@ describe("the runner core", () => {
     expect(runner.state(h.thread)?.queued.map((q) => q.text)).toEqual(["c"])
   })
 
+  // Bug: the owner sends a message into a turn, the runner dies before the
+  // agent reads it, and no turn ever gets the message.
+  test("a message sent into a turn is lost, or sent twice, when the runner dies", async () => {
+    const h = harness()
+    h.resumeCutTurn = false
+    h.make = ({ sink }) => {
+      const fake = makeFakeDriver({
+        sink,
+        script: (r) => h.script(r),
+        readsSteers: false,
+      })
+      h.drivers.push(fake)
+      return fake
+    }
+    await cutTurn(h)
+    await h.runner.command(send(h, "b", "steer"))
+    await settle(h)
+
+    for (let i = 0; i < 2; i += 1) {
+      const runner = h.crash()
+      await runner.ready
+      expect(runner.state(h.thread)?.queued.map((q) => q.text)).toEqual(["b"])
+    }
+  })
+
   test("a command retried after a restart runs a second time", async () => {
     const h = harness()
     h.resumeCutTurn = false
@@ -4223,6 +4248,10 @@ describe("the summary facts", () => {
     const first = await failedStart()
     expect(first).toHaveLength(1)
     expect(first[0]?.turn).toBeUndefined()
+    // The row of the thread opens the reason.
+    expect(first[0]?.event).toMatchObject({
+      reason: expect.stringMatching(/^The group \d+ still runs\.$/),
+    })
     expect(await failedStart()).toEqual(first)
   })
 

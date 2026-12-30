@@ -24,6 +24,7 @@ import {
   sendHow,
   tailOf,
   type Command,
+  type Draft,
   type Entry,
   type Receipt,
   type RunCancelCause,
@@ -240,8 +241,72 @@ function startTurn(
     state: "running",
     can: { ...thread.state.can, cancel: true },
   })
-  playReply(store, thread, turn, text, () => drain(store, thread))
+  playReply(store, thread, turn, text, () => {
+    // Only the reads of steers can still wait.
+    stopReply(thread)
+    giveBackSteers(store, thread, turn)
+    drain(store, thread)
+  })
   return entry
+}
+
+/** How long the fake agent takes to read a message in its turn. */
+const STEER_READ_MS = 1_500
+
+/**
+ * A message into the turn that runs. The agent reads it a moment later. As
+ * on the runner, a turn that ends first gives it back to the queue.
+ */
+function steer(
+  store: FakeStore,
+  thread: FakeThread,
+  turn: string,
+  draft: Pick<Draft, "id" | "text" | "attachments" | "notes">,
+): Entry {
+  const { id, text, attachments, notes } = draft
+  const entry = store.append(
+    thread.id,
+    {
+      type: "steer",
+      id,
+      text,
+      ...(attachments === undefined ? {} : { attachments }),
+      ...(notes === undefined ? {} : { notes }),
+    },
+    { turn },
+  )
+  const timer = setTimeout(() => {
+    thread.timers.delete(timer)
+    store.append(thread.id, { type: "steer.read", id }, { turn })
+  }, STEER_READ_MS)
+  thread.timers.add(timer)
+  return entry
+}
+
+/** Puts the steers that the turn never read first in the queue. */
+function giveBackSteers(store: FakeStore, thread: FakeThread, turn: string) {
+  const over = new Set<unknown>()
+  const steers: Draft[] = []
+  for (const { event, turn: of } of thread.entries) {
+    if (of !== turn) continue
+    if (event.type === "steer") steers.push(event as unknown as Draft)
+    if (event.type === "steer.read" || event.type === "steer.drop") {
+      over.add((event as { id?: unknown }).id)
+    }
+  }
+  const unread = steers.filter((one) => !over.has(one.id))
+  if (unread.length === 0) return
+  for (const { id } of unread) {
+    store.append(thread.id, { type: "steer.drop", id }, { turn })
+  }
+  const back = unread.map(({ id, text, attachments, notes }) => ({
+    id: crypto.randomUUID(),
+    draftId: id,
+    text,
+    ...(attachments === undefined ? {} : { attachments }),
+    ...(notes === undefined ? {} : { notes }),
+  }))
+  store.setState(thread.id, { queued: [...back, ...thread.state.queued] })
 }
 
 /** Ends the turn: the next queued message starts, else the thread is idle. */
@@ -298,6 +363,7 @@ function cancelTurn(
         )
       }
     }
+    giveBackSteers(store, thread, turn)
     return store.append(thread.id, resultEvent("error"), { turn })
   }
 }
@@ -354,6 +420,9 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
         end()
         return accepted(command, entry.seq)
       }
+      if (how === "steer") {
+        return accepted(command, steer(store, thread, turn, command.draft).seq)
+      }
       store.setState(thread.id, {
         queued: [
           ...thread.state.queued,
@@ -392,6 +461,21 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
       )
       store.setState(thread.id, { state: "running" })
       return accepted(command, entry.seq)
+    }
+    case "queue.steer": {
+      const queued = thread.state.queued.find((q) => q.id === command.queued)
+      if (queued === undefined || turn === null) {
+        return refused(
+          command,
+          REFUSAL.queuedUnknown,
+          "The queued message has started a turn, or was removed.",
+        )
+      }
+      store.setState(thread.id, {
+        queued: thread.state.queued.filter((q) => q !== queued),
+      })
+      const draft = { ...queued, id: queued.draftId ?? queued.id }
+      return accepted(command, steer(store, thread, turn, draft).seq)
     }
     case "queue.remove": {
       const queued = thread.state.queued
@@ -554,6 +638,10 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
           type: "task.stopped",
           task: task.id,
           description: task.description,
+          ...(task.kind === "shell"
+            ? { command: task.description, output: null }
+            : {}),
+          durationMs: Date.now() - task.startedAt,
         })
       }, TASK_STOP_MS)
       return accepted(command)

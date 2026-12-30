@@ -234,15 +234,26 @@ function ActionRow({
  * in place. The output is the last block of a call, so its action sits
  * under the call.
  */
-export function ThreadCallDetail({ step: stored }: { step: StreamStep }) {
+export function ThreadCallDetail({
+  step: stored,
+  foot,
+}: {
+  step: StreamStep
+  /** One line under the output, as "Ran for 2s". */
+  foot?: string
+}) {
   const output = useWholeText(wholeFiles(stored, "output"), "output")
   const input = useWholeText(wholeFiles(stored, "input"), "input")
   let step = stored
   if (output.texts !== null) step = withWholeText(step, "output", output.texts)
   if (input.texts !== null) step = withWholeText(step, "input", input.texts)
+  // A thread `step.start` names no format. A command shows as a terminal.
+  if (step.toolName === "Bash" && step.format === null) {
+    step = { ...step, format: "terminal" }
+  }
   return (
     <div className="flex flex-col gap-1">
-      <CallDetail step={step} inputAction={input.action} />
+      <CallDetail step={step} inputAction={input.action} foot={foot} />
       {output.action}
     </div>
   )

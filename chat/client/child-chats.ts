@@ -69,6 +69,7 @@ function isQuiet(turn: ThreadTurn): boolean {
   return (
     !turn.running &&
     turn.messages.length === 0 &&
+    turn.steers.length === 0 &&
     turn.cut === null &&
     turn.failed === null &&
     turn.startLines.length === 0 &&

@@ -2,15 +2,19 @@
 // 5.5): the group over the thread list, and the page of one of them. The
 // machine did not make the thread yet, so no log and no summary exist.
 import {
+  folderItem,
   heldMessageOf,
+  NO_FOLDER,
   outboxDelivery,
+  repositoryLabel,
   type OutboxAnswer,
   type Outgoing,
+  type UnsentFields,
 } from "@jrnxf/tiller/chat/client"
+import { fileLink, mapFileLinks, plainLinks } from "@jrnxf/tiller/chat/protocol"
 import { Link, useNavigate, useRouter } from "@tanstack/react-router"
 import * as React from "react"
 
-import { newThreadDraft } from "./new-thread-draft"
 import { PendingMessage } from "./thread-composer"
 import {
   outboxAt,
@@ -20,6 +24,7 @@ import {
   type WaitingThread,
 } from "@/api/outbox"
 import { useOwnMachine } from "@/api/own-machine"
+import { unsentStore } from "@/api/unsent-threads"
 import { newThreadTo } from "@/components/nav"
 import { PageHeader } from "@/components/page"
 import { PhoneHeader } from "@/components/thread/thread-phone"
@@ -27,7 +32,49 @@ import { useIsPhone } from "@/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
 const titleOf = ({ command }: WaitingThread) =>
-  command.message.text.trim().split("\n")[0] || "New thread"
+  plainLinks(command.message.text).trim().split("\n")[0] || "New thread"
+
+/**
+ * The words and the picks of a new thread, as a draft. This device gave its
+ * files to the machine, so the draft has their names only, and says so.
+ */
+function draftOf({ machine, command }: WaitingThread): UnsentFields {
+  const { place, message } = command
+  const { folder, repository } = place
+  // The id of an attachment is its hash: two files can have the same one.
+  const files = (message.attachments ?? []).map((file) => ({
+    ...file,
+    key: crypto.randomUUID(),
+  }))
+  return {
+    text: mapFileLinks(message.text, ({ file: id, name }) => {
+      const same = files.filter((file) => file.id === id)
+      const file = same.find((one) => one.name === name) ?? same[0]
+      return file === undefined ? name : fileLink({ file: file.key, name })
+    }),
+    files: files.map(({ key, name, kind, bytes }) => ({
+      key,
+      name,
+      type: kind === "image" ? "image/png" : "",
+      bytes,
+    })),
+    machine,
+    folder:
+      folder === undefined
+        ? NO_FOLDER
+        : repository === undefined
+          ? folderItem(folder)
+          : {
+              folder,
+              repository,
+              label: repositoryLabel(place) ?? repository,
+            },
+    provider: command.provider,
+    model: command.model,
+    effort: command.effort ?? null,
+    mode: command.permissionMode ?? null,
+  }
+}
 
 /** What the heading of the group does not say, or null. */
 const stateOf = ({ row }: WaitingThread) =>
@@ -153,20 +200,14 @@ export function WaitingThreadPage({
     }
   }
 
-  /** The words go back to the new thread page. No thread is left. */
+  /** The words go back to the new thread page, as a draft. No thread is left. */
   const leave = () => {
-    const words = [command.message.text, newThreadDraft.read()]
-    newThreadDraft.write(
-      words.filter((text) => text.trim() !== "").join("\n\n"),
-    )
-    const { folder } = command.place
+    const draft = crypto.randomUUID()
+    unsentStore.write(draft, draftOf(shown))
     void navigate({
       to: newThreadTo(phone),
+      search: { draft },
       replace: true,
-      state:
-        folder === undefined
-          ? {}
-          : { startsIn: { runner: command.runner, folder } },
     })
   }
 

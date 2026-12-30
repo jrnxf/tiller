@@ -1,12 +1,16 @@
 import {
+  linkLabel,
+  messageParts as parts,
   threadLinkPrefix as prefix,
   threadLinkIdPattern as idPattern,
-  threadReferenceParts as parts,
+  type AttachmentRef,
   type ThreadReference as Reference,
 } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
 import { MessageSquareIcon } from "lucide-react"
 
+import { FileChip } from "./file-chip"
+import { sentViewFile, useFileViewer } from "./file-viewer"
 import { useThreadTitles } from "@/app/thread-list"
 import { cn } from "@/lib/utils"
 
@@ -21,7 +25,7 @@ export function chipTitle(title: string) {
 }
 
 export function linkText({ id, title }: Reference) {
-  return `[${chipTitle(title).replace(/[\\[\]]/g, "\\$&")}](${prefix}${id})`
+  return `[${linkLabel(chipTitle(title))}](${prefix}${id})`
 }
 
 // Copy link uses the app scheme on desktop and this origin in the browser.
@@ -45,14 +49,33 @@ export function pastedText(
   )
 }
 
-export function ThreadMessage({ text }: { text: string }) {
-  return parts(text).map((part, index) =>
-    typeof part === "string" ? (
-      part
-    ) : (
-      <MessageChip key={index} reference={part} />
-    ),
-  )
+/** The text of a message, with its threads and its files as chips. */
+export function ThreadMessage({
+  text,
+  files = [],
+}: {
+  text: string
+  /** The files of the message, which its text can name. */
+  files?: readonly AttachmentRef[]
+}) {
+  const view = useFileViewer()
+  return parts(text).map((part, index) => {
+    if (typeof part === "string") return part
+    if (!("file" in part)) return <MessageChip key={index} reference={part} />
+    const file = files.find((f) => f.id === part.file)
+    if (file === undefined) return part.name
+    return (
+      <FileChip
+        key={index}
+        file={{ ...file, name: part.name }}
+        {...(view === null
+          ? {}
+          : {
+              onClick: () => view(files.map(sentViewFile), files.indexOf(file)),
+            })}
+      />
+    )
+  })
 }
 
 function MessageChip({ reference }: { reference: Reference }) {

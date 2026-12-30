@@ -18,6 +18,7 @@ export const RESUMED_SUBTYPE = "runner_restart_resume"
 const NO_NEWS: ReadonlySet<string> = new Set([
   "thread.start",
   "thread.update",
+  "task.ended",
   "task.stopped",
   "tasks.ended",
 ])
