@@ -863,12 +863,12 @@ Reversible: one new path, with no new version ([review screen issue 01](../revie
 - `path` is the path as the list writes it, also for a name that git quotes. A path that the list of the view does not hold answers 404 `file_unknown`. The runner compares it as text with the list, so another path never reaches git or the disk. Another `view` or an empty `path` answers 400 `query_invalid`.
 - The diff is what the list counts. `uncommitted` is the work tree against `HEAD`, and a file that git does not track is all added. `branch` is the work tree against the merge-base with the base branch.
 - `diff` starts at the first `@@` line, with three lines of context and no `diff --git`, `---` or `+++` line. It is empty for a change with no line: a new empty file, a new mode, or in `branch` a commit that the work tree undoes.
-- `state` is `text`, `binary`, `too_large` or `unreadable`. Only `text` has a `diff`. `too_large` is a file over 8MB on one side, or a change that is too long to compare. The list gives such a file no counts (`uncounted`).
+- `state` is `text`, `binary`, `too_large` or `unreadable`. Only `text` has a `diff`. `too_large` is a file over 8MB on one side, a change that is too long to compare, or a change whose first changed line does not fit in the limit of `cut`. The list gives the first two no counts (`uncounted`).
 - `cut` is true when the diff is over 20,000 rows or 1 MiB. It then ends at a whole row, and the last `@@` line counts only the rows that show. So the text is still a valid diff.
 - `key` is a short hash. Two reads with the same `key` show the same change. For `text` it covers the diff and the modes, for `binary` the bytes, and for the other two the size and the times of the file.
 - `commit` is the commit that the view compares against. `head` is `HEAD` at the read. Before the first commit, both are the id of the empty tree.
 - git never compares a file on disk, because a filter of the agent could run (the top of `runner/thread/change-files.ts`). The runner reads both sides and makes the hunks. The counts are those of the list. git has a rule that moves a repeated line by its indent, and the runner has not. So the mark of such a line can stand at another place than in `git diff`.
-- A read has the time limit of a changes read. A git failure answers 503 `diff_failed` with one sentence.
+- The runner reads at most two files at one time, and the others wait in one queue. The time limit of a changes read starts when a read gets its place. A dropped request leaves the queue. A git failure answers 503 `diff_failed` with one sentence.
 - An app asks for at most 4 files at one time. The door serves the path to a paired device.
 - An older runner answers 404 with another code. The app then says that this source shows no diffs.
 

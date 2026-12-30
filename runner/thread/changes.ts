@@ -232,6 +232,9 @@ function hookList(
   return listed
 }
 
+/** How long a git has after SIGTERM before SIGKILL, in ms. */
+const KILL_WAIT_MS = 200
+
 /**
  * One git call, with `SAFE_CONFIG` and the environment `env`. With `names`,
  * the stdout goes there, not to `out`. With `bytes`, the stdout is
@@ -268,30 +271,46 @@ async function gitOnce(
     }
     throw error
   }
-  if (names !== undefined) {
-    // The stderr is read at once, so a long one never stops git.
-    const err = new Response(child.stderr).text()
-    for await (const chunk of child.stdout) names.push(chunk)
-    const [code, said] = await Promise.all([child.exited, err])
+  // The signal sends SIGTERM. A git that ignores it, or a child of git that
+  // holds its output, must not hold the read.
+  const late = Promise.withResolvers<never>()
+  const stop = () => {
+    late.reject(new ChangesTimeout())
+    setTimeout(() => child.kill("SIGKILL"), KILL_WAIT_MS)
+  }
+  signal.addEventListener("abort", stop, { once: true })
+  try {
+    return await Promise.race([outputOf(child), late.promise])
+  } finally {
+    signal.removeEventListener("abort", stop)
+  }
+
+  async function outputOf({ stdin, stdout, stderr, exited }: typeof child) {
+    if (names !== undefined) {
+      // The stderr is read at once, so a long one never stops git.
+      const err = new Response(stderr).text()
+      for await (const chunk of stdout) names.push(chunk)
+      const [code, said] = await Promise.all([exited, err])
+      if (signal.aborted) throw new ChangesTimeout()
+      return { code, out: "", err: said }
+    }
+    if (written && stdin !== undefined) {
+      // Git can exit before it reads all of its input. The EPIPE is no crash.
+      void Promise.resolve(stdin.write(input)).catch(() => {})
+      void Promise.resolve(stdin.end()).catch(() => {})
+    }
+    const [out, err, code] = await Promise.all([
+      bytes
+        ? new Response(stdout)
+            .arrayBuffer()
+            .then((data) => Buffer.from(data).toString("latin1"))
+        : new Response(stdout).text(),
+      new Response(stderr).text(),
+      exited,
+    ])
     if (signal.aborted) throw new ChangesTimeout()
-    return { code, out: "", err: said }
+    return { code, out, err }
   }
-  if (written && child.stdin !== undefined) {
-    // Git can exit before it reads all of its input. The EPIPE is no crash.
-    void Promise.resolve(child.stdin.write(input)).catch(() => {})
-    void Promise.resolve(child.stdin.end()).catch(() => {})
-  }
-  const [out, err, code] = await Promise.all([
-    bytes
-      ? new Response(child.stdout)
-          .arrayBuffer()
-          .then((data) => Buffer.from(data).toString("latin1"))
-      : new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ])
-  if (signal.aborted) throw new ChangesTimeout()
-  return { code, out, err }
 }
 
 /** A git command that ended with a code that is not 0, and what git said. */
@@ -887,17 +906,21 @@ const listOf = (files: PlaceFile[]) => ({
   more: Math.max(0, files.length - PLACE_FILES_CAP),
 })
 
-/** Git supplies object IDs and attributes. All work-tree comparisons run here. */
+/**
+ * Git supplies object IDs and attributes. All work-tree comparisons run here.
+ * A `signal` of the caller ends the read, in the place of `limitMs`.
+ */
 export async function readChanges(
   folder: string,
   {
     limitMs = CHANGES_LIMIT_MS,
     memo,
-  }: { limitMs?: number; memo?: ChangesMemo } = {},
+    signal = AbortSignal.timeout(limitMs),
+  }: { limitMs?: number; memo?: ChangesMemo; signal?: AbortSignal } = {},
 ): Promise<PlaceChanges | null> {
   const held = memo ?? newChangesMemo()
   try {
-    return await readWith(folder, limitMs, held)
+    return await readWith(folder, signal, held)
   } catch (error) {
     if (error instanceof DOMException && error.name === "TimeoutError")
       throw new ChangesTimeout()
@@ -961,10 +984,9 @@ export function bytesGit(
 
 async function readWith(
   folder: string,
-  limitMs: number,
+  signal: AbortSignal,
   memo: ChangesMemo,
 ): Promise<PlaceChanges | null> {
-  const signal = AbortSignal.timeout(limitMs)
   const epoch = memo.epoch
   let known = memo.keepRefs && memo.refs?.folder === folder ? memo.refs : null
   if (known === null) {

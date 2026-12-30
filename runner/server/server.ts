@@ -678,7 +678,11 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
 
   /** The diff of one changed file of a thread (thread protocol 5.32). */
-  async function fileDiff(url: URL, thread: string): Promise<Response> {
+  async function fileDiff(
+    request: Request,
+    url: URL,
+    thread: string,
+  ): Promise<Response> {
     const summary = core.thread(thread)
     if (summary === null) {
       return problem(404, "thread_unknown", "This runner holds no such thread.")
@@ -699,6 +703,7 @@ export function startServer(options: ServerOptions): RunnerServer {
       view.data,
       path,
       typeof live === "object" ? live : null,
+      { signal: request.signal },
     )
     if (found.kind === "gone") return changeMissing()
     if (found.kind === "failed") {
@@ -1100,7 +1105,7 @@ export function startServer(options: ServerOptions): RunnerServer {
         return files(url, thread)
       }
       if (match[2] === "diff" && method === "GET") {
-        return fileDiff(url, thread)
+        return fileDiff(request, url, thread)
       }
       if (match[2] === "home" && method === "GET") {
         return home(thread)
