@@ -250,6 +250,8 @@ export function ThreadComposer({
   )
   // The text of the field at once, before its render.
   const inField = React.useRef(text)
+  // The text that this tab stored last. Another tab can have its own there.
+  const stored = React.useRef(text)
   // A draft over the entry limit, with "Send as a file" when its words can
   // go as a file (protocol issue 15). A new word in the field takes it away.
   const [large, setLarge] = React.useState<{
@@ -267,7 +269,8 @@ export function ThreadComposer({
       inField.current = next
       setTextState(next)
       setLarge(null)
-      appDrafts.write(threadId, { text: storedText(next) })
+      stored.current = storedText(next)
+      appDrafts.write(threadId, { text: stored.current })
     },
     [threadId],
   )
@@ -697,7 +700,15 @@ export function ThreadComposer({
     inField.current = ""
     setTextState("")
     setLarge(null)
-    appDrafts.write(threadId, { text: "", notes: [] })
+    // Only what goes leaves the store: the text of another tab can be a
+    // message that left the queue, and it is nowhere else.
+    const now = appDrafts.read(threadId)
+    const gone = new Set(draft.notes?.map(({ id }) => id))
+    appDrafts.write(threadId, {
+      ...(now.text === stored.current && { text: "" }),
+      notes: now.notes.filter(({ id }) => !gone.has(id)),
+    })
+    stored.current = ""
     for (const { ref, file } of files) {
       if (ref !== null && file !== null)
         keepSentFile(queries, threadId, ref.id, file)
