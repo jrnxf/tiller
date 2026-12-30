@@ -100,7 +100,7 @@ export function liveOutputSink(
     if (call === undefined) {
       call = {
         delta,
-        secrets: secretsOf(process.env, own),
+        secrets: shownSecrets(secretsOf(process.env, own)),
         raw: "",
         gap: false,
         text: "",
@@ -196,6 +196,17 @@ export function liveOutputSink(
       sink.ended(turn, outcome)
     },
   }
+}
+
+/**
+ * The secrets, and each one as the plain text has it: a key with Windows line
+ * ends loses its carriage returns there. The longest is first.
+ */
+function shownSecrets(secrets: readonly string[]): string[] {
+  const plain = secrets.map(plainText).filter((one) => one.length >= 8)
+  return [...new Set([...secrets, ...plain])].toSorted(
+    (a, b) => b.length - a.length,
+  )
 }
 
 /** Puts the raw text into the plain text, and cuts a text that is too long. */
