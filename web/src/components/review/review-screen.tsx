@@ -154,14 +154,20 @@ export function ReviewScreen({
     if (asked.current === `${view} ${file}`) return
     if (jump(file)) asked.current = `${view} ${file}`
   }, [file, view, jump, listsFile])
+  // The rail over the files takes the focus with it when it closes, so the
+  // diffs get it: the arrow keys scroll them at once.
+  const closeDrawer = React.useCallback(() => {
+    setRailPick(false)
+    scroller?.focus({ preventScroll: true })
+  }, [scroller])
   const go = React.useCallback(
     (path: string) => {
       asked.current = `${view} ${path}`
       jump(path)
       onMove({ changes: view, file: path })
-      if (!beside) setRailPick(false)
+      if (!beside) closeDrawer()
     },
-    [view, jump, onMove, beside],
+    [view, jump, onMove, beside, closeDrawer],
   )
 
   // --- The focus and Escape ---------------------------------------------------
@@ -188,13 +194,13 @@ export function ReviewScreen({
     const onKey = (event: KeyboardEvent) => {
       if (!isKey(shortcutKey(event), "escape")) return
       event.preventDefault()
-      if (drawer) setRailPick(false)
+      if (drawer) closeDrawer()
       else onClose()
     }
     // The shell listens on the window, so the review takes the key first.
     document.addEventListener("keydown", onKey)
     return () => document.removeEventListener("keydown", onKey)
-  }, [onClose, drawer])
+  }, [onClose, drawer, closeDrawer])
 
   const openPath = React.useContext(OpenPathContext)
   const onOpen = React.useMemo(
