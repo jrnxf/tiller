@@ -151,6 +151,8 @@ async function heldBytes(id: string): Promise<Buffer> {
 }
 
 test("a draft thread comes back whole after a reload, and its files go with the message", async () => {
+  // A long flow: a hidden window on a CI runner takes about 2s for each click.
+  test.setTimeout(120_000)
   // No pick of the first draft is the one that the page opens with.
   await expect(folderChip()).toContainText("ferry-times")
   await field().fill(FIRST)
