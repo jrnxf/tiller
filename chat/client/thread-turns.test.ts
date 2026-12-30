@@ -13,6 +13,7 @@ import {
   threadStatus,
   answersRowAbove,
   threadTurns,
+  threadTitle,
 } from "./thread-turns"
 
 import type { SDKMessage as SdkMessage } from "@anthropic-ai/claude-agent-sdk"
@@ -1481,6 +1482,20 @@ describe("threadStatus", () => {
 })
 
 // The child steps of a turn (tools for threads, issue 08).
+// The bug: the list shows the title that the agent wrote, and the header of
+// the same thread still shows the first message, or a renamed thread shows
+// the title of the agent.
+test("the header takes a name of the log, then the title of the summary", () => {
+  const entry = (seq: number, event: object) =>
+    ({ seq, at: seq, event }) as ThreadLog["entries"][number]
+  const first = entry(1, { type: "user.message", text: "fix the push" })
+  const written = { title: "Unknown error on `push`" }
+  expect(threadTitle([first])).toBe("fix the push")
+  expect(threadTitle([first], written)).toBe("Unknown error on push")
+  const named = entry(2, { type: "thread.update", title: "My bug" })
+  expect(threadTitle([first, named], written)).toBe("My bug")
+})
+
 describe("the child steps", () => {
   /**
    * The recorded run of the child thread tools (`child-threads`): the turn

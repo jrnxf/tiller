@@ -335,6 +335,12 @@ export type DriverSink = {
    */
   modelChanged(model: string): void
   /**
+   * The agent gave its session a title of its own (`session_info_update` of
+   * ACP). The thread host decides if the thread takes it: a name wins over
+   * it. Not optional, as `mode`.
+   */
+  titled(title: string): void
+  /**
    * The commands and skills that the agent takes as `/name` now, for the
    * slash menu. Each list replaces the one before. Not in the store. A
    * driver whose agent lists none never calls it. Not optional, as `mode`.

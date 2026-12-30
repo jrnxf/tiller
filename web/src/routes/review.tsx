@@ -68,9 +68,9 @@ export function ReviewPage({
     )
   }, [entries, prs, summary])
   const title =
-    (entries === undefined ? null : threadTitle(entries)) ??
-    plainTitle(summary?.title) ??
-    "Thread"
+    (entries === undefined
+      ? plainTitle(summary?.title)
+      : threadTitle(entries, summary)) ?? "Thread"
   const error = session?.changesError ?? null
 
   return (

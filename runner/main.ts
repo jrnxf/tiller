@@ -80,6 +80,7 @@ import { startToolServer, type ToolServer } from "./mcp/server"
 import { claudeProvider } from "./providers"
 import {
   codexModels,
+  smallCodexModel,
   codexPath,
   codexProvider,
   installCodex,
@@ -685,6 +686,10 @@ async function main() {
               cwd: join(folder, "automation-draft"),
             }),
             codex: makeCodexAsk({ path: codexPath }),
+          },
+          titles: {
+            claude: makeClaudeAsk({ ...claude, cwd: join(folder, "titles") }),
+            codex: makeCodexAsk({ path: codexPath, model: smallCodexModel }),
           },
         }
       : {}),
