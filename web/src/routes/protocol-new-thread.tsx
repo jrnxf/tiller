@@ -7,6 +7,7 @@ import { RadioGroup } from "@base-ui/react/radio-group"
 // `thread.create`, after the trust step for a folder that the owner has not
 // trusted, and opens the new thread with its first message as pending.
 import {
+  branchChipLabel,
   branchPickOf,
   chipPlace,
   CHECKOUT,
@@ -1098,12 +1099,32 @@ function NewThreadPage({
   const heldPick =
     [branchSent, branchHeld].find((held) => held?.at === branchAt)?.pick ?? null
   const branchPick = branchPickOf(branch, ownPick ?? heldPick)
-  const pickBranch = (pick: BranchPick) =>
+  const [error, setError] = React.useState<string | null>(null)
+  // The line of the runner that names a place, as the place changed before the
+  // send. `chip`: what the chip showed first with the line.
+  const [moved, setMoved] = React.useState<{
+    line: string
+    chip: string | null
+  } | null>(null)
+  const pickBranch = (pick: BranchPick) => {
     setBranchPicked({ at: branchAt, pick })
+    if (moved !== null && moved.line === error) setError(null)
+  }
   // After a failed read, the chip gives the owner a way to start the thread.
   const chipShows =
     branch !== null &&
     (branch !== undefined || ownPick !== null || branchFailed)
+  // A later read can move the chip again, and the line then names an earlier
+  // place. An open menu holds the chip, so the line waits for it.
+  if (moved !== null && branchHeld?.at !== branchAt) {
+    const chip = `${branchAt} ${chipShows ? branchChipLabel(branch ?? null, branchPick) : ""}`
+    if (moved.line !== error) setMoved(null)
+    else if (moved.chip === null) setMoved({ ...moved, chip })
+    else if (moved.chip !== chip) {
+      setMoved(null)
+      setError(null)
+    }
+  }
   const branchChip = (
     trigger: React.ComponentProps<typeof BranchChip>["trigger"],
   ) =>
@@ -1275,7 +1296,6 @@ function NewThreadPage({
       : null
   const phoneLine = macLine ?? folderLine
   const remoteLine = macLine ?? awayLine ?? folderLine
-  const [error, setError] = React.useState<string | null>(null)
   // A refusal for a git shell setting with no approval (runner spec 5.11):
   // its line gets "Review", which opens the approval screen of the folder.
   const [unapproved, setUnapproved] = React.useState<{
@@ -1313,10 +1333,11 @@ function NewThreadPage({
     path,
     fieldsNow(),
     () => setSending(true),
-    (reason) => {
+    (end) => {
       setBranchSent(sentPlace(session.id))
       setSending(false)
-      setError(reason)
+      setError(end.error)
+      if (end.moved === true) setMoved({ line: end.error, chip: null })
     },
   )
   // A provider that takes no files, picked after the files.
@@ -1595,7 +1616,10 @@ function NewThreadPage({
       // refusal for this id, so the next Send makes a new command.
       sent(
         receipt.state === "refused"
-          ? { error: receipt.reason.message }
+          ? {
+              error: receipt.reason.message,
+              moved: receipt.reason.code === REFUSAL.placeMoved,
+            }
           : { thread: command.thread, search: at },
       )
       if (receipt.state === "refused") {
@@ -1619,6 +1643,8 @@ function NewThreadPage({
           setUnapproved({ folder: item.folder, text: receipt.reason.message })
         }
         setError(receipt.reason.message)
+        if (receipt.reason.code === REFUSAL.placeMoved)
+          setMoved({ line: receipt.reason.message, chip: null })
         return
       }
     } catch (failure) {

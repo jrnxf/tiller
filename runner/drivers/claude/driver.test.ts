@@ -2572,7 +2572,10 @@ describe("the Claude driver", () => {
 
 // A runner without /v1/providers still needs the same modes and model labels.
 test("the fallback provider holds the modes, the models and the default of the driver", () => {
-  expect(CLAUDE_PROVIDER.modes).toEqual([...claudeModes.modes])
+  // It has no lines: an older runner sends none.
+  expect(CLAUDE_PROVIDER.modes).toEqual(
+    claudeModes.modes.map(({ value, label }) => ({ value, label })),
+  )
   expect(CLAUDE_PROVIDER.defaultMode).toBe(claudeModes.default)
   expect(
     CLAUDE_PROVIDER.models.map((model) => ({

@@ -26,11 +26,22 @@ import type { z } from "zod"
 
 import type { DriverModes } from "../queue/types"
 
+/**
+ * The modes, with what each one does: the sandbox and the approval policy of
+ * its preset (runner/drivers/codex/driver.ts). The line of `auto` also holds
+ * in a folder where the preset is read only.
+ */
+const modes = [
+  {
+    value: "read-only",
+    line: "Reads files, asks before it edits one or goes online",
+  },
+  { value: "auto", line: "Works in a sandbox, asks before a step leaves it" },
+  { value: "full-access", line: "Runs all, with no sandbox and no questions" },
+] as const
+
 export const codexModes: DriverModes = {
-  modes: Object.entries(codexModeNames).map(([value, label]) => ({
-    value,
-    label,
-  })),
+  modes: modes.map((mode) => ({ ...mode, label: codexModeNames[mode.value] })),
   default: defaultModeOf("codex"),
   ranks: codexModeRanks,
 }

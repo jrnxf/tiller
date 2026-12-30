@@ -323,20 +323,25 @@ function usageOf(response: unknown): TokenCounts | null {
   }
 }
 
+/** What the agent says that a mode does. `cleanChoices` cleans it. */
+function lineOf({ description }: { description?: string | null }) {
+  return description ? { line: description } : {}
+}
+
 function selectValues(
   option: acp.SessionConfigOption,
   from: Parameters<typeof cleanChoices>[1],
 ): DriverChoice[] {
   if (option.type !== "select") return []
   return cleanChoices(
-    option.options.flatMap((one) =>
-      "group" in one
-        ? one.options.map((choice) => ({
-            value: choice.value,
-            label: choice.name,
-          }))
-        : [{ value: one.value, label: one.name }],
-    ),
+    option.options
+      .flatMap((one) => ("group" in one ? one.options : [one]))
+      .map((one) => ({
+        value: one.value,
+        label: one.name,
+        // Only the list of modes shows what a choice does.
+        ...(from.list === "mode" ? lineOf(one) : {}),
+      })),
     from,
   )
 }
@@ -543,6 +548,7 @@ export function makeAcpDriver(
         session.modes.availableModes.map((one) => ({
           value: one.id,
           label: one.name,
+          ...lineOf(one),
         })),
         { agent: agent.name, list: "mode" },
       )
