@@ -1,6 +1,6 @@
 # A machine over SSH shows its state and no numbers
 
-Status: built in PR NNNN. The runner part is built in PR 1200.
+Status: built in PR 1221. The runner part is built in PR 1200.
 
 Spec: [the desktop shell](../spec.md), section 5.24, the gaps (the row "The numbers of a machine over SSH"), and section 5.26, a machine over SSH. The answer of the runner: [the thread protocol](../../thread-protocol/spec.md), section 5.31.
 
