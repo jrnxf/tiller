@@ -205,17 +205,20 @@ export type Quota = {
 }
 
 /**
- * The quota of the plan week: the weekly window of the provider with the
- * highest use. The bar has room for one number, and the weekly window stops
- * work for longer than the 5h one. Null with no current weekly window, so the
- * bar never shows a false 0%.
+ * The quota of the plan week: the weekly window of `provider`, the agent of
+ * the open thread. With none open, the one with the highest use. The bar has
+ * room for one number, and the weekly window stops work for longer than the 5h
+ * one. Null with no current weekly window: the bar never shows a false 0%, nor
+ * the number of an agent that the thread does not use.
  */
 export function quotaOfLimits(
   limits: readonly LimitsReading[],
   nowMs: number,
+  provider?: string,
 ): Quota | null {
   let top: { entry: LimitsReading; window: PlanLimitWindow } | null = null
   for (const entry of limits) {
+    if (provider !== undefined && entry.provider !== provider) continue
     for (const window of current(entry.windows, nowMs)) {
       if (window.window !== "seven_day") continue
       if (top === null || window.utilization > top.window.utilization) {
@@ -224,18 +227,18 @@ export function quotaOfLimits(
     }
   }
   if (top === null) return null
-  const provider = providerLabelOf(top.entry.provider)
+  const name = providerLabelOf(top.entry.provider)
   const percent = Math.round(top.window.utilization * 100)
   const resets = resetLabel(top.window.resetsAt * 1000)
   const age = readingAge(top.entry, top.window, nowMs)
   return {
-    provider,
+    provider: name,
     percent,
     atCeiling: top.window.status === "rejected",
     resets,
     age,
-    label: `${provider} ${percent}% of week${age === null ? "" : `, ${age}`}`,
-    title: `${provider} weekly limit: ${percent}% used${age === null ? "" : `, read ${age}`}. It resets ${resets}.`,
+    label: `${name} ${percent}% of week${age === null ? "" : `, ${age}`}`,
+    title: `${name} weekly limit: ${percent}% used${age === null ? "" : `, read ${age}`}. It resets ${resets}.`,
   }
 }
 

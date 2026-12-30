@@ -146,6 +146,16 @@ test("a reading of another machine says its age once it is not live", () => {
   expect(limitMeters(off, reset)).toEqual([])
 })
 
+// The bug: "the sidebar foot shows Codex 0% while I use Claude". An agent with
+// no reading shows none: the number of another agent does not stop its thread.
+test("the sidebar foot shows the week of the agent of the open thread", () => {
+  const limits = [mac(true, "codex", 0.41, 1), mac(true, "claude", 0.09, 1)]
+  expect(quotaOfLimits(limits, now, "claude")?.percent).toBe(9)
+  expect(quotaOfLimits(limits, now, "codex")?.percent).toBe(41)
+  expect(quotaOfLimits(limits, now, "gemini")).toBeNull()
+  expect(quotaOfLimits(limits, now)?.percent).toBe(41)
+})
+
 // The bug: "the phone shows the plan of one account two times, or the older
 // number, when two Macs use it".
 test("with two Macs, the newest reading of each provider counts", () => {

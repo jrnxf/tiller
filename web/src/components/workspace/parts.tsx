@@ -10,14 +10,14 @@ import { useMinute } from "@/hooks/use-minute"
 import { cn } from "@/lib/utils"
 
 /**
- * The quota of the plan week (spec 5.12): the weekly window with the highest
- * use, from the machines of the page (more drivers spec 5.8). Null with no
- * current reading.
+ * The quota of the plan week (spec 5.12): the weekly window of `provider`, or
+ * the one with the highest use, from the machines of the page (more drivers
+ * spec 5.8). Null with no current reading.
  */
-export function useQuota(): Quota | null {
+export function useQuota(provider?: string): Quota | null {
   const { limits } = usePlanUsageRead()
   const now = useMinute()
-  return limits === undefined ? null : quotaOfLimits(limits, now)
+  return limits === undefined ? null : quotaOfLimits(limits, now, provider)
 }
 
 /**
@@ -59,11 +59,18 @@ export function QuotaMeta({ quota }: { quota: Quota }) {
 /**
  * The quota beside Settings in the sidebar foot: a click opens Usage in the
  * settings dialog (settings dialog spec 5.2). Nothing with no sample.
- * `onOpen` runs first: the sheet closes.
+ * `provider` is the agent of the open thread. `onOpen` runs first: the sheet
+ * closes.
  */
-export function QuotaButton({ onOpen }: { onOpen?: () => void }) {
+export function QuotaButton({
+  provider,
+  onOpen,
+}: {
+  provider: string | undefined
+  onOpen?: () => void
+}) {
   const settings = useSettings()
-  const quota = useQuota()
+  const quota = useQuota(provider)
   if (quota === null) return null
   return (
     <button

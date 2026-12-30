@@ -1,8 +1,9 @@
 // The plan limits of the fake runner (more drivers issue 10, item 5):
 // `GET /v1/limits`, as `runner/server/server.ts` serves it. The Claude 5h
 // window is at 92%, so a fake Claude thread shows the composer line. The
-// Codex weekly window has the highest weekly use, so the sidebar foot
-// reads "41%", and the Usage row "Codex 41% of week". Each reset time counts from the read.
+// Codex weekly window has the highest weekly use, so the sidebar foot reads
+// "41%" with no thread open, and "34%" on a Claude thread. Each reset time
+// counts from the read.
 import type { LimitsAnswer } from "@jrnxf/tiller/chat/protocol"
 
 import type { FakeModule } from "./http"
