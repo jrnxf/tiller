@@ -507,63 +507,61 @@ test("an ACP tool call whose input comes in a later update shows no path", async
   ])
 })
 
-// Bug: an ACP tool output that changes, and does not only grow, loses its
-// first line on the client and shows a cut mark while the call runs.
-test("a changed ACP tool output sends no cut, so the client keeps its first line", async () => {
-  const record = recordingSink()
-  const run = (status: string, text?: string) =>
-    update({
-      sessionUpdate: status === "pending" ? "tool_call" : "tool_call_update",
-      toolCallId: "call-3",
-      status,
-      ...(status === "pending"
-        ? {
-            title: "bun test",
-            kind: "execute",
-            rawInput: { command: "bun test" },
-          }
-        : {}),
-      ...(text === undefined
-        ? {}
-        : { content: [{ type: "content", content: { type: "text", text } }] }),
-    })
-  const { driver } = make(
-    [
-      ...boot(),
-      prompt([
-        run("pending"),
-        run("in_progress", "line 1\nline 2"),
-        run("in_progress", "line 1\nline 3"),
-        run("completed"),
-      ]),
-    ],
-    record.sink,
-  )
-  await driver.start("turn-1", draft("d1", "Run the tests."))
-  await record.ended("turn-1")
+// Bug: the live output of an OpenCode command stands still after 30,000
+// characters, as OpenCode then sends only the end of it with a mark in front.
+// A content that only changed, as a progress bar does, must show no cut.
+test("an ACP output that changes goes on live, and only a moving end is a cut", async () => {
+  const lines = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, at) => `line ${from + at}\n`).join("")
+  const tail = (text: string) => `...\n\n${text.slice(-30_000)}`
+  const live = async (...contents: string[]) => {
+    const record = recordingSink()
+    const run = (status: string, text?: string) =>
+      update({
+        sessionUpdate: status === "pending" ? "tool_call" : "tool_call_update",
+        toolCallId: "call-3",
+        status,
+        ...(status === "pending"
+          ? {
+              title: "bun test",
+              kind: "execute",
+              rawInput: { command: "bun test" },
+            }
+          : {}),
+        ...(text === undefined
+          ? {}
+          : {
+              content: [{ type: "content", content: { type: "text", text } }],
+            }),
+      })
+    const { driver } = make(
+      [
+        ...boot(),
+        prompt([
+          run("pending"),
+          ...contents.map((text) => run("in_progress", text)),
+          // No result for the call: what waits goes out at the end.
+        ]),
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Run the tests."))
+    await record.ended("turn-1")
+    return record.calls.flatMap((call) =>
+      call.kind === "live" && call.delta.type === "tool.output"
+        ? [call.delta]
+        : [],
+    )
+  }
 
-  // A live output without `cut` adds to what the client has. A `cut` says
-  // that the start of the output is gone, so the client drops the first
-  // line and shows a cut mark (`chat/protocol/stream.ts`).
-  const live = record.calls.flatMap((call) =>
-    call.kind === "live" && call.delta.type === "tool.output"
-      ? [call.delta]
-      : [],
-  )
-  expect(live).toEqual([
-    {
-      type: "tool.output",
-      step: expect.any(Number),
-      toolUseId: "call-3",
-      text: "line 1\nline 2",
-      stored: false,
-    },
-  ])
-  // The result holds the whole content as it changed.
-  const result = record
-    .eventsOf("turn-1")
-    .find((one) => one.type === "tool.result")
-  expect(result).toMatchObject({ output: "line 1\nline 3" })
+  const moved = (await live(tail(lines(0, 9000)), tail(lines(0, 9500)))).at(-1)
+  expect(moved).toMatchObject({ cut: true })
+  expect(moved?.text).toMatch(/^line \d+\n/)
+  expect(moved?.text.endsWith("line 9499\n")).toBe(true)
+
+  const bar = (await live("get\n50%", "get\n99%")).at(-1)
+  expect(bar).toMatchObject({ text: "get\n99%", replace: true })
+  expect(bar?.cut).toBeUndefined()
 })
 
 // Bug: an ACP tool prints the start of the thread token, then changes its

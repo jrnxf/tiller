@@ -257,7 +257,7 @@ The map of ACP:
 | `agent_message_chunk` | `text.delta` live, then the text of a model step when the next kind of update comes |
 | `agent_thought_chunk` | `thinking.delta` live, then a thinking step |
 | `tool_call` | `step.start` of a tool step. The ACP `kind` (`read`, `edit`, `execute`, `search`, `fetch`, `think` and more) and the title give the name and the input |
-| `tool_call_update` | `tool.output` live for new content. `tool.result` at status `completed` or `failed` |
+| `tool_call_update` | `tool.output` live for new content. A content that changed replaces the text before it. `tool.result` at status `completed` or `failed` |
 | `plan` | The `plan` event (section 5.9) |
 | `current_mode_update`, `config_option_update` | `thread.update` of the mode or the model, when it differs from the setting |
 | `available_commands_update` | The commands of the agent for the slash menu (thread protocol section 5.3). Not an event |

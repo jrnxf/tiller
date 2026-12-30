@@ -19,6 +19,7 @@ import type {
   PlanEvent,
   StoredEventBody,
   TokenCounts,
+  ToolOutputEvent,
 } from "@jrnxf/tiller/chat/protocol"
 
 export type MapOut =
@@ -45,8 +46,34 @@ type ToolStep = {
   output: string
   /** The text of the content that went out live. */
   live: string
-  /** True once a change that does not only grow froze the live view. */
-  frozen: boolean
+}
+
+// OpenCode sends the last 30,000 characters of a longer output, with this in
+// front, so its content moves with each update.
+const tailMark = "...\n\n"
+
+// An agent that keeps only the end of an output keeps more than this, so a
+// shorter content that changed is whole: a progress bar wrote its line again.
+const wholeMax = 4096
+
+/**
+ * The live output that takes a client from the content `before` to the
+ * content `now`, or null when nothing changed. ACP sends the whole content
+ * of a call each time: a content that only grew adds its end, and another
+ * one replaces what the client has.
+ */
+function liveOf(
+  before: string,
+  now: string,
+): Pick<ToolOutputEvent, "text" | "cut" | "replace"> | null {
+  if (now === "" || now === before) return null
+  if (now.startsWith(tailMark) && now.length > wholeMax) {
+    return { text: now.slice(tailMark.length), cut: true }
+  }
+  if (now.startsWith(before)) return { text: now.slice(before.length) }
+  return now.length > wholeMax
+    ? { text: now, cut: true }
+    : { text: now, replace: true }
 }
 
 /** The name and the input of a tool step. */
@@ -273,7 +300,6 @@ export function makeAcpMap(options: {
       inputSent: false,
       output: "",
       live: "",
-      frozen: false,
     })
     out.push({
       kind: "event",
@@ -294,34 +320,25 @@ export function makeAcpMap(options: {
     if (tool === undefined) return out
     out.push(...sendInput(tool, false))
     const content = call.content ? contentText(call.content) : ""
-    // ACP sends the whole content of the call each time. Only an end that
-    // adds to the live text goes out live. A content that changed in another
-    // way waits for the result, which holds all of it: a `cut` says that
-    // the start of the output is gone, so the client would drop its first
-    // line and show a cut mark.
     if (content !== "") tool.output = content
-    if (content.length > tool.live.length && content.startsWith(tool.live)) {
+    // The result of the call holds the last content.
+    const status = tool.call.status
+    const ends = status === "completed" || status === "failed"
+    const live = ends ? null : liveOf(tool.live, content)
+    if (live !== null) {
+      tool.live = content
       out.push({
         kind: "live",
         delta: {
           type: "tool.output",
           step: tool.step,
           toolUseId: tool.toolUseId,
-          text: content.slice(tool.live.length),
+          ...live,
           stored: false,
         },
       })
-      tool.live = content
-    } else if (content !== "" && content !== tool.live && !tool.frozen) {
-      // One line for each call, with no content, so a real run shows how
-      // often a live view waits for the result.
-      tool.frozen = true
-      log(
-        "runner: an ACP tool output changed, so its live view waits for the result",
-      )
     }
-    const status = tool.call.status
-    if (status !== "completed" && status !== "failed") return out
+    if (!ends) return out
     tools.delete(call.toolCallId)
     const isError = status === "failed"
     out.push(
