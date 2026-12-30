@@ -122,6 +122,7 @@ import {
 import { useIsPhone } from "@/hooks/use-media-query"
 import { useMinute } from "@/hooks/use-minute"
 import { keyAria, keyLabel, keyRow, type KeyChord } from "@/lib/keys"
+import { usePickFocus } from "@/lib/pick-focus"
 import { cn } from "@/lib/utils"
 
 import type { Command, Note, SendHow } from "@jrnxf/tiller/chat/protocol"
@@ -1059,6 +1060,7 @@ export function ThreadComposer({
                   pick={mode}
                   label="Mode"
                   icon={<ShieldIcon className="size-3.5" />}
+                  field={field}
                   onPick={(value) => void pick(mode.option, value)}
                 />
               )}
@@ -1066,6 +1068,7 @@ export function ThreadComposer({
                 <Pick
                   pick={model}
                   label="Model"
+                  field={field}
                   onPick={(value, option) => void pick(option, value)}
                 />
               )}
@@ -1179,13 +1182,17 @@ export function Pick({
   pick,
   label,
   icon,
+  field,
   onPick,
 }: {
   pick: PickView
   label: string
   icon?: React.ReactNode
+  /** The text field, which gets the focus after a pick. */
+  field: React.RefObject<HTMLElement | null>
   onPick: (value: string, option: string) => void
 }) {
+  const focus = usePickFocus(field)
   const column = (item: PickView, name: string) => (
     <DropdownMenuGroup className="min-w-0 flex-1">
       <DropdownMenuLabel>{name}</DropdownMenuLabel>
@@ -1201,6 +1208,7 @@ export function Pick({
             key={choice.value}
             value={choice.value}
             closeOnClick={item !== pick || !pick.effort}
+            onClick={focus.picked}
             title={item.option === "provider" ? choice.label : choice.value}
           >
             <span className="truncate">{choice.label}</span>
@@ -1245,6 +1253,8 @@ export function Pick({
       <DropdownMenuContent
         side="top"
         align="end"
+        ref={focus.menu}
+        finalFocus={focus.finalFocus}
         className={pick.effort ? "flex w-72" : "w-48"}
       >
         {column(pick, label)}

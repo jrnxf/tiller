@@ -44,7 +44,8 @@ import {
   type ThreadLog,
   type ThreadRow,
   type ThreadTurn,
-  modelLabelOf,
+  modelIdOf,
+  modelNameIn,
   type TonedPart,
 } from "@jrnxf/tiller/chat/client"
 import {
@@ -1523,12 +1524,15 @@ function childAge(child: ThreadRow, now: number): string {
 function ChildThreads({
   threads,
   model,
+  models,
   now,
   onStop,
   stopping,
 }: {
   threads: readonly ThreadRow[]
   model: string | null
+  /** The models of the agent of this thread, with their names. */
+  models: ModelChoices
   now: number
   onStop: (child: ThreadRow, turn: string) => void
   /** The id of the child whose stop is on its way, or null. */
@@ -1570,7 +1574,12 @@ function ChildThreads({
               >
                 {child.model !== model && (
                   <span className="rounded bg-muted px-1 text-muted-foreground">
-                    {modelLabelOf(child.model)}
+                    {/* The default of a child can differ: its own folder
+                        and its own agent decide it. */}
+                    {modelNameIn(
+                      child.model === "" ? NO_MODELS : models,
+                      child.model,
+                    )}
                   </span>
                 )}
                 {childAge(child, now)}
@@ -1820,12 +1829,17 @@ function Detail({
   )
 }
 
+type ModelChoices = readonly { value: string; label: string }[]
+
+const NO_MODELS: ModelChoices = []
+
 function Details({
   log,
   spentOfSummary,
   place,
   branch,
   model,
+  models,
   folder,
 }: {
   log: ThreadLog
@@ -1834,6 +1848,8 @@ function Details({
   place: string
   branch: string | undefined
   model: string | null
+  /** The models of the agent, with the names that the composer shows. */
+  models: ModelChoices
   /** The "Show folder" of a thread with no folder, or null. */
   folder: React.ReactNode
 }) {
@@ -1843,8 +1859,9 @@ function Details({
     [spentOfSummary, log.entries, tail],
   )
   const context = React.useMemo(
-    () => contextUse(log.entries, model),
-    [log.entries, model],
+    () =>
+      contextUse(log.entries, model === null ? null : modelIdOf(models, model)),
+    [log.entries, model, models],
   )
   return (
     <section
@@ -1860,7 +1877,9 @@ function Details({
             {branch}
           </Detail>
         )}
-        {model !== null && <Detail label="Model">{modelLabelOf(model)}</Detail>}
+        {model !== null && (
+          <Detail label="Model">{modelNameIn(models, model)}</Detail>
+        )}
         {/* A tail (thread protocol 5.13) holds only the last turns. With
             no `spent` in the summary, the row waits for the page that
             reaches `seq` 1. */}
@@ -2386,6 +2405,7 @@ export function ThreadPanel({
     typeof optionModel?.value === "string"
       ? optionModel.value
       : (start?.model ?? summary?.model ?? null)
+  const models = optionModel?.choices ?? NO_MODELS
   const runner = start?.runner ?? summary?.runner
   const place =
     runner !== undefined && info !== null && runner === info.id
@@ -2471,6 +2491,7 @@ export function ThreadPanel({
       <ChildThreads
         threads={children}
         model={model}
+        models={models}
         now={now}
         onStop={stopChild}
         stopping={stopping}
@@ -2504,6 +2525,7 @@ export function ThreadPanel({
         place={place}
         branch={start?.place.branch ?? summary?.place.branch}
         model={model}
+        models={models}
         folder={
           <FolderDetail
             client={client}

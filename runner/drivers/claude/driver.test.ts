@@ -1,5 +1,6 @@
 import {
   query as sdkQuery,
+  type PostModelSwitchHookInput,
   type SDKMessage,
   type SDKUserMessage,
   type SpawnOptions,
@@ -38,13 +39,16 @@ import { unwritableCall } from "../../thread/cut"
 import { driverContract, recordingSink, type DriverScenario } from "../contract"
 import { turnTools } from "../fake-tool-server"
 import { claudeModels, claudeModes } from "./choices"
+import { defaultModelName } from "./default-model"
 import {
   ASK_TOOL,
   DataFolderRefused,
   denyWrite,
+  isClaudeData,
   makeClaudeDriver,
   SKIPPED_MESSAGE,
   SKIPPED_ONE_ANSWER,
+  type ClaudeData,
   type ClaudeThreadOptions,
 } from "./driver"
 import { fakeQuery, load, recordings, type Play } from "./fake-query"
@@ -1962,6 +1966,96 @@ describe("the Claude driver", () => {
     })
     expect(ended[0]).toMatchObject({ ended: { tasks: [expect.anything()] } })
     expect(pending().at(-1)).toEqual({ kind: "pending", list: [] })
+  })
+
+  // Bug: `/model` changed the model of Claude Code only. The pick kept the old
+  // name, and a session that went back to the default resumed on the picked
+  // model.
+  test("/model changes the thread, and its default does not resume the old model", async () => {
+    const record = recordingSink()
+    let options: ClaudeThreadOptions = {}
+    const fake = fakeQuery([{ messages: taskTurn }, { messages: taskTurn }])
+    const make = (data?: ClaudeData) =>
+      makeClaudeDriver({
+        sink: record.sink,
+        cwd: join(FAKE_HOME, "project"),
+        projectSettings: () => true,
+        dataFolder: join(FAKE_HOME, "data"),
+        options: () => options,
+        query: fake.query,
+        now: () => 0,
+        exitGraceMs: 20,
+        ...(data === undefined ? {} : { data }),
+      })
+    const driver = make()
+    await driver.start("turn-1", { id: "d1", text: "/model sonnet" })
+    await record.ended("turn-1")
+    const switchTo = async (
+      requested: string | null,
+      to: string,
+      source: PostModelSwitchHookInput["source"] = "command",
+    ) => {
+      const input: PostModelSwitchHookInput = {
+        hook_event_name: "PostModelSwitch",
+        session_id: "",
+        transcript_path: "",
+        cwd: "",
+        from_model: "",
+        to_model: to,
+        requested_model: requested,
+        source,
+        context_tokens: 0,
+        prompt_cache_warm: false,
+        cache_ttl: "5m",
+        estimated_cache_write_usd: 0,
+        pricing: "catalog",
+      }
+      const { signal } = new AbortController()
+      for (const { hooks } of fake.calls[0]?.options.hooks?.PostModelSwitch ??
+        []) {
+        for (const hook of hooks) await hook(input, undefined, { signal })
+      }
+    }
+    await switchTo("sonnet", "claude-sonnet-5-5")
+    // A fallback of Claude Code is no pick of the owner.
+    await switchTo(null, "claude-haiku-5-5", "auto")
+    options = { model: "claude-sonnet-5-5" }
+    await driver.optionsChanged?.()
+    expect(fake.calls[0]?.changes).toEqual([])
+    await switchTo(null, "claude-opus-5-5")
+    const changed = record.calls.filter((c) => c.kind === "modelChanged")
+    expect(changed.map(({ model }) => model)).toEqual(["claude-sonnet-5-5", ""])
+    // The next process resumes the session, and must name the default.
+    options = {}
+    const saved = record.calls.findLast((c) => c.kind === "saved")?.data
+    if (saved === undefined || !isClaudeData(saved)) throw new Error("No data.")
+    await make(saved).start("turn-2", { id: "d2", text: "Say hi." })
+    for (let i = 0; i < 200 && fake.calls.length < 2; i += 1) await tick()
+    expect(fake.calls[1]?.options.resume).toBeDefined()
+    expect(fake.calls[1]?.options.model).toBe(
+      defaultModelName(join(FAKE_HOME, "project")) ?? "default",
+    )
+  })
+
+  // Bug: Claude Code runs no hook when `/model default` switches nothing, so a
+  // thread with today's default as its own model kept that model.
+  test("/model default with no switch lets go of the model of the thread", async () => {
+    const record = recordingSink()
+    const fake = fakeQuery([{ messages: taskTurn }])
+    const driver = makeClaudeDriver({
+      sink: record.sink,
+      cwd: join(FAKE_HOME, "project"),
+      projectSettings: () => true,
+      dataFolder: join(FAKE_HOME, "data"),
+      options: () => ({ model: "claude-opus-5-5" }),
+      query: fake.query,
+      now: () => 0,
+      exitGraceMs: 20,
+    })
+    await driver.start("turn-1", { id: "d1", text: "/model default" })
+    await record.ended("turn-1")
+    const changed = record.calls.filter((c) => c.kind === "modelChanged")
+    expect(changed.map(({ model }) => model)).toEqual([""])
   })
 
   // Bug: a task turn ended the live query, with the tasks of the owner, for
