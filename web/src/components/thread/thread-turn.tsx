@@ -65,7 +65,13 @@ import { LINKS_OVER_AREAS, MessageFoot } from "./message-foot"
 import { NoticeRow, useSummaries } from "./notice-row"
 import { PullRequestRow } from "./pull-request-row"
 import { AnsweredQuestionCard } from "./question-card"
-import { QuietChevron, QuietRow, QuietTime, quietButton } from "./quiet-row"
+import {
+  QuietChevron,
+  QuietRow,
+  QuietTime,
+  TimeText,
+  quietButton,
+} from "./quiet-row"
 import { ReminderRow } from "./reminder-row"
 import { ChildCard } from "./thread-cards"
 import { ShownFiles, ThreadFiles } from "./thread-files"
@@ -77,6 +83,7 @@ import { Shimmer } from "@/components/ai/shimmer"
 import { Receipts } from "@/components/automations/receipt-card"
 import { Leaf } from "@/components/brand"
 import { CodeSpans } from "@/components/chat/code-spans"
+import { MarkerRow } from "@/components/chat/markers"
 import { TerminalBlock } from "@/components/chat/terminal-block"
 import { NoteTarget } from "@/components/notes/add-note-button"
 import { NoteList } from "@/components/notes/note-list"
@@ -517,13 +524,15 @@ function FoldInOrder({ turn }: { turn: ThreadTurn }) {
     one.after === null || one.after !== answerStep
   const shown = turn.shown.filter(inFold)
   const steers = turn.steers.filter(inFold)
+  const clears = turn.clears.filter(inFold)
   const after = (step: number | null) => {
     const files = shown.filter((one) => one.afterStep === step)
     const sent = steers.filter((one) => one.afterStep === step)
-    return files.length + sent.length === 0 ? null : (
+    const cleared = clears.filter((one) => one.afterStep === step)
+    return files.length + sent.length + cleared.length === 0 ? null : (
       <div className="flex flex-col gap-2 py-1.5">
         {files.length > 0 && <ShownFiles shown={files} />}
-        <Steers steers={sent} />
+        <Between steers={sent} clears={cleared} />
       </div>
     )
   }
@@ -531,7 +540,9 @@ function FoldInOrder({ turn }: { turn: ThreadTurn }) {
   const places = new Set([
     ...steps.map(({ step }) => step.step),
     ...notes.map(({ step }) => step),
-    ...[...shown, ...steers].flatMap(({ afterStep }) => afterStep ?? []),
+    ...[...shown, ...steers, ...clears].flatMap(
+      ({ afterStep }) => afterStep ?? [],
+    ),
   ])
   const rows = new Map(steps.map((step) => [step.step.step, step]))
   const texts = new Map(notes.map((note) => [note.step, note]))
@@ -1193,16 +1204,50 @@ function OwnerMessage({
   )
 }
 
-/** Messages that the owner sent into the turn. */
-function Steers({ steers }: { steers: ThreadTurn["steers"] }) {
-  return steers.map((steer) => (
-    <OwnerMessage
-      key={steer.id}
-      message={steer.message}
-      at={steer.at}
-      waiting={steer.waiting}
-    />
-  ))
+/** "Context cleared · 5:02 AM": the agent does not know what is above it. */
+function ClearLine({ at }: { at: number | null }) {
+  return (
+    <div data-slot="thread-clear" className="py-1">
+      <MarkerRow>
+        Context cleared
+        {at !== null && (
+          <>
+            {" · "}
+            <TimeText at={at} className="" />
+          </>
+        )}
+      </MarkerRow>
+    </div>
+  )
+}
+
+/** What came into the turn at one place: messages of the owner and clears. */
+function Between({
+  steers,
+  clears,
+}: {
+  steers: ThreadTurn["steers"]
+  clears: ThreadTurn["clears"]
+}) {
+  return [
+    ...steers.map((steer) => ({
+      place: steer.place,
+      row: (
+        <OwnerMessage
+          key={steer.id}
+          message={steer.message}
+          at={steer.at}
+          waiting={steer.waiting}
+        />
+      ),
+    })),
+    ...clears.map(({ place, at }) => ({
+      place,
+      row: <ClearLine key={place} at={at} />,
+    })),
+  ]
+    .toSorted((a, b) => (a.place < b.place ? -1 : a.place > b.place ? 1 : 0))
+    .map(({ row }) => row)
 }
 
 /** A text of the turn before its answer. */
@@ -1229,7 +1274,10 @@ function After({ turn, step }: { turn: ThreadTurn; step: number | null }) {
   return (
     <>
       {shown.length > 0 && <ShownFiles shown={shown} />}
-      <Steers steers={turn.steers.filter((one) => one.after === step)} />
+      <Between
+        steers={turn.steers.filter((one) => one.after === step)}
+        clears={turn.clears.filter((one) => one.after === step)}
+      />
     </>
   )
 }

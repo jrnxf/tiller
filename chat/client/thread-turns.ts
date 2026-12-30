@@ -168,6 +168,23 @@ export type ThreadSteer = {
    * fold, which shows each step. Null: it comes before each step.
    */
   afterStep: number | null
+  /** Its place in the log: the `seq` of its read. Infinity while it waits. */
+  place: number
+}
+
+/**
+ * "Context cleared": the agent dropped the conversation (`context.clear`), so
+ * it does not know what is above the line.
+ */
+export type ThreadClear = {
+  /** The `seq` of its entry. */
+  place: number
+  /** When it took effect, or null when the log has no time for it. */
+  at: number | null
+  /** The text that it comes after, as for a `ThreadSteer`. */
+  after: number | null
+  /** The step that it comes after, as for a `ThreadSteer`. */
+  afterStep: number | null
 }
 
 /** A `user.message` with `from`: a notice row, never a message of the owner. */
@@ -284,6 +301,8 @@ export type ThreadTurn = {
   messages: UserMessageEvent[]
   /** The messages that the owner sent into the turn while it ran, in order. */
   steers: ThreadSteer[]
+  /** Where the agent dropped the conversation in the turn, in order. */
+  clears: ThreadClear[]
   /** The files that the agent showed in the turn, in order. */
   shown: ThreadShown[]
   /** When each of `messages` came, in their order. */
@@ -1788,6 +1807,11 @@ export function threadTurns(
       origin: entries.some((e) => isTaskStart(e.event)) ? "task" : null,
       startLines,
       steers: steersOf(entries, { texts, running }),
+      clears: entries.flatMap(({ event, seq, at }) =>
+        (event.type as string) === "context.clear"
+          ? [{ place: seq, at, ...placeAfter(stepStarts(entries), texts, seq) }]
+          : [],
+      ),
       shown: (view?.shown ?? []).map((one) => shownOf(one, texts)),
       marker: markerOf(entries, index),
       messages: sent.map((entry) => entry.event),
@@ -1880,6 +1904,36 @@ function shownOf(
   }
 }
 
+/**
+ * The `seq` of the start of each step. Codex takes a message while it still
+ * writes a text, and that text stays above the message.
+ */
+function stepStarts(entries: readonly ThreadEntry[]): Map<number, number> {
+  const starts = new Map<number, number>()
+  for (const { event, seq } of entries) {
+    const step = field(event, "step")
+    if (event.type === "step.start" && typeof step === "number") {
+      starts.set(step, seq)
+    }
+  }
+  return starts
+}
+
+/** The last text and the last step that started before a place in the log. */
+function placeAfter(
+  starts: ReadonlyMap<number, number>,
+  /** The texts in view, in order. */
+  texts: readonly StreamStep[],
+  place: number,
+): { after: number | null; afterStep: number | null } {
+  const before = (step: number) =>
+    (starts.get(step) ?? Number.POSITIVE_INFINITY) < place
+  return {
+    after: texts.findLast(({ step }) => before(step))?.step ?? null,
+    afterStep: [...starts.keys()].findLast(before) ?? null,
+  }
+}
+
 /** The steers of a turn, each after the last text before its read. */
 function steersOf(
   entries: readonly ThreadEntry[],
@@ -1889,16 +1943,12 @@ function steersOf(
     running: boolean
   },
 ): ThreadSteer[] {
-  // By its start: Codex takes a message while it still writes a text, and
-  // that text stays above the message.
-  const starts = new Map<number, number>()
+  const starts = stepStarts(entries)
   const read = new Map<unknown, number>()
   const gone = new Set<unknown>()
   for (const { event, seq } of entries) {
     const type = event.type as string
-    const step = field(event, "step")
-    if (type === "step.start" && typeof step === "number") starts.set(step, seq)
-    else if (type === "steer.read") read.set(field(event, "id"), seq)
+    if (type === "steer.read") read.set(field(event, "id"), seq)
     else if (type === "steer.drop" || type === "steer.remove") {
       gone.add(field(event, "id"))
     }
@@ -1910,10 +1960,7 @@ function steersOf(
     const { id, text, attachments, notes, from } = parsed.data
     const waiting = turn.running && !read.has(id)
     const place = waiting ? Number.POSITIVE_INFINITY : (read.get(id) ?? seq)
-    const before = turn.texts.findLast(
-      ({ step }) =>
-        waiting || (starts.get(step) ?? Number.POSITIVE_INFINITY) < place,
-    )
+    const { after, afterStep } = placeAfter(starts, turn.texts, place)
     return [
       {
         id,
@@ -1927,9 +1974,10 @@ function steersOf(
         },
         at,
         waiting,
-        after: before?.step ?? null,
-        afterStep:
-          [...starts].findLast(([, start]) => start < place)?.[0] ?? null,
+        // A text of a waiting turn can have no start in the log yet.
+        after: waiting ? (turn.texts.at(-1)?.step ?? null) : after,
+        afterStep,
+        place,
       },
     ]
   })
