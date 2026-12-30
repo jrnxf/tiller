@@ -6,7 +6,7 @@ Spec: [the desktop shell](../spec.md), section 5.24, the gaps (the row "The numb
 
 ## What happens
 
-The Machines card of a machine over SSH shows the state of the last connect, the host, the system, the CPU and the runner version. It shows no numbers: no live runs, no load, no memory and no disk. The card of This Mac shows none either.
+The Machines card of a machine over SSH shows the state of the last connect, the host, the system, the CPU and the runner version. It shows no numbers: no live runs, no load, no memory and no disk. The card of This Mac lists its live threads, and shows no load, no memory and no disk.
 
 ## Why
 
@@ -25,7 +25,7 @@ Step 1 of the plan, on Linux in an LXC container with 12 processors:
 
 - The numbers are not in `GET /v1/info`. They have a route of their own, `GET /v1/machine`. An app reads the info at a connect and keeps it in its saved copy, so numbers there would be old.
 - The tunnel is on main (`desktop/main/remote/tunnel.ts`), so nothing blocks this ticket.
-- The card of This Mac shows no numbers today. So the card of a machine over SSH has no example to follow, and both need the pick of the owner.
+- The card of This Mac shows no load, no memory and no disk today. So the card of a machine over SSH has no example to follow, and both need the pick of the owner.
 
 ## What is left
 
