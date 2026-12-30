@@ -35,6 +35,11 @@ const NEAR = 600
 // in its box.
 const MIN_SCALE = 0.8
 
+// A note on the text around a diagram marks each element between its ends. The
+// mark would cover the drawing and the head of the box, so they show none.
+const NO_NOTE_MARK =
+  "[&_*::highlight(tiller-note)]:bg-transparent! [&_*::highlight(tiller-note-pending)]:bg-transparent!"
+
 /** The element that scrolls `element`. A margin counts only from that one. */
 function scrollerOf(element: HTMLElement): HTMLElement | null {
   for (let at = element.parentElement; at !== null; at = at.parentElement) {
@@ -153,7 +158,12 @@ export function Diagram({
       )}
     >
       {size !== null && (
-        <figcaption className="flex h-8 items-center gap-1 pr-1 pl-3 text-xs text-muted-foreground select-none">
+        <figcaption
+          className={cn(
+            "flex h-8 items-center gap-1 pr-1 pl-3 text-xs text-muted-foreground select-none",
+            NO_NOTE_MARK,
+          )}
+        >
           <span className="mr-auto">Diagram</span>
           <Button
             variant="ghost"
@@ -177,7 +187,10 @@ export function Diagram({
         <div
           // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the arrow keys scroll a wide or a tall diagram
           tabIndex={0}
-          className="max-h-[min(70svh,40rem)] scroll-fade-xy scrollbar-thin overflow-auto overscroll-x-contain p-3 pt-1 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+          className={cn(
+            "max-h-[min(70svh,40rem)] scroll-fade-xy scrollbar-thin overflow-auto overscroll-x-contain p-3 pt-1 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
+            NO_NOTE_MARK,
+          )}
         >
           <div
             // Not on the scroller, where it takes the place of the edge fade.
