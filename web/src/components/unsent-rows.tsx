@@ -9,6 +9,7 @@ import {
   type ThreadGroup,
   type UnsentThread,
 } from "@jrnxf/tiller/chat/client"
+import { plainLinks } from "@jrnxf/tiller/chat/protocol"
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router"
 import { SquarePenIcon, XIcon } from "lucide-react"
 import * as React from "react"
@@ -49,7 +50,9 @@ function useOpenDraft(): string | null {
 /** The first line that has words, else the files (spec 6.3). */
 function titleOf({ text, files }: UnsentThread): string {
   // A pasted text can be long, and the row shows only its start.
-  const line = text.trimStart().split("\n", 1)[0]?.trim().slice(0, 300)
+  const line = plainLinks(text.trimStart().split("\n", 1)[0] ?? "")
+    .trim()
+    .slice(0, 300)
   if (line) return line
   const [file] = files
   return files.length === 1 && file !== undefined

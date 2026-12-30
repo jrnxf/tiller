@@ -298,9 +298,10 @@ function PickGroup({
 export function plusSheetHasRows(parts: {
   mode: PickView | null
   model: PickView | null
-  addFiles: ((files: File[]) => void) | null
+  /** The thread takes files now. */
+  files: boolean
 }): boolean {
-  return parts.mode !== null || parts.model !== null || parts.addFiles !== null
+  return parts.mode !== null || parts.model !== null || parts.files
 }
 
 /**

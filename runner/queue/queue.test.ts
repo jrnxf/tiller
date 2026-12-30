@@ -691,6 +691,19 @@ test("a message of an automation reads as a message of the owner", async () => {
   expect(log.entries[0]?.event).toMatchObject({ type: "user.message", from })
 })
 
+test("the agent gets a link of the app in place of the name of a file", async () => {
+  const { driver, started } = fakeDriver()
+  const log = fakeLog()
+  const queue = makeQueue({ driver, append: log.append })
+  const text = "Compare [a \\[1\\].csv](tiller://files/abc123) with the plan."
+
+  await queue.take(send(text))
+
+  expect(started()).toEqual(['Compare "a [1].csv" with the plan.'])
+  // The log keeps the place of the file, for a screen.
+  expect(log.entries[0]?.event).toMatchObject({ type: "user.message", text })
+})
+
 describe("the reference block of a thread link", () => {
   const linked = "6f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f"
   const gone = "0d9e8f7a-6b5c-4d3e-8f2a-1b0c9d8e7f6a"

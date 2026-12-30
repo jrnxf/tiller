@@ -8,7 +8,7 @@
 // The runner is a real one with a scripted agent, so the check reads the
 // message and the bytes that the runner holds.
 
-import { attachmentRefSchema } from "@jrnxf/tiller/chat/protocol"
+import { attachmentRefSchema, fileLink } from "@jrnxf/tiller/chat/protocol"
 import { expect, test, type Page } from "@playwright/test"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
@@ -116,16 +116,15 @@ async function discard(title: string) {
 
 /** The whole first draft shows, each file with its bytes. */
 async function showsFirst() {
-  await expect(field()).toHaveText(FIRST)
+  // Each file has its name in the text. Only the image has a tile.
+  await expect(field()).toHaveText(`${FIRST} ${IMAGE.name} ${FILE.name}`)
   await expect(folderChip()).toContainText("harbor-map")
   await expect(pick("Mode")).toHaveText("Plan")
   await expect(pick("Model")).toHaveText("Haiku 5.5 · low")
   const composer = page.locator('[data-slot="new-thread-composer"]')
-  for (const { name } of [IMAGE, FILE]) {
-    await expect(
-      composer.getByRole("button", { name: `Remove ${name}` }),
-    ).toBeVisible()
-  }
+  await expect(
+    composer.getByRole("button", { name: `Remove ${IMAGE.name}` }),
+  ).toBeVisible()
   // The thumbnail draws only from the bytes of the image.
   await expect
     .poll(() =>
@@ -204,8 +203,10 @@ test("a draft thread comes back whole after a reload, and its files go with the 
   })
   const message = log.find((event) => event.type === "user.message")
   if (message?.type !== "user.message") throw new Error("No message.")
-  expect(message.text).toBe(FIRST)
   const files = attachmentRefSchema.array().parse(message.attachments)
+  // The names in the text lead to the files that the runner holds.
+  const links = files.map(({ id, name }) => fileLink({ file: id, name }))
+  expect(message.text).toBe([FIRST, ...links].join(" "))
   expect(files.map(({ name, kind }) => ({ name, kind }))).toEqual([
     { name: IMAGE.name, kind: "image" },
     { name: FILE.name, kind: "file" },

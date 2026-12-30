@@ -11,6 +11,7 @@ import {
   type Outgoing,
   type UnsentFields,
 } from "@jrnxf/tiller/chat/client"
+import { fileLink, mapFileLinks, plainLinks } from "@jrnxf/tiller/chat/protocol"
 import { Link, useNavigate, useRouter } from "@tanstack/react-router"
 import * as React from "react"
 
@@ -31,7 +32,7 @@ import { useIsPhone } from "@/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
 const titleOf = ({ command }: WaitingThread) =>
-  command.message.text.trim().split("\n")[0] || "New thread"
+  plainLinks(command.message.text).trim().split("\n")[0] || "New thread"
 
 /**
  * The words and the picks of a new thread, as a draft. This device gave its
@@ -40,11 +41,19 @@ const titleOf = ({ command }: WaitingThread) =>
 function draftOf({ machine, command }: WaitingThread): UnsentFields {
   const { place, message } = command
   const { folder, repository } = place
+  // The id of an attachment is its hash: two files can have the same one.
+  const files = (message.attachments ?? []).map((file) => ({
+    ...file,
+    key: crypto.randomUUID(),
+  }))
   return {
-    text: message.text,
-    files: (message.attachments ?? []).map(({ name, kind, bytes }) => ({
-      // The id of an attachment is its hash: two files can have the same one.
-      key: crypto.randomUUID(),
+    text: mapFileLinks(message.text, ({ file: id, name }) => {
+      const same = files.filter((file) => file.id === id)
+      const file = same.find((one) => one.name === name) ?? same[0]
+      return file === undefined ? name : fileLink({ file: file.key, name })
+    }),
+    files: files.map(({ key, name, kind, bytes }) => ({
+      key,
       name,
       type: kind === "image" ? "image/png" : "",
       bytes,

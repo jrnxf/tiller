@@ -4,7 +4,8 @@
 // `thread.read` and does not act on it. Only the driver gets the blocks: the
 // log keeps the text as sent.
 
-import { threadReferenceParts } from "@jrnxf/tiller/chat/protocol"
+import { mapFileLinks, messageParts } from "@jrnxf/tiller/chat/protocol"
+import { quotedLine } from "@jrnxf/tiller/chat/server"
 
 import { oneLine } from "./limits"
 
@@ -51,11 +52,19 @@ export function agentText(text: string): string {
   )
 }
 
+/**
+ * The text with the quoted name in place of each file link. The agent gets
+ * no link of the app: the `Attached:` line of the file holds the same name.
+ */
+export function namedFiles(text: string): string {
+  return mapFileLinks(text, ({ name }) => quotedLine(name))
+}
+
 /** The ids of the thread links of a text, each one once, in order. */
 export function referencedThreads(text: string): string[] {
-  const ids = threadReferenceParts(text)
-    .filter((part) => typeof part !== "string")
-    .map((part) => part.id.toLowerCase())
+  const ids = messageParts(text).flatMap((part) =>
+    typeof part !== "string" && "id" in part ? [part.id.toLowerCase()] : [],
+  )
   return [...new Set(ids)]
 }
 

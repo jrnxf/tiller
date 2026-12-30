@@ -95,8 +95,9 @@ test("a second window keeps the words of a draft, and lets a sent one go", async
   await expect.poll(stored).toContain("notes.txt")
   expect(await stored()).toContain("Words and more")
 
+  // The file has its name in the text, after the words of the first window.
   await page.reload()
-  await expect(field(page)).toHaveText("Words and more")
+  await expect(field(page)).toHaveText(/^Words and more notes\.txt$/)
   await page.getByRole("button", { name: "Send", exact: true }).click()
   await expect(page).toHaveURL(/\/threads\//)
   await expect(second).toHaveURL(`${runner.url}/`)

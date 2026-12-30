@@ -85,6 +85,8 @@ test("a note on a line of the review reaches the agent", async ({
   await page.getByRole("button", { name: /total\.ts/ }).click()
   const review = page.getByRole("region", { name: "Review of the changes" })
   await review.getByRole("button", { name: "Line 2, added" }).click()
+  // The field opens after the press. Keys before its focus go nowhere.
+  await expect(page.getByRole("textbox", { name: "Comment" })).toBeFocused()
   await page.keyboard.type("Add, do not subtract.")
   await page.keyboard.press("Enter")
   await expect(review.getByText("1 note", { exact: true })).toBeVisible()

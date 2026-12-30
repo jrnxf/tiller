@@ -5,7 +5,7 @@ import { brotliCompressSync, constants, gzipSync } from "node:zlib"
 import type { Plugin } from "vite"
 
 // Text files that compress well. Images and fonts are compressed already.
-const compressible = /\.(js|css|html|svg|json|webmanifest|txt)$/
+const compressible = /\.(m?js|css|html|svg|json|webmanifest|txt)$/
 
 // A smaller file gains less than the encoding headers cost.
 const MIN_BYTES = 1024

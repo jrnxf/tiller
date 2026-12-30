@@ -1090,7 +1090,12 @@ function OwnerMessage({
               waiting && "opacity-60",
             )}
           >
-            <ThreadMessage text={message.text} />
+            <ThreadMessage
+              text={message.text}
+              {...(message.attachments === undefined
+                ? {}
+                : { files: message.attachments })}
+            />
             {message.notes !== undefined && (
               <NoteList
                 notes={message.notes}

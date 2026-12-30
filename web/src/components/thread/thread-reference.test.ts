@@ -1,4 +1,7 @@
-import { threadReferenceParts as parts } from "@jrnxf/tiller/chat/protocol"
+import {
+  commandFirst,
+  messageParts as parts,
+} from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
 import { linkText, pastedText } from "./thread-reference"
@@ -29,4 +32,13 @@ test("pasting a thread title can split a chip or change its link on send", () =>
   expect(pastedText(url, new Map(), origin)).toBe(url)
   const unknown = `https://example.net/threads/${id}`
   expect(pastedText(unknown, new Map([[id, "Known"]]), origin)).toBe(unknown)
+})
+
+test("a file that is attached before a slash command keeps the command from running", () => {
+  const a = "[a \\[1\\].png](tiller://files/0a1b)"
+  const b = "[b.csv](tiller://files/2c3d)"
+  expect(commandFirst(`${a} ${b} /review now`)).toBe("/review now")
+  expect(commandFirst(`/review ${a}`)).toBe(`/review ${a}`)
+  expect(commandFirst(`See ${a} /review`)).toBe(`See ${a} /review`)
+  expect(commandFirst(`${a} is wrong`)).toBe(`${a} is wrong`)
 })

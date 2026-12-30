@@ -12,6 +12,7 @@ import { z } from "zod"
 
 import { realFolder } from "../repositories/path"
 import { listMarks } from "./manage"
+import { namedFiles } from "./references"
 import { defineTool, fail, ok, type ToolRunner } from "./tool"
 
 /** The longest text that `thread.read` gives, in characters. */
@@ -169,7 +170,7 @@ function readTurn(
     event.type === "steer" &&
     typeof event.text === "string" &&
     !dropped.has(event.id)
-      ? [cut(event.text, messageLimit)]
+      ? [cut(namedFiles(event.text), messageLimit)]
       : [],
   )
   const result = events.findLast((event) => event.type === "result")
@@ -196,7 +197,7 @@ function readTurn(
     at: own[0]?.at ?? 0,
     message:
       typeof message?.text === "string"
-        ? cut(message.text, messageLimit)
+        ? cut(namedFiles(message.text), messageLimit)
         : null,
     // A message from a device of the owner is the owner's words, so it has
     // no `from` here, as a message typed on the Mac.
