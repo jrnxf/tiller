@@ -6,7 +6,10 @@ import {
   blankName,
   ENTRY_MAX_BYTES,
   HIDDEN_CHAR,
+  quotedName,
 } from "@jrnxf/tiller/chat/protocol"
+
+import { tooDeep } from "../thread/cut"
 
 import type {
   ApprovalParts,
@@ -216,12 +219,70 @@ export function lines(items: (readonly TextPart[] | null)[]): TextPart[] {
   )
 }
 
+/**
+ * A fact of a card, in pieces. `raw`: the label is a name out of the call,
+ * not a word of the card.
+ */
+export type Field = { label: string; value: TextPart[]; raw?: boolean }
+
+export function isText(value: unknown): value is string {
+  return typeof value === "string"
+}
+
+/** A key that the card has no word for: it shows as it is, as code. */
+export function rawField(key: string, value: unknown, mark = ""): Field {
+  const name = key === "" ? '""' : quotedName(key)
+  return { label: `${name}${mark}`, value: valueOf(value), raw: true }
+}
+
+/**
+ * The most levels of a value that shows with indentation. Below them, the
+ * spaces grow with the square of the depth: 70 KB of JSON takes gigabytes.
+ */
+const INDENTED_LEVELS = 16
+
+/** A value of the input. An empty text shows as `""`, not as nothing. */
+export function valueOf(value: unknown): TextPart[] {
+  if (value === "") return ['""']
+  if (isText(value)) return partsOf(value, true)
+  const indent = tooDeep(value, INDENTED_LEVELS) ? 0 : 2
+  return partsOf(JSON.stringify(value, null, indent) ?? String(value), true)
+}
+
+/** A path, a URL or a list of hosts: a line break in one shows as a chip. */
+export function nameOf(value: unknown): TextPart[] {
+  if (isText(value) && value !== "") return partsOf(value)
+  if (Array.isArray(value) && value.length > 0 && value.every(isText)) {
+    return lines(value.map((one) => partsOf(one)))
+  }
+  return valueOf(value)
+}
+
+/** The old and the new text of a change to a file. */
+export function changeFields(
+  before: string,
+  after: string,
+  mark = "",
+): Field[] {
+  if (before !== "" && after === "") {
+    return [{ label: `Delete${mark}`, value: valueOf(before) }]
+  }
+  return [
+    ...(before === ""
+      ? []
+      : [{ label: `Replace${mark}`, value: valueOf(before) }]),
+    {
+      label: `${before === "" ? "Write" : "With"}${mark}`,
+      value: valueOf(after),
+    },
+  ]
+}
+
 /** The texts of a card, in pieces. */
 export type ShownTexts = {
   question: TextPart[]
   effect: TextPart[]
-  /** `raw`: the label is a name out of the call, not a word of the card. */
-  fields: { label: string; value: TextPart[]; raw?: boolean }[]
+  fields: Field[]
   /** The label of each option, for a card with options. */
   options?: TextPart[][]
 }
