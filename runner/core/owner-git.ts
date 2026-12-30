@@ -43,7 +43,7 @@ export function ownerGit(
       // the create after the push landed, and the owner would read a
       // failure for a branch that is on origin.
       const request = {
-        pulls: checkedPulls(pulls()),
+        pulls: await checkedPulls(pulls()),
         place,
         head: command.head,
       }

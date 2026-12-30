@@ -39,6 +39,26 @@ export const codexModeRanks = {
   "full-access": access.full,
 } as const
 
+/**
+ * The names of the modes of Claude, in the order of the pick: the mode
+ * selector of Claude desktop names five of them. No source names `dontAsk`.
+ */
+export const claudeModeNames = {
+  default: "Ask",
+  acceptEdits: "Accept edits",
+  plan: "Plan",
+  auto: "Auto",
+  dontAsk: "Don't ask",
+  bypassPermissions: "Bypass permissions",
+} as const
+
+/** The names of the modes of Codex, in the order of the pick. */
+export const codexModeNames = {
+  "read-only": "Read only",
+  auto: "Auto",
+  "full-access": "Full access",
+} as const
+
 type ProviderModes = {
   /** The mode of a thread that names none. */
   default: string

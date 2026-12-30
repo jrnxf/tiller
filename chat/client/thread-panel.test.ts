@@ -326,6 +326,7 @@ test("a place whose only uncommitted rows are in a closed folder shows the push 
     const found = gitStep(changes(files), {
       busy: false,
       openPullRequest: false,
+      github: "signed_in",
     })
     return found.kind === "step" ? found.id : found.kind
   }
@@ -344,12 +345,17 @@ test("a place that takes no owner commit says why, only when it has work", () =>
   const by = (changes: Partial<PlaceChanges>) => {
     const found = gitStep(
       { uncommitted: { files, more: 0 }, ...changes },
-      { busy: false, openPullRequest: false },
+      { busy: false, openPullRequest: false, github: "signed_in" },
     )
     return found.kind === "blocked" ? found.by : found.kind
   }
 
   expect(by({ current: "main" })).toBe("base")
+  // Git refuses `git switch -c` then, and a commit would lose the merge.
+  expect(by({ current: "main", operation: "merge" })).toBe("operation")
+  expect(by({ current: "fix", head: "c0ffee", operation: "merge" })).toBe(
+    "operation",
+  )
   expect(by({})).toBe("detached")
   expect(by({ current: "main", unborn: true })).toBe("unborn")
   expect(by({ current: "main", uncommitted: { files: [], more: 0 } })).toBe(
@@ -372,7 +378,7 @@ test("a place off GitHub gives the commit step only", () => {
         offGithub: true,
         ...changes,
       },
-      { busy: false, openPullRequest: false },
+      { busy: false, openPullRequest: false, github: "signed_in" },
     )
     return found.kind === "step" ? found.id : found.kind
   }
@@ -380,4 +386,35 @@ test("a place off GitHub gives the commit step only", () => {
   expect(step({ uncommitted: { files, more: 0 } })).toBe("git-commit")
   expect(step({ ahead: 1 })).toBe("none")
   expect(step({})).toBe("none")
+})
+
+// The bug: with `gh` signed out, "Create PR" drafted a text and then
+// refused, and "Push" refused. Only the commit works with no sign-in.
+test("a machine with no gh sign-in gives the commit step only", () => {
+  const files = [{ path: "split.ts", added: 2, removed: 1 }]
+  const step = (
+    github: "signed_in" | "signed_out" | "missing" | "unknown",
+    changes: Partial<PlaceChanges>,
+  ) => {
+    const found = gitStep(
+      {
+        uncommitted: { files: [], more: 0 },
+        branch: { files, more: 0, base: "main" },
+        current: "fix/split",
+        head: "c0ffee",
+        ahead: 0,
+        ...changes,
+      },
+      { busy: false, openPullRequest: false, github },
+    )
+    return found.kind === "step" ? found.id : found.kind
+  }
+
+  for (const github of ["signed_out", "missing"] as const) {
+    expect(step(github, { uncommitted: { files, more: 0 } })).toBe("git-commit")
+    expect(step(github, { ahead: 1 })).toBe("none")
+    expect(step(github, {})).toBe("none")
+  }
+  // A runner that says nothing of its sign-in keeps the steps.
+  expect(step("unknown", {})).toBe("pr-create")
 })

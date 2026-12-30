@@ -261,7 +261,8 @@ function PickGroup({
     <section className="flex flex-col gap-1.5">
       <GroupLabel>{label}</GroupLabel>
       <ToggleGroup
-        value={[shown]}
+        // A toggle takes "" (the default model) as no value.
+        value={[`pick:${shown}`]}
         orientation="vertical"
         aria-label={label}
         data-slot={`phone-pick-${pick.option}`}
@@ -272,7 +273,7 @@ function PickGroup({
           return (
             <Toggle
               key={choice.value}
-              value={choice.value}
+              value={`pick:${choice.value}`}
               className={ROW}
               onClick={() => {
                 // A pick on its way can be taken back: the current value goes

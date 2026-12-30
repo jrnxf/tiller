@@ -271,7 +271,7 @@ export function ReviewScreen({
   const held = openNotesOf(threadId)
   const openNote = React.useCallback(() => {
     const note = held.read()
-    return note === null || note.parked ? null : note.file
+    return note === null || note.parked ? null : note
   }, [held])
   const {
     current,
@@ -549,7 +549,7 @@ export function ReviewScreen({
   React.useLayoutEffect(() => {
     if (note === null) return
     const path = at(note.on.file)
-    if (path !== note.file) held.set({ ...note, file: path })
+    if (path !== note.file) held.move(path)
   }, [note, at, held])
   // The list that the field was placed in: a new one, or the review that
   // opens again, brings it back, unless the owner asked for another file.
@@ -644,7 +644,7 @@ export function ReviewScreen({
       root.current?.removeAttribute("data-slides")
       // A closed rail is inert, so it opens before it takes the focus.
       if (!railOpen) flushSync(() => setRailPick(true))
-      field.current?.focus()
+      field.current?.focus({ preventScroll: true })
       field.current?.select()
     } else if (isKey(key, "review-viewed")) {
       if (file === undefined) return true

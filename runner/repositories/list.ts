@@ -12,6 +12,7 @@ import { formatRepository } from "@jrnxf/tiller/chat/protocol"
 import { existsSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 
+import { claudeDefault } from "../drivers/claude/default-model"
 import { originOf } from "../github/git"
 import { readSetup, type SetupFile } from "../worktrees/setup"
 import {
@@ -169,6 +170,17 @@ async function repositoryOf(folder: string): Promise<string | null> {
   }
 }
 
+/** The models that the settings of a folder name, by agent. */
+function defaultsView(folder: string): Repository["defaults"] {
+  try {
+    const claude = claudeDefault(folder)
+    return claude === null ? {} : { claude }
+  } catch {
+    // One folder with bad settings must not end the read of the others.
+    return {}
+  }
+}
+
 function view(row: StoredRepository): Repository {
   return {
     id: row.id,
@@ -179,6 +191,7 @@ function view(row: StoredRepository): Repository {
     trustedAt: row.trustedAt,
     exists: exists(row.folder),
     setup: setupView(row),
+    defaults: defaultsView(row.folder),
   }
 }
 

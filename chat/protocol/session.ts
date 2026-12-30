@@ -64,6 +64,12 @@ export type SessionOption = {
   choices: { value: string; label: string }[]
 }
 
+/** The name of an effort: "High". Only `xhigh` needs a name of its own. */
+export function effortName(effort: string): string {
+  if (effort === "xhigh") return "Extra high"
+  return `${effort.charAt(0).toUpperCase()}${effort.slice(1)}`
+}
+
 /**
  * The effort of the current model, before or after thread creation. Like
  * the default model, "" leaves the choice to the agent when the provider
@@ -76,7 +82,10 @@ export function effortOption(
   const levels = model?.efforts
   if (!levels?.length) return undefined
   const fallback = levels.find((level) => level === model?.defaultEffort) ?? ""
-  const choices = levels.map((value) => ({ value, label: value }))
+  const choices = levels.map((value) => ({
+    value,
+    label: effortName(value),
+  }))
   if (!fallback) choices.unshift({ value: "", label: "Default" })
   return {
     id: "effort",
@@ -617,7 +626,11 @@ export type PlaceFileList = { files: PlaceFile[]; more: number }
  * - head: the full id of `HEAD`. Each git command of the owner sends it back.
  * - current: the short name of the current branch, such as `feat/zones`.
  *   Left out on a detached `HEAD`.
- * - unborn: the repository has no commit yet.
+ * - operation: what git is in the middle of, in the words of the owner:
+ *   `merge`, `rebase`, `cherry-pick`, `revert` or `git am`. Git refuses to
+ *   switch the branch until it ends, and the runner refuses a commit.
+ * - unborn: the current branch has no commit yet, as in a new repository or
+ *   after `git switch --orphan`.
  * - offGithub: the `origin` remote is missing or not on github.com, so the
  *   runner refuses each push and pull request. A runner from before this
  *   field leaves it out, and the app then offers both steps.
@@ -633,6 +646,7 @@ export type PlaceChanges = {
   filtered?: string[]
   head?: string
   current?: string
+  operation?: string
   unborn?: true
   offGithub?: true
 }

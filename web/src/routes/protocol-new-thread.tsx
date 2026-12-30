@@ -18,6 +18,7 @@ import {
   newThreadModePick,
   lastModel,
   placeOf,
+  providerIn,
   newThreadProviderPick,
   repositoryItems,
   repositoryMode,
@@ -900,7 +901,7 @@ function NewThreadPage({
   const { missing, providersFailed, rows } = facts
   const machine = useMachineKey()
   const queries = useQueryClient()
-  const providers = facts.providers ?? NO_PROVIDERS
+  const listedProviders = facts.providers ?? NO_PROVIDERS
   // The loader does not wait for the providers, so the page can show first.
   // A read again after a failure resets the query to pending, so this keys on
   // a past error, as `repositoriesFailed` does: no bars while the reads fail.
@@ -982,6 +983,11 @@ function NewThreadPage({
       ? picked
       : (listed.find((i) => i.folder === picked.folder) ?? picked)
   const [providerId, setProviderId] = React.useState(draft?.provider ?? null)
+  // The settings of the folder can name another default model.
+  const providers = React.useMemo(() => {
+    const place = item === null ? null : placeOf(item)
+    return listedProviders.map((one) => providerIn(one, place, rows))
+  }, [listedProviders, item, rows])
   const provider = providers.find((p) => p.id === providerId) ?? providers[0]
   const [wantedMode, setPickedMode] = React.useState(draft?.mode ?? null)
   // A draft can name a mode or a provider that is no longer in the list. An
@@ -1650,6 +1656,7 @@ function NewThreadPage({
   // An error does not come back with the page.
   useDraftBox(empty || error !== null ? null : session.id, composerSlot)
   const [plusOpen, setPlusOpen] = React.useState(false)
+  const [foldersOpen, setFoldersOpen] = React.useState(false)
   const plusButton = React.useRef<HTMLButtonElement>(null)
   // The slash commands and the files of the picked folder, which a thread
   // gets from its own state (thread protocol 5.27).
@@ -1875,6 +1882,12 @@ function NewThreadPage({
               send={{
                 pending: sending,
                 ready: ready && !(remote && untrusted),
+                // No press of Send is dead: with no folder it opens the list.
+                ...(item === null &&
+                  !missing && {
+                    label: "Pick a folder first",
+                    first: () => setFoldersOpen(true),
+                  }),
               }}
               className={LIFTED_BOX}
               {...composerFiles}
@@ -1890,17 +1903,24 @@ function NewThreadPage({
                       <Pick
                         pick={providerPick}
                         label="Provider"
+                        field={field}
                         onPick={pickProvider}
                       />
                       {modePick && (
                         <Pick
                           pick={modePick}
                           label="Mode"
+                          field={field}
                           icon={<ShieldIcon className="size-3.5" />}
                           onPick={pickMode}
                         />
                       )}
-                      <Pick pick={modelPick} label="Model" onPick={pickModel} />
+                      <Pick
+                        pick={modelPick}
+                        label="Model"
+                        field={field}
+                        onPick={pickModel}
+                      />
                     </>
                   )
                 )
@@ -1913,6 +1933,9 @@ function NewThreadPage({
               <RepositoryChip
                 items={items}
                 value={item}
+                open={foldersOpen}
+                onOpenChange={setFoldersOpen}
+                field={field}
                 noFolderOff={noFolder}
                 onPick={(next) => {
                   setWentBack(false)
@@ -1926,6 +1949,7 @@ function NewThreadPage({
                 <PlaceChip
                   value={runner}
                   choices={facts.runners.map(macChoice)}
+                  field={field}
                   onPick={pickMac}
                 />
               )}
@@ -1933,6 +1957,7 @@ function NewThreadPage({
                 <PlaceChip
                   value={THIS_MAC.value}
                   choices={[THIS_MAC]}
+                  field={field}
                   onPick={() => undefined}
                 />
               )}

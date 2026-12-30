@@ -44,13 +44,15 @@ import {
   type ThreadLog,
   type ThreadRow,
   type ThreadTurn,
-  modelLabelOf,
+  modelIdOf,
+  modelNameIn,
   type TonedPart,
 } from "@jrnxf/tiller/chat/client"
 import {
   githubSignInOf,
   TASK_STOP_WAIT_MS,
   taskStoppedEventSchema,
+  type GithubSignIn,
   type ThreadSpent,
 } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
@@ -1366,6 +1368,7 @@ function GitChanges({
   threadId,
   session,
   openPullRequest,
+  github,
   mergedHeads,
   branch,
   offsetMs,
@@ -1375,6 +1378,8 @@ function GitChanges({
   threadId: string
   session: ThreadLog["state"]
   openPullRequest: boolean
+  /** The sign-in of `gh` on the machine of the thread. */
+  github: GithubSignIn | "unknown"
   mergedHeads: readonly string[]
   branch: string | null
   /** The clock of the runner less the clock of the page, in ms. */
@@ -1384,7 +1389,12 @@ function GitChanges({
   // null until the first session frame, undefined for a non-git folder.
   const changes = session === null ? null : session.changes
   const busy = session?.state === "running" || session?.state === "waiting"
-  const found = gitStep(changes, { busy, openPullRequest, mergedHeads })
+  const found = gitStep(changes, {
+    busy,
+    openPullRequest,
+    github,
+    mergedHeads,
+  })
   const foundAt = found.kind === "step" ? `${found.id} ${found.head}` : null
   // The step that went: it stays off until the next changes frame moves the
   // step or the head, so a second press sends nothing stale.
@@ -1514,12 +1524,15 @@ function childAge(child: ThreadRow, now: number): string {
 function ChildThreads({
   threads,
   model,
+  models,
   now,
   onStop,
   stopping,
 }: {
   threads: readonly ThreadRow[]
   model: string | null
+  /** The models of the agent of this thread, with their names. */
+  models: ModelChoices
   now: number
   onStop: (child: ThreadRow, turn: string) => void
   /** The id of the child whose stop is on its way, or null. */
@@ -1561,7 +1574,12 @@ function ChildThreads({
               >
                 {child.model !== model && (
                   <span className="rounded bg-muted px-1 text-muted-foreground">
-                    {modelLabelOf(child.model)}
+                    {/* The default of a child can differ: its own folder
+                        and its own agent decide it. */}
+                    {modelNameIn(
+                      child.model === "" ? NO_MODELS : models,
+                      child.model,
+                    )}
                   </span>
                 )}
                 {childAge(child, now)}
@@ -1811,12 +1829,17 @@ function Detail({
   )
 }
 
+type ModelChoices = readonly { value: string; label: string }[]
+
+const NO_MODELS: ModelChoices = []
+
 function Details({
   log,
   spentOfSummary,
   place,
   branch,
   model,
+  models,
   folder,
 }: {
   log: ThreadLog
@@ -1825,6 +1848,8 @@ function Details({
   place: string
   branch: string | undefined
   model: string | null
+  /** The models of the agent, with the names that the composer shows. */
+  models: ModelChoices
   /** The "Show folder" of a thread with no folder, or null. */
   folder: React.ReactNode
 }) {
@@ -1834,8 +1859,9 @@ function Details({
     [spentOfSummary, log.entries, tail],
   )
   const context = React.useMemo(
-    () => contextUse(log.entries, model),
-    [log.entries, model],
+    () =>
+      contextUse(log.entries, model === null ? null : modelIdOf(models, model)),
+    [log.entries, model, models],
   )
   return (
     <section
@@ -1851,7 +1877,9 @@ function Details({
             {branch}
           </Detail>
         )}
-        {model !== null && <Detail label="Model">{modelLabelOf(model)}</Detail>}
+        {model !== null && (
+          <Detail label="Model">{modelNameIn(models, model)}</Detail>
+        )}
         {/* A tail (thread protocol 5.13) holds only the last turns. With
             no `spent` in the summary, the row waits for the page that
             reaches `seq` 1. */}
@@ -1951,13 +1979,13 @@ function noPullRequestWhy(
   log: ThreadLog,
   turns: readonly ThreadTurn[],
   info: SourceInfo | null,
+  github: GithubSignIn | "unknown",
   step: GitStep,
   machineKey: string,
 ): string | null {
   const changes = log.state?.changes
   if (typeof changes === "object" && changes.offGithub === true)
-    return "Pull requests need an origin remote on github.com."
-  const github = info === null ? "unknown" : githubSignInOf(info)
+    return "Pull requests need an origin remote on github.com, such as git@github.com:owner/name.git."
   const machine = ownMachine(info?.name, machineKey).inline
   if (github === "signed_out")
     return `Sign in to GitHub with gh auth login on ${machine}.`
@@ -1995,10 +2023,12 @@ function shipWhy(step: GitStep): string {
     }
   }
   switch (step.by) {
+    case "operation":
+      return "Finish the work in progress from a terminal first."
     case "filtered":
       return "Commit from a terminal, then push and open one under Changes."
     case "unborn":
-      return "The repository has no commit yet."
+      return "This branch has no commit yet."
     default:
       return "Make a branch for the work first."
   }
@@ -2375,6 +2405,7 @@ export function ThreadPanel({
     typeof optionModel?.value === "string"
       ? optionModel.value
       : (start?.model ?? summary?.model ?? null)
+  const models = optionModel?.choices ?? NO_MODELS
   const runner = start?.runner ?? summary?.runner
   const place =
     runner !== undefined && info !== null && runner === info.id
@@ -2387,6 +2418,7 @@ export function ThreadPanel({
       ? null
       : pullRequestUrl(reviewPr.pr.repository ?? repository, reviewPr.pr.number)
 
+  const github = info === null ? "unknown" : githubSignInOf(info)
   // A thread in no repository has nothing to ship. Before the first frame,
   // a place with no folder is one already, so nothing shows and then goes.
   const threadPlace = start?.place ?? summary?.place
@@ -2426,9 +2458,11 @@ export function ThreadPanel({
             log,
             turns,
             info,
+            github,
             gitStep(log.state?.changes, {
               busy: false,
               openPullRequest: panel.items.length > 0,
+              github,
               mergedHeads,
             }),
             machineKey,
@@ -2447,6 +2481,7 @@ export function ThreadPanel({
           threadId={threadId}
           session={log.state}
           openPullRequest={panel.items.length > 0}
+          github={github}
           mergedHeads={mergedHeads}
           branch={start?.place.branch ?? summary?.place.branch ?? null}
           offsetMs={log.clockOffsetMs}
@@ -2456,6 +2491,7 @@ export function ThreadPanel({
       <ChildThreads
         threads={children}
         model={model}
+        models={models}
         now={now}
         onStop={stopChild}
         stopping={stopping}
@@ -2489,6 +2525,7 @@ export function ThreadPanel({
         place={place}
         branch={start?.place.branch ?? summary?.place.branch}
         model={model}
+        models={models}
         folder={
           <FolderDetail
             client={client}

@@ -16,7 +16,10 @@ One pass over the whole review, with the `emil-design-eng` skill, by a worker th
 6. Light and dark, reduced motion, the keyboard only, and the desktop shell (`bun run test:desktop`).
 
 7. Contrast of the diff colours in the light theme, for the whole app: measured in the mocks, the green counts have 4.19 to 4.37, the "new" mark 3.6 to 3.77 and the "deleted" mark 4.24 to 4.45. The target is 4.5 for text.
-8. The note sheet on a phone slides about 230px with reduced motion on. The cause is the shared drawer, so check each drawer of the app after the fix.
+8. An edit of a file that was just marked with `v` opens it again above the line under the eye, and moves that line by 137px.
+9. At 390px, the open sheet of a note pulls the view when a pair forms while the owner reads another file.
+10. The document can scroll at all: a popover with an absolute position that stands far out of the view makes it taller. The popover of a diff line is fixed now. The other popovers of the app are absolute. A rule on the page itself needs a check of the sign-in page and the error page, which scroll the document.
+11. The note sheet on a phone slides about 230px with reduced motion on. The cause is the shared drawer, so check each drawer of the app after the fix.
 
 Each fix that is not part of the review screen goes in a commit of its own.
 

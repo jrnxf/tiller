@@ -364,6 +364,10 @@ function NotedRows({
     field.set(null)
   }
   const comment = React.useRef<HTMLTextAreaElement>(null)
+  React.useLayoutEffect(
+    () => (open ? field.show(() => comment.current) : undefined),
+    [open, field],
+  )
   /** The line of the note takes the focus from the popover. */
   const [toLine, setToLine] = React.useState(false)
   /** The field has words, and they go with the next pick. */
@@ -844,6 +848,8 @@ function NotedRows({
           }}
           words={field.words}
           onWords={field.say}
+          caret={field.caret}
+          fieldRef={comment}
           blocked={gone ? GONE : null}
           onCompose={(composing, text) => {
             if (composing) {
@@ -877,7 +883,8 @@ function NotedRows({
           text={field.words()}
           onText={field.say}
           blocked={gone ? GONE : null}
-          takesFocus={note !== first}
+          caret={note === first ? () => null : field.caret}
+          positionMethod="fixed"
           fieldRef={comment}
           returnsFocus={!toLine}
           onSubmit={add}
