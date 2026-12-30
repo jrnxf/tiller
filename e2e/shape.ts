@@ -1,5 +1,6 @@
-// The shape check of a skeleton (docs/skeleton-shape.md). A dev web build
-// reads the fake thread source in the page, and a plain file server serves it.
+// The shape check of a skeleton (docs/skeleton-shape.md). It builds a
+// production web app that keeps the fake thread source, so the page reads its
+// data from itself, and serves it with a plain file server.
 // The check holds the data of the page a few seconds, so the skeleton shows,
 // then lets it load.
 // It opens the page twice: a first visit with an empty browser store, and a
@@ -40,14 +41,14 @@
 // page error stops the check at once and prints its stack.
 
 import { type Browser, chromium, type Page } from "@playwright/test"
-import { $ } from "bun"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
+import { build } from "vite"
 
 const root = join(import.meta.dir, "..")
 // Out of web/dist: the package check fails on a build with the fake source.
-const devDist = join(root, "build/web-dev")
+const checkDist = join(root, "build/web-shape")
 // From 768px (48rem, PHONE_QUERY) up, the new thread page draws the desktop
 // layout, which has other parts.
 const PHONE_MAX = 767
@@ -307,8 +308,25 @@ function watchErrors(page: Page): {
 }
 
 /**
- * Serves the dev web build. The fake thread source is in the page, so each
- * data path answers 404.
+ * Builds the web app as a user gets it, so React runs each effect once. A dev
+ * build runs each effect twice (StrictMode). `DEV` is true for this build
+ * only, because the app loads the fake thread source only then.
+ */
+async function buildWeb(): Promise<void> {
+  // Vite keeps a NODE_ENV of the shell, and "development" gives the dev React.
+  process.env.NODE_ENV = "production"
+  await build({
+    configFile: join(root, "web/vite.config.ts"),
+    mode: "production",
+    logLevel: "error",
+    define: { "import.meta.env.DEV": "true" },
+    build: { outDir: checkDist, emptyOutDir: true },
+  })
+}
+
+/**
+ * Serves the web build of the check. The fake thread source is in the page,
+ * so each data path answers 404.
  */
 function serveBuild() {
   return Bun.serve({
@@ -319,12 +337,12 @@ function serveBuild() {
       if (/^\/(api|v1)\//.test(pathname)) {
         return new Response(null, { status: 404 })
       }
-      const file = Bun.file(join(devDist, pathname))
+      const file = Bun.file(join(checkDist, pathname))
       if (await file.exists()) return new Response(file)
       // A page of the app. A missing file is no page.
       return pathname.includes(".")
         ? new Response(null, { status: 404 })
-        : new Response(Bun.file(join(devDist, "index.html")))
+        : new Response(Bun.file(join(checkDist, "index.html")))
     },
   })
 }
@@ -421,11 +439,8 @@ async function main(): Promise<number> {
   )
   await mkdir(out, { recursive: true })
   if (!values["no-build"]) {
-    const config = join(root, "web/vite.config.ts")
-    log("building the dev web")
-    await $`bunx vite build --config ${config} --mode development --outDir ${devDist} --emptyOutDir`
-      .env({ ...process.env, NODE_ENV: "development" })
-      .quiet()
+    log("building the web app of the check")
+    await buildWeb()
   }
   const server = serveBuild()
   let browser: Browser | undefined
