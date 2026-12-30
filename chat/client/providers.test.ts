@@ -7,6 +7,7 @@ import {
   modelLabelOf,
   modelNameIn,
   modelRows,
+  providerAnywhere,
   providerIn,
   readProviders,
 } from "./providers"
@@ -128,4 +129,29 @@ test("a label that is the id is no name", () => {
     "qwen3",
     "GPT-6",
   ])
+})
+
+// The bug: Settings names the default model of one folder, and a new thread in
+// another folder runs another model.
+test("a page with no folder names the default model only when each folder has it", () => {
+  const row = (folder: string, model: string) => ({
+    folder,
+    defaults: { claude: { model } },
+  })
+  const provider = {
+    ...CLAUDE_PROVIDER,
+    defaultModel: "",
+    models: [
+      { value: "", label: "Opus 5.5", efforts: [] },
+      ...CLAUDE_PROVIDER.models,
+    ],
+  }
+  const nameOf = (rows: Parameters<typeof providerAnywhere>[1]) =>
+    modelNameIn(providerAnywhere(provider, rows).models, "")
+  const same = row("/a", "claude-opus-5-5")
+
+  expect(nameOf([same])).toBe("Opus 5.5")
+  expect(nameOf([same, row("/b", "claude-sonnet-5-5")])).toBe("Default")
+  // The folders are not known.
+  expect(nameOf(null)).toBe("Default")
 })
