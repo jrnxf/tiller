@@ -11,6 +11,14 @@ import type React from "react"
 
 export const Combobox: typeof ComboboxPrimitive.Root = ComboboxPrimitive.Root
 
+/**
+ * For `autoHighlight`: a row is on as soon as the list opens, the picked one
+ * or else the first. The type of Base UI allows this value only on the
+ * Autocomplete, but both have the same root, and it takes the value.
+ */
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the type of the Combobox leaves out a value that its root takes
+export const HIGHLIGHT_ON_OPEN = "always" as unknown as boolean
+
 // As the Autocomplete input: the base-nova Input is a single element, so the
 // padding for the trigger sits on the field.
 export function ComboboxInput({

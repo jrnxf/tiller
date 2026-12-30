@@ -21,6 +21,7 @@ import {
   ComboboxPrimitive,
   ComboboxSearch,
   ComboboxTrigger,
+  HIGHLIGHT_ON_OPEN,
 } from "@/components/ui/combobox"
 import {
   DropdownMenu,
@@ -153,14 +154,17 @@ export function RepositoryChip({
   noFolderOff: string | null
 }) {
   // "No project", the folders, then "Choose a folder", each in a group of
-  // its own: a listbox holds options and groups only, so no separator.
+  // its own: a listbox holds options and groups only, so no separator. The
+  // first row is on when the list opens, so "No project" is not the first
+  // while it is off.
   const groups = React.useMemo<MenuGroup[]>(
     () => [
-      NONE_GROUP,
+      ...(noFolderOff === null ? [NONE_GROUP] : []),
       { value: "folders", items: [...items] },
+      ...(noFolderOff === null ? [] : [NONE_GROUP]),
       ...(onChoose === null ? [] : [CHOOSE_GROUP]),
     ],
-    [items, onChoose],
+    [items, onChoose, noFolderOff],
   )
   const hints = React.useMemo(() => clashHints(items), [items])
   const focus = usePickFocus(field)
@@ -181,7 +185,7 @@ export function RepositoryChip({
       isItemEqualToValue={(a, b) =>
         a.folder === b.folder && a.choose === b.choose && a.none === b.none
       }
-      autoHighlight
+      autoHighlight={HIGHLIGHT_ON_OPEN}
     >
       <ComboboxTrigger
         data-slot="new-thread-repository"
