@@ -70,6 +70,7 @@ const drawings = new Map<string, DrawnDiagram>()
 let keptLength = 0
 // What the code of a diagram gave in this session, in any theme: its size, so
 // a return to a thread moves nothing, or its fault, so it is not tried again.
+// A time-out is not there: a slow moment of the machine can cause it.
 const sizes = new Map<string, { width: number; height: number }>()
 const faults = new Map<string, DiagramFault>()
 
@@ -191,14 +192,14 @@ function finish(result: DiagramResult) {
   clearTimeout(timer)
   const job = current
   current = null
-  if (job !== null) {
-    const { code } = job.request
-    if ("fault" in result && result.fault !== "offline") {
-      faults.set(code, result.fault)
-    }
-    job.done(result)
-  }
+  job?.done(result)
   next()
+}
+
+/** Ends the current job with a fault that its code gives each time. */
+function refuse(fault: DiagramFault) {
+  if (current !== null) faults.set(current.request.code, fault)
+  finish({ fault })
 }
 
 /** Makes the image of the current job. No other message counts until then. */
@@ -210,7 +211,8 @@ async function show(drawing: Drawing) {
   const drawn = await imageOf(drawing)
   showing = false
   if (drawn !== null) keep(job.key, job.request.code, drawn)
-  finish(drawn === null ? { fault: "invalid" } : { drawn })
+  if (drawn === null) refuse("invalid")
+  else finish({ drawn })
 }
 
 function start(): Worker {
@@ -229,7 +231,7 @@ function start(): Worker {
     const result =
       current === null ? null : readAnswer(event.data, current.request.id)
     if (result === null) return
-    if ("fault" in result) finish(result)
+    if ("fault" in result) refuse(result.fault)
     else void show(result.drawing)
   })
   started.addEventListener("error", (event) => {
@@ -239,7 +241,8 @@ function start(): Worker {
     endWorker()
     // The drawing is there. The next one gets a new worker.
     if (showing) return
-    finish({ fault: loaded ? "invalid" : "offline" })
+    if (loaded) refuse("invalid")
+    else finish({ fault: "offline" })
   })
   after(LOAD_MS, () => {
     endWorker()
