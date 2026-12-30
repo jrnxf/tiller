@@ -1195,7 +1195,7 @@ function Changes({
   const sum = list === null ? null : changesSum(list)
   const hasFiles = list !== null && list.files.length > 0
   const shown = step.kind === "step" ? step : null
-  const line = step.kind === "filtered" ? step.line : (shown?.waits ?? null)
+  const line = step.kind === "blocked" ? step.line : (shown?.waits ?? null)
   const section = React.useRef<HTMLElement>(null)
   // Runs while the cause is still in the page, so focus never falls to the
   // body, and no focus trap moves it elsewhere first.
@@ -1943,7 +1943,7 @@ function noPullRequestWhy(
   log: ThreadLog,
   turns: readonly ThreadTurn[],
   info: SourceInfo | null,
-  hasGitStep: boolean,
+  step: GitStep,
   machineKey: string,
 ) {
   const github = info === null ? "unknown" : githubSignInOf(info)
@@ -1961,10 +1961,21 @@ function noPullRequestWhy(
     case "working":
       return "It opens one when the work is done."
     default:
-      // The owner's git step of the Changes head leads to one.
-      return hasGitStep
-        ? "Commit, push and open one under Changes."
-        : "Nothing to ship."
+      return shipWhy(step)
+  }
+}
+
+/** The way from the owner's git step of the Changes head to a pull request. */
+function shipWhy(step: GitStep): string {
+  if (step.kind === "none") return "Nothing to ship."
+  if (step.kind === "step") return "Commit, push and open one under Changes."
+  switch (step.by) {
+    case "filtered":
+      return "Commit from a terminal, then push and open one under Changes."
+    case "unborn":
+      return "The repository has no commit yet."
+    default:
+      return "Make a branch for the work first."
   }
 }
 
@@ -2382,7 +2393,7 @@ export function ThreadPanel({
             busy: false,
             openPullRequest: panel.items.length > 0,
             mergedHeads,
-          }).kind === "step",
+          }),
           machineKey,
         )}
       />

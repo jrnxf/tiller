@@ -1032,6 +1032,7 @@ async function readWith(
     ...(own && ahead !== null
       ? { head: from, ahead: Number(ok(ahead, "rev-list").trim()) }
       : {}),
+    ...(born ? {} : { unborn: true as const }),
   }
 }
 

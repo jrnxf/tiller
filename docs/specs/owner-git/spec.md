@@ -88,7 +88,13 @@ The end slot of the Changes head shows one step, in the style of the "Open PR" l
 | Pushed, no open pull request, commits ahead of the base | Create PR |
 | An open pull request | The "Open PR" link, as today |
 
-A thread with no place, or on the default branch, shows no step. The agent push refuses the default branch already.
+A place that the runner takes no owner commit from shows no step. When it has changed files, or commits past the base branch, one quiet line in place of the step says why, and the way out:
+
+| Place | Line |
+|---|---|
+| The base branch, or a local `main` or `master`. The agent push refuses the default branch already | "Commit and Push are off on main. Make a branch for this work with git switch -c <name>." |
+| A detached `HEAD` | "No branch is checked out. Make one for this work with git switch -c <name>." |
+| A repository with no commit | "This repository has no commit yet. Make the first one from a terminal." |
 
 A changed file that the commit dialog leaves out (section 5.2) does not keep the step on "Commit": a place whose only changed files are in a closed folder goes on to Push or Create PR, so no dialog opens with 0 files.
 
@@ -141,7 +147,7 @@ The phone shows the same panel in its sheet. The dialog footer stacks below 640p
 
 - Four commands in `commandSchema`: `git.draft`, `git.commit`, `git.push` and `pr.create`.
 - The session field `gitDraft`.
-- Four optional fields of `PlaceChanges`: `ahead` (commits that wait for a push), `filtered` (changed paths that have a git filter), `head` (the full id of `HEAD`, which each git command of the owner sends back) and `current` (the short name of the current branch). The runner leaves out `ahead` and `head` on the base branch, on a detached `HEAD`, and when it has no owner git. Then the app shows no git step.
+- Five optional fields of `PlaceChanges`: `ahead` (commits that wait for a push), `filtered` (changed paths that have a git filter), `head` (the full id of `HEAD`, which each git command of the owner sends back) `current` (the short name of the current branch, left out on a detached `HEAD`) and `unborn` (the repository has no commit yet). The runner leaves out `ahead` and `head` on the base branch, on a detached `HEAD`, before the first commit, and when it has no owner git. Then the app shows no git step.
 - The refusal codes `turn_running`, `head_moved`, `clean_filter` and `git_failed`.
 
 ## 6. Decisions

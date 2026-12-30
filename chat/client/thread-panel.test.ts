@@ -336,3 +336,23 @@ test("a place whose only uncommitted rows are in a closed folder shows the push 
     "git-commit",
   )
 })
+
+// The bug: on main, the panel said "Nothing to ship." over changed files,
+// because the runner gives no `head` there.
+test("a place that takes no owner commit says why, only when it has work", () => {
+  const files = [{ path: "split.ts", added: 2, removed: 1 }]
+  const by = (changes: Partial<PlaceChanges>) => {
+    const found = gitStep(
+      { uncommitted: { files, more: 0 }, ...changes },
+      { busy: false, openPullRequest: false },
+    )
+    return found.kind === "blocked" ? found.by : found.kind
+  }
+
+  expect(by({ current: "main" })).toBe("base")
+  expect(by({})).toBe("detached")
+  expect(by({ current: "main", unborn: true })).toBe("unborn")
+  expect(by({ current: "main", uncommitted: { files: [], more: 0 } })).toBe(
+    "none",
+  )
+})
