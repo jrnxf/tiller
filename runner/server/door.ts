@@ -568,7 +568,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
       const disk = await statfs(folder).catch(() => null)
       if (
         disk !== null &&
-        disk.bavail * disk.bsize - reserved < MIN_FREE_BYTES
+        disk.bavail * disk.frsize - reserved < MIN_FREE_BYTES
       ) {
         stop(
           problem(

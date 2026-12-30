@@ -103,8 +103,10 @@ async function readMemory(): Promise<Memory | null> {
 /** The volume of a folder. A folder that no thread made yet: of its parent. */
 async function volume(folder: string): Promise<Disk> {
   try {
-    const { bavail, blocks, bsize } = await statfs(folder)
-    return { free: bavail * bsize, total: blocks * bsize }
+    // The blocks count in `frsize`, as `df` reads them. `bsize` is the best size
+    // of a read, and on a FUSE disk it can be larger.
+    const { bavail, blocks, frsize } = await statfs(folder)
+    return { free: bavail * frsize, total: blocks * frsize }
   } catch (error) {
     const parent = dirname(folder)
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
