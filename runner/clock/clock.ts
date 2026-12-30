@@ -16,7 +16,7 @@ import { makeClockApi, type ClockApi } from "./api"
 import { settleEvents, takeEvents } from "./events"
 import { failDue, fireDue, stepBack } from "./fire"
 import { takeRead, wantedReads, type GitHubRead } from "./reads"
-import { reminderNews, takeReminder, type Taken } from "./remind"
+import { dropReminder, reminderNews, takeReminder, type Taken } from "./remind"
 import { giveUp, isTooLate, takeSend, trackRun } from "./track"
 
 import type {
@@ -70,9 +70,17 @@ export type Clock = {
    * promise settles gives it again at the next start. So claim its `run`
    * before you send, and send nothing for a `run` that has a claim.
    *
-   * With no listener, a reminder waits for the first one.
+   * A reminder that reached nobody also comes again at each tick, until its
+   * 24h are over.
+   *
+   * With no listener, a reminder waits for the first one. `reaches` says
+   * whether the listener could show a reminder to the owner now.
    */
-  onNews(listener: NewsListener): () => void
+  onNews(listener: NewsListener, reaches?: () => boolean): () => void
+  /** Whether a reminder that is due now could reach the owner. */
+  reaches(): boolean
+  /** Gives each reminder that nobody saw again now: a new way opened. */
+  tellAgain(): void
   /** Does what is due now. The timer calls it each minute. */
   tick(): void
   stop(): void
@@ -122,7 +130,8 @@ export function startClock({
   now: () => number
 }): Clock {
   const changes = new Set<(automation: string | null) => void>()
-  const listeners = new Set<NewsListener>()
+  /** Each listener, with whether it can reach the owner. */
+  const listeners = new Map<NewsListener, () => boolean>()
   /** The reminders whose push a listener has now. */
   const telling = new Set<string>()
   /** The runs whose command the core works on. */
@@ -171,7 +180,7 @@ export function startClock({
   async function tell(news: AutomationNews): Promise<Taken | false> {
     const answers = await Promise.allSettled(
       // Async, so a throw of one does not stop the others.
-      [...listeners].map(async (listener) => listener(news)),
+      [...listeners.keys()].map(async (listener) => listener(news)),
     )
     let taken: Taken | false = undefined
     for (const answer of answers) {
@@ -193,20 +202,25 @@ export function startClock({
     const automation = store.automations.get(automationId)
     const news = reminderNews(store, row, new Date(time()))
     if (news === null) return
-    const take = (taken: Taken) =>
-      attempt(`The end of the push of the reminder ${id}`, (work) =>
-        takeReminder(work, id, taken),
-      )
+    const end = (does: (work: Work) => void) =>
+      attempt(`The end of the push of the reminder ${id}`, does)
     // The owner deleted it since.
     if (automation === null || automation.deletedAt !== null) {
-      take(undefined)
+      end((work) => dropReminder(work, id))
       return
     }
+    const over = news.kind === "reminder" && news.over
     telling.add(id)
     void tell(news).then((taken) => {
       telling.delete(id)
-      if (!stopped && taken !== false) take(taken)
+      if (stopped || taken === false) return
+      end((work) => takeReminder(work, id, taken, over))
     })
+  }
+
+  function tellAgain(): void {
+    if (!started || stopped) return
+    for (const row of store.automationRuns.untold()) remind(row)
   }
 
   function settle(automation: string): void {
@@ -437,14 +451,16 @@ export function startClock({
       })
     },
     onChange: (listener) => listen(changes, listener),
-    onNews(listener) {
-      const stop = listen(listeners, listener)
+    onNews(listener, reaches = () => false) {
+      listeners.set(listener, reaches)
       // The ones that no listener was there for.
-      if (started) {
-        for (const row of store.automationRuns.untold()) remind(row)
+      tellAgain()
+      return () => {
+        listeners.delete(listener)
       }
-      return stop
     },
+    reaches: () => [...listeners.values()].some((reaches) => reaches()),
+    tellAgain,
     tick,
     stop() {
       stopped = true

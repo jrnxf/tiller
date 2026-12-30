@@ -729,6 +729,55 @@ test("a reminder comes again until its push went out, and fails when no device g
   )
 })
 
+// "I opened the app a minute after my reminder, and it said nothing. The
+// history says to this day that nobody saw it."
+test("a reminder that nobody saw waits for an app for 24h, also after a restart", async () => {
+  const h = setUp("2026-12-01T08:00:00Z")
+  await h.start()
+  const thread = await h.thread()
+  const id = await h.remind(thread)
+  h.takes = () => "nobody"
+  h.tick("2026-12-01T09:00:00Z")
+  // The line in the thread alone tells nobody.
+  await waitFor(
+    async () => (await h.rows(id))[0] === "failed 1",
+    "the history says that nobody saw it",
+  )
+  expect(h.lines(thread)).toHaveLength(1)
+  await h.stop()
+
+  h.takes = () => {}
+  h.set("2026-12-01T09:05:00Z")
+  await h.start()
+  await waitFor(
+    async () => (await h.rows(id))[0] === "ran 1",
+    "the history says that it was sent",
+  )
+  expect((await h.history(id))[0]?.reason).toBeNull()
+  const seen = h.news.length
+  h.tick("2026-12-01T09:06:00Z")
+  expect(h.news).toHaveLength(seen)
+
+  // The next one stays unseen, and is too old a day later.
+  h.takes = () => "nobody"
+  h.tick("2026-12-02T09:00:00Z")
+  await waitFor(
+    async () => (await h.rows(id))[1] === "failed 1",
+    "the second one reached nobody",
+  )
+  h.tick("2026-12-03T09:00:00Z")
+  await Bun.sleep(0)
+  h.news.length = 0
+  h.takes = () => {}
+  h.tick("2026-12-03T09:01:00Z")
+  await waitFor(
+    async () => (await h.rows(id))[2] === "ran 1",
+    "the third one was seen",
+  )
+  expect(h.news).toHaveLength(1)
+  expect((await h.rows(id))[1]).toBe("failed 1")
+})
+
 // "The history says that a reminder was sent, but I had deleted its thread and
 // have no phone." The answer of the sender and the line come in either order.
 test.each(["the push", "the line"])(

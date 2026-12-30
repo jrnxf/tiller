@@ -19,6 +19,7 @@ import { startRunner, type Runner } from "../core/core"
 import { makeFakeDriver, stoppedResult, type FakeDriver } from "../drivers/fake"
 import { makeTokenRegistry } from "../mcp/registry"
 import { startToolServer, type ToolServer } from "../mcp/server"
+import { NO_ROUTE } from "./automations"
 import { threadTools } from "./index"
 import { servedTools } from "./tool"
 
@@ -519,4 +520,19 @@ test("a note from after the end of its run is lost with no error", async () => {
   expect(retry.state).toBe("accepted")
   await waitFor(() => s.runner.caller(thread) !== null, "the retry runs")
   expect((await note("PR 12 is merged.")).error).toContain("The run ended")
+})
+
+// "The agent said that it will remind me. I had no phone and the app was
+// closed, so nothing came."
+test("a reminder that nobody would see says so to the agent", async () => {
+  const s = setup()
+  const thread = await startThread(s)
+  const remind = (name: string) =>
+    call(s, thread, "remind", { name, text: "Check it.", cron: "0 9 * * *" })
+  expect((await remind("Deploy")).value.warning).toBe(NO_ROUTE)
+  s.runner.clock.onNews(
+    () => undefined,
+    () => true,
+  )
+  expect((await remind("Bank")).value).not.toHaveProperty("warning")
 })

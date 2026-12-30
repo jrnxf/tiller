@@ -2,8 +2,11 @@
 // its door, and phones that pair through it. Only the call to the push
 // service is a fake: it notes each payload, and answers as the test says.
 import {
+  alertAnswerSchema,
   PROTOCOL_VERSION,
   pushStateSchema,
+  REMINDER_EVENT,
+  reminderAlertSchema,
   runnerPairingSchema,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, test } from "bun:test"
@@ -138,6 +141,7 @@ async function setup() {
       name: "test mac",
       push: {
         lookMs: 50,
+        claimMs: 200,
         retryMs: [300, 300, 300, 300],
         send,
         now: () => Date.now() + clock.ahead,
@@ -379,6 +383,131 @@ test("a reminder that comes again goes only to the device that missed it", async
   await reminder()
   await reminder()
   expect(h.sent).toEqual(["laptop: Call the bank"])
+})
+
+/**
+ * A window of the Mac app on `machine`, that reads its stream of reminders.
+ * `says` gives what became of each alert that the window may show.
+ */
+async function appWindow(
+  h: Awaited<ReturnType<typeof setup>>,
+  machine: string,
+  says: () => object | null = () => ({ state: "shown", front: false }),
+) {
+  const shown: string[] = []
+  const response = await h.socket("GET", `/v1/alerts/events?machine=${machine}`)
+  const take = async (data: string) => {
+    const { run, body } = reminderAlertSchema.parse(JSON.parse(data))
+    const report = async (said: object) =>
+      alertAnswerSchema.parse(
+        await (
+          await h.socket("POST", `/v1/alerts/${run}`, { machine, ...said })
+        ).json(),
+      )
+    if (!(await report({ state: "claim" })).show) return
+    shown.push(body)
+    const said = says()
+    if (said !== null) await report(said)
+  }
+  const read = async () => {
+    if (response.body === null) return
+    let text = ""
+    for await (const part of response.body.pipeThrough(
+      new TextDecoderStream(),
+    )) {
+      const blocks = (text + part).split("\n\n")
+      text = blocks.pop() ?? ""
+      for (const block of blocks) {
+        if (block.includes(`event: ${REMINDER_EVENT}\n`)) {
+          await take(block.replace(/^[^]*data: /, ""))
+        }
+      }
+    }
+  }
+  // The stop of the runner cuts the stream.
+  void read().catch(() => undefined)
+  return shown
+}
+
+/** Makes a reminder that is due now. Gives the read of its outcome. */
+async function dueReminder(h: Awaited<ReturnType<typeof setup>>) {
+  const { api } = h.core().clock
+  const made = await api.create({
+    kind: "reminder",
+    name: "Bank",
+    prompt: "Call the bank",
+    madeBy: { kind: "page" },
+    trigger: {
+      kind: "time",
+      rule: { type: "cron", cron: "0 9 1 1 *", timeZone: "UTC" },
+    },
+  })
+  if (!made.ok) throw new Error(made.message)
+  await api.runNow(made.value.id)
+  return async () => {
+    const history = await h.core().clock.api.history(made.value.id)
+    return history.ok ? history.value.runs[0]?.outcome : null
+  }
+}
+
+/** The pushes that went out, read once a reminder had the time to send one. */
+const ended = async (h: Awaited<ReturnType<typeof setup>>) => {
+  await Bun.sleep(300)
+  return h.sent
+}
+
+// "The Mac app was open, I have no phone, and my reminder came to nobody", and
+// "my Mac showed one reminder two times".
+test("a reminder shows once on a computer with two windows", async () => {
+  const h = await setup()
+  const shown = [
+    await appWindow(h, "mac"),
+    await appWindow(h, "mac"),
+    await appWindow(h, "laptop"),
+  ]
+  const outcome = await dueReminder(h)
+  await waitFor(() => shown.flat().length === 2, "the alert on each computer")
+  expect(await ended(h)).toEqual([])
+  expect(shown[0]?.length === 1 ? shown[1] : shown[0]).toEqual([])
+  expect(await outcome()).toBe("ran")
+})
+
+// "I read the reminder on my Mac, and then my phone buzzed for it too."
+test("a phone gets a reminder unless the owner has the app in front", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  h.sent.length = 0
+  let front = true
+  const shown = await appWindow(h, "mac", () => ({ state: "shown", front }))
+  await dueReminder(h)
+  await waitFor(() => shown.length === 1, "the first alert")
+  expect(await ended(h)).toEqual([])
+  front = false
+  const { api } = h.core().clock
+  const list = await api.list()
+  await api.runNow(list.ok ? (list.value[0]?.id ?? "") : "")
+  await waitFor(() => h.sent.length === 1, "the push")
+  expect(shown).toHaveLength(2)
+})
+
+// "macOS blocks the alerts of tiller, and the history says that my reminder
+// was sent." Then the owner allows them.
+test("a reminder that the system refused reached nobody, until it shows", async () => {
+  const h = await setup()
+  const blocked = await appWindow(h, "mac", () => ({ state: "failed" }))
+  const outcome = await dueReminder(h)
+  await waitFor(async () => (await outcome()) === "failed", "the failure")
+  expect(blocked).toHaveLength(1)
+  expect(h.core().clock.reaches()).toBe(false)
+
+  // The runner stops while the alert shows, so it hears no end of it.
+  await h.restart()
+  const lost = await appWindow(h, "mac", () => null)
+  await waitFor(() => lost.length === 1, "the alert")
+  await h.restart()
+  expect(await outcome()).toBe("failed")
+  await appWindow(h, "mac")
+  await waitFor(async () => (await outcome()) === "ran", "the end of it")
 })
 
 // "The runner keeps sending to a phone that removed the app."

@@ -39,6 +39,10 @@ export * from "./machine"
 
 // Sign-in, issue 03.
 export * from "./access"
+
+// The alert of a reminder in an open app.
+export * from "./reminder-alerts"
+
 // The repository list and the trust mark (runner issue 12).
 export * from "./repositories"
 

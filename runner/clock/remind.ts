@@ -1,6 +1,6 @@
 // The push of a reminder on its way to a listener. The row of the reminder
-// holds it (`tells`) until a listener took it, so a stop of the runner at any
-// point loses none.
+// holds it (`tells`) until somebody saw it, for at most 24h. So a stop of the
+// runner at any point loses none.
 import { automationUrl } from "../../shared/automations/push"
 import { reminderPush } from "../../shared/automations/reminder"
 import { PUSH_MAX_AGE_MS } from "../../shared/notify/thread-push"
@@ -11,9 +11,16 @@ import type { ClockStore } from "./work"
 
 /**
  * What a listener of the clock did with its news. Nothing: it took it.
- * `nobody`: it took it, and no device gets a push.
+ * `nobody`: it took it, and nobody could see it.
  */
 export type Taken = void | "nobody"
+
+/** The end of a reminder that reached nobody. It must not say "sent". */
+const UNSEEN = {
+  outcome: "failed",
+  reason: "push_not_set_up",
+  detail: "No open app and no phone showed it, so nobody saw the reminder.",
+} as const
 
 /**
  * The news of a reminder that nobody took yet, or null. The words are those of
@@ -53,23 +60,40 @@ export function reminderNews(
 }
 
 /**
- * A listener took the push of a reminder, so it comes no more. When no device
- * gets it, the end of the reminder waits for its line: the push comes again
- * once the line landed or was refused.
+ * Writes what became of a reminder. One that somebody saw comes no more. One
+ * that nobody saw fails in the history, and stays in its row for its 24h: an
+ * app that opens later, or a phone that pairs, still gets it, and the history
+ * then says so.
+ *
+ * The end of one that nobody saw waits for its line, so the history names the
+ * thread only when the line is there.
  */
-export function takeReminder(work: Work, id: string, taken: Taken): void {
+export function takeReminder(
+  work: Work,
+  id: string,
+  taken: Taken,
+  over: boolean,
+): void {
   const { automationRuns } = work.store
   const row = automationRuns.get(id)
   if (row === null) return
-  if (taken === "nobody" && row.sends !== null) return
-  automationRuns.set(id, { tells: null })
-  if (taken !== "nobody" || row.thread !== null) return
-  // It reached nobody, so the history must not say that it was sent.
-  automationRuns.set(id, {
-    outcome: "failed",
-    reason: "push_not_set_up",
-    detail:
-      "No device got a push from this computer, so nobody saw the reminder.",
-  })
+  const unseen = row.reason === UNSEEN.reason
+  if (taken !== "nobody") {
+    automationRuns.set(id, {
+      tells: null,
+      ...(unseen ? { outcome: "ran", reason: null, detail: null } : {}),
+    })
+    if (unseen) work.changed.push(row.automationId)
+    return
+  }
+  if (row.sends !== null) return
+  if (over) automationRuns.set(id, { tells: null })
+  if (unseen) return
+  automationRuns.set(id, UNSEEN)
   work.changed.push(row.automationId)
+}
+
+/** The owner deleted the automation, so its reminder goes to nobody. */
+export function dropReminder({ store }: Work, id: string): void {
+  store.automationRuns.set(id, { tells: null })
 }

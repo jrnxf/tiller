@@ -1510,6 +1510,7 @@ export function startRunner(options: RunnerOptions): Runner {
   // log of the thread (automations spec 5.12).
   const automations: AutomationAccess = {
     api: automationClock.api,
+    reaches: automationClock.reaches,
     async record(thread, turn, event) {
       const host = hosts.get(thread)
       if (host === undefined || host.closed || host.deleting) return false
