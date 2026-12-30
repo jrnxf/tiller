@@ -156,21 +156,21 @@ export function DevicePushSetting() {
   )
 }
 
-/** The way from the Mac app to the phones, which hold their own switch. */
+/** The way from the Mac app to the paired devices, which hold their own switch. */
 export function PhonePushSetting() {
   const settings = useSettings()
   return (
     <SettingRow
       data-slot="phone-push"
       title="Push on your phone"
-      description="Turn it on in the settings of tiller on the phone. The list of phones shows the last push of each one."
+      description="Turn it on in the settings of tiller on the phone. The list of paired devices shows the last push of each one."
     >
       <Button
         variant="outline"
         size="sm"
         onClick={() => settings.open("phone")}
       >
-        Show phones
+        Show devices
       </Button>
     </SettingRow>
   )

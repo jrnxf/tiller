@@ -156,7 +156,8 @@ export const phonePairing: PairingSource = {
   title: "Pair a phone",
   line: "Scan the code with the camera of your phone. Then add the page to its Home Screen.",
   description: "A code that works one time.",
-  pairedLine: "The code no longer works. You can remove the phone in the list.",
+  pairedLine:
+    "The code no longer works. You can remove the device in the list.",
   failedTitle: "The runner made no code",
   create: async () => {
     const { id, code, link, expiresAt } = runnerPairingSchema.parse(

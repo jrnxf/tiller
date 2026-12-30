@@ -91,7 +91,7 @@ export const settingsSections = [
     label: "Machines",
     icon: ServerIcon,
   },
-  // The paired phones of the runner of this Mac (no server spec 5.3).
+  // The paired devices of the runner of this Mac (no server spec 5.3).
   {
     id: "phone",
     group: "Where work runs",

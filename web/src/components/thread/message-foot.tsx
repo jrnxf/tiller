@@ -13,6 +13,25 @@ import { textAnchorOf } from "@/components/notes/text-anchor"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
+// On a touch screen each button takes taps in a 44px area, with no change to
+// its look. The area goes only over room that is free. Under a message of the
+// owner the next row starts after 6px, and under an answer after 10px. Copy
+// and Reply share the gap between them: Copy grows to the edge of the screen,
+// and Reply over the time.
+const touchArea = "relative pointer-coarse:after:absolute"
+const ownArea =
+  "pointer-coarse:after:-inset-x-2.75 pointer-coarse:after:-top-3.75 pointer-coarse:after:-bottom-1.75"
+const answerArea = "pointer-coarse:after:-inset-y-2.75"
+const copyArea = "pointer-coarse:after:-left-5 pointer-coarse:after:-right-0.5"
+const replyArea = "pointer-coarse:after:-left-0.5 pointer-coarse:after:-right-5"
+
+/**
+ * For the text over the line: the touch areas reach its last line, and a link
+ * there keeps its own taps. The box of the message needs `isolate`.
+ */
+export const LINKS_OVER_AREAS =
+  "pointer-coarse:[&_:is(a,button):not(.absolute)]:relative pointer-coarse:[&_:is(a,button):not(.absolute)]:z-1"
+
 /** The stored text that "Reply to" quotes. */
 export type ReplySource = { seq: ThreadEntry["seq"]; text: string }
 
@@ -47,7 +66,15 @@ export function MessageFoot({
         <>
           {own && time}
           {text !== "" && (
-            <CopyAction text={text} label="Copy message" variant="quiet" />
+            <CopyAction
+              text={text}
+              label="Copy message"
+              variant="quiet"
+              className={cn(
+                touchArea,
+                own ? ownArea : cn(answerArea, copyArea),
+              )}
+            />
           )}
           {reply !== null && <ReplyAction source={reply} />}
           {!own && time}
@@ -66,6 +93,7 @@ function ReplyAction({ source: { seq, text } }: { source: ReplySource }) {
     <Button
       variant="quiet"
       size="icon-xs"
+      className={cn(touchArea, answerArea, replyArea)}
       aria-label="Reply to this message"
       onClick={() => {
         // The composer shows the quote before its field takes the focus.

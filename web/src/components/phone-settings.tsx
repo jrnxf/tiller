@@ -1,6 +1,6 @@
 // Settings → Phone (no server spec 1 and 5.3): the switch of the door of the
 // runner, its public address with a check, Tailscale as one way to get that
-// address, and the paired phones. The app shows the command of Tailscale and
+// address, and the paired devices. The app shows the command of Tailscale and
 // never runs it, because it opens a port to the network of the owner.
 import { shortAge } from "@jrnxf/tiller/chat/client"
 import {
@@ -61,7 +61,7 @@ import { useNow } from "@/hooks/use-now"
 import { recall, remember } from "@/lib/remember"
 import { cn } from "@/lib/utils"
 
-/** The number of phones on the last visit, for the skeleton. */
+/** The number of devices on the last visit, for the skeleton. */
 const PHONE_ROWS = "settings-phone-rows"
 /** The state of Tailscale on the last visit, for the skeleton. */
 const TAILSCALE_STATE = "settings-phone-tailscale"
@@ -163,7 +163,7 @@ function doorLine(door: Door): { line: string; problem: boolean } {
     }
   }
   return {
-    line: "Paired phones can open your threads through the address below.",
+    line: "Paired devices can open your threads through the address below.",
     problem: false,
   }
 }
@@ -401,7 +401,7 @@ function PhoneRow({ row, now }: { row: RunnerDeviceRow; now: number }) {
               variant="destructive"
               onClick={() => {
                 setRemoving(false)
-                remove.mutate(row.id, { onError: failed("remove the phone") })
+                remove.mutate(row.id, { onError: failed("remove the device") })
               }}
             >
               Remove
@@ -423,7 +423,7 @@ function PhoneRows({ phones }: { phones: UseQueryResult<RunnerDeviceRow[]> }) {
     if (!phones.isError) return <DeviceRowsSkeleton name={PHONE_ROWS} />
     return (
       <SettingRow
-        title="The phones did not load"
+        title="The devices did not load"
         description="The runner did not answer."
       >
         <Button variant="outline" size="sm" onClick={() => void refetch()}>
@@ -438,7 +438,7 @@ function PhoneRows({ phones }: { phones: UseQueryResult<RunnerDeviceRow[]> }) {
         data-slot="phones-empty"
         className="flex min-h-14 items-center text-xs text-muted-foreground"
       >
-        No phone is paired.
+        No device is paired.
       </p>
     )
   }
@@ -460,7 +460,7 @@ function PhoneSkeleton() {
       <SettingsGroup label="Tailscale" aria-hidden>
         <TailscaleSkeleton />
       </SettingsGroup>
-      <SettingsGroup label="Paired phones" aria-hidden>
+      <SettingsGroup label="Paired devices" aria-hidden>
         <DeviceRowsSkeleton name={PHONE_ROWS} />
         <SettingRowSkeleton />
       </SettingsGroup>
@@ -489,7 +489,7 @@ export function PhoneSettings() {
 
 type AddressChange = { origin: string; turnOn: boolean }
 
-/** Says before the save what a new address does to the paired phones. */
+/** Says before the save what a new address does to the paired devices. */
 function AddressDialog({
   asking,
   onCancel,
@@ -510,7 +510,7 @@ function AddressDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Change the address?</AlertDialogTitle>
           <AlertDialogDescription>
-            Each paired phone must open the new address and pair again.
+            Each paired device must open the new address and pair again.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -674,7 +674,7 @@ function PhoneGroups({ door }: { door: Door }) {
           onUse={(next) => changeAddress(next, false)}
         />
       </SettingsGroup>
-      <SettingsGroup label="Paired phones">
+      <SettingsGroup label="Paired devices">
         <PhoneRows phones={phones} />
         <SettingRow
           data-slot="pair-phone"
