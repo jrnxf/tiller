@@ -204,6 +204,7 @@ const FOUND = {
   same: "The changes are up to date",
   changed: "",
   failed: "Some changes could not be read",
+  left: "",
 } as const
 
 /**
