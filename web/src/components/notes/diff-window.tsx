@@ -14,7 +14,7 @@
 // diff of 10,000 lines drew each row again in one step before.
 import * as React from "react"
 
-import { nearestRow } from "./diff-move"
+import { newPlaces, sameLine } from "./diff-move"
 
 import type { DiffLine } from "@jrnxf/tiller/chat/client"
 
@@ -33,7 +33,7 @@ export const ROW_HEIGHT = 19.5
 export const BREAK_HEIGHT = 41.5
 
 /** A chunk starts to draw when it comes this near the view. */
-const NEAR = "600px 0px"
+const NEAR = 600
 
 /** A chunk of rows: its height before it draws, and its range of lines. */
 export type ChunkShape = {
@@ -44,22 +44,16 @@ export type ChunkShape = {
   rows: readonly (readonly number[])[]
 }
 
-/** The text and the numbers of a line. */
-const partsOf = (line: DiffLine) => ({
-  text: "text" in line ? line.text : "",
-  line: "line" in line ? line.line : null,
-  oldLine: "oldLine" in line ? line.oldLine : null,
-})
+/** The numbers of a line, in both files. */
+const numbersOf = (line: DiffLine | undefined) => [
+  line !== undefined && "line" in line ? line.line : null,
+  line !== undefined && "oldLine" in line ? line.oldLine : null,
+]
 
-function sameLine(one: DiffLine | undefined, two: DiffLine | undefined) {
-  if (one === undefined || two === undefined) return one === two
-  const [a, b] = [partsOf(one), partsOf(two)]
-  return (
-    one.kind === two.kind &&
-    a.line === b.line &&
-    a.oldLine === b.oldLine &&
-    a.text === b.text
-  )
+/** The same line with the same numbers. */
+function sameNumbers(one: DiffLine | undefined, two: DiffLine | undefined) {
+  const [a, b] = [numbersOf(one), numbersOf(two)]
+  return sameLine(one, two) && a[0] === b[0] && a[1] === b[1]
 }
 
 export type Chunks = {
@@ -81,7 +75,9 @@ export function keepChunks(before: Chunks, after: Chunks): Chunks {
       row.every(
         (index, side) =>
           one.rows[at]?.[side] === index &&
-          sameLine(before.lines[index], after.lines[index]),
+          // An empty cell of a split row has no line.
+          (index === -1 ||
+            sameNumbers(before.lines[index], after.lines[index])),
       ),
     )
   return {
@@ -144,6 +140,8 @@ export function useDrawnChunks({
     held: false,
     /** The chunks near the view. */
     near: new Set<number>(),
+    /** The chunks that a screen of rows can reach. */
+    reach: 2,
   }))
   // A block that draws whole has each of its chunks.
   const start = () =>
@@ -164,10 +162,11 @@ export function useDrawnChunks({
   } else if (state.chunks !== chunks) {
     const was = state.chunks.shapes
     // The rows under a selection stay the same nodes, so then each chunk
-    // stays drawn. A block that was drawn whole has few of them.
+    // stays drawn.
     const stay = (chunk: number) =>
-      live.held || was.length === 0 || was[chunk] === chunks.shapes[chunk]
-    const near = nearAfter(state.chunks, chunks, live.near, chunkOf)
+      live.held || was[chunk] === chunks.shapes[chunk]
+    const near =
+      count === 0 ? [] : nearAfter(state.chunks, chunks, live, chunkOf)
     current = {
       reset,
       chunks,
@@ -260,6 +259,9 @@ export function useDrawnChunks({
       (entries) => {
         const near: number[] = []
         for (const entry of entries) {
+          // The bounds hold the room above and below the view too.
+          const view = (entry.rootBounds?.height ?? 0) - 2 * NEAR
+          if (view > 0) live.reach = Math.ceil(view / ROW_HEIGHT / CHUNK_ROWS)
           const chunk = Number((entry.target as HTMLElement).dataset.chunk)
           if (entry.isIntersecting) {
             near.push(chunk)
@@ -268,7 +270,7 @@ export function useDrawnChunks({
         }
         if (near.length > 0) want(near)
       },
-      { root: scroller, rootMargin: NEAR },
+      { root: scroller, rootMargin: `${NEAR}px 0px` },
     )
     observer.current = seen
     for (const element of boxes.current.values()) seen.observe(element)
@@ -323,30 +325,29 @@ function firstMissing(set: ReadonlySet<number>, chunks: number): number {
 
 /**
  * The chunks to draw at once after a change: those near the view, at their
- * old place and at the new place of their lines.
+ * old place and round the new place of each of their lines. A block that was
+ * drawn whole has no chunks, and each of its lines can be in the view.
  */
-function nearAfter(
+export function nearAfter(
   before: Chunks,
   after: Chunks,
-  near: ReadonlySet<number>,
+  { near, reach }: { near: ReadonlySet<number>; reach: number },
   chunkOf: (line: number) => number,
 ): number[] {
-  if (near.size === 0) return []
-  const first = Math.min(...near)
-  const last = Math.max(...near)
-  const row = (line: number | undefined) =>
-    line === undefined || line < 0
-      ? null
-      : nearestRow(before.lines, after.lines, line)
-  const top = row(before.shapes[first]?.lo)
-  const end = row(before.shapes[last]?.hi)
-  // A chunk of old rows can lie in two of the new ones.
-  const span = last - first + 1
-  const run = (from: number) =>
-    Array.from({ length: span + 1 }, (_, at) => from + at)
-  return [
-    ...near,
-    ...(top === null ? [] : run(chunkOf(top.to))),
-    ...(end === null ? [] : run(chunkOf(end.to) - span)),
-  ].filter((chunk) => chunk >= 0)
+  const old =
+    before.shapes.length === 0
+      ? [{ lo: 0, hi: before.lines.length - 1 }]
+      : [...near].flatMap((chunk) => before.shapes[chunk] ?? [])
+  if (old.length === 0) return []
+  const places = newPlaces(
+    before.lines,
+    after.lines,
+    Math.min(...old.map(({ lo }) => lo)),
+    Math.max(...old.map(({ hi }) => hi)),
+  )
+  // New rows can come into the view next to a line that stays.
+  const out = new Set(near)
+  for (const chunk of new Set(places.map(chunkOf)))
+    for (let far = -reach; far <= reach; far += 1) out.add(chunk + far)
+  return [...out].filter((chunk) => chunk >= 0)
 }

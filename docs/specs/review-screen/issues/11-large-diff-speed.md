@@ -23,35 +23,46 @@ Each one comes from a CPU profile or a trace at 4x.
 ## What the build settled
 
 - **A chunk with the same lines keeps its rows** (`keepChunks` in `diff-window.tsx`). The same means the same text, kind and line numbers.
-- **After an edit, only the changed chunks near the view draw at once.** They are found at their old place and at the new place of their lines, so no plain text shows. The other changed chunks go back to plain text, and draw when they come near or when the page is idle, as at the first open.
+- **After an edit, only the changed chunks near the view draw at once.** They are found at their old place and at the new place of each of their lines (`newPlaces` in `diff-move.ts`), with the chunks that one view of rows can reach on each side. The other changed chunks go back to plain text, and draw when they come near or when the page is idle, as at the first open.
+- **A diff that grows past 100 rows was drawn whole and has no chunks.** So each of its old lines counts as near the view. To draw every new chunk stopped the page for 1.4 to 1.6s at 4x when a file grew from 90 to 10,000 rows. The chunks round the old lines stop it for 183 to 233ms, as before this change (167 to 250ms).
+- **A trade: a very fast scroll right after an edit shows plain text.** At 1500px a frame, plain rows showed for up to about 1.5s in one check and 2.4s in another. At 100px a frame, none showed. Before this change, none showed at 1500px a frame either, as the edit drew each row.
 - **A selection stays.** While the owner selects text or holds the pointer down, each chunk stays drawn. Such an edit is as slow as before.
 - **The hidden + has no box**, and its icon is one shared element. The number button is a flex row in place of a subgrid. Pictures of the rows in the unified, split and wrapped views are the same to the pixel.
 
 ## The numbers
 
-Production build with the fake data, headless Chromium with no GPU, 1440×900, five runs of each case, main and this change by turns. Each cell is the median, then the worst. Other work ran on the machine (load 5 to 19), so small differences are noise.
+Production build with the fake data, headless Chromium with no GPU, 1440×900, 5 to 20 runs of each case. Each cell is the median, then the worst. Other work ran on the machine (load 2 to 14), so small differences are noise.
 
-| | Before | After |
+| At 4x CPU slowdown | Before | After |
 |---|---|---|
-| Edit at the top, no slowdown: the longest stop | 131 / 182ms | 70 / 78ms |
-| Edit at the top, 4x: the longest stop | 481 / 562ms | 240 / 294ms |
-| Edit in the middle, 4x: the longest stop | 464 / 532ms | 252 / 307ms |
-| Edit at the end, 4x: the longest stop | 531 / 656ms | 194 / 218ms |
-| Edit at the top, 4x: from the edit to the new text | 728 / 811ms | 555 / 591ms |
-| Open 10,000 lines, 4x: to the first rows | 306 / 378ms | 327 / 395ms |
-| Open 10,000 lines, 4x: until each row is drawn | 1034 / 1168ms | 697 / 829ms |
-| Scroll 10,000 lines, 100px a frame, 4x: tasks over 50ms, of 300 frames | 27 / 30 | 10 / 15 |
-| The same scroll: the longest task | 86 / 119ms | 66 / 105ms |
-| Scroll 10,000 lines, 300px a frame, 4x: tasks over 50ms, of 300 frames | 85 / 93 | 48 / 56 |
-| The same scroll: the longest task | 124 / 172ms | 96 / 192ms |
-| 200 files, from the thread, 4x: to the first rows | 622 / 654ms | 523 / 544ms |
-| 200 files, scroll, 4x: the longest frame | 33 / 50ms | 33 / 50ms |
+| Edit at the top: the longest stop | 499 / 605ms | 268 / 387ms |
+| Edit in the view: the longest stop | 495 / 610ms | 260 / 375ms |
+| Edit in the middle: the longest stop | 418 / 465ms | 216 / 243ms |
+| Edit at the end: the longest stop | 477 / 613ms | 191 / 306ms |
+| Edit at the top: from the edit to the new text | 717 / 805ms | 544 / 620ms |
+| Open 10,000 lines: to the first rows | 291 / 328ms | 284 / 386ms |
+| Open 10,000 lines: until each row is drawn | 707 / 1100ms | 680 / 1186ms |
+| Scroll 10,000 lines, 100px a frame: tasks over 50ms, of 300 frames | 28 / 35 | 5 / 12 |
+| The same scroll: the longest task | 82 / 185ms | 61 / 79ms |
+| Scroll 10,000 lines, 300px a frame: tasks over 50ms, of 300 frames | 37 / 59 | 7 / 57 |
+| The same scroll: the longest task | 79 / 119ms | 69 / 245ms |
 
-The line under the eye moved 0px at 4x and 1px with no slowdown, before and after. No frame showed plain text at that line.
+Three cases were measured on the first version of this change only: an edit at the top with no slowdown (131 / 182ms, then 70 / 78ms), the first rows of 200 files (622 / 654ms, then 523 / 544ms), and the longest frame of the scroll of 200 files (33 / 50ms, both).
 
-- **The time to open holds its target.**
+- **The time to open holds its target**, and this change does not make it shorter.
 - **The scroll of 200 files holds its target.**
 - **The scroll of one 10,000-line diff misses its target at 4x.** The layout of one chunk, with the paint of its frame, takes more than 50ms.
+
+### The line under the eye
+
+Each frame after an edit was checked for the place of the line and for plain rows in the view. The cases, in Chromium and in WebKit, at 390px and 1440px, unified and split, with and without wrap (split at 390px only with wrap):
+
+- 95 to 155 rows, above the line and in the view. 60 to 240 rows. 90 to 10,000 rows. Six edits of 4 lines in a file of 90 rows.
+- In 10,000 lines: 450 lines above and 450 below, far from the line and 40 lines from it. 500 lines above it go away.
+
+No frame showed a plain row. The line moved 0.5px at most, but for two older faults that the version before this change also has (points 18 and 19 of [issue 10](./10-detail-pass.md)).
+
+In the speed runs, with 4 new lines, the line moved 1px at most. In one of 19 edits at the end, one frame had no row at the place of the line. It did not happen in 19 runs before this change, and its cause was not found.
 
 ## Options for what is left
 
@@ -59,7 +70,7 @@ Not built.
 
 | Option | Numbers at 4x | |
 |---|---|---|
-| Keep it as it is | Edit: 219 to 289ms. Scroll at 100px a frame: longest task 59 to 93ms. Memory: 74MB | **The pick** |
+| Keep it as it is | First version of this change, in the same series as the next row. Edit: 219 to 289ms. Scroll at 100px a frame: longest task 59 to 93ms. Memory: 74MB | **The pick** |
 | Draw no far chunk while the page is idle | Edit: 177ms. Scroll: longest task 84ms. Memory: 34MB | The scroll already misses its target, and this did not make it better |
 | Chunks of 25 rows | One traced run. Scroll at 300px a frame: 156 tasks over 50ms, from 101. Edit: 614ms, from 315ms | Slower: the browser checks each chunk in each frame |
 | Lay out each chunk before the scroll | One traced run. Scroll at 300px a frame: 90 tasks over 50ms, from 88 | No gain |
@@ -71,14 +82,17 @@ The agent works while the owner reads. A page that stops for half a second at ea
 
 ## Acceptance check
 
-- Five runs of each case on a production build, before and after, are in this file.
-- The line under the eye moves 1px at most in an edit at the top, in the middle and at the end, and at the top also in the split, wrapped and phone views.
+- Five runs or more of each case on a production build, before and after, are in this file.
+- The line under the eye moves 1px at most in each case above, but for the two older faults.
 - `bun preflight` and `bun run test:desktop` pass.
 
 ## Tests
 
-One: "a line further down keeps its old number after an edit above it" (`diff-window.test.ts`). No test measures time.
+Two, in `diff-window.test.ts`. No test measures time.
+
+- A chunk keeps its rows only when its text and its line numbers are the same.
+- Each line in the view draws at once when the diff grows: from a diff that was drawn whole, and from chunks with a change between their lines.
 
 ## Files
 
-Changed: `web/src/components/notes/diff-window.tsx` and `diff-gutter.tsx`. New: `diff-window.test.ts`.
+Changed: `web/src/components/notes/diff-window.tsx`, `diff-gutter.tsx` and `diff-move.ts`. New: `diff-window.test.ts`.

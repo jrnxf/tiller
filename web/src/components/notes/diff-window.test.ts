@@ -1,7 +1,7 @@
 import { parseHunks } from "@jrnxf/tiller/chat/client"
 import { expect, test } from "bun:test"
 
-import { keepChunks, type Chunks } from "./diff-window"
+import { keepChunks, nearAfter, type Chunks } from "./diff-window"
 
 /** Chunks of two rows of a diff that starts at line `from`. */
 const chunksOf = (from: number, rows: readonly string[]): Chunks => {
@@ -32,3 +32,44 @@ test("a chunk keeps its rows only when its text and its line numbers are the sam
     false,
   )
 })
+
+// Bug: the owner reads a line, and the diff changes. The new chunk of the line
+// was not drawn, so the rows in view showed plain text and the line moved.
+test.each([
+  // A short diff has no chunks, and it grows into a long one.
+  { from: "a whole diff", whole: true },
+  { from: "the chunks near the view", whole: false },
+])(
+  "each line in view of $from draws at once when the diff grows",
+  ({ whole }) => {
+    const added = (name: string) =>
+      Array.from({ length: 20 }, (_, at) => `${name}${at}`)
+    const read = ["c", "d", "e", "f"]
+    const old = chunksOf(1, ["a", "b", ...read, "g", "h"])
+    const before = whole ? { ...old, shapes: [] } : old
+    // Two changes, above and below the lines in the middle of the view.
+    const above = ["a", "b", "c", ...added("one"), "d", "e"]
+    const after = chunksOf(1, [...above, ...added("two"), "f", "g", "h"])
+    const placeOf = (text: string) =>
+      after.lines.findIndex((line) => "text" in line && line.text === text)
+    const near = new Set(
+      old.shapes.flatMap(({ lo, hi }, chunk) =>
+        old.lines
+          .slice(lo, hi + 1)
+          .some((line) => "text" in line && read.includes(line.text))
+          ? [chunk]
+          : [],
+      ),
+    )
+    const chunkOf = (line: number) => Math.floor(line / 2)
+    const drawn = nearAfter(
+      before,
+      after,
+      { near: whole ? new Set() : near, reach: 0 },
+      chunkOf,
+    )
+    expect(drawn).toEqual(
+      expect.arrayContaining(read.map((text) => chunkOf(placeOf(text)))),
+    )
+  },
+)

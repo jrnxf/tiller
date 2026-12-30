@@ -68,6 +68,11 @@ For the app:
 16. The full view of an image (`file-viewer.tsx`): keep room for the longest title only while it fits in half of the view, and put the count line in the hidden copies.
 17. The destructive item of a menu has the old see-through fill while focused: about 4.1 in the Smoke theme by calculation. Fix: the fill of the destructive button.
 
+For the scroll and anchor code, found in issue 11. Both faults are older than it, and their causes are not measured:
+
+18. With wrap on, the line under the eye moves when many lines above it change in a diff of 10,000 lines. In Chromium at 1440px, 500 lines that go away move it by 312px in the unified view, and one check saw 624px in the split view. 450 new lines above and below also move it by 312px in the unified view.
+19. In WebKit at 390px, unified with no wrap, the line under the eye moves by 58.5px when 500 lines above it go away, and when a file grows from 90 to 10,000 rows.
+
 After the drawer answer: look again at the frame, its motion, its focus, and which part takes a letter key while the drawer is collapsed.
 
 ## Why
