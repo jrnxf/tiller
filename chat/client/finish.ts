@@ -60,8 +60,9 @@ export function finishOf({
   }
   if (merged !== null) return done(merged, { landed: true })
   if (pushed > 0) {
+    // Nothing is left, so it does not matter whose of two threads it was.
     return done(`Pushed · ${count(pushed, "commit")}${folder}`, {
-      landed: folder === "",
+      landed: true,
     })
   }
   if (gitWork.plan === true) return done("Plan only")
