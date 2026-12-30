@@ -707,9 +707,9 @@ export type ThinkingDeltaEvent = {
 }
 
 /**
- * Output of a tool call while it runs (M4 8, E2). No runner sends it now.
- * The result of the call holds what the model got, so the log needs no
- * copy of it.
+ * Output of a tool call while it runs (M4 8, E2): plain text, at most one
+ * event each 250ms for a call. The result of the call holds what the model
+ * got, so the log needs no copy of it.
  */
 export type ToolOutputEvent = {
   type: "tool.output"
@@ -718,6 +718,11 @@ export type ToolOutputEvent = {
   text: string
   /** The output before this text is gone: this text replaces it. */
   cut?: true
+  /**
+   * This text is the whole output so far, and it replaces the text before
+   * it: a progress bar wrote its line again.
+   */
+  replace?: true
   stored: false
 }
 

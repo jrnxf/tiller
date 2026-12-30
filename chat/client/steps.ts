@@ -145,16 +145,13 @@ const withoutLineEnd = (text: string) => text.replace(/\n$/, "")
 export function terminalView(step: StreamStep): TerminalView {
   const command = stripCd(commandOf(step.input))
   if (step.output === null) {
-    const live = step.liveOutput ?? ""
-    const capped = step.liveCut
-    // The cap can fall in the middle of a line. That line is left out.
-    const text = capped ? live.slice(live.indexOf("\n") + 1) : live
+    const text = step.liveOutput ?? ""
     return {
       command,
       end: { kind: step.status === "running" ? "running" : "stopped" },
       head: withoutLineEnd(text),
       tail: null,
-      cut: capped ? { at: "start" } : null,
+      cut: step.liveCut ? { at: "start" } : null,
       text,
     }
   }

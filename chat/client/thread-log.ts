@@ -342,6 +342,7 @@ function deltaFrame(
           toolUseId: frame.toolUseId,
           text: frame.text,
           ...(frame.cut ? { cut: true as const } : {}),
+          ...(frame.replace ? { replace: true as const } : {}),
         }
       : frame.kind === "command"
         ? {

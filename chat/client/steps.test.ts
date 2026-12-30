@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test"
 
-import { LIVE_OUTPUT_CHARS, type StreamStep } from "./run-stream"
 import {
   commandLine,
   diffView,
   partialCommandLine,
   terminalView,
 } from "./steps"
+
+import type { StreamStep } from "./run-stream"
 
 // A long output as the block reads it: the first 10 000 and the last 20 000
 // characters, with the cut line between them.
@@ -108,15 +109,6 @@ describe("terminalView", () => {
     expect(terminalView({ ...running, status: "stopped" }).end).toEqual({
       kind: "stopped",
     })
-    // At the cap the start is gone, and the first line can be a part of one.
-    const capped = `half a line\n${"x".repeat(LIVE_OUTPUT_CHARS)}`.slice(
-      -LIVE_OUTPUT_CHARS,
-    )
-    const view = terminalView(
-      tool({ status: "running", liveOutput: capped, liveCut: true }),
-    )
-    expect(view.cut).toEqual({ at: "start" })
-    expect(view.head.startsWith("x")).toBe(true)
   })
 
   test("a command of more lines shows its first line on the line of the step", () => {

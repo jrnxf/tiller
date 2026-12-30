@@ -41,7 +41,7 @@ The spec is a success when all of these are true:
 | An approval may carry `options`, each `{id, label, kind}`. The kind is `allow_once`, `allow_always`, `reject_once` or `reject_always` | `chat/protocol/events.ts` (`ApprovalEvent`) |
 | `rate_limit.sample` holds `window` (a free string or null), `utilization` from 0 to 1, `resetsAt` in unix seconds, and `status` | `chat/protocol/events.ts`, `chat/protocol/schema.ts` line 298 |
 | The mapper writes one `rate_limit.sample` for each window of the Claude stream | `chat/server/mapper.ts` (`onRateLimit`) |
-| `tool.output` is a live delta for the output of a tool. "No runner sends it now" | `chat/protocol/events.ts` |
+| `tool.output` is a live delta for the output of a tool. `runner/drivers/live-output.ts` limits its rate and size, and takes the terminal codes and the secrets out | `chat/protocol/events.ts` |
 | Protocol rule 7: an added event type or an added optional field keeps the version. A reader skips a type it does not know | Thread protocol spec section 4 |
 | A change that breaks rule 7 takes the next version. `GET /v1/info` gives the lowest and the highest version of a source. An app sends `Protocol-Version` on each request, and a source that does not speak it answers "update the app" or "update the server". How long a source keeps an old version belongs to the spec of the phone app | Thread protocol spec section 5.10, `chat/protocol/version.ts` (`PROTOCOL_VERSION = 1`) |
 | The app shows "Update the app to read this runner." or "Update the runner." when the versions do not meet, and keeps its last data, read only | Desktop shell spec section 5.5 (the Version row), `chat/client/threads/wire.ts` |

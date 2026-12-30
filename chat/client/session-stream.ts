@@ -453,6 +453,7 @@ function reduceFrame(
               toolUseId: frame.toolUseId,
               text: frame.text,
               ...(frame.cut ? { cut: true as const } : {}),
+              ...(frame.replace ? { replace: true as const } : {}),
             }
           : frame.kind === "command"
             ? {
@@ -596,6 +597,7 @@ export function parseSseFrame(
         toolUseId: output.toolUseId,
         text: output.text,
         ...(output.cut ? { cut: true as const } : {}),
+        ...(output.replace ? { replace: true as const } : {}),
       }
     }
     case "command.delta": {

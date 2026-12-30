@@ -1,0 +1,249 @@
+// The live output of a command, made fit for a page. An agent sends what the
+// command prints: 100 MB in a second, colors, a progress bar, or a key of the
+// environment. Each driver gives its raw output to this one place, so one
+// set of limits and one redact hold for each agent.
+
+import { scrubValues, secretsOf } from "./scrub"
+import { plainText, unfinishedAt } from "./terminal-text"
+
+import type { ToolOutputEvent } from "@jrnxf/tiller/chat/protocol"
+
+import type { DriverSink } from "../queue/types"
+
+type Timers = {
+  set(run: () => void, ms: number): unknown
+  clear(handle: unknown): void
+}
+
+/**
+ * The most characters that a call keeps, and that a page shows. A text over
+ * it loses its start down to `KEEP_CHARS`, so a long output is cut once in a
+ * while and not with each line.
+ */
+export const LIVE_MAX_CHARS = 24_000
+const KEEP_CHARS = 12_000
+
+// The most raw characters that wait for the next update.
+const RAW_CHARS = 64_000
+
+// The shortest time between two updates of one call, and the characters that
+// go out for each ms of it. A large update makes the next one wait longer,
+// so one call sends about 32,000 characters each second at most.
+const UPDATE_MS = 250
+const CHARS_PER_MS = 32
+
+// A line longer than this counts as one with no end.
+const LINE_CHARS = 4096
+
+// What a line with no end loses at a cut: half of a word can be half of a
+// password.
+const BLIND_CHARS = 1024
+
+// The shortest start of a secret that waits for its rest, as in the redact
+// of the thread token.
+const PIECE_CHARS = 6
+
+type Call = {
+  delta: ToolOutputEvent
+  secrets: readonly string[]
+  /** What came after the last update, as the command wrote it. */
+  raw: string
+  /** True when characters between `text` and `raw` are gone. */
+  gap: boolean
+  /** The plain text so far, with its secrets. It never leaves this file. */
+  text: string
+  /** True when the start of the output is not in `text`. */
+  cut: boolean
+  /** What the page has. */
+  shown: string
+  shownCut: boolean
+  /** The pause after an update. */
+  pause: unknown
+  /** True when output came in the pause. */
+  waits: boolean
+}
+
+/**
+ * A sink that shapes each `tool.output`: at most one update each 250ms for a
+ * call, the last 24,000 characters at most, plain text, and no secret of the
+ * environment. The other calls go through as they are.
+ *
+ * It holds back the end of a text that can still become a secret. It cuts
+ * the raw text and redacts after it, and a cut text starts at a new line, so
+ * no part of a secret shows.
+ */
+export function liveOutputSink(
+  sink: DriverSink,
+  timers: Timers,
+  own: Readonly<Record<string, string>> = {},
+): DriverSink {
+  const turns = new Map<string, Map<string, Call>>()
+
+  function take(turn: string, delta: ToolOutputEvent) {
+    let calls = turns.get(turn)
+    if (calls === undefined) {
+      calls = new Map()
+      turns.set(turn, calls)
+    }
+    let call = calls.get(delta.toolUseId)
+    if (call === undefined) {
+      call = {
+        delta,
+        secrets: secretsOf(process.env, own),
+        raw: "",
+        gap: false,
+        text: "",
+        cut: false,
+        shown: "",
+        shownCut: false,
+        pause: null,
+        waits: false,
+      }
+      calls.set(delta.toolUseId, call)
+    }
+    call.delta = delta
+    if (delta.cut === true || delta.replace === true) {
+      call.raw = ""
+      call.text = ""
+      call.cut = false
+      call.gap = delta.cut === true
+    }
+    call.raw += delta.text
+    if (call.raw.length > 2 * RAW_CHARS) {
+      call.raw = call.raw.slice(-RAW_CHARS)
+      call.gap = true
+    }
+    if (call.pause === null) update(turn, call)
+    else call.waits = true
+  }
+
+  function update(turn: string, call: Call) {
+    call.waits = false
+    read(call)
+    const text = scrubValues(
+      call.text.slice(0, heldAt(call.text, call.secrets)),
+      call.secrets,
+    )
+    // A cut can leave no text that is safe to show. The old text stays.
+    if (text === "") return
+    const adds = call.cut === call.shownCut && text.startsWith(call.shown)
+    if (adds && text.length === call.shown.length) return
+    const { cut: _cut, replace: _replace, ...delta } = call.delta
+    const sent = adds ? text.slice(call.shown.length) : text
+    call.shown = text
+    call.shownCut = call.cut
+    call.pause = timers.set(
+      () => {
+        call.pause = null
+        if (call.waits) update(turn, call)
+      },
+      Math.max(UPDATE_MS, sent.length / CHARS_PER_MS),
+    )
+    sink.live(turn, {
+      ...delta,
+      text: sent,
+      ...(adds ? {} : call.cut ? { cut: true } : { replace: true }),
+    })
+  }
+
+  /** Ends a call. `rest` sends what waits, for a call with no result. */
+  function close(turn: string, call: Call, rest: boolean) {
+    if (call.pause !== null) timers.clear(call.pause)
+    turns.get(turn)?.delete(call.delta.toolUseId)
+    if (!rest || !call.waits) return
+    update(turn, call)
+    if (call.pause !== null) timers.clear(call.pause)
+  }
+
+  return {
+    ...sink,
+    live(turn, delta) {
+      if (delta.type === "tool.output") take(turn, delta)
+      else sink.live(turn, delta)
+    },
+    event(turn, event) {
+      // The result holds the whole output, so nothing live comes after it.
+      if (event.type === "tool.result" || event.type === "step.end") {
+        for (const call of turns.get(turn)?.values() ?? []) {
+          if (call.delta.step !== event.step) continue
+          close(turn, call, event.type === "step.end")
+        }
+      }
+      sink.event(turn, event)
+    },
+    ended(turn, outcome) {
+      for (const call of turns.get(turn)?.values() ?? []) {
+        close(turn, call, true)
+      }
+      turns.delete(turn)
+      sink.ended(turn, outcome)
+    },
+  }
+}
+
+/** Puts the raw text into the plain text, and cuts a text that is too long. */
+function read(call: Call) {
+  const end = unfinishedAt(call.raw)
+  const raw = call.raw.slice(0, end)
+  call.raw = call.raw.slice(end)
+  if (call.gap) call.text = ""
+  // The last line can go on, or start again.
+  const line = call.text.lastIndexOf("\n") + 1
+  call.text = call.text.slice(0, line) + plainText(call.text.slice(line) + raw)
+  if (call.gap) {
+    call.text = call.text.slice(safeStart(call.text, 0, call.secrets))
+    call.cut = true
+    call.gap = false
+  }
+  if (call.text.length > LIVE_MAX_CHARS) {
+    const from = call.text.length - KEEP_CHARS
+    call.text = call.text.slice(safeStart(call.text, from, call.secrets))
+    call.cut = true
+  }
+}
+
+/**
+ * The first place at or after `from` where a text can start with no part of
+ * a secret in front: the start of a line. A line with no end has no such
+ * place, so it loses more than the longest secret.
+ */
+function safeStart(text: string, from: number, secrets: readonly string[]) {
+  // A secret of more lines can start before the text.
+  const lines = secrets.find((secret) => secret.includes("\n"))?.length ?? 0
+  const line = text.indexOf("\n", from + lines)
+  let start =
+    line >= 0 && line - from - lines < LINE_CHARS
+      ? line + 1
+      : from + Math.max(BLIND_CHARS, secrets[0]?.length ?? 0)
+  // A secret can go over the start: then the text starts after it.
+  for (let moved = true; moved;) {
+    moved = false
+    for (const secret of secrets) {
+      const at = text.indexOf(secret, Math.max(0, start - secret.length + 1))
+      if (at < 0 || at >= start) continue
+      start = at + secret.length
+      moved = true
+    }
+  }
+  // Not in the middle of an emoji.
+  return /^[\uDC00-\uDFFF]/.test(text.slice(start, start + 1))
+    ? start + 1
+    : start
+}
+
+/** Where the end of the text starts that can still become a secret. */
+function heldAt(text: string, secrets: readonly string[]): number {
+  let held = text.length
+  for (const secret of secrets) {
+    const most = Math.min(secret.length - 1, text.length)
+    for (let length = most; length >= PIECE_CHARS; length--) {
+      if (!text.endsWith(secret.slice(0, length))) continue
+      held = Math.min(held, text.length - length)
+      break
+    }
+  }
+  // The user part of a URL ends at its `@`: `https://user:password@host`.
+  const url = text.lastIndexOf("://") + 3
+  if (url > 2 && !/[\s/@]/.test(text.slice(url))) held = Math.min(held, url)
+  return held
+}

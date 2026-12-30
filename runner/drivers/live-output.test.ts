@@ -1,0 +1,199 @@
+import { afterEach, expect, test } from "bun:test"
+
+import { recordingSink } from "./contract"
+import { liveOutputSink } from "./live-output"
+
+import type { ToolOutputEvent } from "@jrnxf/tiller/chat/protocol"
+
+// A secret of the environment, with a name that says so.
+const secret = "hunter2-hunter2-hunter2"
+
+afterEach(() => {
+  delete process.env["LIVE_TEST_TOKEN"]
+})
+
+/** A call on a clock that the test moves, and what a page shows of it. */
+function start() {
+  process.env["LIVE_TEST_TOKEN"] = secret
+  const record = recordingSink()
+  let now = 0
+  const waiting = new Map<number, { at: number; run: () => void }>()
+  let ids = 0
+  const sink = liveOutputSink(record.sink, {
+    set(run, ms) {
+      waiting.set(++ids, { at: now + ms, run })
+      return ids
+    },
+    clear: (id) => void waiting.delete(id as number),
+  })
+  const deltas = () =>
+    record.calls.flatMap((call) =>
+      call.kind === "live" && call.delta.type === "tool.output"
+        ? [call.delta]
+        : [],
+    )
+  return {
+    sink,
+    deltas,
+    print(text: string, more: Partial<ToolOutputEvent> = {}) {
+      sink.live("t1", {
+        type: "tool.output",
+        step: 1,
+        toolUseId: "c1",
+        text,
+        ...more,
+        stored: false,
+      })
+    },
+    /** Moves the clock, and runs each timer that is due. */
+    pass(ms: number) {
+      now += ms
+      for (const [id, timer] of waiting) {
+        if (timer.at > now) continue
+        waiting.delete(id)
+        timer.run()
+      }
+    },
+    /** The text on the page, as a client puts it together. */
+    page: () =>
+      deltas().reduce(
+        (text, one) => (one.cut || one.replace ? "" : text) + one.text,
+        "",
+      ),
+  }
+}
+
+// Bug: a command that prints 100 MB fills the wire and the memory of the page.
+test("a command that floods sends little, and the page has its last lines", () => {
+  const call = start()
+  const lines = `${"x".repeat(99)}\n`.repeat(100)
+  // 100 MB in ten seconds.
+  for (let ms = 0; ms < 10_000; ms++) {
+    call.print(lines)
+    call.pass(1)
+  }
+  call.print("the last line\n")
+  call.pass(1000)
+  const sent = call.deltas().reduce((sum, one) => sum + one.text.length, 0)
+  expect(sent).toBeLessThan(500_000)
+  expect(call.deltas().length).toBeLessThan(45)
+  expect(call.page().endsWith("x\nthe last line\n")).toBe(true)
+  expect(call.page().length).toBeLessThanOrEqual(24_000)
+})
+
+// Bug: a page shows a key of the environment while a command runs, as the
+// key came in two parts, had a color in it, or lost its start at a cut.
+test("no part of a secret shows in the live output", () => {
+  const parts: [string, (call: ReturnType<typeof start>) => void][] = [
+    [
+      "in two parts",
+      (call) => {
+        call.print(`KEY=${secret.slice(0, 12)}`)
+        call.pass(1000)
+        call.print(`${secret.slice(12)}\nnext\n`)
+      },
+    ],
+    [
+      "with a color in it",
+      (call) => {
+        call.print(`${secret.slice(0, 12)}\u001b[3`)
+        call.pass(1000)
+        call.print(`1m${secret.slice(12)}\u001b[0m\nnext\n`)
+      },
+    ],
+    [
+      "at each place of a cut, in one line with no end",
+      (call) => {
+        for (let step = 0; step < 60; step++) {
+          call.print(`${secret} `.repeat(397) + "z".repeat(step))
+          call.pass(1000)
+        }
+        call.print("next\n")
+      },
+    ],
+    [
+      "at the start of an output that the agent cut",
+      (call) => call.print(`${secret.slice(5)}\nnext\n`, { cut: true }),
+    ],
+    [
+      "in a URL",
+      (call) => {
+        call.print("clone https://me:pass")
+        call.pass(1000)
+        call.print("word-hunter2-@example.com/a\nnext\n")
+      },
+    ],
+  ]
+  for (const [name, run] of parts) {
+    const call = start()
+    run(call)
+    call.pass(1000)
+    // Each state of the page, and not only the last one.
+    const all = call
+      .deltas()
+      .map((one) => one.text)
+      .join("")
+    for (let at = 0; at + 7 <= secret.length; at++) {
+      expect(all, name).not.toContain(secret.slice(at, at + 7))
+    }
+    expect(call.page(), name).toContain("next")
+  }
+})
+
+// Bug: a progress bar shows each of its states in one long line, and colors
+// show as codes.
+test("a progress bar shows its last state, with no codes", () => {
+  const call = start()
+  call.print("\u001b[32mget 漢字 🎉\u001b[0m\r\n")
+  for (let at = 1; at <= 40; at++) {
+    call.print(`\r${at}%`)
+    call.pass(100)
+  }
+  call.pass(1000)
+  expect(call.page()).toBe("get 漢字 🎉\n40%")
+  expect(call.deltas().some((one) => one.cut)).toBe(false)
+  call.print("\r\ndone\n")
+  call.pass(1000)
+  expect(call.page()).toBe("get 漢字 🎉\n40%\ndone\n")
+})
+
+// Bug: a base64 of a large file is one line, so the live output stays empty.
+test("a line with no end shows its last part", () => {
+  const call = start()
+  for (let at = 0; at < 100; at++) {
+    call.print(`${at}`.padStart(1000, "a"))
+    call.pass(1000)
+  }
+  expect(call.page().endsWith("a99")).toBe(true)
+  expect(call.page().length).toBeGreaterThan(5000)
+})
+
+// Bug: a late timer opens the output of a call again after its result, or a
+// stop loses the last lines that a command printed.
+test("the end of a call sends what waits only when no result has it", () => {
+  const end = {
+    type: "step.end",
+    step: 1,
+    kind: "tool",
+    durationMs: 1,
+  } as const
+  const done = start()
+  done.print("one\n")
+  done.print("two\n")
+  done.sink.event("t1", {
+    type: "tool.result",
+    step: 1,
+    toolUseId: "c1",
+    isError: false,
+    output: "one\ntwo\n",
+  })
+  done.sink.event("t1", { ...end, status: "done" })
+  done.pass(1000)
+  expect(done.page()).toBe("one\n")
+
+  const stopped = start()
+  stopped.print("one\n")
+  stopped.print("two\n")
+  stopped.sink.event("t1", { ...end, status: "stopped" })
+  expect(stopped.page()).toBe("one\ntwo\n")
+})

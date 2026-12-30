@@ -1,0 +1,38 @@
+// The output of a command as plain text. A command writes for a terminal:
+// colors, cursor moves, titles, and progress bars that write one line again
+// and again.
+
+// The color and cursor sequences of a terminal (CSI), and its titles (OSC).
+const sequences =
+  // oxlint-disable-next-line no-control-regex -- these are the characters to remove
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[@-Z\\^_])/g
+// oxlint-disable-next-line no-control-regex -- these are the characters to remove
+const controls = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
+
+// A sequence that has no end yet, or a carriage return whose next character
+// did not come: only that character says if the line starts again.
+const unfinished =
+  // oxlint-disable-next-line no-control-regex -- these are the characters to find
+  /(?:\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]*\u001b?)?|\r+)$/
+
+// A title with no end must not hold back the output after it.
+const unfinishedMax = 1024
+
+/** The text as a terminal ends with it: a progress line keeps its last state. */
+export function plainText(raw: string): string {
+  return raw
+    .replaceAll(sequences, "")
+    .split("\n")
+    .map((line) => {
+      const kept = line.replace(/\r+$/, "")
+      return kept.slice(kept.lastIndexOf("\r") + 1).replaceAll(controls, "")
+    })
+    .join("\n")
+}
+
+/** Where a sequence with no end yet starts, or the length of the text. */
+export function unfinishedAt(raw: string): number {
+  const from = Math.max(0, raw.length - unfinishedMax)
+  const found = unfinished.exec(raw.slice(from))
+  return found === null ? raw.length : from + found.index
+}

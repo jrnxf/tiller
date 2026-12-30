@@ -868,6 +868,8 @@ export type SessionFrame<E extends { type: string } = SessionEvent> =
       text: string
       /** The host skipped output: the text replaces what the page has. */
       cut?: true
+      /** The text is the whole output so far: it replaces what the page has. */
+      replace?: true
       segment?: string
     }
   | {
