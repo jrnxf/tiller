@@ -173,6 +173,36 @@ test("Archive, then Unarchive in the Archived view, sends two thread.update", as
   ).toBeVisible()
 })
 
+// Value score: 75. A letter in an open thread settled or snoozed it, or got
+// lost. The menu bar owns undo and paste, so only the shell shows that a
+// chord undoes no text and that a paste reaches the field.
+test("in an open thread, letters go to the field, and the chords snooze and settle", async () => {
+  const before = commands().length
+  const sent = () => commands().slice(before)
+  await page
+    .locator('[data-slot="thin-row"]', { hasText: "Thread idle" })
+    .click()
+  const field = page.getByRole("textbox", { name: "Message" })
+  await expect(field).toBeVisible()
+  await field.evaluate((element) => element.ownerDocument.body.focus())
+  await page.keyboard.type("se")
+  await expect(field).toBeFocused()
+  await expect(field).toHaveText("se")
+  await field.blur()
+  await app.evaluate(({ clipboard }) => clipboard.writeText(" pasted"))
+  await page.keyboard.press("ControlOrMeta+v")
+  await expect(field).toHaveText("se pasted")
+  expect(sent()).toEqual([])
+
+  await page.keyboard.press("ControlOrMeta+Alt+z")
+  await expect.poll(sent).toEqual(["thread.snooze"])
+  await page.keyboard.press("ControlOrMeta+Alt+e")
+  await expect.poll(sent).toEqual(["thread.snooze", "thread.settle"])
+  await expect(field).toHaveText("se pasted")
+  await field.clear()
+  runner.write(idle)
+})
+
 test("Settle sends one thread.settle, and the row leaves the active list", async () => {
   const before = commands().length
   await pick("Thread idle", "Settle")

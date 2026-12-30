@@ -48,4 +48,23 @@ describe("matchesKey", () => {
     expect(press(true)).toBe(true)
     expect(press(false)).toBe(false)
   })
+
+  // The bug: ⌥E is a dead key on a US Mac, so the press names no letter.
+  test("⌘⌥E settles the thread with a dead key", () => {
+    const event = {
+      key: "Dead",
+      code: "KeyE",
+      altKey: true,
+      shiftKey: false,
+      metaKey: false,
+      ctrlKey: false,
+    }
+    const presses = [
+      { ...event, metaKey: true },
+      { ...event, ctrlKey: true },
+    ]
+    expect(
+      presses.some((one) => matchesKey(one as KeyboardEvent, "thread-settle")),
+    ).toBe(true)
+  })
 })

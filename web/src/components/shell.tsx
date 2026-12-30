@@ -335,7 +335,7 @@ function ShellBody() {
   useMarkSeen(openId)
   useOpenThread(openId)
   const fullList = useFullList()
-  const { shrink: shrinkFullList } = fullList
+  const { shrink: shrinkFullList, full: fullListOpen } = fullList
   const closeSheet = React.useCallback(() => setSheetOpen(false), [])
 
   // Another page shrinks the full list: the page opens under it.
@@ -537,7 +537,9 @@ function ShellBody() {
         if (
           menuCommandOf(event) !== null ||
           matchesKey(event, "palette") ||
-          matchesKey(event, "review")
+          matchesKey(event, "review") ||
+          matchesKey(event, "thread-settle") ||
+          matchesKey(event, "thread-snooze")
         ) {
           event.preventDefault()
         }
@@ -570,6 +572,17 @@ function ShellBody() {
         else openReview()
         return
       }
+      // The open thread settles and snoozes from its field too. A second
+      // press takes the thread back, or wakes it. The full list covers the
+      // thread, so its own keys work there.
+      const settles = matchesKey(event, "thread-settle")
+      if (settles || matchesKey(event, "thread-snooze")) {
+        event.preventDefault()
+        if (openThread === undefined || fullListOpen || layerOpen()) return
+        if (settles) void rowActions.toggleSettled(openThread)
+        else void rowActions.toggleSnoozed(openThread)
+        return
+      }
       const key = shortcutKey(event)
       if (key === null) return
       // Esc closes the top layer (spec 5.16). Base UI closes a dialog, a
@@ -587,20 +600,9 @@ function ShellBody() {
         }
         return
       }
-      // S snoozes the open thread until tomorrow, and wakes a snoozed one.
-      if (isKey(key, "snooze") && openThread !== undefined) {
-        event.preventDefault()
-        void rowActions.toggleSnoozed(openThread)
-        return
-      }
-      // E settles the open thread, and takes a settled one back.
-      if (isKey(key, "settle") && openThread !== undefined) {
-        event.preventDefault()
-        void rowActions.toggleSettled(openThread)
-        return
-      }
-      // V goes to the next view of the open thread, as its switch does.
-      // In the review, V marks the file.
+      // V goes from Tree or Timeline to the next view of the open thread, as
+      // its switch does. In the chat the field takes the letter, and in the
+      // review V marks the file.
       if (isKey(key, "thread-view-next") && hasViews && !reviewing) {
         event.preventDefault()
         showThreadView(nextThreadView(threadView))
@@ -621,6 +623,7 @@ function ShellBody() {
     archivedOpen,
     needsOnly,
     openThread,
+    fullListOpen,
     rowActions,
     closeSheet,
     hasViews,

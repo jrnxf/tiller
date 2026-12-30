@@ -485,14 +485,17 @@ The new routes are `/agents`, `/machines` and `/repositories`, one for each Work
 | ⌘⌥S | Open Automations ([automations](../automations/spec.md) section 5.15) | Anywhere | No product found. A pick of the automations spec |
 | ⌘/ | Show the list of keys | Anywhere | Codex |
 | ⌃` | Show or hide the terminal (thread screens section 5.16) | A thread of this Mac | VS Code, Cursor, Zed |
-| S | Snooze the open or marked thread until tomorrow, or wake it (section 5.17) | A thread, full list | No product found. A pick of this draft |
-| E | Settle the open or marked thread, or take it back ([thread sections](../thread-sections/spec.md), section 4.10) | A thread, full list | A pick |
+| ⌘⌥Z | Snooze the open thread until tomorrow, or wake it (section 5.17) | A thread | A pick |
+| ⌘⌥E | Settle the open thread, or take it back ([thread sections](../thread-sections/spec.md), section 4.10) | A thread | A pick |
+| S | Snooze the marked thread until tomorrow, or wake it (section 5.17) | Full list | No product found. A pick of this draft |
+| E | Settle the marked thread, or take it back | Full list | A pick |
 | ↑ ↓ | Move the keyboard mark | Full list, palette | All |
 | j k | Move the keyboard mark | Full list | No product found. A pick of this draft |
 | Enter | Open the marked row | Full list, palette | All |
 | Esc | Close the top layer: dialog, menu, palette, full list, the "Needs you" filter, Workspace screen, in that order | Anywhere | All |
 
 - One-key keys (j, k, S) work only outside a text field and with no layer open (`isShortcut` of today).
+- In the chat of an open thread, a letter moves the focus to the field and types there (the owner's pick, 2026-12-30). A dead key, an input method and ⌘V do too. So the one-key V and N type a letter in the chat. V still works from Tree and Timeline, and N on each other screen. An open layer, another field, the terminal, a question card and the review keep their keys. Space still scrolls the page or presses a button.
 - The composer keys (Enter to send) are the spec of the thread screens.
 - One table in `web/` holds the map. The menus, the key list (⌘/) and the palette read it.
 
@@ -505,8 +508,8 @@ The new routes are `/agents`, `/machines` and `/repositories`, one for each Work
 - **Go.** Next thread, Previous thread, Automations (⌘⌥S), the five Workspace screens.
 - **Window** and **Help**, with the standard roles. Help opens the key list.
 - **A row menu** (⋯ and right-click on a row or a band): Open, Rename, Copy link, Pin, Settle, Snooze, Archive (`thread.update` with `archived`), Delete (`thread.delete`, after a confirm dialog). The menu is the same on both kinds of thread.
-- **Snooze.** One item: "Snooze until tomorrow" (09:00), with the key `S`. A snoozed thread has the item "Wake now". The runner of the thread holds the snooze, so each device shows the same. A snooze ends at its time, or when the thread asks, needs an approval or fails. The rule is in the [thread sections](../thread-sections/spec.md) spec (section 4.4), and the reasons are in [decision 0025](../../decisions/0025-a-thread-settles-and-snoozes-in-the-runner.md).
-- **Settle.** One item, with the key `E`. It replaced "Dismiss", which archived the thread. A settled thread leaves the groups and shows at the end of the list ([thread sections](../thread-sections/spec.md), sections 4.3 to 4.7).
+- **Snooze.** One item: "Snooze until tomorrow" (09:00), with the key ⌘⌥Z on the open thread and `S` in the full list. A snoozed thread has the item "Wake now". The runner of the thread holds the snooze, so each device shows the same. A snooze ends at its time, or when the thread asks, needs an approval or fails. The rule is in the [thread sections](../thread-sections/spec.md) spec (section 4.4), and the reasons are in [decision 0025](../../decisions/0025-a-thread-settles-and-snoozes-in-the-runner.md).
+- **Settle.** One item, with the key ⌘⌥E on the open thread and `E` in the full list. It replaced "Dismiss", which archived the thread. A settled thread leaves the groups and shows at the end of the list ([thread sections](../thread-sections/spec.md), sections 4.3 to 4.7).
 - **The Archived view.** The palette entry "Archived threads" opens the list of archived threads. Its row menu has Unarchive (`thread.update` with `archived` off) in place of Archive. Esc goes back to the list.
 - **The Dock menu.** New thread, and the threads that need you, at most 5.
 - **The menu bar item.** It shows when "Show the app in" is Menu bar or Both (section 5.14). The main process draws it with a `Tray`. A `Tray` needs an image (section 2), so the bundle holds a template image for it. The icon stays in view at a count of 0. Its title is the needs-you count, with no title at 0. Its menu holds what the Dock menu holds: New thread and the threads that need you, at most 5. Then "Show the window" and "Quit". A click on a thread opens the window on it. A click on the item opens the menu only. The window shows through "Show the window". ChatGPT offers the Dock, the menu bar, or both (section 2).

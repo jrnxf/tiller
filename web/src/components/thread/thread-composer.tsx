@@ -79,6 +79,7 @@ import { DeliveryLine, type DeliveryAction } from "./thread-lines"
 import { PlusSheet, plusSheetHasRows } from "./thread-phone"
 import { ThreadMessage } from "./thread-reference"
 import { useThreadView } from "./thread-view"
+import { useTypeToField } from "./type-to-field"
 import { isMedia } from "@/api/attachments"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
@@ -408,6 +409,9 @@ export function ThreadComposer({
   })
   const { files, refs, hold } = draftFiles
   const editor = React.useRef<EditorHandle>(null)
+  const focusEditor = React.useCallback(() => editor.current?.focus(), [])
+  // In the dock of the review, the letters are the keys of the review.
+  useTypeToField(field, focusEditor, !docked)
   const view = useFileViewer()
   const queries = useQueryClient()
   const addFiles = (picked: File[]) =>

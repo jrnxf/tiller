@@ -138,8 +138,8 @@ export function inTurn({ state }: ThreadSummary): boolean {
 }
 
 /**
- * The actions of a row, each with its toast. The S key uses
- * `toggleSnoozed`, and the E key uses `toggleSettled`.
+ * The actions of a row, each with its toast. The snooze keys use
+ * `toggleSnoozed`, and the settle keys use `toggleSettled`.
  */
 export function useRowActions() {
   const list = useThreadList()
@@ -471,8 +471,8 @@ function ArmedRowMenu({
     return () => clearTimeout(timer)
   }, [open, settled])
 
-  const settleKey = keyLabel(keyRow("settle").chord)
-  const snoozeKey = keyLabel(keyRow("snooze").chord)
+  const settleKey = keyLabel(keyRow("thread-settle").chord)
+  const snoozeKey = keyLabel(keyRow("thread-snooze").chord)
   return (
     <>
       <DropdownMenu
