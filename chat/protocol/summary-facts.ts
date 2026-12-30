@@ -46,6 +46,7 @@ import type {
   CostEvent,
   JsonObject,
   QuestionEvent,
+  QuestionUpdateEvent,
   ResultEvent,
   RunCancelEvent,
   StepEndEvent,
@@ -120,7 +121,10 @@ type TurnMore = {
 /** The events since the last `result`, for a `result` outside a turn. */
 type Segment = { fold: TurnFold; more: TurnMore }
 
-/** The latest event of an approval card, and its words for its answer. */
+/**
+ * The latest event of an approval card or a question card, and the words of
+ * an approval card for its answer.
+ */
 type Ask = { latest: LatestEvent; asked: string | null }
 
 /** The state of the fold of one log. `summaryFacts` changes it in place. */
@@ -132,7 +136,7 @@ export type SummaryFold = {
   more: Map<string, TurnMore>
   /** The tool of each card of the log, by the id of the card. */
   tools: Map<string, string>
-  /** Each approval card with no answer yet, by its id. */
+  /** Each approval card and question card with no answer yet, by its id. */
   asks: Map<string, Ask>
   /** The events after the last `result`, in any turn or none. */
   segment: Segment
@@ -494,8 +498,8 @@ function replyOf(
 }
 
 /**
- * The latest event after an entry of an approval card, or null when the entry
- * changes none. A card that got its answer asks for nothing: a row that shows
+ * The latest event after an entry of a card, or null when the entry changes
+ * none. A card that got its answer asks for nothing: a row that shows
  * it goes to the newest card that still waits, else to the call of the card.
  * A call that the owner denied, or whose card closed, never runs, so the row
  * says the answer and not the call.
@@ -511,8 +515,13 @@ function askOf(
     const asked = words === null ? null : latestText(words)
     fold.asks.set(card.id, { latest, asked })
   }
-  if (event.type !== "approval.update") return null
-  const { id, state } = event as ApprovalUpdateEvent
+  if (event.type === "question" && latest !== null) {
+    fold.asks.set((event as QuestionEvent).id, { latest, asked: null })
+  }
+  if (event.type !== "approval.update" && event.type !== "question.update") {
+    return null
+  }
+  const { id, state } = event as ApprovalUpdateEvent | QuestionUpdateEvent
   const ask = fold.asks.get(id)
   fold.asks.delete(id)
   if (ask === undefined || fold.facts.latestEvent !== ask.latest) return null
