@@ -660,6 +660,8 @@ test("a file that is no whole image of a fair size reaches the reply", async () 
   const s = setup()
   const place = tempFolder("chat-show-place-")
   const png = pngOf(40, 30)
+  // One wrong byte in the pixels: a browser shows a blank or a wrong image.
+  const damaged = png.with(41, 0)
   const files: [name: string, bytes: string | Uint8Array, why: string][] = [
     ["key.png", "the private key", "its content is not a PNG"],
     ["chart.svg", "<svg><script>alert(1)</script></svg>", "save a PNG of it"],
@@ -670,6 +672,7 @@ test("a file that is no whole image of a fair size reaches the reply", async () 
       "not a whole one",
     ],
     ["cut.png", png.subarray(0, -4), "not a whole one"],
+    ["damaged.png", damaged, "not a whole one"],
     ["bomb.png", pngOf(30_000, 30_000), "at most 50 million"],
     ["film.gif", animationOf("gif", 3_001), "more than 3000 frames"],
     ["large.png", pngOf(40, 30, 10 * MIB + 1), "at most 10 MiB"],

@@ -487,15 +487,21 @@ The new routes are `/agents`, `/machines` and `/repositories`, one for each Work
 | ⌃` | Show or hide the terminal (thread screens section 5.16) | A thread of this Mac | VS Code, Cursor, Zed |
 | ⌘⌥Z | Snooze the open thread until tomorrow, or wake it (section 5.17) | A thread | A pick |
 | ⌘⌥E | Settle the open thread, or take it back ([thread sections](../thread-sections/spec.md), section 4.10) | A thread | A pick |
+| ⌘↵ | Approve the command of the approval card once. Never the lasting grant | A thread, with an empty field and the command in view | A pick |
+| ⌘⌫ | Deny the command of the approval card | A thread, with an empty field | A pick |
 | S | Snooze the marked thread until tomorrow, or wake it (section 5.17) | Full list | No product found. A pick of this draft |
 | E | Settle the marked thread, or take it back | Full list | A pick |
 | ↑ ↓ | Move the keyboard mark | Full list, palette | All |
 | j k | Move the keyboard mark | Full list | No product found. A pick of this draft |
 | Enter | Open the marked row | Full list, palette | All |
 | Esc | Close the top layer: dialog, menu, palette, full list, the "Needs you" filter, Workspace screen, in that order | Anywhere | All |
+| Esc | Stop the turn, as the Stop button does | The field of a thread | Claude Code |
 
 - One-key keys (j, k, S) work only outside a text field and with no layer open (`isShortcut` of today).
 - In the chat of an open thread, a letter moves the focus to the field and types there (the owner's pick, 2026-12-30). A dead key, an input method and ⌘V do too. So the one-key V and N type a letter in the chat, and New thread shows no N there. V still works from Tree and Timeline, and N on each other screen. An open layer, another field, the terminal, a question card and the review keep their keys. A selection with its "Add note" button is no layer, but the open note form is. Space still scrolls the page or presses a button.
+- ⌘↵ and ⌘⌫ press the button of the approval card, and only where a click would press it. The card must stand in view, with the same command and an empty field, for 1 second first. So a press for another card, or a second press of ⌘↵ that queued a message, answers nothing. The time starts again when another card shows, a dialog or a page covered the card, or the window came to the front. A held key does nothing. On a link, the keys stay with the browser (⌘↵ opens a new tab), except on the row of the open thread, where a click leaves the focus. A phone has no such keys.
+- ⌘↵ also needs the start of what it approves in view, above the buttons and their fade: the buttons stay at the end of the card while a long text pushes the command under them. That start is the "Command" row, else the first row that is not about the ask itself ("Why", "Session", "Cut"), else the pull request, the changes, the effect (from its command line, if it has one), the question or the head. While it is out of view, a press does nothing and the key is dim. The 1 second starts again when it comes into view. ⌘⌫ does not need it.
+- Esc in the field stops the turn when no layer and no list of the field is open. A press that closes one, a held key and an input method never stop the turn. A draft stays in the field. For 1 second after a stop, Esc does nothing, so a double press does not stop the turn of the queued message. In the review, Esc closes the review.
 - The composer keys (Enter to send) are the spec of the thread screens.
 - One table in `web/` holds the map. The menus, the key list (⌘/) and the palette read it.
 

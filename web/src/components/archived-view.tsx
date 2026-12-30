@@ -27,6 +27,7 @@ import {
 } from "@/components/runner-state"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SidebarTop } from "@/components/window-bar"
+import { OPEN_ROW } from "@/lib/shortcut"
 import { cn } from "@/lib/utils"
 
 function ArchivedRow({
@@ -50,6 +51,7 @@ function ArchivedRow({
         data-thread={summary.id}
         data-selected={selected || undefined}
         aria-current={selected ? "page" : undefined}
+        {...{ [OPEN_ROW]: selected || undefined }}
         className="col-start-1 row-start-1 flex min-w-0 flex-col gap-1 rounded-md px-2 py-2 outline-none hover:bg-sidebar-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50 data-selected:bg-sidebar-accent"
       >
         <span className="flex h-5 min-w-0 items-center">

@@ -87,7 +87,7 @@ Measured in Chromium on 2026-12-30, on a 12-core Linux machine:
 - **Allowed places.** The folder of the thread, its folder of copies, and the temp folders. Agents save screenshots in a temp folder: Claude Code gives its agent one, and [Codex](https://developers.openai.com/codex/agent-approvals-security.md) counts `/tmp` as part of the workspace.
 - **Entry.** `chat.show` gets an optional `width` and `height`. An older app ignores them. An entry with no size gets a place of a fixed size.
 - **Door.** No change. `GET /v1/attachments/:id` needs a paired device, and sends the type of the content, `nosniff` and a policy with no script.
-- **View.** The image stands after the last text before the call, outside the fold. Its place comes from its size, at most 224px tall, so nothing moves when the bytes come. Under it is the caption or the file name. A press opens the full view of the attachments, with the caption as its title. A long one wraps to four lines, and then it scrolls. There, a quiet checkerboard is behind an image with no background. A file that is gone shows "Image not available".
+- **View.** The image stands after the last text before the call, outside the fold. Its place comes from its size, at most 224px tall, so nothing moves when the bytes come. Under it is the caption or the file name. A press opens the full view of the attachments, with the caption as its title. A caption shows in full, and a file name ends after four lines. The image keeps at least half of the view, which scrolls when the caption needs more. There, a quiet checkerboard is behind an image with no background. A file that is gone shows "Image not available".
 
 **The threats.**
 
@@ -101,6 +101,7 @@ Measured in Chromium on 2026-12-30, on a 12-core Linux machine:
 | A secret file named by mistake | The first bytes must be an image before the runner reads or stores more |
 | SVG or HTML, which can hold a script | Refused by content, whatever the name says |
 | An image header with other content after it | The runner walks the format to its end. A cut image is refused, and bytes after the end are not copied |
+| A damaged image, which a browser shows blank or with wrong pixels | The runner checks the checksum of the size, the palette and the pixels of a PNG, and the agent reads "Save it again". Damage in a JPEG, GIF or WebP is not found |
 | Few bytes with very many pixels | At most 50 million pixels, read from the header |
 | An animation of very many empty frames, or a file of very many empty blocks, which holds up the runner | At most 3,000 frames, and 50,000 blocks in all: the chunks of a PNG or WebP, the segments of a JPEG, the frames and extensions of a GIF |
 | A large file, or many | 10 MiB for an image, 20 images for a turn, 100 MiB for a thread |
