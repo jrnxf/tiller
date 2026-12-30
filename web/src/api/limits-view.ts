@@ -137,12 +137,22 @@ function readingAge(
   return `${shortAge(age)} ago`
 }
 
+/** A read of the limits, as TanStack Query keeps it. */
+type LimitsQuery = {
+  data: readonly LimitsReading[] | undefined
+  dataUpdatedAt: number
+  errorUpdatedAt: number
+}
+
 export type PlanLimitsRead = {
   /** Undefined while the first read runs. */
   limits: readonly LimitsReading[] | undefined
   /** The first read failed, so the app has no limits to show. */
   failed: boolean
 }
+
+/** The limits, and the time that their ages count from. */
+export type PlanUsageRead = PlanLimitsRead & { now: number }
 
 /**
  * The limits read of the query. A new read of a query with no data sets its
@@ -158,6 +168,60 @@ export function planLimitsReadOf(query: {
   return query.errorUpdatedAt > 0
     ? { limits: NO_LIMITS, failed: true }
     : { limits: undefined, failed: false }
+}
+
+/**
+ * The time to rank and to age readings by: the clock of the page, or the end
+ * of the last read when that is later. The page clock moves once a minute and
+ * stands still while the computer sleeps, so on wake a new reading would look
+ * like one of the future, and lose to an old one.
+ */
+function readClock(
+  pageMs: number,
+  queries: readonly Omit<LimitsQuery, "data">[],
+): number {
+  return Math.max(
+    pageMs,
+    ...queries.flatMap((query) => [query.dataUpdatedAt, query.errorUpdatedAt]),
+  )
+}
+
+/** The read of one machine, with its time. `pageMs` is the page clock. */
+export function planLimitsAsOf(
+  query: LimitsQuery,
+  pageMs: number,
+): PlanUsageRead {
+  return { ...planLimitsReadOf(query), now: readClock(pageMs, [query]) }
+}
+
+/**
+ * The newest of each window from the machine of the page and the others. A
+ * machine that does not answer keeps its last reading, which then says how
+ * old it is. A home that is silent or off does not hide what another machine
+ * gave.
+ */
+export function planUsageOf(
+  home: LimitsQuery,
+  others: readonly LimitsQuery[],
+  pageMs: number,
+): PlanUsageRead {
+  const now = readClock(pageMs, [home, ...others])
+  const readings = others.flatMap(
+    ({ data = NO_LIMITS, dataUpdatedAt, errorUpdatedAt }) =>
+      data.map((limits) => ({
+        ...limits,
+        windows: limits.windows.map((window) => ({
+          ...window,
+          online: errorUpdatedAt <= dataUpdatedAt,
+        })),
+      })),
+  )
+  if (readings.length === 0) return { ...planLimitsReadOf(home), now }
+  return {
+    limits: newestLimits([...(home.data ?? NO_LIMITS), ...readings], now),
+    failed: false,
+    now,
+  }
 }
 
 /**

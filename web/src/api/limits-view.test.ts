@@ -14,6 +14,7 @@ import {
   limitMeters,
   newestLimits,
   planLimitsReadOf,
+  planUsageOf,
   quotaOfLimits,
 } from "./limits-view"
 
@@ -239,6 +240,35 @@ test("two machines of one account show the newest reading of each window", () =>
     ["claude:five_hour", 5, null],
     ["claude:seven_day", 10, "15m ago"],
   ])
+})
+
+// The bug: a computer slept 50m, and the page clock stood still. On wake, the
+// fresh 70% of this machine looked like a reading of the future, and the 40%
+// of another machine from before the sleep won and showed as a live number.
+test("after a sleep, an old reading of another machine hides a fresh one", () => {
+  const read = (used: number, readAt: number, answeredAt: number) => {
+    const reading = mac(true, "claude", used, 0)
+    return {
+      data: [{ ...reading, account: "one", at: readAt / 1000 }],
+      dataUpdatedAt: answeredAt,
+      errorUpdatedAt: 0,
+    }
+  }
+  const woke = now + 50 * 60_000
+  const old = read(0.4, now, now)
+  const fresh = read(0.7, woke, woke)
+  for (const [home, other] of [
+    [fresh, old],
+    [old, fresh],
+  ] as const) {
+    const usage = planUsageOf(home, [other], now)
+    const quota = quotaOfLimits(usage.limits ?? [], usage.now)
+    expect(quota).toMatchObject({ percent: 70, age: null })
+  }
+  // No machine answers on wake: the number from before the sleep says its age.
+  const off = { ...old, errorUpdatedAt: woke }
+  const usage = planUsageOf(off, [off], now)
+  expect(quotaOfLimits(usage.limits ?? [], usage.now)?.age).toBe("50m ago")
 })
 
 // The bug: "the limits error line turns into a skeleton every 30s" (PR 609).

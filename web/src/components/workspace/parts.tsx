@@ -6,7 +6,6 @@ import { usePlanUsageRead } from "@/api/limits"
 import { quotaOfLimits, type Quota } from "@/api/limits-view"
 import { PaneFrameContext } from "@/components/page"
 import { useSettings } from "@/components/settings/use-settings"
-import { useMinute } from "@/hooks/use-minute"
 import { cn } from "@/lib/utils"
 
 /**
@@ -15,8 +14,7 @@ import { cn } from "@/lib/utils"
  * spec 5.8). Null with no current reading.
  */
 export function useQuota(provider?: string): Quota | null {
-  const { limits } = usePlanUsageRead()
-  const now = useMinute()
+  const { limits, now } = usePlanUsageRead()
   return limits === undefined ? null : quotaOfLimits(limits, now, provider)
 }
 
