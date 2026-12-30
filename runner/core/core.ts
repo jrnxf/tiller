@@ -1459,7 +1459,8 @@ export function startRunner(options: RunnerOptions): Runner {
     return {
       modes: modes.get(thread) ?? null,
       setting: modeOf(host),
-      running: turn === undefined ? null : turn.mode,
+      running:
+        turn === undefined ? null : (host.buildMode(turn.id) ?? turn.mode),
     }
   }
 
@@ -1654,14 +1655,15 @@ export function startRunner(options: RunnerOptions): Runner {
       // the owner set since, and the mode that the agent reports now: the
       // agent can narrow its own mode in the turn (Claude Code enters plan
       // mode by itself). None of them widens the others. As a caller, an
-      // unranked mode counts as the narrowest.
+      // unranked mode counts as the narrowest. A plan that the owner built
+      // in this turn puts the mode of the build in place of the first one.
       const agent = host.agentMode(turn.id)
       const mode = [modeOf(host), ...(agent === null ? [] : [agent])].reduce(
         (narrowest, one) =>
           callerRank(ranks, one) < callerRank(ranks, narrowest)
             ? one
             : narrowest,
-        turn.mode,
+        host.buildMode(turn.id) ?? turn.mode,
       )
       return {
         thread,

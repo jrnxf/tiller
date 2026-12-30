@@ -115,6 +115,7 @@ function turn(
     startLines: [],
     messages: [],
     steers: [],
+    shown: [],
     sentAt: [],
     notices: [],
     calls: [],

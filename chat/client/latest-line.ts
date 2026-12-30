@@ -6,6 +6,7 @@
 // `chat/protocol/summary-facts.ts`), so a change to the plain-text rules
 // needs a new runner.
 import {
+  EXIT_PLAN_TOOL,
   knownLatestEvent,
   STEP_ARGUMENT_KEYS,
   type SummaryLatestEvent,
@@ -17,6 +18,7 @@ import {
   answerHead,
   askedCall,
   callVerb,
+  KEPT_PLANNING,
   kindVerb,
   toolNameOf,
 } from "./thread-turns"
@@ -54,6 +56,7 @@ function callLine(call: Call): string {
 /** The line of a call that waits for an approval: "Asks to run bun test". */
 function askLine(call: Call): string {
   const { tool } = call
+  if (tool === EXIT_PLAN_TOOL) return "The plan is ready"
   const { verb, words } = callWords(call)
   if (tool === "Bash") return `Asks to run ${words || "a command"}`
   return ASK_VERBS.has(verb)
@@ -65,6 +68,7 @@ function askLine(call: Call): string {
 function answerLine(call: Call, state: string, asked: string | null): string {
   const head = answerHead(state)
   if (head === null) return callLine(call)
+  if (call.tool === EXIT_PLAN_TOOL && state === "denied") return KEPT_PLANNING
   const { verb, words } = callWords(call)
   return `${head}: ${asked === null ? askedCall(verb, words) : afterVerb(asked)}`
 }

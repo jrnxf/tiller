@@ -173,6 +173,7 @@ export function ownerGit(
           : {
               branch: {
                 ...changes.branch,
+                commits: (changes.branch.commits ?? 0) + 1,
                 files: changes.branch.files.map((file) =>
                   ticked.has(file.path) ? committed(file) : file,
                 ),

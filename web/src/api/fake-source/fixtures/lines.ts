@@ -43,7 +43,7 @@ export type FakeFixture = {
   /** The changes of the place, as the runner reads them from git. */
   changes?: PlaceChanges
   /** Files that the source holds, as the file of a cut entry. */
-  files?: { id: string; name: string; text: string }[]
+  files?: { id: string; name: string; text: string; type?: string }[]
 }
 
 /** ms before the start: `ago(4, 10)` is 4m 10s ago. */

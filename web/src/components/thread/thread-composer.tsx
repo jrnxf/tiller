@@ -260,10 +260,8 @@ export function ThreadComposer({
 
   // A question of the agent takes the place of the composer while it waits
   // (spec 5.4). When it closes, the field comes back with the focus.
-  const question = React.useMemo(
-    () => openCardOf(log.entries)?.kind === "question",
-    [log.entries],
-  )
+  const openCard = React.useMemo(() => openCardOf(log.entries), [log.entries])
+  const question = openCard?.kind === "question"
   const hadQuestion = React.useRef(question)
   React.useEffect(() => {
     if (hadQuestion.current && !question) field.current?.focus()
@@ -897,7 +895,12 @@ export function ThreadComposer({
   const plusRows = plusSheetHasRows({ mode, model, files: phoneFiles })
 
   // No answer shows round the dock, so there is no text to select.
-  const placeholder = phone || docked ? "Message" : PLACEHOLDER
+  const planWaits = openCard?.kind === "approval" && openCard.plan !== undefined
+  const placeholder = planWaits
+    ? "Say what to change in the plan"
+    : phone || docked
+      ? "Message"
+      : PLACEHOLDER
   const renderField: NonNullable<ComposerShellProps["field"]> = (shell) => (
     <ThreadEditor
       {...shell}
