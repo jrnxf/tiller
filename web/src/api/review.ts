@@ -410,6 +410,17 @@ export function fileContent(file: ChangedFile, read: FileRead): FileContent {
   return { kind: "text", hunks, cut: read.cut === true || hunks.cut }
 }
 
+/**
+ * The box has rows to show, or a diff on its way. With none, a sentence
+ * stands for the diff: there is nothing to fold away behind "Show diff". So
+ * a deleted file whose first read failed is open, and its "Try again" reads.
+ */
+export function hasRows(content: FileContent): boolean {
+  if (content.kind === "failed")
+    return content.last !== null && hasRows(content.last)
+  return content.kind === "waiting" || content.kind === "text"
+}
+
 function unreadable(file: ChangedFile): FileContent {
   return { kind: "unreadable", why: file.unsearchable ? "folder" : "file" }
 }

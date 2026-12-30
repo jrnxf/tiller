@@ -76,6 +76,8 @@ export type DiffRowsProps = {
   /** The lines to show. `onTarget` gets their first row, or null with none. */
   target?: DiffAnchor | null
   onTarget?: (row: HTMLElement | null) => void
+  /** The sheet of a pick opens at the bottom of a phone. */
+  onSheet?: () => void
   /** A long diff draws its rows in chunks (`diff-window`). */
   windowed?: boolean
   /** The scroll box of the rows, for `windowed`. */
@@ -291,6 +293,7 @@ function NotedRows({
   scroller,
   target = null,
   onTarget,
+  onSheet,
   threadId,
 }: DiffRowsProps & { place: DiffPlace; threadId: string }) {
   const actions = useThreadActions()
@@ -449,6 +452,9 @@ function NotedRows({
   // On a phone the pick shows in a sheet, and a press in the sheet keeps it.
   const sheet = React.useRef<HTMLDivElement | null>(null)
   const sheetOpen = phone && (pick !== null || gone) && !dragging
+  React.useEffect(() => {
+    if (sheetOpen) onSheet?.()
+  }, [sheetOpen, onSheet])
   // While the sheet is open, the last rows can rise above it. The room stays
   // as the pick steps, so the rows do not jump.
   React.useEffect(() => {

@@ -12,7 +12,7 @@ import { isStuck, type Press } from "./use-folds"
 import { moveTo } from "./use-review-scroll"
 import { takesMark } from "./use-viewed"
 import { ViewedControl } from "./viewed-control"
-import { commitOf, fileContent, isGenerated } from "@/api/review"
+import { commitOf, fileContent, hasRows, isGenerated } from "@/api/review"
 import { DiffRows } from "@/components/notes/diff-gutter"
 import { cn } from "@/lib/utils"
 
@@ -59,6 +59,8 @@ export type FileBoxProps = {
   target: DiffAnchor | null
   /** The lines show, or the owner went on before the rows came. */
   onTargetDone: () => void
+  /** The sheet of a pick opens on a phone. */
+  onSheet: () => void
 }
 
 /** Why a file starts folded, as a sentence. */
@@ -104,6 +106,7 @@ export const FileBox = React.memo(function FileBox({
   held,
   target,
   onTargetDone,
+  onSheet,
 }: FileBoxProps) {
   const { path } = file
   const box = React.useRef<HTMLElement>(null)
@@ -117,20 +120,13 @@ export const FileBox = React.memo(function FileBox({
   }, [path, onBox])
 
   const content = React.useMemo(() => fileContent(file, read), [file, read])
-  // A file with no diff has nothing to offer: its sentence shows. So does
-  // the reason of a first read that failed.
-  const offer =
-    offers &&
-    !open &&
-    (content.kind === "waiting" ||
-      content.kind === "text" ||
-      (content.kind === "failed" && content.last !== null))
-  const shown = open || offer || offers
-  const isOpen = offer ? false : shown
+  // A file with no rows has nothing to offer: it folds as each other file.
+  const offer = offers && !open && hasRows(content)
+  const shown = open || offer
   // The rows of a waiting box come with a short fade. Rows that were here
   // from the start, or that change, do not.
   const [waited, setWaited] = React.useState(false)
-  if (content.kind === "waiting" && isOpen && !waited) setWaited(true)
+  if (content.kind === "waiting" && open && !waited) setWaited(true)
 
   // What a note on the rows points at. The rows of a failed read are those
   // of the last good answer.
@@ -202,15 +198,15 @@ export const FileBox = React.memo(function FileBox({
         <button
           ref={folder}
           type="button"
-          aria-expanded={isOpen}
-          aria-label={`${isOpen ? "Fold" : "Open"} ${name}`}
-          title={isOpen ? "Fold" : "Open"}
-          onClick={(event) => onFold(path, !isOpen, pressOf(event.detail > 0))}
+          aria-expanded={open}
+          aria-label={`${open ? "Fold" : "Open"} ${name}`}
+          title={open ? "Fold" : "Open"}
+          onClick={(event) => onFold(path, !open, pressOf(event.detail > 0))}
           className={cn(ICON_BUTTON, "-ml-1.5")}
         >
           <ChevronDownIcon
             data-slot="review-chevron"
-            className={cn("size-3.5", !isOpen && "-rotate-90")}
+            className={cn("size-3.5", !open && "-rotate-90")}
           />
         </button>
         <h2 className="flex min-w-0 items-center">
@@ -272,8 +268,9 @@ export const FileBox = React.memo(function FileBox({
                 onNoted={onNoted}
                 held={held}
                 // A folded file opens first: the fold holds its header.
-                target={isOpen ? target : null}
+                target={open ? target : null}
                 onTarget={onTarget}
+                onSheet={onSheet}
               />
             )}
           </div>
@@ -310,6 +307,7 @@ function FileBody({
   held: OpenNotes
   target: DiffAnchor | null
   onTarget: (row: HTMLElement | null) => void
+  onSheet: () => void
 }) {
   if (content.kind === "waiting") {
     return <LineBars count={content.bars} rows={content.rows[layout]} />
@@ -363,6 +361,7 @@ function FileBody({
             held={notes.held}
             target={notes.target}
             onTarget={notes.onTarget}
+            onSheet={notes.onSheet}
             windowed
             scroller={scroller}
           />
