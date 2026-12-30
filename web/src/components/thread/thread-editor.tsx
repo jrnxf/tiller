@@ -217,6 +217,11 @@ type Props = {
   submit(): void
   /** Queues the message (the `queue-message` key). Unset: the key submits. */
   queue?(): void
+  /**
+   * Takes an Esc that no list of the editor took. Gives true when it did
+   * something with it.
+   */
+  escape?(event: KeyboardEvent): boolean
   disabled: boolean
   placeholder: string
   label: string
@@ -320,11 +325,16 @@ export function ThreadEditor(props: Props) {
   }
 
   function handleKey(event: KeyboardEvent) {
-    if (open && !event.shiftKey) {
-      if (event.key === "Escape") {
+    if (event.key === "Escape") {
+      // The files of an `@` come late: the press is for the list that is
+      // about to show, too.
+      if (match !== null && (open || match.kind === "reference")) {
         setMatch(null)
         return true
       }
+      return props.escape?.(event) ?? false
+    }
+    if (open && !event.shiftKey) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const next =
           (active + (event.key === "ArrowDown" ? 1 : -1) + count) % count
