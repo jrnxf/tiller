@@ -109,6 +109,7 @@ export const goToTable: readonly GoTo[] = [
     id: "review",
     label: "Review changes",
     icon: FileDiffIcon,
+    key: "review",
     action: "review",
   },
   { id: "needs-you", label: "Needs you", icon: InboxIcon, action: "needs-you" },

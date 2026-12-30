@@ -19,6 +19,9 @@ const SAME_PX = 2
 /** The place in a file: how far down, as a part of it and in px. */
 type Place = { path: string; part: number; px: number }
 
+/** The place before the filter. `held`: a jump held the file at the top. */
+type Home = { path: string; px: number; held: boolean }
+
 /** A jump is instant (spec 3.10). */
 export function moveTo(scroller: HTMLElement, top: number): void {
   scroller.scrollTo({ top, behavior: "instant" })
@@ -33,17 +36,22 @@ export type ReviewScroll = {
   toStart: () => void
   /** The box of a file, or null when it leaves. */
   place: (path: string, box: HTMLElement | null) => void
+  /** The box of a file, or null for a file that does not show. */
+  boxOf: (path: string) => HTMLElement | null
 }
 
 export function useReviewScroll({
   scroller,
   order,
+  filtered,
   layout,
   landed,
 }: {
   scroller: HTMLElement | null
   /** The files in the order of the page. */
   order: readonly ChangedFile[]
+  /** The rail has a filter. */
+  filtered: boolean
   /** Changes when the rows take another shape: the layout, wrap, width. */
   layout: string
   /** A jump ended. */
@@ -52,7 +60,8 @@ export function useReviewScroll({
   const [current, setCurrent] = React.useState<string | null>(null)
   const [known, setKnown] = React.useState(order)
   let shown = current
-  if (known !== order || (shown === null && order.length > 0)) {
+  // A filter with no hit leaves an empty page. The place holds until then.
+  if (order.length > 0 && (known !== order || shown === null)) {
     // A file that left gives its place to the nearest one that stays.
     shown = nearestFile(known, order, current ?? "")
     setKnown(order)
@@ -63,10 +72,9 @@ export function useReviewScroll({
   /** The file of the last jump, until the owner scrolls. */
   const pin = React.useRef<string | null>(null)
   const at = React.useRef<Place | null>(null)
+  /** Where the filter took the owner from, until they go somewhere. */
+  const home = React.useRef<Home | null>(null)
   const files = React.useRef(order)
-  React.useLayoutEffect(() => {
-    files.current = order
-  })
 
   /** Reads the file at the top of the view, and the place in it. */
   const look = React.useCallback(() => {
@@ -89,11 +97,53 @@ export function useReviewScroll({
     if (pin.current === null) setCurrent(path)
   }, [scroller])
 
+  // The list has other files now: a filter, or "Hide viewed". The file at the
+  // top keeps its place. When it left, the header of the nearest one goes to
+  // the top, not a line in its middle. A filter goes to its first hit then,
+  // and back when the file shows again.
+  React.useLayoutEffect(() => {
+    const was = files.current
+    files.current = order
+    const place = at.current
+    if (scroller === null || shown === null || was === order || place === null)
+      return
+    const go = ({ path, px, held }: Home) => {
+      const box = boxes.current.get(path)
+      if (box === undefined) return
+      pin.current = held ? path : null
+      setCurrent(path)
+      moveTo(scroller, box.offsetTop + (held ? 0 : px))
+      look()
+    }
+    const here: Home =
+      pin.current === null
+        ? { path: place.path, px: place.px, held: false }
+        : { path: pin.current, px: 0, held: true }
+    const has = (path: string) => order.some((file) => file.path === path)
+    const back = home.current
+    if (back !== null && has(back.path)) {
+      home.current = null
+      go(back)
+    } else if (filtered && (back !== null || !has(here.path))) {
+      home.current ??= here
+      const [hit] = order
+      if (hit !== undefined) go({ path: hit.path, px: 0, held: true })
+    } else {
+      home.current = null
+      go(
+        was.length > 0 && has(here.path)
+          ? here
+          : { path: shown, px: 0, held: true },
+      )
+    }
+  }, [order, filtered, shown, scroller, look])
+
   const jump = React.useCallback(
     (path: string) => {
       const box = boxes.current.get(path)
       if (scroller === null || box === undefined) return false
       pin.current = path
+      home.current = null
       setCurrent(path)
       moveTo(scroller, box.offsetTop)
       look()
@@ -106,6 +156,7 @@ export function useReviewScroll({
   const toStart = React.useCallback(() => {
     if (scroller === null) return
     pin.current = null
+    home.current = null
     moveTo(scroller, 0)
     look()
     landed()
@@ -117,12 +168,16 @@ export function useReviewScroll({
     // another place means that the owner scrolled: with the wheel, a finger,
     // a key, the scrollbar, or a Tab to a control further down.
     const onScroll = () => {
+      // A filter with no hit empties the page, and that is no scroll.
+      if (files.current.length === 0) return
       const pinned = boxes.current.get(pin.current ?? "")
       if (
         pinned === undefined ||
         Math.abs(scroller.scrollTop - pinned.offsetTop) > SAME_PX
-      )
+      ) {
         pin.current = null
+        home.current = null
+      }
       look()
     }
     const anchors = CSS.supports("overflow-anchor", "auto")
@@ -167,5 +222,10 @@ export function useReviewScroll({
     else boxes.current.set(path, box)
   }, [])
 
-  return { current: shown, jump, toStart, place }
+  const boxOf = React.useCallback(
+    (path: string) => boxes.current.get(path) ?? null,
+    [],
+  )
+
+  return { current: shown, jump, toStart, place, boxOf }
 }
