@@ -286,12 +286,13 @@ test("a damaged row stops neither the start nor the limits of another provider",
       () => 1_000_000,
       (limits) => {
         agentOf(limits, "claude", "A").update([week])
-        agentOf(limits, "codex", "A").update([week])
       },
     )
+    // The insert of the second one fails while the first one is still there.
     for (const damaged of ["not-json", '[{"window":"seven_day"}]']) {
       const side = new Database(join(folder, STORE_FILE))
-      side.run("UPDATE plan_limits SET windows = ? WHERE provider = 'codex'", [
+      side.run("INSERT INTO plan_limits (provider, windows) VALUES (?, ?)", [
+        "codex",
         damaged,
       ])
       side.close()

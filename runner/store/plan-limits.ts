@@ -25,7 +25,8 @@ function windowsOf(text: string): ReadWindow[] | null {
 }
 
 export type PlanLimitRows = {
-  /** Each row that can be read. A damaged one costs only its own numbers. */
+  /** Each row that can be read. A damaged one costs only its own numbers, and
+   * it goes, so the next start does not find it again. */
   list(): {
     provider: string
     /** The key of the account of the windows, when the agent named it. */
@@ -41,6 +42,11 @@ export type PlanLimitRows = {
 }
 
 export function planLimitRows(orm: BunSQLiteDatabase): PlanLimitRows {
+  const remove = (provider: string) =>
+    run(() =>
+      orm.delete(planLimits).where(eq(planLimits.provider, provider)).run(),
+    )
+
   return {
     list: () =>
       run(() => orm.select().from(planLimits).all()).flatMap((row) => {
@@ -50,6 +56,11 @@ export function planLimitRows(orm: BunSQLiteDatabase): PlanLimitRows {
           console.error(
             "A row of the plan limits is damaged. The runner starts without it.",
           )
+          try {
+            remove(row.provider)
+          } catch {
+            // A full disk must not stop the start. The row stays until then.
+          }
           return []
         }
         return [
@@ -63,9 +74,7 @@ export function planLimitRows(orm: BunSQLiteDatabase): PlanLimitRows {
 
     save(provider, account, windows) {
       if (windows.length === 0) {
-        run(() =>
-          orm.delete(planLimits).where(eq(planLimits.provider, provider)).run(),
-        )
+        remove(provider)
         return
       }
       const row = {
