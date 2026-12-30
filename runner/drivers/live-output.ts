@@ -9,7 +9,7 @@ import {
   type ToolOutputEvent,
 } from "@jrnxf/tiller/chat/protocol"
 
-import { scrubValues, secretsOf } from "./scrub"
+import { scrubValues, secretSpans, secretsOf } from "./scrub"
 
 import type { DriverSink } from "../queue/types"
 
@@ -289,5 +289,12 @@ function heldAt(text: string, secrets: readonly string[]): number {
   const held = pieceAt(text, secrets, PIECE_CHARS)
   // The user part of a URL ends at its `@`: `https://user:password@host`.
   const url = text.lastIndexOf("://") + 3
-  return url > 2 && !/[\s/@]/.test(text.slice(url)) ? Math.min(held, url) : held
+  const at =
+    url > 2 && !/[\s/@]/.test(text.slice(url)) ? Math.min(held, url) : held
+  // A place inside a complete secret would cut it, and its start then matches
+  // no secret: the end of `ab-cd-ab` is also the start of the next one.
+  const inside = secretSpans(text, secrets).find(
+    ({ start, end }) => start < at && at < end,
+  )
+  return inside?.start ?? at
 }

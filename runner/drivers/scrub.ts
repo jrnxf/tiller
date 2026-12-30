@@ -53,10 +53,52 @@ export function scrubSecrets(
   return scrubValues(text, secretsOf(env, own))
 }
 
+/** A part of a text, from `start` up to `end`. */
+type Span = { start: number; end: number }
+
+/**
+ * Where complete secrets stand in a text, in order. Secrets that overlap
+ * give one span: `ab-cd-ab` stands two times in `ab-cd-ab-cd-ab`, and a
+ * replace of only the first one leaves the end of the second.
+ */
+export function secretSpans(text: string, secrets: readonly string[]): Span[] {
+  const found: Span[] = []
+  for (const secret of secrets) {
+    for (let start = text.indexOf(secret); start >= 0;) {
+      // The last one that starts inside this one. The ones between add
+      // nothing, so a long run of one character stays linear.
+      let last = start
+      for (let more = true; more;) {
+        const next = text.lastIndexOf(secret, last + secret.length - 1)
+        more = next > last
+        last = next
+      }
+      const end = last + secret.length
+      found.push({ start, end })
+      start = text.indexOf(secret, end)
+    }
+  }
+  const spans: Span[] = []
+  for (const span of found.toSorted((a, b) => a.start - b.start)) {
+    const before = spans.at(-1)
+    if (before !== undefined && span.start < before.end) {
+      before.end = Math.max(before.end, span.end)
+    } else {
+      spans.push(span)
+    }
+  }
+  return spans
+}
+
 /** As `scrubSecrets`, for the values of `secretsOf`. */
 export function scrubValues(text: string, secrets: readonly string[]): string {
-  let clean = text
-  for (const secret of secrets) clean = clean.replaceAll(secret, "[redacted]")
+  let clean = ""
+  let from = 0
+  for (const { start, end } of secretSpans(text, secrets)) {
+    clean += `${text.slice(from, start)}[redacted]`
+    from = end
+  }
+  clean += text.slice(from)
   // A password goes and its user name stays. A user part with no password
   // can be a token, as `https://<token>@host`, so all of it goes.
   return clean.replaceAll(
