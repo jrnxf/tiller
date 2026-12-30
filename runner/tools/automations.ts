@@ -56,6 +56,10 @@ import type { ClockAnswer } from "../clock/clock"
 export const NO_ZONE =
   "No time zone came with the message. Ask the owner for their time zone."
 
+/** With no open app and no phone, nobody would see a reminder. */
+export const NO_ROUTE =
+  "Nobody would see this reminder now, so tell the owner to keep the Mac app open with its alerts on, or to pair a phone in Settings → Phone."
+
 /** A sentence for the agent, as the result of the tool. */
 class Refusal extends Error {}
 
@@ -469,6 +473,7 @@ async function receipt(
   act: AutomationLinkEvent["act"],
   after: Automation,
   before?: Automation,
+  more: Record<string, unknown> = {},
 ): Promise<ToolResult> {
   const { caller, toolUseId } = context
   const written = await context.runner.automations.record(
@@ -492,6 +497,7 @@ async function receipt(
           receipt:
             "The thread could not show a receipt. Tell the owner each fact yourself.",
         }),
+    ...more,
   })
 }
 
@@ -548,7 +554,7 @@ const runFields = {
 export const automationRemind = defineTool({
   name: "remind",
   description:
-    "Makes a reminder: at its time or on its event, the owner gets a push with the text, and this thread gets a line. No agent runs. Give cron, at or event.",
+    "Makes a reminder: at its time or on its event, the owner gets an alert with the text in the open Mac app and on a paired phone, and this thread gets a line. No agent runs. Give cron, at or event.",
   input: z.strictObject({
     name,
     text: z.string().describe("What the owner reads then, in 200 characters."),
@@ -573,7 +579,13 @@ export const automationRemind = defineTool({
         madeBy: { kind: "thread", thread },
         line: { thread, runner: context.runner.id },
       })
-      return receipt(context, "made", valueOf(made))
+      return receipt(
+        context,
+        "made",
+        valueOf(made),
+        undefined,
+        context.runner.automations.reaches() ? {} : { warning: NO_ROUTE },
+      )
     })
   },
 })

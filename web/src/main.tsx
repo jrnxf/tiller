@@ -27,6 +27,9 @@ if (shell) {
   void import("./lib/phone-notice").then(({ startPhoneNotice }) =>
     startPhoneNotice(api),
   )
+  void import("./lib/reminder-alerts").then(({ startReminderAlerts }) =>
+    startReminderAlerts(api),
+  )
   // The global shortcut that the owner set in Settings (issue 10). The
   // Settings screen imports the module too, so it comes with the page.
   startShortcut(api)
