@@ -480,6 +480,23 @@ describe("the owner commit", () => {
     expect(head(folder)).toBe(detached)
   })
 
+  // Bug: the runner writes a commit with one parent, so the merge ended with
+  // the other branch not merged.
+  test("an owner commit during a merge drops the other side", async () => {
+    const folder = repository()
+    git(folder, "switch", "-q", "-c", "side", "main")
+    writeFileSync(join(folder, "c.txt"), "c.txt\nside\n")
+    git(folder, "commit", "-q", "-am", "side")
+    git(folder, "switch", "-q", "feat")
+    git(folder, "merge", "-q", "--no-commit", "--no-ff", "side")
+    const before = head(folder)
+
+    expect(await commit(folder, ["c.txt"])).toMatchObject({
+      code: "git_failed",
+    })
+    expect(head(folder)).toBe(before)
+  })
+
   test("a .git file that names another repository is refused", async () => {
     const folder = repository()
     const other = repository()

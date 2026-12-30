@@ -1039,6 +1039,34 @@ describe("readChanges", () => {
     }
   })
 
+  // Bug: the panel said `git switch -c <name>` during a merge or a rebase,
+  // and git refuses that.
+  test("a merge or a rebase that stops on a conflict shows no operation", async () => {
+    const folder = repository()
+    git(folder, "switch", "-q", "-c", "side")
+    writeFileSync(join(folder, "a.txt"), "side\n")
+    git(folder, "commit", "-q", "-am", "side")
+    git(folder, "switch", "-q", "main")
+    writeFileSync(join(folder, "a.txt"), "main\n")
+    git(folder, "commit", "-q", "-am", "main")
+    const operation = async () => (await readChanges(folder))?.operation
+    const stops = (...args: string[]) =>
+      expect(() => git(folder, ...args)).toThrow()
+
+    expect(await operation()).toBeUndefined()
+    for (const [start, name] of [
+      [["merge", "side"], "merge"],
+      [["cherry-pick", "side"], "cherry-pick"],
+      [["rebase", "side"], "rebase"],
+      [["rebase", "--apply", "side"], "rebase"],
+    ] as const) {
+      stops(...start)
+      expect(await operation()).toBe(name)
+      git(folder, name, "--abort")
+      expect(await operation()).toBeUndefined()
+    }
+  })
+
   // Bug: "Create PR" drafted for 8s in a repository that can have none.
   test("offGithub shows with no origin and with one that is not on github.com", async () => {
     const folder = repository()
