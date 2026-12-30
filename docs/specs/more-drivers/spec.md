@@ -214,6 +214,7 @@ The driver runs the command of one ACP agent through `@agentclientprotocol/sdk`.
 - `initialize` with `protocolVersion: 1`. The client offers no `fs` and no `terminal`, so the agent uses its own tools for files and shells.
 - `session/new` for the first turn. `session/load` for a later process, only when the agent says `loadSession`. `session/prompt` and `session/cancel`.
 - Each kind of `session/update` in section 5.4.
+- `session_info_update` with a title: the title of the thread, when it has no name after its first turn (thread screens spec 5.2). It makes no event.
 - `session/request_permission`.
 - `session/set_mode` and `session/set_config_option`, for the mode and the model picks.
 

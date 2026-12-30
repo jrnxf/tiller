@@ -432,6 +432,33 @@ test("the commands of an ACP agent reach the sink, and an empty list clears them
   ])
 })
 
+// Bug: the title that the agent gives its session is lost, or it shows as an
+// unknown update, so a thread of an ACP agent keeps its first message.
+test("the title of an ACP session reaches the sink", async () => {
+  const record = recordingSink()
+  const info = (more: object) =>
+    update({ sessionUpdate: "session_info_update", ...more })
+  const { driver } = make(
+    [
+      ...boot(),
+      prompt([
+        info({ updatedAt: "2026-12-30T10:00:00Z" }),
+        info({ title: "Unknown error on push" }),
+        info({ title: null }),
+        say("Done."),
+      ]),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Go."))
+  await record.ended("turn-1")
+  expect(
+    record.calls.flatMap((call) =>
+      call.kind === "titled" ? [call.title] : [],
+    ),
+  ).toEqual(["Unknown error on push"])
+})
+
 // Bug: the agent (OpenCode 1.18) starts a call with no input and gives the
 // input and the path in an update, so the step shows no path.
 test("an ACP tool call whose input comes in a later update shows no path", async () => {

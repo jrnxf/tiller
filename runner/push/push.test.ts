@@ -487,7 +487,8 @@ test("a phone gets a reminder unless the owner has the app in front", async () =
   const list = await api.list()
   await api.runNow(list.ok ? (list.value[0]?.id ?? "") : "")
   await waitFor(() => h.sent.length === 1, "the push")
-  expect(shown).toHaveLength(2)
+  // The push can go out before the stream of the window gives the alert.
+  await waitFor(() => shown.length === 2, "the second alert")
 })
 
 // "macOS blocks the alerts of tiller, and the history says that my reminder
