@@ -75,6 +75,7 @@ export function ReviewPage({
       threadId={threadId}
       title={title}
       panel={panel}
+      turns={log?.turns}
       failure={
         error === null ? null : (
           <ListFailure
